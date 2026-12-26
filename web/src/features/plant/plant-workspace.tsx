@@ -48,6 +48,12 @@ const PendingPlantSummary = dynamic(() =>
         sectionUnavailable,
     ),
 );
+const PlantExportDialog = dynamic(() =>
+    import("./plant-export-dialog").then(
+        (module) => module.PlantExportDialog,
+        sectionUnavailable,
+    ),
+);
 const onDemandSections = {
     outages: onDemandSection(() =>
         import("./outages").then((module) => module.Outages),
@@ -107,6 +113,9 @@ export function PlantWorkspace({
     const format = useFormat();
     const announce = useAnnounce();
     const headingRef = useRef<HTMLHeadingElement>(null);
+    const exportButtonRef = useRef<HTMLButtonElement>(null);
+    const [exportOpen, setExportOpen] = useState(false);
+    const offline = useOffline();
     const { manage, propose } = useWorkspaceCapabilities();
     const { tenant } = useWorkspace();
     const navigate = useNavigate();
@@ -201,12 +210,34 @@ export function PlantWorkspace({
                             {currentName}
                         </h1>
                     </div>
-                    {status !== "approved" && (
-                        <div className="button-group">
+                    <div className="button-group">
+                        {status !== "approved" && (
                             <StatusTag group="RegionStatus" value={status} />
-                        </div>
-                    )}
+                        )}
+                        <button
+                            ref={exportButtonRef}
+                            type="button"
+                            className="button secondary"
+                            disabled={offline}
+                            onClick={() => setExportOpen(true)}
+                        >
+                            {t("exportData")}
+                        </button>
+                    </div>
                 </div>
+                {exportOpen && (
+                    <PlantExportDialog
+                        scope={scope}
+                        timezone={timezone}
+                        forecastInterval={
+                            currentPlant.forecast_interval_minutes
+                        }
+                        onClose={() => {
+                            setExportOpen(false);
+                            exportButtonRef.current?.focus();
+                        }}
+                    />
+                )}
                 {format.zoneDiffers(timezone, shownDays) && (
                     <p className="fine plant-time">
                         {t("plantTime", {

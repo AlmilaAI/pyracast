@@ -4311,6 +4311,9 @@ msgstr "Santral onaylandı"
 msgid "Plant approved."
 msgstr "Santral onaylandı."
 
+msgid "Plant data spreadsheet"
+msgstr "Santral veri tablosu"
+
 msgid "Plant details changed. Check your selection."
 msgstr "Santral bilgileri değişti. Seçiminizi kontrol edin."
 

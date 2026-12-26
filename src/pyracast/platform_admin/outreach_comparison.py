@@ -39,7 +39,7 @@ from pyracast.outreach.people import (
     recipients_of,
 )
 from pyracast.outreach.statement import month_name, shown_errors, span_name
-from pyracast.plants.comparison_workbook import XLSX_MIME
+from pyracast.plants.excel import XLSX_MIME
 from pyracast.platform_admin.forms import form_data, submitted
 from pyracast.platform_admin.outreach import (
     SECTION,

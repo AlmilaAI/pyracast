@@ -1411,8 +1411,8 @@ def test_licensed_plan_comparison_queries_stay_constant_between_7_and_30_days(
 def test_comparison_edge_branches_and_fault_guards(series_reads: SeriesReads) -> None:
     from pyracast.epias import TIMEZONE as MARKET_ZONE
     from pyracast.incidents.operations import save_incident
-    from pyracast.plants.comparison_figure import Figure
-    from pyracast.plants.performance import _day_has_usable_actual, _parse_figure_intervals
+    from pyracast.plants.comparison_figure import Figure, parse_figure_intervals
+    from pyracast.plants.performance import _day_has_usable_actual
     from pyracast.plants.production import NativeProductionDay
 
     read = series_reads
@@ -1422,7 +1422,7 @@ def test_comparison_edge_branches_and_fault_guards(series_reads: SeriesReads) ->
     # Usable actual with no daylight windows returns False.
     assert _day_has_usable_actual(NativeProductionDay(day_m1, (), None, False, ())) is False
 
-    # _parse_figure_intervals skips wrong-step items and rejects negative or overlapping intervals.
+    # parse_figure_intervals skips wrong-step items and rejects negative or overlapping intervals.
     mixed_fig = Figure(
         energy_mwh=None,
         resolution_minutes=60,
@@ -1439,7 +1439,7 @@ def test_comparison_edge_branches_and_fault_guards(series_reads: SeriesReads) ->
             },
         ),
     )
-    assert len(_parse_figure_intervals(read.plant.pk, day_m1, mixed_fig, target_minutes=60)) == 1
+    assert len(parse_figure_intervals(read.plant.pk, day_m1, mixed_fig, target_minutes=60)) == 1
     neg_fig = Figure(
         energy_mwh=None,
         resolution_minutes=60,
@@ -1451,7 +1451,7 @@ def test_comparison_edge_branches_and_fault_guards(series_reads: SeriesReads) ->
             },
         ),
     )
-    assert _parse_figure_intervals(read.plant.pk, day_m1, neg_fig, target_minutes=60) == {}
+    assert parse_figure_intervals(read.plant.pk, day_m1, neg_fig, target_minutes=60) == {}
     overlap_fig = Figure(
         energy_mwh=None,
         resolution_minutes=60,
@@ -1468,7 +1468,7 @@ def test_comparison_edge_branches_and_fault_guards(series_reads: SeriesReads) ->
             },
         ),
     )
-    assert _parse_figure_intervals(read.plant.pk, day_m1, overlap_fig, target_minutes=60) == {}
+    assert parse_figure_intervals(read.plant.pk, day_m1, overlap_fig, target_minutes=60) == {}
 
     # Outage on D-10 while querying D-1 exercises empty overlay_records on performance & days.
     outage_start = plan_day_start(read, -10) + 10 * HOUR

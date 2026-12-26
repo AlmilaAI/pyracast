@@ -353,6 +353,7 @@
     },
     "PlantWorkspace": {
         "allPlants": "← Tüm santraller",
+        "exportData": "Verileri indir",
         "downloadPlant": "Teknik bilgileri indir (Excel)",
         "plantSections": "Santral bölümleri",
         "forecast": "Tahmin",
@@ -1100,5 +1101,29 @@
             "unavailableCapacity": "Kullanılmayan Kapasite",
             "description": "Açıklama"
         }
+    },
+    "PlantExport": {
+        "title": "Santral verilerini indir",
+        "introHourly": "Saatlik değerler, günlük toplamlar, kesintiler ve santral bilgileri tek Excel dosyasında.",
+        "introQuarter": "15 dakikalık değerler, günlük toplamlar, kesintiler ve santral bilgileri tek Excel dosyasında.",
+        "range": "Dönem",
+        "thisMonth": "Bu ay",
+        "lastMonth": "Geçen ay",
+        "thisYear": "Bu yıl",
+        "everything": "Tümü",
+        "custom": "Özel tarih",
+        "startDate": "Başlangıç tarihi",
+        "endDate": "Bitiş tarihi",
+        "download": "Excel indir",
+        "close": "Kapat",
+        "preparing": "Excel hazırlanıyor…",
+        "started": "Excel indirmesi başladı.",
+        "failed": "Excel dosyası hazırlanamadı. Tekrar deneyin.",
+        "file": "veri",
+        "enterStart": "Başlangıç tarihini girin.",
+        "enterEnd": "Bitiş tarihini girin.",
+        "endBeforeStart": "Bitiş tarihi başlangıç tarihinde veya sonrasında olmalıdır.",
+        "outsideRecord": "Santral kaydındaki tarihleri seçin.",
+        "overTenYears": "En fazla on yıl seçin veya Tümü seçeneğini kullanın."
     }
 }

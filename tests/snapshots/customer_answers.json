@@ -18,9 +18,9 @@
           "text": "Pyracast\n\nWorkspace invitation\n\nmember invited you to Tenant.\n\nValid until: 16 Nov 2026, 16:00\n\nTo accept, sign in or create an account with new-viewer@example.test.\n\nAccept invitation: https://testserver/app/invitation/#token=<token>"
         },
         "tr": {
-          "html": "<!doctype html>\n<html lang=\"tr\" dir=\"ltr\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"x-apple-disable-message-reformatting\">\n  <meta name=\"format-detection\" content=\"telephone=no,date=no,address=no,email=no\">\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <meta name=\"supported-color-schemes\" content=\"light dark\">\n  <title>Çalışma alanı daveti</title>\n  <style>\n    :root { color-scheme: light dark; supported-color-schemes: light dark; }\n    @media (prefers-color-scheme: dark) {\n      .mail-page { background-color: #0f1a1f !important; }\n      .mail-card { background-color: #16252c !important; border-color: #2b3f49 !important; }\n      .mail-content, .mail-content *, .mail-wordmark { color: #e6edf0 !important; }\n      .mail-content .mail-muted { color: #a9b8c0 !important; }\n      .mail-rule { border-color: #2b3f49 !important; }\n      .mail-content .mail-code { background-color: #0f1a1f !important; border-color: #2b3f49 !important; color: #e6edf0 !important; }\n      .mail-content .mail-notice { background-color: #fdf6e7 !important; }\n      .mail-content .mail-notice, .mail-content .mail-notice * { color: #172b36 !important; }\n      .mail-button { background-color: #d7ebe6 !important; }\n      .mail-content .mail-button a { color: #09383a !important; }\n    }\n  </style>\n</head>\n<body class=\"mail-page\" style=\"margin:0;padding:0;background-color:#f9f7f2;color:#172b36;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n  <div role=\"article\" aria-roledescription=\"email\" aria-label=\"Tenant çalışma alanına davet edildiniz\" lang=\"tr\" dir=\"ltr\">\n  <table role=\"presentation\" class=\"mail-page\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;background-color:#f9f7f2;\">\n    <tr><td align=\"center\" style=\"padding:20px 12px;\">\n      <!--[if mso]><table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\"><tr><td><![endif]-->\n      <table role=\"presentation\" class=\"mail-card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;border-collapse:collapse;background-color:#ffffff;border:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n        <tr><td class=\"mail-wordmark mail-rule\" style=\"padding:18px 24px;border-bottom:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.3;font-weight:bold;color:#09383a;\">pyracast</td></tr>\n        <tr><td class=\"mail-content\" style=\"padding:24px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;overflow-wrap:anywhere;word-wrap:break-word;\">\n<h1 style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;\">Çalışma alanı daveti</h1>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\">member sizi Tenant çalışma alanına davet etti.</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\"><strong>Son geçerlilik:</strong> 16 Kasım 2026, 16:00</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0;\">Daveti kabul etmek için new-viewer@example.test adresiyle giriş yapın veya hesap açın.</p>\n\n<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:24px 0;border-collapse:collapse;\">\n  <tr><td class=\"mail-button\" bgcolor=\"#09383a\" style=\"mso-padding-alt:12px 22px;border-radius:4px;background-color:#09383a;text-align:center;\">\n    <a href=\"https://testserver/app/invitation/#token=<token>\" style=\"display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;\">Daveti kabul et</a>\n  </td></tr>\n</table>\n<p class=\"mail-muted\" style=\"margin:0 0 6px;font-family:Arial,Helvetica,sans-serif;color:#526370;font-size:13px;\">Ya da bu bağlantıyı tarayıcınıza kopyalayın:</p>\n<p style=\"margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;word-break:break-all;\"><a href=\"https://testserver/app/invitation/#token=<token>\" style=\"color:#09383a;text-decoration:underline;\">https://testserver/app/invitation/#token=<token></a></p>\n\n</td></tr>\n      </table>\n      <!--[if mso]></td></tr></table><![endif]-->\n    </td></tr>\n  </table>\n  </div>\n</body>\n</html>\n",
-          "subject": "Tenant çalışma alanına davet edildiniz",
-          "text": "Pyracast\n\nÇalışma alanı daveti\n\nmember sizi Tenant çalışma alanına davet etti.\n\nSon geçerlilik: 16 Kasım 2026, 16:00\n\nDaveti kabul etmek için new-viewer@example.test adresiyle giriş yapın veya hesap açın.\n\nDaveti kabul et: https://testserver/app/invitation/#token=<token>"
+          "html": "<!doctype html>\n<html lang=\"tr\" dir=\"ltr\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"x-apple-disable-message-reformatting\">\n  <meta name=\"format-detection\" content=\"telephone=no,date=no,address=no,email=no\">\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <meta name=\"supported-color-schemes\" content=\"light dark\">\n  <title>\u00c7al\u0131\u015fma alan\u0131 daveti</title>\n  <style>\n    :root { color-scheme: light dark; supported-color-schemes: light dark; }\n    @media (prefers-color-scheme: dark) {\n      .mail-page { background-color: #0f1a1f !important; }\n      .mail-card { background-color: #16252c !important; border-color: #2b3f49 !important; }\n      .mail-content, .mail-content *, .mail-wordmark { color: #e6edf0 !important; }\n      .mail-content .mail-muted { color: #a9b8c0 !important; }\n      .mail-rule { border-color: #2b3f49 !important; }\n      .mail-content .mail-code { background-color: #0f1a1f !important; border-color: #2b3f49 !important; color: #e6edf0 !important; }\n      .mail-content .mail-notice { background-color: #fdf6e7 !important; }\n      .mail-content .mail-notice, .mail-content .mail-notice * { color: #172b36 !important; }\n      .mail-button { background-color: #d7ebe6 !important; }\n      .mail-content .mail-button a { color: #09383a !important; }\n    }\n  </style>\n</head>\n<body class=\"mail-page\" style=\"margin:0;padding:0;background-color:#f9f7f2;color:#172b36;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n  <div role=\"article\" aria-roledescription=\"email\" aria-label=\"Tenant \u00e7al\u0131\u015fma alan\u0131na davet edildiniz\" lang=\"tr\" dir=\"ltr\">\n  <table role=\"presentation\" class=\"mail-page\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;background-color:#f9f7f2;\">\n    <tr><td align=\"center\" style=\"padding:20px 12px;\">\n      <!--[if mso]><table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\"><tr><td><![endif]-->\n      <table role=\"presentation\" class=\"mail-card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;border-collapse:collapse;background-color:#ffffff;border:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n        <tr><td class=\"mail-wordmark mail-rule\" style=\"padding:18px 24px;border-bottom:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.3;font-weight:bold;color:#09383a;\">pyracast</td></tr>\n        <tr><td class=\"mail-content\" style=\"padding:24px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;overflow-wrap:anywhere;word-wrap:break-word;\">\n<h1 style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;\">\u00c7al\u0131\u015fma alan\u0131 daveti</h1>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\">member sizi Tenant \u00e7al\u0131\u015fma alan\u0131na davet etti.</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\"><strong>Son ge\u00e7erlilik:</strong> 16 Kas\u0131m 2026, 16:00</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0;\">Daveti kabul etmek i\u00e7in new-viewer@example.test adresiyle giri\u015f yap\u0131n veya hesap a\u00e7\u0131n.</p>\n\n<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:24px 0;border-collapse:collapse;\">\n  <tr><td class=\"mail-button\" bgcolor=\"#09383a\" style=\"mso-padding-alt:12px 22px;border-radius:4px;background-color:#09383a;text-align:center;\">\n    <a href=\"https://testserver/app/invitation/#token=<token>\" style=\"display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;\">Daveti kabul et</a>\n  </td></tr>\n</table>\n<p class=\"mail-muted\" style=\"margin:0 0 6px;font-family:Arial,Helvetica,sans-serif;color:#526370;font-size:13px;\">Ya da bu ba\u011flant\u0131y\u0131 taray\u0131c\u0131n\u0131za kopyalay\u0131n:</p>\n<p style=\"margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;word-break:break-all;\"><a href=\"https://testserver/app/invitation/#token=<token>\" style=\"color:#09383a;text-decoration:underline;\">https://testserver/app/invitation/#token=<token></a></p>\n\n</td></tr>\n      </table>\n      <!--[if mso]></td></tr></table><![endif]-->\n    </td></tr>\n  </table>\n  </div>\n</body>\n</html>\n",
+          "subject": "Tenant \u00e7al\u0131\u015fma alan\u0131na davet edildiniz",
+          "text": "Pyracast\n\n\u00c7al\u0131\u015fma alan\u0131 daveti\n\nmember sizi Tenant \u00e7al\u0131\u015fma alan\u0131na davet etti.\n\nSon ge\u00e7erlilik: 16 Kas\u0131m 2026, 16:00\n\nDaveti kabul etmek i\u00e7in new-viewer@example.test adresiyle giri\u015f yap\u0131n veya hesap a\u00e7\u0131n.\n\nDaveti kabul et: https://testserver/app/invitation/#token=<token>"
         }
       }
     ],
@@ -42,9 +42,9 @@
           "text": "Pyracast\n\nWorkspace invitation\n\nmember invited you to Tenant.\n\nValid until: 16 Nov 2026, 16:00\n\nTo accept, sign in or create an account with new-viewer@example.test.\n\nAccept invitation: https://testserver/app/invitation/#token=<token>"
         },
         "tr": {
-          "html": "<!doctype html>\n<html lang=\"tr\" dir=\"ltr\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"x-apple-disable-message-reformatting\">\n  <meta name=\"format-detection\" content=\"telephone=no,date=no,address=no,email=no\">\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <meta name=\"supported-color-schemes\" content=\"light dark\">\n  <title>Çalışma alanı daveti</title>\n  <style>\n    :root { color-scheme: light dark; supported-color-schemes: light dark; }\n    @media (prefers-color-scheme: dark) {\n      .mail-page { background-color: #0f1a1f !important; }\n      .mail-card { background-color: #16252c !important; border-color: #2b3f49 !important; }\n      .mail-content, .mail-content *, .mail-wordmark { color: #e6edf0 !important; }\n      .mail-content .mail-muted { color: #a9b8c0 !important; }\n      .mail-rule { border-color: #2b3f49 !important; }\n      .mail-content .mail-code { background-color: #0f1a1f !important; border-color: #2b3f49 !important; color: #e6edf0 !important; }\n      .mail-content .mail-notice { background-color: #fdf6e7 !important; }\n      .mail-content .mail-notice, .mail-content .mail-notice * { color: #172b36 !important; }\n      .mail-button { background-color: #d7ebe6 !important; }\n      .mail-content .mail-button a { color: #09383a !important; }\n    }\n  </style>\n</head>\n<body class=\"mail-page\" style=\"margin:0;padding:0;background-color:#f9f7f2;color:#172b36;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n  <div role=\"article\" aria-roledescription=\"email\" aria-label=\"Tenant çalışma alanına davet edildiniz\" lang=\"tr\" dir=\"ltr\">\n  <table role=\"presentation\" class=\"mail-page\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;background-color:#f9f7f2;\">\n    <tr><td align=\"center\" style=\"padding:20px 12px;\">\n      <!--[if mso]><table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\"><tr><td><![endif]-->\n      <table role=\"presentation\" class=\"mail-card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;border-collapse:collapse;background-color:#ffffff;border:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n        <tr><td class=\"mail-wordmark mail-rule\" style=\"padding:18px 24px;border-bottom:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.3;font-weight:bold;color:#09383a;\">pyracast</td></tr>\n        <tr><td class=\"mail-content\" style=\"padding:24px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;overflow-wrap:anywhere;word-wrap:break-word;\">\n<h1 style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;\">Çalışma alanı daveti</h1>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\">member sizi Tenant çalışma alanına davet etti.</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\"><strong>Son geçerlilik:</strong> 16 Kasım 2026, 16:00</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0;\">Daveti kabul etmek için new-viewer@example.test adresiyle giriş yapın veya hesap açın.</p>\n\n<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:24px 0;border-collapse:collapse;\">\n  <tr><td class=\"mail-button\" bgcolor=\"#09383a\" style=\"mso-padding-alt:12px 22px;border-radius:4px;background-color:#09383a;text-align:center;\">\n    <a href=\"https://testserver/app/invitation/#token=<token>\" style=\"display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;\">Daveti kabul et</a>\n  </td></tr>\n</table>\n<p class=\"mail-muted\" style=\"margin:0 0 6px;font-family:Arial,Helvetica,sans-serif;color:#526370;font-size:13px;\">Ya da bu bağlantıyı tarayıcınıza kopyalayın:</p>\n<p style=\"margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;word-break:break-all;\"><a href=\"https://testserver/app/invitation/#token=<token>\" style=\"color:#09383a;text-decoration:underline;\">https://testserver/app/invitation/#token=<token></a></p>\n\n</td></tr>\n      </table>\n      <!--[if mso]></td></tr></table><![endif]-->\n    </td></tr>\n  </table>\n  </div>\n</body>\n</html>\n",
-          "subject": "Tenant çalışma alanına davet edildiniz",
-          "text": "Pyracast\n\nÇalışma alanı daveti\n\nmember sizi Tenant çalışma alanına davet etti.\n\nSon geçerlilik: 16 Kasım 2026, 16:00\n\nDaveti kabul etmek için new-viewer@example.test adresiyle giriş yapın veya hesap açın.\n\nDaveti kabul et: https://testserver/app/invitation/#token=<token>"
+          "html": "<!doctype html>\n<html lang=\"tr\" dir=\"ltr\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"x-apple-disable-message-reformatting\">\n  <meta name=\"format-detection\" content=\"telephone=no,date=no,address=no,email=no\">\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <meta name=\"supported-color-schemes\" content=\"light dark\">\n  <title>\u00c7al\u0131\u015fma alan\u0131 daveti</title>\n  <style>\n    :root { color-scheme: light dark; supported-color-schemes: light dark; }\n    @media (prefers-color-scheme: dark) {\n      .mail-page { background-color: #0f1a1f !important; }\n      .mail-card { background-color: #16252c !important; border-color: #2b3f49 !important; }\n      .mail-content, .mail-content *, .mail-wordmark { color: #e6edf0 !important; }\n      .mail-content .mail-muted { color: #a9b8c0 !important; }\n      .mail-rule { border-color: #2b3f49 !important; }\n      .mail-content .mail-code { background-color: #0f1a1f !important; border-color: #2b3f49 !important; color: #e6edf0 !important; }\n      .mail-content .mail-notice { background-color: #fdf6e7 !important; }\n      .mail-content .mail-notice, .mail-content .mail-notice * { color: #172b36 !important; }\n      .mail-button { background-color: #d7ebe6 !important; }\n      .mail-content .mail-button a { color: #09383a !important; }\n    }\n  </style>\n</head>\n<body class=\"mail-page\" style=\"margin:0;padding:0;background-color:#f9f7f2;color:#172b36;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n  <div role=\"article\" aria-roledescription=\"email\" aria-label=\"Tenant \u00e7al\u0131\u015fma alan\u0131na davet edildiniz\" lang=\"tr\" dir=\"ltr\">\n  <table role=\"presentation\" class=\"mail-page\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;background-color:#f9f7f2;\">\n    <tr><td align=\"center\" style=\"padding:20px 12px;\">\n      <!--[if mso]><table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\"><tr><td><![endif]-->\n      <table role=\"presentation\" class=\"mail-card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;border-collapse:collapse;background-color:#ffffff;border:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n        <tr><td class=\"mail-wordmark mail-rule\" style=\"padding:18px 24px;border-bottom:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.3;font-weight:bold;color:#09383a;\">pyracast</td></tr>\n        <tr><td class=\"mail-content\" style=\"padding:24px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;overflow-wrap:anywhere;word-wrap:break-word;\">\n<h1 style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;\">\u00c7al\u0131\u015fma alan\u0131 daveti</h1>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\">member sizi Tenant \u00e7al\u0131\u015fma alan\u0131na davet etti.</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\"><strong>Son ge\u00e7erlilik:</strong> 16 Kas\u0131m 2026, 16:00</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0;\">Daveti kabul etmek i\u00e7in new-viewer@example.test adresiyle giri\u015f yap\u0131n veya hesap a\u00e7\u0131n.</p>\n\n<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:24px 0;border-collapse:collapse;\">\n  <tr><td class=\"mail-button\" bgcolor=\"#09383a\" style=\"mso-padding-alt:12px 22px;border-radius:4px;background-color:#09383a;text-align:center;\">\n    <a href=\"https://testserver/app/invitation/#token=<token>\" style=\"display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;\">Daveti kabul et</a>\n  </td></tr>\n</table>\n<p class=\"mail-muted\" style=\"margin:0 0 6px;font-family:Arial,Helvetica,sans-serif;color:#526370;font-size:13px;\">Ya da bu ba\u011flant\u0131y\u0131 taray\u0131c\u0131n\u0131za kopyalay\u0131n:</p>\n<p style=\"margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;word-break:break-all;\"><a href=\"https://testserver/app/invitation/#token=<token>\" style=\"color:#09383a;text-decoration:underline;\">https://testserver/app/invitation/#token=<token></a></p>\n\n</td></tr>\n      </table>\n      <!--[if mso]></td></tr></table><![endif]-->\n    </td></tr>\n  </table>\n  </div>\n</body>\n</html>\n",
+          "subject": "Tenant \u00e7al\u0131\u015fma alan\u0131na davet edildiniz",
+          "text": "Pyracast\n\n\u00c7al\u0131\u015fma alan\u0131 daveti\n\nmember sizi Tenant \u00e7al\u0131\u015fma alan\u0131na davet etti.\n\nSon ge\u00e7erlilik: 16 Kas\u0131m 2026, 16:00\n\nDaveti kabul etmek i\u00e7in new-viewer@example.test adresiyle giri\u015f yap\u0131n veya hesap a\u00e7\u0131n.\n\nDaveti kabul et: https://testserver/app/invitation/#token=<token>"
         }
       }
     ]
@@ -466,7 +466,7 @@
               "id": 1,
               "market_code": {
                 "code": "40W000000000001A",
-                "registered_name": "EPİAŞ"
+                "registered_name": "EP\u0130A\u015e"
               },
               "name": "Plant",
               "parameters": {
@@ -503,7 +503,7 @@
         {
           "connection": {
             "code": "40W000000000001A",
-            "registered_name": "EPİAŞ",
+            "registered_name": "EP\u0130A\u015e",
             "revision": 1,
             "state": "connected"
           },
@@ -1121,6 +1121,289 @@
           "workspace_name": "Tenant"
         }
       ],
+      "/api/tenants/1/regions/1/plants/1/export/": [
+        200,
+        [
+          [
+            "Hours",
+            [
+              [
+                "Forecast (MWh): past days show the morning-before forecast; today and later show the latest forecast.",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Date",
+                "Start",
+                "End",
+                "Production (MWh)",
+                "Forecast (MWh)",
+                "Note"
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 07:00:00",
+                "2026-11-09 08:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 08:00:00",
+                "2026-11-09 09:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 09:00:00",
+                "2026-11-09 10:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 10:00:00",
+                "2026-11-09 11:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 11:00:00",
+                "2026-11-09 12:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 12:00:00",
+                "2026-11-09 13:00:00",
+                7.25,
+                null,
+                "Outage"
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 13:00:00",
+                "2026-11-09 14:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 14:00:00",
+                "2026-11-09 15:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 15:00:00",
+                "2026-11-09 16:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 16:00:00",
+                "2026-11-09 17:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 17:00:00",
+                "2026-11-09 18:00:00",
+                null,
+                null,
+                null
+              ]
+            ]
+          ],
+          [
+            "Daily",
+            [
+              [
+                "Date",
+                "Production (MWh)",
+                "Forecast (MWh)",
+                "Note"
+              ],
+              [
+                "2026-11-09 00:00:00",
+                null,
+                null,
+                "So far; No forecast; Outage"
+              ]
+            ]
+          ],
+          [
+            "Outages",
+            [
+              [
+                "Title",
+                "Type",
+                "Status",
+                "Start",
+                "End",
+                "Effect",
+                "Stations out",
+                "Panels in service (MWp)",
+                "Notes"
+              ],
+              [
+                "West inverter isolation at breaker 781",
+                "Inverter",
+                "Resolved",
+                "2026-11-09 12:00:00",
+                "2026-11-09 13:00:00",
+                "Effect unknown",
+                null,
+                null,
+                "Reported by the operator"
+              ]
+            ]
+          ],
+          [
+            "Plant",
+            [
+              [
+                "Workspace",
+                "Tenant (#1)",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plant",
+                "Plant (#1)",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Period",
+                "2026-11-09\u20132026-11-09",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Prepared on",
+                "2026-11-09 00:00:00",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Latitude",
+                40,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Longitude",
+                29,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Time zone",
+                "Europe/Istanbul",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Meter point",
+                "Net export",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Forecast interval",
+                "Hourly",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Production start",
+                "2025-10-23 00:00:00",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "EIC",
+                "EP\u0130A\u015e \u00b7 40W000000000001A",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Capacity history",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Effective from",
+                "Panel capacity (MWp)",
+                "Inverter capacity (MW AC)",
+                "Export limit (MW)",
+                "Inverter stations",
+                "Mounting"
+              ],
+              [
+                "2025-10-23 00:00:00",
+                130,
+                null,
+                100,
+                null,
+                "Fixed"
+              ]
+            ]
+          ]
+        ]
+      ],
       "/api/tenants/1/regions/1/plants/1/forecast/?date=2026-11-09": [
         200,
         {
@@ -1144,7 +1427,6 @@
               "storage_present": null
             }
           ],
-          "refresh_state": "none",
           "forecast_update": {
             "as_issued_available": false,
             "late": false,
@@ -1152,9 +1434,11 @@
             "state": "none",
             "updated_at": null
           },
+          "forecasts_off_since": null,
           "freshness": "missing",
           "has_confirmed_file": false,
           "issue": null,
+          "last_mail": null,
           "old_production_day": null,
           "outage_scenario": null,
           "plant_id": 1,
@@ -1162,6 +1446,7 @@
           "production_by_upload": false,
           "provisional_record_days": null,
           "readings_unavailable": false,
+          "refresh_state": "none",
           "region_id": 1,
           "result": null,
           "retrospective": null,
@@ -1170,9 +1455,7 @@
           "tenant_id": 1,
           "timezone": "Europe/Istanbul",
           "unavailable_reason": "forecast_unavailable",
-          "workspace_name": "Tenant",
-          "forecasts_off_since": null,
-          "last_mail": null
+          "workspace_name": "Tenant"
         }
       ],
       "/api/tenants/1/regions/1/plants/1/outage-candidates/": [
@@ -1334,7 +1617,7 @@
               ],
               [
                 "Period",
-                "2026-11-08–2026-11-08",
+                "2026-11-08\u20132026-11-08",
                 null,
                 null,
                 null,
@@ -1352,7 +1635,7 @@
               ],
               [
                 "Coverage",
-                "0 days · 0 of 11 hours",
+                "0 days \u00b7 0 of 11 hours",
                 null,
                 null,
                 null,
@@ -1450,7 +1733,7 @@
                 "End",
                 "Actual (MWh)",
                 "Pyracast (MWh)",
-                "Pyracast − actual (MWh)",
+                "Pyracast \u2212 actual (MWh)",
                 "Status",
                 "Provisional",
                 "Forecast time"
@@ -2167,6 +2450,7 @@
           "enabled": true,
           "files_plan": true,
           "first_email": null,
+          "forecasts_off_since": null,
           "hide_recipients": false,
           "include_workspace_members": true,
           "language": "tr",
@@ -2179,8 +2463,7 @@
           "send_time": "09:00",
           "state": "sending",
           "updates": "plan",
-          "workspace_member_count": 1,
-          "forecasts_off_since": null
+          "workspace_member_count": 1
         }
       ],
       "/api/tenants/1/regions/2/reminders/": [
@@ -2219,6 +2502,7 @@
           "enabled": true,
           "files_plan": true,
           "first_email": null,
+          "forecasts_off_since": null,
           "hide_recipients": true,
           "include_workspace_members": false,
           "language": "en",
@@ -2231,8 +2515,7 @@
           "send_time": "09:00",
           "state": "waiting_for_approval",
           "updates": "plan",
-          "workspace_member_count": 1,
-          "forecasts_off_since": null
+          "workspace_member_count": 1
         }
       ],
       "/api/tenants/1/registered-plants/?name=solar": [
@@ -2341,7 +2624,7 @@
                 "id": 1,
                 "market_code": {
                   "code": "40W000000000001A",
-                  "registered_name": "EPİAŞ"
+                  "registered_name": "EP\u0130A\u015e"
                 },
                 "name": "Plant",
                 "parameters": {
@@ -3016,7 +3299,7 @@
               "id": 1,
               "market_code": {
                 "code": "40W000000000001A",
-                "registered_name": "EPİAŞ"
+                "registered_name": "EP\u0130A\u015e"
               },
               "name": "Plant",
               "parameters": {
@@ -3663,6 +3946,289 @@
           "workspace_name": "Tenant"
         }
       ],
+      "/api/tenants/1/regions/1/plants/1/export/": [
+        200,
+        [
+          [
+            "Hours",
+            [
+              [
+                "Forecast (MWh): past days show the morning-before forecast; today and later show the latest forecast.",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Date",
+                "Start",
+                "End",
+                "Production (MWh)",
+                "Forecast (MWh)",
+                "Note"
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 07:00:00",
+                "2026-11-09 08:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 08:00:00",
+                "2026-11-09 09:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 09:00:00",
+                "2026-11-09 10:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 10:00:00",
+                "2026-11-09 11:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 11:00:00",
+                "2026-11-09 12:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 12:00:00",
+                "2026-11-09 13:00:00",
+                7.25,
+                null,
+                "Outage"
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 13:00:00",
+                "2026-11-09 14:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 14:00:00",
+                "2026-11-09 15:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 15:00:00",
+                "2026-11-09 16:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 16:00:00",
+                "2026-11-09 17:00:00",
+                null,
+                null,
+                null
+              ],
+              [
+                "2026-11-09 00:00:00",
+                "2026-11-09 17:00:00",
+                "2026-11-09 18:00:00",
+                null,
+                null,
+                null
+              ]
+            ]
+          ],
+          [
+            "Daily",
+            [
+              [
+                "Date",
+                "Production (MWh)",
+                "Forecast (MWh)",
+                "Note"
+              ],
+              [
+                "2026-11-09 00:00:00",
+                null,
+                null,
+                "So far; No forecast; Outage"
+              ]
+            ]
+          ],
+          [
+            "Outages",
+            [
+              [
+                "Title",
+                "Type",
+                "Status",
+                "Start",
+                "End",
+                "Effect",
+                "Stations out",
+                "Panels in service (MWp)",
+                "Notes"
+              ],
+              [
+                "West inverter isolation at breaker 781",
+                "Inverter",
+                "Resolved",
+                "2026-11-09 12:00:00",
+                "2026-11-09 13:00:00",
+                "Effect unknown",
+                null,
+                null,
+                "Reported by the operator"
+              ]
+            ]
+          ],
+          [
+            "Plant",
+            [
+              [
+                "Workspace",
+                "Tenant (#1)",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Plant",
+                "Plant (#1)",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Period",
+                "2026-11-09\u20132026-11-09",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Prepared on",
+                "2026-11-09 00:00:00",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Latitude",
+                40,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Longitude",
+                29,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Time zone",
+                "Europe/Istanbul",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Meter point",
+                "Net export",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Forecast interval",
+                "Hourly",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Production start",
+                "2025-10-23 00:00:00",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "EIC",
+                "EP\u0130A\u015e \u00b7 40W000000000001A",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                null,
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Capacity history",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Effective from",
+                "Panel capacity (MWp)",
+                "Inverter capacity (MW AC)",
+                "Export limit (MW)",
+                "Inverter stations",
+                "Mounting"
+              ],
+              [
+                "2025-10-23 00:00:00",
+                130,
+                null,
+                100,
+                null,
+                "Fixed"
+              ]
+            ]
+          ]
+        ]
+      ],
       "/api/tenants/1/regions/1/plants/1/forecast/?date=2026-11-09": [
         200,
         {
@@ -3686,7 +4252,6 @@
               "storage_present": null
             }
           ],
-          "refresh_state": "none",
           "forecast_update": {
             "as_issued_available": false,
             "late": false,
@@ -3694,9 +4259,11 @@
             "state": "none",
             "updated_at": null
           },
+          "forecasts_off_since": null,
           "freshness": "missing",
           "has_confirmed_file": false,
           "issue": null,
+          "last_mail": null,
           "old_production_day": null,
           "outage_scenario": null,
           "plant_id": 1,
@@ -3704,6 +4271,7 @@
           "production_by_upload": false,
           "provisional_record_days": null,
           "readings_unavailable": false,
+          "refresh_state": "none",
           "region_id": 1,
           "result": null,
           "retrospective": null,
@@ -3712,9 +4280,7 @@
           "tenant_id": 1,
           "timezone": "Europe/Istanbul",
           "unavailable_reason": "forecast_unavailable",
-          "workspace_name": "Tenant",
-          "forecasts_off_since": null,
-          "last_mail": null
+          "workspace_name": "Tenant"
         }
       ],
       "/api/tenants/1/regions/1/plants/1/outage-candidates/": [
@@ -3876,7 +4442,7 @@
               ],
               [
                 "Period",
-                "2026-11-08–2026-11-08",
+                "2026-11-08\u20132026-11-08",
                 null,
                 null,
                 null,
@@ -3894,7 +4460,7 @@
               ],
               [
                 "Coverage",
-                "0 days · 0 of 11 hours",
+                "0 days \u00b7 0 of 11 hours",
                 null,
                 null,
                 null,
@@ -3992,7 +4558,7 @@
                 "End",
                 "Actual (MWh)",
                 "Pyracast (MWh)",
-                "Pyracast − actual (MWh)",
+                "Pyracast \u2212 actual (MWh)",
                 "Status",
                 "Provisional",
                 "Forecast time"
@@ -4510,6 +5076,7 @@
           "enabled": true,
           "files_plan": true,
           "first_email": null,
+          "forecasts_off_since": null,
           "hide_recipients": false,
           "include_workspace_members": true,
           "language": "tr",
@@ -4522,8 +5089,7 @@
           "send_time": "09:00",
           "state": "sending",
           "updates": "plan",
-          "workspace_member_count": 1,
-          "forecasts_off_since": null
+          "workspace_member_count": 1
         }
       ],
       "/api/tenants/1/regions/2/reminders/": [
@@ -4534,6 +5100,7 @@
           "enabled": true,
           "files_plan": true,
           "first_email": null,
+          "forecasts_off_since": null,
           "hide_recipients": true,
           "include_workspace_members": false,
           "language": "en",
@@ -4546,8 +5113,7 @@
           "send_time": "09:00",
           "state": "waiting_for_approval",
           "updates": "plan",
-          "workspace_member_count": 1,
-          "forecasts_off_since": null
+          "workspace_member_count": 1
         }
       ],
       "/api/tenants/1/registered-plants/?name=solar": [
@@ -4655,7 +5221,7 @@
                 "id": 1,
                 "market_code": {
                   "code": "40W000000000001A",
-                  "registered_name": "EPİAŞ"
+                  "registered_name": "EP\u0130A\u015e"
                 },
                 "name": "Plant",
                 "parameters": {

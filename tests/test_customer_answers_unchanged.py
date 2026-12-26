@@ -14,7 +14,7 @@ from openpyxl import load_workbook
 from pyracast.accounts.invitations import compose_invitation
 from pyracast.accounts.models import InvitationDeliveryStatus, WorkspaceInvitation
 from pyracast.api.permissions import ROUTE_POLICIES, TENANT
-from pyracast.plants.comparison_workbook import XLSX_MIME
+from pyracast.plants.excel import XLSX_MIME
 from tests.support.domain import NOW
 from tests.support.workspace_screens import WorkspaceScreens, client_for, workspace_screens
 
@@ -43,7 +43,7 @@ def body(response: Any) -> Any:
     if response.get("Content-Type") == XLSX_MIME:
         return [
             [sheet.title, [list(row) for row in sheet.iter_rows(values_only=True)]]
-            for sheet in load_workbook(BytesIO(response.content)).worksheets
+            for sheet in load_workbook(BytesIO(response.getvalue())).worksheets
         ]
     return response.json() if response.content else None
 
