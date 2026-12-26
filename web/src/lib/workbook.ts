@@ -3,6 +3,7 @@ import writeExcelFile, {
 } from "write-excel-file/universal-single-thread";
 import { brand } from "@/styles/tokens";
 import type { Sheet, SheetCell } from "./export-file";
+import { conformance } from "./workbook-conformance";
 
 const DAY_FORMAT = "yyyy-mm-dd";
 const MOMENT_FORMAT = "yyyy-mm-dd hh:mm";
@@ -99,9 +100,9 @@ export function workbookBlob({ header, rows }: Sheet): Promise<Blob> {
         wrap: true,
         alignVertical: "center" as const,
     }));
-    return writeExcelFile([titles, ...rows.map((row) => row.map(written))], {
-        sheet: "Pyracast",
-        columns,
-        stickyRowsCount: 1,
-    }).toBlob();
+    return writeExcelFile(
+        [titles, ...rows.map((row) => row.map(written))],
+        { sheet: "Pyracast", columns, stickyRowsCount: 1 },
+        { fontFamily: "Arial", fontSize: 11, features: [conformance] },
+    ).toBlob();
 }

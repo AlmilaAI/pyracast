@@ -8,9 +8,6 @@ from openpyxl import load_workbook
 
 from pyracast.plants.capacity import Row
 
-# The browser writer names no default style; Excel and the upload fall back to their own.
-pytestmark = pytest.mark.filterwarnings("ignore:Workbook contains no default style")
-
 SAMPLES = Path(__file__).parent / "fixtures" / "browser_exports"
 DAYS: dict[str, dict[str, Any]] = json.loads((SAMPLES / "production.json").read_text())
 
