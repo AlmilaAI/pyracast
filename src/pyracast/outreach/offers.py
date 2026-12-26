@@ -29,6 +29,7 @@ from pyracast.outreach.models import (
 from pyracast.outreach.offer_document import Seller
 from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.people import own_addresses, recipients_of
+from pyracast.outreach.refusals import mail_outcome
 from pyracast.outreach.wording import name_key
 from pyracast.plants.models import Plant
 from pyracast.regions.models import AuditAction, AuditEvent, Region, active_region
@@ -87,7 +88,7 @@ def obstacle(mail: OutreachMail, now: datetime) -> HeldBack | None:
     if offer.issued_on is not None and offer.seller_mailbox != mailbox.address():
         return HeldBack.NOT_CONNECTED
     if mail.kind == OutreachKind.REMINDER and (
-        offer.state != OfferState.OPEN or offer.mail.outcome != ""
+        offer.state != OfferState.OPEN or mail_outcome(offer.mail)
     ):
         return HeldBack.OFFER_ANSWERED
     return None
