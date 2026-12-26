@@ -93,6 +93,7 @@ def controller_config(root: Path, manager: pytest.PytestPluginManager) -> Mock:
         pluginmanager=manager,
         rootpath=root,
         args=[],
+        getoption=Mock(return_value=None),
         getini=Mock(side_effect={"testpaths": [], "python_files": ["test_*.py"]}.__getitem__),
         hook=Mock(),
     )
@@ -188,6 +189,48 @@ def test_tracked_durations_weigh_modules_and_their_slow_tests() -> None:
     assert all(name.startswith("tests/") for name in durations)
     assert {name for name in map(module_of, durations) if name.endswith(".py")} <= durations.keys()
     assert all(type(seconds) in {int, float} for seconds in durations.values())
+
+
+def test_the_parts_of_a_collected_suite_run_every_kept_test_exactly_once(tmp_path: Path) -> None:
+    project = Path(__file__).resolve().parents[1]
+    (tmp_path / "pytest.ini").write_text(
+        "[pytest]\nmarkers =\n    browser\n    other\n", encoding="utf-8"
+    )
+    for name in ("test_b", "test_a"):
+        (tmp_path / f"{name}.py").write_text(
+            "import pytest\n"
+            + "".join(f"@pytest.mark.browser\ndef test_{number}(): pass\n" for number in (3, 1, 2))
+            + "@pytest.mark.other\ndef test_left_out(): pass\n",
+            encoding="utf-8",
+        )
+
+    def part(value: str) -> subprocess.CompletedProcess[str]:
+        command = [sys.executable, "-m", "pytest", "-p", "scripts.pytest_shard", f"--part={value}"]
+        return subprocess.run(  # noqa: S603 -- this interpreter's pytest on the files above.
+            [*command, "-m", "browser", "-v"],
+            cwd=tmp_path,
+            env=os.environ
+            | {
+                "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+                "PYTEST_ADDOPTS": "",
+                "PYTHONPATH": str(project),
+            },
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    ran: list[str] = []
+    for index in (1, 2, 3, 4):
+        result = part(f"{index}/4")
+        assert result.returncode == 0, result.stdout + result.stderr
+        ran.extend(re.findall(r"^(test_\w\.py::test_\w+) PASSED", result.stdout, re.MULTILINE))
+
+    assert sorted(ran) == [f"test_{module}.py::test_{n}" for module in "ab" for n in (1, 2, 3)]
+    empty = part("7/7")
+    assert empty.returncode != 0
+    assert "The test part is empty" in empty.stderr
 
 
 def test_shard_inventory_takes_every_test_file_but_the_browser_scenarios(tmp_path: Path) -> None:
@@ -1762,7 +1805,6 @@ def test_the_closer_reports_coverage_while_tests_failed(
     assert (tmp_path / "coverage.xml").is_file()
     assert set(read_manifest(tmp_path / "test-results.json")) == set(CLOSER_NODES)
     assert not (tmp_path / "test-durations.json").exists()
-    assert step_file(tmp_path, "output").splitlines() == ["failed-tests=2"]
     assert red in step_file(tmp_path, "summary.md")
 
 
@@ -1858,7 +1900,6 @@ def test_combined_coverage_below_the_floor_still_writes_the_report(
 
     assert (tmp_path / "coverage.xml").is_file()
     assert (tmp_path / "test-durations.json").is_file()
-    assert step_file(tmp_path, "output").splitlines() == ["failed-tests=0"]
 
 
 UNBOUNDED_TABLES = {

@@ -264,14 +264,18 @@ def test_a_draft_job_name_is_never_the_name_of_a_job_of_the_full_run() -> None:
 
 
 OWN_STEPS = {
-    "static": [],
+    # The draft runs the whole static gate in one job; the full run gives the web's part its own.
+    "static": ["Run source checks"],
     "python_part": ["Run the changed Python tests"],
     "web_part": [
         "Build the app for the changed specs",
         "Run the changed specs",
         "Upload Playwright failure traces",
     ],
-    "browser_scenarios": ["Run the changed browser scenarios against Django and PostgreSQL"],
+    "browser_scenarios": [
+        "Run the changed browser scenarios against Django and PostgreSQL",
+        "Upload Playwright failure traces",
+    ],
 }
 
 

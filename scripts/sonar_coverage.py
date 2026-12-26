@@ -14,8 +14,8 @@ from deploy.release_authorization import UnprovenError
 def select_reports(facts: Mapping[str, Any], root: Path, sha: str) -> dict[str, int]:
     proof = release_authorization.prove_landing(root, facts, sha)
     candidate = release_authorization.covering_run(facts, proof)
-    python, web = release_authorization.coverage_artifacts(candidate)
-    return {"run": int(candidate["run"]["id"]), "python": python, "web": web}
+    web = release_authorization.web_coverage_artifact(candidate)
+    return {"run": int(candidate["run"]["id"]), "web": web}
 
 
 def main() -> None:
@@ -26,10 +26,7 @@ def main() -> None:
         reports = select_reports(facts, Path.cwd(), sha)
     except (UnprovenError, ValueError) as error:
         raise SystemExit(f"Cannot analyse main at {sha}: {error}") from error
-    print(
-        f"Using Python artifact {reports['python']} and web artifact {reports['web']} "
-        f"from CI run {reports['run']} for main at {sha}."
-    )
+    print(f"Using web artifact {reports['web']} from CI run {reports['run']} for main at {sha}.")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         for name, identifier in reports.items():
             print(f"{name}={identifier}", file=output)
@@ -47,9 +44,8 @@ def _stage_report(directory: Path, target: Path) -> None:
             shutil.copyfileobj(source, output)
 
 
-def stage_reports(downloads: Path, root: Path) -> None:
+def stage_report(downloads: Path, root: Path) -> None:
     try:
-        _stage_report(downloads / "sonar-python", root / "coverage.xml")
         _stage_report(downloads / "sonar-web", root / "web/coverage/lcov.info")
     except (BadZipFile, OSError, ValueError) as error:
         raise SystemExit(f"Cannot stage Sonar coverage: {error}") from error
@@ -59,6 +55,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--stage", action="store_true")
     if parser.parse_args().stage:
-        stage_reports(Path(os.environ["RUNNER_TEMP"]), Path.cwd())
+        stage_report(Path(os.environ["RUNNER_TEMP"]), Path.cwd())
     else:
         main()

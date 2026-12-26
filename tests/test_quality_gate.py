@@ -12,6 +12,7 @@ import pytest
 
 from scripts import check
 from scripts.check_stages import run_command
+from scripts.check_web import web_static_stages
 from tests.support.locked_scripts import run_web_check_script
 
 
@@ -132,6 +133,22 @@ def test_static_only_runs_every_check_except_pytest(monkeypatch: pytest.MonkeyPa
     assert commands == full_run[:-2]
 
 
+def test_the_web_static_checks_left_out_are_those_of_their_own_script(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commands = record_runs(monkeypatch, "npm")
+    assert check.main(["--static-only"]) == 0
+    whole = list(commands)
+    commands.clear()
+
+    assert check.main(["--static-only", "--without-web-static"]) == 0
+
+    assert any("generate_api_schema.py" in " ".join(command) for command in commands)
+    left_out = [command for command in whole if command not in commands]
+    assert left_out == [stage.command for stage in web_static_stages("npm")]
+    assert len(whole) == len(commands) + len(left_out)
+
+
 def test_each_checkout_type_checks_with_its_own_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     environments = record_commands(monkeypatch, 4, 8)
     monkeypatch.setenv("MYPY_CACHE_DIR", "/shared/cache")
@@ -210,6 +227,7 @@ def test_shard_runs_receive_pytest_arguments_after_a_double_dash(
     "argv",
     [
         ["--static-only", "--tests-only"],
+        ["--without-web-static"],
         ["--static-only", "--", "-x"],
         ["--static-only", "--shard", "1/2", "--shard-output", "out"],
         ["--tests-only", "--combine-shards", "one"],

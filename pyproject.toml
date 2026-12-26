@@ -111,7 +111,6 @@ line-length = 100
 "scripts/ci_summary.py" = "py312"
 "scripts/draft_tests.py" = "py312"
 "scripts/merge_queue.py" = "py312"
-"scripts/same_tree.py" = "py312"
 "scripts/sonar_coverage.py" = "py312"
 "scripts/sonar_main.py" = "py312"
 "scripts/watch_market_rules.py" = "py312"
