@@ -32,7 +32,7 @@ cp -R /source/systemd /source/gateway /source/postgres /source/rabbitmq /fixture
 export LIGHT='Light release: only the application containers are replaced.'
 # The installer's look for running api one-offs, as the docker mock receives it.
 export ONE_OFF_SCAN='ps --filter label=com.docker.compose.project=pyracast --filter label=com.docker.compose.service=api --filter label=com.docker.compose.oneoff=True --format {{.Names}} {{.Label "pyracast.rehearsal"}}'
-units=(pyracast-backup.service pyracast-backup.timer pyracast-rehearsal.service pyracast-rehearsal.timer pyracast-release-recovery.service pyracast-release-recovery.timer pyracast-watchdog.service pyracast-watchdog.timer)
+units=(pyracast-backup.service pyracast-backup.timer pyracast-content.service pyracast-content.timer pyracast-rehearsal.service pyracast-rehearsal.timer pyracast-release-recovery.service pyracast-release-recovery.timer pyracast-watchdog.service pyracast-watchdog.timer)
 # State model: host.json names the runtime secret "new-runtime"; the serving release staged the
 # earlier "old-runtime". /role holds the secret the runtime role's password was last set to, and
 # /app-running exists while API and web containers run.

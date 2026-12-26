@@ -1,0 +1,41 @@
+[Unit]
+Description=Pyracast verified content package sync
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/var/lib/pyracast
+ConditionPathExists=/opt/pyracast/current/deploy/content_sync.py
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/pyracast/current/deploy/content_sync.py sync
+# 75 means upstream was temporarily unavailable; current content stays untouched.
+SuccessExitStatus=75
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/var/lib/pyracast/content
+InaccessiblePaths=-/etc/pyracast -/run/pyracast -/var/lib/pyracast/postgres -/var/lib/pyracast/rabbitmq -/var/lib/pyracast/gateway -/var/lib/pyracast/reset
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+Nice=10
+MemoryMax=128M
+CPUQuota=50%
+TimeoutStartSec=120

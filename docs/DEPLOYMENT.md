@@ -181,6 +181,7 @@ initialize a new data directory.
 | `pyracast_backup_setting_invalid` | `daily_backups` in `/etc/pyracast/host.json` is not a boolean | The file and `backup_daily_tier` in Terraform | Rerun the startup script, which rewrites it |
 | `pyracast_backup_daily_copied` | The day's first backup was copied under `daily/` | None | None |
 | `pyracast_backup_daily_copy_failed` | The hourly dump succeeded, its daily copy did not | The bucket and its IAM | The next hourly backup retries the same UTC day |
+| `pyracast_content_sync_unhealthy` | Content sync timer stopped or last successful check was over 10 minutes ago (`reason`) | `systemctl status pyracast-content.timer`, `journalctl -u pyracast-content.service` | Fix the cause; `systemctl enable --now pyracast-content.timer` |
 | `pyracast_rehearsal_passed` | A restore rehearsal passed | None | None |
 | `pyracast_rehearsal_failed` | A rehearsal failed in `step`; `pyracast_rehearsal_unhealthy` follows | `journalctl -u pyracast-rehearsal.service` | Fix the step; `systemctl start pyracast-rehearsal.service` |
 | `pyracast_rehearsal_unhealthy` | The last rehearsal failed or none passed recently | `/var/lib/pyracast/last-rehearsal.json` | As for `pyracast_rehearsal_failed` |

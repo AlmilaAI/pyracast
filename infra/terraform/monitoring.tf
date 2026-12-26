@@ -84,6 +84,7 @@ locals {
     backup            = { event = "pyracast_backup_failed", description = "A database backup failed, or none was verified within 90 minutes of the last one or of a maintenance's end." }
     backup_setting    = { event = "pyracast_backup_setting_invalid", description = "daily_backups in the host configuration is neither true nor false; an hourly backup run ends failed." }
     backup_daily_copy = { event = "pyracast_backup_daily_copy_failed", description = "The hourly backup succeeded, but its daily copy failed." }
+    content_sync      = { event = "pyracast_content_sync_unhealthy", description = "The content sync timer is inactive or has not completed a successful check within ten minutes." }
     rehearsal         = { event = "pyracast_rehearsal_unhealthy", description = "The restore rehearsal failed or none passed within eight days." }
     runtime           = { event = "pyracast_runtime_unhealthy", description = "A service stays unhealthy and the watchdog does not heal it: the heal failed, three heals within an hour were spent, or it is not restarted (heal and reason say which); or pyracast.service is stopped outside a release." }
     delivery          = { event = "pyracast_delivery_unhealthy", description = "Delivery checks have failed for twenty minutes; the line names them in checks, with their counts.", rate_limit = "14400s", label = "checks", label_title = "Checks" }

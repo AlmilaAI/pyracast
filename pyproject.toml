@@ -80,6 +80,7 @@ line-length = 100
 [tool.ruff.per-file-target-version]
 "deploy/backup.py" = "py312"
 "deploy/bootstrap_database.py" = "py312"
+"deploy/content_sync.py" = "py312"
 "deploy/edge_gate.py" = "py312"
 "deploy/host.py" = "py312"
 "deploy/host_contract.py" = "py312"
@@ -105,6 +106,7 @@ line-length = 100
 "deploy/runtime_secrets.py" = "py312"
 "deploy/watchdog.py" = "py312"
 "scripts/ci_result.py" = "py312"
+"scripts/publish_content.py" = "py312"
 "scripts/ci_summary.py" = "py312"
 "scripts/draft_tests.py" = "py312"
 "scripts/merge_queue.py" = "py312"
