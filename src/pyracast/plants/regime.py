@@ -119,6 +119,8 @@ class InitialRegime:
     feeds_consumer_at_connection_point: bool | None = None
     connection_power_mw: float | None = None
     seller_source: str = ValueSource.DECLARED
+    scheme: str | None = None
+    scheme_ends_on: date | None = None
 
 
 @dataclass(frozen=True)
@@ -432,6 +434,19 @@ def check_initial_regime(initial: InitialRegime) -> None:
         raise DomainError(ErrorCode.INVALID_REQUEST, SELLER_OTHER_REQUIRED, field="seller_other")
     if initial.seller != SellerKind.OTHER and cleaned_other is not None:
         raise DomainError(ErrorCode.INVALID_REQUEST, OTHER_SELLER_ONLY_FIELD, field="seller_other")
+    if initial.scheme is not None:
+        licensed = initial.licence_kind == LicenceKind.LICENSED
+        allowed = LICENSED_SCHEMES if licensed else UNLICENSED_SCHEMES
+        if initial.scheme not in allowed:
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                LICENSED_SCHEME_ERROR if licensed else UNLICENSED_SCHEME_ERROR,
+                field="scheme",
+            )
+    if initial.scheme_ends_on is not None and initial.scheme not in ENDING_SCHEMES:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, ENDING_SCHEME_ONLY_FIELD, field="scheme_ends_on"
+        )
 
 
 def _check_single_row(row: RegimeRow) -> None:
@@ -684,6 +699,8 @@ def declare_initial_regime(
         licence_kind=initial.licence_kind,
         seller=initial.seller,
         seller_other=initial.seller_other,
+        scheme=initial.scheme,
+        scheme_ends_on=initial.scheme_ends_on,
         grid_level=grid_level,
         feeds_consumer_at_connection_point=initial.feeds_consumer_at_connection_point,
         connection_power_mw=initial.connection_power_mw,

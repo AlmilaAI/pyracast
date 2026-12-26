@@ -1876,6 +1876,8 @@ PLANT_VALUES = (
     "/seller_other",
     "/production_start",
     "/eic",
+    "/eic_registered_name",
+    "/scheme_ends_on",
     "/array_overrides/*/position",
     "/array_overrides/*/dc_share",
 )
@@ -1895,6 +1897,7 @@ def _plant_value(pointer: str) -> str:
         "/mount_other": TEXT,
         "/seller_other": TEXT,
         "/eic": MARKET_CODE,
+        "/eic_registered_name": TEXT,
         "/array_overrides/*/position": AMOUNT,
         "/array_overrides/*/dc_share": AMOUNT,
     }.get(pointer, TIME)

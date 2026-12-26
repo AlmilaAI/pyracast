@@ -352,6 +352,9 @@ def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
                 ProductionDataRemedy.MARKET_CODE_CHECKING: _(
                     "No production data yet (checking market code)."
                 ),
+                ProductionDataRemedy.MARKET_CODE_CHECKING_AGREED: _(
+                    "No production data yet (checking agreed market code)."
+                ),
                 ProductionDataRemedy.MARKET_CODE_CONNECTING: _(
                     "No production data yet (connecting market code)."
                 ),

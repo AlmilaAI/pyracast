@@ -419,14 +419,27 @@ export function PlantCode({
             const code = proposal.code;
             let message: ReactNode;
             switch (proposal.state) {
-                case "checking":
+                case "checking": {
+                    const agreedName =
+                        proposal.agreed_registered_name?.trim() ?? "";
                     message = line(
-                        t(connected ? "checkingConnected" : "checkingEmpty", {
-                            code,
-                        }),
+                        agreedName
+                            ? t(
+                                  connected
+                                      ? "checkingAgreedConnected"
+                                      : "checkingAgreedEmpty",
+                                  { code, name: agreedName },
+                              )
+                            : t(
+                                  connected
+                                      ? "checkingConnected"
+                                      : "checkingEmpty",
+                                  { code },
+                              ),
                         true,
                     );
                     break;
+                }
                 case "not_found":
                     message = (
                         <>

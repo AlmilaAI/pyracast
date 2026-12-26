@@ -81,6 +81,7 @@ from pyracast.plants.models import (
     Plant,
     PlantConfiguration,
     ProductionObservation,
+    SchemeKind,
     SellerKind,
     StorageCoupling,
     ThermalClass,
@@ -224,6 +225,13 @@ class ExportLimitOperationField(FiniteFloat):
 
 class PlantInput(PlantParametersInput):
     eic = DeclaredEicField(required=False, allow_blank=True)
+    eic_registered_name = serializers.CharField(
+        max_length=300, required=False, allow_blank=True, allow_null=True, default=""
+    )
+    scheme = serializers.ChoiceField(
+        choices=SchemeKind.choices, required=False, allow_null=True, default=None
+    )
+    scheme_ends_on = serializers.DateField(required=False, allow_null=True, default=None)
     dc_capacity_mw = CapacityValueField()
     export_limit_mw = CapacityValueField()
     capacities_from = serializers.DateField(required=False)
@@ -295,6 +303,13 @@ class PlantRegistrationInput(InputSerializer):
         max_length=200, required=False, allow_blank=True, allow_null=True, default=""
     )
     eic = DeclaredEicField(required=False, allow_blank=True)
+    eic_registered_name = serializers.CharField(
+        max_length=300, required=False, allow_blank=True, allow_null=True, default=""
+    )
+    scheme = serializers.ChoiceField(
+        choices=SchemeKind.choices, required=False, allow_null=True, default=None
+    )
+    scheme_ends_on = serializers.DateField(required=False, allow_null=True, default=None)
     dc_capacity_mw = CapacityValueField()
     permitted_power_mw = OptionalPowerField(required=False, default=None)
     inverter_capacity_mw = OptionalPowerField(required=False, default=None)
@@ -348,6 +363,9 @@ class PlantRegistrationInput(InputSerializer):
             seller=data.get("seller"),
             seller_other=data.get("seller_other") or "",
             eic=data.get("eic") or "",
+            eic_registered_name=data.get("eic_registered_name") or "",
+            scheme=data.get("scheme"),
+            scheme_ends_on=data.get("scheme_ends_on"),
             dc_capacity_mw=data["dc_capacity_mw"],
             permitted_power_mw=data.get("permitted_power_mw"),
             inverter_capacity_mw=data.get("inverter_capacity_mw"),

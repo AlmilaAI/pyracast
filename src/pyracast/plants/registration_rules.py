@@ -7,7 +7,7 @@ from math import isfinite
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
-from pyracast.errors import DomainError, ErrorCode
+from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
 from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
 from pyracast.plants.capacity import (
     ARRAY_SHARES_SUM,
@@ -33,11 +33,17 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.parameters import without_negative_zero
 from pyracast.plants.regime import (
+    ENDING_SCHEME_ONLY_FIELD,
+    ENDING_SCHEMES,
     LICENSED_ONLY_FIELD,
+    LICENSED_SCHEME_ERROR,
+    LICENSED_SCHEMES,
     LICENSED_SELLER_ERROR,
     LICENSED_SELLERS,
     OTHER_SELLER_ONLY_FIELD,
     SELLER_OTHER_REQUIRED,
+    UNLICENSED_SCHEME_ERROR,
+    UNLICENSED_SCHEMES,
     default_unlicensed_grid_level,
 )
 
@@ -171,6 +177,9 @@ class RegistrationAnswers:
     seller: str | None = None
     seller_other: str | None = None
     eic: str = ""
+    eic_registered_name: str = ""
+    scheme: str | None = None
+    scheme_ends_on: date | None = None
     permitted_power_mw: float | None = None
     inverter_capacity_mw: float | None = None
     zero_export_device: str | None = None
@@ -199,6 +208,9 @@ class BuiltRegistration:
     grid_level: str | None = None
     grid_level_source: str | None = None
     eic: str = ""
+    eic_registered_name: str = ""
+    scheme: str | None = None
+    scheme_ends_on: date | None = None
     not_known: tuple[RegistrationNotKnown, ...] = ()
     warnings: tuple[RegistrationWarning, ...] = ()
 
@@ -508,6 +520,7 @@ def build_registration(
     connection_power_mw: float | None = None
 
     cleaned_eic = answers.eic.strip()
+    cleaned_eic_registered_name = answers.eic_registered_name.strip()
     cleaned_seller_other = (answers.seller_other or "").strip() or None
 
     if answers.licence_choice == RegistrationLicenceChoice.LICENSED:
@@ -515,6 +528,8 @@ def build_registration(
             raise DomainError(
                 ErrorCode.INVALID_REQUEST, ZERO_EXPORT_OWN_SITE_ONLY, field="zero_export_device"
             )
+        if cleaned_eic_registered_name and not cleaned_eic:
+            raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="eic_registered_name")
         seller, seller_source, seller_other = _licensed_seller(answers.seller, cleaned_seller_other)
         licence_kind = LicenceKind.LICENSED
         consumer_at_point: bool | None = None
@@ -534,6 +549,10 @@ def build_registration(
             )
         if cleaned_eic:
             raise DomainError(ErrorCode.INVALID_REQUEST, LICENSED_ONLY_FIELD, field="eic")
+        if cleaned_eic_registered_name:
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST, LICENSED_ONLY_FIELD, field="eic_registered_name"
+            )
         licence_kind = LicenceKind.UNLICENSED
         seller_other = None
         grid_level, grid_level_source = default_unlicensed_grid_level()
@@ -565,6 +584,20 @@ def build_registration(
             else:
                 export_limit_mw = None
                 seller = SellerKind.INCUMBENT_SUPPLIER
+
+    if answers.scheme is not None:
+        licensed = licence_kind == LicenceKind.LICENSED
+        allowed_schemes = LICENSED_SCHEMES if licensed else UNLICENSED_SCHEMES
+        if answers.scheme not in allowed_schemes:
+            raise DomainError(
+                ErrorCode.INVALID_REQUEST,
+                LICENSED_SCHEME_ERROR if licensed else UNLICENSED_SCHEME_ERROR,
+                field="scheme",
+            )
+    if answers.scheme_ends_on is not None and answers.scheme not in ENDING_SCHEMES:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, ENDING_SCHEME_ONLY_FIELD, field="scheme_ends_on"
+        )
 
     candidate_row = Row(
         entry=1,
@@ -613,6 +646,9 @@ def build_registration(
         grid_level=grid_level,
         grid_level_source=grid_level_source,
         eic=cleaned_eic,
+        eic_registered_name=cleaned_eic_registered_name,
+        scheme=answers.scheme,
+        scheme_ends_on=answers.scheme_ends_on,
         not_known=tuple(not_known),
         warnings=tuple(warnings),
     )
