@@ -848,6 +848,11 @@ class ForecastTimeField(SingleQueryValue, serializers.RegexField):
     pass
 
 
+class PlantExportQuery(InputSerializer):
+    start_date = serializers.DateField(required=False)
+    end_date = serializers.DateField(required=False)
+
+
 class PerformanceQuery(InputSerializer):
     start_date = serializers.DateField(required=False)
     end_date = serializers.DateField(required=False)

@@ -115,6 +115,7 @@ class WorkspaceScreens:
             REGION + "reminders/": (paths["email"], paths["hidden_email"]),
             PLANT + "code/": (plant + "code/",),
             PLANT + "days/": (plant + "days/",),
+            PLANT + "export/": (plant + "export/",),
             PLANT + "forecast/": (paths["forecast"],),
             PLANT + "outage-candidates/": (paths["candidates"],),
             PLANT + "outages/": (paths["outages"],),

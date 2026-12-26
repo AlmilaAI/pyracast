@@ -788,6 +788,20 @@ def _measured_in_workbook(workbook: Any) -> MeasuredDays:
     )
 
 
+def _measured_in_plant_export(workbook: Any) -> MeasuredDays:
+    hourly, daily, _outages, facts = workbook["sheets"]
+    assert facts[1][1]
+    day_dates = [
+        row[0].date().isoformat() if isinstance(row[0], datetime) else row[0].isoformat()
+        for row in daily[1:]
+        if row and row[0] is not None
+    ]
+    return _by_day(
+        day_dates,
+        ((row[0].date().isoformat(), row[3]) for row in hourly[1:] if row[3] is not None),
+    )
+
+
 def _metered_days(objects: WorkspaceObjects) -> MeasuredDays:
     hourly = objects.hourly_meter_mwh
     # The meter records every hour of the metered day and nothing on the next.
@@ -1709,6 +1723,9 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         ),
         by_input={"body:/previous_answer_id": INCIDENT_REVISION_CHANGED},
     ),
+    (PLANT + "export/", "GET"): read(
+        PLANT_SLOTS, metered(_measured_in_plant_export), build=query(lambda _pair, _values: PERIOD)
+    ),
     (PLANT + "performance/", "GET"): read(
         PLANT_SLOTS, metered(_measured_in_report), build=query(lambda _pair, _values: PERIOD)
     ),
@@ -2004,6 +2021,8 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
         _body({"/expected_revision": VERSION, "/ends_at": TIME, "/stations_back/*": STATION}),
     ),
     (OUTAGE + "still-open/", "POST", "body:/expected_revision"): VERSION,
+    (PLANT + "export/", "GET", "query:start_date"): TIME,
+    (PLANT + "export/", "GET", "query:end_date"): TIME,
     **{
         (route, "GET", pointer): TIME
         for route in REPORTS

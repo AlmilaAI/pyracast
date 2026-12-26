@@ -1,11 +1,12 @@
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
+from io import BytesIO
 from math import ceil
 from threading import Lock
 from typing import Any, cast
 
-from django.db.models import Model, QuerySet
-from django.http import HttpResponse
+from django.db.models import Model, Q, QuerySet
+from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.http import content_disposition_header
@@ -27,6 +28,9 @@ from pyracast.api.errors import current_on_conflict
 from pyracast.api.parsers import DecimalJSONParser
 from pyracast.background.failures import limited_read
 from pyracast.change_requests.queries import with_own_pending_requests
+from pyracast.incidents.models import IncidentStatus, PlantIncident
+from pyracast.metering.code_state import is_operator_hold
+from pyracast.metering.models import EpiasConnection
 from pyracast.metering.official_schedules import (
     official_schedule_configured,
     official_schedule_hours,
@@ -59,6 +63,11 @@ from pyracast.plants.models import Plant
 from pyracast.plants.performance import comparison_payload, plant_production_comparison
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.plant_days import plant_days
+from pyracast.plants.plant_export import ExportMarketCode, ExportOutage, plant_export_data
+from pyracast.plants.plant_export_workbook import (
+    plant_export_filename,
+    write_plant_export_workbook,
+)
 from pyracast.plants.production import production_history
 from pyracast.plants.production_changes import (
     ProductionChange,
@@ -75,6 +84,7 @@ from pyracast.plants.serializers import (
     PerformanceQuery,
     PlantConflict,
     PlantDaysOutput,
+    PlantExportQuery,
     PlantForecastIntervalInput,
     PlantForecastOutput,
     PlantForecastQuery,
@@ -381,6 +391,92 @@ class PlantForecastView(ScopedView[Plant]):
 # One days read at a time leaves the process's other thread (deploy/gunicorn_conf.py) to the rest.
 _days_read = Lock()
 DAYS_READ_RETRY_SECONDS = 5
+
+
+# One plant export at a time leaves the process's other thread (deploy/gunicorn_conf.py) free.
+_plant_export = Lock()
+PLANT_EXPORT_RETRY_SECONDS = 5
+
+
+def _incident_status(row: PlantIncident, now: datetime) -> str:
+    if row.cancelled_at is not None:
+        return IncidentStatus.CANCELLED
+    if row.ends_at is not None and row.ends_at <= now:
+        return IncidentStatus.RESOLVED
+    if row.starts_at > now:
+        return IncidentStatus.PLANNED
+    return IncidentStatus.ACTIVE
+
+
+def _export_outages(
+    plant_id: int,
+    start_utc: datetime | None,
+    end_utc: datetime | None,
+    now: datetime,
+) -> tuple[ExportOutage, ...]:
+    rows = PlantIncident.objects.filter(plant_id=plant_id)
+    if start_utc is not None and end_utc is not None:
+        rows = rows.filter(starts_at__lt=end_utc).filter(
+            Q(ends_at__isnull=True) | Q(ends_at__gt=start_utc)
+        )
+    return tuple(
+        ExportOutage(
+            title=row.title,
+            kind=row.kind,
+            status=_incident_status(row, now),
+            starts_at=row.starts_at,
+            ends_at=row.ends_at,
+            effect=row.effect,
+            stations_out=tuple(row.stations_out),
+            available_dc_mw=row.available_dc_mw,
+            notes=row.notes,
+        )
+        for row in rows.order_by("starts_at", "pk")
+    )
+
+
+def _export_market_code(plant: Plant) -> ExportMarketCode | None:
+    try:
+        connection = plant.epiasconnection
+    except EpiasConnection.DoesNotExist:
+        return None
+    if not connection.enabled and not is_operator_hold(connection):
+        return None
+    return ExportMarketCode(code=connection.eic, registered_name=connection.name)
+
+
+class PlantExportView(ScopedView[Plant]):
+    content_negotiation_class = WorkbookNegotiation
+
+    @extend_schema(parameters=[PlantExportQuery], responses={(200, XLSX_MIME): OpenApiTypes.BINARY})
+    def get(self, request: Request, **_kwargs: Any) -> FileResponse:
+        if not _plant_export.acquire(blocking=False):
+            raise Throttled(wait=PLANT_EXPORT_RETRY_SECONDS)
+        output = BytesIO()
+        try:
+            scope = self.scope()
+            query = PlantExportQuery(data=request.query_params)
+            query.is_valid(raise_exception=True)
+            result = plant_export_data(
+                *scope,
+                official_plan_read=OFFICIAL_PLAN_READ,
+                pending_calls=due_call_keys,
+                outages_reader=_export_outages,
+                market_code_reader=_export_market_code,
+                **query.validated_data,
+            )
+            write_plant_export_workbook(result, output)
+            output.seek(0)
+        finally:
+            _plant_export.release()
+        response = FileResponse(
+            output,
+            as_attachment=True,
+            filename=plant_export_filename(result),
+            content_type=XLSX_MIME,
+        )
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class PlantDaysView(ScopedView[Plant]):

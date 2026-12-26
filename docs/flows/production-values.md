@@ -74,8 +74,8 @@
 
 ## Download
 
-- The browser writes value `.xlsx` files (`web/src/lib/exports.ts`, `web/src/lib/workbook.ts`) in `display_units`.
-  Production cells keep the storage scale and show `hourly_decimals`; files upload back unchanged.
-  Gaps are skipped.
-- Times are plant-clock date cells; around a clock change their number format names the offset.
-- Omit provenance and internal ids.
+- Browser exports (`web/src/lib/exports.ts`, `web/src/lib/workbook.ts`) keep storage scale in
+  `display_units` so production files re-upload unchanged; gaps are skipped.
+- The server streams a multi-day plant workbook (`src/pyracast/plants/plant_export.py`,
+  `plant_export_workbook.py`) using shared formatting (`src/pyracast/plants/excel.py`).
+- Times are plant-clock dates (offset shown at clock changes); omit provenance and internal ids.

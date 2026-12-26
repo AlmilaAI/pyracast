@@ -1,0 +1,798 @@
+import time
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as clock_time
+from decimal import Decimal
+from io import BytesIO
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from django.contrib.auth.models import User
+from django.test import Client
+from openpyxl import load_workbook
+
+from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.incidents.models import IncidentKind, OutageEffect
+from pyracast.incidents.operations import save_incident
+from pyracast.local_time import local_day_bounds
+from pyracast.metering.models import EpiasConnection
+from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.plants import api as plants_api
+from pyracast.plants.capacity import Add, CapacityArray, Row
+from pyracast.plants.comparison_figure import Figure, parse_figure_intervals
+from pyracast.plants.display_units import display_units_for
+from pyracast.plants.excel import (
+    XLSX_MIME,
+    finite_float,
+    finite_scaled,
+    moment_cell,
+    new_workbook,
+    write_only_table_sheet,
+)
+from pyracast.plants.measurements import production_date_bounds
+from pyracast.plants.models import (
+    LicenceKind,
+    MeasurementBasis,
+    MountKind,
+    Plant,
+    ProductionObservation,
+    RegimeOrigin,
+    SellerKind,
+)
+from pyracast.plants.plant_export import (
+    ExportCapacityStep,
+    ExportDay,
+    ExportInterval,
+    ExportOutage,
+    ExportRegimeStep,
+    PlantExportData,
+    _mounting_of,
+)
+from pyracast.plants.plant_export_workbook import (
+    plant_export_workbook,
+    write_plant_export_workbook,
+)
+from pyracast.plants.regime import InitialRegime, declare_initial_regime
+from pyracast.regions.models import Region
+from tests.support.domain import NOW
+from tests.support.meter_periods import meter_source
+from tests.support.series_reads import (
+    HOUR,
+    SeriesReads,
+    company_plan,
+    local_day,
+    official_day,
+    official_mapping,
+    plan_day_start,
+)
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.settlement_snapshots import settlement
+from tests.support.support_visits import operator_in_visit, support_headers
+
+pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+
+ZONE = ZoneInfo("Europe/Istanbul")
+
+
+def _load(response_bytes: bytes) -> dict[str, list[list[object]]]:
+    wb = load_workbook(BytesIO(response_bytes))
+    return {
+        sheet.title: [list(row) for row in sheet.iter_rows(values_only=True)]
+        for sheet in wb.worksheets
+    }
+
+
+def test_plant_export_covers_capacity_step_outage_missing_days_and_no_plan(
+    series_reads: SeriesReads,
+) -> None:
+    # Add a second capacity step in the record so Plant facts carry both steps.
+    revision = series_reads.plant.capacity_revisions.order_by("-revision").first()
+    assert revision is not None
+    save_capacity(
+        Member(series_reads.system.member),
+        series_reads.system.tenant.pk,
+        series_reads.system.region.pk,
+        series_reads.plant.pk,
+        revision.revision,
+        Add(Row(0, local_day(-3), 76.0, 96.0, 4)),
+    )
+    declare_initial_regime(
+        series_reads.system.member,
+        series_reads.plant,
+        series_reads.system.region,
+        InitialRegime(licence_kind=LicenceKind.LICENSED, seller=SellerKind.SELF),
+        local_day(-30),
+        origin=RegimeOrigin.WORKSPACE,
+    )
+
+    # Day -5: full production + morning forecast
+    # Day -4: missing day (no readings, no forecast)
+    # Day -3: partial production (2 daylight hours) + morning forecast + full outage 11:00-13:00
+    # Day -2: retrospective forecast only (no readings)
+    # Day +1: forward live forecast
+    series_reads.meter(-5, by_hour={9: 40, 10: 55, 11: 60, 12: 58, 13: 50, 14: 35})
+    series_reads.issue(-5, power_mw=50.0)
+    day_m3 = plan_day_start(series_reads, -3)
+    cfg = series_reads.plant.current_configuration
+    assert cfg is not None
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=series_reads.plant,
+            configuration=cfg,
+            measurement_basis=cfg.measurement_basis,
+            code_run=cfg.code_run,
+            starts_at=day_m3 + hour * HOUR,
+            ends_at=day_m3 + (hour + 1) * HOUR,
+            energy_mwh=Decimal(val),
+            recorded_by=series_reads.system.member,
+            source="meter",
+        )
+        for hour, val in ((9, 38), (10, 42))
+    )
+    series_reads.issue(-3, power_mw=45.0)
+    series_reads.retrospective(-2, clock_time(9, 0), power_mw=40.0)
+    series_reads.issue(1, power_mw=52.0)
+
+    outage_day_start = plan_day_start(series_reads, -3)
+    save_incident(
+        Member(series_reads.system.member),
+        series_reads.system.tenant.pk,
+        series_reads.system.region.pk,
+        series_reads.plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="=SUM(A1:A2) inverter trip",
+        notes="+49 123 check breaker",
+        starts_at=outage_day_start + 11 * HOUR,
+        ends_at=outage_day_start + 13 * HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    # Outage outside explicit range is excluded there, but included in all-data.
+    outside_start = plan_day_start(series_reads, -20)
+    save_incident(
+        Member(series_reads.system.member),
+        series_reads.system.tenant.pk,
+        series_reads.system.region.pk,
+        series_reads.plant.pk,
+        kind=IncidentKind.MAINTENANCE,
+        title="Earlier wash",
+        notes="",
+        starts_at=outside_start + 8 * HOUR,
+        ends_at=outside_start + 10 * HOUR,
+        effect=OutageEffect.UNKNOWN,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+
+    query = {"start_date": local_day(-5).isoformat(), "end_date": local_day(1).isoformat()}
+    response = series_reads.client.get(
+        series_reads.path("export"), query, headers={"Accept-Language": "en"}
+    )
+    assert response.status_code == 200
+    assert response["Content-Type"] == XLSX_MIME
+    assert response["Cache-Control"] == "private, no-store"
+    assert ".xlsx" in response["Content-Disposition"]
+
+    wb = load_workbook(BytesIO(response.getvalue()))
+    assert wb.sheetnames == ["Hours", "Daily", "Outages", "Plant"]
+
+    hours = wb["Hours"]
+    assert hours.freeze_panes == "A2"
+    hour_headers = [hours.cell(1, col).value for col in range(1, hours.max_column + 1)]
+    assert hour_headers == [
+        "Date",
+        "Start",
+        "End",
+        "Production (MWh)",
+        "Day-before forecast (MWh)",
+        "Note",
+    ]
+    # No plan held => Plan column omitted.
+    assert not any("Plan" in str(h) for h in hour_headers)
+    # Real Excel date/time and numeric types.
+    assert hours["A2"].is_date
+    assert hours["B2"].is_date
+    assert hours["C2"].is_date
+    assert hours["D2"].data_type == "n"
+    assert hours["E2"].data_type == "n"
+
+    # Daylight only: no night hours (00:00..04:00 or 21:00..23:00).
+    hour_rows: list[list[Any]] = [list(row) for row in hours.iter_rows(min_row=2, values_only=True)]
+    assert all(isinstance(row[1], datetime) and 5 <= row[1].hour <= 19 for row in hour_rows)
+    # Missing day (-4) emits no blank rows on Hours sheet.
+    hour_dates = {row[0].date() for row in hour_rows if isinstance(row[0], datetime)}
+    assert local_day(-4) not in hour_dates
+    assert local_day(-5) in hour_dates
+    assert local_day(-3) in hour_dates
+    assert local_day(-2) in hour_dates
+    assert local_day(1) in hour_dates
+
+    # Daily sheet has every calendar day in range and reconciles with Hours sheet.
+    daily = wb["Daily"]
+    daily_rows: list[list[Any]] = [
+        list(row) for row in daily.iter_rows(min_row=2, values_only=True)
+    ]
+    assert [row[0].date() for row in daily_rows] == [
+        local_day(-5) + timedelta(days=offset) for offset in range(7)
+    ]
+    by_day = {row[0].date(): row for row in daily_rows}
+    assert by_day[local_day(-4)][1] is None
+    assert by_day[local_day(-4)][2] is None
+    assert by_day[local_day(-4)][3] == "No data"
+    assert "Incomplete production" in str(by_day[local_day(-3)][3])
+    assert "Outage" in str(by_day[local_day(-3)][3])
+    assert "Calculated afterwards" in str(by_day[local_day(-2)][3])
+
+    # Exact sum reconciliation between Hours and Daily for every day.
+    for day in hour_dates:
+        day_hours = [row for row in hour_rows if row[0].date() == day]
+        prod_sum = sum(Decimal(str(r[3])) for r in day_hours if r[3] is not None)
+        fc_sum = sum(Decimal(str(r[4])) for r in day_hours if r[4] is not None)
+        if any(r[3] is not None for r in day_hours):
+            assert Decimal(str(by_day[day][1])) == prod_sum
+        if any(r[4] is not None for r in day_hours):
+            assert Decimal(str(by_day[day][2])) == fc_sum
+
+    # Outages sheet has only the overlapping outage and keeps formula-like text safe.
+    outages = wb["Outages"]
+    assert outages.max_row == 2
+    assert outages["A2"].value == "=SUM(A1:A2) inverter trip"
+    assert outages["A2"].data_type == "s"
+    assert outages["A2"].number_format == "@"
+    assert outages["I2"].value == "+49 123 check breaker"
+    assert outages["I2"].data_type == "s"
+
+    # Plant sheet carries facts, capacity steps, and licence/sales history.
+    plant_sheet = wb["Plant"]
+    plant_rows = [list(row) for row in plant_sheet.iter_rows(values_only=True)]
+    flat_text = [str(cell) for row in plant_rows for cell in row if cell is not None]
+    assert "Capacity history" in flat_text
+    assert "Licence and sales" in flat_text
+    assert "Licensed" in flat_text
+    # Capacity step 96.0 MWp on local_day(-3) appears.
+    assert any(
+        row[0] and getattr(row[0], "date", lambda: None)() == local_day(-3) and row[1] == 96.0
+        for row in plant_rows
+    )
+
+    # All-data export (no dates) includes both outages and spans full history.
+    all_response = series_reads.client.get(
+        series_reads.path("export"), headers={"Accept-Language": "tr"}
+    )
+    assert all_response.status_code == 200
+    tr_wb = load_workbook(BytesIO(all_response.getvalue()))
+    assert tr_wb.sheetnames == ["Saatler", "Günlük", "Kesintiler", "Santral"]
+    assert tr_wb["Kesintiler"].max_row == 3
+
+
+def test_plant_export_includes_plan_from_official_or_company_source(
+    series_reads: SeriesReads,
+) -> None:
+    mapping = official_mapping(series_reads, MeasurementBasis.NET_EXPORT)
+    official_day(series_reads, mapping, -3, energy={10: 44, 11: 50, 12: 52})
+    company_plan(series_reads, -2, {10: 30, 11: 35, 12: 38})
+    series_reads.meter(-3, by_hour={10: 43, 11: 49, 12: 51})
+    series_reads.issue(-3, power_mw=48.0)
+    series_reads.meter(-2, by_hour={10: 31, 11: 34, 12: 39})
+    series_reads.issue(-2, power_mw=36.0)
+
+    EpiasConnection.objects.update_or_create(
+        plant=series_reads.plant,
+        defaults={
+            "provider_plant_id": 99,
+            "eic": "40W0000000000099",
+            "name": "Test Plant EIC",
+            "enabled": True,
+        },
+    )
+
+    response = series_reads.client.get(
+        series_reads.path("export"),
+        {"start_date": local_day(-3).isoformat(), "end_date": local_day(-2).isoformat()},
+        headers={"Accept-Language": "en"},
+    )
+    assert response.status_code == 200
+    sheets = _load(response.getvalue())
+    assert "Plan (MWh)" in sheets["Hours"][0]
+    assert "Plan (MWh)" in sheets["Daily"][0]
+    plan_col = sheets["Daily"][0].index("Plan (MWh)")
+    # Day -3 has official plan (44+50+52 = 146), Day -2 has company plan (30+35+38 = 103).
+    assert sheets["Daily"][1][plan_col] == pytest.approx(146.0)
+    assert sheets["Daily"][2][plan_col] == pytest.approx(103.0)
+    plant_text = "\n".join(str(cell) for row in sheets["Plant"] for cell in row if cell is not None)
+    assert "40W0000000000099" in plant_text
+
+
+def test_plant_export_enforces_tenancy_support_visit_validation_and_lock(
+    series_reads: SeriesReads,
+) -> None:
+    url = series_reads.path("export")
+    # Anonymous refused.
+    assert Client().get(url).status_code == 401
+
+    # Outsider refused.
+    outsider = User.objects.create_user(username="outsider@example.test", email="o@example.test")
+    other_tenant = Tenant.objects.create(name="Other Firm")
+    Membership.objects.create(tenant=other_tenant, user=outsider, role=WorkspaceRole.ADMIN)
+    other_client = Client()
+    other_client.force_login(outsider)
+    assert other_client.get(url).status_code in (403, 404)
+
+    # Support visit allowed as read-only.
+    visitor, visit = operator_in_visit(series_reads.system.tenant)
+    support_resp = visitor.get(url, headers=support_headers(visitor, visit))
+    assert support_resp.status_code == 200
+    assert support_resp["Content-Type"] == XLSX_MIME
+
+    # Validation errors.
+    assert (
+        series_reads.client.get(url, {"start_date": local_day(-2).isoformat()}).status_code == 400
+    )
+    assert (
+        series_reads.client.get(
+            url,
+            {"start_date": local_day(-1).isoformat(), "end_date": local_day(-3).isoformat()},
+        ).status_code
+        == 400
+    )
+    assert (
+        series_reads.client.get(
+            url, {"start_date": "1999-01-01", "end_date": "1999-01-02"}
+        ).status_code
+        == 400
+    )
+    assert (
+        series_reads.client.get(
+            url, {"start_date": "2010-01-01", "end_date": "2025-01-01"}
+        ).status_code
+        == 400
+    )
+
+    # Non-blocking single-export lock leaves the other gunicorn thread free.
+    assert plants_api._plant_export.acquire(blocking=False)
+    try:
+        busy = series_reads.client.get(url)
+        assert busy.status_code == 429
+        assert "Retry-After" in busy
+    finally:
+        plants_api._plant_export.release()
+
+
+def test_plant_export_respects_delivery_off_and_empty_plant(
+    series_reads: SeriesReads,
+) -> None:
+    series_reads.issue(1, power_mw=52.0)
+    Region.objects.filter(pk=series_reads.system.region.pk).update(
+        delivery_ends_at=local_day_bounds(local_day(-2), series_reads.system.region.timezone)[0]
+    )
+    response = series_reads.client.get(
+        series_reads.path("export"),
+        {"start_date": local_day(1).isoformat(), "end_date": local_day(1).isoformat()},
+    )
+    assert response.status_code == 200
+    sheets = _load(response.getvalue())
+    # Tomorrow's forecast is hidden while delivery is off.
+    assert len(sheets["Hours"]) == 1
+    assert sheets["Daily"][1][2] is None
+    # "Everything" also hides tomorrow's forecast when delivery is off.
+    all_resp = series_reads.client.get(series_reads.path("export"))
+    assert all_resp.status_code == 200
+    assert len(_load(all_resp.getvalue())["Hours"]) == 1
+
+
+def test_plant_export_dst_fold_and_quarter_hour_resolution(
+    series_reads: SeriesReads,
+) -> None:
+    # Switch region/config to Europe/Berlin for DST fold check (2026-10-25).
+    Region.objects.filter(pk=series_reads.system.region.pk).update(
+        timezone="Europe/Berlin", latitude=52.5, longitude=13.4
+    )
+    cfg = series_reads.plant.current_configuration
+    assert cfg is not None
+    cfg.timezone = "Europe/Berlin"
+    cfg.latitude = 52.5
+    cfg.longitude = 13.4
+    cfg.save(update_fields=["timezone", "latitude", "longitude"])
+    series_reads.plant.forecast_interval_minutes = 15
+    series_reads.plant.save(update_fields=["forecast_interval_minutes"])
+    series_reads.plant.refresh_from_db()
+
+    dst_day = date(2026, 10, 25)
+    start_utc, _ = local_day_bounds(dst_day, "Europe/Berlin")
+    ProductionObservation.objects.bulk_create(
+        ProductionObservation(
+            plant=series_reads.plant,
+            configuration=cfg,
+            measurement_basis=MeasurementBasis.NET_EXPORT,
+            starts_at=start_utc + timedelta(minutes=15 * i),
+            ends_at=start_utc + timedelta(minutes=15 * (i + 1)),
+            energy_mwh=Decimal("1.250"),
+            quality="valid",
+            source="meter",
+            recorded_by=series_reads.system.member,
+            code_run=cfg.code_run,
+        )
+        for i in range(4 * 10, 4 * 14)
+    )
+
+    response = series_reads.client.get(
+        series_reads.path("export"),
+        {"start_date": dst_day.isoformat(), "end_date": dst_day.isoformat()},
+        headers={"Accept-Language": "en"},
+    )
+    assert response.status_code == 200
+    wb = load_workbook(BytesIO(response.getvalue()))
+    assert wb.sheetnames[0] == "15 minutes"
+    sheet = wb["15 minutes"]
+    assert sheet.max_row > 20
+
+    # Verify DST fold formatting directly via shared excel helper.
+    fold0 = datetime(2026, 10, 25, 2, 0, tzinfo=ZoneInfo("Europe/Berlin"), fold=0)
+    fold1 = datetime(2026, 10, 25, 2, 0, tzinfo=ZoneInfo("Europe/Berlin"), fold=1)
+    assert moment_cell(fold0) == (datetime(2026, 10, 25, 2, 0), 'yyyy-mm-dd hh:mm" (UTC+02:00)"')
+    assert moment_cell(fold1) == (datetime(2026, 10, 25, 2, 0), 'yyyy-mm-dd hh:mm" (UTC+01:00)"')
+    pre_epoch = moment_cell(datetime(1899, 1, 1, 10, 0, tzinfo=UTC))[0]
+    assert isinstance(pre_epoch, str)
+    assert pre_epoch.startswith("1899-01-01")
+
+
+def test_full_year_export_size_and_speed_in_postgres(series_reads: SeriesReads) -> None:
+    end = local_day(-1)
+    start = end - timedelta(days=364)
+    cfg = series_reads.plant.current_configuration
+    assert cfg is not None
+
+    # Bulk insert 365 days x 10 daylight hours = 3,650 real PostgreSQL production rows.
+    observations = []
+    day = start
+    while day <= end:
+        day_start, _ = local_day_bounds(day, cfg.timezone)
+        for hour in range(7, 17):
+            observations.append(
+                ProductionObservation(
+                    plant=series_reads.plant,
+                    configuration=cfg,
+                    measurement_basis=MeasurementBasis.NET_EXPORT,
+                    starts_at=day_start + hour * HOUR,
+                    ends_at=day_start + (hour + 1) * HOUR,
+                    energy_mwh=Decimal("12.345"),
+                    quality="valid",
+                    source="meter",
+                    recorded_by=series_reads.system.member,
+                    code_run=cfg.code_run,
+                )
+            )
+        day += timedelta(days=1)
+    ProductionObservation.objects.bulk_create(observations, batch_size=1000)
+
+    t0 = time.perf_counter()
+    response = series_reads.client.get(
+        series_reads.path("export"),
+        {"start_date": start.isoformat(), "end_date": end.isoformat()},
+        headers={"Accept-Language": "en"},
+    )
+    elapsed = time.perf_counter() - t0
+    assert response.status_code == 200
+    raw = response.getvalue()
+    assert elapsed < 5.0, f"1-year hourly export took {elapsed:.2f}s (limit 5s)"
+    assert len(raw) < 512_000
+
+    wb = load_workbook(BytesIO(raw), read_only=True)
+    assert wb.sheetnames == ["Hours", "Daily", "Outages", "Plant"]
+    daily_count = sum(1 for _ in wb["Daily"].iter_rows(min_row=2))
+    hour_count = sum(1 for _ in wb["Hours"].iter_rows(min_row=2))
+    assert daily_count == 365
+    assert hour_count >= 3650
+    wb.close()
+
+
+def test_quarter_hour_year_workbook_stays_fast_and_compact() -> None:
+    units = display_units_for(0.8, "unlicensed")
+    start = date(2026, 1, 1)
+    base = datetime(2026, 1, 1, 6, 0, tzinfo=ZONE)
+    days = []
+    for offset in range(365):
+        day = start + timedelta(days=offset)
+        day_base = base + timedelta(days=offset)
+        intervals = tuple(
+            ExportInterval(
+                day=day,
+                start=(day_base + timedelta(minutes=15 * i)).astimezone(UTC),
+                end=(day_base + timedelta(minutes=15 * (i + 1))).astimezone(UTC),
+                actual_mwh=Decimal("0.150"),
+                forecast_mwh=Decimal("0.155"),
+                plan_mwh=None,
+                outage=False,
+                curtailed=False,
+                provisional=False,
+                calculated_afterwards=False,
+            )
+            for i in range(48)
+        )
+        days.append(
+            ExportDay(
+                date=day,
+                resolution_minutes=15,
+                daylight_intervals=48,
+                measured_intervals=48,
+                production_mwh=Decimal("7.200"),
+                forecast_mwh=Decimal("7.440"),
+                plan_mwh=None,
+                has_outage=False,
+                provisional=False,
+                calculated_afterwards=False,
+                is_past=True,
+                intervals=intervals,
+            )
+        )
+    data = PlantExportData(
+        tenant_id=1,
+        workspace_name="Delta",
+        region_id=11,
+        plant_id=21,
+        plant_name="Roof Array",
+        latitude=40.0,
+        longitude=29.0,
+        timezone="Europe/Istanbul",
+        measurement_basis="ac_generation",
+        production_start=date(2025, 1, 1),
+        forecast_interval_minutes=15,
+        market_code=None,
+        display_units=units,
+        evaluated_at=NOW,
+        start_date=start,
+        end_date=start + timedelta(days=364),
+        is_all_data=False,
+        has_plan=False,
+        has_quarter_intervals=True,
+        days=tuple(days),
+        outages=(),
+        capacity_steps=(),
+        regime_steps=(),
+    )
+    buf = BytesIO()
+    t0 = time.perf_counter()
+    write_plant_export_workbook(data, buf)
+    elapsed = time.perf_counter() - t0
+    raw = buf.getvalue()
+    assert elapsed < 5.0, f"1-year 15-min workbook took {elapsed:.2f}s (limit 5s)"
+    assert len(raw) < 1_500_000
+
+
+def test_excel_helpers_handle_nonfinite_and_pre_1900_dates() -> None:
+    units = display_units_for(20.0, "licensed")
+    assert finite_scaled(units, None) is None
+    assert finite_scaled(units, Decimal("NaN")) is None
+    assert finite_float(None) is None
+    assert finite_float(float("inf")) is None
+    assert finite_float(2.5, scale=1000) == 2500.0
+    wb = new_workbook(write_only=True)
+    write_only_table_sheet(wb, "Test", (("Date", 12, "yyyy-mm-dd"),), [(date(1890, 1, 1),)])
+    out = BytesIO()
+    wb.save(out)
+    loaded = load_workbook(BytesIO(out.getvalue()))
+    assert loaded["Test"]["A2"].value == "1890-01-01"
+    assert isinstance(plant_export_workbook(build_plant_export_empty()), bytes)
+
+
+def test_plant_export_everything_bounds_and_workbook_variants(series_reads: SeriesReads) -> None:
+    cfg = series_reads.plant.current_configuration
+    assert cfg is not None
+
+    # Settlement meter snapshot + company plan + official KGUP + delivery cutoff on "Everything".
+    conn = meter_source(series_reads.plant, series_reads.system.member)
+    settlement(conn, cfg, local_day(-4))
+    series_reads.issue(-3, power_mw=40.0)
+    series_reads.issue(1, power_mw=42.0)
+    company_plan(series_reads, -2, {10: 5})
+    mapping = official_mapping(series_reads, MeasurementBasis.NET_EXPORT)
+    official_day(series_reads, mapping, -1, energy={10: 6})
+    mapping.ends_before = local_day(0)
+    mapping.save(update_fields=["ends_before"])
+    official_mapping(series_reads, MeasurementBasis.NET_EXPORT, first_offset=3)
+    Region.objects.filter(pk=series_reads.system.region.pk).update(
+        delivery_ends_at=local_day_bounds(local_day(-1), cfg.timezone)[0]
+    )
+    response = series_reads.client.get(
+        series_reads.path("export"),
+        headers={"Accept-Language": "en"},
+    )
+    assert response.status_code == 200
+    sheets = _load(response.getvalue())
+    assert len(sheets["Daily"]) >= 5
+
+    # Delivery cutoff before first issue drops future/hidden issues from "Everything" bounds.
+    Region.objects.filter(pk=series_reads.system.region.pk).update(
+        delivery_ends_at=local_day_bounds(local_day(-10), cfg.timezone)[0]
+    )
+    cutoff_resp = series_reads.client.get(series_reads.path("export"))
+    assert cutoff_resp.status_code == 200
+
+    # AC-generation plant bounds and unconfigured plant export.
+    cfg.measurement_basis = MeasurementBasis.AC_GENERATION
+    cfg.save(update_fields=["measurement_basis"])
+    assert production_date_bounds(series_reads.plant, cfg, NOW) is None
+
+    draft_region = Region.objects.create(
+        tenant=series_reads.system.tenant,
+        name="Draft Site",
+        latitude=38.0,
+        longitude=32.5,
+        timezone="Europe/Istanbul",
+    )
+    unconfigured = Plant.objects.create(region=draft_region, name="Draft Plant")
+    unconfigured_resp = series_reads.client.get(
+        f"/api/tenants/{series_reads.system.tenant.pk}/regions/"
+        f"{draft_region.pk}/plants/{unconfigured.pk}/export/",
+        {
+            "start_date": local_day(-1).isoformat(),
+            "end_date": local_day(-1).isoformat(),
+        },
+    )
+    assert unconfigured_resp.status_code == 200
+    assert (
+        series_reads.client.get(
+            f"/api/tenants/{series_reads.system.tenant.pk}/regions/"
+            f"{draft_region.pk}/plants/{unconfigured.pk}/export/"
+        ).status_code
+        == 200
+    )
+
+    # Mounting helper edge cases (empty arrays, multi-array).
+    empty_row = Row(
+        entry=1,
+        first_day=date(2025, 1, 1),
+        export_limit_mw=8.0,
+        dc_capacity_mw=10.0,
+        inverter_capacity_mw=9.0,
+        arrays=(),
+    )
+    assert _mounting_of(empty_row) is None
+    two_arrays = Row(
+        entry=2,
+        first_day=date(2025, 1, 1),
+        export_limit_mw=8.0,
+        dc_capacity_mw=10.0,
+        inverter_capacity_mw=9.0,
+        arrays=(
+            CapacityArray(dc_share=Decimal("0.5"), placement="ground", mount=MountKind.FIXED),
+            CapacityArray(dc_share=Decimal("0.5"), placement="ground", mount=MountKind.SINGLE_AXIS),
+        ),
+    )
+    assert _mounting_of(two_arrays) == "multiple_arrays"
+
+    # Workbook variants: curtailed + provisional, DST fold, ongoing outage, custom seller + YEKDEM.
+    berlin = ZoneInfo("Europe/Berlin")
+    fold0 = datetime(2026, 10, 25, 2, 0, tzinfo=berlin, fold=0).astimezone(UTC)
+    fold1 = datetime(2026, 10, 25, 2, 0, tzinfo=berlin, fold=1).astimezone(UTC)
+    variant = PlantExportData(
+        tenant_id=1,
+        workspace_name="Delta",
+        region_id=11,
+        plant_id=21,
+        plant_name="Berlin Variant",
+        latitude=52.5,
+        longitude=13.4,
+        timezone="Europe/Berlin",
+        measurement_basis="net_export",
+        production_start=date(2025, 1, 1),
+        forecast_interval_minutes=60,
+        market_code=None,
+        display_units=display_units_for(20.0, "licensed"),
+        evaluated_at=NOW,
+        start_date=date(2026, 10, 25),
+        end_date=date(2026, 10, 25),
+        is_all_data=False,
+        has_plan=False,
+        has_quarter_intervals=False,
+        days=(
+            ExportDay(
+                date=date(2026, 10, 25),
+                resolution_minutes=60,
+                daylight_intervals=1,
+                measured_intervals=1,
+                production_mwh=Decimal("1.500"),
+                forecast_mwh=Decimal("1.600"),
+                plan_mwh=None,
+                has_outage=False,
+                provisional=True,
+                calculated_afterwards=False,
+                is_past=True,
+                intervals=(
+                    ExportInterval(
+                        day=date(2026, 10, 25),
+                        start=fold0,
+                        end=fold1,
+                        actual_mwh=Decimal("1.500"),
+                        forecast_mwh=Decimal("1.600"),
+                        plan_mwh=None,
+                        outage=False,
+                        curtailed=True,
+                        provisional=True,
+                        calculated_afterwards=False,
+                    ),
+                ),
+            ),
+        ),
+        outages=(
+            ExportOutage(
+                title="Ongoing fault",
+                kind="unplanned",
+                status="open",
+                starts_at=fold0,
+                ends_at=None,
+                effect="station_outage",
+                stations_out=(1,),
+                available_dc_mw=None,
+                notes="",
+            ),
+        ),
+        capacity_steps=(
+            ExportCapacityStep(
+                first_day=date(2025, 1, 1),
+                dc_capacity_mw=20.0,
+                inverter_capacity_mw=18.0,
+                export_limit_mw=16.0,
+                inverter_station_count=None,
+                mounting=None,
+            ),
+        ),
+        regime_steps=(
+            ExportRegimeStep(
+                first_day=date(2025, 1, 1),
+                licence_kind="licensed",
+                seller="other",
+                seller_other="Private trader",
+                scheme="yekdem",
+                scheme_ends_on=date(2030, 12, 31),
+            ),
+        ),
+    )
+    variant_sheets = _load(plant_export_workbook(variant))
+    assert "Curtailed" in str(variant_sheets["Hours"][1][5])
+    assert "Provisional" in str(variant_sheets["Hours"][1][5])
+    assert "Provisional" in str(variant_sheets["Daily"][1][3])
+    assert variant_sheets["Outages"][1][4] is None
+    assert any("Private trader" in str(r) for r in variant_sheets["Plant"])
+    assert any("YEKDEM" in str(r) for r in variant_sheets["Plant"])
+
+    # parse_figure_intervals null energy & resolution mismatch branches.
+    null_fig = Figure(
+        energy_mwh=None,
+        resolution_minutes=60,
+        intervals=({"start": fold0.isoformat(), "end": fold1.isoformat(), "energy_mwh": None},),
+    )
+    assert parse_figure_intervals(1, date(2026, 10, 25), null_fig, target_minutes=60) == {
+        (fold0, fold1): None
+    }
+    assert parse_figure_intervals(1, date(2026, 10, 25), null_fig, target_minutes=15) == {}
+
+
+def build_plant_export_empty() -> PlantExportData:
+    return PlantExportData(
+        tenant_id=1,
+        workspace_name="Delta",
+        region_id=11,
+        plant_id=21,
+        plant_name="Empty",
+        latitude=40.0,
+        longitude=29.0,
+        timezone="Europe/Istanbul",
+        measurement_basis=None,
+        production_start=None,
+        forecast_interval_minutes=60,
+        market_code=None,
+        display_units=display_units_for(20.0, "licensed"),
+        evaluated_at=NOW,
+        start_date=None,
+        end_date=None,
+        is_all_data=True,
+        has_plan=False,
+        has_quarter_intervals=False,
+        days=(),
+        outages=(),
+        capacity_steps=(),
+        regime_steps=(),
+    )

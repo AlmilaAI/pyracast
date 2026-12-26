@@ -43,7 +43,7 @@ def body(response: Any) -> Any:
     if response.get("Content-Type") == XLSX_MIME:
         return [
             [sheet.title, [list(row) for row in sheet.iter_rows(values_only=True)]]
-            for sheet in load_workbook(BytesIO(response.content)).worksheets
+            for sheet in load_workbook(BytesIO(response.getvalue())).worksheets
         ]
     return response.json() if response.content else None
 

@@ -52,7 +52,7 @@ def answer(client: Client, path: str, headers: dict[str, str] | None = None) -> 
     if response["Content-Type"].startswith("text/csv"):
         return b"".join(response).decode("utf-8-sig")
     if response["Content-Type"] == XLSX_MIME:
-        return workbook(response.content)
+        return workbook(response.getvalue())
     return response.json()
 
 

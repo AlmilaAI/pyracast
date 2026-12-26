@@ -49,6 +49,7 @@ NOT_POLLED = frozenset(
         f"{REGION}location-change-requests/",
         f"{REGION}reminders/",
         f"{PLANT}days/",
+        f"{PLANT}export/",
         f"{PLANT}outages/",
         f"{PLANT}production-source/",
         f"{PLANT}production/imports/<int:job_id>/",

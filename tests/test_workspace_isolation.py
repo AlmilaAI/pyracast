@@ -199,7 +199,7 @@ class Sent:
 
 
 def _workbook(response: _MonkeyPatchedWSGIResponse) -> object:
-    sheets = load_workbook(BytesIO(response.content), read_only=True)
+    sheets = load_workbook(BytesIO(response.getvalue()), read_only=True)
     return {
         "type": response["Content-Type"],
         "file": response["Content-Disposition"],

@@ -56,6 +56,9 @@ msgstr "Bu karar zamanı için farklı bir plan veya maliyet zaten kayıtlı."
 msgid "A mounting description applies only when mounting is Something else."
 msgstr "Montaj açıklaması yalnızca montaj Başka seçildiğinde geçerlidir."
 
+msgid "AC generation"
+msgstr "İnverter çıkışındaki üretim"
+
 msgid "AC-coupled"
 msgstr "AC bağlı"
 
@@ -108,6 +111,9 @@ msgstr "Çağrı mektubu veya bağlantı anlaşması"
 msgid "Capacity changed"
 msgstr "Kurulu güç değişti"
 
+msgid "Capacity history"
+msgstr "Kapasite geçmişi"
+
 msgid "Change all four quarters of this hour together."
 msgstr "Bu saatin dört çeyreğini birlikte değiştirin."
 
@@ -126,6 +132,9 @@ msgstr ""
 "Lisanssız bir santral için Lisanssız ihtiyaç fazlası alımı veya Diğer "
 "seçeneğini seçin."
 
+msgid "Choose a date range of up to ten years, or export all data."
+msgstr "En fazla on yıllık bir tarih aralığı seçin veya tüm verileri indirin."
+
 msgid "Choose a purchase period start date in 9989 or earlier."
 msgstr "9989 veya daha önceki bir alım dönemi başlangıç tarihi seçin."
 
@@ -135,6 +144,9 @@ msgid ""
 msgstr ""
 "Lisanssız bir santral için Görevli tedarik şirketi, Toplayıcı, Kimse veya "
 "Diğer seçeneğini seçin."
+
+msgid "Choose dates within the plant's record."
+msgstr "Santral kaydındaki tarihleri seçin."
 
 msgid "Choose one."
 msgstr "Birini seçin."
@@ -175,8 +187,14 @@ msgstr "Kısıldı"
 msgid "DC-coupled"
 msgstr "DC bağlı"
 
+msgid "Daily"
+msgstr "Günlük"
+
 msgid "Data unusable"
 msgstr "Veri kullanılamıyor"
+
+msgid "Day-before forecast (%(unit)s)"
+msgstr "Önceki gün tahmini (%(unit)s)"
 
 msgid "Days"
 msgstr "Günler"
@@ -210,6 +228,9 @@ msgstr "Belge veya kayıt referansı"
 
 msgid "Does the plant hold a generation licence?"
 msgstr "Santralin üretim lisansı var mı?"
+
+msgid "Dual-axis"
+msgstr "Çift eksenli takip"
 
 msgid "Dual-axis tracker"
 msgstr "Çift eksenli takip"
@@ -247,8 +268,20 @@ msgstr "Doğu"
 msgid "East and west (both)"
 msgstr "Doğu ve batı (ikisi de)"
 
+msgid "Effect"
+msgstr "Etki"
+
+msgid "Effect unknown"
+msgstr "Etkisi bilinmiyor"
+
+msgid "Effective from"
+msgstr "Geçerlilik başlangıcı"
+
 msgid "End"
 msgstr "Bitiş"
+
+msgid "End date must be on or after start date."
+msgstr "Bitiş tarihi başlangıç tarihinde veya sonrasında olmalıdır."
 
 msgid "Enter 0 or a higher value."
 msgstr "0 veya daha büyük bir değer girin."
@@ -310,6 +343,9 @@ msgstr "Belge kaydedildi."
 msgid "Evidence type"
 msgstr "Belge türü"
 
+msgid "Export limit (%(unit)s)"
+msgstr "Şebekeye veriş sınırı (%(unit)s)"
+
 msgid "Export limit is below declared inverter capacity."
 msgstr "Şebekeye veriş sınırı beyan edilen inverter gücünün altında."
 
@@ -326,6 +362,9 @@ msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
 msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
 
+msgid "Forecast interval"
+msgstr "Tahmin aralığı"
+
 msgid "Forecast interval changed"
 msgstr "Tahmin aralığı değiştirildi"
 
@@ -337,6 +376,9 @@ msgstr "Tahmin saati"
 
 msgid "Freestanding"
 msgstr "Açık raf"
+
+msgid "Grid"
+msgstr "Şebeke"
 
 msgid "Grid level"
 msgstr "Şebeke seviyesi"
@@ -350,6 +392,9 @@ msgstr "Şebeke seviyesi güncellendi."
 
 msgid "Ground"
 msgstr "Arazi"
+
+msgid "Hourly"
+msgstr "Saatlik"
 
 msgid "Hours"
 msgstr "Saatler"
@@ -367,11 +412,20 @@ msgstr ""
 "İşletmedeki elektriksel kurulu gücü 100 MW'ın üzerindeyse lisanslı bir "
 "santral toplayıcı portföyüne giremez."
 
+msgid "Incomplete production"
+msgstr "Eksik üretim"
+
 msgid "Incumbent supplier"
 msgstr "Görevli tedarik şirketi"
 
 msgid "Insulated"
 msgstr "Yalıtımlı"
+
+msgid "Inverter"
+msgstr "İnverter"
+
+msgid "Inverter capacity (%(unit)s)"
+msgstr "İnverter gücü (%(unit)s)"
 
 msgid "Inverter capacity is not known for this inverter-output meter."
 msgstr "Bu inverter çıkışı ölçümü için inverter gücü bilinmiyor."
@@ -381,6 +435,9 @@ msgstr "İnverter gücü bilinmiyor"
 
 msgid "Inverter power (AC)"
 msgstr "İnverter gücü (AC)"
+
+msgid "Inverter stations out"
+msgstr "İnverter istasyonları devre dışı"
 
 msgid ""
 "Is there a device that stops energy going to the grid? (own site first)"
@@ -399,6 +456,12 @@ msgstr "KGÜP (%(unit)s)"
 
 msgid "KGÜP − actual (%(unit)s)"
 msgstr "KGÜP − gerçekleşen (%(unit)s)"
+
+msgid "Less panel capacity in service"
+msgstr "Panellerin bir kısmı devre dışı"
+
+msgid "Licence"
+msgstr "Lisans"
 
 msgid "Licence and connection evidence"
 msgstr "Lisans ve bağlantı belgeleri"
@@ -428,6 +491,9 @@ msgstr "Lisans veya bağlantı belgesi kaydedildi"
 msgid "Licensed"
 msgstr "Lisanslı"
 
+msgid "Maintenance"
+msgstr "Bakım"
+
 msgid "Market"
 msgstr "Piyasa"
 
@@ -436,6 +502,15 @@ msgstr "Piyasa (EIC) kodu"
 
 msgid "Mounting type not supported."
 msgstr "Montaj türü desteklenmiyor."
+
+msgid "Multiple"
+msgstr "Birden fazla"
+
+msgid "Multiple arrays"
+msgstr "Çoklu dizi"
+
+msgid "Net export"
+msgstr "Şebekeye verilen enerji"
 
 msgid "No documentary evidence recorded yet."
 msgstr "Henüz belge kaydı yapılmadı."
@@ -448,6 +523,9 @@ msgstr "Bu saatte tahmin yok"
 
 msgid "No forecast before 15:30"
 msgstr "15:30 öncesi tahmin yok"
+
+msgid "No production"
+msgstr "Üretim yok"
 
 msgid "Nobody — all used on site"
 msgstr "Kimse — tamamı tesiste tüketiliyor"
@@ -475,6 +553,9 @@ msgstr "Bilmiyorum"
 
 msgid "Note (optional)"
 msgstr "Not (isteğe bağlı)"
+
+msgid "Notes"
+msgstr "Notlar"
 
 msgid "Observations imported"
 msgstr "Gözlemler içe aktarıldı"
@@ -512,11 +593,23 @@ msgstr "Kesinti etkisi bilinmiyor"
 msgid "Outage history rechecked"
 msgstr "Kesinti geçmişi yeniden kontrol edildi"
 
+msgid "Panel capacity (%(unit)s)"
+msgstr "Panel gücü (DC, %(unit)s)"
+
 msgid "Panel direction applies only to roof or fixed ground arrays."
 msgstr "Panel yönü yalnızca çatı veya arazide sabit diziler için geçerlidir."
 
 msgid "Panel power is very high for this licence."
 msgstr "Panel gücü bu lisans türü için çok yüksek."
+
+msgid "Panels"
+msgstr "Panel"
+
+msgid "Panels in service (%(unit)s)"
+msgstr "Devrede kalan panel gücü (%(unit)s)"
+
+msgid "Plan (%(unit)s)"
+msgstr "Plan (%(unit)s)"
 
 msgid "Plan link checked again"
 msgstr "Plan bağlantısı yeniden doğrulandı"
@@ -536,6 +629,12 @@ msgstr "Santral kodu değiştirildi"
 msgid "Plant code removed"
 msgstr "Santral kodu kaldırıldı"
 
+msgid "Plant stopped"
+msgstr "Tam kesinti"
+
+msgid "Plant's own company"
+msgstr "Santralin kendi şirketi"
+
 msgid "Platform"
 msgstr "Platform"
 
@@ -547,6 +646,9 @@ msgstr "Hazırlandığı gün"
 
 msgid "Production"
 msgstr "Üretim"
+
+msgid "Production (%(unit)s)"
+msgstr "Üretim (%(unit)s)"
 
 msgid "Production changed"
 msgstr "Üretim değişti"
@@ -562,6 +664,9 @@ msgstr "Üretim eksik"
 
 msgid "Production not in yet"
 msgstr "Üretim henüz gelmedi"
+
+msgid "Production start"
+msgstr "Üretime başlama tarihi"
 
 msgid "Provisional"
 msgstr "Geçici"
@@ -591,6 +696,9 @@ msgstr ""
 "Onaylamadan önce incelediğiniz lisans veya bağlantı belgesini kaydedin ya da"
 " santralin piyasa kodunu doğrulayın."
 
+msgid "Resolved"
+msgstr "Sona erdi"
+
 msgid "Roof"
 msgstr "Çatı"
 
@@ -605,6 +713,9 @@ msgstr "Şebeke seviyesini kaydet"
 
 msgid "Scheme ends on"
 msgstr "Destek bitiş tarihi"
+
+msgid "Seller"
+msgstr "Satıcı"
 
 msgid "Seller details"
 msgstr "Satıcı açıklaması"
@@ -651,6 +762,9 @@ msgstr ""
 
 msgid "Station numbers must match the inverter station count."
 msgstr "İstasyon numaraları inverter istasyonu sayısıyla eşleşmelidir."
+
+msgid "Stations out"
+msgstr "Devre dışı istasyonlar"
 
 msgid "Storage is behind the measured meter."
 msgstr "Ölçülen sayacın arkasında depolama bulunuyor."
@@ -735,11 +849,20 @@ msgstr ""
 msgid "This value is too large."
 msgstr "Bu değer çok büyük."
 
+msgid "Title"
+msgstr "Başlık"
+
 msgid "Total panel power (DC, MWp)"
 msgstr "Panellerin toplam gücü (DC, MWp)"
 
+msgid "Tracking"
+msgstr "Tek eksenli takip"
+
 msgid "Transmission"
 msgstr "İletim"
+
+msgid "Type"
+msgstr "Tür"
 
 msgid "Unlicensed"
 msgstr "Lisanssız"
@@ -797,6 +920,9 @@ msgstr "karsilastirma"
 
 msgid "curtailment %(count)d"
 msgstr "kısıtlama %(count)d"
+
+msgid "data"
+msgstr "veri"
 
 msgid "missing data %(count)d"
 msgstr "veri eksik %(count)d"

@@ -248,6 +248,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "forecast": "60/min",
         "days": "120/hour",
+        "plant_export": "20/hour",
         "production_import": "120/hour",
         "refused_rows": "20/hour",
         "submission": "30/hour",
