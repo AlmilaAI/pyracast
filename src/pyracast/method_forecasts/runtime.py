@@ -687,8 +687,9 @@ def _publish(
                 recorded(row.inputs),
                 row.inputs["meter_state"],
                 calculated=row.inputs,
+                morning=plan is None,
             )
-            if change.reason == "older_weather" or (plan and change.reason):
+            if change.reason:
                 rows.remove(row)
                 reason = change.reason
             elif plan and job.check_retry and plan.days[row.target_date].sources <= change.sources:

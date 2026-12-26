@@ -32,8 +32,9 @@ from pyracast.method_forecasts import runtime as method_runtime
 from pyracast.method_forecasts import scheduler
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import _claim_state, deliver_forecast_update
-from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
+from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.morning_turns import deliver_in_turn, waiting_turns
+from pyracast.method_forecasts.refresh import Run, newer_for_day
 from pyracast.method_forecasts.refresh_reads import due_refreshes
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
@@ -165,12 +166,56 @@ def _setup_morning(
     return owner, plant
 
 
-def test_next_morning_never_regresses_today_to_older_weathernext(
+def test_morning_is_blocked_only_if_every_shared_run_is_older() -> None:
+    midnight = datetime.combine(TODAY - DAY, time(), UTC)
+    shown = {
+        "target_runs": {
+            name: {"initialised_at": midnight.isoformat()} for name in ("icon_global", "gfs_global")
+        }
+    }
+
+    def refusal(weather: dict[str, Run]) -> str:
+        return newer_for_day(
+            TODAY, TOMORROW, shown, weather, {}, calculated={}, morning=True
+        ).reason
+
+    fallback = Run(midnight - DAY, 1)
+    assert refusal({"icon_global": fallback, "gfs_global": fallback}) == "older_weather"
+    assert refusal({"icon_global": fallback, "gfs_global": Run(midnight, 2)}) == ""
+    assert refusal({"ecmwf_ifs025": fallback, "ecmwf_aifs025_single": fallback}) == ""
+
+
+def test_refresh_survives_a_missing_source_and_uses_its_return_once(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    """A day shown with WeatherNext 00 UTC from yesterday's pre-bid round must not regress to
-    18 UTC on the next morning, even if the 00 UTC run later becomes unavailable."""
-    _, plant = _setup_morning(monkeypatch, settings)
+    _, plant = _setup_morning(monkeypatch, settings, with_met_office_morning=False)
+    before = _day_issues(plant, TOMORROW)[0].inputs["centre_runs"]["target"]
+    CentreRun.objects.filter(pk=before["ensemble"]["id"]).delete()
+    _dispatch_method(PROTECTION_END, monkeypatch)
+    assert not _refresh_jobs(plant)
+
+    _keep_at(morning_run(TOMORROW), at=UPLOAD_1000)
+    _dispatch_method(UPLOAD_1000 + 2 * MINUTE, monkeypatch)
+    assert deliver_method_issue(_refresh_jobs(plant)[0].pk)
+    _, refreshed = _day_issues(plant, TOMORROW)
+    pins = refreshed.inputs["centre_runs"]["target"]
+    assert "ensemble" not in pins
+    assert pins["met_office"]["starts_at"] == morning_run(TOMORROW).starts_at.isoformat()
+
+    (returned,) = _keep_at(ensemble_run(TOMORROW), at=BID_TIME)
+    _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch)
+    assert deliver_method_issue(_refresh_jobs(plant)[1].pk)
+    _, _, restored = _day_issues(plant, TOMORROW)
+    assert restored.inputs["centre_runs"]["target"]["ensemble"]["id"] == returned.pk
+    _dispatch_method(BID_TIME + 4 * MINUTE, monkeypatch)
+    assert len(_refresh_jobs(plant)) == 2
+
+
+@pytest.mark.parametrize("available", ["bid", "evening", "none"])
+def test_next_morning_reaches_page_and_mail_even_when_weathernext_falls_back(
+    available: str, monkeypatch: pytest.MonkeyPatch, settings: LazySettings, local_mail: None
+) -> None:
+    owner, plant = _setup_morning(monkeypatch, settings)
     _keep_at(bid_run(TOMORROW), at=BID_TIME, share=0.15)
     after_gather = BID_TIME + timedelta(seconds=90)
     assert _dispatch_method(after_gather, monkeypatch) >= 1
@@ -190,26 +235,26 @@ def test_next_morning_never_regresses_today_to_older_weathernext(
         cloud_run(AFTER),
         *weathernext_runs(AFTER),
     )
+    expected = bid_run(TOMORROW)
+    if available == "none":
+        CentreRun.objects.filter(source=expected.source).delete()
+    elif available == "evening":
+        pin = pre_bid_row.inputs["centre_runs"]["target"]["weathernext"]
+        CentreRun.objects.filter(pk=pin["id"]).delete()
+        expected = weathernext_runs(TOMORROW)[0]
     run_morning_schedule(plant, monkeypatch, reference=next_morning)
-
-    shown_today = chosen_days(plant, TOMORROW, AFTER, now=next_morning + HOUR)[TOMORROW].issue
-    assert shown_today is not None
-    shown_wn = datetime.fromisoformat(
-        shown_today.inputs["centre_runs"]["target"]["weathernext"]["starts_at"]
-    )
-    assert shown_wn >= bid_run(TOMORROW).starts_at
-    # The next morning still updated today with newer hosted runs while keeping 00 UTC WeatherNext.
-    assert shown_today.reference_at == next_morning
-
-    # Also verify the guard when bid_run is gone: next morning must not overwrite with 18 UTC.
-    MethodIssue.objects.filter(plant=plant, reference_at=next_morning).delete()
-    MethodCheck.objects.filter(job__plant=plant, job__slot_at=next_morning).delete()
-    MethodSlotJob.objects.filter(plant=plant, slot_at=next_morning).delete()
-    CentreRun.objects.filter(starts_at=bid_run(TOMORROW).starts_at).delete()
-    run_morning_schedule(plant, monkeypatch, reference=next_morning)
-    guarded = chosen_days(plant, TOMORROW, AFTER, now=next_morning + HOUR)[TOMORROW].issue
-    assert guarded is not None
-    assert guarded.pk == pre_bid_row.pk
+    shown = chosen_days(plant, TOMORROW, AFTER, now=next_morning + HOUR)[TOMORROW].issue
+    assert shown is not None
+    assert shown.reference_at == next_morning
+    used = shown.inputs["centre_runs"]["target"]
+    if available == "none":
+        assert "weathernext" not in used
+    else:
+        assert used["weathernext"]["starts_at"] == expected.starts_at.isoformat()
+    schedule = _regular_mail(owner, plant, monkeypatch, ForecastUpdates.DAY, next_morning)
+    delivery = NotificationDelivery.objects.get(schedule=schedule, gate="")
+    assert delivery.status == "sent"
+    assert delivery.today_issue_id == shown.pk
 
 
 def test_late_met_office_at_0905_waits_for_protection_and_refreshes_tomorrow_only(
@@ -278,22 +323,15 @@ def test_late_older_run_does_not_open_refresh_and_regression_is_refused(
 ) -> None:
     owner, plant = _setup_morning(monkeypatch, settings)
     morning_row = _day_issues(plant, TOMORROW)[0]
-    # Remove evening Met Office (older than morning 00 UTC already used), then let it arrive late.
-    CentreRun.objects.filter(starts_at=evening_run(TOMORROW).starts_at).delete()
-    _keep_at(evening_run(TOMORROW), at=UPLOAD_1000, share=0.1)
+    evening = evening_run(TOMORROW)
+    CentreRun.objects.filter(source=evening.source, starts_at=evening.starts_at).delete()
+    (fallback,) = _keep_at(evening, at=UPLOAD_1000, share=0.1)
     _dispatch_method(UPLOAD_1000 + 2 * MINUTE, monkeypatch)
     assert _refresh_jobs(plant) == []
 
-    # If a hosted run used by the morning is withdrawn when a newer centre run arrives, the
-    # candidate regresses that component and is refused without changing the page or looping.
-    icon_id = morning_row.inputs["target_runs"]["icon_global"]["id"]
-    HostedRunWithdrawal.objects.create(
-        run=HostedRun.objects.get(pk=icon_id),
-        withdrawn_at=BID_TIME,
-        reason="corrupt",
-        actor=owner,
-        replacement_state=WithdrawalReplacementState.REPAIR_QUEUED,
-    )
+    # Losing the morning run leaves an older Met Office run beside the newer WeatherNext.
+    met = morning_row.inputs["centre_runs"]["target"]["met_office"]
+    CentreRun.objects.filter(pk=met["id"]).delete()
     _keep_at(bid_run(TOMORROW), at=BID_TIME, share=0.15)
     after_gather = BID_TIME + timedelta(seconds=90)
     assert _dispatch_method(after_gather, monkeypatch) >= 1
@@ -306,6 +344,25 @@ def test_late_older_run_does_not_open_refresh_and_regression_is_refused(
     # Next scheduler tick never opens a second job for the same refused inputs.
     _dispatch_method(after_gather + 5 * MINUTE, monkeypatch)
     assert len(_refresh_jobs(plant)) == 1
+
+    # Once no Met Office run remains, neither its absence nor a withdrawal blocks the bid.
+    fallback.delete()
+    withdrawn = after_gather + 6 * MINUTE
+    HostedRunWithdrawal.objects.create(
+        run=HostedRun.objects.get(pk=morning_row.inputs["target_runs"]["icon_global"]["id"]),
+        withdrawn_at=withdrawn,
+        reason="corrupt",
+        actor=owner,
+        replacement_state=WithdrawalReplacementState.REPAIR_QUEUED,
+    )
+    _dispatch_method(withdrawn + 2 * MINUTE, monkeypatch)
+    _, retry = _refresh_jobs(plant)
+    assert deliver_method_issue(retry.pk)
+    _, refreshed = _day_issues(plant, TOMORROW)
+    assert "icon_global" not in refreshed.inputs["target_runs"]
+    pins = refreshed.inputs["centre_runs"]["target"]
+    assert "met_office" not in pins
+    assert pins["weathernext"]["starts_at"] == bid_run(TOMORROW).starts_at.isoformat()
 
 
 def test_same_run_or_identical_meter_read_again_does_not_reissue_or_loop(
@@ -568,9 +625,13 @@ def test_fifty_plants_refreshing_do_not_delay_outage_or_pre_bid_round(
 
 
 def _regular_mail(
-    owner: User, plant: Plant, monkeypatch: pytest.MonkeyPatch, updates: ForecastUpdates
+    owner: User,
+    plant: Plant,
+    monkeypatch: pytest.MonkeyPatch,
+    updates: ForecastUpdates,
+    reference: datetime = REFERENCE,
 ) -> ReminderSchedule:
-    monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
+    monkeypatch.setattr(timezone, "now", lambda: reference)
     schedule = confirmed_save(
         owner,
         plant.region.tenant_id,
@@ -581,9 +642,9 @@ def _regular_mail(
         send_time=time(9, 0),
         language="en",
         updates=updates,
-        now=REFERENCE,
+        now=reference,
     )
-    nine_am = datetime.combine(TODAY, time(6, 0), UTC)
+    nine_am = datetime.combine(reference.date(), time(6, 0), UTC)
     monkeypatch.setattr(timezone, "now", lambda: nine_am)
     enqueue_due(nine_am)
     regular = NotificationDelivery.objects.get(schedule=schedule, gate="")

@@ -65,6 +65,7 @@ def newer_for_day(
     arrivals: dict[str, datetime] | None = None,
     revisions: tuple[int, ...] = (),
     calculated: dict[str, Any] | None = None,
+    morning: bool = False,
     bid_known: bool = False,
 ) -> Change:
     old = recorded(shown)
@@ -78,11 +79,13 @@ def newer_for_day(
     bid = day == tomorrow and "weathernext" in changed and weather["weathernext"].start == bid_start
     reason = ""
     if calculated is not None:
-        if any(k not in weather or weather[k].start < r.start for k, r in old.items()):
+        shared = old.keys() & weather.keys()
+        older = {k for k in shared if weather[k].start < old[k].start}
+        if older and (not morning or older == shared):
             reason = "older_weather"
         if calculated.get("meter_sha256") == shown.get("meter_sha256"):
             different.clear()
-    if not changed and not different and not reason:
+    if not morning and not changed and not different and not reason:
         reason = "not_newer"
     runs = {source: run.id for source, run in weather.items()}
     state = canonical_json((day, runs, meter, revisions))

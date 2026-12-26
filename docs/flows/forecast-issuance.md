@@ -41,8 +41,10 @@ per plant for today and the following two days.
   08:30–09:20 and 12:10–12:25 local and expire at midnight. Outage updates come first, then
   the pre-bid round until 15:10, then other refreshes.
 - The plant lock protects both opening a single job and checking each result against the current
-  forecast at publication. A refresh must advance weather or change usable production. No weather
-  source can regress, including at the next morning's look. Today can use yesterday's pre-bid
+  forecast at publication. A refresh must advance weather or change usable production. A missing
+  source alone neither triggers nor blocks a refresh. An older run from any shared source blocks
+  a refresh. The morning issue goes through unless the forecasts share at least one source and
+  every shared run is older in the morning issue. Today can use yesterday's pre-bid
   WeatherNext run. A terminal job keeps each failed or refused input digest in `check_retry.outcomes`,
   including the plant's outage and capacity revisions. A refusal or exhausted retry applies only
   to those inputs.
