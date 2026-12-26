@@ -177,7 +177,7 @@ export function PlantFinder({
                     </a>
                 </div>
             </div>
-            {chosen ? (
+            {chosen && (
                 <div className={styles.selected}>
                     <p>
                         {tr
@@ -195,13 +195,12 @@ export function PlantFinder({
                         <span aria-hidden="true">→</span>
                     </a>
                 </div>
-            ) : (
-                <small>
-                    {tr
-                        ? "Ücretsiz deneme, taahhüt yok."
-                        : "Free trial, no commitment."}
-                </small>
             )}
+            <small>
+                {tr
+                    ? "Ücretsiz deneme, taahhüt yok."
+                    : "Free trial, no commitment."}
+            </small>
             <a className={styles.fallback} href={SIGN_UP_PATH}>
                 {tr ? "Ücretsiz deneyin" : "Start free trial"}
             </a>

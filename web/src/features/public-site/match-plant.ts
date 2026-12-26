@@ -9,8 +9,7 @@ function key(value: string) {
 }
 export function matchPlants(plants: Plant[], query: string) {
     const needle = key(query);
-    return plants.filter(
-        ({ name, eic }) =>
-            key(name).includes(needle) || key(eic).includes(needle),
+    return plants.filter(({ name, province, eic }) =>
+        [name, province, eic].some((value) => key(value).includes(needle)),
     );
 }

@@ -38,6 +38,7 @@ export function Opening({
                 </div>
                 <Daylight
                     place={chosen ? province(chosen.province) : place}
+                    plant={chosen?.eic ?? ""}
                     initial={initial}
                     tr={tr}
                 />

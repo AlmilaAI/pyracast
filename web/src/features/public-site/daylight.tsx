@@ -6,8 +6,7 @@ import styles from "./home.module.css";
 
 type Clock = { kind: "live" } | { kind: "opening" | "manual"; minute: number };
 
-function openOnce() {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
+function firstOfSession() {
     try {
         if (sessionStorage.getItem("sunrise")) return false;
         sessionStorage.setItem("sunrise", "1");
@@ -17,7 +16,12 @@ function openOnce() {
     }
 }
 
-function useSolarClock(place: Place, now: number, visible: boolean) {
+function useSolarClock(
+    place: Place,
+    plant: string,
+    now: number,
+    visible: boolean,
+) {
     const [clock, setClock] = useState<Clock>({ kind: "live" });
     const { date, minute: current } = localTime(place, now);
     const day = useMemo(() => solarDay(place, date), [date, place]);
@@ -41,8 +45,13 @@ function useSolarClock(place: Place, now: number, visible: boolean) {
                 : day,
         [night, place, date, day],
     );
+    const played = useRef<string>(undefined);
     useEffect(() => {
-        if (!visible || !openOnce()) return;
+        if (!visible || played.current === plant) return;
+        const first = played.current === undefined;
+        played.current = plant;
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+        if (!plant && !(first && firstOfSession())) return;
         const start = performance.now();
         const end = night ? preview.set + 35 : current;
         function advance(t: number) {
@@ -67,7 +76,7 @@ function useSolarClock(place: Place, now: number, visible: boolean) {
                 previous.kind === "opening" ? { kind: "live" } : previous,
             );
         };
-    }, [visible, current, night, preview]);
+    }, [visible, current, night, preview, plant]);
     return {
         day: clock.kind === "opening" ? preview : day,
         minute: clock.kind === "live" ? current : clock.minute,
@@ -106,10 +115,12 @@ function useLandscape(
 
 export function Daylight({
     place,
+    plant,
     tr,
     initial,
 }: {
     place: Place;
+    plant: string;
     tr: boolean;
     initial: number;
 }) {
@@ -130,7 +141,7 @@ export function Daylight({
         const timer = setInterval(() => setNow(Date.now()), 15000);
         return () => clearInterval(timer);
     }, [visible]);
-    const clock = useSolarClock(place, now, visible);
+    const clock = useSolarClock(place, plant, now, visible);
     const night = useLandscape(
         canvas,
         clock.day,

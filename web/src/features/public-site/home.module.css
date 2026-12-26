@@ -204,8 +204,28 @@
 }
 .selected .action {
     margin-top: var(--space-3);
-    background: var(--ink);
-    color: var(--paper);
+    background: var(--forest);
+    color: var(--white);
+}
+.opening:has([data-night="true"]) .selected .action {
+    background: var(--amber);
+    color: var(--forest);
+}
+.opening .selected {
+    position: absolute;
+    z-index: 2;
+    left: 0;
+    right: 0;
+    padding: var(--space-3);
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+}
+.opening .selected ~ small {
+    visibility: hidden;
+}
+.close .selected ~ small {
+    display: none;
 }
 .home .fallback {
     display: none;
@@ -530,7 +550,7 @@
     bottom: 0;
     opacity: 0;
 }
-.chart:focus-within {
+.chart:has(input:focus-visible) {
     outline: 3px solid var(--teal-729);
     outline-offset: 8px;
 }
@@ -895,7 +915,7 @@
     background: transparent;
     border: 0;
 }
-.axis:focus-within {
+.axis:has(input:focus-visible) {
     outline: 3px solid var(--teal-729);
     outline-offset: 3px;
 }

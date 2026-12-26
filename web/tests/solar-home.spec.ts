@@ -54,6 +54,7 @@ test("plant matches tolerate Turkish and ASCII letters and partial EIC codes", (
         "İKİ",
         " 40wtest-a ",
         "TEST",
+        "izmir",
     ])
         expect(matchPlants(entries, text)).toEqual(entries);
     expect(matchPlants(entries, "absent")).toEqual([]);
@@ -359,4 +360,60 @@ test.describe("touch", () => {
             page.getByText("Once the outage was recorded", { exact: false }),
         ).toBeVisible();
     });
+});
+
+for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+])
+    test(`a province finds a plant and choosing it keeps the first screen's height at ${viewport.width}px`, async ({
+        page,
+    }) => {
+        await page.setViewportSize(viewport);
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.goto("/tr/");
+        await page.evaluate(() => document.fonts.ready);
+        const opening = page.locator("main section").first();
+        const before = (await opening.boundingBox())!.height;
+        const input = page.getByRole("combobox").first();
+        await input.fill("konya");
+        const konyaPlants = plants.filter((p) => p.province === "Konya");
+        await expect(page.getByRole("option")).toHaveCount(konyaPlants.length);
+        await page.getByRole("option").first().click();
+        await expect(
+            page.getByRole("link", { name: "Geçmiş günlerimi göster" }).first(),
+        ).toBeVisible();
+        expect((await opening.boundingBox())!.height).toBe(before);
+    });
+
+test("choosing a plant plays its day once, also after dark", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(new Date("2026-12-26T19:30:00Z"));
+    await page.goto("/tr/");
+    const axis = page.getByRole("slider").first();
+    await expect
+        .poll(() => page.evaluate(() => sessionStorage.getItem("sunrise")))
+        .toBe("1");
+    await page.clock.runFor(2600);
+    await expect(axis).toHaveValue("1350");
+    await page.getByRole("combobox").first().fill(plants[0]!.eic);
+    await page.getByRole("option").click();
+    await page.clock.runFor(700);
+    await expect(axis).not.toHaveValue("1350");
+    await page.clock.runFor(1900);
+    await expect(axis).toHaveValue("1350");
+});
+
+test("the axis shows its focus frame for the keyboard, not for a press", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/tr/");
+    const axis = page.getByRole("slider").first();
+    const frame = axis.locator("..");
+    await axis.click();
+    await expect(frame).toHaveCSS("outline-style", "none");
+    await axis.press("ArrowRight");
+    await expect(frame).toHaveCSS("outline-style", "solid");
 });
