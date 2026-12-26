@@ -539,6 +539,30 @@ def test_after_the_last_look_only_the_public_archive_is_asked(
     assert service.requests == []
 
 
+@pytest.mark.parametrize("clock", ["05:25", "21:00"])
+def test_today_skips_the_last_collection_slot_and_expired_hours(
+    files: Files, at: Callable[[datetime], None], clock: str
+) -> None:
+    at(_on_the_25th(clock))
+    files.there = True
+    deliver(DAWN_RUN)
+    assert CentreRun.objects.get(day=DAY).road == "google"
+    assert files.asked == [DAWN_RUN]
+
+
+def test_today_does_not_cover_a_point_still_waiting_for_tomorrow(
+    files: Files, at: Callable[[datetime], None], service: WeatherNextService
+) -> None:
+    open_point_feed(35.2, 33.3, "Europe/Istanbul", DAWN)
+    at(_on_the_25th("01:20"))
+    files.there = True
+    deliver(DAWN_RUN)
+    assert CentreRun.objects.get(day=DAY - timedelta(days=1)).layout["points"] == [[39.05, 35.05]]
+    at(DAWN)
+    deliver(DAWN_RUN)
+    assert CentreRun.objects.get(day=DAY, road="paid").layout["points"] == [[35.2, 33.3]]
+
+
 def test_runs_are_wanted_from_their_usual_hour_and_past_starts_with_dawn() -> None:
     def wanted(now: datetime) -> list[Run]:
         found: list[Run] = []

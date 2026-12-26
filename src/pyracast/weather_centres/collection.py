@@ -20,6 +20,7 @@ from psycopg.errors import UniqueViolation
 from pyracast.background.deadlines import PROVIDER_REQUEST
 from pyracast.background.failures import Deferrals, queue_full
 from pyracast.db import limited_transaction
+from pyracast.epias import TIMEZONE
 from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus, WeatherReceipt
 from pyracast.openmeteo.access import Access, Mode, configured_access
 from pyracast.openmeteo.client import ExchangeKind, ExchangeMeter, OpenMeteoError
@@ -371,8 +372,10 @@ def _deliver(run: Run, paid_meter: PaidMeter, *, until: float | None = None) -> 
                 0 if row.gap else len(points),
                 0 if row.gap else len(row.layout.get("points", ())),
             )
-    if box_stored and _wants_today(run, timezone.now()):
-        _deliver_today(run, all_points, until=until)
+    if box_stored and _wants_today(run, now := timezone.now()):
+        # Older collectors combine both days' point coverage by initialisation.
+        covered = point_coverage(now, day=run.day).get(run, Coverage()).points
+        _deliver_today(run, [p for p in all_points if p in covered], until=until)
     return bool(results) or box_stored
 
 
@@ -395,7 +398,7 @@ def _wants_today(run: Run, now: datetime) -> bool:
     return (
         run.source == Source.WEATHERNEXT
         and run == weathernext_runs(run.day)[0]
-        and now.astimezone(UTC).date() == run.day - DAY
+        and now.astimezone(TIMEZONE).date() == run.day - DAY
     )
 
 
@@ -407,10 +410,11 @@ def _deliver_today(run: Run, points: Points, *, until: float | None = None) -> N
     ):
         return
     now = timezone.now()
+    # Leave the shared collector one full turn for tomorrow before the morning pause.
+    if _in_update_window(now, MOST_SECONDS + most_seconds(Source.ICON)):
+        return
     seconds = _seconds_for(run, now)
     started = monotonic()
-    if not _past(run, now) and now < last_use(run):
-        seconds = min(seconds, (last_use(run) - now).total_seconds())
     if until is not None:
         seconds = min(seconds, until - started)
     if seconds < LEAST_SECONDS:
