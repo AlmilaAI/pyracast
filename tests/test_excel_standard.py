@@ -32,8 +32,8 @@ from tests.support.excel_standard import (
     run_sdk_validator,
 )
 from tests.support.figures import month
+from tests.support.forecast_report import forecast_report
 from tests.test_comparison_workbook import _synthetic_result
-from tests.test_notification_workbook import _report
 
 BROWSER_FIXTURES_DIR = ROOT / "tests" / "fixtures" / "browser_exports"
 
@@ -97,7 +97,7 @@ def _build_server_refused_rows() -> bytes:
 
 def _build_server_mail() -> bytes:
     with translation.override("tr"):
-        return build_workbook(_report())
+        return build_workbook(forecast_report())
 
 
 def _build_server_offer_table() -> bytes:
