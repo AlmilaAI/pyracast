@@ -65,8 +65,6 @@ def other_workspaces_with_code(
     exclude_tenant_id: int | None = None,
 ) -> tuple[OtherCodeWorkspace, ...]:
     """Other active non-internal workspaces holding `eic` via connection or open proposal."""
-    if not eic:
-        return ()
     excluded = {tenant_id} | ({exclude_tenant_id} if exclude_tenant_id else set())
     found: dict[int, OtherCodeWorkspace] = {}
     conns = (

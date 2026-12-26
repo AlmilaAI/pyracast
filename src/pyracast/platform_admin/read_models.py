@@ -88,7 +88,6 @@ from pyracast.outreach.waiting import waiting
 from pyracast.plants.capacity import local_day, plant_capacity, with_latest_capacity
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.issued_forecasts import latest_current_issue_at
-from pyracast.plants.known_plants import load_known_plants
 from pyracast.plants.known_plants.review import compare_public_record
 from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import (
@@ -640,13 +639,12 @@ def _pending_record_verdicts(
         elif (proposal := proposals_by_plant.get(plant.pk)) is not None:
             eic_by_region[region_id] = proposal.eic
     tenants_by_eic = other_workspace_tenants_by_eic(eic_by_region.values())
-    known = load_known_plants().by_eic
     result: dict[int, tuple[str, StrOrPromise, bool]] = {}
     for region_id, region in pending.items():
         pending_plant = plants_by_region.get(region_id)
         eic = eic_by_region.get(region_id, "")
         other_ws = bool(eic and (tenants_by_eic.get(eic, set()) - {region.tenant_id}))
-        if pending_plant is None or not eic or eic not in known:
+        if pending_plant is None or not eic:
             result[region_id] = ("no_record", _("No record"), other_ws)
             continue
         pending_plant.region = region

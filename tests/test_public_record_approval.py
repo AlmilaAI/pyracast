@@ -19,7 +19,7 @@ from pyracast.accounts.models import OutboundMail
 from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.directory_models import DirectoryScope
 from pyracast.metering.directory_reconcile import reconcile_pending_proposals
-from pyracast.metering.models import EpiasConnection, PlantCodeProposal
+from pyracast.metering.models import EpiasConnection, LookupOutcome, PlantCodeProposal
 from pyracast.metering.plant_codes import propose_code
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.plants.approval import PUBLIC_RECORD_CHANGED, decide_review, resubmit_region
@@ -785,6 +785,11 @@ def test_licence_power_mwe_is_compared_against_record_not_only_export_limit() ->
     perm = next(f for f in comp.facts if f.key == "permitted_power_mw")
     assert perm.status == "differs"
     assert comp.verdict == "differs"
+    client, _ = verified_admin()
+    html = unescape(
+        client.get(reverse("admin:workspace_plant", args=(region.pk,))).content.decode()
+    )
+    assert "6 MWe (Export limit: 9 MW)" in html
 
 
 def test_unaccepted_epias_proposal_and_pending_switch_in_card() -> None:
@@ -820,6 +825,33 @@ def test_unaccepted_epias_proposal_and_pending_switch_in_card() -> None:
     assert "Production data comes automatically from EP\u0130A\u015e." in html2
     assert "Pending replacement (not part of this approval)" in html2
     assert VIRANSEHIR_EIC in html2
+
+    # Waiting list reads EIC from a live connection on a pending plant too.
+    queue_html = unescape(
+        client.get(reverse("admin:workspace_plants") + "?status=pending").content.decode()
+    )
+    assert "Hamal GES" in queue_html
+    assert "Agrees with record" in queue_html
+
+    # Held/disconnected connection with no proposal -> not_connected card line.
+    PlantCodeProposal.objects.filter(plant=plant).delete()
+    EpiasConnection.objects.filter(plant=plant).update(enabled=False, reconnect_required=True)
+    html3 = unescape(client.get(url).content.decode())
+    assert "No EP\u0130A\u015e connection yet" in html3
+
+
+def test_not_found_epias_proposal_shows_operator_check_line_in_card() -> None:
+    s_nf = make_system(label="notfound-epias")
+    r_nf, p_nf = _register_short_way(
+        s_nf,
+        _hamal_payload(),
+        reconcile=False,
+        seed_directory=False,
+    )
+    PlantCodeProposal.objects.filter(plant=p_nf).update(outcome=LookupOutcome.NOT_FOUND)
+    client, _ = verified_admin()
+    html = unescape(client.get(reverse("admin:workspace_plant", args=(r_nf.pk,))).content.decode())
+    assert "check the EP\u0130A\u015e code in the details below" in html
 
 
 def test_differs_approve_button_warns_despite_differences_in_en_and_tr() -> None:
@@ -884,6 +916,22 @@ def test_digest_blocks_stale_approval_on_other_workspace_or_new_round_and_blocks
     assert Region.objects.get(pk=r4.pk).status == RegionStatus.PENDING
     assert not AuditEvent.objects.filter(region=r4, action=AuditAction.REGION_REJECTED).exists()
 
+    # 4. Another workspace takes the same EIC (declaration unchanged, public_record changed)
+    # -> A's old tab rejection is refused with PUBLIC_RECORD_CHANGED.
+    s5 = make_system(label="stale-reject-pr")
+    r5, _ = _register_short_way(s5, _hamal_payload(), seed_directory=False)
+    url5 = reverse("admin:workspace_plant", args=(r5.pk,))
+    reject_fields5 = form_fields(client.get(url5).content, "reject")
+    s6 = make_system(label="stale-reject-other")
+    _register_short_way(s6, _hamal_payload(), seed_directory=False)
+    rej5 = client.post(
+        reverse("admin:workspace_decision", args=(r5.pk,)),
+        {**reject_fields5, "decision_reason": "Check duplicate code."},
+    )
+    assert rej5.status_code == 302
+    assert Region.objects.get(pk=r5.pk).status == RegionStatus.PENDING
+    assert not AuditEvent.objects.filter(region=r5, action=AuditAction.REGION_REJECTED).exists()
+
 
 def test_approval_event_records_inverter_capacity_and_card_facts() -> None:
     system = make_system(label="audit-inv")
@@ -909,6 +957,7 @@ def test_mounting_and_formatting_edge_cases_and_audit_validator() -> None:
         azimuth: float | None = 180.0,
         share: str = "1.000000",
         other: str = "",
+        provenance: dict[str, str] | None = None,
     ) -> CapacityArray:
         return CapacityArray(
             dc_share=Decimal(share),
@@ -918,15 +967,23 @@ def test_mounting_and_formatting_edge_cases_and_audit_validator() -> None:
             azimuth=azimuth,
             gamma_pdc=-0.004,
             thermal_class="open_rack",
-            provenance={},
+            provenance=provenance or {},
             other_description=other,
         )
 
+    assert _entry_mounting((_arr(MountKind.FIXED, provenance={"azimuth": "assumed"}),)) == (
+        "ground_fixed",
+        "not_sure",
+    )
     assert _entry_mounting((_arr(MountKind.FIXED, azimuth=123.0),)) == ("ground_fixed", "123°")
     assert _entry_mounting((_arr(MountKind.DUAL_AXIS),)) == ("dual_axis", None)
     assert _entry_mounting((_arr(MountKind.OTHER, other="Bifacial canopy"),)) == (
         "other",
         "Bifacial canopy",
+    )
+    assert _entry_mounting((_arr(MountKind.SINGLE_AXIS, placement=ArrayPlacement.ROOF),)) == (
+        "custom",
+        None,
     )
     assert _entry_mounting(
         (
@@ -934,6 +991,12 @@ def test_mounting_and_formatting_edge_cases_and_audit_validator() -> None:
             _arr(MountKind.FIXED, azimuth=270.0, share="0.500000"),
         )
     ) == ("ground_fixed", "east_west")
+    assert _entry_mounting(
+        (
+            _arr(MountKind.FIXED, azimuth=180.0, share="0.500000"),
+            _arr(MountKind.FIXED, azimuth=180.0, share="0.500000"),
+        )
+    ) == ("custom", None)
     assert _entry_mounting((_arr(MountKind.SINGLE_AXIS), _arr(MountKind.SINGLE_AXIS))) == (
         "custom",
         None,
@@ -944,6 +1007,7 @@ def test_mounting_and_formatting_edge_cases_and_audit_validator() -> None:
     assert _fmt_mount({"mount_card": "none", "direction": None}) == "Not set"
     assert _fmt_mount({"mount_card": "custom", "direction": None}) == "Custom layout"
     assert _fmt_licence(None) == "Not declared"
+    assert _fmt_licence({"licence_kind": "licensed", "seller": None, "scheme": None}) == "Licensed"
     assert _fmt_licence({"licence_kind": "licensed", "seller": "other", "seller_other": "X"}) == (
         "Licensed · Other (X)"
     )

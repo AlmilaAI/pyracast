@@ -373,9 +373,7 @@ def _fmt_power(value: object, unit: str) -> str:
 def _fmt_licence(value: object) -> str:
     if not isinstance(value, dict):
         return str(_("Not declared"))
-    parts: list[str] = []
-    if (k := value.get("licence_kind")) in LicenceKind.values:
-        parts.append(str(LicenceKind(k).label))
+    parts = [str(LicenceKind(value["licence_kind"]).label)]
     if (s := value.get("seller")) in SellerKind.values:
         seller = str(SellerKind(s).label)
         parts.append(
@@ -391,7 +389,7 @@ def _fmt_licence(value: object) -> str:
             else ""
         )
         parts.append(f"{scheme} · {end}" if end else scheme)
-    text = " · ".join(parts) if parts else str(_("Not set"))
+    text = " · ".join(parts)
     return f"{text} ({value['steps']})" if value.get("steps") else text
 
 
@@ -1176,7 +1174,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         primary_plant, page.region, page.forecast_details
     )
     next_waiting_plant = None
-    if approved:
+    if approved and weather_preparation.get("weather_history_notices"):
         next_region = (
             Region.objects.active()
             .filter(
