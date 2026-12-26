@@ -33,14 +33,6 @@ from pyracast.plants import api as plants_api
 from pyracast.plants.capacity import Add, CapacityArray, Row
 from pyracast.plants.comparison_figure import Figure, parse_figure_intervals
 from pyracast.plants.display_units import display_units_for
-from pyracast.plants.excel import (
-    XLSX_MIME,
-    finite_float,
-    finite_scaled,
-    moment_cell,
-    new_workbook,
-    write_only_table_sheet,
-)
 from pyracast.plants.measurements import production_date_bounds
 from pyracast.plants.models import (
     LicenceKind,
@@ -66,6 +58,17 @@ from pyracast.plants.plant_export_workbook import (
 )
 from pyracast.plants.regime import InitialRegime, declare_initial_regime
 from pyracast.regions.models import Region
+from pyracast.xlsx import (
+    XLSX_MIME,
+    Column,
+    ColumnKind,
+    TableSheet,
+    Workbook,
+    day,
+    moment,
+    number,
+    render,
+)
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.meter_periods import meter_source
@@ -241,14 +244,14 @@ def test_plant_export_covers_capacity_step_outage_missing_days_and_no_plan(
     assert "Calculated afterwards" in str(by_day[local_day(-2)][3])
 
     # Exact sum reconciliation between Hours and Daily for every complete day.
-    for day in hour_dates:
-        day_hours = [row for row in hour_rows if row[0].date() == day]
+    for target in hour_dates:
+        day_hours = [row for row in hour_rows if row[0].date() == target]
         prod_sum = sum(Decimal(str(r[3])) for r in day_hours if r[3] is not None)
         fc_sum = sum(Decimal(str(r[4])) for r in day_hours if r[4] is not None)
-        if by_day[day][1] is not None:
-            assert Decimal(str(by_day[day][1])) == prod_sum
-        if by_day[day][2] is not None:
-            assert Decimal(str(by_day[day][2])) == fc_sum
+        if by_day[target][1] is not None:
+            assert Decimal(str(by_day[target][1])) == prod_sum
+        if by_day[target][2] is not None:
+            assert Decimal(str(by_day[target][2])) == fc_sum
 
     # Outages sheet has only the overlapping outage and keeps formula-like text safe.
     outages = wb["Outages"]
@@ -483,14 +486,15 @@ def test_plant_export_dst_fold_and_quarter_hour_resolution(
     assert "15 minutes" not in long_wb.sheetnames
     assert "366 days" in str(long_wb["Hours"]["A2"].value)
 
-    # Verify DST fold formatting directly via shared excel helper.
+    # Verify DST fold formatting directly via shared xlsx helper.
     fold0 = datetime(2026, 10, 25, 2, 0, tzinfo=ZoneInfo("Europe/Berlin"), fold=0)
     fold1 = datetime(2026, 10, 25, 2, 0, tzinfo=ZoneInfo("Europe/Berlin"), fold=1)
-    assert moment_cell(fold0) == (datetime(2026, 10, 25, 2, 0), 'yyyy-mm-dd hh:mm" (UTC+02:00)"')
-    assert moment_cell(fold1) == (datetime(2026, 10, 25, 2, 0), 'yyyy-mm-dd hh:mm" (UTC+01:00)"')
-    pre_epoch = moment_cell(datetime(1899, 1, 1, 10, 0, tzinfo=UTC))[0]
-    assert isinstance(pre_epoch, str)
-    assert pre_epoch.startswith("1899-01-01")
+    m0 = moment(fold0)
+    m1 = moment(fold1)
+    assert getattr(m0, "utc_offset", None) == "UTC+02:00"
+    assert getattr(m1, "utc_offset", None) == "UTC+01:00"
+    pre_epoch = moment(datetime(1899, 1, 1, 10, 0, tzinfo=UTC))
+    assert getattr(pre_epoch, "value", "").startswith("1899-01-01")
 
 
 def test_full_year_export_size_and_speed_in_postgres(series_reads: SeriesReads) -> None:
@@ -616,17 +620,21 @@ def test_quarter_hour_year_workbook_stays_compact() -> None:
 
 
 def test_excel_helpers_handle_nonfinite_and_pre_1900_dates() -> None:
-    units = display_units_for(20.0, "licensed")
-    assert finite_scaled(units, None) is None
-    assert finite_scaled(units, Decimal("NaN")) is None
-    assert finite_float(None) is None
-    assert finite_float(float("inf")) is None
-    assert finite_float(2.5, scale=1000) == 2500.0
-    wb = new_workbook(write_only=True)
-    write_only_table_sheet(wb, "Test", (("Date", 12, "yyyy-mm-dd"),), [(date(1890, 1, 1),)])
-    out = BytesIO()
-    wb.save(out)
-    loaded = load_workbook(BytesIO(out.getvalue()))
+    assert number(None).__class__.__name__ == "EmptyCell"
+    assert number(Decimal("NaN")).__class__.__name__ == "EmptyCell"
+    assert number(float("inf")).__class__.__name__ == "EmptyCell"
+    raw = render(
+        Workbook(
+            sheets=(
+                TableSheet(
+                    name="Test",
+                    columns=(Column("Date", ColumnKind.DAY),),
+                    rows=((day(date(1890, 1, 1)),),),
+                ),
+            )
+        )
+    )
+    loaded = load_workbook(BytesIO(raw))
     assert loaded["Test"]["A2"].value == "1890-01-01"
     assert isinstance(plant_export_workbook(build_plant_export_empty()), bytes)
 

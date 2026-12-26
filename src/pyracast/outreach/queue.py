@@ -56,7 +56,7 @@ from pyracast.outreach.refusals import (
     lock_addresses,
     refused_among,
 )
-from pyracast.plants.excel import XLSX_MIME
+from pyracast.xlsx import XLSX_MIME
 
 logger = logging.getLogger(__name__)
 

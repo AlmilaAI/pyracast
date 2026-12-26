@@ -432,8 +432,8 @@ def test_export_keeps_only_two_sheets_and_never_leaks_private_timestamps(
                 expected_sheets = ["Günler", "Saatler"] if language == "tr" else ["Days", "Hours"]
                 assert workbook.sheetnames == expected_sheets
                 days_sheet, hours_sheet = workbook.worksheets
-                assert "ComparisonDays" in days_sheet.tables
-                assert "ComparisonIntervals" in hours_sheet.tables
+                assert not days_sheet.tables
+                assert not hours_sheet.tables
                 headers = [str(cell.value or "") for cell in hours_sheet[1]]
                 kgup_col = headers.index(f"KGÜP ({unit})")
                 scale = 1000 if unit == "kWh" else 1
@@ -671,8 +671,8 @@ def test_workbook_contains_daily_and_hourly_values_for_the_applied_range(
         header_row_num, _day_header, daily_rows = _days_table(daily)
         assert daily.freeze_panes == f"A{header_row_num + 1}"
         assert hourly.freeze_panes == "A2"
-        assert "ComparisonDays" in daily.tables
-        assert "ComparisonIntervals" in hourly.tables
+        assert not daily.tables
+        assert not hourly.tables
         assert daily["B2"].data_type == "s"
         assert daily["B2"].value == f"=1+1 Çam (#{read.plant.region_id})"
         assert daily["B5"].value == "08:50"
@@ -844,7 +844,7 @@ def test_workbook_displays_offsets_at_clock_changes_with_native_dates(
         assert (
             slot_cell.number_format
             == hour_slot_cell.number_format
-            == f"yyyy-mm-dd hh:mm{forecast_suffix}"
+            == f"dd mmm yyyy hh:mm{forecast_suffix}"
         )
         for row_index, (start_hour, end_hour, offset_pair) in enumerate(
             zip(boundaries[:-1], boundaries[1:], offsets, strict=True), 2
@@ -856,7 +856,7 @@ def test_workbook_displays_offsets_at_clock_changes_with_native_dates(
                 assert cell.is_date
                 assert cell.value == datetime.combine(day, time(wall_hour))
                 suffix = f'" (UTC{offset})"' if offset else ""
-                assert cell.number_format == f"yyyy-mm-dd hh:mm{suffix}"
+                assert cell.number_format == f"dd mmm yyyy hh:mm{suffix}"
     finally:
         wb.close()
 

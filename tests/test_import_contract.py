@@ -25,6 +25,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
         "shutdown",
         "solar",
         "update_clock",
+        "xlsx",
     ),
     (
         "background",

@@ -20,7 +20,17 @@ from pyracast.notifications.workbook import build_workbook
 from pyracast.outreach.comparison_table import comparison_table
 from pyracast.outreach.figures import compare
 from pyracast.plants.comparison_workbook import comparison_workbook
+from pyracast.plants.display_units import display_units_for
 from pyracast.plants.performance import ComparedInterval
+from pyracast.plants.plant_export import (
+    ExportCapacityStep,
+    ExportDay,
+    ExportInterval,
+    ExportOutage,
+    ExportRegimeStep,
+    PlantExportData,
+)
+from pyracast.plants.plant_export_workbook import plant_export_workbook
 from pyracast.plants.refused_rows_workbook import refused_rows_workbook
 from tests.support.domain import NOW
 from tests.support.excel_standard import (
@@ -105,11 +115,116 @@ def _build_server_offer_table() -> bytes:
     return comparison_table("Doğu", [period], NOW, public=True)
 
 
+def _build_server_plant_export() -> bytes:
+    day1 = date(2026, 9, 28)
+    start = datetime(2026, 9, 28, 7, tzinfo=UTC)
+    interval = ExportInterval(
+        day=day1,
+        start=start,
+        end=start + timedelta(hours=1),
+        actual_mwh=Decimal("14.250"),
+        forecast_mwh=Decimal("15.100"),
+        plan_mwh=Decimal("14.800"),
+        outage=True,
+        curtailed=False,
+        provisional=False,
+        calculated_afterwards=False,
+    )
+    data = PlantExportData(
+        tenant_id=1,
+        workspace_name="Ege Güneş",
+        region_id=11,
+        plant_id=11,
+        plant_name="Doğu",
+        latitude=37.7,
+        longitude=33.5,
+        timezone="Europe/Istanbul",
+        measurement_basis="net_export",
+        production_start=date(2024, 1, 1),
+        forecast_interval_minutes=60,
+        market_code=None,
+        display_units=display_units_for(None, None),
+        evaluated_at=datetime(2026, 9, 29, 9, tzinfo=UTC),
+        start_date=day1,
+        end_date=day1,
+        is_all_data=False,
+        has_plan=True,
+        has_quarter_intervals=False,
+        quarter_hours_omitted=False,
+        days=(
+            ExportDay(
+                date=day1,
+                production_mwh=Decimal("14.250"),
+                forecast_mwh=Decimal("15.100"),
+                plan_mwh=Decimal("14.800"),
+                has_production=True,
+                has_forecast=True,
+                has_outage=True,
+                has_unknown_outage=False,
+                provisional=False,
+                calculated_afterwards=False,
+                is_past=True,
+                is_today=False,
+                intervals=(interval,),
+            ),
+        ),
+        outages=(
+            ExportOutage(
+                title="=SUM(A1:A2) Inverter",
+                kind="planned",
+                status="ended",
+                starts_at=start,
+                ends_at=start + timedelta(hours=1),
+                effect="stations_out",
+                stations_out=(1, 2),
+                available_dc_mw=18.5,
+                notes="+90 note",
+            ),
+        ),
+        capacity_steps=(
+            ExportCapacityStep(
+                first_day=date(2024, 1, 1),
+                dc_capacity_mw=20.0,
+                inverter_capacity_mw=18.0,
+                export_limit_mw=18.0,
+                inverter_station_count=4,
+                mounting="fixed",
+            ),
+        ),
+        regime_steps=(
+            ExportRegimeStep(
+                first_day=date(2024, 1, 1),
+                licence_kind="licensed",
+                seller="epias",
+                seller_other=None,
+                scheme=None,
+                scheme_ends_on=None,
+            ),
+        ),
+    )
+    with translation.override("tr"):
+        return plant_export_workbook(data)
+
+
 SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
     "server:comparison": (
         "src/pyracast/plants/comparison_workbook.py",
         _build_server_comparison,
-        Profile(header_sheets=frozenset({1}), repeat_header_sheets=frozenset({1})),
+        Profile(
+            header_sheets=frozenset({1}),
+            repeat_header_sheets=frozenset({1}),
+            allow_filter=True,
+        ),
+    ),
+    "server:plant_export": (
+        "src/pyracast/plants/plant_export_workbook.py",
+        _build_server_plant_export,
+        Profile(
+            header_sheets=frozenset({0, 1, 2}),
+            header_row_by_sheet={0: 2},
+            repeat_header_sheets=frozenset({0, 1, 2}),
+            allow_filter=True,
+        ),
     ),
     "server:refused_rows": (
         "src/pyracast/plants/refused_rows_workbook.py",
@@ -128,7 +243,11 @@ SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
     "server:offer_table": (
         "src/pyracast/outreach/comparison_table.py",
         _build_server_offer_table,
-        Profile(header_sheets=frozenset({1}), repeat_header_sheets=frozenset({1})),
+        Profile(
+            header_sheets=frozenset({1}),
+            repeat_header_sheets=frozenset({1}),
+            allow_filter=True,
+        ),
     ),
     "server:mail_probe": (
         "src/pyracast/accounts/management/commands/check_mail.py",
@@ -142,19 +261,10 @@ SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
     ),
 }
 
-# Known faults in today's openpyxl server builders; step 3 and step 4 empty this table.
+# Known faults in the remaining openpyxl mail builders; step 4 empties this table.
 KNOWN_SERVER_FAULTS: dict[str, frozenset[str]] = {
-    "server:comparison": frozenset(
-        {"sdk", "fonts", "header_style", "number_formats", "no_table_or_filter", "print_setup"}
-    ),
-    "server:refused_rows": frozenset(
-        {"sdk", "fonts", "text_cells_are_text", "header_style", "print_setup"}
-    ),
     "server:mail": frozenset(
         {"sdk", "fonts", "text_cells_are_text", "number_formats", "print_setup"}
-    ),
-    "server:offer_table": frozenset(
-        {"sdk", "fonts", "header_style", "number_formats", "no_table_or_filter", "print_setup"}
     ),
     "server:mail_probe": frozenset({"sdk", "fonts"}),
 }
@@ -183,9 +293,10 @@ def test_every_browser_fixture_and_server_writer_is_registered_in_the_gate() -> 
     }
     writer_pattern = re.compile(r"\bWorkbook\(|import xlsxwriter\b")
     found = {
-        p.relative_to(ROOT).as_posix()
+        rel
         for p in (ROOT / "src" / "pyracast").rglob("*.py")
-        if writer_pattern.search(p.read_text(encoding="utf-8"))
+        if not (rel := p.relative_to(ROOT).as_posix()).startswith("src/pyracast/xlsx/")
+        and writer_pattern.search(p.read_text(encoding="utf-8"))
     }
     assert found == {module for module, _, _ in SERVER_BUILDERS.values()}
 
@@ -257,6 +368,13 @@ BROKEN_CASES: list[tuple[str, str, str, Patch, str]] = [
         "locale tag",
     ),
     ("column_widths", FORECAST, SHEET1, (r'width="[\d.]+"', 'width="5"'), "outside"),
+    (
+        "column_widths",
+        FORECAST,
+        SHEET1,
+        (r'width="[\d.]+"', 'width="8"'),
+        "narrower than shown value",
+    ),
     ("no_table_or_filter", FORECAST, "xl/tables/table1.xml", b"<table/>", "table part"),
     (
         "print_setup",

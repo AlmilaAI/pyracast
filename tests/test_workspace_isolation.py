@@ -85,7 +85,6 @@ from pyracast.orchestration.kinds import register_actors
 from pyracast.orchestration.waiting_steps import CHECK_KEY, WaitingStep, waiting_steps
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values as CapacityValues
-from pyracast.plants.excel import XLSX_MIME
 from pyracast.plants.measurements import meter_hours_by_source
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -98,6 +97,7 @@ from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.platform_admin import read_models
 from pyracast.trash import RETENTION, purge_expired, trash_region
+from pyracast.xlsx import XLSX_MIME
 from tests.support.api import verified_admin
 from tests.support.delivery_health import health_count
 from tests.support.domain import NOW, System, make_system

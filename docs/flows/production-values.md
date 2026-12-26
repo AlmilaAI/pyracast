@@ -77,5 +77,5 @@
 - Browser exports (`web/src/lib/exports.ts`, `web/src/lib/workbook.ts`) keep storage scale in
   `display_units` so production files re-upload unchanged; gaps are skipped.
 - The server streams a multi-day plant workbook (`src/pyracast/plants/plant_export.py`,
-  `plant_export_workbook.py`) using shared formatting (`src/pyracast/plants/excel.py`).
+  `plant_export_workbook.py`) through the shared workbook writer (`src/pyracast/xlsx/`).
 - Times are plant-clock dates (offset shown at clock changes); omit provenance and internal ids.

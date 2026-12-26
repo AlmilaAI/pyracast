@@ -39,7 +39,6 @@ from pyracast.outreach.people import (
     recipients_of,
 )
 from pyracast.outreach.statement import month_name, shown_errors, span_name
-from pyracast.plants.excel import XLSX_MIME
 from pyracast.platform_admin.forms import form_data, submitted
 from pyracast.platform_admin.outreach import (
     SECTION,
@@ -64,6 +63,7 @@ from pyracast.platform_admin.outreach_comparison_forms import (
 )
 from pyracast.platform_admin.outreach_several import new_comparisons
 from pyracast.platform_admin.outreach_shown import people_shown, seal_people
+from pyracast.xlsx import XLSX_MIME
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
