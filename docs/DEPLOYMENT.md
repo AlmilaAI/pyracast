@@ -200,8 +200,8 @@ apply; otherwise read the Admin Activity audit entry, undo the change and revoke
    `postgres/` name ending in `.dump`. Bring an older archive forward first: apply `deploy/bootstrap.sql` to a
    throwaway PostgreSQL of the deployed image, restore the archive into it with its owners, run the current
    release's `migrate` there as `pyracast_owner` and upload a custom-format dump of the result under such a
-   name. An archive from before 25 December 2026, 22:51 UTC, first needs the `migrate` of release
-   `234f3f35` and then that of `3140a864a`, run the same way.
+   name. Before that, an archive older than 25 December 2026, 22:51 UTC, needs the `migrate` of
+   release `234f3f35`, then of `3140a864a`.
 2. While the site serves, run `prepare` (below). In the maintenance of a failed release, skip it and run
    `restore` only as "A release that fails during maintenance" says. If the site is down outside a
    maintenance, create an empty `/var/lib/pyracast/release-blocked` and stop the application containers
