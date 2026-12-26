@@ -324,6 +324,26 @@ def test_the_command_prints_the_report_as_text_or_json_and_writes_nothing(
     )
 
 
+def test_the_text_report_groups_only_consecutive_days_with_the_same_reason(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    read.retrospective(-6, time(8, 50))
+    meters(meter_connection(read), -4)
+    counted(read, -4)
+    text = accuracy(*span_arguments(read, local_day(-8), local_day(-3)))
+
+    assert text.count(" · 5 missing") == 3
+    assert (
+        text.count(
+            f"  Missing · {local_day(-8)} to {local_day(-7)} (no live forecast), "
+            f"{local_day(-6)} (recalculated), {local_day(-5)} (no live forecast), "
+            f"{local_day(-3)} (no live forecast)\n"
+        )
+        == 3
+    )
+
+
 def refusal(*arguments: str) -> CommandError:
     with pytest.raises(CommandError) as refused:
         accuracy(*arguments)

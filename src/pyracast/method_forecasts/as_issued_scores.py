@@ -382,6 +382,22 @@ def _figures(value: HourlyFigures | None) -> str:
     )
 
 
+def _missing_ranges(missing: Mapping[str, MissingDay]) -> list[str]:
+    ranges: list[tuple[date, date, MissingDay]] = []
+    for day_text, reason in sorted(missing.items()):
+        day = date.fromisoformat(day_text)
+        if ranges:
+            first, last, previous_reason = ranges[-1]
+            if (day - last).days == 1 and reason == previous_reason:
+                ranges[-1] = first, day, reason
+                continue
+        ranges.append((day, day, reason))
+    return [
+        f"{first if first == last else f'{first} to {last}'} ({reason.replace('_', ' ')})"
+        for first, last, reason in ranges
+    ]
+
+
 def report_text(report: AsIssuedReport) -> str:
     lines = [
         f"Day-ahead accuracy · plant {report.plant_id} · {report.first_day} to {report.last_day} · "
@@ -412,13 +428,7 @@ def report_text(report: AsIssuedReport) -> str:
                 )
             lines.append(line)
         if score.missing_days:
-            lines.append(
-                "  Missing · "
-                + ", ".join(
-                    f"{day} ({reason.replace('_', ' ')})"
-                    for day, reason in score.missing_days.items()
-                )
-            )
+            lines.append("  Missing · " + ", ".join(_missing_ranges(score.missing_days)))
         if score.hours_left_out:
             lines.append(
                 "  Hours left out · "
