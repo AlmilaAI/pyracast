@@ -1,7 +1,8 @@
 # Offers to companies
 
-A platform administrator sends one person a numbered offer for one plant from Emails in the console; it travels as any
-[email to a company](email-transport.md#emails-to-companies). Code: `offer*.py` in `src/pyracast/outreach`.
+A platform administrator sends a company a numbered offer for one plant from Emails in the console, with To, Cc and
+Bcc recipients; it travels as any [email to a company](email-transport.md#emails-to-companies). Code: `offer*.py` in
+`src/pyracast/outreach`.
 
 - **One source.** Mail, PDF and record take every value from one `OfferDocument`. The liability cap is the price. After
   the press only the state, the last day, the acceptance and the note change; the PDF is stored as it left. They
@@ -39,10 +40,11 @@ A platform administrator sends one person a numbered offer for one plant from Em
   acceptance; a returned one is cancelled. Late counts from the later of due and promised day.
 - **What waits for us.** Overview and our own mail list what needs a hand (`outreach/waiting.py`).
 - **Replacing.** A new offer names, in PDF and mail, the newest one for the same plant and an overlapping period that
-  surely reached the same company and was not accepted: the same address, or the same workspace or typed company under
-  the same legal name.
-- **Reminder.** One, prepared by hand seven days after sending, in the same thread and with the same PDF. It leaves only
-  from the mailbox the offer names, while the offer is valid and no answer is recorded.
+  surely reached the same company and was not accepted: a shared non-own To or Cc address (never Bcc), or the same
+  workspace or typed company under the same legal name.
+- **Reminder.** One, prepared by hand seven days after sending, in the same thread and with the same PDF, to the same
+  recipients and roles minus those who refused (requiring at least one To). It leaves only from the mailbox the offer
+  names, while the offer is valid and no answer is recorded.
 - **Restore.** A planned offer becomes "not known", since it may have left. Numbers go on from the minute of the year,
   above every number given since the backup. Compare the mailbox's sent folder: an offer pressed after the backup
   exists only there. Type a later day or an acceptance again. A lost invoice or payment is asked of us again. Every named

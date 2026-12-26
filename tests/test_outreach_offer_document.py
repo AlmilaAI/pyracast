@@ -16,6 +16,7 @@ from pyracast.outreach.offer_mail import compose_offer
 from pyracast.outreach.offer_pdf import draw
 from tests.support.offers import OFFER
 
+pytestmark = pytest.mark.django_db
 # Points; about 7 mm.
 MARGIN = 20
 
@@ -29,7 +30,8 @@ def pages(offer: OfferDocument) -> list[str]:
 
 
 def mail_of(offer: OfferDocument) -> Composed:
-    return compose_offer(OutreachMail(kind=OutreachKind.OFFER, subject=offer.subject), offer, None)
+    mail = OutreachMail(pk=1, kind=OutreachKind.OFFER, subject=offer.subject)
+    return compose_offer(mail, offer, None)
 
 
 def baselines(page: PageObject) -> list[tuple[float, str]]:

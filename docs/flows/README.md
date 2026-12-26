@@ -12,6 +12,7 @@ One page per area: the rules a change there must keep. Rules that span areas are
 | | What must my write record? | [audit-trail](audit-trail.md) |
 | Web | What does the browser keep and decide? | [browser-app](browser-app.md) |
 | | What must a public page keep? | [public-site](public-site.md) |
+| | How do guides and market rules publish? | [publishing](publishing.md) |
 | | Where does language come from? | [i18n-and-language](i18n-and-language.md) |
 | | How does a screen talk to the API? | [frontend-data-layer](frontend-data-layer.md) |
 | Workspaces and plants | Who may join, leave or lead a workspace? | [workspace-membership](workspace-membership.md) |

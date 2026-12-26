@@ -32,7 +32,7 @@ cp -R /source/systemd /source/gateway /source/postgres /source/rabbitmq /fixture
 export LIGHT='Light release: only the application containers are replaced.'
 # The installer's look for running api one-offs, as the docker mock receives it.
 export ONE_OFF_SCAN='ps --filter label=com.docker.compose.project=pyracast --filter label=com.docker.compose.service=api --filter label=com.docker.compose.oneoff=True --format {{.Names}} {{.Label "pyracast.rehearsal"}}'
-units=(pyracast-backup.service pyracast-backup.timer pyracast-rehearsal.service pyracast-rehearsal.timer pyracast-release-recovery.service pyracast-release-recovery.timer pyracast-watchdog.service pyracast-watchdog.timer)
+units=(pyracast-backup.service pyracast-backup.timer pyracast-content.service pyracast-content.timer pyracast-rehearsal.service pyracast-rehearsal.timer pyracast-release-recovery.service pyracast-release-recovery.timer pyracast-watchdog.service pyracast-watchdog.timer)
 # State model: host.json names the runtime secret "new-runtime"; the serving release staged the
 # earlier "old-runtime". /role holds the secret the runtime role's password was last set to, and
 # /app-running exists while API and web containers run.
@@ -526,7 +526,7 @@ units_untouched() {
 units_installed() {
   for unit in "${units[@]}"; do cmp "/source/systemd/$unit" "/etc/systemd/system/$unit"; done
   grep -Fxq 'host-owned unit' /etc/systemd/system/pyracast.service
-  grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
+  grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-content.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
 }
 
 no_prerelease_files() {
@@ -1176,7 +1176,7 @@ PY
       fi
       [[ "$result" == 0 ]]
       grep -Fxq "$already_live" /result
-      grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
+      grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-content.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
       [[ "$(grep -n '^systemctl reset-failed pyracast.service$' /calls | cut -d: -f1)" -lt "$(grep -n '^systemctl start pyracast.service$' /calls | cut -d: -f1)" ]]
       grep -q '^curl .*https://example.com:8443/health/ready/' /calls
       absent ' up '

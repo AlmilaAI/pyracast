@@ -79,7 +79,15 @@ def write(client: Client, firm: Firm, **changes: Any) -> Any:
     page = client.get(url("email_offer"), {"firm": str(firm.tenant_id), "to": team(firm)[0].key})
     plant = page.context["form"].initial["plant"]
     query = f"?firm={firm.tenant_id}&to={team(firm)[0].key}"
-    data = {"submission": str(uuid4()), "plant": plant} | FORM | changes
+    data = (
+        {
+            "submission": str(uuid4()),
+            "plant": plant,
+            "people": page.context["people"],
+        }
+        | FORM
+        | changes
+    )
     return client.post(url("email_offer") + query, data)
 
 
@@ -227,7 +235,8 @@ def test_an_acceptance_is_confirmed_by_hand(console: Client, firm: Firm) -> None
     assert "Gönderilecek teyit" in waiting
     assert "Sayın Mehmet Kaya, Kabulünüzü aldık, teşekkür ederiz." in waiting  # noqa: RUF001 -- Turkish copy.
     # It goes to who accepted and to whom we wrote.
-    assert "<span>Mehmet Kaya</span><span>Ayşe Gök</span>" in waiting
+    assert "<span>Mehmet Kaya</span>" in waiting
+    assert "<span>Ayşe Gök</span>" in waiting
     old = console.post(press, {"revision": offer.mail.revision}, follow=True, headers=TURKISH)
     assert "Bu sayfayı açtıktan sonra yanıt değişti." in text(old)  # noqa: RUF001 -- Turkish copy.
     assert "Teyidi gönderdim" in text(old)
@@ -265,9 +274,14 @@ def test_a_company_without_a_workspace_types_its_plant(console: Client) -> None:
     typed = typed_firm(operator())
     contact = Contact.objects.get()
     query = f"?name={typed.name}&to=contact-{contact.pk}"
-    form = console.get(url("email_offer") + query).context["form"]
+    shown = console.get(url("email_offer") + query)
+    form = shown.context["form"]
     assert "plant" not in form.initial
-    data = FORM | {"submission": str(uuid4()), "plant_name": "Göl GES"}
+    data = FORM | {
+        "submission": str(uuid4()),
+        "plant_name": "Göl GES",
+        "people": shown.context["people"],
+    }
     console.post(url("email_offer") + query, data)
     offer = Offer.objects.get()
     assert (offer.plant_name, offer.plant) == ("Göl GES", None)
@@ -277,7 +291,12 @@ def test_a_company_without_a_workspace_types_its_plant(console: Client) -> None:
 def test_letters_pasted_in_two_parts_become_one(console: Client) -> None:
     contact_of = typed_firm(operator())
     query = f"?name={contact_of.name}&to=contact-{Contact.objects.get().pk}"
-    data = FORM | {"submission": str(uuid4()), "legal_name": "C\u0327ig\u0306dem A.S\u0327."}
+    shown = console.get(url("email_offer") + query)
+    data = FORM | {
+        "submission": str(uuid4()),
+        "legal_name": "C\u0327ig\u0306dem A.S\u0327.",
+        "people": shown.context["people"],
+    }
     console.post(url("email_offer") + query, data | {"plant_name": "Go\u0308l  GES"})
     offer = Offer.objects.get()
     assert (offer.plant_name, offer.legal_name) == ("Göl GES", "Çiğdem A.Ş.")
@@ -352,10 +371,17 @@ def test_the_offer_page_names_the_person_and_the_company(console: Client, firm: 
     assert "Step 2 of 3 · Ayşe Gök · Örnek Enerji" in page
 
 
-def test_an_offer_goes_to_one_person(console: Client, firm: Firm) -> None:
-    typed_firm(operator())
-    response = console.get(url("email_offer"), {"firm": str(firm.tenant_id)}, follow=True)
-    assert "An offer goes to one person." in text(response)
+def test_an_offer_goes_to_one_company(console: Client, firm: Firm) -> None:
+    other = typed_firm(operator(), "Başka Enerji")
+    empty = console.get(url("email_offer"), {"firm": str(firm.tenant_id)}, follow=True)
+    assert "An offer goes to one company." in text(empty)
+    contact = other.contacts()[0]
+    two_firms = (
+        f"{url('email_offer')}?firm={firm.tenant_id}&to={team(firm)[0].key}"
+        f"&name={other.name}&to=contact-{contact.pk}"
+    )
+    response = console.get(two_firms, follow=True)
+    assert "An offer goes to one company." in text(response)
 
 
 def test_a_reminder_needs_a_look_at_the_inbox(

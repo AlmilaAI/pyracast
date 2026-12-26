@@ -69,6 +69,7 @@ services:
     logging: *local-logs
   web:
     logging: *local-logs
+    volumes: !override [smoke-content:/content:ro]
   maintenance:
     logging: *local-logs
   worker:
@@ -96,3 +97,4 @@ volumes:
   smoke-gateway:
   smoke-certificates:
   smoke-rabbitmq:
+  smoke-content:

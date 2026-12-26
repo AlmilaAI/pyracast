@@ -1,7 +1,7 @@
 """The console pages of an offer: write it, send its reminder, record its answer."""
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import date, timedelta
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -32,7 +32,8 @@ from pyracast.outreach.models import (
 from pyracast.outreach.offer_document import VAT_RATE, lira
 from pyracast.outreach.offer_operations import OfferAnswer, answer_of, plants_of
 from pyracast.outreach.offers import istanbul_day
-from pyracast.outreach.people import Firm, Person, firm_of, person_of
+from pyracast.outreach.people import Addressee, Firm, addressees_of, firm_of, has_company_to
+from pyracast.outreach.refusals import company_recipients
 from pyracast.platform_admin import outreach as emails
 from pyracast.platform_admin.forms import form_data, form_page, submitted
 from pyracast.platform_admin.offer_rows import OfferRow, invoice_panel
@@ -43,6 +44,7 @@ from pyracast.platform_admin.outreach_offer_forms import (
     OfferForm,
     OfferNoteForm,
 )
+from pyracast.platform_admin.outreach_shown import people_shown, seal_people
 
 if TYPE_CHECKING:
     from pyracast.platform_admin.site import PlatformAdminSite
@@ -92,9 +94,11 @@ def _page(
     request: HttpRequest,
     site: PlatformAdminSite,
     form: OfferForm,
-    person: Person,
+    addressees: Sequence[Addressee],
     back: str,
     kinds: list[emails.KindChoice],
+    *,
+    people: str = "",
 ) -> HttpResponse:
     return form_page(
         site,
@@ -103,7 +107,8 @@ def _page(
         _("What do we send?"),
         {
             "form": form,
-            "written_to": emails._written_to([person]),
+            "written_to": emails._written_to(addressees),
+            "people": people,
             "back": back,
             "kinds": kinds,
             "vat_rate": f"{VAT_RATE:f}",
@@ -114,22 +119,30 @@ def _page(
 
 @require_http_methods(["GET", "POST"])
 def new_offer(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
-    everyone = emails._everyone_chosen(request)
+    try:
+        everyone, left = emails._picked_addressees(request)
+    except ValidationError as refusal:
+        messages.error(request, " ".join(refusal.messages))
+        return redirect("admin:workspace_email_people")
     whom = emails._first_step(request)
-    if len(everyone) != 1:
-        messages.error(request, _("An offer goes to one person. Choose one."))
+    firms = emails._firms_of(everyone)
+    if len(firms) != 1 or not has_company_to(everyone):
+        messages.error(request, _("An offer goes to one company. Choose one."))
         return redirect(whom)
-    (person,) = everyone
-    firm = person.firm
+    (firm,) = firms
     form = OfferForm(firm, form_data(request), initial=_initial(firm, timezone.localdate()))
 
     def write() -> HttpResponse:
         submission = form.cleaned_data["submission"]
-        offer_operations.write_offer(emails._platform(request), submission, person, form.terms())
+        going, left_then = people_shown(request.POST.get("people", ""), [firm])
+        offer_operations.write_offer(emails._platform(request), submission, going, form.terms())
+        emails.leave_out(request, submission, left_then)
         return redirect("admin:workspace_email_look", submission=submission)
 
     kinds = emails.kind_choices(request, everyone, OutreachKind.OFFER)
-    return submitted(request, form, write) or _page(request, site, form, person, whom, kinds)
+    return submitted(request, form, write) or _page(
+        request, site, form, everyone, whom, kinds, people=seal_people(everyone, left)
+    )
 
 
 @require_http_methods(["GET", "POST"])
@@ -137,11 +150,16 @@ def edit_offer(
     request: HttpRequest, submission: uuid.UUID, *, site: PlatformAdminSite
 ) -> HttpResponse:
     offer = get_object_or_404(
-        Offer.objects.select_related("mail"), mail__submission=submission, mail__copy_of=None
+        Offer.objects.select_related("mail").prefetch_related("mail__recipients__contact"),
+        mail__submission=submission,
+        mail__copy_of=None,
     )
     mail, firm = offer.mail, firm_of(offer.mail)
     if mail.status != OutreachStatus.DRAFT:
         return redirect("admin:workspace_email", mail_id=mail.pk)
+    if mail.workspace_deleted:
+        messages.error(request, _("This workspace was deleted. Delete the draft instead."))
+        return redirect("admin:workspace_email_look", submission=submission)
     fields = ("plant", "plant_name", "legal_name", "starts_on", "ends_on", "valid_until")
     initial = {field: getattr(offer, field) for field in fields} | {
         "submission": submission,
@@ -156,7 +174,7 @@ def edit_offer(
 
     look = reverse("admin:workspace_email_look", args=(submission,))
     return submitted(request, form, rewrite) or _page(
-        request, site, form, person_of(mail), look, []
+        request, site, form, addressees_of(mail), look, []
     )
 
 
@@ -171,7 +189,12 @@ def _file(_request: HttpRequest, name: str, content: bytes) -> HttpResponse:
 @require_GET
 def draft_file(request: HttpRequest, submission: uuid.UUID) -> HttpResponse:
     kinds = (OutreachKind.OFFER, OutreachKind.REMINDER)
-    mail = operations.drafts(submission).filter(kind__in=kinds).first()
+    mail = (
+        operations.drafts(submission)
+        .filter(kind__in=kinds)
+        .prefetch_related("recipients__contact")
+        .first()
+    )
     if mail is None:
         raise Http404
     (file,) = operations.offer([mail], emails._sender(), timezone.now()).composed.files
@@ -197,7 +220,12 @@ def _letter(offer: Offer) -> str:
 
 @require_http_methods(["GET", "POST"])
 def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -> HttpResponse:
-    offer = get_object_or_404(Offer.objects.select_related("mail", "reminder"), mail_id=mail_id)
+    offer = get_object_or_404(
+        Offer.objects.select_related("mail", "reminder").prefetch_related(
+            "mail__recipients__contact"
+        ),
+        mail_id=mail_id,
+    )
     mail = offer.mail
     if mail.status not in TRANSMITTED:
         return redirect("admin:workspace_email", mail_id=mail.pk)
@@ -220,6 +248,7 @@ def offer_page(request: HttpRequest, mail_id: int, *, site: PlatformAdminSite) -
             form.cleaned_data["note"],
             form.cleaned_data["open_until"],
             form.ended(),
+            refused_ids=form.refused_ids(),
         )
         messages.success(request, _("Saved."))
         return redirect("admin:workspace_email_offer_answer", mail_id=mail.pk)
@@ -238,7 +267,13 @@ def _answer_form(offer: Offer, data: QueryDict | None = None) -> OfferAnswerForm
         "end_asked_by": offer.end_asked_by,
         "note": offer.mail.note,
     }
-    return OfferAnswerForm(data, promised=offer.extended_until, initial=initial)
+    return OfferAnswerForm(
+        data,
+        promised=offer.extended_until,
+        recipients=company_recipients(offer.mail),
+        unrefused=emails.unrefused_company_recipients(offer.mail),
+        initial=initial,
+    )
 
 
 def offer_response(
@@ -252,13 +287,17 @@ def offer_response(
 ) -> HttpResponse:
     """The offer's page, with the form that was refused, if any."""
     mail, firm = offer.mail, firm_of(offer.mail)
+    row = emails._rows([mail])[0]
     form = form or _answer_form(offer)
     return site.workspace_response(
         request,
         emails.SECTION,
         _("Offer %(number)s") % {"number": offer.number},
         {
-            "row": emails._rows([mail])[0],
+            "row": row,
+            "acceptor_in_to": any(
+                person.name == offer.accepted_by for person in row.to if person.name
+            ),
             "offer": OfferRow(offer, timezone.now()),
             "firm": firm,
             "firm_query": emails.firm_query(firm),

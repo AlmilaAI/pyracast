@@ -4,7 +4,8 @@
 {% block dark_rules %}{% if comparison %}
       .mail-bar-plan { background-color: #8a9a92 !important; }
       .mail-bar-ours { background-color: #5cc4bb !important; }{% endif %}{% endblock %}
-{% block content %}{% block body %}{% for lines in paragraphs %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">{% for line in lines %}{{ line }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</p>
+{% block content %}{% block body %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">{{ greeting }}</p>
+{% for lines in paragraphs %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">{% for line in lines %}{{ line }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</p>
 {% endfor %}{% if comparison %}{% include "mail/comparison.html" %}{% endif %}{% if closing %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">{{ closing }}</p>
 {% endif %}{% endblock %}<p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;">Saygılarımla,</p>
 <p style="font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;"><strong>{{ sender.name }}</strong><br>Pyracast{% if sender.phone %} · {{ sender.phone }}{% endif %}{% if sender_mailbox %}<br>{{ sender_mailbox }}{% endif %}</p>

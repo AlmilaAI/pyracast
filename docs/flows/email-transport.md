@@ -32,16 +32,21 @@ How every mail leaves (`src/pyracast/mail`, `src/pyracast/notifications`, and fo
 - They use their own mailbox and send-only grant (`PYRACAST_OUTREACH_*`, queue `outreach` on `worker`),
   isolating forecasts from its limits or blocks. Write only to people who asked or agreed; until all four
   settings exist only drafts exist.
-- Planning requires pressing what the page showed (form digest of text, people and sender rejects stale
+- Each mail goes to one company, with recipients in To, Cc and Bcc (at least one To, at most fifteen in all; our
+  own accounts only in Cc or Bcc, never on unpublished production). Step 1 offers workspace members
+  (administrators first), eligible forecast addresses and saved contacts, starting from the last mail there.
+- Planning requires pressing what the page showed (form digest of text, recipients, roles and sender rejects stale
   submits). Mails wait five minutes; at most ten leave daily, none 08:00–09:45.
 - Plant figures come only from `outreach/figures.py` on comparable closed months; typed text cannot hold
   figures or accuracy claims. Figures, text and hourly tables freeze with the draft. Private output goes only
-  to workspace members; others get only proven leads.
-- Under lock before the transmit marker, stops, refusals, departed or unverified members, our own addresses or
-  an incomplete sender return mail to draft with the reason. Past the marker it ends sent or uncertain (never
+  to workspace members across To, Cc and Bcc, never as an operator copy; others get only proven leads.
+- Under lock before the transmit marker, stops, refusals, departed or unverified members, invalid recipients or
+  an incomplete sender return mail to draft, naming who caused it. Past the marker it ends sent or uncertain (never
   resent); a late refusal returns to draft unless an answer is recorded. Restores return planned mail to draft
   except [offers](company-offers.md).
-- Refusals (link or console) stop company mail from all companies; forecasts and account mail continue.
+- Refusals stop company mail from all companies; forecasts and account mail continue. A sole visible recipient
+  presses once; with several, each types their own address, and the answer never tells whether it was on the mail.
+  The console records and withdraws refusals; the row stays in history.
 - Outside address failures do not alarm. Refused credentials raise `outreach_mailbox_refused` until a send
   succeeds; a spent daily limit ends that day on the page.
 - Workspace screens, exports and support visits hide these rows; console pages require a passkey. Deleting a
