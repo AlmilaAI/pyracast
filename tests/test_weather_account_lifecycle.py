@@ -14,7 +14,11 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Platform
 from pyracast.hosted_weather.accounting import expire_standalone_receipt, point_charge
-from pyracast.hosted_weather.capacity import capacity, weather_credential_condition
+from pyracast.hosted_weather.capacity import (
+    capacity,
+    estimated_weight,
+    weather_credential_condition,
+)
 from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.coordination import sweep_expired_weather_claims
 from pyracast.hosted_weather.models import (
@@ -413,6 +417,14 @@ def test_delayed_statement_includes_known_calls_and_later_adjustments(
     page = weather.client.get(SETTINGS, headers={"Accept-Language": "en"}).content.decode()
     assert "Diagnostics: 1 calls · 1.5000 weight" in page
     assert "History and preparation: 0 calls · 0 weight" in page
+
+
+def test_a_run_note_costs_nothing_once_the_terms_say_so(weather: WeatherScenario) -> None:
+    note = ExchangeSpec(Mode.PAID, Endpoint.FORECAST, ExchangeKind.METADATA, "/meta", 0, 0)
+    verify_terms(weather)
+    assert estimated_weight(WeatherTerms.objects.latest("pk"), note) == 1
+    verify_terms(weather, metadata="0")
+    assert estimated_weight(WeatherTerms.objects.latest("pk"), note) == 0
 
 
 @pytest.mark.parametrize("kind", ["forecast", "metadata"])
