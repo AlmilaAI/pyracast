@@ -85,6 +85,7 @@ def test_the_system_python_derivation_follows_every_call_form_and_import(
 ) -> None:
     files = {
         "deploy/install.sh": "python3 -m scripts.c\n",
+        "deploy/systemd/unit.service": "ExecStart=/usr/bin/python3 /opt/x/deploy/g.py sync\n",
         "docs/DEPLOYMENT.md": "Run `/usr/bin/python3 /opt/x/deploy/d.py host.json`.\n",
         "deploy/d.py": "from deploy import (\n    a,\n)\nimport deploy.b\n",
         "deploy/a.py": "",
@@ -93,6 +94,7 @@ def test_the_system_python_derivation_follows_every_call_form_and_import(
         "scripts/e.py": "",
         "scripts/unused.py": "",
         "deploy/f.py": "",
+        "deploy/g.py": "",
         "infra/terraform/templates/startup.sh.tftpl": "python3 /opt/x/deploy/f.py\n",
     }
     for name, text in files.items():
@@ -105,6 +107,7 @@ def test_the_system_python_derivation_follows_every_call_form_and_import(
         "deploy/b.py",
         "deploy/d.py",
         "deploy/f.py",
+        "deploy/g.py",
         "scripts/c.py",
         "scripts/e.py",
     }
@@ -121,6 +124,7 @@ def test_files_a_system_python_runs_accept_ubuntu_python_312_syntax(path: str) -
     [
         "bootstrap_database.py",
         "backup.py",
+        "content_sync.py",
         "operations_events.py",
         "rehearsal.py",
         "release_state.py",

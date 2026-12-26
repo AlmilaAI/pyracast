@@ -74,6 +74,7 @@ chmod 0600 "$release_lock"
 install -d -o 999 -g 999 -m 0750 /var/lib/pyracast/rabbitmq
 install -d -o 70 -g 70 -m 0700 /var/lib/pyracast/postgres
 install -d -o 10001 -g 10001 -m 0750 /var/lib/pyracast/gateway
+install -d -o root -g root -m 0755 /var/lib/pyracast/content
 install -d -m 0755 /opt/pyracast/releases
 
 guard=$(printf '%s' '${network_guard_base64}' | base64 --decode)

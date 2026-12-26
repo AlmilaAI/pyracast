@@ -102,6 +102,9 @@ class Host:
         self.backed_up(age=60)
         self.last_rehearsal = root / "last-rehearsal.json"
         self.rehearsed("passed", age=DAY)
+        self.content_state = root / "content-state.json"
+        self.content_checked(age=30)
+        self.content_timer = "active"
         self.delivery_checked = root / "delivery-checked"
         self.delivery_failures = root / "delivery-failures.json"
         self.last_release_block = root / "last-release-block.json"
@@ -142,6 +145,10 @@ class Host:
             json.dumps({"status": status, "step": "counts", "mark": mark})
         )
 
+    def content_checked(self, *, age: float, boot: str = "boot-a") -> None:
+        mark = {"boot_id": boot, "uptime_seconds": UPTIME - age}
+        self.content_state.write_text(json.dumps({"last_succeeded": {"mark": mark}}))
+
     def run(self, command: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
         self.commands.append(command)
         if self.held:
@@ -155,8 +162,9 @@ class Host:
         if "transmitting_mail" in command:
             return answered(command, self.transmitting)
         if command[0] == "systemctl":
-            code = 0 if self.unit == "active" else 3
-            return subprocess.CompletedProcess(command, code, f"{self.unit}\n", "")
+            state = self.content_timer if "pyracast-content.timer" in command else self.unit
+            code = 0 if state == "active" else 3
+            return subprocess.CompletedProcess(command, code, f"{state}\n", "")
         if command[-3:] == ["ps", "--all", "--quiet"]:
             return subprocess.CompletedProcess(command, 0, "container\n", "")
         if command[:2] == ["docker", "inspect"]:
@@ -295,6 +303,7 @@ def watched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
     monkeypatch.setattr(host, "RELEASE_BLOCKED", fake.blocked)
     monkeypatch.setattr(host, "LAST_BACKUP", fake.last_backup)
     monkeypatch.setattr(host, "LAST_REHEARSAL", fake.last_rehearsal)
+    monkeypatch.setattr(host, "CONTENT_STATE", fake.content_state)
     monkeypatch.setattr(host, "BOOT_ID", fake.boot_id)
     monkeypatch.setattr(host, "UPTIME", fake.uptime)
     monkeypatch.setattr(host, "release_lock", fake.release_lock)

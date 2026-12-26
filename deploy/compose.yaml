@@ -159,7 +159,9 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     tmpfs: ["/tmp:size=32m", "/app/.next/cache:uid=1000,gid=1000,size=64m"]
-    environment: {NODE_ENV: production, NEXT_TELEMETRY_DISABLED: "1"}
+    volumes:
+      - ${DATA_ROOT:-/var/lib/pyracast}/content:/content:ro
+    environment: {NODE_ENV: production, NEXT_TELEMETRY_DISABLED: "1", PYRACAST_CONTENT_DIR: /content}
     networks: [application]
     mem_limit: 384m
     cpus: 1.0

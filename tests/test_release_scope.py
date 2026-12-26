@@ -480,6 +480,7 @@ WORKFLOW_FILES = frozenset(
     {
         "ci.yml",
         "codeql.yml",
+        "content.yml",
         "dependency-audit.yml",
         "draft.yml",
         "image-rescan.yml",
@@ -504,6 +505,8 @@ JOBS_THAT_NEED_EVERY_PATH = frozenset(
         "ci.yml sonar",
         "ci.yml ci_result",
         "codeql.yml analyze",
+        "content.yml validate",
+        "content.yml publish",
         "dependency-audit.yml audit",
         "draft.yml changed_tests",
         "draft.yml static",
