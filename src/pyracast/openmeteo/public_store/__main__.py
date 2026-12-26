@@ -10,7 +10,8 @@ from pyracast.openmeteo.public_store.named_run import BATCH_STREAMS, read_named_
 from pyracast.openmeteo.public_store.objects import store_client, unreadable
 from pyracast.openmeteo.series import Model, Point
 
-_ADDRESS_SPACE_BYTES = 300_000_000
+# A reading takes 0.3 GB of address space, of which about 100 MB are in use.
+_ADDRESS_SPACE_BYTES = 512 * 1024 * 1024
 
 limit_child(address_space_bytes=_ADDRESS_SPACE_BYTES, cpu_seconds=CHILD_SECONDS)
 # The default Linux stacks alone would exceed the address-space limit.

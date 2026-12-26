@@ -568,6 +568,6 @@ def test_reader_limits_itself_before_the_first_byte(
     assert result == (
         {"points": [RECORDED["answers"][0]["payload"]]} if held else {"failure": child.NOT_READY}
     )
-    assert limits[resource.RLIMIT_AS][0] <= 300_000_000
+    assert limits[resource.RLIMIT_AS][0] <= 512 * 1024 * 1024
     assert limits[resource.RLIMIT_CORE] == (0, 0)
     assert stacks == [512 * 1024]
