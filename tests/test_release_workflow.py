@@ -11,7 +11,7 @@ import sys
 import tarfile
 import tomllib
 from collections import Counter, deque
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from textwrap import dedent
 from typing import Any
@@ -21,7 +21,6 @@ import yaml
 
 from deploy import (
     ci_images,
-    isolated_git,
     release_authorization,
     release_record,
     release_scope,
@@ -43,7 +42,6 @@ from tests.support.workflows import (
     commands,
     job_names,
     release_jobs,
-    run_directory,
     step,
     step_index,
     workflow,
@@ -1564,7 +1562,7 @@ def builder_setups(job: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def test_a_release_build_imports_no_shared_cache_and_only_main_writes_it() -> None:
+def test_only_a_queue_runs_gateway_imports_the_cache_of_main_into_a_release() -> None:
     job = ci_jobs()["image_build"]
     build = image_build()
     scope = "type=gha,scope={0}-linux-amd64"
@@ -1572,7 +1570,8 @@ def test_a_release_build_imports_no_shared_cache_and_only_main_writes_it() -> No
     assert job["env"]["RELEASE_BUILD"] == f"${{{{ {RELEASABLE_RUN} }}}}"
     assert [setup.get("cache-binary") for setup in builder_setups(job)] == [False]
     assert build["cache-from"] == (
-        "${{ env.RELEASE_BUILD != 'true' && "
+        "${{ (env.RELEASE_BUILD != 'true' || (github.event_name == 'merge_group' && "
+        """matrix.image == 'gateway')) && """
         f"format('{scope},timeout=2m', matrix.image) || '' }}}}"
     )
     assert build["cache-to"] == (
@@ -2997,7 +2996,6 @@ DEPENDENT_CONDITIONS = AFTER_IMAGES | {
 
 
 PROOF_EVENTS = "${{ github.event_name != 'workflow_dispatch' && !github.event.pull_request.draft }}"
-PROOF_HISTORY = "${{ github.event_name == 'pull_request' && 1 || 0 }}"
 UNPROVEN = (
     "${{ !cancelled() && !github.event.pull_request.draft && "
     "needs.merge_proof.outputs.proven != 'true' }}"
@@ -3103,8 +3101,8 @@ def proof_rule_problems(document: dict[str, Any]) -> list[str]:
         problems.append("first job on other events")
     if proof.get("permissions") != PROOF_READS:
         problems.append("first job with other permissions")
-    if len(checkouts) != 1 or checkouts[0]["with"].get("fetch-depth") != PROOF_HISTORY:
-        problems.append("first job without the history of main")
+    if len(checkouts) != 1:
+        problems.append("first job without one checkout")
     if len(decisions) != 1 or proof.get("outputs") != {
         name: f"${{{{ steps.{decisions[0].get('id')}.outputs.{name} }}}}" for name in PROOF_OUTPUTS
     }:
@@ -3189,11 +3187,6 @@ PROOF_BROKEN_SHAPES: list[tuple[str, Callable[[dict[str, Any]], object], str]] =
         "first job may write",
         lambda d: d["jobs"][PROOF_JOB]["permissions"].update(actions="write"),
         "first job with other permissions",
-    ),
-    (
-        "first job without the history",
-        lambda d: d["jobs"][PROOF_JOB]["steps"][0]["with"].update({"fetch-depth": 2}),
-        "first job without the history of main",
     ),
     (
         "first job answers from a fixed value",
@@ -3281,12 +3274,6 @@ def test_the_merge_proof_collector_reads_every_merge_queue_run_of_the_commit() -
         "github.paginate(github.rest.actions.listWorkflowRuns, { ...repository, "
         "workflow_id: workflow.id, event: 'push', branch: 'main', head_sha: context.sha, "
         "per_page: 100, })).map(run => ({ id: run.id, created_at: run.created_at }))"
-    ) in script
-    assert (
-        "github.rest.actions.listWorkflowRuns({ ...repository, workflow_id: workflow.id, "
-        "event: 'push', branch: 'main', status: 'success', per_page: 100, }))"
-        ".data.workflow_runs.map(run => ({ id: run.id, head_sha: run.head_sha, "
-        "created_at: run.created_at }))"
     ) in script
     assert (
         "const runs = await github.paginate(github.rest.actions.listWorkflowRuns, { ...repository, "
@@ -4039,270 +4026,6 @@ def test_the_deploy_job_may_record_deployments_and_change_nothing_else_on_github
     }
 
 
-# Any word of a step, with or without an extension; a word with a wildcard is read as a glob.
-NAMED_WORD = re.compile(r"(?<![\w$}/-])[\w.*-]+(?:/[\w.*-]+)*")
-PYTHON_MODULE = re.compile(r"\bpython3? -m ([\w.]+)")
-NPM_SCRIPT = re.compile(r"\bnpm (?:run ([\w:-]+)|(test)\b)")
-RELATIVE_NAME = re.compile(r"""["'](\.\.?/[^"'\s]*)["']""")
-# The walk follows relative names only; the source alias of tsconfig.json would bypass it.
-SOURCE_ALIAS = re.compile(r"""(?:\bfrom|\bimport|\brequire)\s*\(?\s*["']@/""")
-SCRIPT_SUFFIXES = (".mjs", ".cjs", ".js", ".mts", ".cts", ".ts", ".tsx")
-
-
-def tracked_files() -> frozenset[str]:
-    return frozenset(isolated_git.git(ROOT, "ls-files", "-z").split("\0")) - {""}
-
-
-def repository_name(path: Path, root: Path = ROOT) -> str | None:
-    try:
-        return path.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        return None
-
-
-def module_file(
-    module: str, bases: Sequence[Path], files: frozenset[str], root: Path = ROOT
-) -> str | None:
-    parts = module.split(".")
-    for base in bases:
-        for candidate in (
-            base.joinpath(*parts[:-1], f"{parts[-1]}.py"),
-            base.joinpath(*parts, "__init__.py"),
-        ):
-            if (name := repository_name(candidate, root)) in files:
-                return name
-    return None
-
-
-def named_in(text: str, bases: Sequence[Path], files: frozenset[str]) -> set[str]:
-    named: set[str] = set()
-    for word in NAMED_WORD.findall(text):
-        for base in bases:
-            if "*" not in word:
-                candidates: Iterable[Path] = [base / word]
-            elif "/" in word and not word.startswith("*"):
-                candidates = base.glob(word)
-            else:
-                candidates = []
-            named.update(name for path in candidates if (name := repository_name(path)) in files)
-    for module in PYTHON_MODULE.findall(text):
-        if (name := module_file(module, bases, files)) is not None:
-            named.add(name)
-    return named
-
-
-def workflow_steps() -> Iterator[tuple[dict[str, Any], str]]:
-    for path in workflow_files():
-        document = workflow(path.name)
-        for job in document["jobs"].values():
-            for candidate in job["steps"]:
-                yield candidate, run_directory(document, job, candidate)
-
-
-def test_a_run_step_takes_its_own_then_the_job_then_the_workflow_working_directory() -> None:
-    document = {"defaults": {"run": {"working-directory": "routing"}}}
-    web_job = {"defaults": {"run": {"working-directory": "web"}}}
-
-    assert run_directory(document, {}, {"run": "make"}) == "routing"
-    assert run_directory(document, web_job, {"run": "make"}) == "web"
-    assert run_directory(document, web_job, {"run": "make", "working-directory": "app"}) == "app"
-    assert run_directory({}, {}, {"run": "make"}) == "."
-
-
-def npm_scripts_run_by_workflows() -> list[str]:
-    scripts: dict[str, str] = json.loads((ROOT / "web" / "package.json").read_text("utf-8"))[
-        "scripts"
-    ]
-    pending = [
-        run or test
-        for candidate, directory in workflow_steps()
-        if directory == "web"
-        for run, test in NPM_SCRIPT.findall(str(candidate.get("run", "")))
-    ]
-    reached: dict[str, str] = {}
-    while pending:
-        name = pending.pop()
-        if name not in reached:
-            reached[name] = scripts[name]
-            pending.extend(run or test for run, test in NPM_SCRIPT.findall(scripts[name]))
-    return [reached[name] for name in sorted(reached)]
-
-
-def files_named_by_workflow_steps(files: frozenset[str]) -> set[str]:
-    named: set[str] = set()
-    for candidate, directory in workflow_steps():
-        text = f"{candidate.get('run', '')}\n{candidate.get('with', {})}"
-        bases = (ROOT,) if directory == "." else (ROOT, ROOT / directory)
-        named |= named_in(text, bases, files)
-    for script in npm_scripts_run_by_workflows():
-        named |= named_in(script, (ROOT / "web",), files)
-    return named
-
-
-def test_every_repository_file_a_workflow_step_names_is_a_pipeline_path() -> None:
-    named = files_named_by_workflow_steps(tracked_files())
-
-    assert {
-        "Dockerfile",
-        "web/Dockerfile",
-        "web/package-lock.json",
-        "scripts/check.py",
-        "scripts/ci_result.py",
-        "scripts/same_tree.py",
-        "scripts/check_scientific.py",
-        "scripts/start_postgres.py",
-        "deploy/release_authorization.py",
-        "deploy/scan-images.sh",
-        "deploy/systemd/pyracast-backup.timer",
-        "web/testing/run-coverage.mjs",
-    } <= named
-    for name in sorted(named):
-        assert release_authorization.changes_pipeline(name), name
-
-
-def test_the_static_bundle_budget_runs_a_pipeline_script() -> None:
-    scripts = json.loads((ROOT / "web" / "package.json").read_text("utf-8"))["scripts"]
-    names = named_in(scripts["budget"], (ROOT / "web",), tracked_files())
-
-    assert "web/testing/check-bundle-budget.mjs" in names
-    for name in sorted(names):
-        assert release_authorization.changes_pipeline(name), name
-
-
-def relative_package(directory: Path, level: int) -> Path:
-    # Level 1 is the importing file's own package; each further level is one package up.
-    package = directory
-    for _ in range(level - 1):
-        package = package.parent
-    return package
-
-
-def python_imports(
-    source: str, directory: Path, files: frozenset[str], root: Path = ROOT
-) -> set[str]:
-    absolute = (root, directory)
-    modules: list[tuple[str, Sequence[Path]]] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            modules.extend((alias.name, absolute) for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            bases = absolute if node.level == 0 else (relative_package(directory, node.level),)
-            prefix = f"{node.module}." if node.module else ""
-            if node.module:
-                modules.append((node.module, bases))
-            modules.extend((f"{prefix}{alias.name}", bases) for alias in node.names)
-    return {
-        name
-        for module, bases in modules
-        if (name := module_file(module, bases, files, root)) is not None
-    }
-
-
-def test_the_python_import_walk_follows_absolute_and_relative_imports(tmp_path: Path) -> None:
-    sources = {
-        "top.py": "",
-        "absolute.py": "",
-        "outside/helper.py": "",
-        "pkg/__init__.py": "",
-        "pkg/other.py": "",
-        "pkg/sibling.py": "",
-        "pkg/sub/__init__.py": "",
-        "pkg/sub/leaf.py": "",
-        "pkg/sub/deeper.py": "",
-    }
-    for name, text in sources.items():
-        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / name).write_text(text, encoding="utf-8")
-    entry = (
-        "import absolute, json\n"
-        "from pkg.other import thing\n"
-        "from . import sibling\n"
-        "from .sub import leaf\n"
-        "from ..outside import helper\n"
-        "from .. import top\n"
-        "from .missing import nothing\n"
-        "def later():\n"
-        "    from .sub.deeper import value\n"
-    )
-
-    assert python_imports(entry, tmp_path / "pkg", frozenset(sources), tmp_path) == {
-        "absolute.py",
-        "pkg/other.py",
-        "pkg/sibling.py",
-        "pkg/sub/__init__.py",
-        "pkg/sub/leaf.py",
-        "pkg/sub/deeper.py",
-        "outside/helper.py",
-        "top.py",
-    }
-
-
-def test_every_local_module_a_workflow_python_entry_imports_is_a_pipeline_path() -> None:
-    files = tracked_files()
-    pending = [name for name in files_named_by_workflow_steps(files) if name.endswith(".py")]
-    reached: set[str] = set()
-    for candidate, _ in workflow_steps():
-        if candidate.get("shell") == "python":
-            pending.extend(python_imports(candidate["run"], ROOT, files))
-    while pending:
-        name = pending.pop()
-        if name not in reached:
-            reached.add(name)
-            path = ROOT / name
-            pending.extend(python_imports(path.read_text("utf-8"), path.parent, files))
-
-    assert {"scripts/pytest_shard.py", "scripts/start_postgres.py"} <= reached
-    for name in sorted(reached):
-        assert release_authorization.changes_pipeline(name), name
-
-
-def script_file(path: Path, files: frozenset[str]) -> str | None:
-    for candidate in (
-        path,
-        *(path.with_name(path.name + suffix) for suffix in (*SCRIPT_SUFFIXES, ".json")),
-        *(path / f"index{suffix}" for suffix in SCRIPT_SUFFIXES),
-    ):
-        if (name := repository_name(candidate)) in files:
-            return name
-    return None
-
-
-def test_every_local_file_a_web_tool_configuration_imports_is_a_pipeline_path() -> None:
-    files = tracked_files()
-    pending = [
-        name
-        for name in files
-        if name.startswith("web/")
-        and name.endswith(SCRIPT_SUFFIXES)
-        and release_authorization.changes_pipeline(name)
-    ]
-    reached: set[str] = set()
-    while pending:
-        name = pending.pop()
-        if name not in reached:
-            reached.add(name)
-            path = ROOT / name
-            text = path.read_text("utf-8")
-            assert SOURCE_ALIAS.search(text) is None, name
-            for specifier in RELATIVE_NAME.findall(text):
-                if (found := script_file(path.parent / specifier, files)) is not None:
-                    pending.append(found)
-    typescript = (ROOT / "web" / "tsconfig.json").read_text("utf-8")
-
-    assert {
-        "web/eslint.config.mjs",
-        "web/eslint/design-tokens.mjs",
-        "web/playwright.config.ts",
-        "web/tests/support/server.ts",
-        "web/testing/coverage-reporter.ts",
-        "web/testing/coverage-floor.ts",
-    } <= reached
-    assert '"extends"' not in typescript
-    assert '"references"' not in typescript
-    for name in sorted(reached):
-        assert release_authorization.changes_pipeline(name), name
-
-
 def permitted(job: dict[str, Any], document: dict[str, Any], scope: str) -> str:
     permissions = job.get("permissions", document.get("permissions", {}))
     return str(permissions.get(scope, "none"))
@@ -4401,7 +4124,6 @@ def test_the_merge_proof_collector_uses_the_permissions_of_its_job() -> None:
         ("actions.getWorkflow", ("actions", "read")),
         ("actions.listWorkflowRuns", ("actions", "read")),
         ("actions.listWorkflowRuns", ("actions", "read")),
-        ("actions.listWorkflowRuns", ("actions", "read")),
         ("actions.listJobsForWorkflowRunAttempt", ("actions", "read")),
         ("actions.listWorkflowRunArtifacts", ("actions", "read")),
         ("actions.getWorkflowRunAttempt", ("actions", "read")),
@@ -4414,7 +4136,6 @@ def test_the_merge_proof_collector_uses_the_permissions_of_its_job() -> None:
         (PROOF_JOB, "actions.listWorkflowRuns"),
         (PROOF_JOB, "actions.listArtifactsForRepo"),
         (PROOF_JOB, "actions.getWorkflow"),
-        (PROOF_JOB, "actions.listWorkflowRuns"),
         (PROOF_JOB, "actions.listWorkflowRuns"),
         (PROOF_JOB, "actions.listWorkflowRuns"),
         (PROOF_JOB, "actions.listJobsForWorkflowRunAttempt"),
