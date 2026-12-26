@@ -11,6 +11,8 @@
         "homepage": "Ana sayfa",
         "privacy": "Gizlilik",
         "terms": "Kullanım koşulları",
+        "dataProcessing": "Veri işleme",
+        "contact": "İletişim",
         "unableSignIn": "Giriş yapılamadı. Bilgilerinizi kontrol edip tekrar deneyin.",
         "welcome": "Tekrar hoş geldiniz",
         "verifyTitle": "E-postanızı doğrulayın",
@@ -260,7 +262,12 @@
         "tomorrowAllPlants": "Yarın, tüm santraller (Excel)",
         "stationsInService": "{working}/{count} istasyon devrede",
         "panelsInService": "{panels} devrede",
-        "needsReply": "yanıt bekliyor"
+        "needsReply": "yanıt bekliyor",
+        "legalLinks": "Yasal bilgiler ve iletişim",
+        "terms": "Kullanım koşulları",
+        "privacy": "Gizlilik",
+        "dataProcessing": "Veri işleme",
+        "contact": "İletişim"
     },
     "Session": {
         "signingOut": "Çıkış yapılıyor…",

@@ -19,8 +19,12 @@ const staticAppPaths = new Set([
     "/tr/",
     "/privacy/",
     "/terms/",
+    "/data-processing/",
+    "/contact/",
     "/tr/privacy/",
     "/tr/terms/",
+    "/tr/data-processing/",
+    "/tr/contact/",
     "/tr/hesapla/kupst/",
     "/tr/rehber/",
 ]);

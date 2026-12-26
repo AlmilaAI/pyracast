@@ -8,6 +8,7 @@ type HomeCopy = {
     skip: string;
     privacy: string;
     terms: string;
+    dataProcessing: string;
     contact: string;
     footer: string;
     title: string;

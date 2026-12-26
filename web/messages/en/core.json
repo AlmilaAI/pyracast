@@ -11,6 +11,8 @@
         "homepage": "Homepage",
         "privacy": "Privacy",
         "terms": "Terms",
+        "dataProcessing": "Data processing",
+        "contact": "Contact",
         "unableSignIn": "Could not sign in. Check your details and try again.",
         "welcome": "Welcome back",
         "verifyTitle": "Verify your email",
@@ -260,7 +262,12 @@
         "tomorrowAllPlants": "Tomorrow, all plants (Excel)",
         "stationsInService": "{working}/{count} stations in service",
         "panelsInService": "{panels} in service",
-        "needsReply": "needs reply"
+        "needsReply": "needs reply",
+        "legalLinks": "Legal and contact",
+        "terms": "Terms",
+        "privacy": "Privacy",
+        "dataProcessing": "Data processing",
+        "contact": "Contact"
     },
     "Session": {
         "signingOut": "Signing out…",

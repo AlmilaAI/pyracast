@@ -21,5 +21,5 @@ A platform administrator opens one workspace from the console for a fixed time a
   operator. Workspace confirmation applies only to the selected plant and requires editing.
 - Turning editing on needs an enrolled passkey and a console proof by it; it lasts until turned off or the visit ends.
 - A change is recorded with it, in one transaction, by method, resource and site only. Customers see
-  Pyracast support as the actor and no email names who acted. Visit records are never deleted; a visit keeps
-  nothing on the device.
+  Pyracast support as the actor and no email names who acted. Ended visit records and what they recorded are deleted
+  two years after they ended; a visit keeps nothing on the device.
