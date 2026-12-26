@@ -48,7 +48,7 @@ from pyracast.orchestration.kinds import (
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, ProductionObservation
 from pyracast.update_clock import catch_up_checks, window_checks
 from tests.support.domain import System
-from tests.support.hosted_weather import POINT, recorded_history
+from tests.support.hosted_weather import POINT, horizontal_light, recorded_history
 from tests.support.method_issues import (
     accept_any_record,
     enroll,
@@ -79,19 +79,18 @@ GATE_ICON = gate_run(ICON, REFERENCE)
 def weather(request: httpx.Request, *, missing: int | None = None) -> httpx.Response:
     data = recorded_history(request).json()
     hourly = data["hourly"]
+    ghi = hourly["shortwave_radiation"]
+    for index, value in enumerate(ghi):
+        if value is None:
+            start = datetime.fromisoformat(hourly["time"][index]) - HOUR
+            available = horizontal_light(start.date(), data["latitude"], data["longitude"])
+            ghi[index] = round(float(available[start.hour]) / 3, 2)
+            if hourly["diffuse_radiation"][index] is None:
+                hourly["diffuse_radiation"][index] = ghi[index]
     for field_name, hours in hourly.items():
         if field_name != "time":
             valid = next(value for value in hours if value is not None)
             hourly[field_name] = [valid if value is None else value for value in hours]
-    run = request.url.params.get("run")
-    offset = datetime.fromisoformat(run).hour if run else 0
-    if offset and not (request.url.params["models"] == Model.ECMWF_IFS025 and offset == 18):
-        for name in ("shortwave_radiation", "direct_normal_irradiance", "diffuse_radiation"):
-            hours = hourly[name]
-            last_day = (len(hours) - 24) // 24
-            hourly[name] = [
-                hours[min(i // 24, last_day) * 24 + (i + offset) % 24] for i in range(len(hours))
-            ]
     if missing is not None:
         hourly["direct_normal_irradiance"][missing] = None
     return httpx.Response(200, json=data)

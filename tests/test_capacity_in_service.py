@@ -26,7 +26,7 @@ from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import MeasurementBasis, MethodIssue, ProductionObservation
 from pyracast.regions.zones import ISTANBUL_ZONE
 from tests.support.forecast_replay import fixed_history
-from tests.support.hosted_weather import recorded_history
+from tests.support.hosted_weather import horizontal_light, recorded_history
 from tests.support.method_issues import (
     VERSION,
     accept_any_record,
@@ -169,10 +169,19 @@ def bright_runs(request: httpx.Request) -> httpx.Response:
     if "run" not in request.url.params:
         return response
     answer = response.json()
-    for field in IRRADIANCE:
-        answer["hourly"][field] = [
-            None if value is None else 2.5 * value for value in answer["hourly"][field]
-        ]
+    hourly = answer["hourly"]
+    for index, (stamp, ghi) in enumerate(
+        zip(hourly["time"], hourly["shortwave_radiation"], strict=True)
+    ):
+        if not ghi:
+            continue
+        start = datetime.fromisoformat(stamp) - timedelta(hours=1)
+        available = horizontal_light(start.date(), answer["latitude"], answer["longitude"])
+        # The bright winter fixture represents a sun-facing slope.
+        scale = min(2.5, 1.12 * float(available[start.hour]) / ghi)
+        for field in IRRADIANCE:
+            if hourly[field][index] is not None:
+                hourly[field][index] *= scale
     return httpx.Response(200, json=answer)
 
 
