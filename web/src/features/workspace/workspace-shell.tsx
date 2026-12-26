@@ -1,6 +1,6 @@
 "use client";
 import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import {
@@ -28,6 +28,8 @@ import {
     useApiList,
     useRefresh,
 } from "@/lib/api/query";
+import { isLanguage } from "@/i18n/language";
+import { publicPagePath } from "@/lib/public-paths";
 import { routes, screenOf, type Screen } from "@/lib/routes";
 import {
     confirmAnswer,
@@ -203,6 +205,8 @@ function Shell({
 }) {
     const t = useTranslations("Dashboard");
     const errors = useTranslations("Errors");
+    const locale = useLocale();
+    const language = isLanguage(locale) ? locale : "en";
     const navigate = useNavigate();
     const screen = screenOf(usePathname());
     const { session, changed } = useSessionState();
@@ -527,6 +531,22 @@ function Shell({
                         </Workspace>
                     </WorkspaceCapabilities>
                 </main>
+                <footer className="app-footer">
+                    <nav aria-label={t("legalLinks")}>
+                        <a href={publicPagePath(language, "terms")}>
+                            {t("terms")}
+                        </a>
+                        <a href={publicPagePath(language, "privacy")}>
+                            {t("privacy")}
+                        </a>
+                        <a href={publicPagePath(language, "data-processing")}>
+                            {t("dataProcessing")}
+                        </a>
+                        <a href={publicPagePath(language, "contact")}>
+                            {t("contact")}
+                        </a>
+                    </nav>
+                </footer>
             </div>
             {!user.is_platform_account && creatingWorkspace && (
                 <NewWorkspaceDialog

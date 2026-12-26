@@ -46,24 +46,39 @@ export function TitledPage({
 }
 
 export function ArticlePage({
+    summary,
     sections,
     closing,
     ...heading
-}: Heading & { sections: ArticleSectionView[]; closing: ReactNode }) {
+}: Heading & {
+    summary?: ReactNode;
+    sections: ArticleSectionView[];
+    closing: ReactNode;
+}) {
     const { contents } = homeCopy[heading.language];
+    const showContents = sections.length >= 4;
     return (
         <TitledPage {...heading}>
-            <div className={styles.legalLayout}>
-                <nav className={styles.contents} aria-label={contents}>
-                    <h2>{contents}</h2>
-                    <ol>
-                        {sections.map((section) => (
-                            <li key={section.id}>
-                                <a href={`#${section.id}`}>{section.title}</a>
-                            </li>
-                        ))}
-                    </ol>
-                </nav>
+            {summary}
+            <div
+                className={
+                    showContents ? styles.legalLayout : styles.legalLayoutSingle
+                }
+            >
+                {showContents && (
+                    <nav className={styles.contents} aria-label={contents}>
+                        <h2>{contents}</h2>
+                        <ol>
+                            {sections.map((section) => (
+                                <li key={section.id}>
+                                    <a href={`#${section.id}`}>
+                                        {section.title}
+                                    </a>
+                                </li>
+                            ))}
+                        </ol>
+                    </nav>
+                )}
                 <div className={styles.legalBody}>
                     {sections.map((section) => (
                         <section

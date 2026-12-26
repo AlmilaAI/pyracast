@@ -25,6 +25,8 @@ test("slash-less public paths redirect permanently", async ({ request }) => {
     for (const [path, target] of [
         ["/tr", "/tr/"],
         ["/privacy", "/privacy/"],
+        ["/data-processing", "/data-processing/"],
+        ["/tr/contact", "/tr/contact/"],
         ["/tr/terms?ref=mail", "/tr/terms/?ref=mail"],
     ] as const) {
         const response = await request.get(path, { maxRedirects: 0 });

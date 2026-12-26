@@ -25,6 +25,12 @@ test("signup entry opens registration with public information links", async ({
     await expect(
         page.getByRole("link", { name: "Terms", exact: true }),
     ).toHaveAttribute("href", "/terms/");
+    await expect(
+        page.getByRole("link", { name: "Data processing", exact: true }),
+    ).toHaveAttribute("href", "/data-processing/");
+    await expect(
+        page.getByRole("link", { name: "Contact", exact: true }),
+    ).toHaveAttribute("href", "/contact/");
     await expect(page.getByRole("checkbox")).toHaveCount(0);
     await page
         .getByRole("button", { name: "Sign in", exact: true })
