@@ -1,5 +1,6 @@
 import re
 from collections.abc import Mapping
+from datetime import date
 
 from django.contrib.auth.models import User
 
@@ -57,6 +58,96 @@ def _market_evidence(value: object) -> bool:
 
 
 OPTIONAL_MARKET_CODE_EVIDENCE = Kind("a reviewed market identity or null", _market_evidence)
+
+_PUBLIC_RECORD_FACT_KEYS = frozenset(
+    {
+        "code",
+        "name",
+        "dc_capacity_mw",
+        "permitted_power_mw",
+        "place",
+        "licence",
+        "mounting",
+        "production_start",
+        "site_equipment",
+    }
+)
+_PUBLIC_RECORD_STATUSES = frozenset({"agrees", "differs", "missing_in_record"})
+_PUBLIC_RECORD_VERDICTS = frozenset({"agrees", "differs", "incomplete"})
+_EPIAS_CARD_STATES = frozenset(
+    {"", "automatic", "awaiting_customer", "checking", "needs_check", "not_connected"}
+)
+
+
+def _valid_iso_date(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _valid_compared_fact(key: str, item: object) -> bool:
+    required = {"status", "record", "entry"}
+    allowed = required | ({"distance_km", "radius_km"} if key == "place" else set())
+    return (
+        isinstance(item, dict)
+        and item.get("status") in _PUBLIC_RECORD_STATUSES
+        and required <= item.keys() <= allowed
+    )
+
+
+def _valid_optional_positive(value: object) -> bool:
+    return value is None or (
+        isinstance(value, int | float) and not isinstance(value, bool) and value > 0
+    )
+
+
+def _valid_pending_replacement(value: object) -> bool:
+    return value is None or (
+        isinstance(value, dict)
+        and value.keys() == {"code", "registered_name", "state"}
+        and all(isinstance(v, str) for v in value.values())
+    )
+
+
+def _public_record_audit(value: object) -> bool:
+    return (
+        isinstance(value, dict)
+        and value.keys()
+        == {
+            "as_of",
+            "eic",
+            "verdict",
+            "compared",
+            "check_yourself",
+            "inverter_capacity_mw",
+            "province",
+            "other_workspaces",
+            "epias_card_state",
+            "pending_replacement",
+        }
+        and _valid_iso_date(value["as_of"])
+        and isinstance(value["eic"], str)
+        and re.fullmatch(EIC_PATTERN, value["eic"]) is not None
+        and value["verdict"] in _PUBLIC_RECORD_VERDICTS
+        and isinstance(value["check_yourself"], list)
+        and all(k in _PUBLIC_RECORD_FACT_KEYS for k in value["check_yourself"])
+        and _valid_optional_positive(value["inverter_capacity_mw"])
+        and (value["province"] is None or isinstance(value["province"], str))
+        and type(value["other_workspaces"]) is int
+        and value["other_workspaces"] >= 0
+        and value["epias_card_state"] in _EPIAS_CARD_STATES
+        and _valid_pending_replacement(value["pending_replacement"])
+        and isinstance(value["compared"], dict)
+        and value["compared"].keys() == _PUBLIC_RECORD_FACT_KEYS
+        and all(_valid_compared_fact(k, item) for k, item in value["compared"].items())
+    )
+
+
+PUBLIC_RECORD_AUDIT = Kind("a public record comparison summary", _public_record_audit)
 LOCATION_REQUEST: DetailShape = {"request_id": INTEGER}
 # The reason is written for the customer and read by every member of the plant's workspace.
 REVIEW_REASON: DetailShape = {"reason": TEXT}
@@ -111,6 +202,15 @@ def record_audit(
         and details.get("superseded_by_correction") is True
     ):
         shapes = {action: {**LOCATION_REQUEST, "superseded_by_correction": BOOLEAN}}
+    elif action == AuditAction.REGION_APPROVED and details and "public_record" in details:
+        shapes = {
+            action: {
+                "market_code": OPTIONAL_MARKET_CODE_EVIDENCE,
+                "public_record": PUBLIC_RECORD_AUDIT,
+            }
+        }
+    elif action == AuditAction.REGION_REJECTED and details and "public_record" in details:
+        shapes = {action: {**REVIEW_REASON, "public_record": PUBLIC_RECORD_AUDIT}}
     return AuditEvent.objects.create(
         actor=actor,
         region=region,

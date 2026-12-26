@@ -1194,8 +1194,16 @@ def _review(a: Applicant, admin: Client, operator: User) -> dict[str, Any]:
         assert response.status_code == 200
         html = response.content.decode()
         assert f'lang="{language}"' in html
-        assert "South" not in html
-        result[language] = html
+        # The platform console may name another workspace holding the same code only in its
+        # dedicated warning banner; every other part of the console page must stay isolated.
+        without_other_notice = re.sub(
+            r'\n[ \t]*<div class="callout callout--warn" data-other-workspaces>.*?</div>\n[ \t]*',
+            "",
+            html,
+            flags=re.S,
+        )
+        assert "South" not in without_other_notice
+        result[language] = without_other_notice
     return result
 
 

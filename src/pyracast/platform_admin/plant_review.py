@@ -8,13 +8,13 @@ from django.contrib import messages
 from django.contrib.auth.models import User
 from django.core.exceptions import NON_FIELD_ERRORS, ObjectDoesNotExist, ValidationError
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Exists, OuterRef, QuerySet
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.formats import date_format
+from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views.decorators.http import require_http_methods, require_POST
@@ -25,8 +25,9 @@ from pyracast.db import read_snapshot
 from pyracast.epias import TIMEZONE
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.metering.code_state import (
+    code_review,
     is_bin_reservation,
-    locked_reviewed_market_code,
+    reviewed_market_code_from_review,
 )
 from pyracast.metering.operations import (
     connect_epias,
@@ -70,8 +71,10 @@ from pyracast.outreach.last_mail import open_day
 from pyracast.plant_reset import last_reset, reset_plant, reset_refusal
 from pyracast.plants.approval import (
     DECLARATION_CHANGED,
+    PUBLIC_RECORD_CHANGED,
     REGIME_EVIDENCE_REQUIRED,
     ReviewDecision,
+    ReviewedMarketCode,
     ReviewSnapshot,
     approve_region,
     decide_review,
@@ -79,14 +82,21 @@ from pyracast.plants.approval import (
     fingerprint_of,
     lock_approval_region,
     mark_location_error,
+    public_record_from_records,
     regime_evidence_missing,
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
+from pyracast.plants.known_plants.review import (
+    ComparedFact,
+    EpiasCardState,
+    PublicRecordComparison,
+)
 from pyracast.plants.layout import forecast_rows, layout_refusal
 from pyracast.plants.models import (
     GridLevel,
     LicenceKind,
     MeasurementBasis,
+    MountKind,
     Plant,
     PlantRegimeEvidence,
     PlantSubmission,
@@ -102,6 +112,7 @@ from pyracast.plants.regime import (
     regime_warnings,
     unlicensed_purchase_phase,
 )
+from pyracast.plants.registration_rules import MountCard, PanelDirection, SiteEquipmentChoice
 from pyracast.platform_admin.forms import (
     ApprovalForm,
     DeliveryEndForm,
@@ -119,14 +130,14 @@ from pyracast.platform_admin.forms import (
 )
 from pyracast.platform_admin.outreach import departure_text
 from pyracast.platform_admin.plants import ForecastDetailsForm, format_plain_decimal_value
-from pyracast.platform_admin.production_review import production_review
+from pyracast.platform_admin.production_review import card_epias_state, production_review
 from pyracast.platform_admin.read_models import (
     asked_step_notes,
     console_reason_texts,
     production_review_url,
     review_context,
 )
-from pyracast.platform_admin.silent_record import silent_record_of
+from pyracast.platform_admin.silent_record import other_workspaces_with_code, silent_record_of
 from pyracast.platform_admin.weather_history import (
     HISTORY_ANCHOR,
     approval_estimate,
@@ -148,7 +159,8 @@ from pyracast.regions.operations import (
     correct_location,
     reject_location_change,
 )
-from pyracast.regions.review import SETUP_CHANGED, STATUS_CHANGED, TRANSITIONS
+from pyracast.regions.review import SETUP_CHANGED, STATUS_CHANGED, TRANSITIONS, review_round_of
+from pyracast.regions.templatetags.capacity_format import capacity_number
 from pyracast.trash import plant_records
 
 if TYPE_CHECKING:
@@ -331,6 +343,235 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
     )
 
 
+_FACT_LABELS = {
+    "code": gettext_lazy("EIC code"),
+    "name": gettext_lazy("Plant name"),
+    "dc_capacity_mw": gettext_lazy("Panel capacity (MWp)"),
+    "permitted_power_mw": gettext_lazy("Licence power"),
+    "place": gettext_lazy("Location"),
+    "licence": gettext_lazy("Licence and sales"),
+    "mounting": gettext_lazy("Mounting"),
+    "production_start": gettext_lazy("Production start date"),
+    "site_equipment": gettext_lazy("On-site equipment"),
+}
+
+
+def _fmt_power(value: object, unit: str) -> str:
+    if isinstance(value, dict):
+        lic = capacity_number(value["licence_power_mwe"])
+        exp = capacity_number(value["export_limit_mw"])
+        return f"{lic} MWe ({_('Export limit')}: {exp} MW)"
+    if isinstance(value, list):
+        return f"{capacity_number(value[0])} {unit} ({len(value)})"
+    return (
+        f"{capacity_number(value)} {unit}"
+        if isinstance(value, int | float)
+        else str(_("Not known"))
+    )
+
+
+def _fmt_licence(value: object) -> str:
+    if not isinstance(value, dict):
+        return str(_("Not declared"))
+    parts = [str(LicenceKind(value["licence_kind"]).label)]
+    if (s := value.get("seller")) in SellerKind.values:
+        seller = str(SellerKind(s).label)
+        parts.append(
+            f"{seller} ({value['seller_other']})"
+            if s == SellerKind.OTHER and value.get("seller_other")
+            else seller
+        )
+    if (sc := value.get("scheme")) in SchemeKind.values:
+        scheme = str(SchemeKind(sc).label)
+        end = (
+            date_format(date.fromisoformat(value["scheme_ends_on"]), "j M Y")
+            if value.get("scheme_ends_on")
+            else ""
+        )
+        parts.append(f"{scheme} · {end}" if end else scheme)
+    text = " · ".join(parts)
+    return f"{text} ({value['steps']})" if value.get("steps") else text
+
+
+def _fmt_mount(value: object) -> str:
+    if not isinstance(value, dict) or value.get("mount_card") is None:
+        return str(_("Not on record"))
+    card = str(value["mount_card"])
+    if card in MountCard.values:
+        label = str(MountCard(card).label)
+    elif card == MountKind.DUAL_AXIS.value:
+        label = str(MountKind.DUAL_AXIS.label)
+    else:
+        label = str(_("Not set") if card == "none" else _("Custom layout"))
+    d = value.get("direction")
+    return (
+        label
+        if d is None
+        else f"{label} · {PanelDirection(d).label if d in PanelDirection.values else d}"
+    )
+
+
+def _fmt_fact_value(
+    key: str, val: object, *, province: str | None = None, eic_status: str = ""
+) -> str:
+    if key == "code":
+        if isinstance(val, dict):
+            return f"{val.get('eic', '')} · {eic_status}" if eic_status else str(val.get("eic", ""))
+        return str(val)
+    if key == "name":
+        return str(val or _("Not on record"))
+    if key in ("dc_capacity_mw", "permitted_power_mw"):
+        return _fmt_power(val, "MWp" if key == "dc_capacity_mw" else "MW")
+    if key == "place":
+        if not isinstance(val, list) or len(val) != 2:
+            return province or str(_("Not on record"))
+        coords = f"{val[0]:.4f}°, {val[1]:.4f}°"
+        return f"{province} ({coords})" if province else coords
+    if key == "licence":
+        return _fmt_licence(val)
+    if key == "mounting":
+        return _fmt_mount(val)
+    if key == "production_start":
+        return date_format(date.fromisoformat(str(val)), "j F Y") if val else str(_("Not set"))
+    if val == SiteEquipmentChoice.NONE.value:
+        return str(_("None"))
+    return str(
+        SiteEquipmentChoice(str(val)).label
+        if str(val) in SiteEquipmentChoice.values
+        else _("Not known")
+    )
+
+
+def _place_detail(f: ComparedFact) -> str:
+    if f.key != "place" or not f.extra or (f.status == "agrees" and f.extra["distance_km"] == 0):
+        return ""
+    tpl = (
+        _("%(distance)s km away (within %(radius)s km)")
+        if f.status == "agrees"
+        else _("%(distance)s km away (plant size limit %(radius)s km)")
+    )
+    return tpl % {
+        "distance": number_format(
+            round(float(cast(float, f.extra["distance_km"])), 2), force_grouping=False
+        ),
+        "radius": number_format(
+            round(float(cast(float, f.extra["radius_km"])), 2), force_grouping=False
+        ),
+    }
+
+
+def _epias_card_line(state: EpiasCardState, raw_state: str) -> str:
+    if state == "automatic":
+        return str(_("Production data comes automatically from EPİAŞ."))
+    if state == "awaiting_customer":
+        return str(
+            _(
+                "Production data will not start automatically: "
+                "the customer still needs to confirm the matched EPİAŞ plant."
+            )
+        )
+    if state == "checking":
+        return str(
+            _("EPİAŞ code check is still running; Pyracast will update this once EPİAŞ answers.")
+        )
+    if state == "needs_check":
+        return str(
+            _(
+                "Production data will not start automatically: "
+                "check the EPİAŞ code in the details below (%(state)s)."
+            )
+            % {"state": raw_state}
+        )
+    return str(
+        _(
+            "No EPİAŞ connection yet; production data starts once you connect the code "
+            "or the customer uploads files."
+        )
+    )
+
+
+def _present_public_record(
+    comparison: PublicRecordComparison | None,
+    *,
+    eic_status: str = "",
+) -> dict[str, Any] | None:
+    if comparison is None:
+        return None
+    rows = [
+        {
+            "key": f.key,
+            "label": str(_FACT_LABELS[f.key]),
+            "status": f.status,
+            "wide": f.key in ("code", "place", "licence"),
+            "record_text": _fmt_fact_value(f.key, f.record, province=comparison.province),
+            "entry_text": _fmt_fact_value(f.key, f.entry, eic_status=eic_status),
+            "detail": _place_detail(f),
+        }
+        for f in comparison.facts
+    ]
+    compact = [
+        r
+        for r, f in zip(rows, comparison.facts, strict=True)
+        if f.entry is not None
+        and not (f.key == "site_equipment" and f.entry == SiteEquipmentChoice.NONE.value)
+    ]
+    if comparison.inverter_capacity_mw is not None:
+        compact.append(
+            {
+                "key": "inverter_capacity_mw",
+                "label": str(_("Inverter capacity (MW AC)")),
+                "wide": False,
+                "entry_text": _fmt_power(comparison.inverter_capacity_mw, "MW AC"),
+                "detail": "",
+            }
+        )
+    check_keys = set(comparison.check_yourself)
+    check_labels = [
+        str(_("On-site equipment (storage)")) if k == "site_equipment" else str(_FACT_LABELS[k])
+        for k in comparison.check_yourself
+    ]
+    return {
+        "verdict": comparison.verdict,
+        "as_of": comparison.as_of,
+        "compact_facts": compact,
+        "differences": [r for r in rows if r["status"] == "differs"],
+        "agreed_labels": [r["label"] for r in rows if r["status"] == "agrees"],
+        "check_yourself_labels": check_labels,
+        "unrecorded_labels": [
+            r["label"]
+            for r in rows
+            if r["status"] == "missing_in_record" and r["key"] not in check_keys
+        ],
+        "epias_line": _epias_card_line(comparison.epias_card_state, eic_status),
+    }
+
+
+def _locked_review_inputs(
+    region_id: int,
+) -> tuple[
+    Region,
+    Plant | None,
+    ReviewedMarketCode | None,
+    str,
+    int,
+    EpiasCardState,
+    dict[str, str] | None,
+]:
+    locked_region = lock_approval_region(region_id)
+    locked_plant = (
+        Plant.objects.select_for_update(of=("self",)).filter(region=locked_region).first()
+    )
+    if locked_plant is None:
+        return locked_region, None, None, "", 0, "not_connected", None
+    reviewed = code_review(locked_plant, lock=True)
+    market_code = reviewed_market_code_from_review(locked_plant, reviewed)
+    eic, epias_state, pending = card_epias_state(reviewed.state, market_code)
+    other_count = (
+        len(other_workspaces_with_code(eic, tenant_id=locked_region.tenant_id)) if eic else 0
+    )
+    return locked_region, locked_plant, market_code, eic, other_count, epias_state, pending
+
+
 def _applied(form: forms.Form, operation: Callable[[], Notice]) -> Notice | None:
     if not form.is_valid():
         return None
@@ -339,7 +580,7 @@ def _applied(form: forms.Form, operation: Callable[[], Notice]) -> Notice | None
     except ConflictError as refusal:
         if refusal.message in (SETUP_CHANGED, STATUS_CHANGED):
             code = RELOAD_PLANT
-        elif refusal.message == DECLARATION_CHANGED:
+        elif refusal.message in (DECLARATION_CHANGED, PUBLIC_RECORD_CHANGED):
             code = DECLARATION_CHANGED_CODE
         else:
             code = refusal.code
@@ -359,22 +600,29 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
             form.cleaned_data["expected_status"],
             form.cleaned_data["expected_revision"],
             form.cleaned_data["declaration"],
+            public_record=form.cleaned_data["public_record"],
         )
         try:
             with transaction.atomic():
-                locked_region = lock_approval_region(page.region.pk)
-                locked_plant = (
-                    Plant.objects.select_for_update(of=("self",))
-                    .filter(region=locked_region)
-                    .first()
-                )
-                market_code = locked_reviewed_market_code(locked_plant)
+                (
+                    locked_region,
+                    locked_plant,
+                    market_code,
+                    eic,
+                    other_count,
+                    epias_state,
+                    pending_replacement,
+                ) = _locked_review_inputs(page.region.pk)
                 newly_approved = approve_region(
                     _actor(request),
                     locked_region.pk,
                     timezone.now(),
                     seen=seen,
                     verified_market_code=market_code,
+                    review_eic=eic,
+                    other_workspaces=other_count,
+                    epias_card_state=epias_state,
+                    pending_replacement=pending_replacement,
                     on_approved=open_feeds_for_approval,
                     on_before_approve=lambda rows: verify_extension_preview(
                         form.cleaned_data["weather_preview_token"],
@@ -830,7 +1078,41 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     has_declaration = any(record is not None for _plant, record in shown)
     production = production_review(primary_plant, now)
     market_code = production.approval_market_code
-    page.action_form.show_declaration(fingerprint_of(shown, market_code=market_code))
+    silent_record = (
+        silent_record_of(primary_plant)
+        if primary_plant is not None and page.region.status == RegionStatus.PENDING
+        else None
+    )
+    review_eic = market_code.code if market_code is not None else production.eic
+    other_code_workspaces = (
+        other_workspaces_with_code(
+            review_eic,
+            tenant_id=page.region.tenant_id,
+            exclude_tenant_id=silent_record.tenant_id if silent_record is not None else None,
+        )
+        if primary_plant is not None and page.region.status == RegionStatus.PENDING and review_eic
+        else ()
+    )
+    total_other_workspaces = len(other_code_workspaces) + (1 if silent_record is not None else 0)
+    review_round = review_round_of(page.region.pk)
+    public_record = (
+        public_record_from_records(
+            page.region,
+            shown,
+            eic=production.eic,
+            market_code=market_code,
+            other_workspaces=total_other_workspaces,
+            review_round=review_round,
+            epias_card_state=production.card_state,
+            pending_replacement=production.pending_replacement_data,
+        )
+        if approvable and has_declaration
+        else None
+    )
+    page.action_form.show_declaration(
+        fingerprint_of(shown, market_code=market_code, review_round=review_round),
+        public_record=public_record.fingerprint if public_record is not None else "",
+    )
     evidence_missing = approvable and regime_evidence_missing(
         [shown_plant.pk for shown_plant, _record in shown],
         verified_market_code=market_code is not None,
@@ -891,6 +1173,40 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     forecast_altitude_source, forecast_history_source = _forecast_provenance(
         primary_plant, page.region, page.forecast_details
     )
+    next_waiting_plant = None
+    if approved and weather_preparation.get("weather_history_notices"):
+        next_region = (
+            Region.objects.active()
+            .filter(
+                Exists(Plant.objects.filter(region_id=OuterRef("pk"))),
+                status=RegionStatus.PENDING,
+                tenant__is_internal=False,
+            )
+            .exclude(pk=page.region.pk)
+            .select_related("tenant")
+            .order_by("created_at", "pk")
+            .first()
+        )
+        if next_region is not None:
+            next_plant_name = (
+                Plant.objects.filter(region=next_region)
+                .order_by("pk")
+                .values_list("name", flat=True)
+                .first()
+                or next_region.name
+            )
+            next_waiting_plant = {
+                "name": next_plant_name,
+                "company": next_region.tenant.name,
+                "url": reverse("admin:workspace_plant", args=(next_region.pk,)),
+            }
+    secondary_errors = bool(
+        page.epias_form.errors
+        or page.epias_version_form.errors
+        or page.epias_propose_form.errors
+        or page.regime_evidence_form.errors
+        or page.grid_level_form.errors
+    )
     return TemplateResponse(
         request,
         "admin/regions/region/setup.html",
@@ -930,9 +1246,11 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "show_stale_facts_values": stale_facts and served,
             "retrospective_available": primary_plant is not None,
             "action_form": page.action_form,
-            "silent_record": silent_record_of(primary_plant)
-            if primary_plant is not None and page.region.status == RegionStatus.PENDING
-            else None,
+            "silent_record": silent_record,
+            "other_code_workspaces": other_code_workspaces,
+            "public_record": _present_public_record(public_record, eic_status=production.state),
+            "secondary_errors": secondary_errors,
+            "next_waiting_plant": next_waiting_plant,
             "review_reload": stale_review
             or page.action_form.has_error(NON_FIELD_ERRORS, DECLARATION_CHANGED_CODE)
             or stale_facts,
@@ -1080,6 +1398,29 @@ def _decide(actor: User, region_id: int, form: ReviewDecisionForm) -> bool:
             location_change_id=form.cleaned_data["location_change_id"],
         )
     if action in ReviewDecision.values:
+        if action == ReviewDecision.REJECT:
+            with transaction.atomic():
+                (
+                    _locked_region,
+                    _locked_plant,
+                    market_code,
+                    eic,
+                    other_count,
+                    epias_state,
+                    pending_replacement,
+                ) = _locked_review_inputs(region_id)
+                return decide_review(
+                    actor,
+                    region_id,
+                    action,
+                    reason=form.cleaned_data["decision_reason"],
+                    seen=form.seen(),
+                    verified_market_code=market_code,
+                    review_eic=eic,
+                    other_workspaces=other_count,
+                    epias_card_state=epias_state,
+                    pending_replacement=pending_replacement,
+                )
         return decide_review(
             actor, region_id, action, reason=form.cleaned_data["decision_reason"], seen=form.seen()
         )
