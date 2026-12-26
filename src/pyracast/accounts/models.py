@@ -31,6 +31,26 @@ class Language(models.TextChoices):
     TR = "tr", "Türkçe"
 
 
+class TermsAcceptanceWay(models.TextChoices):
+    SIGNUP = "signup", "Sign-up"
+    NOTICE = "notice", "Notice"
+
+
+class TermsAcceptance(models.Model):
+    account = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    version = models.DateField()
+    accepted_at = models.DateTimeField()
+    way = models.CharField(max_length=6, choices=TermsAcceptanceWay)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("account", "version"), name="termsacceptance_account_version_uniq"
+            ),
+            choices_check("way", TermsAcceptanceWay),
+        )
+
+
 class WorkspaceRole(models.TextChoices):
     ADMIN = "admin", "Administrator"
     VIEWER = "viewer", "Viewer"

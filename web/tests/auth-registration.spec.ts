@@ -11,6 +11,7 @@ import { allauthErrorBody, errorBody } from "./support/errors";
 test("signup entry opens registration with public information links", async ({
     page,
 }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
     await mockApi(page, { anonymous: true });
     await page.goto("/app/?signup=1");
     await expect(
@@ -25,6 +26,16 @@ test("signup entry opens registration with public information links", async ({
     await expect(
         page.getByRole("link", { name: "Terms", exact: true }),
     ).toHaveAttribute("href", "/terms/");
+    const form = page.locator("form").filter({
+        has: page.getByRole("button", { name: "Create account", exact: true }),
+    });
+    await expect(form.getByText(/By creating an account/)).toBeVisible();
+    await expect(
+        form.getByRole("link", { name: "terms of use" }),
+    ).toHaveAttribute("href", "/terms/");
+    await expect(
+        form.getByRole("link", { name: "Privacy notice" }),
+    ).toHaveAttribute("href", "/privacy/");
     await expect(page.getByRole("checkbox")).toHaveCount(0);
     await page
         .getByRole("button", { name: "Sign in", exact: true })
@@ -47,6 +58,7 @@ for (const [flow, title] of [
     test(`pending ${flow} takes precedence over signup entry`, async ({
         page,
     }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
         await mockApi(page, { anonymous: true });
         await page.route(
             "**/api/auth/browser/v1/auth/provider/signup",
@@ -70,6 +82,20 @@ for (const [flow, title] of [
         await expect(
             page.getByRole("heading", { name: "Create account" }),
         ).not.toBeVisible();
+        if (flow === "provider_signup") {
+            const form = page.locator("form").filter({
+                has: page.getByRole("button", {
+                    name: "Create account",
+                    exact: true,
+                }),
+            });
+            await expect(
+                form.getByText(/By creating an account/),
+            ).toBeVisible();
+            await expect(
+                form.getByRole("link", { name: "Privacy notice" }),
+            ).toBeVisible();
+        }
     });
 }
 
@@ -1199,3 +1225,35 @@ for (const [next, target] of [
         await expect.poll(() => requested).toEqual([target]);
     });
 }
+
+test("a workspace administrator can read and accept the current terms on a phone", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page);
+    let version: string | null = "2026-12-23";
+    await page.route("**/api/tenants/1/terms/", async (route) => {
+        if (route.request().method() === "POST") {
+            expect(route.request().postDataJSON()).toEqual({ version });
+            version = null;
+            await route.fulfill({ status: 204 });
+        } else {
+            await route.fulfill({ json: { version } });
+        }
+    });
+    await page.goto("/app/w/1/");
+    const notice = page.getByRole("region", {
+        name: "Please review the current terms of use.",
+    });
+    await expect(notice.getByRole("link", { name: "Read" })).toHaveAttribute(
+        "href",
+        "/terms/",
+    );
+    await expect(notice.locator("time")).toHaveAttribute(
+        "datetime",
+        "2026-12-23",
+    );
+    await expect(notice.locator("time")).toContainText("2026");
+    await notice.getByRole("button", { name: "Accept" }).click();
+    await expect(notice).toBeHidden();
+});

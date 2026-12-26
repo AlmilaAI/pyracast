@@ -1,5 +1,12 @@
 {
+    "TermsNotice": {
+        "message": "Lütfen güncel kullanım koşullarını okuyun.",
+        "read": "Oku",
+        "accept": "Kabul et"
+    },
     "Auth": {
+        "acceptTerms": "Hesap oluşturarak şirketiniz adına <terms>kullanım koşullarını</terms> kabul edersiniz.",
+        "privacyNotice": "Gizlilik bildirimi",
         "publicLinks": "Pyracast bilgileri",
         "homepage": "Ana sayfa",
         "privacy": "Gizlilik",

@@ -1331,6 +1331,15 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     (INVITATIONS + "<int:invitation_id>/resend/", "POST"): write(
         INVITATION_SLOTS, no_input, CREATED, INVITATION_UNAVAILABLE
     ),
+    (TENANT + "terms/", "GET"): read(
+        TENANT_SLOTS,
+        {"administrator": OK, "viewer": OK, "visit": Outcome(403, "permission_denied")},
+    ),
+    (TENANT + "terms/", "POST"): write(
+        TENANT_SLOTS,
+        empty_body,
+        {"administrator": INVALID, "viewer": INVALID, "visit": Outcome(403, "permission_denied")},
+    ),
     (TENANT + "members/", "GET"): read(
         TENANT_SLOTS,
         listing(lambda objects: {objects.screens.admin.pk, objects.screens.viewer.pk}, "members"),
@@ -1926,6 +1935,7 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     (CHANGE_REQUESTS + "<int:request_id>/approve/", "POST", "body:/review_fingerprint"): VERSION,
     (CHANGE_REQUESTS + "<int:request_id>/reject/", "POST", "body:/reason"): TEXT,
     (INVITATIONS, "POST", "body:/email"): INVITEE,
+    (TENANT + "terms/", "POST", "body:/version"): VERSION,
     (TENANT + "registered-plants/", "GET", "query:name"): TEXT,
     **_noted(TENANT + "sites/", "POST", _body({p: _plant_value(p) for p in PLANT_VALUES})),
     **_noted(TENANT + "sites/preview/", "POST", _body({p: _plant_value(p) for p in PLANT_VALUES})),

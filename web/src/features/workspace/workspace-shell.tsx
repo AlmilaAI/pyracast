@@ -52,6 +52,10 @@ import { RecentDeletionProvider } from "@/features/trash/recent-deletion";
 import { chooseWorkspace, rememberWorkspace } from "./workspace-choice";
 import type { PaginatedTenantList } from "./workspace-opening";
 
+const TermsNotice = dynamic(() =>
+    import("./terms-notice").then((module) => module.TermsNotice),
+);
+
 const NewWorkspaceDialog = dynamic(() =>
     import("./new-workspace-dialog").then(
         (module) => module.NewWorkspaceDialog,
@@ -450,6 +454,9 @@ function Shell({
                     {screen !== "account" && <LanguageUnavailableNotice />}
                     {changed && <Notice>{errors("sessionChanged")}</Notice>}
                     <RefreshFailed resource={tenants} />
+                    {!visit && tenant?.role === "admin" && (
+                        <TermsNotice key={tenant.id} tenantId={tenant.id} />
+                    )}
                     {visit && workspace && (
                         <p className="eyebrow">{workspace.tenant.name}</p>
                     )}

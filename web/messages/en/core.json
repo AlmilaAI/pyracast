@@ -1,5 +1,12 @@
 {
+    "TermsNotice": {
+        "message": "Please review the current terms of use.",
+        "read": "Read",
+        "accept": "Accept"
+    },
     "Auth": {
+        "acceptTerms": "By creating an account, you accept the <terms>terms of use</terms> for your company.",
+        "privacyNotice": "Privacy notice",
         "publicLinks": "Pyracast information",
         "homepage": "Homepage",
         "privacy": "Privacy",

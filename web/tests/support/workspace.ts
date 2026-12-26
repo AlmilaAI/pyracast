@@ -457,6 +457,8 @@ export async function mockApi(
                 "PaginatedTenantOutputList",
                 paged(account.current?.user.is_platform_account ? [] : tenants),
             );
+        } else if (/^\/api\/tenants\/\d+\/terms\/$/.test(path)) {
+            data = answer("TermsNoticeOutput", { version: null });
         } else if (/\/api\/tenants\/\d+\/change-requests\/$/.test(path)) {
             data = answer("PaginatedChangeRequestSummaryOutputList", paged([]));
         } else if (path === "/api/tenants/1/sites/location-check/") {

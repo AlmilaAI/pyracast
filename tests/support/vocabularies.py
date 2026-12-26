@@ -21,9 +21,11 @@ from pyracast.accounts.models import (
     OutboundMail,
     SupportVisit,
     Tenant,
+    TermsAcceptance,
     UserLanguagePreference,
     WorkspaceInvitation,
 )
+from pyracast.accounts.terms import record_signup_acceptance
 from pyracast.api.session import LanguageInput
 from pyracast.change_requests.models import ChangeRequest, IncidentChange, ProductionChangeItem
 from pyracast.change_requests.operations import submit_incident, submit_production
@@ -286,6 +288,12 @@ def _invitation(monkeypatch: pytest.MonkeyPatch) -> models.Model:
         created_by=User.objects.create(username="inviter"),
         expires_at=timezone.now() + timedelta(days=7),
     )
+
+
+def _terms_acceptance(_monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    user = make_system().member
+    record_signup_acceptance(user)
+    return TermsAcceptance.objects.get(account=user)
 
 
 def _language(monkeypatch: pytest.MonkeyPatch) -> models.Model:
@@ -1040,6 +1048,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(WorkspaceInvitation, "delivery_status", _invitation, retired=("accepted",)),
     StoredVocabulary(WorkspaceInvitation, "revoked_reason", _invitation, published=False),
     StoredVocabulary(UserLanguagePreference, "language", _language),
+    StoredVocabulary(TermsAcceptance, "way", _terms_acceptance, published=False),
     StoredVocabulary(Region, "status", _region),
     StoredVocabulary(RegionLocationChangeRequest, "status", _location_change),
     StoredVocabulary(

@@ -2,4 +2,6 @@
 {% block title %}{% translate "Your Pyracast verification code" %}{% endblock %}
 {% block label %}{% translate "Your Pyracast verification code" %}{% endblock %}
 {% block content %}{% translate "Your Pyracast verification code" as code_title %}
-{% include "account/email/code_message_content.html" %}{% endblock %}
+{% include "account/email/code_message_content.html" %}
+{% if signup %}<p style="margin:16px 0 0;font-size:14px;"><a href="{{ terms_url }}">{% translate "Terms of use" %}</a> · <a href="{{ privacy_url }}">{% translate "Privacy notice" %}</a></p>{% endif %}
+{% endblock %}
