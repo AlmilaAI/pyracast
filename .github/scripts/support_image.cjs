@@ -1,5 +1,3 @@
-const { execFileSync } = require('child_process');
-
 const RELEASES = 20;
 
 // A run of a fork lies in this repository under any name it likes: only a release from main counts.
@@ -23,15 +21,13 @@ const leftByRelease = async (github, repository, name) => {
   return null;
 };
 
-module.exports = async ({ github, context, core }, image) => {
-  const folder = execFileSync('git', ['rev-parse', '--verify', `HEAD:deploy/${image}`], { encoding: 'utf8' }).trim();
-  const name = `support-image-${image}-${folder}`;
+module.exports = async ({ github, context, core }, name) => {
   const found = await leftByRelease(github, context.repo, name);
   if (found) {
     core.info(`Release run ${found.run} left ${name}.`);
     core.setOutput('run', found.run);
     core.setOutput('artifact', found.artifact);
   } else {
-    core.notice(`Building ${image}: none of the last ${RELEASES} releases left ${name}.`);
+    core.notice(`None of the last ${RELEASES} releases left ${name}: building it.`);
   }
 };

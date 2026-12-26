@@ -1558,6 +1558,7 @@ def test_no_image_build_reads_or_writes_a_shared_cache() -> None:
 
 def test_a_support_image_is_taken_from_the_release_that_left_it_or_built() -> None:
     job = ci_jobs()["image_build"]
+    name = step(job, "Name the support image by the git tree of its folder")
     find = step(job, FIND_RUNNING)
     take = step(job, TAKE_RUNNING)
     script = " ".join(find["with"]["script"].split())
@@ -1566,11 +1567,16 @@ def test_a_support_image_is_taken_from_the_release_that_left_it_or_built() -> No
     assert {name for name, context in CONTEXTS.items() if context.startswith("deploy/")} == set(
         ci_images.SUPPORT_IMAGES
     )
-    assert find["if"] == "startsWith(matrix.context, 'deploy/')"
-    assert find["env"] == {"IMAGE": "${{ matrix.image }}"}
+    assert name["if"] == find["if"] == "startsWith(matrix.context, 'deploy/')"
+    assert name["env"] == {"IMAGE": "${{ matrix.image }}"}
+    assert name["run"].splitlines() == [
+        'tree=$(git rev-parse --verify "HEAD:deploy/$IMAGE")',
+        'echo "name=support-image-$IMAGE-$tree" >> "$GITHUB_OUTPUT"',
+    ]
+    assert find["env"] == {"NAME": f"${{{{ steps.{name['id']}.outputs.name }}}}"}
     assert script == (
         f"const runningImage = require('./{SUPPORT_IMAGE}'); "
-        "await runningImage({ github, context, core }, process.env.IMAGE);"
+        "await runningImage({ github, context, core }, process.env.NAME);"
     )
     assert take["if"] == "steps.running.outputs.artifact != ''"
     assert take["with"] == {
@@ -1603,7 +1609,7 @@ const core = {
   setOutput: (name, value) => { outputs[name] = value; },
 };
 const context = { repo: { owner: 'AlmilaAI', repo: 'pyracast' } };
-require(process.env.SCRIPT)({ github, context, core }, 'gateway')
+require(process.env.SCRIPT)({ github, context, core }, process.env.NAME)
   .then(() => console.log(JSON.stringify({ asked, outputs, log })));
 """
 
@@ -1657,17 +1663,7 @@ def test_only_a_successful_release_from_main_hands_ci_the_image_of_the_same_fold
     left: dict[int, dict[str, object]],
     found: int | None,
 ) -> None:
-    folder = tmp_path / "deploy" / "gateway"
-    folder.mkdir(parents=True)
-    (folder / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
-    identity = ["-c", "user.name=ci", "-c", "user.email=ci@example.com"]
-    environment = os.environ | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-    for arguments in (["init", "-q"], ["add", "."], [*identity, "commit", "-qm", "folder"]):
-        assert run_command(["git", *arguments], tmp_path, environment).returncode == 0
-    tree = run_command(
-        ["git", "rev-parse", "HEAD:deploy/gateway"], tmp_path, environment, capture=True
-    ).stdout.strip()
-    name = f"support-image-gateway-{tree}"
+    name = "support-image-gateway-" + "1" * 40
     facts = {
         "releases": releases,
         "left": {
@@ -1679,7 +1675,8 @@ def test_only_a_successful_release_from_main_hands_ci_the_image_of_the_same_fold
     result = run_command(
         ["node", "-e", SUPPORT_LOOKUP],
         tmp_path,
-        environment | {"FACTS": json.dumps(facts), "SCRIPT": str(ROOT / SUPPORT_IMAGE)},
+        os.environ
+        | {"FACTS": json.dumps(facts), "SCRIPT": str(ROOT / SUPPORT_IMAGE), "NAME": name},
         capture=True,
     )
 
@@ -1697,7 +1694,7 @@ def test_only_a_successful_release_from_main_hands_ci_the_image_of_the_same_fold
     ]
     assert answer["outputs"] == ({} if found is None else {"run": found, "artifact": found * 10})
     assert answer["log"][-1] == (
-        f"Building gateway: none of the last 20 releases left {name}."
+        f"None of the last 20 releases left {name}: building it."
         if found is None
         else f"Release run {found} left {name}."
     )

@@ -368,20 +368,28 @@ jobs:
       DOCKER_BUILD_RECORD_UPLOAD: 'false'
     steps:
       - *checkout-shipped
+      - name: Name the support image by the git tree of its folder
+        id: folder
+        if: &support-image startsWith(matrix.context, 'deploy/')
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          tree=$(git rev-parse --verify "HEAD:deploy/$IMAGE")
+          echo "name=support-image-$IMAGE-$tree" >> "$GITHUB_OUTPUT"
       # Whatever keeps the image from being found or fetched, this run then builds it.
       - name: Find the support image that production runs
         id: running
-        if: startsWith(matrix.context, 'deploy/')
+        if: *support-image
         continue-on-error: true
         timeout-minutes: 2
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          IMAGE: ${{ matrix.image }}
+          NAME: ${{ steps.folder.outputs.name }}
         with:
           retries: 3
           script: |
             const runningImage = require('./.github/scripts/support_image.cjs');
-            await runningImage({ github, context, core }, process.env.IMAGE);
+            await runningImage({ github, context, core }, process.env.NAME);
       - name: Take it from the release that left it
         id: taken
         if: steps.running.outputs.artifact != ''
