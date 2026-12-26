@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from threading import Barrier
 from urllib.parse import parse_qs, urlsplit
 
@@ -21,6 +22,7 @@ from pyracast.notifications.models import (
 from pyracast.notifications.operations import recipient_limit, set_recipient_limit
 from pyracast.notifications.outbox import send_outbound_mail
 from pyracast.notifications.recipients import effective_recipients, workspace
+from pyracast.notifications.retention import trim_rendered_mail
 from pyracast.outreach.forecast_delivery import first_email_at
 from pyracast.outreach.people import eligible_forecast_addresses
 from pyracast.platform_admin.firm_mail import plant_mails
@@ -199,6 +201,12 @@ def test_a_shared_envelope_still_requires_an_address_after_erasure() -> None:
     assert confirmed_post(client, STOP, {"token": token}) == 400
     schedule.refresh_from_db()
     assert effective_recipients(schedule) == [OTHER]
+    delivery.refresh_from_db()
+    assert delivery.recipient_count == 2
+    assert trim_rendered_mail(delivery.scheduled_for + timedelta(days=91), 10) == 1
+    delivery.refresh_from_db()
+    assert not delivery.recipient_rows.exists()
+    assert delivery.recipient_count == 2
 
 
 def test_the_current_administrator_is_told_when_the_last_recipient_stops() -> None:

@@ -15,7 +15,7 @@ from pyracast.accounts.models import OutboundMail, OutboundMailKind
 from pyracast.errors import ConflictError, ErrorCode, ForbiddenError
 from pyracast.metering.scheduler import ensure_region_metering
 from pyracast.method_forecasts.runtime import lock_plant_for_forecast
-from pyracast.notifications.models import DeliveryRecipient, ReminderSchedule
+from pyracast.notifications.models import DeliveryRecipient, NotificationDelivery, ReminderSchedule
 from pyracast.notifications.recipients import recipient_keys, workspace
 from pyracast.outreach.models import COMMITTED, Offer, OutreachMail
 from pyracast.outreach.offers import regions_of
@@ -63,6 +63,13 @@ def reset_refusal(plant: Plant) -> str:
         return _("There is an offer for this plant.")
     if OutreachMail.objects.filter(comparison__plant=plant, status__in=COMMITTED).exists():
         return _("A comparison of this plant was sent to a company.")
+    if NotificationDelivery.objects.filter(
+        schedule__region_id=plant.region_id,
+        transmit_started_at__isnull=False,
+        recipient_count__gt=0,
+        recipient_rows__isnull=True,
+    ).exists():
+        return _("A previous forecast email no longer has recipient addresses to check.")
     if _wrote_to_outsiders(plant):
         return _("An email of this plant went to an address outside the workspace.")
     return ""
