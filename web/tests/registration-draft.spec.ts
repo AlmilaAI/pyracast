@@ -3,6 +3,7 @@ import {
     canKeepDraft,
     clearAllPlantDrafts,
     clearDraft,
+    clearOtherPlantDrafts,
     clearUserPlantDrafts,
     draftKey,
     readDraft,
@@ -277,4 +278,63 @@ test("browser draft store saves, restores, scopes and clears per device-storage 
     clearDraft(scopeNew, broken);
     clearUserPlantDrafts(7, broken);
     clearAllPlantDrafts(broken);
+    clearOtherPlantDrafts({ userId: 7, sessionTag: "tag-1" }, null);
+    clearOtherPlantDrafts({ userId: 7, sessionTag: "tag-1" }, broken);
+});
+
+test("clearOtherPlantDrafts keeps only the present user's valid drafts of this session", () => {
+    const storage = new MemoryStorage();
+    const ownCurrent: DraftScope = { userId: 7, tenantId: 12 };
+    const ownOldSession: DraftScope = { userId: 7, tenantId: 12, siteId: 99 };
+    const otherUser: DraftScope = { userId: 8, tenantId: 12 };
+    const prefixCollision: DraftScope = { userId: 70, tenantId: 12 };
+
+    writeDraft(ownCurrent, samplePayload, { policy: allowed, storage });
+    writeDraft(
+        ownOldSession,
+        { ...samplePayload, sessionTag: "tag-old" },
+        { policy: allowed, storage },
+    );
+    writeDraft(otherUser, samplePayload, { policy: allowed, storage });
+    writeDraft(prefixCollision, samplePayload, { policy: allowed, storage });
+    storage.setItem(
+        draftKey({ userId: 7, tenantId: 12, siteId: 101 }),
+        "{corrupt",
+    );
+    storage.setItem(
+        draftKey({ userId: 7, tenantId: 12, siteId: 102 }),
+        JSON.stringify({ ...samplePayload, version: 99 }),
+    );
+    storage.setItem(
+        draftKey({ userId: 7, tenantId: 12, siteId: 103 }),
+        JSON.stringify({ ...samplePayload, version: 1, sessionTag: "" }),
+    );
+    storage.setItem("unrelated.key", "keep");
+
+    clearOtherPlantDrafts({ userId: 7, sessionTag: "tag-1" }, storage);
+
+    expect(storage.getItem(draftKey(ownCurrent))).not.toBeNull();
+    expect(storage.getItem(draftKey(ownOldSession))).toBeNull();
+    expect(storage.getItem(draftKey(otherUser))).toBeNull();
+    expect(storage.getItem(draftKey(prefixCollision))).toBeNull();
+    expect(
+        storage.getItem(draftKey({ userId: 7, tenantId: 12, siteId: 101 })),
+    ).toBeNull();
+    expect(
+        storage.getItem(draftKey({ userId: 7, tenantId: 12, siteId: 102 })),
+    ).toBeNull();
+    expect(
+        storage.getItem(draftKey({ userId: 7, tenantId: 12, siteId: 103 })),
+    ).toBeNull();
+    expect(storage.getItem("unrelated.key")).toBe("keep");
+
+    // Empty sessionTag or null session removes every draft, leaving unrelated keys.
+    clearOtherPlantDrafts({ userId: 7, sessionTag: "" }, storage);
+    expect(storage.getItem(draftKey(ownCurrent))).toBeNull();
+    expect(storage.getItem("unrelated.key")).toBe("keep");
+
+    writeDraft(ownCurrent, samplePayload, { policy: allowed, storage });
+    clearOtherPlantDrafts(null, storage);
+    expect(storage.getItem(draftKey(ownCurrent))).toBeNull();
+    expect(storage.getItem("unrelated.key")).toBe("keep");
 });

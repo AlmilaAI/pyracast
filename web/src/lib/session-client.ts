@@ -87,8 +87,9 @@ let generation = 0;
 let adopted: { mark: Mark; session: Session } | undefined;
 let confirming: Promise<Tag> | undefined;
 let signingOut = false;
+type DraftOwner = { userId: number; sessionTag: string };
 let clearTabInvitation = () => {};
-let clearPlantDrafts = () => {};
+let clearPlantDrafts: (keep?: DraftOwner | null) => void = () => {};
 let forgetSupportData = () => {};
 let savedStore: Promise<SavedStore> | undefined;
 let savedWork: Promise<unknown> = Promise.resolve();
@@ -249,7 +250,7 @@ export function clearInvitationWith(clear: () => void) {
     clearTabInvitation = clear;
 }
 
-export function clearDraftsWith(clear: () => void) {
+export function clearDraftsWith(clear: (keep?: DraftOwner | null) => void) {
     clearPlantDrafts = clear;
 }
 
@@ -397,6 +398,13 @@ async function underLock<T>(
     return result;
 }
 
+function trackSaved<T>(answer: Promise<T>): Promise<T> {
+    pendingAnswers.add(answer);
+    return answer.finally(() => {
+        pendingAnswers.delete(answer);
+    });
+}
+
 // One deadline from admission bounds the wait in the queue, the store's load, the lock and its work; work of a single transaction may skip the queue and the lock.
 export async function boundedStore<T>(
     work: (store: SavedStore, limit: Deadline) => Promise<T>,
@@ -411,11 +419,9 @@ export async function boundedStore<T>(
             : loadedStore((store) => work(store, limit)),
         limit.reached.then(() => undefined),
     ]);
-    pendingAnswers.add(answer);
     try {
-        return await answer;
+        return await trackSaved(answer);
     } finally {
-        pendingAnswers.delete(answer);
         limit.clear();
     }
 }
@@ -530,6 +536,24 @@ async function endSavedSession(session: Session | undefined) {
         deadline(signOutRecordLimitMs),
     );
     if (!ended) await deleteSavedDatabase();
+}
+
+async function endSavedCopy(since: Mark, sentAt: number) {
+    if (!SAVED_FIGURES || !unchangedSince(since)) return;
+    const limit = deadline(savedLimitMs);
+    try {
+        if (await savedDatabaseAbsent(limit)) return;
+        const outcome = await boundedStore(
+            (store) =>
+                store.endCopy(sentAt, () => unchangedSince(since), limit),
+            limit,
+        );
+        if (outcome === "ended") announceSavedChange();
+        else if (outcome === "failed" && unchangedSince(since))
+            await deleteSavedDatabase();
+    } finally {
+        limit.clear();
+    }
 }
 
 type SavedFigures = { state: CopyState; plants: number };
@@ -678,6 +702,17 @@ function bindSupportVisit(visit: SupportVisit) {
     };
 }
 
+function draftSession(session: Session): DraftOwner | null {
+    if (
+        !session.user ||
+        session.user.is_platform_account ||
+        session.support ||
+        !session.session_tag
+    )
+        return null;
+    return { userId: session.user.id, sessionTag: session.session_tag };
+}
+
 function applySession(session: Session, sentAt?: number) {
     const owner = sessionOwner(session) ?? null;
     if (documentOwner === undefined) {
@@ -691,7 +726,7 @@ function applySession(session: Session, sentAt?: number) {
                 : undefined;
         setSupportVisit(supportVisit && bindSupportVisit(supportVisit));
         if (ended?.clearInvitation) clearTabInvitation();
-        if (ended) clearPlantDrafts();
+        clearPlantDrafts(draftSession(session));
         state = {
             ...state,
             session,
@@ -700,7 +735,7 @@ function applySession(session: Session, sentAt?: number) {
             changed: ended?.notice === "changed",
         };
     } else {
-        if (owner !== documentOwner) clearPlantDrafts();
+        if (owner !== documentOwner) clearPlantDrafts(draftSession(session));
         state = {
             ...state,
             session,
@@ -720,6 +755,10 @@ function applySession(session: Session, sentAt?: number) {
     generation += 1;
     adopted = { mark: mark(), session };
     setHandoffFailed(false);
+    if (!session.user)
+        trackSaved(endSavedCopy(adopted.mark, sentAt ?? Date.now())).catch(
+            () => undefined,
+        );
     notify();
 }
 
@@ -770,11 +809,12 @@ async function readSession() {
     }
 }
 
-// A read that carried a key another tab's confirmation replaced meanwhile shows no session; the
-// tab adopts an ended session only when a second read sent after it agrees.
+// A read that carried a key another tab's confirmation replaced meanwhile shows no session; where
+// this tab or the last observed tag had one, a second read sent after it must agree.
 async function confirmedRead(): Promise<Session> {
     const session = await readSession();
-    if (session.user || !state.session?.user || signingOut) return session;
+    const expected = Boolean(state.session?.user) || !isCurrent(session);
+    if (session.user || signingOut || !expected) return session;
     return readSession();
 }
 

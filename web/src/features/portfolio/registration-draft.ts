@@ -6,6 +6,7 @@ import {
 
 export {
     clearAllPlantDrafts,
+    clearOtherPlantDrafts,
     clearUserPlantDrafts,
 } from "./registration-draft-clear";
 export type { StorageLike } from "./registration-draft-clear";

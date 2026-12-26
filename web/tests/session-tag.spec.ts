@@ -1,8 +1,18 @@
 import { expect, test } from "@playwright/test";
 import { keys } from "../src/lib/api/keys";
+import {
+    clearOtherPlantDrafts,
+    draftKey,
+    writeDraft,
+    type DraftPolicy,
+} from "../src/features/portfolio/registration-draft";
 import type { Session } from "../src/lib/session-client";
 import { openDocument } from "./support/document";
 import { errorBody } from "./support/errors";
+import { instant } from "./support/test";
+import { savedDatabase } from "./support/worker-database";
+import { loadScript } from "./support/worker-script";
+import { defaultDisplayUnits } from "./support/workspace";
 
 let {
     adoptSession,
@@ -10,10 +20,12 @@ let {
     api,
     ApiError,
     authRequest,
+    clearDraftsWith,
     isCurrent,
     loadSession,
     NotSentError,
     observedTagKey,
+    savedCopyAnswered,
     sessionOwner,
     sessionState,
     signOut,
@@ -26,10 +38,12 @@ function startDocument() {
         api,
         ApiError,
         authRequest,
+        clearDraftsWith,
         isCurrent,
         loadSession,
         NotSentError,
         observedTagKey,
+        savedCopyAnswered,
         sessionOwner,
         sessionState,
         signOut,
@@ -41,6 +55,10 @@ type Answer = Response | Promise<Response>;
 
 const realFetch = globalThis.fetch;
 const realWindow = globalThis.window;
+const realIndexedDB = globalThis.indexedDB;
+const realIDBKeyRange = globalThis.IDBKeyRange;
+const realDateNow = Date.now;
+const now = instant.getTime();
 let calls: Call[] = [];
 let stored: Map<string, string>;
 
@@ -130,8 +148,16 @@ test.beforeEach(() => {
     Object.assign(globalThis, {
         window: {
             localStorage: {
+                get length() {
+                    return stored.size;
+                },
+                key: (index: number) =>
+                    Array.from(stored.keys())[index] ?? null,
                 getItem: (key: string) => stored.get(key) ?? null,
                 setItem: (key: string, value: string) => stored.set(key, value),
+                removeItem: (key: string) => {
+                    stored.delete(key);
+                },
             },
         },
     });
@@ -139,7 +165,12 @@ test.beforeEach(() => {
 });
 test.afterEach(() => {
     globalThis.fetch = realFetch;
-    Object.assign(globalThis, { window: realWindow });
+    Date.now = realDateNow;
+    Object.assign(globalThis, {
+        window: realWindow,
+        indexedDB: realIndexedDB,
+        IDBKeyRange: realIDBKeyRange,
+    });
 });
 
 test("U1: a save in flight while another session takes over is neither repeated nor applied", async () => {
@@ -570,7 +601,10 @@ test("V4: a refused sign-out changes no observed tag", async () => {
 
 test("V5: the first session read of a new document announces the session it finds", async () => {
     stored.set(observedTagKey, "a");
-    answer(() => json(signedOut));
+    answer(
+        () => json(signedOut),
+        () => json(signedOut),
+    );
     await loadSession();
     expect(stored.get(observedTagKey)).toBe("");
 });
@@ -587,6 +621,20 @@ test("a read under a key another tab's confirmation replaced does not end this t
         session: { user: { id: 1 }, session_tag: "a" },
     });
     expect(calls).toHaveLength(2);
+});
+
+test("a new document whose first read carried a replaced key keeps the session and its draft", async () => {
+    stored.set(observedTagKey, "a");
+    const kept: unknown[] = [];
+    clearDraftsWith((keep) => kept.push(keep));
+    answer(
+        () => json(signedOut),
+        () => json(session("a")),
+    );
+    await loadSession();
+    expect(sessionState().session?.user?.id).toBe(1);
+    expect(calls).toHaveLength(2);
+    expect(kept).toEqual([{ userId: 1, sessionTag: "a" }]);
 });
 
 test("a request refused for a renewed key of the same session is sent once more", async () => {
@@ -777,4 +825,303 @@ test("a session adopted from a write's answer is kept over a read that started b
         "POST /api/session/language/ a",
         "GET /api/session/ null",
     ]);
+});
+
+function installDatabase(database: ReturnType<typeof savedDatabase>) {
+    Date.now = () => now;
+    Object.assign(globalThis, {
+        indexedDB: database.indexedDB,
+        IDBKeyRange: database.IDBKeyRange,
+    });
+}
+
+function activeCopyRecords(confirmedAt = now - 60_000) {
+    return {
+        holder: {
+            user: 1,
+            language: "en",
+            session: "tag-a",
+            active: true,
+            confirmedAt,
+            removal: "0123456789abcdef0123456789abcdef",
+            retryAt: null,
+        },
+        marks: [["off", 2]],
+        plants: [
+            {
+                tenant: 1,
+                site: 7,
+                plant: 7,
+                name: "East array",
+                workspace: "Sunfield Energy",
+                openedAt: confirmedAt,
+                attemptedAt: confirmedAt,
+                refreshedAt: confirmedAt,
+                displayUnits: defaultDisplayUnits,
+            },
+        ],
+        days: [
+            {
+                tenant: 1,
+                site: 7,
+                plant: 7,
+                kind: "forecast",
+                date: "2026-11-10",
+                timezone: "UTC",
+                freshness: "fresh",
+                stale_reason: null,
+                unavailable_reason: null,
+                total_mwh: 1.5,
+                partial: false,
+                affected: null,
+                rows: [],
+            },
+        ],
+    };
+}
+
+test("a confirmed signed-out read ends an active copy without blocking sign-in, keeps off marks, and stops the worker showing figures", async () => {
+    const database = savedDatabase({ records: activeCopyRecords() });
+    installDatabase(database);
+    const worker = loadScript("../public/app/sw.js", {
+        database,
+        now,
+    });
+    expect(await (await worker.navigate()).answer!.text()).toContain(
+        "East array",
+    );
+
+    const write = database.pause("readwrite");
+    answer(() => json(signedOut));
+    const loaded = await loadSession();
+    expect(loaded.user).toBeNull();
+    // Sign-in page is never delayed by the copy write.
+    await write.reached;
+    write.release();
+    await savedCopyAnswered();
+    await database.idle();
+
+    expect(database.holder()).toMatchObject({
+        user: 1,
+        session: "tag-a",
+        active: false,
+    });
+    expect(database.plants()).toEqual([]);
+    expect(database.days()).toEqual([]);
+    expect(database.marks()).toEqual([
+        ["off", 2],
+        ["ended", expect.any(Number), "tag-a"],
+    ]);
+    const offline = await (await worker.navigate()).answer!.text();
+    expect(offline).not.toContain("East array");
+    expect(offline).toContain(
+        "The server did not answer. Try again in a moment.",
+    );
+
+    // A second signed-out read does not append a duplicate ended mark.
+    calls = [];
+    startDocument();
+    answer(() => json(signedOut));
+    await loadSession();
+    await savedCopyAnswered();
+    await database.idle();
+    expect(database.marks()).toHaveLength(2);
+});
+
+test("a failed read keeps the device copy, and a signed-out read with no copy creates none", async () => {
+    const database = savedDatabase({ records: activeCopyRecords() });
+    installDatabase(database);
+    answer(() => Promise.reject(new TypeError("offline")));
+    await expect(loadSession()).rejects.toThrow();
+    await savedCopyAnswered();
+    expect(database.holder()).toMatchObject({ active: true });
+    expect(database.plants()).toHaveLength(1);
+    expect(database.marks()).toEqual([["off", 2]]);
+
+    const empty = savedDatabase();
+    installDatabase(empty);
+    calls = [];
+    startDocument();
+    answer(() => json(signedOut));
+    await loadSession();
+    await savedCopyAnswered();
+    expect(empty.exists()).toBe(false);
+    expect(empty.opens).toEqual([]);
+});
+
+test("a signed-out read older than a newer sign-in or superseded by another tab leaves the new copy untouched", async () => {
+    // Another tab signed in and confirmed a holder after this read started, before observedTag changed.
+    const future = now + 5_000;
+    const database = savedDatabase({
+        records: {
+            ...activeCopyRecords(future),
+            holder: {
+                ...activeCopyRecords(future).holder,
+                session: "tag-new",
+            },
+        },
+    });
+    installDatabase(database);
+    answer(() => json(signedOut));
+    await loadSession();
+    await savedCopyAnswered();
+    await database.idle();
+    expect(database.holder()).toMatchObject({
+        session: "tag-new",
+        active: true,
+    });
+    expect(database.plants()).toHaveLength(1);
+    expect(database.marks()).toEqual([["off", 2]]);
+
+    // Another tab observed a new sign-in while this signed-out read's write waited.
+    const database2 = savedDatabase({ records: activeCopyRecords() });
+    installDatabase(database2);
+    calls = [];
+    startDocument();
+    const write = database2.pause("readwrite");
+    answer(() => json(signedOut));
+    await loadSession();
+    await write.reached;
+    stored.set(observedTagKey, "tag-b");
+    write.release();
+    await savedCopyAnswered();
+    await database2.idle();
+    expect(database2.holder()).toMatchObject({
+        session: "tag-a",
+        active: true,
+    });
+    // A holder stamped more than a day ahead (clock set back) is still ended.
+    const dayMs = 86_400_000;
+    const ahead = savedDatabase({
+        records: activeCopyRecords(now + 2 * dayMs),
+    });
+    installDatabase(ahead);
+    calls = [];
+    startDocument();
+    answer(
+        () => json(signedOut),
+        () => json(signedOut),
+    );
+    await loadSession();
+    await savedCopyAnswered();
+    await ahead.idle();
+    expect(ahead.holder()).toMatchObject({ active: false });
+    expect(ahead.plants()).toEqual([]);
+
+    // A corrupt holder is dropped while keeping off marks; an empty holder leaves off marks alone.
+    const corrupt = savedDatabase({
+        records: {
+            ...activeCopyRecords(),
+            holder: { user: "bad" },
+        },
+    });
+    installDatabase(corrupt);
+    calls = [];
+    startDocument();
+    answer(() => json(signedOut));
+    await loadSession();
+    await savedCopyAnswered();
+    await corrupt.idle();
+    expect(corrupt.holder()).toBeUndefined();
+    expect(corrupt.plants()).toEqual([]);
+    expect(corrupt.marks()).toEqual([["off", 2]]);
+
+    calls = [];
+    startDocument();
+    answer(() => json(signedOut));
+    await loadSession();
+    await savedCopyAnswered();
+    await corrupt.idle();
+    expect(corrupt.marks()).toEqual([["off", 2]]);
+});
+
+test("a failed write while ending a copy deletes the database so stale figures cannot remain", async () => {
+    const database = savedDatabase({ records: activeCopyRecords() });
+    installDatabase(database);
+    const write = database.pause("readwrite");
+    answer(() => json(signedOut));
+    await loadSession();
+    await write.reached;
+    write.fail();
+    await savedCopyAnswered();
+    expect(database.deletions).toEqual(["pyracast-saved"]);
+    expect(database.exists()).toBe(false);
+});
+
+test("a document's first session read removes foreign and stale registration drafts while keeping this session's own", async () => {
+    const policy: DraftPolicy = {
+        isPlatformAccount: false,
+        keepAllowed: true,
+        deviceStorageOff: false,
+    };
+    const draftPayload = (sessionTag: string) => ({
+        sessionTag,
+        step: "where" as const,
+        checkedLocation: null,
+        powerUnit: "kW" as const,
+        powerUnitExplicit: false,
+        answers: {
+            name: "Plant",
+            latitude: "",
+            longitude: "",
+            mount_card: "" as const,
+            direction: "" as const,
+            mount_other: "",
+            licence_choice: "" as const,
+            seller: "" as const,
+            seller_other: "",
+            eic: "",
+            dc_capacity_text: "",
+            permitted_power_mode: "" as const,
+            permitted_power_text: "",
+            zero_export_device: "" as const,
+            production_start: "",
+            site_equipment: "none" as const,
+        },
+        overrides: [],
+    });
+
+    const storage = window.localStorage;
+    const own = { userId: 1, tenantId: 10 };
+    const stale = { userId: 1, tenantId: 10, siteId: 5 };
+    const other = { userId: 2, tenantId: 10 };
+    writeDraft(own, draftPayload("tag-a"), { policy, storage });
+    writeDraft(stale, draftPayload("tag-old"), { policy, storage });
+    writeDraft(other, draftPayload("tag-a"), { policy, storage });
+    storage.setItem("unrelated.key", "keep");
+
+    // Signed-in fresh document keeps only user 1's tag-a draft.
+    clearDraftsWith((keep) => clearOtherPlantDrafts(keep));
+    answer(() => json(session("tag-a", 1)));
+    await loadSession();
+    expect(storage.getItem(draftKey(own))).not.toBeNull();
+    expect(storage.getItem(draftKey(stale))).toBeNull();
+    expect(storage.getItem(draftKey(other))).toBeNull();
+    expect(storage.getItem("unrelated.key")).toBe("keep");
+
+    // Signed-out fresh document (no sessionStorage shownOwner) removes all drafts.
+    calls = [];
+    startDocument();
+    clearDraftsWith((keep) => clearOtherPlantDrafts(keep));
+    answer(
+        () => json(signedOut),
+        () => json(signedOut),
+    );
+    await loadSession();
+    expect(storage.getItem(draftKey(own))).toBeNull();
+    expect(storage.getItem("unrelated.key")).toBe("keep");
+
+    // Platform account fresh document removes all drafts.
+    writeDraft(own, draftPayload("tag-p"), { policy, storage });
+    calls = [];
+    startDocument();
+    clearDraftsWith((keep) => clearOtherPlantDrafts(keep));
+    const base = session("tag-p", 1);
+    const platform: Session = {
+        ...base,
+        user: { ...base.user!, is_platform_account: true },
+    };
+    answer(() => json(platform));
+    await loadSession();
+    expect(storage.getItem(draftKey(own))).toBeNull();
 });

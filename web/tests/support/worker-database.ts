@@ -150,6 +150,7 @@ export function savedDatabase(
     const version = options.version ?? 1;
     const opens: string[] = [];
     const transactions: string[] = [];
+    const deletions: string[] = [];
     const created: Record<Stage, number> = {
         open: 0,
         readonly: 0,
@@ -350,6 +351,7 @@ export function savedDatabase(
     function answer(request: Request) {
         if (!stores) {
             let aborted = false;
+            request.result = { createObjectStore: () => ({}) };
             request.transaction = { abort: () => (aborted = true) };
             request.onupgradeneeded?.({ oldVersion: 0 });
             if (aborted) {
@@ -364,6 +366,24 @@ export function savedDatabase(
     }
 
     const indexedDB = {
+        databases: () =>
+            Promise.resolve(
+                stores ? [{ name: "pyracast-saved", version }] : [],
+            ),
+        deleteDatabase(name: string) {
+            deletions.push(name);
+            stores = undefined;
+            const request: Request = {
+                result: undefined,
+                error: null,
+                transaction: null,
+                onsuccess: null,
+                onerror: null,
+                onupgradeneeded: null,
+            };
+            queueMicrotask(() => request.onsuccess?.({}));
+            return request;
+        },
         open(name: string) {
             opens.push(name);
             const request: Request = {
@@ -406,6 +426,7 @@ export function savedDatabase(
         },
         opens,
         transactions,
+        deletions,
         pause,
         idle: () =>
             new Promise<void>((resolve) => {
@@ -419,7 +440,19 @@ export function savedDatabase(
         },
         openConnections: () => connections,
         exists: () => stores !== undefined,
-        holder: () => values("holder")[0],
+        holder: () =>
+            stores
+                ? structuredClone(
+                      entriesOf(stores, "holder").get(JSON.stringify("holder"))
+                          ?.value,
+                  )
+                : undefined,
+        marks: () =>
+            stores
+                ? [...entriesOf(stores, "holder").values()]
+                      .filter(({ key }) => key !== "holder")
+                      .map(({ key }) => structuredClone(key))
+                : [],
         plants: () => values("plants"),
         days: () => values("days"),
     };
