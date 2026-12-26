@@ -28,7 +28,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.accounts.security import holds_passkey
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.errors import DomainError
-from pyracast.outreach import departure, mailbox, operations
+from pyracast.outreach import departure, mailbox, offers, operations
 from pyracast.outreach.comparisons import comparable_plants, last_month_of, uses_us
 from pyracast.outreach.composition import address_source
 from pyracast.outreach.models import (
@@ -462,6 +462,7 @@ class PeopleOfFirm:
     own: list[PersonOption]
     add_form: ContactForm
     unchecked: list[Contact]
+    fixed_roles: bool = False
 
     @property
     def has_company_people(self) -> bool:
@@ -486,15 +487,25 @@ def _selection_summary(groups: Sequence[PeopleOfFirm]) -> str:
     )
 
 
-def _options(people: Sequence[Person], selected: Mapping[str, RecipientRole]) -> list[PersonOption]:
+def _options(
+    people: Sequence[Person],
+    selected: Mapping[str, RecipientRole],
+    *,
+    fixed_roles: Mapping[str, RecipientRole] | None = None,
+) -> list[PersonOption]:
     return [
         PersonOption(
             person,
             checked=(picked_role := None if person.refused else selected.get(person.key))
             is not None,
-            role=(picked_role or (RecipientRole.CC if person.own else RecipientRole.TO)).value,
+            role=(
+                fixed_roles[person.address]
+                if fixed_roles is not None
+                else picked_role or (RecipientRole.CC if person.own else RecipientRole.TO)
+            ).value,
         )
         for person in people
+        if fixed_roles is None or person.address in fixed_roles
     ]
 
 
@@ -503,24 +514,30 @@ def _group(
     firm: Firm,
     selected: Mapping[str, RecipientRole],
     add_form: ContactForm | None = None,
+    *,
+    fixed_roles: Mapping[str, RecipientRole] | None = None,
 ) -> PeopleOfFirm:
     everyone = offered(firm)
     form = add_form or ContactForm()
     by_plant: dict[str, list[PersonOption]] = {}
-    for option in _options(everyone.forecast, selected):
+    for option in _options(everyone.forecast, selected, fixed_roles=fixed_roles):
         by_plant.setdefault(option.person.plant_name, []).append(option)
+    contacts = _options(everyone.contacts, selected, fixed_roles=fixed_roles)
     return PeopleOfFirm(
         index=index,
         firm=firm,
         token=firm_token(firm),
-        team=_options(everyone.team, selected),
+        team=_options(everyone.team, selected, fixed_roles=fixed_roles),
         forecast_groups=list(by_plant.items()),
-        contacts=_options(everyone.contacts, selected),
-        own=_options(everyone.own, selected),
+        contacts=contacts,
+        own=_options(everyone.own, selected, fixed_roles=fixed_roles),
         add_form=form,
         unchecked=[
-            person.contact for person in everyone.contacts if person.contact and _unchecked(person)
+            option.person.contact
+            for option in contacts
+            if option.person.contact and _unchecked(option.person)
         ],
+        fixed_roles=fixed_roles is not None,
     )
 
 
@@ -970,13 +987,19 @@ def edit_recipients(
     errors: list[str] = []
     add_form: ContactForm | None = None
     selected = initial_roles
+    reminder_roles = (
+        offers.offer_recipient_roles(mail) if mail.kind == OutreachKind.REMINDER else None
+    )
 
     if request.method == "POST":
         action = request.POST.get("action", "save")
         posted = _posted_firms(request)
         selected = posted[0][1] if posted else {}
         if action == "add:0":
-            add_form = _save_inline_contact(request, firm, _add_form_for(request, 0), selected)
+            if reminder_roles is not None:
+                errors = [str(offers.REMINDER_RECIPIENTS_ERROR)]
+            else:
+                add_form = _save_inline_contact(request, firm, _add_form_for(request, 0), selected)
         else:
             errors = _validate_step1([(firm, selected)])
             if not errors:
@@ -991,7 +1014,7 @@ def edit_recipients(
                     messages.success(request, _("Recipients updated."))
                     return redirect("admin:workspace_email_look", submission=submission)
 
-    group = _group(0, firm, selected, add_form)
+    group = _group(0, firm, selected, add_form, fixed_roles=reminder_roles)
     return site.workspace_response(
         request,
         SECTION,

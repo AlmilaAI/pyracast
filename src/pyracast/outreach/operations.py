@@ -333,6 +333,8 @@ def update_recipients(
             ErrorCode.INVALID_REQUEST, _("This workspace was deleted. Delete the draft instead.")
         )
     validated = validate_addressees(firm_of(mail), addressees, comparison=mail.comparison)
+    if mail.kind == OutreachKind.REMINDER:
+        offers.refuse_foreign_reminder_recipients(mail, validated)
     mail.recipients.all().delete()
     save_recipients(mail, validated)
     mail.held_back = ""
@@ -637,6 +639,8 @@ def plan_mails(
                 _("%(address)s no longer belongs to the company's people.")
                 % {"address": ", ".join(bad)},
             )
+        if mail.kind == OutreachKind.REMINDER:
+            offers.refuse_foreign_reminder_recipients(mail, recipients_of(mail))
     _refuse_repeated_figures(waiting)
     left = places_left(planned_at)
     if len(waiting) > left:

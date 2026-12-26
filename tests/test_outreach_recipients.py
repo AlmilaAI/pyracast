@@ -2205,3 +2205,119 @@ def test_a_current_forecast_address_receives_company_mail(operator: User) -> Non
     mail.refresh_from_db()
     assert mail.status == OutreachStatus.SENT
     assert [message.to for message in Mailbox.sent] == [[address]]
+
+
+@override_settings(**CONNECTED)
+def test_reminder_recipients_stay_within_the_offer_and_its_roles(
+    operator: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    firm, admin = firm_with_team("Örnek Enerji")
+    plant = _plant_for(_tenant_of(firm))
+    add_contact(operator, firm, "cc@firma.example", name="CC")
+    add_contact(operator, firm, "bcc@firma.example", name="BCC")
+    add_contact(operator, firm, "extra@firma.example", name="Extra")
+    by_addr = _by_address(firm)
+
+    sub = uuid4()
+    offer_operations.write_offer(
+        Platform(operator),
+        sub,
+        [
+            Addressee(by_addr[admin.email], RecipientRole.TO),
+            Addressee(by_addr["cc@firma.example"], RecipientRole.CC),
+            Addressee(by_addr["bcc@firma.example"], RecipientRole.BCC),
+        ],
+        _terms(firm, plant=plant),
+    )
+    (planned,) = plan(operator, sub, NOON)
+    queue.send_outreach_mail(planned.pk, LEAVES)
+
+    week_later = LEAVES + timedelta(days=8)
+    _at(monkeypatch, week_later)
+    rem_sub = offer_operations.write_reminder(Platform(operator), planned.pk)
+    reminder = OutreachMail.objects.get(submission=rem_sub)
+
+    console = _console(operator)
+    edit_url = _url("email_draft_people", rem_sub, reminder.pk)
+    page = console.get(edit_url).content.decode()
+    admin_key = by_addr[admin.email].key
+    bcc_key = by_addr["bcc@firma.example"].key
+    extra_key = by_addr["extra@firma.example"].key
+    assert "extra@firma.example" not in page
+    assert 'name="add_address-0"' not in page
+    assert f'name="role-0-{bcc_key}" value="bcc"' in page
+    assert f'name="role-0-{bcc_key}" value="to"' not in page
+    assert f'name="role-0-{bcc_key}" value="cc"' not in page
+    assert f'name="role-0-{admin_key}" value="to"' in page
+    assert f'name="role-0-{admin_key}" value="cc"' not in page
+
+    company = f"0:firm:{firm.tenant_id}"
+    # Inline adding on a reminder is refused.
+    add_resp = console.post(
+        edit_url,
+        {
+            "company": company,
+            "action": "add:0",
+            "add_address-0": "new@firma.example",
+            "pick-0": [admin_key],
+            f"role-0-{admin_key}": "to",
+        },
+    )
+    assert add_resp.status_code == 400
+    assert not Contact.objects.filter(address="new@firma.example").exists()
+
+    # Promoting Bcc to To or adding another contact is refused on save.
+    promote_resp = console.post(
+        edit_url,
+        {
+            "company": company,
+            "action": "save",
+            "pick-0": [admin_key, bcc_key],
+            f"role-0-{admin_key}": "to",
+            f"role-0-{bcc_key}": "to",
+        },
+    )
+    assert promote_resp.status_code == 400
+    extra_resp = console.post(
+        edit_url,
+        {
+            "company": company,
+            "action": "save",
+            "pick-0": [admin_key, extra_key],
+            f"role-0-{admin_key}": "to",
+            f"role-0-{extra_key}": "to",
+        },
+    )
+    assert extra_resp.status_code == 400
+
+    # Dropping Cc while keeping To and Bcc in their original roles is allowed.
+    drop_cc = console.post(
+        edit_url,
+        {
+            "company": company,
+            "action": "save",
+            "pick-0": [admin_key, bcc_key],
+            f"role-0-{admin_key}": "to",
+            f"role-0-{bcc_key}": "bcc",
+        },
+    )
+    assert drop_cc.status_code == 302
+    assert list(reminder.recipients.order_by("pk").values_list("address", "role")) == [
+        (admin.email, "to"),
+        ("bcc@firma.example", "bcc"),
+    ]
+
+    # Planning also refuses a reminder whose recipients or roles diverged from its offer.
+    reminder.recipients.filter(address="bcc@firma.example").update(role=RecipientRole.TO)
+    with pytest.raises(DomainError, match="recipients of its offer"):
+        plan(operator, rem_sub, week_later)
+    reminder.recipients.filter(address="bcc@firma.example").update(role=RecipientRole.BCC)
+    OutreachRecipient.objects.create(
+        mail=reminder,
+        role=RecipientRole.CC,
+        contact=by_addr["extra@firma.example"].contact,
+        name="Extra",
+        address="extra@firma.example",
+    )
+    with pytest.raises(DomainError, match="recipients of its offer"):
+        plan(operator, rem_sub, week_later)

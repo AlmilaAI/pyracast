@@ -1,15 +1,17 @@
 """What holds for every offer: its number, the plant and period it takes, and when its mails may
 leave. The worker uses these rules too, so nothing here draws a PDF."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import date, datetime, timedelta
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
 
+from pyracast.accounts.addresses import plain_address
 from pyracast.accounts.models import Tenant
-from pyracast.errors import ConflictError, ErrorCode
+from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.outreach import departure, mailbox
 from pyracast.outreach.models import (
     COVERED_UNTIL,
@@ -23,12 +25,13 @@ from pyracast.outreach.models import (
     OfferState,
     OutreachKind,
     OutreachMail,
+    OutreachRecipient,
     OutreachStatus,
     RecipientRole,
 )
 from pyracast.outreach.offer_document import Seller
 from pyracast.outreach.offer_terms import TERMS_VERSION
-from pyracast.outreach.people import own_addresses, recipients_of
+from pyracast.outreach.people import Addressee, own_addresses, recipients_of
 from pyracast.outreach.refusals import mail_outcome
 from pyracast.outreach.wording import name_key
 from pyracast.plants.models import Plant
@@ -38,6 +41,9 @@ from pyracast.regions.models import AuditAction, AuditEvent, Region, active_regi
 MAIL_BODY = ("mail__message", "mail__text", "mail__html")
 # The last number given by hand before the console gave them.
 _GIVEN_BY_HAND = {2026: 12}
+REMINDER_RECIPIENTS_ERROR = gettext_lazy(
+    "A reminder goes only to recipients of its offer, in the same role."
+)
 
 
 def istanbul_day(moment: datetime) -> date:
@@ -74,6 +80,26 @@ def offer_of(mail: OutreachMail) -> Offer | None:
     if mail.copy_of_id is not None or mail.kind not in (OutreachKind.OFFER, OutreachKind.REMINDER):
         return None
     return Offer.objects.select_for_update().filter(Q(mail=mail) | Q(reminder=mail)).first()
+
+
+def offer_recipient_roles(reminder: OutreachMail) -> dict[str, RecipientRole]:
+    """Who got the offer this reminder follows, and in which role."""
+    offer = Offer.objects.select_related("mail").get(reminder=reminder)
+    return {row.address.lower(): RecipientRole(row.role) for row in recipients_of(offer.mail)}
+
+
+def refuse_foreign_reminder_recipients(
+    reminder: OutreachMail, recipients: Sequence[Addressee | OutreachRecipient]
+) -> None:
+    allowed = offer_recipient_roles(reminder)
+    for item in recipients:
+        address = (
+            item.address.lower()
+            if isinstance(item, OutreachRecipient)
+            else plain_address(item.person.address.strip().lower())
+        )
+        if allowed.get(address) != RecipientRole(item.role):
+            raise DomainError(ErrorCode.INVALID_REQUEST, str(REMINDER_RECIPIENTS_ERROR))
 
 
 def obstacle(mail: OutreachMail, now: datetime) -> HeldBack | None:

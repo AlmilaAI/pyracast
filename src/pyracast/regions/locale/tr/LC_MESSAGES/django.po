@@ -427,6 +427,9 @@ msgid "A refused weather request was accepted again on %(when)s."
 msgstr ""
 "Reddedilen hava verisi isteği %(when)s tarihinde yeniden kabul edildi."
 
+msgid "A reminder goes only to recipients of its offer, in the same role."
+msgstr "Hatırlatma yalnızca teklifin alıcılarına, aynı rolde gider."
+
 msgid ""
 "A reminder is written once, seven days after an offer without an answer."
 msgstr "Hatırlatma bir kez, yanıtsız tekliften yedi gün sonra yazılır."
