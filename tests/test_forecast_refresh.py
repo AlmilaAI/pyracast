@@ -19,7 +19,7 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Tenant
 from pyracast.background.deadlines import LEASE
-from pyracast.forecast_method.contract import Site
+from pyracast.forecast_method.contract import Member, Site
 from pyracast.forecast_method.weather_selection import daylight_starts
 from pyracast.hosted_weather.models import (
     HostedRun,
@@ -34,11 +34,12 @@ from pyracast.method_forecasts import runtime as method_runtime
 from pyracast.method_forecasts import scheduler
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import _claim_state, deliver_forecast_update
+from pyracast.method_forecasts.gate import target_candidates
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.morning_turns import deliver_in_turn, waiting_turns
-from pyracast.method_forecasts.refresh import Run, Shown, newer_for_day
-from pyracast.method_forecasts.refresh_reads import due_refreshes
-from pyracast.method_forecasts.refresh_status import day_refresh_state
+from pyracast.method_forecasts.refresh import RefreshPlan, Run, Shown, newer_for_day
+from pyracast.method_forecasts.refresh_reads import due_refreshes, refresh_plans
+from pyracast.method_forecasts.refresh_status import bid_round_settled, day_refresh_state
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import ForecastUpdates, NotificationDelivery, ReminderSchedule
@@ -70,6 +71,7 @@ from pyracast.weather_centres.runs import (
 )
 from tests.support.centre_weather import keep, stored_run
 from tests.support.clouded_morning import SITE, clouded_plant, share_of_light
+from tests.support.invariants import stored_again
 from tests.support.meter_acquisition import bind_projection
 from tests.support.meter_periods import job_for, meter_source, snapshot_of
 from tests.support.metering import day_data, run_admitted_epias_job
@@ -529,7 +531,9 @@ def test_plant_approved_at_noon_opens_no_refresh_today(
     seed_meter_days(noon_plant, member, first, TODAY - DAY, share=share_of_light)
 
     _keep_at(bid_run(TOMORROW), at=noon + 30 * MINUTE, share=0.15)
+    assert not bid_round_settled(noon_plant, TOMORROW, REFERENCE, noon)
     _dispatch_method(noon + 35 * MINUTE, monkeypatch)
+    assert bid_round_settled(noon_plant, TOMORROW, REFERENCE, noon + 35 * MINUTE)
     assert len(_refresh_jobs(existing)) == 1
     assert _refresh_jobs(noon_plant) == []
 
@@ -749,9 +753,11 @@ def test_all_day_mail_waits_for_bid(
 
 
 def test_api_reports_weather_arrival_and_refresh_state(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, caplog: pytest.LogCaptureFixture
 ) -> None:
-    owner, plant = _setup_morning(monkeypatch, settings, with_met_office_morning=False)
+    owner, plant = _setup_morning(
+        monkeypatch, settings, with_met_office_morning=False, last_read=TODAY - 2 * DAY
+    )
     client = Client()
     client.force_login(owner)
     url = (
@@ -780,18 +786,46 @@ def test_api_reports_weather_arrival_and_refresh_state(
     assert after["refresh_state"] == "none"
     assert datetime.fromisoformat(after["issue"]["weather_arrived_at"]) == MET_OFFICE_LATE
 
-    # Failed refresh keeps last good figures and reports refresh_state == "failed".
     _keep_at(bid_run(TOMORROW), at=BID_TIME, share=0.15)
     failed_ready = BID_TIME + timedelta(seconds=90)
     _dispatch_method(failed_ready, monkeypatch)
     failed_job = _refresh_jobs(plant)[-1]
-    MethodSlotJob.objects.filter(pk=failed_job.pk).update(
-        status=SlotStatus.FAILED, last_error="method_error", finished_at=failed_ready + MINUTE
+    start, _ = local_day_bounds(TODAY, plant.region.timezone)
+    incident = save_incident(
+        WorkspaceMember(owner),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        kind="inverter",
+        title="Capacity reduced",
+        notes="",
+        starts_at=start,
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=50.0,
     )
-    monkeypatch.setattr(timezone, "now", lambda: failed_ready + 2 * MINUTE)
+    revision = incident.revisions.get()
+    original = revision.snapshot
+    stored_again(revision, snapshot=original | {"notes": None})
+    for attempt in range(1, 6):
+        attempt_at = failed_job.available_at
+        monkeypatch.setattr(timezone, "now", lambda at=attempt_at: at)
+        assert deliver_method_issue(failed_job.pk)
+        failed_job.refresh_from_db()
+        assert failed_job.attempts == attempt
+        assert failed_job.last_error == "method_error"
+    assert failed_job.status == SlotStatus.FAILED
+    assert "refresh_method_inputs_failed" in caplog.text
+    stored_again(revision, snapshot=original)
     failed_payload = client.get(url, {"date": TOMORROW.isoformat()}).json()
     assert failed_payload["refresh_state"] == "failed"
-    assert failed_payload["result"]["energy_mwh"] is not None
+    assert failed_payload["issue"] == after["issue"]
+
+    seed_meter_days(plant, owner, TODAY - DAY, TODAY - DAY, share=share_of_light)
+    gathering = client.get(url, {"date": TOMORROW.isoformat()}).json()
+    assert gathering["refresh_state"] == "none"
+    assert gathering["issue"] == after["issue"]
 
 
 def _other_worker(at: datetime, plant: Plant) -> None:
@@ -901,6 +935,41 @@ def test_missing_point_is_not_pinned_with_another_run(
     )
 
 
+def test_late_centre_run_cannot_replace_the_morning_without_hosted_weather(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    owner, plant = _setup_morning(monkeypatch, settings)
+    (morning,) = _day_issues(plant, TOMORROW)
+    candidate_hours = {
+        cycle
+        for day in (TODAY, TOMORROW, AFTER)
+        for member in Member
+        for cycle in target_candidates(member, REFERENCE, day).ordered
+    }
+    HostedRunWithdrawal.objects.bulk_create(
+        [
+            HostedRunWithdrawal(
+                run=run,
+                actor=owner,
+                withdrawn_at=UPLOAD_1000,
+                reason="corrupt",
+                replacement_state=WithdrawalReplacementState.REPAIR_QUEUED,
+            )
+            for run in HostedRun.objects.filter(kind="single_run", first_hour__in=candidate_hours)
+        ]
+    )
+    _keep_at(bid_run(TOMORROW), at=BID_TIME)
+    _dispatch_method(BID_TIME - SECOND, monkeypatch)
+    assert not _refresh_jobs(plant)
+
+    _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    assert deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == (SlotStatus.NO_NEW_RUN, "too_few_members")
+    assert _day_issues(plant, TOMORROW) == [morning]
+
+
 def test_scan_isolates_damage_and_skips_solar_work(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
@@ -956,8 +1025,57 @@ def test_overlapping_scans_open_one_refresh(
     assert len(_refresh_jobs(p)) == 1
 
 
-def test_commit_rechecks_shown_weather(
+def test_reclaimed_refresh_keeps_the_replacement_workers_result(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, plant = _setup_morning(monkeypatch, settings)
+    _keep_at(bid_run(TOMORROW), at=BID_TIME)
+    _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    planned, resume = Event(), Event()
+
+    def pause(morning: datetime, now: datetime, ids: list[int]) -> dict[int, RefreshPlan]:
+        result = refresh_plans(morning, now, ids)
+        if now == job.slot_at:
+            planned.set()
+            assert resume.wait(20)
+        return result
+
+    def slow() -> bool:
+        try:
+            return deliver_method_issue(job.pk)
+        finally:
+            connections.close_all()
+
+    with (
+        patch.object(method_runtime, "refresh_plans", side_effect=pause),
+        ThreadPoolExecutor(1) as pool,
+    ):
+        future = pool.submit(slow)
+        try:
+            assert planned.wait(20)
+            _keep_at(cloud_run(AFTER), at=job.slot_at + SECOND)
+            reclaimed_at = job.slot_at + LEASE + SECOND
+            monkeypatch.setattr(timezone, "now", lambda: reclaimed_at)
+            assert deliver_method_issue(job.pk)
+            job.refresh_from_db()
+            assert job.status == SlotStatus.SUCCEEDED
+            published = _day_issues(plant, TOMORROW), _day_issues(plant, AFTER)
+            assert len(published[0]) == len(published[1]) == 2
+            record = job.check_retry
+            assert record is not None
+            assert record["started_at"] == reclaimed_at.isoformat()
+        finally:
+            resume.set()
+        assert future.result(timeout=20)
+    job.refresh_from_db()
+    assert job.check_retry == record
+    assert (_day_issues(plant, TOMORROW), _day_issues(plant, AFTER)) == published
+
+
+@pytest.mark.parametrize("change", ["newer", "damaged", "removed"])
+def test_commit_rechecks_shown_weather(
+    change: str, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
 
     _, p = _setup_morning(monkeypatch, settings, with_met_office_morning=False)
@@ -969,9 +1087,12 @@ def test_commit_rechecks_shown_weather(
     def publish() -> None:
         try:
             row = deepcopy(_day_issues(p, TOMORROW)[-1])
+            if change == "removed":
+                row.delete()
+                return
             run = _keep_at(bid_run(TOMORROW), at=BID_TIME)[0]
             row.inputs["centre_runs"]["target"]["weathernext"].update(
-                id=run.pk, starts_at=run.starts_at.isoformat()
+                id=run.pk, starts_at="damaged" if change == "damaged" else run.starts_at.isoformat()
             )
             row.pk = None
             row.reference_at = PROTECTION_END
@@ -988,7 +1109,14 @@ def test_commit_rechecks_shown_weather(
 
     with patch.object(method_runtime, "_compute_refresh", side_effect=race):
         assert deliver_method_issue(job.pk)
-    assert len(_day_issues(p, TOMORROW)) == 2
+    job.refresh_from_db()
+    assert job.status == SlotStatus.NO_NEW_RUN
+    if change == "removed":
+        assert job.last_error == "no_morning_forecast"
+        assert not _day_issues(p, TOMORROW)
+    else:
+        assert job.last_error == ("no_new_run" if change == "damaged" else "older_weather")
+        assert [row.reference_at for row in _day_issues(p, TOMORROW)] == [REFERENCE, PROTECTION_END]
 
 
 def test_damaged_point_stays_closed_after_meter_publication(
@@ -1008,8 +1136,9 @@ def test_damaged_point_stays_closed_after_meter_publication(
     assert _refresh_jobs(plant) == [job]
 
 
-def test_withdrawing_a_published_meter_hour_refreshes_once(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+@pytest.mark.parametrize("whole_day", [False, True])
+def test_withdrawing_published_meter_readings_refreshes_once(
+    whole_day: bool, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     owner, plant = _setup_morning(monkeypatch, settings, last_read=TODAY - 2 * DAY)
     assert plant.current_configuration
@@ -1031,19 +1160,20 @@ def test_withdrawing_a_published_meter_hour_refreshes_once(
         User.objects.get(is_superuser=True).pk,
         edition_id=edition.pk,
         expected_content_sha256=edition.content_sha256,
-        starts_at=edition.period_start + 12 * HOUR,
-        ends_at=edition.period_start + 13 * HOUR,
+        starts_at=edition.period_start if whole_day else edition.period_start + 12 * HOUR,
+        ends_at=edition.period_end if whole_day else edition.period_start + 13 * HOUR,
         notice_reference="partial",
         notice_sha256="1" * 64,
         reason="invalid hour",
         now=BID_TIME,
     )
-    _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch)
+    _dispatch_method(BID_TIME if whole_day else BID_TIME + 2 * MINUTE, monkeypatch)
     _, refresh = _refresh_jobs(plant)
     assert deliver_method_issue(refresh.pk)
     after = _day_issues(plant, TOMORROW)[-1]
     assert after.inputs["meter_withdrawal_ids"] == [notice.pk]
     assert before.inputs["meter_sha256"] != after.inputs["meter_sha256"]
+    assert ((TODAY - DAY).isoformat() not in after.inputs["meter_state"]) == whole_day
     _dispatch_method(BID_TIME + 5 * MINUTE, monkeypatch)
     assert len(_refresh_jobs(plant)) == 2
 
@@ -1150,3 +1280,28 @@ def test_meter_before_first_capacity_day_cannot_open_a_refresh(
     seed_meter_days(plant, owner, first - DAY, first - DAY, share=share_of_light)
     _dispatch_method(UPLOAD_1000 + 2 * MINUTE, monkeypatch)
     assert not _refresh_jobs(plant)
+
+
+def test_provider_meter_before_plant_history_cannot_open_a_refresh(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _setup_morning(monkeypatch, settings)
+    first = TODAY - 30 * DAY
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
+    owner, _, _, _, plant = make_tracker_site(
+        label="shorter-record", first_day=first - DAY, history_from=first
+    )
+    seed_meter_days(plant, owner, first, TODAY - DAY, share=share_of_light)
+    run_morning_schedule(plant, monkeypatch)
+    (morning,) = _day_issues(plant, TOMORROW)
+    monkeypatch.setattr(timezone, "now", lambda: UPLOAD_1000)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    job = job_for(
+        meter_source(plant, owner), configuration, "realtime_generation", first - DAY, UPLOAD_1000
+    )
+    bind_projection(job)
+    assert run_admitted_epias_job(job.pk, fetch=day_data, now=UPLOAD_1000)
+    _dispatch_method(UPLOAD_1000 + 2 * MINUTE, monkeypatch)
+    assert not _refresh_jobs(plant)
+    assert _day_issues(plant, TOMORROW) == [morning]

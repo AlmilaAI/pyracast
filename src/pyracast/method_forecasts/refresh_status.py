@@ -10,7 +10,7 @@ from .models import SlotStatus
 from .refresh import DAY, SOURCES
 from .refresh_reads import OPEN_STATUSES, jobs, refresh_plans
 
-_READ_LIMIT = timedelta(milliseconds=100)
+_READ_LIMIT = timedelta(milliseconds=500)
 
 
 def bid_round_settled(plant: Plant, target_date: date, morning: datetime, now: datetime) -> bool:

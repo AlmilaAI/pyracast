@@ -525,6 +525,21 @@ def test_the_forecast_refuses_a_damaged_outage_overlapping_today(
     ] == [f"incident_revision:{revision.pk} error=KeyError"]
 
 
+def test_a_damaged_weather_arrival_leaves_the_issued_forecast_readable(
+    series_reads: SeriesReads,
+) -> None:
+    issue = series_reads.issue(1)
+    arrival = "2026-11-09T11:00:00Z"
+    stored_again(issue, inputs=issue.inputs | {"weather_arrived_at": arrival})
+    before = series_reads.forecast(1)
+    assert before["issue"]["weather_arrived_at"] == arrival
+
+    stored_again(issue, inputs=issue.inputs | {"weather_arrived_at": "damaged"})
+    after = series_reads.forecast(1)
+    assert after["issue"] == before["issue"] | {"weather_arrived_at": None}
+    assert after["result"] == before["result"]
+
+
 def test_an_older_forecast_has_no_assumed_state(series_reads: SeriesReads) -> None:
     series_reads.issue(1)
     assert series_reads.forecast(1)["assumed_state"] is None

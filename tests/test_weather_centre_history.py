@@ -223,6 +223,28 @@ def test_a_weather_point_halfway_between_cells_uses_the_float32_grid(store: Stor
     assert reading.by_day[DAY].tolist() == [331] * 24
 
 
+def test_a_damaged_dawn_point_leaves_the_evening_readable() -> None:
+    site = Site(*A, 0)
+    (evening,) = keep(site, EVENING, share=lambda _: 0.75)
+    earlier = read_source(Source.WEATHERNEXT, site, DAY, DAY, known_at=NOW)
+    (dawn,) = keep(site, DAWN, share=lambda _: 0.25)
+    assert read_source(Source.WEATHERNEXT, site, DAY, DAY, known_at=NOW).runs == [dawn]
+    CentreRun.objects.filter(pk=dawn.pk).update(content=b"damaged")
+
+    reading = read_source(Source.WEATHERNEXT, site, DAY, DAY, known_at=NOW)
+    assert reading.runs == [evening]
+    np.testing.assert_array_equal(reading.by_day[DAY], earlier.by_day[DAY])
+
+
+def test_a_site_outside_the_ensemble_grid_has_no_target_light() -> None:
+    site = Site(*A, 0)
+    (run,) = keep(site, ensemble_run(DAY))
+    inside = read_source(Source.ENSEMBLE, site, DAY, DAY, known_at=NOW)
+    assert inside.runs == [run]
+    outside = read_source(Source.ENSEMBLE, Site(60, A[1], 0), DAY, DAY, known_at=NOW)
+    assert outside.by_day == {}
+
+
 def test_a_pinned_point_keeps_its_evening_values_after_a_dawn_part_arrives(store: Store) -> None:
     approve(A)
     site = Site(*A, 0)

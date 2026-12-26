@@ -1,4 +1,3 @@
-import logging
 from collections import defaultdict
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -109,15 +108,9 @@ def _hosted_coverage_by_point(
     )
     grouped: dict[Point, list[RunSummary]] = defaultdict(list)
     for row in rows:
-        try:
-            key = Point(float(row.latitude), float(row.longitude))
-            grouped[key].append(summary(row))
-        except ValueError, TypeError, ArithmeticError:
-            logger.warning("invalid_hosted_run run=%s", row.pk)
+        key = Point(float(row.latitude), float(row.longitude))
+        grouped[key].append(summary(row))
     return {key: CoverageIndex(items) for key, items in grouped.items()}
-
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -133,8 +126,6 @@ def meter_states(
     history: Mapping[int, date], today: date, now: datetime, basis: Mapping[int, str | None]
 ) -> dict[int, Meter]:
     result = {pk: Meter({}, {}) for pk in history}
-    if not result:
-        return result
     # Qualified sites share Istanbul's day boundary. Today learns one day less than tomorrow.
     start, end = local_day_bounds(today - DAY, "Europe/Istanbul")
     scopes: dict[tuple[date, str | None], list[int]] = defaultdict(list)
@@ -225,8 +216,7 @@ def attempts(plans: dict[int, RefreshPlan], morning: datetime) -> None:
             plans[pk].active = True
         elif record:
             for digest in record["outcomes"].values():
-                if isinstance(digest, str):
-                    plans[pk].tried[digest] = status
+                plans[pk].tried[digest] = status
 
 
 def _weather(
