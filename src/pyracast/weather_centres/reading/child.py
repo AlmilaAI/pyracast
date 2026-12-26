@@ -5,9 +5,11 @@ from datetime import datetime
 from typing import Any
 
 from pyracast.background.child import program
+from pyracast.openmeteo.light import log_refusal
 from pyracast.openmeteo.public_store.child import answer_apart
 
 from ..runs import Road, Run, Source
+from .light import RefusedLightError
 
 MOST_SECONDS = 160.0
 # Half a gigabyte in summer over a slow line; it is read hours before the forecast needs it.
@@ -48,6 +50,11 @@ def read_apart(
         "wait": wait,
     }
     answer: dict[str, Any] = answer_apart(PROGRAM, order, seconds)
+    if refused := answer.get("refused_light"):
+        log_refusal(run.source.name, run.starts_at.isoformat(), *refused)
+        raise RefusedLightError(tuple(refused))
+    if refused := answer["layout"].pop("refused_light", None):
+        log_refusal(run.source.name, run.starts_at.isoformat(), *refused)
     return ReadRun(
         datetime.fromisoformat(answer["published_at"]),
         datetime.fromisoformat(answer["first_seen_at"]),

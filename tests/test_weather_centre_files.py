@@ -20,7 +20,7 @@ import pytest
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.cells import Site
 from pyracast.openmeteo.public_store.child import NOT_READY
-from pyracast.openmeteo.public_store.objects import StoredArray, StoreObjects
+from pyracast.openmeteo.public_store.objects import StoredArray, StoreObjects, store_client
 from pyracast.weather_centres.reading import (
     child,
     cloud_layers,
@@ -30,7 +30,8 @@ from pyracast.weather_centres.reading import (
     roads,
 )
 from pyracast.weather_centres.reading.child import ReadRun, read_apart
-from pyracast.weather_centres.reading.content import Content
+from pyracast.weather_centres.reading.content import Content, axis
+from pyracast.weather_centres.reading.light import RefusedLightError, screen
 from pyracast.weather_centres.runs import (
     ROADS,
     Road,
@@ -42,7 +43,7 @@ from pyracast.weather_centres.runs import (
     last_look,
     morning_run,
 )
-from pyracast.weather_centres.values import ValuesError, digest, packed, unpacked
+from pyracast.weather_centres.values import MISSING_LIGHT, ValuesError, digest, packed, unpacked
 from tests.support import weather_centres as recorded
 from tests.support.public_store import damaged, part_of, whole
 from tests.support.weather_centres import (
@@ -298,10 +299,39 @@ def test_clouds_beyond_the_whole_sky_give_no_values(
     assert _failure(CLOUD_RUN) == UNREADABLE
 
 
+def test_public_clouds_keep_good_points_beside_out_of_range_points(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = StoredArray.read
+
+    def offset(array: StoredArray, *args: Any) -> Any:
+        values = read(array, *args)
+        if args[1] == cell:
+            return values + 200
+        return values
+
+    original = _read(CLOUD_RUN, points=CLOUD_POINTS)
+    cell: int | None = None
+    lookup = cloud_layers._cell
+
+    def remember(*args: Any) -> Any:
+        nonlocal cell
+        selected = lookup(*args)
+        if args[1].latitude == CLOUD_POINTS[0][0]:
+            cell = selected[0]
+        return selected
+
+    monkeypatch.setattr(cloud_layers, "_cell", remember)
+    monkeypatch.setattr(StoredArray, "read", offset)
+    held = _read(CLOUD_RUN, points=CLOUD_POINTS)
+    assert held.layout["points"] == list(cast(Sequence[object], original.layout["points"]))[1:]
+    np.testing.assert_array_equal(held.values, original.values[1:])
+
+
 def test_run_with_impossible_light_gives_no_values(
     stores: CentreStores, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(roads, "MOST_LIGHT", 200)
+    monkeypatch.setattr("pyracast.weather_centres.reading.light.MOST_LIGHT", 0)
     assert _failure(ENSEMBLE_RUN) == UNREADABLE
 
 
@@ -330,12 +360,65 @@ def test_light_just_below_zero_is_kept_as_none(
 
 
 @pytest.mark.parametrize("light", [-1.1, -9999, np.nan])
-def test_impossible_light_in_one_cell_is_told_as_unreadable(
+def test_impossible_light_in_one_cell_leaves_the_other_cells(
     stores: CentreStores, monkeypatch: pytest.MonkeyPatch, light: float
 ) -> None:
     _one_cell(monkeypatch, light)
 
-    assert order.answered(_order(MET_OFFICE_RUN, wait=False)) == {"failure": UNREADABLE}
+    held = _read(MET_OFFICE_RUN)
+    assert held.layout["refused_light"] == (1, "light_range")
+    assert (held.values[:, :, 0, 0] == MISSING_LIGHT).all()
+    assert (held.values[:, :, 1:, :] != MISSING_LIGHT).all()
+
+
+@pytest.mark.parametrize("whole", [False, True])
+def test_the_public_child_reports_one_refusal_without_coordinates(
+    stores: CentreStores,
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+    whole: bool,
+) -> None:
+    monkeypatch.setattr(child, "answer_apart", lambda _, request, __: order.answered(dict(request)))
+    if whole:
+        monkeypatch.setattr("pyracast.weather_centres.reading.light.MOST_LIGHT", 0)
+        with pytest.raises(OpenMeteoError, match=UNREADABLE):
+            read_apart(ENSEMBLE_RUN, Road.GOOGLE, [], seconds=25)
+        assert "points=1925 reason=light_range" in pyracast_logs.text
+    else:
+        _one_cell(monkeypatch, -2)
+        answer = read_apart(MET_OFFICE_RUN, Road.AWS, [], seconds=25)
+        assert "refused_light" not in answer.layout
+        assert "points=1 reason=light_range" in pyracast_logs.text
+    assert pyracast_logs.text.count("weather_refused") == 1
+    assert "38.75" not in pyracast_logs.text
+
+
+def test_a_rounded_ensemble_member_does_not_make_a_rainy_block_a_gap() -> None:
+    run = ensemble_run(datetime(2026, 1, 15, tzinfo=UTC).date())
+    light = np.full((3, 50, 1, 1), 12.0)
+    light[1, 0] = 0
+    content = Content(
+        light,
+        {
+            "block_ends_utc": [9, 12, 15],
+            "latitudes": axis(38.5, -0.25, 1),
+            "longitudes": axis(35.0, 0.25, 1),
+        },
+        run.starts_at,
+    )
+    np.testing.assert_array_equal(screen(run, content).values, light)
+
+    gap = light.copy()
+    gap[1] = 0
+    with pytest.raises(RefusedLightError) as caught:
+        screen(run, replace(content, values=gap))
+    assert caught.value.summary == (1, "daylight_zero")
+
+    bright = light.copy()
+    bright[1, 0] = 1500
+    with pytest.raises(RefusedLightError) as caught:
+        screen(run, replace(content, values=bright))
+    assert caught.value.summary == (1, "above_atmosphere")
 
 
 def test_fall_of_an_ensemble_sum_by_one_packing_step_is_no_light(
@@ -346,7 +429,11 @@ def test_fall_of_an_ensemble_sum_by_one_packing_step_is_no_light(
 
     monkeypatch.setattr(ensemble, "_light", dark)
 
-    assert not _read(ENSEMBLE_RUN).values.any()
+    address = roads.ADDRESSES[Source.ENSEMBLE, Road.GOOGLE]
+    with store_client(address, None) as client:
+        raw = ensemble.read_ensemble(StoreObjects(client), ENSEMBLE_RUN)
+    assert not raw.values.any()
+    assert _failure(ENSEMBLE_RUN) == UNREADABLE
 
 
 @pytest.mark.parametrize("ending", ["", "total_downward_at_surface.nc"])

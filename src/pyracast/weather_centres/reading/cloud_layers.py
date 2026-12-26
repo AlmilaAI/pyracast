@@ -106,10 +106,8 @@ def read_cloud_layers(
     with ThreadPoolExecutor(STREAMS) as pool:
         parts = list(pool.map(read, points))
     cover = np.stack([values for _place, values in parts])
-    if not ((cover >= -1) & (cover <= 101)).all():
-        raise unreadable()
     return Content(
-        np.clip(cover, 0, 100),
+        cover,
         {
             "points": [list(point) for point in points],
             "layers": list(LAYERS),

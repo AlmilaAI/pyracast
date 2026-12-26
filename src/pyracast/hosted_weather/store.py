@@ -13,6 +13,7 @@ from pyracast.openmeteo.series import ModelSeries, Point
 
 from .contracts import CONTRACT_VERSION, contract_sha256, evidence_values
 from .grid_changes import lock_grid_series, record_grid_changes_for_run
+from .light import check_light
 from .models import RUN_UNIQUE, HostedRun, HostedRunAvailability, HostedRunEvidence
 from .plan import HistoryItem
 from .rows import SeriesMismatchError as SeriesMismatch
@@ -116,6 +117,7 @@ def store_series(
     values = row_values(item, series)
     if point != Point(float(values["latitude"]), float(values["longitude"])):
         raise SeriesMismatch("The hourly series was requested at a different point.")
+    check_light(series)
     digest = row_sha256(values)
     contract = contract_sha256(series.mode, item.model, item.kind)
     physical = HostedRun.objects.filter(

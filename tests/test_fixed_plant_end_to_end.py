@@ -3,7 +3,6 @@ import math
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-import httpx
 import pytest
 from django.contrib.auth.models import User
 
@@ -14,7 +13,6 @@ from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.weather_history_planning import quote_weather_history
-from pyracast.openmeteo.series import VARIABLES, Model
 from pyracast.orchestration.kinds import METHOD_ISSUE
 from pyracast.plants.capacity import CapacityArray, Row, record_capacity
 from pyracast.plants.issue_choice import chosen_days
@@ -33,72 +31,11 @@ from pyracast.plants.models import (
     ThermalClass,
 )
 from tests.support.hosted_weather import seed_hosted_runs
+from tests.support.morning_history import _solar_answer, _solar_point
 from tests.support.weather_loads import DAY, HOUR, WeatherScenario
 from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-MODEL_FACTORS = {
-    Model.ICON_GLOBAL.value: 1.00,
-    Model.ECMWF_IFS025.value: 0.97,
-    Model.ECMWF_AIFS025_SINGLE.value: 1.03,
-    Model.GFS_GLOBAL.value: 0.95,
-}
-
-
-def _solar_point(timestamp: datetime, model: str) -> tuple[float, float, float, float, float]:
-    local_hour = (timestamp.astimezone(UTC).hour + 3) % 24 + 0.5
-    if 6.0 < local_hour < 18.0:
-        curve = math.sin(math.pi * (local_hour - 6.0) / 12.0)
-        day_factor = 0.72 + 0.28 * ((timestamp.date().toordinal() % 7) / 6.0)
-        factor = MODEL_FACTORS.get(model, 1.0)
-        ghi = round(820.0 * curve * day_factor * factor, 2)
-        dni = round(650.0 * curve * day_factor * factor, 2)
-        dhi = round(170.0 * curve * (1.0 - 0.3 * day_factor), 2)
-        temp = round(18.0 + 6.0 * curve, 2)
-        return ghi, dni, dhi, temp, 3.0
-    return 0.0, 0.0, 0.0, 14.0, 2.5
-
-
-def _solar_weather_answer(request: httpx.Request) -> httpx.Response:
-    params = request.url.params
-    model = params["models"]
-    if "run" in params:
-        first = datetime.fromisoformat(params["run"]).replace(tzinfo=UTC)
-        hours = int(params["forecast_hours"])
-    else:
-        first = datetime.fromisoformat(params["start_hour"]).replace(tzinfo=UTC)
-        hours = 24
-    names = params["hourly"].split(",")
-    times = [first + offset * HOUR for offset in range(hours)]
-    samples = [_solar_point(ts, model) for ts in times]
-    by_var = {
-        "shortwave_radiation": [s[0] for s in samples],
-        "direct_normal_irradiance": [s[1] for s in samples],
-        "diffuse_radiation": [s[2] for s in samples],
-        "temperature_2m": [s[3] for s in samples],
-        "wind_speed_10m": [s[4] for s in samples],
-    }
-    return httpx.Response(
-        200,
-        json={
-            "latitude": float(params["latitude"]),
-            "longitude": float(params["longitude"]),
-            "elevation": 1000,
-            "utc_offset_seconds": 0,
-            "hourly_units": {
-                "time": "iso8601",
-                **{name: variable.unit for name, variable in zip(names, VARIABLES, strict=True)},
-            },
-            "hourly": {
-                "time": [ts.replace(tzinfo=None).isoformat(timespec="minutes") for ts in times],
-                **{
-                    name: by_var.get(variable.value, [0.0] * hours)
-                    for name, variable in zip(names, VARIABLES, strict=True)
-                },
-            },
-        },
-    )
 
 
 def _seed_solar_items(plant: Plant, items: list[HistoryItem], fetched_at: datetime) -> None:
@@ -108,7 +45,9 @@ def _seed_solar_items(plant: Plant, items: list[HistoryItem], fetched_at: dateti
     for item in items:
         count = (item.window.end - item.window.start) // HOUR
         samples = [
-            _solar_point(item.window.start + offset * HOUR, item.model.value)
+            _solar_point(
+                item.window.start + offset * HOUR, item.model.value, float(lat), float(lon)
+            )
             for offset in range(count)
         ]
         digest = hashlib.sha256(
@@ -203,7 +142,7 @@ def test_fixed_roof_plant_reaches_first_issue_through_automatic_backfill(
 
     weather.clock.now = day_a1 - timedelta(hours=1)
     weather.limits(5000, 5000)
-    weather.answer = _solar_weather_answer
+    weather.answer = _solar_answer
 
     plant = weather.plant(
         "Factory roof plant",

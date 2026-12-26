@@ -35,7 +35,7 @@ from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.update_clock import catch_up_checks, window_checks
 from tests.support.approvals import approve_region
-from tests.support.hosted_weather import seed_hosted_runs
+from tests.support.hosted_weather import horizontal_light, seed_hosted_runs
 from tests.support.method_issues import recorded_access
 
 DAY = timedelta(days=1)
@@ -58,18 +58,21 @@ MODEL_FACTORS = {
 }
 
 
-def _solar_point(timestamp: datetime, model: str) -> tuple[float, float, float, float, float]:
-    local_hour = (timestamp.astimezone(UTC).hour + 3) % 24 + 0.5
-    if 6.0 < local_hour < 18.0:
-        curve = math.sin(math.pi * (local_hour - 6.0) / 12.0)
-        day_factor = 0.72 + 0.28 * ((timestamp.date().toordinal() % 7) / 6.0)
-        factor = MODEL_FACTORS.get(model, 1.0)
-        ghi = round(820.0 * curve * day_factor * factor, 2)
-        dni = round(650.0 * curve * day_factor * factor, 2)
-        dhi = round(170.0 * curve * (1.0 - 0.3 * day_factor), 2)
-        temp = round(18.0 + 6.0 * curve, 2)
-        return ghi, dni, dhi, temp, 3.0
-    return 0.0, 0.0, 0.0, 14.0, 2.5
+def _solar_point(
+    timestamp: datetime, model: str, latitude: float = 39.0, longitude: float = 35.0
+) -> tuple[float, float, float, float, float]:
+    start = timestamp.astimezone(UTC)
+    local_hour = (start.hour + 3) % 24 + 0.5
+    curve = max(0.0, math.sin(math.pi * (local_hour - 6.0) / 12.0))
+    day_factor = 0.72 + 0.28 * ((start.date().toordinal() % 7) / 6.0)
+    factor = MODEL_FACTORS.get(model, 1.0)
+    available = float(horizontal_light(start.date(), latitude, longitude)[start.hour])
+    shape = min(curve or available / 820.0, 0.95 * available / (820.0 * day_factor * factor))
+    ghi = round(820.0 * shape * day_factor * factor, 2)
+    dni = round(650.0 * shape * day_factor * factor, 2)
+    dhi = round(170.0 * shape * (1.0 - 0.3 * day_factor), 2)
+    temp = round(18.0 + 6.0 * curve, 2) if curve else 14.0
+    return ghi, dni, dhi, temp, 3.0 if curve else 2.5
 
 
 def _solar_answer(request: httpx.Request) -> httpx.Response:
@@ -83,7 +86,8 @@ def _solar_answer(request: httpx.Request) -> httpx.Response:
         hours = 24
     names = params["hourly"].split(",")
     times = [first + offset * HOUR for offset in range(hours)]
-    samples = [_solar_point(ts, model) for ts in times]
+    latitude, longitude = float(params["latitude"]), float(params["longitude"])
+    samples = [_solar_point(ts - HOUR, model, latitude, longitude) for ts in times]
     by_var = {
         "shortwave_radiation": [s[0] for s in samples],
         "direct_normal_irradiance": [s[1] for s in samples],
@@ -258,7 +262,8 @@ def seed_weather_history(
         first_hour = datetime.combine(utc_day, time.min, UTC)
         for model in models:
             samples = [
-                _solar_point(first_hour + offset * HOUR, model.value) for offset in range(24)
+                _solar_point(first_hour + offset * HOUR, model.value, float(lat), float(lon))
+                for offset in range(24)
             ]
             digest = hashlib.sha256(
                 f"{lat}:{lon}:{model.value}:fixed_24h:{first_hour.isoformat()}".encode()
