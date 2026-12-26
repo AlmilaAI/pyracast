@@ -353,3 +353,69 @@ def test_a_failed_stop_dispatch_is_the_outage_phases_error(monkeypatch: pytest.M
 
     judge.assert_called_once_with(actors["judge_stops"], now=NOW)
     assert (result.published, result.error) == (0, "ValueError")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dispatch_notifications_renews_a_broken_connection_before_publishing_mail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from django.db import OperationalError, connection
+    from dramatiq.brokers.stub import StubBroker
+
+    from pyracast.accounts.mail_intents import enqueue_mail
+    from pyracast.accounts.models import OutboundMailKind
+    from pyracast.notifications import runtime as notification_runtime
+    from pyracast.orchestration.kinds import OUTBOUND_MAIL, REMINDER
+
+    enqueue_mail(
+        OutboundMailKind.LOGIN_CODE,
+        "holder@example.com",
+        language="en",
+        code="123456",
+        now=NOW,
+        expires_at=NOW + timedelta(minutes=5),
+    )
+
+    def terminate_session(_now: object) -> list[int]:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_terminate_backend(pg_backend_pid())")
+        return []
+
+    monkeypatch.setattr(notification_runtime, "datetime", SimpleNamespace(now=lambda _: NOW))
+    monkeypatch.setattr(notification_runtime, "enqueue_due", lambda _now: [])
+    monkeypatch.setattr(notification_runtime, "pending_notification_ids", terminate_session)
+    broker = StubBroker()
+    try:
+        reminder_actor = REMINDER.make_actor(broker)
+        mail_actor = OUTBOUND_MAIL.make_actor(broker)
+        with pytest.raises(OperationalError):
+            notification_runtime.dispatch_notifications(reminder_actor, mail_actor, NOW)
+        assert broker.queues[mail_actor.queue_name].qsize() == 1
+    finally:
+        broker.close()
+
+
+def test_dispatch_notifications_logs_both_errors_when_both_mail_steps_fail(
+    monkeypatch: pytest.MonkeyPatch, pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    from pyracast.notifications import runtime as notification_runtime
+
+    monkeypatch.setattr(
+        notification_runtime, "enqueue_due", MagicMock(side_effect=RuntimeError("first failure"))
+    )
+    monkeypatch.setattr(
+        notification_runtime, "pending_notification_ids", MagicMock(return_value=[])
+    )
+    monkeypatch.setattr(
+        notification_runtime,
+        "publish_outbound_mail",
+        MagicMock(side_effect=ValueError("second failure")),
+    )
+    actor = MagicMock()
+    actor.broker = None
+    with pytest.raises(RuntimeError, match="first failure"):
+        notification_runtime.dispatch_notifications(actor, MagicMock(), NOW)
+    assert "error_type=RuntimeError" in pyracast_logs.text
+    assert "error_type=ValueError" in pyracast_logs.text

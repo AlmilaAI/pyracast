@@ -1,4 +1,5 @@
 from datetime import datetime
+from enum import IntEnum
 from typing import TYPE_CHECKING, TypedDict
 
 from django.db.models import BigIntegerField, Case, Exists, F, OuterRef, Q, QuerySet, Subquery, When
@@ -8,7 +9,9 @@ from pyracast.accounts.models import (
     EVENT_MAIL,
     PLANT_NOTICE_MAIL,
     ROLE_MAIL,
+    WAITING_ACCOUNT_MAIL,
     OutboundMail,
+    OutboundMailStatus,
     Tenant,
     WorkspaceAdminChange,
 )
@@ -35,6 +38,32 @@ type ScopedMail = WithAnnotations[OutboundMail, MailScope]
 
 
 WORKSPACE_KINDS = (*EVENT_MAIL, Kind.WORKSPACE_INVITATION)
+WAITING_OUTBOUND = (OutboundMailStatus.PENDING, OutboundMailStatus.RETRY)
+
+
+class MailTier(IntEnum):
+    """Single send order for every mail on the operational mailbox, lowest number first."""
+
+    WAITING_ACCOUNT = 1
+    CUSTOMER_FORECAST = 2
+    PERSONAL_MAIL = 3
+    CUSTOMER_NOTICE = 4
+    INTERNAL_FORECAST = 5
+    INTERNAL_NOTICE = 6
+
+
+def mail_tier(kind: str, *, internal: bool = False) -> MailTier:
+    if kind in WAITING_ACCOUNT_MAIL:
+        return MailTier.WAITING_ACCOUNT
+    if kind not in WORKSPACE_KINDS:
+        return MailTier.PERSONAL_MAIL
+    return MailTier.INTERNAL_NOTICE if internal else MailTier.CUSTOMER_NOTICE
+
+
+def due_outbound(now: datetime) -> Q:
+    return Q(status__in=WAITING_OUTBOUND, available_at__lte=now) | claimable(
+        OutboundMailStatus.SENDING, now
+    )
 
 
 def scoped_mail() -> QuerySet[ScopedMail]:
@@ -89,3 +118,16 @@ def reminders(now: datetime, *, internal: bool) -> QuerySet[NotificationDelivery
         available_at__lte=now,
         schedule__region__tenant__is_internal=internal,
     )
+
+
+def protected_mail_due(now: datetime) -> bool:
+    return scoped_mail().filter(due_outbound(now), internal_mail=False).exists()
+
+
+def preceding_work_due(tier: MailTier, now: datetime) -> bool:
+    """Whether a higher tier on the operational mailbox must leave ahead of `tier`."""
+    if tier <= MailTier.CUSTOMER_FORECAST:
+        return False
+    if tier in (MailTier.PERSONAL_MAIL, MailTier.CUSTOMER_NOTICE):
+        return reminders(now, internal=False).exists()
+    return protected_mail_due(now) or reminders(now, internal=False).exists()
