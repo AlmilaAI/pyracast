@@ -5,7 +5,7 @@
         "updated": "2026-12-27",
         "summaryTitle": "In short",
         "summary": [
-            "The trial is free and creates no duty to buy. Paid service starts when you accept our offer.",
+            "The trial is free and creates no duty to buy. Paid service starts only if you accept our offer.",
             "A forecast is an estimate. Daily plans, market decisions and deviation costs stay with your plant.",
             "Our liability is limited; see the “Liability” section for details."
         ],
@@ -34,7 +34,7 @@
                 "paragraphs": [
                     "By creating an account you accept these terms for your company and confirm that you are authorized to do so. The privacy notice is informational only.",
                     "The trial is free and subject to these terms. Either side may end free use at any time without prior notice.",
-                    "Paid service starts when an authorized representative accepts our written offer. The offer and these dated terms apply together, and the offer wins where both speak."
+                    "Paid service is provided for the period stated in the offer once your authorized representative accepts our written offer. The offer and these dated terms apply together; if they conflict, the offer prevails."
                 ]
             },
             {
@@ -80,14 +80,14 @@
                 "paragraphs": [
                     "Even if the service is faulty or late, we are not liable for imbalance costs, daily-plan deviation charges, lost profit or revenue, trading losses or other indirect losses.",
                     "For other losses in paid service, our total liability does not exceed the net fee of that contract period. In free use we are not liable for any loss.",
-                    "We are not liable for faults or outages of external providers or people who help us perform the service. These limits apply regardless of the legal basis of the claim. They do not apply where we act with our own intent or gross negligence, or where the law does not allow limitation."
+                    "We are not liable for faults or outages of external providers or people who help us perform the service. These limits apply regardless of the legal basis of the claim. They do not apply to losses caused by our own intent or gross negligence, or where the law does not allow limitation."
                 ]
             },
             {
                 "id": "ending",
                 "title": "Ending, taking your data along and deletion",
                 "paragraphs": [
-                    "When service ends, new forecasts stop. If you ask within 30 days after the end, we give you a copy of your data. After that we delete or anonymize personal data and may also delete other records; records required by law stay."
+                    "When service ends, new forecasts stop. If you ask within 30 days after the end, we give you a copy of your data. After that we delete or anonymize personal data in your workspace and may also delete other records; records required by law stay."
                 ]
             },
             {
@@ -100,7 +100,9 @@
             {
                 "id": "regions",
                 "title": "Governing law and language",
-                "paragraphs": ["Turkish law applies. The Turkish text governs."]
+                "paragraphs": [
+                    "Turkish law applies. The Turkish text governs. The pre-contract information and ordering rules in Arts. 3(1)-(2) and 4(1)-(2) of Turkish Law 6563 do not apply between us."
+                ]
             }
         ]
     },
@@ -133,7 +135,7 @@
                 "id": "purposes",
                 "title": "What data we process, why and for how long",
                 "paragraphs": [
-                    "We collect data electronically through forms, Google or Microsoft sign-in, entries added by your administrator, uploaded files and automatic security logs. An email address is required for an account. Do not add unnecessary personal data to production files. We do not use personal data when improving our method."
+                    "We collect data electronically by partly automated means: forms, Google or Microsoft sign-in, entries added by your administrator, uploaded files and security logs. An email address is required for an account. Do not add unnecessary personal data to production files. We do not use personal data when improving our method."
                 ],
                 "table": {
                     "caption": "Processing purposes, data, legal bases and usual retention",
@@ -147,7 +149,7 @@
                         [
                             "Account and sign-in",
                             "Email, optional Google/Microsoft name and ID, password hash, passkey, two-step verification, language choice, terms acceptance",
-                            "Legitimate interest in safe operation (contract if the person is the party, KVKK Art. 5(2)(c), (f) · GDPR Art. 6(1)(b), (f))",
+                            "Legitimate interest in safe operation (KVKK Art. 5(2)(f) · GDPR Art. 6(1)(f))",
                             "Until the account is deleted. Unverified sign-ups 7 days. Open sessions when they expire (30 days idle / 90 days max)."
                         ],
                         [
@@ -165,7 +167,7 @@
                         [
                             "Service notices and support",
                             "Account and plant notices, support access log",
-                            "Legitimate interest in safe operation (contract if the person is the party, KVKK Art. 5(2)(c), (f) · GDPR Art. 6(1)(b), (f))",
+                            "Legitimate interest in safe operation (KVKK Art. 5(2)(f) · GDPR Art. 6(1)(f))",
                             "Finished notices 7 days (the last waiting-tasks summary stays until replaced). Support visits are deleted 2 years after they end."
                         ],
                         [
@@ -177,14 +179,14 @@
                         [
                             "Offers and billing",
                             "Authorized contact name, work email, offer PDF, acceptance and invoice record",
-                            "Legitimate interest, contract and statutory retention (TTK Art. 82, Law 6563 Art. 11(3), KVKK Art. 5(2)(c), (ç), (e), (f) · GDPR Art. 6(1)(b), (f))",
+                            "Legitimate interest and statutory retention (KVKK Art. 5(2)(ç), (e), (f), TTK Art. 82, Law 6563 Art. 11(3) · GDPR Art. 6(1)(f))",
                             "Sent offers and commercial correspondence 10 years."
                         ],
                         [
                             "First contact with companies",
                             "Work address from public company pages, public registers or your own inquiry, plus source and refusal record",
                             "Legitimate interest in B2B outreach (KVKK Art. 5(2)(f), Law 6563 Art. 6 · GDPR Art. 6(1)(f)). Stop via the link in the message.",
-                            "Sent messages 10 years. Refusal record permanent so we do not write again."
+                            "Sent messages 10 years. Refusal record for as long as needed not to write again."
                         ]
                     ]
                 }
@@ -266,7 +268,6 @@
                 "id": "storage",
                 "title": "Cookies and browser storage",
                 "paragraphs": [
-                    "We use no advertising or analytics cookies, so we show no cookie banner.",
                     "Keep the latest figures on this device (open offline) is on by itself only in the installed app and stays off in a browser unless you turn it on. When on, anyone who can open that browser can see up to eight plants' latest figures without signing in. Leave it off on shared devices."
                 ],
                 "table": {
@@ -355,7 +356,7 @@
                 "title": "Security and data breach",
                 "paragraphs": [
                     "We take the technical and organizational measures required by law, such as encrypted connections, hashed passwords and backups. We may change these measures without reducing protection.",
-                    "If we learn of a personal data breach affecting data we process for your company, we notify you without delay and share the information we have; notifying the Board and affected people belongs to your company."
+                    "If we learn of a personal data breach affecting data we process for your company, we notify you without delay and share the information needed for your assessment; notifying the Board and affected people belongs to your company."
                 ]
             },
             {
@@ -377,7 +378,7 @@
                 "title": "Requests and audit",
                 "paragraphs": [
                     "We direct people who contact us about their personal data to you; responding belongs to your company.",
-                    "On your written request, we provide reasonable information on our security measures; the cost of any audit beyond that is yours."
+                    "On your written request, we provide reasonable information on our security measures."
                 ]
             },
             {
@@ -448,7 +449,7 @@
                     },
                     {
                         "label": "Hosting provider",
-                        "value": "Google Cloud, Belgium (traffic security: Cloudflare)"
+                        "value": "Google Cloud EMEA Limited, 70 Sir John Rogerson's Quay, Dublin 2, Ireland (server: Belgium; traffic security: Cloudflare)"
                     }
                 ]
             },

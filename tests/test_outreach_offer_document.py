@@ -9,9 +9,10 @@ import pytest
 from django.utils.html import strip_tags
 from pypdf import PageObject, PdfReader
 
+from pyracast.accounts.terms import TERMS_VERSION as ACCOUNTS_TERMS_VERSION
 from pyracast.outreach.composition import Composed
 from pyracast.outreach.models import OutreachKind, OutreachMail
-from pyracast.outreach.offer_document import OfferDocument, lira, total_with_vat
+from pyracast.outreach.offer_document import OfferDocument, day, lira, total_with_vat
 from pyracast.outreach.offer_mail import compose_offer
 from pyracast.outreach.offer_pdf import draw
 from tests.support.offers import OFFER
@@ -95,9 +96,9 @@ def test_the_pdf_and_the_mail_say_the_same() -> None:
         in second
     )
     assert "Dış sağlayıcıların ve yardımcı kişilerimizin kusurundan sorumlu değiliz." in second  # noqa: RUF001 -- Turkish copy.
-    assert "kendi kastımız veya ağır kusurumuz varsa" in second  # noqa: RUF001 -- Turkish copy.
+    assert "kendi kastımızdan veya ağır kusurumuzdan doğan zararlara" in second  # noqa: RUF001 -- Turkish copy.
     assert "santralinizi tanıtacak biçimde paylaşmayız" in second  # noqa: RUF001 -- Turkish copy.
-    assert "çelişki varsa bu teklif geçerlidir" in second
+    assert "çelişkide teklif geçerlidir" in second
     assert (
         "Gecikmede, ihtar gerekmeden, TCMB’nin TTK m. 1530/7 uyarınca ilan ettiği faiz işler."  # noqa: RUF001 -- Turkish copy.
         in second
@@ -199,3 +200,8 @@ def test_the_longest_names_and_price_stay_on_two_pages() -> None:
 def test_one_offer_gives_the_same_file_each_time() -> None:
     assert draw(OFFER) == draw(replace(OFFER))
     assert OFFER.file_name == "Pyracast-Teklif-2026-13.pdf"
+
+
+def test_the_current_offer_terms_name_the_current_terms_date() -> None:
+    expected = f"{day(ACCOUNTS_TERMS_VERSION)} tarihli kullanım koşullarıdır"  # noqa: RUF001 -- Turkish copy.
+    assert expected in pages(OFFER)[1]

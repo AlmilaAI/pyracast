@@ -5,7 +5,7 @@
         "updated": "2026-12-27",
         "summaryTitle": "Kısaca",
         "summary": [
-            "Deneme ücretsizdir, satın alma borcu doğurmaz. Ücretli hizmet, teklifimizi kabul etmenizle başlar.",
+            "Deneme ücretsizdir, satın alma borcu doğurmaz. Ücretli hizmet, ancak teklifimizi kabul ederseniz başlar.",
             "Tahmin bir öngörüdür. KGÜP, piyasa kararları ve sapma bedelleri santralinize aittir.",
             "Sorumluluğumuz sınırlıdır, ayrıntısı “Sorumluluk sınırı” bölümündedir."
         ],
@@ -34,7 +34,7 @@
                 "paragraphs": [
                     "Hesap açarken bu koşulları şirketiniz adına kabul eder, buna yetkili olduğunuzu beyan edersiniz. Gizlilik sayfası yalnızca bilgilendirmedir.",
                     "Deneme ücretsizdir ve bu koşullara tabidir. İki taraf da ücretsiz kullanımı istediği zaman, önceden bildirmeden bitirebilir.",
-                    "Ücretli hizmet, yetkili temsilcinizin yazılı teklifimizi kabul etmesiyle başlar. Teklif ile bu tarihli koşullar birlikte geçerlidir, çelişkide teklif üstündür."
+                    "Ücretli hizmet, yetkili temsilcinizin yazılı teklifimizi kabul etmesiyle, teklifteki dönem için sunulur. Teklif ile bu tarihli koşullar birlikte geçerlidir, çelişkide teklif üstündür."
                 ]
             },
             {
@@ -80,14 +80,14 @@
                 "paragraphs": [
                     "Hizmet hatalı veya geç olsa da dengesizlik maliyetinden, KGÜP sapma bedelinden, kâr ve gelir kaybından, ticari işlem zararından ve diğer dolaylı zararlardan sorumlu değiliz.",
                     "Ücretli hizmette diğer zararlar için toplam sorumluluğumuz, o sözleşme döneminin KDV hariç bedelini aşmaz. Ücretsiz kullanımda hiçbir zarardan sorumlu değiliz.",
-                    "Dış sağlayıcıların ve yardımcı kişilerimizin kusur ve kesintilerinden sorumlu değiliz. Bu sınırlar, talebin hukuki sebebi ne olursa olsun geçerlidir. Kendi kastımız veya ağır kusurumuz varsa ve kanunun sınırlamaya izin vermediği hâllerde bu sınırlar uygulanmaz."
+                    "Dış sağlayıcıların ve yardımcı kişilerimizin kusur ve kesintilerinden sorumlu değiliz. Bu sınırlar, talebin hukuki sebebi ne olursa olsun geçerlidir. Bu sınırlar, kendi kastımızdan veya ağır kusurumuzdan doğan zararlara ya da kanunun sınırlamaya izin vermediği hâllere uygulanmaz."
                 ]
             },
             {
                 "id": "ending",
                 "title": "Sona erme, verilerinizi alma ve silme",
                 "paragraphs": [
-                    "Hizmet bitince yeni tahminler kapanır. Bitişten sonraki 30 gün içinde isterseniz verilerinizin bir kopyasını veririz. Sonra kişisel verileri siler veya anonim hâle getiririz, diğer kayıtları da silebiliriz; kanunen saklanması gerekenler kalır."
+                    "Hizmet bitince yeni tahminler kapanır. Bitişten sonraki 30 gün içinde isterseniz verilerinizin bir kopyasını veririz. Sonra çalışma alanınızdaki kişisel verileri siler veya anonim hâle getiririz, diğer kayıtları da silebiliriz; kanunen saklanması gerekenler kalır."
                 ]
             },
             {
@@ -101,7 +101,7 @@
                 "id": "regions",
                 "title": "Uygulanacak hukuk ve dil",
                 "paragraphs": [
-                    "Türk hukuku uygulanır. Türkçe metin esas alınır."
+                    "Türk hukuku uygulanır. Türkçe metin esas alınır. 6563 sayılı Kanunun 3/1-2 ve 4/1-2 maddelerindeki bilgilendirme ve sipariş kuralları aramızda uygulanmaz."
                 ]
             }
         ]
@@ -135,7 +135,7 @@
                 "id": "purposes",
                 "title": "Hangi verileri neden ve ne kadar süre işliyoruz?",
                 "paragraphs": [
-                    "Verileri formlar, Google veya Microsoft girişi, yöneticinizin eklediği kayıtlar, yüklenen dosyalar ve otomatik güvenlik kayıtlarıyla elektronik ortamda toplarız. Hesap açmak için e-posta adresi zorunludur. Üretim dosyalarına gereksiz kişisel veri eklemeyin. Yöntemimizi geliştirirken kişisel veri kullanmayız."
+                    "Verileri kısmen otomatik yollarla, elektronik ortamda toplarız: formlar, Google veya Microsoft girişi, yöneticinizin eklediği kayıtlar, yüklenen dosyalar ve güvenlik kayıtları. Hesap açmak için e-posta adresi zorunludur. Üretim dosyalarına gereksiz kişisel veri eklemeyin. Yöntemimizi geliştirirken kişisel veri kullanmayız."
                 ],
                 "table": {
                     "caption": "İşleme amaçları, veri türleri, hukuki sebepler ve olağan saklama süreleri",
@@ -149,7 +149,7 @@
                         [
                             "Hesap ve giriş",
                             "E-posta, varsa Google/Microsoft adı ve kimliği, şifre özeti, geçiş anahtarı, iki adımlı doğrulama, dil tercihi, koşul kabulü",
-                            "Güvenli işletme meşru menfaatimiz (kişi tarafsa sözleşme, KVKK m. 5/2-c, f · GDPR m. 6/1-b, f)",
+                            "Güvenli işletme meşru menfaatimiz (KVKK m. 5/2-f · GDPR m. 6/1-f)",
                             "Hesap silinene kadar. Doğrulanmamış kayıtlar 7 gün. Açık oturumlar süresi dolduğunda (30 gün hareketsizlik / en fazla 90 gün)."
                         ],
                         [
@@ -167,7 +167,7 @@
                         [
                             "Hizmet bildirimleri ve destek",
                             "Hesap ve santral bildirimleri, destek erişimi kaydı",
-                            "Güvenli işletme meşru menfaatimiz (kişi tarafsa sözleşme, KVKK m. 5/2-c, f · GDPR m. 6/1-b, f)",
+                            "Güvenli işletme meşru menfaatimiz (KVKK m. 5/2-f · GDPR m. 6/1-f)",
                             "Tamamlanan bildirimler 7 gün (son bekleyen iş özeti yenisi gelene kadar). Destek ziyaretleri bittikten 2 yıl sonra silinir."
                         ],
                         [
@@ -179,14 +179,14 @@
                         [
                             "Teklifler ve faturalama",
                             "Yetkili adı, iş e-postası, teklif PDF'i, kabul ve fatura kaydı",
-                            "Meşru menfaat, sözleşme ve ticari saklama yükümlülüğü (TTK m. 82, 6563 m. 11/3, KVKK m. 5/2-c, ç, e, f · GDPR m. 6/1-b, f)",
+                            "Meşru menfaat ve yasal saklama yükümlülüğü (KVKK m. 5/2-ç, e, f, TTK m. 82, 6563 m. 11/3 · GDPR m. 6/1-f)",
                             "Gönderilen teklif ve ticari yazışmalar 10 yıl."
                         ],
                         [
                             "Firmalarla ilk iletişim",
                             "Şirketin kamuya açık sayfalarından, kamuya açık sicillerden veya kendi talebinden alınan iş adresi, kaynak ve ret kaydı",
                             "Kurumsal tanıtım meşru menfaatimiz (KVKK m. 5/2-f, 6563 m. 6 · GDPR m. 6/1-f). İletideki bağlantıyla durdurabilirsiniz.",
-                            "Gönderilen iletiler 10 yıl. Ret kaydı tekrar yazmamak için kalıcı."
+                            "Gönderilen iletiler 10 yıl. Ret kaydı, yeniden yazmamak için gerekli olduğu sürece."
                         ]
                     ]
                 }
@@ -268,7 +268,6 @@
                 "id": "storage",
                 "title": "Çerezler ve tarayıcı deposu",
                 "paragraphs": [
-                    "Reklam veya analiz çerezi kullanmadığımız için çerez onay penceresi göstermiyoruz.",
                     "Son değerleri bu cihazda sakla (internetsiz açılır) ayarı yalnızca yüklü uygulamada kendiliğinden açıktır, normal tarayıcıda siz açmadıkça kapalıdır. Açıkken o tarayıcıyı açabilen herkes giriş yapmadan en fazla sekiz santralin son değerlerini görebilir. Ortak cihazda açmayın."
                 ],
                 "table": {
@@ -357,7 +356,7 @@
                 "title": "Güvenlik ve veri ihlali",
                 "paragraphs": [
                     "Kanunun gerektirdiği teknik ve idari tedbirleri alırız: şifreli bağlantı, özetlenmiş şifreler ve yedekleme gibi. Tedbirleri, korumayı düşürmeden değiştirebiliriz.",
-                    "Şirketiniz adına işlediğimiz kişisel verilerde bir ihlal öğrenirsek gecikmeden size bildirir, elimizdeki bilgileri paylaşırız; Kurula ve ilgili kişilere bildirim şirketinize aittir."
+                    "Şirketiniz adına işlediğimiz kişisel verilerde bir ihlal öğrenirsek gecikmeden size bildirir, değerlendirmeniz için gerekli bilgileri paylaşırız; Kurula ve ilgili kişilere bildirim şirketinize aittir."
                 ]
             },
             {
@@ -379,7 +378,7 @@
                 "title": "Başvurular ve denetim",
                 "paragraphs": [
                     "Kişisel verileri hakkında bize başvuranları size yönlendiririz; yanıtlamak şirketinize aittir.",
-                    "Yazılı isteğinizde güvenlik tedbirlerimiz hakkında makul bilgi veririz; bunu aşan denetimin masrafı size aittir."
+                    "Yazılı isteğinizde güvenlik tedbirlerimiz hakkında makul bilgi veririz."
                 ]
             },
             {
@@ -450,7 +449,7 @@
                     },
                     {
                         "label": "Yer sağlayıcı (barındırma)",
-                        "value": "Google Cloud, Belçika (trafik güvenliği: Cloudflare)"
+                        "value": "Google Cloud EMEA Limited, 70 Sir John Rogerson's Quay, Dublin 2, İrlanda (sunucu: Belçika; trafik güvenliği: Cloudflare)"
                     }
                 ]
             },
