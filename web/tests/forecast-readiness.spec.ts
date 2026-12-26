@@ -174,6 +174,14 @@ for (const language of ["en", "tr"] as const)
                     ? "Pyracast bilgilerinizi inceliyor; sonucu e-postayla bildireceğiz. Santral onaylanınca tahmin e-postası santrali ekleyen kişiye açılır."
                     : "Pyracast is reviewing your details; we will email you the result. When the plant is approved, the forecast email is switched on for the person who added it.",
             );
+            await expect(
+                page.getByText(
+                    tr
+                        ? "Onaydan sonra Pyracast bu santralin üretimini piyasa sayacından kendisi okur."
+                        : "After approval, Pyracast reads this plant's production from the market meter automatically.",
+                    { exact: true },
+                ),
+            ).toBeVisible();
             expect(await accessibilityViolations(page, "main")).toEqual([]);
             await show(
                 [

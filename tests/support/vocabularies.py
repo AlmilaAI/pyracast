@@ -1072,6 +1072,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(MarketPriceFeed, "series", _market_price_feed, published=False),
     StoredVocabulary(PlantCodeProposal, "outcome", _plant_code_proposal, published=False),
     StoredVocabulary(PlantCodeProposal, "origin", _plant_code_proposal, published=False),
+    StoredVocabulary(PlantCodeProposal, "agreed_origin", _plant_code_proposal, published=False),
     StoredVocabulary(PlantCodeProposal, "accepted_origin", _plant_code_proposal, published=False),
     StoredVocabulary(
         PlantCodeProposal, "resolution", _retired_plant_code_proposal, published=False
@@ -1584,6 +1585,7 @@ FREE_TEXT = frozenset(
         ("metering.PlantCodeProposal", "epias_name"),
         ("metering.PlantCodeProposal", "accepted_version"),
         ("metering.PlantCodeProposal", "offer_registered_name"),
+        ("metering.PlantCodeProposal", "agreed_registered_name"),
         ("metering.PlantCodeProposal", "accepted_registered_name"),
         ("metering.PlantCodeProposal", "accepted_eic"),
         ("metering.EicVerification", "expected_eic"),

@@ -116,7 +116,7 @@ test("a workspace without a plant says what to have at hand, and deleted plants 
     await serve(page, []);
     await expect(
         page.getByText(
-            "5 short steps. Have the location, the panel power and the licence or connection agreement at hand.",
+            "For most licensed plants, the plant name or EIC code is enough.",
         ),
     ).toBeVisible();
     const deleted = page.getByRole("button", { name: "Deleted plants" });
@@ -125,7 +125,14 @@ test("a workspace without a plant says what to have at hand, and deleted plants 
         .getByRole("main")
         .getByRole("button", { name: "Add plant", exact: true })
         .click();
-    await expect(page.getByText("Step 1 of 5")).toBeVisible();
+    await expect(
+        page.getByRole("heading", { name: "Which plant?", exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByText(
+            "5 short steps. Have the location, the panel power and the licence or connection agreement at hand.",
+        ),
+    ).toBeVisible();
     await expect(deleted).toHaveCount(0);
 });
 

@@ -68,6 +68,9 @@ const samplePayload = {
         seller: "" as const,
         seller_other: "",
         eic: "",
+        eic_registered_name: "",
+        scheme: "" as const,
+        scheme_ends_on: "",
         dc_capacity_text: "1200",
         permitted_power_mode: "enter" as const,
         permitted_power_text: "1000",
@@ -107,7 +110,7 @@ test("browser draft store saves, restores, scopes and clears per device-storage 
         policy: allowed,
         storage,
     });
-    expect(restoredNew?.version).toBe(1);
+    expect(restoredNew?.version).toBe(2);
     expect(restoredNew?.step).toBe("licence");
     expect(restoredNew?.powerUnit).toBe("kW");
     expect(restoredNew?.answers.name).toBe("Roof One");
@@ -141,6 +144,16 @@ test("browser draft store saves, restores, scopes and clears per device-storage 
 
     // Corrupt JSON and wrong version discard and delete the key.
     storage.setItem(draftKey(scopeNew), "{not-json");
+    expect(
+        readDraft(scopeNew, { sessionTag: "tag-1", policy: allowed, storage }),
+    ).toBeNull();
+    expect(storage.getItem(draftKey(scopeNew))).toBeNull();
+
+    // Old v1 drafts are dropped without compatibility layers.
+    storage.setItem(
+        draftKey(scopeNew),
+        JSON.stringify({ ...samplePayload, version: 1 }),
+    );
     expect(
         readDraft(scopeNew, { sessionTag: "tag-1", policy: allowed, storage }),
     ).toBeNull();
@@ -198,16 +211,17 @@ test("browser draft store saves, restores, scopes and clears per device-storage 
     for (const invalid of [
         null,
         [],
-        { ...samplePayload, version: 1, sessionTag: "" },
-        { ...samplePayload, version: 1, step: "unknown" },
-        { ...samplePayload, version: 1, powerUnit: "GW" },
-        { ...samplePayload, version: 1, powerUnitExplicit: "yes" },
-        { ...samplePayload, version: 1, overrides: "bad" },
-        { ...samplePayload, version: 1, checkedLocation: { latitude: "x" } },
-        { ...samplePayload, version: 1, answers: null },
+        { ...samplePayload, version: 2, sessionTag: "" },
+        { ...samplePayload, version: 2, step: "unknown" },
+        { ...samplePayload, version: 2, step: "found" },
+        { ...samplePayload, version: 2, powerUnit: "GW" },
+        { ...samplePayload, version: 2, powerUnitExplicit: "yes" },
+        { ...samplePayload, version: 2, overrides: "bad" },
+        { ...samplePayload, version: 2, checkedLocation: { latitude: "x" } },
+        { ...samplePayload, version: 2, answers: null },
         {
             ...samplePayload,
-            version: 1,
+            version: 2,
             answers: { ...samplePayload.answers, name: 123 },
         },
     ]) {

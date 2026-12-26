@@ -767,6 +767,25 @@ def test_readiness_omits_missing_geometry_and_keeps_specific_mount_facts() -> No
     assert console_reason_texts(downloading) == ("Downloading weather history.",)
 
 
+def test_every_production_data_remedy_has_console_reason_text() -> None:
+    from pyracast.method_forecasts.readiness import (
+        ForecastReason,
+        ForecastReasonActor,
+        ForecastWaitCode,
+        ProductionDataRemedy,
+    )
+
+    for remedy in ProductionDataRemedy:
+        reason = ForecastReason(
+            code=ForecastWaitCode.NO_PRODUCTION_DATA,
+            actor=ForecastReasonActor.NONE,
+            remedy=remedy,
+        )
+        texts = console_reason_texts(reason)
+        assert texts
+        assert all(isinstance(text, str) and text.strip() for text in texts)
+
+
 @pytest.mark.parametrize(
     ("change", "asked"),
     [

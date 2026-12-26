@@ -143,6 +143,7 @@ export function PowerAnswer({
     warning,
     error,
     readings,
+    notSureNotice,
 }: {
     legend: string;
     unit: PowerUnit;
@@ -154,6 +155,7 @@ export function PowerAnswer({
     warning?: string;
     error?: string;
     readings?: ReactNode;
+    notSureNotice?: ReactNode;
 }) {
     const t = useTranslations("PlantOnboarding");
     const id = useId();
@@ -264,6 +266,7 @@ export function PowerAnswer({
                     />
                     <span className="choice-card-title">{t("notSure")}</span>
                 </label>
+                {mode === "not_sure" && notSureNotice}
             </div>
             {mode !== "enter" && error && (
                 <span className="field-error" id={`${id}-error`} role="alert">

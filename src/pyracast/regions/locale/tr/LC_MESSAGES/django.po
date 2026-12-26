@@ -1118,6 +1118,14 @@ msgstr "Kontrol zamanı"
 msgid "Checking EIC"
 msgstr "EIC kontrol ediliyor"
 
+#, python-format
+msgid ""
+"Checking EIC · Agreed to %(name)s; nothing more is asked of the customer if "
+"it matches"
+msgstr ""
+"EIC kontrol ediliyor · %(name)s adı onaylandı; eşleşirse müşteriden başka "
+"işlem beklenmiyor"
+
 msgid "Checks resume when collection reopens."
 msgstr "Toplama yeniden açıldığında kontroller devam eder."
 
@@ -3463,6 +3471,9 @@ msgstr "Henüz santral yok. İlk santrali konumu ve kapasitesiyle ekleyin."
 
 msgid "No production collection jobs match this view."
 msgstr "Bu görünümde üretim verisi toplama işi yok."
+
+msgid "No production data yet (checking agreed market code)."
+msgstr "Henüz üretim verisi yok (onaylanan piyasa kodu kontrol ediliyor)."
 
 msgid "No production data yet (checking market code)."
 msgstr "Henüz üretim verisi yok (piyasa kodu kontrol ediliyor)."

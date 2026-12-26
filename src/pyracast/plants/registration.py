@@ -81,6 +81,8 @@ def register_plant(
                 feeds_consumer_at_connection_point=built.consumer_at_point,
                 connection_power_mw=built.connection_power_mw,
                 seller_source=built.seller_source,
+                scheme=built.scheme,
+                scheme_ends_on=built.scheme_ends_on,
             ),
         )
         plant.region = region

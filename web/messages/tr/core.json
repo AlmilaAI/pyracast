@@ -221,7 +221,7 @@
         "firstPlant": "İlk santralinizi ekleyin",
         "noPlants": "Henüz santral yok.",
         "differentSearch": "Farklı bir ad veya durum deneyin.",
-        "addDetails": "5 kısa adım. Konumu, panel gücünü ve lisansı ya da bağlantı anlaşmasını hazır bulundurun.",
+        "addDetails": "Çoğu lisanslı santral için santral adı veya EIC kodu yeterlidir.",
         "members": "Üyeler",
         "inbox": "Gelen kutusu",
         "inboxCount": "{count, number}",
@@ -520,7 +520,7 @@
         "SellerKind": {
             "self": "Santralin kendi şirketi",
             "incumbent_supplier": "Görevli tedarik şirketi",
-            "aggregator": "Toplayıcı",
+            "aggregator": "Toplayıcı şirket",
             "none": "Kimse — tamamı tesiste tüketiliyor",
             "other": "Diğer"
         },

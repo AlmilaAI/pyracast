@@ -6,25 +6,26 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
 ## Adding a site
 - A location is the workspace plus coordinates rounded half away from zero to six decimals; plants in the
   recycle bin do not hold it. Another plant's pending move blocks only another move there, not a new site.
-- Registration follows a five-screen flow (`where` → `mount` → `licence` → `size` → `review`; a stored site
-  without a plant starts on `mount` with `name` first). Server rules (`src/pyracast/plants/registration_rules.py`)
-  derive panel arrays, tilt/azimuth defaults, measurement basis, export/inverter capacities, assumed seller
-  and unlicensed distribution grid level; `POST /api/tenants/<id>/sites/preview/` previews those derived values
-  and forecast eligibility before submission (`array_overrides` apply only to roof and fixed-ground arrays;
-  tracker assumptions stay read-only and are corrected through support).
-- The review step takes the inverter AC optionally. Where the plant feeds its own site first, it is assumed
-  from the agreement power, which never limits the forecast; elsewhere it stays unknown. A plant with a
-  device that stops all export is refused.
-- The review and pending summary read ordered reasons from `src/pyracast/method_forecasts/readiness.py`:
-  missing or too little production (a longer file is asked for where no meter fills it), layout problems.
-- The location, its plant, its technical details, its initial capacity/layout/equipment rows and its initial
-  licence-and-sales row are created in one atomic transaction (`register_plant` → `create_plant`); an optional
-  licensed EIC code is proposed in the same transaction without connecting until accepted
-  ([epias-collection](epias-collection.md)). Points outside `src/pyracast/regions/zone_outlines/` are refused,
-  and the server derives the time zone.
-- Registration and Settings find that code by the plant's registered name
-  (`src/pyracast/metering/directory_search.py`). A search reads only the held real-time list
-  and stores nothing.
+- Registration starts on `"Which plant?"`, searching the held real-time list by name or EIC code with
+  public facts from `src/pyracast/plants/known_plants/known_plants.json`. A match with known facts opens one
+  in-place review screen (`found`); unlisted, unlicensed or fact-less plants follow the five-screen flow
+  (`where` → `mount` → `licence` → `size` → `review`; a stored site starts on `mount` with `name` first).
+  `src/pyracast/plants/registration_rules.py` derives defaults, validates optional `scheme` and
+  `scheme_ends_on` via regime rules, and `POST /api/tenants/<id>/sites/preview/` previews them
+  (`array_overrides` apply only to roof and fixed-ground arrays; tracker assumptions change via support).
+- The review step takes inverter AC optionally (assumed from agreement power for own-site plants, never
+  limiting the forecast; unknown elsewhere). Zero-export plants are refused.
+- Review and pending summaries read ordered reasons from `src/pyracast/method_forecasts/readiness.py`.
+- Location, plant, technical details, capacity/layout/equipment and initial regime (including optional
+  `scheme` and `scheme_ends_on`) commit atomically (`register_plant` → `create_plant`). A licensed EIC is
+  proposed in the same transaction without touching directory locks; when the person agreed to the
+  registered name shown beside the code, the proposal records that agreement (`agreed_*`) and the ordinary
+  background check (`src/pyracast/metering/directory_reconcile.py`, also run between slow dispatcher rounds)
+  completes the Settings receipt if it finds one entry matching that name (outer and repeated spaces
+  ignored). Points outside `src/pyracast/regions/zone_outlines/` are refused; the server derives the time
+  zone.
+- Search (`src/pyracast/metering/directory_search.py`) reads only the held real-time list and static public
+  catalog, never tenant data.
 - Until a plant is first approved, also after a refusal, the Forecast tab shows the submitted record in the
   plant's `display_units` with what a forecast still needs. Production only says when it opens; in the first
   review of a plant that needs a file it takes the file, which is saved after approval

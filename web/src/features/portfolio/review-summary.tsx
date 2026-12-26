@@ -24,6 +24,7 @@ import {
     type ForecastReason,
 } from "@/features/plant/forecast-notice";
 import { decimalValue } from "./decimal";
+import { normalizeEic } from "./eic";
 import {
     REGISTRATION_ANSWER_ROW_ORDER,
     REGISTRATION_ASSUMED_ROW_ORDER,
@@ -347,9 +348,11 @@ export function ReviewSummary({
     const licenceTitle = (choice: DraftAnswers["licence_choice"]): string =>
         choice ? t(`licenceCard.${choice}`) : "";
     const equipmentSummary = (equip: DraftAnswers["site_equipment"]): string =>
-        equip === "none"
-            ? t("equipmentNoneSummary")
-            : t(`equipmentOption.${equip}`);
+        !equip
+            ? ""
+            : equip === "none"
+              ? t("equipmentNoneSummary")
+              : t(`equipmentOption.${equip}`);
     const zeroExportTitle = (
         answer: DraftAnswers["zero_export_device"],
     ): string => (answer ? t(`zeroExportOption.${answer}`) : "");
@@ -1351,6 +1354,16 @@ export function ReviewSummary({
                                 : t("reviewFooter")}
                         </p>
                     )}
+                    {answers.licence_choice === "licensed" &&
+                        normalizeEic(answers.eic) &&
+                        answers.eic_registered_name.trim() && (
+                            <Notice>
+                                {t("eicConsentNotice", {
+                                    code: normalizeEic(answers.eic),
+                                    name: answers.eic_registered_name.trim(),
+                                })}
+                            </Notice>
+                        )}
                 </>
             )}
         </div>

@@ -1432,6 +1432,7 @@ export interface components {
             state: "checking";
             id: number;
             code: string;
+            agreed_registered_name?: string;
         };
         /**
          * @description * `15` - 15
@@ -2327,6 +2328,52 @@ export interface components {
             issued_at: string;
             /** Format: date-time */
             weather_arrived_at?: string | null;
+        };
+        KnownPlantFactsOutput: {
+            readonly name: string | null;
+            readonly province: string | null;
+            /** Format: double */
+            readonly latitude: number | null;
+            /** Format: double */
+            readonly longitude: number | null;
+            readonly mount_card:
+                | (
+                      | components["schemas"]["MountCardEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            readonly direction:
+                | (
+                      | components["schemas"]["PanelDirectionEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** Format: double */
+            readonly dc_capacity_mw: number | null;
+            /** Format: double */
+            readonly permitted_power_mw: number | null;
+            /** Format: date */
+            readonly production_start: string | null;
+            readonly site_equipment:
+                | (
+                      | components["schemas"]["SiteEquipmentChoiceEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            readonly seller:
+                | (
+                      | components["schemas"]["SellerKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            readonly scheme:
+                | (
+                      | components["schemas"]["SchemeKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** Format: date */
+            readonly scheme_ends_on: string | null;
         };
         /**
          * @description * `en` - English
@@ -3271,6 +3318,16 @@ export interface components {
             seller_other?: string | null;
             /** @description 16 characters once spaces and invisible characters are removed; letters are upper-cased. */
             eic?: string;
+            /** @default  */
+            eic_registered_name?: string | null;
+            scheme?:
+                | (
+                      | components["schemas"]["SchemeKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** Format: date */
+            scheme_ends_on?: string | null;
             /** Format: double */
             dc_capacity_mw: number;
             /** Format: double */
@@ -3419,6 +3476,7 @@ export interface components {
          *     * `market_code_review` - Market Code Review
          *     * `market_code_held` - Market Code Held
          *     * `market_code_checking` - Market Code Checking
+         *     * `market_code_checking_agreed` - Market Code Checking Agreed
          *     * `market_code_connecting` - Market Code Connecting
          *     * `awaiting_market_readings` - Awaiting Market Readings
          * @enum {string}
@@ -3433,6 +3491,7 @@ export interface components {
             | "market_code_review"
             | "market_code_held"
             | "market_code_checking"
+            | "market_code_checking_agreed"
             | "market_code_connecting"
             | "awaiting_market_readings";
         ProductionDayOutput: {
@@ -3915,11 +3974,13 @@ export interface components {
         RegisteredPlantOutput: {
             readonly name: string;
             readonly code: string;
+            readonly known_facts:
+                components["schemas"]["KnownPlantFactsOutput"] | null;
         };
         RegisteredPlantsOutput: {
-            /** @description The closest names first, at most 8. */
+            /** @description The closest name or code matches first, at most 8. */
             readonly plants: components["schemas"]["RegisteredPlantOutput"][];
-            /** @description Further plants have this name too. */
+            /** @description Further plants match this search too. */
             readonly more: boolean;
             readonly list_held: boolean;
         };
@@ -4412,6 +4473,16 @@ export interface components {
             seller_other?: string | null;
             /** @description 16 characters once spaces and invisible characters are removed; letters are upper-cased. */
             eic?: string;
+            /** @default  */
+            eic_registered_name?: string | null;
+            scheme?:
+                | (
+                      | components["schemas"]["SchemeKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** Format: date */
+            scheme_ends_on?: string | null;
             /** Format: double */
             dc_capacity_mw: number;
             /** Format: double */
@@ -4455,6 +4526,16 @@ export interface components {
             seller_other?: string | null;
             /** @description 16 characters once spaces and invisible characters are removed; letters are upper-cased. */
             eic?: string;
+            /** @default  */
+            eic_registered_name?: string | null;
+            scheme?:
+                | (
+                      | components["schemas"]["SchemeKindEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** Format: date */
+            scheme_ends_on?: string | null;
             /** Format: double */
             dc_capacity_mw: number;
             /** Format: double */
