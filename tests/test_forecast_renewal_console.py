@@ -30,6 +30,7 @@ from pyracast.platform_admin import forecast_renewal
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
 from tests.support.api import expired_admin, verified_admin
+from tests.support.centre_weather import keep_point_history_gaps
 from tests.support.domain import System, make_system
 from tests.support.method_issues import VERSION, capacity_of, enroll
 from tests.support.retrospective import NOW, TIMES, held_issue, retrospective_plant
@@ -51,6 +52,7 @@ type Site = tuple[System, Plant, PlantMethodFacts]
 def site(monkeypatch: pytest.MonkeyPatch) -> Site:
     system, plant, facts = retrospective_plant(monkeypatch)
     weather_feed(plant, entry_complete_at=NOW, recent_entry_complete_at=NOW)
+    keep_point_history_gaps(plant.region.latitude, plant.region.longitude, NOW)
     return system, plant, facts
 
 
@@ -92,6 +94,7 @@ def second_plant(system: System, monkeypatch: pytest.MonkeyPatch) -> PlantMethod
     plant = sibling_plant(system)
     facts = enroll(system, plant, monkeypatch, at=NOW - timedelta(hours=1), with_feed=False)
     weather_feed(plant, entry_complete_at=NOW, recent_entry_complete_at=NOW)
+    keep_point_history_gaps(plant.region.latitude, plant.region.longitude, NOW)
     return facts
 
 
@@ -376,6 +379,20 @@ def test_a_plant_that_cannot_be_calculated_yet_keeps_its_forecasts(
     assert f"2 gün henüz yenilenemiyor: {turkish} (2)." in operations(client, "tr")
     renew_all(client)
     assert not RetrospectiveRequest.objects.exists()
+
+
+def test_a_plant_with_hosted_history_still_waits_for_the_weather_centres(
+    monkeypatch: pytest.MonkeyPatch, client: Client
+) -> None:
+    _, plant, facts = retrospective_plant(monkeypatch)
+    weather_feed(plant, entry_complete_at=NOW, recent_entry_complete_at=NOW)
+    stored(facts, DAYS[0])
+    assert "Weather data for this location is still arriving" in plant_page(client, plant)
+    assert "Weather data for this location is still arriving" in operations(client)
+
+    keep_point_history_gaps(plant.region.latitude, plant.region.longitude, NOW)
+    assert "Weather data for this location is still arriving" not in plant_page(client, plant)
+    assert "Renew the forecasts of all plants" in operations(client)
 
 
 def test_a_plant_with_another_calculation_waits_for_it(site: Site, client: Client) -> None:

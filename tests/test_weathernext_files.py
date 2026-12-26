@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from compression import zstd
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import numpy as np
 import pytest
@@ -11,7 +11,7 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.weather_centres.reading import roads, weathernext_files
 from pyracast.weather_centres.reading.content import Content
-from pyracast.weather_centres.runs import Road, bid_run
+from pyracast.weather_centres.runs import Road, bid_run, last_use
 from tests.support.public_store import StoredObject
 from tests.support.weathernext import LIGHT
 from tests.support.weathernext_files import (
@@ -50,6 +50,24 @@ def _failure() -> str:
     with pytest.raises(OpenMeteoError) as caught:
         _read()
     return caught.value.code
+
+
+def test_publication_is_the_latest_file_generation(files: WeatherNextFiles) -> None:
+    newest = last_use(RUN) - timedelta(hours=2, microseconds=876)
+    files.generations = dict.fromkeys(files.objects, int(newest.timestamp() * 1_000_000) - 999)
+    files.generations[files.hour(13)] += 999
+    assert _read().published_at == newest
+
+
+def test_a_late_box_is_refused_after_one_header_and_no_bulk_data(files: WeatherNextFiles) -> None:
+    files.generations[files.hour(1)] = int(last_use(RUN).timestamp() * 1_000_000) + 1
+    with pytest.raises(OpenMeteoError, match="weathernext_written_late"):
+        roads.read_run(RUN, Road.GOOGLE, [], seconds=60)
+    assert [
+        (request.url.path.lstrip("/"), request.headers["Range"]) for request in files.requests
+    ] == [
+        (files.hour(1), "bytes=0-63"),
+    ]
 
 
 def test_every_point_has_the_cell_and_whole_watts_of_the_paid_service(

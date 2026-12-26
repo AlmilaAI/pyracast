@@ -6,6 +6,7 @@ from enum import IntEnum, StrEnum
 
 HOUR = timedelta(hours=1)
 DAY = timedelta(days=1)
+HISTORY_DAYS = 365
 # A run is in time for a day when it lay at the source at the last look of the morning before.
 LAST_LOOK_UTC = time(5, 50)
 LAST_LOOK_BEFORE_DAY = DAY - timedelta(hours=LAST_LOOK_UTC.hour, minutes=LAST_LOOK_UTC.minute)
@@ -38,7 +39,7 @@ ROADS = {
     Source.MET_OFFICE: (Road.AWS, Road.AZURE),
     Source.CLOUD_LAYERS: (Road.AWS,),
     Source.ICON: (Road.DWD,),
-    Source.WEATHERNEXT: (Road.PAID, Road.GOOGLE),
+    Source.WEATHERNEXT: (Road.GOOGLE, Road.PAID),
 }
 
 

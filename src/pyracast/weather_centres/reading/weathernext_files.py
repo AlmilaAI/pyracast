@@ -13,12 +13,13 @@ import numpy.typing as npt
 
 from pyracast.forecast_method.contract import Site
 from pyracast.forecast_method.sun import hour_mid_elevation
+from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.cells import WEST, nearest
 from pyracast.openmeteo.public_store.hours import rounded
 from pyracast.openmeteo.public_store.objects import StoreObjects, unreadable
 
-from ..runs import HOUR, Run
-from .content import Content
+from ..runs import HOUR, Run, last_use
+from .content import Content, axis
 
 HOURS = 24
 _LEADS, _ROWS, _COLUMNS = 360, 1801, 3600
@@ -53,6 +54,7 @@ PART_BYTES = 18 * 1024 * 1024
 _CLEAR_OF_THE_HORIZON_DEGREES = 10
 # The model leaves one or two W/m² in the night.
 _MOST_NIGHT_LIGHT = 10
+WRITTEN_LATE = "weathernext_written_late"
 
 
 def _check_note(objects: StoreObjects, folder: str) -> None:
@@ -105,6 +107,23 @@ def _cell(latitude: float, longitude: float) -> tuple[int, int]:
     return row, column % _COLUMNS
 
 
+_FIRST_ROW, _FIRST_COLUMN = _cell(35.8, 25.6)
+_LAST_ROW, _LAST_COLUMN = _cell(42.3, 45.0)
+BOX_SHAPE = (HOURS, _LAST_ROW - _FIRST_ROW + 1, _LAST_COLUMN - _FIRST_COLUMN + 1)
+
+
+def box_cell(latitude: float, longitude: float) -> tuple[int, int] | None:
+    row, column = _cell(latitude, longitude)
+    if _FIRST_ROW <= row <= _LAST_ROW and _FIRST_COLUMN <= column <= _LAST_COLUMN:
+        return row - _FIRST_ROW, column - _FIRST_COLUMN
+    return None
+
+
+def _reject_late(run: Run, published: datetime | None) -> None:
+    if published is not None and published > last_use(run):
+        raise OpenMeteoError(WRITTEN_LATE, retryable=False)
+
+
 def _follows_the_sun(
     light: npt.NDArray[np.float32], run: Run, points: Sequence[tuple[float, float]]
 ) -> bool:
@@ -126,9 +145,32 @@ def read_weathernext_files(
     # The first array ends an hour after the run's start.
     ends = range(1, HOURS + 1)
     paths = [f"{folder}/{_FIELD}/c/{run.hours_to(end) - 1}/0/0" for end in ends]
-    _check_note(objects, folder)
+    if points:
+        _check_note(objects, folder)
+    size = _packed_bytes(objects, paths[0], _ROWS * _COLUMNS * _VALUE_BYTES)
+    _reject_late(run, objects.newest_generation)
+    if not points:
+        _check_note(objects, folder)
     # The hours are written in no order, so each is asked for before the first is read.
-    sizes = [_packed_bytes(objects, path, _ROWS * _COLUMNS * _VALUE_BYTES) for path in paths]
+    sizes = [
+        size,
+        *(_packed_bytes(objects, path, _ROWS * _COLUMNS * _VALUE_BYTES) for path in paths[1:]),
+    ]
+    published = objects.newest_generation
+    _reject_late(run, published)
+    layout: dict[str, object] = {"hours_end_utc": list(ends)}
+    if not points:
+        points = [
+            (round(row / 10 - 90, 1), column / 10)
+            for row in range(_FIRST_ROW, _LAST_ROW + 1)
+            for column in range(_FIRST_COLUMN, _LAST_COLUMN + 1)
+        ]
+        layout.update(
+            latitudes=axis(35.8, 0.1, BOX_SHAPE[1]),
+            longitudes=axis(25.6, 0.1, BOX_SHAPE[2]),
+        )
+    else:
+        layout["points"] = [list(point) for point in points]
     rows, columns = np.array([_cell(*point) for point in points]).T
     count = (int(rows.max()) + 1) * _COLUMNS * _VALUE_BYTES
     light = np.empty((len(points), HOURS), np.float32)
@@ -137,10 +179,11 @@ def read_weathernext_files(
         light[:, hour] = globe[rows, columns] / np.float32(HOUR.total_seconds())
     if not _follows_the_sun(light, run, points):
         raise unreadable()
+    if "points" not in layout:
+        light = light.T.reshape(BOX_SHAPE)
     return Content(
         rounded(light, 1),
-        {"points": [list(point) for point in points], "hours_end_utc": list(ends)},
-        # The store does not say when it wrote a file; by now the whole run was there.
-        datetime.now(UTC),
+        layout,
+        published or datetime.now(UTC),
         per_unit=1,
     )

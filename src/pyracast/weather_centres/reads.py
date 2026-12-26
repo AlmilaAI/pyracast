@@ -41,6 +41,7 @@ def runs_by_day(
     known_at: datetime,
     *,
     include_bid: bool = False,
+    point: tuple[float, float] | None = None,
 ) -> dict[date, CentreRun]:
     """The newest run for each day that had come by then, without the days that have none and
     without the values. The days before the last keep the run of their own morning, as the
@@ -55,12 +56,26 @@ def runs_by_day(
         gap="",
         published_at__lte=known_at,
     )
-    return {run.day: run for run in held.defer("content").order_by("starts_at")}
+    if point is not None:
+        held = held.filter(Q(part=0) | Q(read_at__lte=known_at))
+    chosen: dict[date, CentreRun] = {}
+    for run in held.defer("content").order_by("day", "-starts_at", "part"):
+        if point is None or list(point) in run.layout["points"]:
+            chosen.setdefault(run.day, run)
+    return chosen
+
+
+def _first_parts_with_values() -> QuerySet[CentreRun]:
+    kept = _runs_of_the_morning().filter(gap="")
+    earlier_part = kept.filter(
+        source=OuterRef("source"), starts_at=OuterRef("starts_at"), part__lt=OuterRef("part")
+    )
+    return kept.filter(~Exists(earlier_part))
 
 
 def newest_light_runs() -> QuerySet[CentreRun]:
     """The last run of each source of light that came in time; none of a source without one."""
-    kept = _runs_of_the_morning().filter(CAME_IN_TIME, gap="")
+    kept = _first_parts_with_values().filter(CAME_IN_TIME)
     later = kept.filter(source=OuterRef("source"), starts_at__gt=OuterRef("starts_at"))
     return kept.filter(~Exists(later), source__in=_LIGHT)
 
@@ -82,27 +97,34 @@ class SourceState:
 def source_states() -> list[SourceState]:
     """The last run of each source, the days it is held for, those with a run that came after the
     last look and those without any run."""
+    asked = dict(
+        _runs_of_the_morning()
+        .values("source")
+        .annotate(days=Count("day", distinct=True))
+        .values_list("source", "days")
+    )
     days = {
-        source: (held, late, asked - held)
-        for source, held, late, asked in _runs_of_the_morning()
+        source: (held, late)
+        for source, held, late in _first_parts_with_values()
         .values("source")
         .annotate(
-            held=Count("day", distinct=True, filter=Q(gap="")),
-            late=Count("day", distinct=True, filter=Q(gap="") & ~CAME_IN_TIME),
-            asked=Count("day", distinct=True),
+            held=Count("day", distinct=True),
+            late=Count("day", distinct=True, filter=~CAME_IN_TIME),
         )
-        .values_list("source", "held", "late", "asked")
+        .values_list("source", "held", "late")
     }
     last = {
         run.source: run
         for run in _runs_of_the_morning()
         .filter(gap="")
         .defer("content", "layout")
-        .order_by("source", "-starts_at")
+        .order_by("source", "-starts_at", "part")
         .distinct("source")
     }
     return [
-        SourceState(source, last.get(source), *days.get(source, (0, 0, 0))) for source in Source
+        SourceState(source, last.get(source), held, late, asked.get(source, 0) - held)
+        for source in Source
+        for held, late in (days.get(source, (0, 0)),)
     ]
 
 

@@ -3,7 +3,7 @@ import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from threading import Lock
 from time import monotonic
@@ -98,6 +98,7 @@ class StoreObjects:
         )
         self._started = monotonic()
         self._changes: set[datetime | None] = set()
+        self._generations: set[datetime | None] = set()
         # The first part read of each object, which fixes its size and version.
         self._held: dict[str, _Part] = {}
         self._requests = 0
@@ -110,6 +111,12 @@ class StoreObjects:
         with self._counting:
             changes = {change for change in self._changes if change}
             return max(changes) if changes and None not in self._changes else None
+
+    @property
+    def newest_generation(self) -> datetime | None:
+        with self._counting:
+            generations = {generation for generation in self._generations if generation is not None}
+            return max(generations) if generations and None not in self._generations else None
 
     def document(self, path: str) -> object:
         try:
@@ -217,6 +224,7 @@ class StoreObjects:
         with self._counting:
             self.bytes += len(body)
             self._changes.add(changed)
+            self._generations.add(_generation_at(response))
         place = re.fullmatch(
             r"bytes ([0-9]+)-[0-9]+/([0-9]+)", response.headers.get("Content-Range", "")
         )
@@ -231,6 +239,18 @@ def _changed_at(response: httpx.Response) -> datetime | None:
     try:
         return parsedate_to_datetime(response.headers["Last-Modified"])
     except KeyError, ValueError:
+        return None
+
+
+def _generation_at(response: httpx.Response) -> datetime | None:
+    try:
+        micros = int(response.headers["x-goog-generation"])
+        return (
+            datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=micros)
+            if micros > 0
+            else None
+        )
+    except KeyError, ValueError, OverflowError:
         return None
 
 

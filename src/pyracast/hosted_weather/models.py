@@ -1177,6 +1177,7 @@ class WeatherReceipt(models.Model):
     utc_date = models.DateField()
     usage_class = models.CharField(max_length=20, choices=Usage)
     purpose = models.CharField(max_length=24)
+    request_points = models.JSONField(null=True)
     endpoint = models.CharField(max_length=16)
     exchange_kind = models.CharField(max_length=16)
     site_scoped = models.BooleanField(default=False)
@@ -1218,6 +1219,11 @@ class WeatherReceipt(models.Model):
             ),
         ]
         constraints = (
+            models.UniqueConstraint(
+                fields=("purpose",),
+                condition=models.Q(request_points__isnull=False, possible_transmission=True),
+                name="weatherreceipt_sent_points_uniq",
+            ),
             choices_check("usage_class", Usage),
             choices_check("status", AttemptStatus),
             choices_check("charge_bucket", ChargeBucket, blank=True),

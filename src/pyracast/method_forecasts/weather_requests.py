@@ -7,7 +7,7 @@ import httpx
 from django.db import transaction
 from django.utils import timezone
 
-from pyracast.background.deadlines import LEASE
+from pyracast.background.deadlines import LEASE, PROVIDER_REQUEST
 from pyracast.hosted_weather.accounting import (
     arm_receipt,
     lock_receipt,
@@ -59,6 +59,7 @@ class DatabaseExchangeMeter:
     usage: Usage
     clock: Callable[[], datetime]
     purpose: str = "diagnostic"
+    request_points: list[tuple[float, float]] | None = None
 
     def admit(
         self,
@@ -77,10 +78,20 @@ class DatabaseExchangeMeter:
             raise OpenMeteoError("live_priority", retryable=True)
         if self.usage == Usage.SATELLITE_BACKFILL and morning_forecast_active(now, LEASE):
             raise OpenMeteoError("live_priority", retryable=True)
+        if self.request_points is not None and update_windows(now, PROVIDER_REQUEST):
+            raise OpenMeteoError("live_priority", retryable=True)
         decision = self.admit(service, spec, now)
         if isinstance(decision, str):
             raise OpenMeteoError(decision, retryable=True)
-        receipt = reserve_receipt(service, decision, spec, self.usage, now, purpose=self.purpose)
+        receipt = reserve_receipt(
+            service,
+            decision,
+            spec,
+            self.usage,
+            now,
+            purpose=self.purpose,
+            request_points=self.request_points,
+        )
         return PendingExchange(self, spec, receipt.token)
 
 
@@ -97,9 +108,13 @@ class PendingExchange:
             if receipt.status != AttemptStatus.RESERVED:
                 raise OpenMeteoError("reservation_expired", retryable=True)
             result = self.meter.admit(receipt.service, self.spec, now, receipt)
-            if (receipt.usage_class == Usage.DIAGNOSTIC and live_priority(now)) or (
-                receipt.usage_class == Usage.SATELLITE_BACKFILL
-                and morning_forecast_active(now, LEASE)
+            if (
+                (receipt.usage_class == Usage.DIAGNOSTIC and live_priority(now))
+                or (
+                    receipt.usage_class == Usage.SATELLITE_BACKFILL
+                    and morning_forecast_active(now, LEASE)
+                )
+                or (self.meter.request_points is not None and update_windows(now, PROVIDER_REQUEST))
             ):
                 result = "live_priority"
             final = self.meter.clock()
@@ -161,10 +176,15 @@ def fetch_outage_light(
             road = onward
 
 
-def centre_run_meter(access: Access) -> DatabaseExchangeMeter:
+def centre_run_meter(
+    access: Access,
+    *,
+    purpose: str = "centre_run",
+    points: list[tuple[float, float]] | None = None,
+) -> DatabaseExchangeMeter:
     # Low priority would yield to the morning's work, which can last through the only hours in
     # which a run is there.
-    return DatabaseExchangeMeter(access, Usage.MORNING, timezone.now, purpose="centre_run")
+    return DatabaseExchangeMeter(access, Usage.MORNING, timezone.now, purpose, points)
 
 
 def diagnostic_meter(access: Access, clock: Callable[[], datetime]) -> DatabaseExchangeMeter:

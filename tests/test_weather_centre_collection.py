@@ -16,7 +16,7 @@ from pytest_django import DjangoAssertNumQueries
 from pyracast.background.failures import Deferrals
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
-from pyracast.weather_centres import collection, reads
+from pyracast.weather_centres import collection, point_history, reads
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reading import content
 from pyracast.weather_centres.reading.child import MOST_ICON_SECONDS, MOST_SECONDS, ReadRun
@@ -54,6 +54,7 @@ def silent_weather_centres(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(collection, "_deferred", Deferrals(collection.RETRY_AFTER))
     monkeypatch.setattr(collection, "_tries", Counter())
     monkeypatch.setattr(collection, "HISTORY_DAYS", 3)
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 3)
 
 
 @pytest.fixture
@@ -96,7 +97,7 @@ class Roads:
         points: list[tuple[float, float]],
         *,
         seconds: float,
-        wait: bool,
+        wait: bool = False,
     ) -> ReadRun:
         self.asked.append((road, round(seconds), wait))
         self.points = points
@@ -120,6 +121,8 @@ def keep(run: Run, *, gap: str = "", before_look: timedelta = 5 * MINUTE) -> Non
     row = collection._row(run, Road.AWS, answer(run, before_look=before_look))
     if gap:
         row = CentreRun(source=run.source, starts_at=run.starts_at, day=run.day, gap=gap)
+    if run.source in (Source.CLOUD_LAYERS, Source.WEATHERNEXT):
+        row.layout = {"points": [[38.81, 29.94]]}
     row.read_at = timezone.now()
     row.save()
 
@@ -145,7 +148,7 @@ def test_night_collects_the_day_ahead_first_and_then_the_days_before() -> None:
     ]
     assert found[4:7] == [morning_run(before), ensemble_run(before), evening_run(before)]
     assert {run.day for run in found} == {DAY - timedelta(days=back) for back in range(4)}
-    assert [run.source for run in found].count(Source.CLOUD_LAYERS) == 2
+    assert [run.source for run in found].count(Source.CLOUD_LAYERS) == 4
     assert [run.source for run in found].count(Source.WEATHERNEXT) == 4
 
 
@@ -253,16 +256,15 @@ def test_question_for_the_next_run_costs_the_same_with_more_runs_kept(
     for run in [None, *runs_from(NIGHT)[:4]]:
         if run:
             keep(run)
-        with django_assert_num_queries(6):
+        with django_assert_num_queries(8):
             assert collection.dispatch_centre_run(MagicMock(), now=NIGHT) == 1
 
 
 @pytest.mark.usefixtures("feed")
-def test_old_run_that_was_not_read_rests_an_hour() -> None:
+def test_old_run_that_was_not_read_rests_an_hour(monkeypatch: pytest.MonkeyPatch) -> None:
     old = morning_run(DAY - timedelta(days=3))
-    for run in runs_from(NIGHT):
-        if run != old:
-            keep(run)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([old]))
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
 
     assert collection.dispatch_centre_run(MagicMock(), now=NIGHT) == 1
     assert collection.dispatch_centre_run(MagicMock(), now=NIGHT + timedelta(minutes=59)) == 0
@@ -488,7 +490,16 @@ def test_wait_for_the_database_counts_against_the_last_look(
 def test_clouds_are_read_at_the_points_of_the_plants(
     at: Callable[[datetime], None], roads: Callable[..., Roads]
 ) -> None:
-    asked = roads(aws=answer(cloud_run(DAY)))
+    received = answer(cloud_run(DAY))
+    asked = roads(
+        aws=ReadRun(
+            received.published_at,
+            received.first_seen_at,
+            received.downloaded_bytes,
+            {**received.layout, "points": [[38.81, 29.94]]},
+            received.content,
+        )
+    )
     at(EVENING)
 
     deliver(cloud_run(DAY))
@@ -516,7 +527,7 @@ def test_german_run_is_read_before_the_update_window(clock: str, expected: bool)
 
 @pytest.mark.usefixtures("feed")
 def test_german_run_comes_before_the_days_before_and_rests_after_each_reading() -> None:
-    for run in (ensemble_run(DAY), evening_run(DAY), cloud_run(DAY)):
+    for run in (ensemble_run(DAY), evening_run(DAY), cloud_run(DAY), *weathernext_runs(DAY)):
         keep(run)
 
     sent = []

@@ -11,4 +11,6 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("plants", "0001_initial"),
     ("regions", "0001_initial"),
     ("weather_centres", "0001_initial"),
+    ("hosted_weather", "0002_point_history"),
+    ("weather_centres", "0002_point_history"),
 )
