@@ -7,7 +7,7 @@ import httpx
 import pytest
 from django.contrib.admin.models import LogEntry
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection, transaction
 from django.urls import reverse
 from django.utils import timezone
 
@@ -796,6 +796,16 @@ def test_history_turn_stays_on_paid_when_free_hits_monthly_limit(
     weather.answer = weather_answer
     weather.slice(load.pk)
     assert [req.url.host.startswith("customer-") for _, req in weather.requests] == [True, True]
+
+
+def test_the_database_starts_free_satellite_charges_as_an_empty_list() -> None:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT column_default FROM information_schema.columns "
+            "WHERE table_name = %s AND column_name = 'free_satellite_charges'",
+            [WeatherService._meta.db_table],
+        )
+        assert cursor.fetchone() == ("'[]'::jsonb",)
 
 
 def test_free_satellite_charges_count_for_full_rolling_windows_and_prune_after_24h(

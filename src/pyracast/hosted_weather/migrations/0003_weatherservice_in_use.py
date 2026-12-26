@@ -22,6 +22,8 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="weatherservice",
             name="free_satellite_charges",
-            field=models.JSONField(db_default=models.Value([]), default=list),
+            field=models.JSONField(
+                db_default=models.Value([], output_field=models.JSONField()), default=list
+            ),
         ),
     ]
