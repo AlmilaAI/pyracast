@@ -159,6 +159,7 @@ function resolveKupstField(
         beyondTolerance: energy(c.beyondToleranceMwh),
         price: energyPrice(c.price),
         amount: proseMoney(c.amount),
+        amountExact: money(c.amount),
         amountWithoutFloor: proseMoney(wf.amount),
     };
     return Object.hasOwn(map, field)
