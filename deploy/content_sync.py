@@ -47,7 +47,11 @@ def _open(url: str, *, allow_local: bool, **kwargs: Any) -> Any:
         raise SyncError(f"Refused URL scheme or host: {url}")
     headers = {"User-Agent": "pyracast-content-sync/1", **kwargs.pop("headers", {})}
     req = urllib.request.Request(url, headers=headers, **kwargs)  # noqa: S310 -- Checked above.
-    return urllib.request.urlopen(req, timeout=HTTP_TIMEOUT)  # noqa: S310 -- Checked above.
+    try:
+        return urllib.request.urlopen(req, timeout=HTTP_TIMEOUT)  # noqa: S310 -- Checked above.
+    except urllib.error.HTTPError as err:
+        err.close()
+        raise
 
 
 def _fetch(
@@ -71,11 +75,8 @@ def _fetch(
                 out.flush()
                 os.fsync(out.fileno())
             return b"", total, hasher.hexdigest()
-    except SyncError:
-        raise
     except urllib.error.HTTPError as err:
         code = err.code
-        err.close()
         transient = code in (408, 429) or code >= 500 or (dest is None and code == 404)
         raise SyncError(f"HTTP {code} fetching {url}", transient=transient) from None
     except (urllib.error.URLError, TimeoutError, OSError) as err:
@@ -217,7 +218,7 @@ def _notify_indexnow(
                 (x.split("=", 1)[1].strip() for x in lines if x.startswith("SITE_ADDRESS=")), None
             )
         key = (release_dir / "indexnow-key.txt").read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return
     before, after = _index(prev)[1], _index(cur)[1]
     paths = {p for p, h in after.items() if before.get(p) != h} | (set(before) - set(after))
@@ -329,8 +330,6 @@ def sync(
                     previous = _read_bundle((root / "current").resolve(strict=True))
                 except (OSError, SyncError):
                     previous = None
-                if _is_served(root, target):
-                    raise SyncError(f"Refusing to delete served release {seq}")
                 shutil.rmtree(target, ignore_errors=True)
                 _fsync_dir(staging)
                 os.replace(staging, target)
@@ -341,9 +340,8 @@ def sync(
                 dirs = sorted(
                     (int(e.name), e) for e in releases.iterdir() if e.is_dir() and e.name.isdigit()
                 )
-                for old_seq, old_path in dirs[:-KEEP_RELEASES]:
-                    if old_seq != seq and not _is_served(root, old_path):
-                        shutil.rmtree(old_path, ignore_errors=True)
+                for old_path in {path for _, path in dirs[:-KEEP_RELEASES]} - {target}:
+                    shutil.rmtree(old_path, ignore_errors=True)
             finally:
                 archive.unlink(missing_ok=True)
                 shutil.rmtree(staging, ignore_errors=True)
