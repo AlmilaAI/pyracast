@@ -6,6 +6,8 @@ import re
 import shlex
 import subprocess
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 
 IMAGE_PACKAGES = {
     "BACKEND_IMAGE": "backend",
@@ -83,32 +85,36 @@ def current_images(project: str, zone: str, instance: str, repository: str) -> d
     return parse_current_images(payload, repository)
 
 
+def _pin(image: str, project: str) -> None:
+    package, _, digest = image.partition("@")
+    tag = package + ":production"
+    subprocess.run(
+        [
+            "gcloud",
+            "artifacts",
+            "docker",
+            "tags",
+            "add",
+            image,
+            tag,
+            f"--project={project}",
+            "--quiet",
+        ],
+        check=True,
+        timeout=120,
+    )
+    actual = subprocess.check_output(
+        ["docker", "buildx", "imagetools", "inspect", tag, "--format", "{{.Manifest.Digest}}"],
+        text=True,
+        timeout=120,
+    ).strip()
+    if actual != digest:
+        raise ValueError(f"Production retention tag does not match {package}.")
+
+
 def pin_images(images: dict[str, str], project: str) -> None:
-    for image in images.values():
-        package, _, digest = image.partition("@")
-        tag = package + ":production"
-        subprocess.run(
-            [
-                "gcloud",
-                "artifacts",
-                "docker",
-                "tags",
-                "add",
-                image,
-                tag,
-                f"--project={project}",
-                "--quiet",
-            ],
-            check=True,
-            timeout=120,
-        )
-        actual = subprocess.check_output(
-            ["docker", "buildx", "imagetools", "inspect", tag, "--format", "{{.Manifest.Digest}}"],
-            text=True,
-            timeout=120,
-        ).strip()
-        if actual != digest:
-            raise ValueError(f"Production retention tag does not match {package}.")
+    with ThreadPoolExecutor(max_workers=len(IMAGE_PACKAGES)) as pool:
+        list(pool.map(partial(_pin, project=project), images.values()))
 
 
 def main(arguments: Sequence[str] | None = None) -> None:

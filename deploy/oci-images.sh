@@ -23,6 +23,28 @@ load_image() {
   [[ "$(docker image inspect "pyracast-$image:ci" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" == "$revision" ]]
 }
 
+registry_holds() {
+  local actual
+  actual=$(docker run "${options[@]}" "$skopeo" inspect --authfile /credentials/auth.json \
+    --raw "docker://$registry/$1@$2" | sha256sum | cut -d ' ' -f 1) && [[ "sha256:$actual" == "$2" ]]
+}
+
+publish_image() {
+  local image=$1 expected
+  expected=$(jq -er --arg image "$image" '.images[$image].digest' "$directory/images.json")
+  [[ "$expected" =~ ^sha256:[0-9a-f]{64}$ ]]
+  if registry_holds "$image" "$expected" 2>/dev/null; then
+    echo "The registry already has $image at $expected."
+  else
+    docker run "${options[@]}" "$skopeo" copy --all --preserve-digests \
+      --authfile /credentials/auth.json --digestfile "/credentials/$image.digest" \
+      "oci-archive:/images/$image.oci.tar" "docker://$registry/$image:$revision"
+    [[ "$(cat "$credentials/$image.digest")" == "$expected" ]]
+    registry_holds "$image" "$expected"
+  fi
+  printf '%s_IMAGE=%s/%s@%s\n' "${image^^}" "$registry" "$image" "$expected" >"$credentials/$image.env"
+}
+
 case "$mode" in
   load)
     loads=()
@@ -43,18 +65,16 @@ case "$mode" in
     printf '%s' "$REGISTRY_ACCESS_TOKEN" | docker run -i "${options[@]}" "$skopeo" login \
       --authfile /credentials/auth.json --username oauth2accesstoken --password-stdin "${registry%%/*}"
     unset REGISTRY_ACCESS_TOKEN
+    publishes=()
     for image in backend web gateway postgres rabbitmq; do
-      expected=$(jq -er --arg image "$image" '.images[$image].digest' "$directory/images.json")
-      [[ "$expected" =~ ^sha256:[0-9a-f]{64}$ ]]
-      docker run "${options[@]}" "$skopeo" copy --all --preserve-digests \
-        --authfile /credentials/auth.json --digestfile "/credentials/$image.digest" \
-        "oci-archive:/images/$image.oci.tar" "docker://$registry/$image:$revision"
-      [[ "$(cat "$credentials/$image.digest")" == "$expected" ]]
-      actual=$(docker run "${options[@]}" "$skopeo" inspect --authfile /credentials/auth.json \
-        --raw "docker://$registry/$image@$expected" | sha256sum | cut -d ' ' -f 1)
-      [[ "sha256:$actual" == "$expected" ]]
-      printf '%s_IMAGE=%s/%s@%s\n' "${image^^}" "$registry" "$image" "$expected" >> "${GITHUB_ENV:?}"
+      publish_image "$image" &
+      publishes+=("$!")
     done
+    # Every copy ends before the script does; a failed one leaves the image list unwritten.
+    failed=0
+    for publish in "${publishes[@]}"; do wait "$publish" || failed=1; done
+    (( failed == 0 ))
+    cat "$credentials"/*.env >> "${GITHUB_ENV:?}"
     ;;
   *) echo 'Expected load or publish.' >&2; exit 2 ;;
 esac

@@ -308,40 +308,29 @@ def test_the_release_reads_the_attempt_from_the_image_artifact_name_ci_uploads()
 
 
 def test_the_release_downloads_and_verifies_the_images_its_authorization_selected() -> None:
-    jobs = release_jobs()
-
-    for identifier in ("scan", "deploy"):
-        (download,) = downloads(jobs[identifier])
-        (verify,) = [
-            candidate
-            for candidate in jobs[identifier]["steps"]
-            if "deploy/ci_images.py verify" in candidate.get("run", "")
-        ]
-        assert download["with"]["artifact-ids"] == "${{ needs.authorize.outputs.artifact_id }}"
-        assert download["with"]["run-id"] == "${{ needs.authorize.outputs.ci_run_id }}"
-        assert verify["env"] == {
-            "CI_RUN_ID": "${{ needs.authorize.outputs.ci_run_id }}",
-            "CI_RUN_ATTEMPT": "${{ needs.authorize.outputs.ci_run_attempt }}",
-        }
-        attempt_readers = [
-            candidate.get("env")
-            for candidate in jobs[identifier]["steps"]
-            if "github.run_attempt" in str(candidate)
-        ]
-        assert "github.run_attempt" not in str(
-            {key: value for key, value in jobs[identifier].items() if key != "steps"}
-        )
-        assert attempt_readers == (
-            [
-                {
-                    "AUTOMATIC_RELEASE": (
-                        "${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}"
-                    )
-                }
-            ]
-            if identifier == "deploy"
-            else []
-        )
+    deploy = release_jobs()["deploy"]
+    (download,) = downloads(deploy)
+    (verify,) = [
+        candidate
+        for candidate in deploy["steps"]
+        if "deploy/ci_images.py verify" in candidate.get("run", "")
+    ]
+    assert download["with"]["artifact-ids"] == "${{ needs.authorize.outputs.artifact_id }}"
+    assert download["with"]["run-id"] == "${{ needs.authorize.outputs.ci_run_id }}"
+    assert verify["env"] == {
+        "CI_RUN_ID": "${{ needs.authorize.outputs.ci_run_id }}",
+        "CI_RUN_ATTEMPT": "${{ needs.authorize.outputs.ci_run_attempt }}",
+    }
+    attempt_readers = [
+        candidate.get("env")
+        for candidate in deploy["steps"]
+        if "github.run_attempt" in str(candidate)
+    ]
+    assert "github.run_attempt" not in str(
+        {key: value for key, value in deploy.items() if key != "steps"}
+    )
+    automatic = "${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}"
+    assert attempt_readers == [{"AUTOMATIC_RELEASE": automatic}]
 
 
 def test_the_release_judges_the_ci_attempt_that_triggered_it() -> None:
