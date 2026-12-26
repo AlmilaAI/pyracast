@@ -96,6 +96,11 @@ async function asMember(
 async function openWizard(page: Page) {
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant", exact: true }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Plant name", { exact: true }).fill("West plant");
     await page.getByLabel("Latitude (°)").fill("37");
     await page.getByLabel("Longitude (°)").fill("31");
@@ -825,6 +830,11 @@ test("pasting a coordinate pair into latitude fills both fields", async ({
     await mockApi(page, { empty: true });
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant", exact: true }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await expect(
         page.getByText(
             "In a map app, press and hold the middle of the panels, then copy the two numbers and paste them here.",
@@ -1101,6 +1111,11 @@ test("a pasted single number with a decimal comma is not split into a pair", asy
     await mockApi(page, { empty: true });
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant", exact: true }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     const latitude = page.getByLabel("Latitude (°)");
     await latitude.focus();
     expect(await paste(latitude, "41,0082")).toBe(true);
@@ -1356,6 +1371,7 @@ async function enter(field: Locator, text: string, entry: Entry) {
 const labels = {
     en: {
         addPlant: "Add plant",
+        manual: "My plant is not listed or has no licence",
         name: "Plant name",
         latitude: "Latitude (°)",
         longitude: "Longitude (°)",
@@ -1372,6 +1388,7 @@ const labels = {
     },
     tr: {
         addPlant: "Santral ekle",
+        manual: "Santralim listede yok veya lisanssız",
         name: "Santral adı",
         latitude: "Enlem (°)",
         longitude: "Boylam (°)",
@@ -1415,6 +1432,9 @@ for (const language of ["en", "tr"] as const)
                     await page.goto("/app/");
                     await page
                         .getByRole("button", { name: text.addPlant })
+                        .click();
+                    await page
+                        .getByRole("button", { name: text.manual })
                         .click();
                     await page
                         .getByLabel(text.name, { exact: true })

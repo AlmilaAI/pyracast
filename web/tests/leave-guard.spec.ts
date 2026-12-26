@@ -883,6 +883,11 @@ test("the plant wizard skips the leave prompt when a browser draft is stored and
     );
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant", exact: true }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     expect(await asks(page)).toBe(false);
     await page.getByLabel("Plant name", { exact: true }).fill("West plant");
     await page.getByLabel("Latitude (°)").fill("37");
@@ -909,6 +914,11 @@ test("the plant wizard skips the leave prompt when a browser draft is stored and
     );
     await page.goto("/app/w/1/");
     await page.getByRole("button", { name: "Add plant", exact: true }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Plant name", { exact: true }).fill("West plant");
     await page.getByLabel("Latitude (°)").fill("37");
     await page.getByLabel("Longitude (°)").fill("31");
@@ -929,6 +939,11 @@ test("a plant the wizard created opens in the page without a question", async ({
     const sites = await holdSites(page);
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant", exact: true }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Plant name", { exact: true }).fill("West plant");
     await page.getByLabel("Latitude (°)").fill("37");
     await page.getByLabel("Longitude (°)").fill("31");
@@ -1006,6 +1021,11 @@ test("a plant the wizard restored opens in the page without a question", async (
     const sites = await holdSites(page);
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant", exact: true }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Plant name", { exact: true }).fill("Again");
     await page.getByLabel("Latitude (°)").fill(String(region.latitude));
     await page.getByLabel("Longitude (°)").fill(String(region.longitude));

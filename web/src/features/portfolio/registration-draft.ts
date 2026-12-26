@@ -10,7 +10,8 @@ export {
 } from "./registration-draft-clear";
 export type { StorageLike } from "./registration-draft-clear";
 
-type DraftStep = "where" | "mount" | "licence" | "size" | "review";
+export type DraftStep =
+    "find" | "found" | "where" | "mount" | "licence" | "size" | "review";
 export type PowerUnit = "kW" | "MW";
 
 export type MountCardValue = "roof" | "ground_fixed" | "tracker" | "other";
@@ -30,6 +31,7 @@ export type RegistrationLicenceValue =
     "licensed" | "unlicensed_own_site" | "unlicensed_all_grid";
 export type RegistrationSellerValue =
     "self" | "aggregator" | "other" | "not_sure";
+export type RegistrationSchemeValue = "market" | "yekdem" | "yeka" | "other";
 export type ZeroExportDeviceValue = "no" | "yes" | "not_sure";
 export type SiteEquipmentValue =
     "none" | "storage" | "other_generation" | "both";
@@ -57,6 +59,9 @@ export type DraftAnswers = {
     seller: RegistrationSellerValue | "";
     seller_other: string;
     eic: string;
+    eic_registered_name: string;
+    scheme: RegistrationSchemeValue | "";
+    scheme_ends_on: string;
     dc_capacity_text: string;
     permitted_power_mode: "enter" | "not_sure" | "";
     permitted_power_text: string;
@@ -75,6 +80,13 @@ export type DraftOverride = {
     thermal_class?: "freestanding" | "semi_integrated" | "insulated";
 };
 
+export type FoundPlantMeta = {
+    registeredName: string;
+    province: string;
+    publicFields: string[];
+    missingKeys: string[];
+};
+
 export type RegistrationDraft = {
     step: DraftStep;
     checkedLocation: { latitude: number; longitude: number } | null;
@@ -83,6 +95,7 @@ export type RegistrationDraft = {
     answers: DraftAnswers;
     overrides: DraftOverride[];
     inverterCapacityMw?: number;
+    foundPlant?: FoundPlantMeta;
 };
 
 export type ReviewCorrections = Pick<
@@ -93,11 +106,13 @@ export type ReviewCorrections = Pick<
 export type DraftPayload = RegistrationDraft & { sessionTag: string };
 
 export type StoredDraft = DraftPayload & {
-    version: 1;
+    version: 2;
 };
 
-const DRAFT_VERSION = 1;
+const DRAFT_VERSION = 2;
 const VALID_STEPS: ReadonlySet<string> = new Set<DraftStep>([
+    "find",
+    "found",
     "where",
     "mount",
     "licence",
@@ -123,6 +138,22 @@ function isObject(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isStringArray(value: unknown): value is string[] {
+    return (
+        Array.isArray(value) && value.every((item) => typeof item === "string")
+    );
+}
+
+function isValidFoundPlant(value: unknown): value is FoundPlantMeta {
+    if (!isObject(value)) return false;
+    return (
+        typeof value.registeredName === "string" &&
+        typeof value.province === "string" &&
+        isStringArray(value.publicFields) &&
+        isStringArray(value.missingKeys)
+    );
+}
+
 function isValidDraft(value: unknown): value is StoredDraft {
     if (!isObject(value)) return false;
     if (value.version !== DRAFT_VERSION) return false;
@@ -140,6 +171,10 @@ function isValidDraft(value: unknown): value is StoredDraft {
         value.inverterCapacityMw !== undefined &&
         typeof value.inverterCapacityMw !== "number"
     )
+        return false;
+    if (value.foundPlant !== undefined && !isValidFoundPlant(value.foundPlant))
+        return false;
+    if (value.step === "found" && !isValidFoundPlant(value.foundPlant))
         return false;
     if (value.checkedLocation !== null) {
         if (
@@ -163,6 +198,9 @@ function isValidDraft(value: unknown): value is StoredDraft {
         "seller",
         "seller_other",
         "eic",
+        "eic_registered_name",
+        "scheme",
+        "scheme_ends_on",
         "dc_capacity_text",
         "permitted_power_mode",
         "permitted_power_text",

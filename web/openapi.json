@@ -10816,6 +10816,119 @@
                 },
                 "required": ["issued_at", "slot_at"]
             },
+            "KnownPlantFactsOutput": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true
+                    },
+                    "province": {
+                        "type": "string",
+                        "readOnly": true,
+                        "nullable": true
+                    },
+                    "latitude": {
+                        "type": "number",
+                        "format": "double",
+                        "readOnly": true,
+                        "nullable": true
+                    },
+                    "longitude": {
+                        "type": "number",
+                        "format": "double",
+                        "readOnly": true,
+                        "nullable": true
+                    },
+                    "mount_card": {
+                        "readOnly": true,
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MountCardEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "direction": {
+                        "readOnly": true,
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/PanelDirectionEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "dc_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "readOnly": true,
+                        "nullable": true
+                    },
+                    "permitted_power_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "readOnly": true,
+                        "nullable": true
+                    },
+                    "production_start": {
+                        "type": "string",
+                        "format": "date",
+                        "readOnly": true,
+                        "nullable": true
+                    },
+                    "seller": {
+                        "readOnly": true,
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SellerKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "scheme": {
+                        "readOnly": true,
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SchemeKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "scheme_ends_on": {
+                        "type": "string",
+                        "format": "date",
+                        "readOnly": true,
+                        "nullable": true
+                    }
+                },
+                "required": [
+                    "dc_capacity_mw",
+                    "direction",
+                    "latitude",
+                    "longitude",
+                    "mount_card",
+                    "name",
+                    "permitted_power_mw",
+                    "production_start",
+                    "province",
+                    "scheme",
+                    "scheme_ends_on",
+                    "seller"
+                ]
+            },
             "LanguageEnum": {
                 "enum": ["en", "tr"],
                 "type": "string",
@@ -12956,6 +13069,28 @@
                         "type": "string",
                         "description": "16 characters once spaces and invisible characters are removed; letters are upper-cased."
                     },
+                    "eic_registered_name": {
+                        "type": "string",
+                        "nullable": true,
+                        "default": "",
+                        "maxLength": 300
+                    },
+                    "scheme": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SchemeKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "scheme_ends_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
                     "dc_capacity_mw": {
                         "type": "number",
                         "format": "double",
@@ -14813,9 +14948,18 @@
                     "code": {
                         "type": "string",
                         "readOnly": true
+                    },
+                    "known_facts": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/KnownPlantFactsOutput"
+                            }
+                        ],
+                        "readOnly": true,
+                        "nullable": true
                     }
                 },
-                "required": ["code", "name"]
+                "required": ["code", "known_facts", "name"]
             },
             "RegisteredPlantsOutput": {
                 "type": "object",
@@ -14826,12 +14970,12 @@
                             "$ref": "#/components/schemas/RegisteredPlantOutput"
                         },
                         "readOnly": true,
-                        "description": "The closest names first, at most 8."
+                        "description": "The closest name or code matches first, at most 8."
                     },
                     "more": {
                         "type": "boolean",
                         "readOnly": true,
-                        "description": "Further plants have this name too."
+                        "description": "Further plants match this search too."
                     },
                     "list_held": {
                         "type": "boolean",
@@ -16083,6 +16227,28 @@
                         "type": "string",
                         "description": "16 characters once spaces and invisible characters are removed; letters are upper-cased."
                     },
+                    "eic_registered_name": {
+                        "type": "string",
+                        "nullable": true,
+                        "default": "",
+                        "maxLength": 300
+                    },
+                    "scheme": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SchemeKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "scheme_ends_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    },
                     "dc_capacity_mw": {
                         "type": "number",
                         "format": "double",
@@ -16198,6 +16364,28 @@
                     "eic": {
                         "type": "string",
                         "description": "16 characters once spaces and invisible characters are removed; letters are upper-cased."
+                    },
+                    "eic_registered_name": {
+                        "type": "string",
+                        "nullable": true,
+                        "default": "",
+                        "maxLength": 300
+                    },
+                    "scheme": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/SchemeKindEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "scheme_ends_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
                     },
                     "dc_capacity_mw": {
                         "type": "number",

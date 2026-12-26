@@ -512,6 +512,13 @@ for (const language of ["en", "tr"] as const) {
         await page
             .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
             .click();
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Santralim listede yok veya lisanssız"
+                    : "My plant is not listed or has no licence",
+            })
+            .click();
 
         // Screen 1: Where
         await expect(
@@ -705,6 +712,13 @@ for (const language of ["en", "tr"] as const) {
         await page
             .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
             .click();
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Santralim listede yok veya lisanssız"
+                    : "My plant is not listed or has no licence",
+            })
+            .click();
         await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("40.9");
         await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("29.1");
         await page
@@ -887,6 +901,13 @@ for (const language of ["en", "tr"] as const) {
 
         await page
             .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+            .click();
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Santralim listede yok veya lisanssız"
+                    : "My plant is not listed or has no licence",
+            })
             .click();
         await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("40.8");
         await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("29.2");
@@ -1099,6 +1120,11 @@ test("Review preview gating, compass-word direction correction, tilt override an
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.5");
     await page.getByLabel("Longitude (°)").fill("32.5");
     await page
@@ -1198,6 +1224,11 @@ test("draft survives reload, clears on Start over and sign-out, and never writes
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.5");
     await page.getByLabel("Longitude (°)").fill("32.5");
     await page.getByLabel("Plant name", { exact: true }).fill("Draft Plant");
@@ -1237,6 +1268,11 @@ test("draft survives reload, clears on Start over and sign-out, and never writes
     await setupRegistrationMock(page, { supportVisit: true });
     await page.goto("/app/w/1/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.5");
     await page.getByLabel("Longitude (°)").fill("32.5");
     await page.getByLabel("Plant name", { exact: true }).fill("Visit Plant");
@@ -1335,6 +1371,11 @@ test("keyboard-only full flow, 320 px reflow, 200 % text resize, 44 px targets a
     await page.setViewportSize({ width: 320, height: 700 });
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
 
     const checkReflowAndA11y = async () => {
         expect(
@@ -1455,6 +1496,11 @@ test("V1, V3, V7, V8, V11: honest several-directions notice, inline refresh keep
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.5");
     await page.getByLabel("Longitude (°)").fill("32.5");
     await page.getByLabel("Plant name", { exact: true }).fill("Review Polish");
@@ -1572,6 +1618,11 @@ test("pending page distinguishes the agreement from the assumed inverter and met
     // 1. Unlicensed own-site plant: V2 + V8 badge consistency on Pending page.
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("40.9");
     await page.getByLabel("Longitude (°)").fill("29.1");
     await page.getByLabel("Plant name", { exact: true }).fill("Own Site Badge");
@@ -1636,6 +1687,11 @@ test("a missing market code has one Add action after sending", async ({
     await setupRegistrationMock(page);
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("39.1");
     await page.getByLabel("Longitude (°)").fill("33.1");
     await page.getByLabel("Plant name", { exact: true }).fill("Licensed NoEIC");
@@ -1678,6 +1734,11 @@ test("a stored power with two readings returns to its step and sends the one cho
     const calls = await setupRegistrationMock(page);
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("39.1");
     await page.getByLabel("Longitude (°)").fill("33.1");
     await page.getByLabel("Plant name", { exact: true }).fill("Two Readings");
@@ -1736,6 +1797,11 @@ test("pending mounting and power refusals both identify their date", async ({
     await setupRegistrationMock(page);
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("37.4");
     await page.getByLabel("Longitude (°)").fill("30.4");
     await page
@@ -1827,6 +1893,11 @@ test("wizard validation, warnings, east-west share override, preview 400 jump, s
     await page.setViewportSize({ width: 1280, height: 844 });
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
 
     // Step 1 empty validation.
     await page.getByRole("button", { name: "Continue" }).click();
@@ -2043,6 +2114,13 @@ for (const lang of ["en", "tr"] as const) {
         await page
             .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
             .click();
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Santralim listede yok veya lisanssız"
+                    : "My plant is not listed or has no licence",
+            })
+            .click();
         await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("39.5");
         await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("33.5");
         await page
@@ -2139,6 +2217,11 @@ test("undeclared direction shows not known yet instead of assumed South on revie
     await page.goto("/app/");
 
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.5");
     await page.getByLabel("Longitude (°)").fill("32.5");
     await page.getByLabel("Plant name", { exact: true }).fill("Multi Face");
@@ -2211,6 +2294,11 @@ test("unknown agreement or licence power names the administrator's question once
     await page.goto("/app/");
 
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.6");
     await page.getByLabel("Longitude (°)").fill("32.6");
     await page
@@ -2268,6 +2356,11 @@ test("failed inline override refresh keeps the entered value on the row and expl
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.7");
     await page.getByLabel("Longitude (°)").fill("32.7");
     await page
@@ -2317,6 +2410,11 @@ test("changing mount card from land to roof from Review keeps MW and sends megaw
     await page.goto("/app/");
 
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.8");
     await page.getByLabel("Longitude (°)").fill("32.8");
     await page
@@ -2371,6 +2469,11 @@ test("changing mount card from roof to tracker from Review keeps kW and sends me
     await page.goto("/app/");
 
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.9");
     await page.getByLabel("Longitude (°)").fill("32.9");
     await page
@@ -2425,6 +2528,11 @@ test("reloading a draft after changing mount card from Review keeps the power un
     await page.goto("/app/");
 
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.8");
     await page.getByLabel("Longitude (°)").fill("32.8");
     await page
@@ -2483,6 +2591,11 @@ test("starting over resets power fields so choosing roof preselects kW again", a
     await page.goto("/app/");
 
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("39.0");
     await page.getByLabel("Longitude (°)").fill("33.0");
     await page.getByLabel("Plant name", { exact: true }).fill("Reset Check");
@@ -2495,6 +2608,11 @@ test("starting over resets power fields so choosing roof preselects kW again", a
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel("Panel power (DC)").fill("5");
     await page.getByRole("button", { name: "Start over" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("39.0");
     await page.getByLabel("Longitude (°)").fill("33.0");
     await page.getByLabel("Plant name", { exact: true }).fill("After Reset");
@@ -2521,6 +2639,13 @@ for (const lang of ["en", "tr"] as const) {
 
         await page
             .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+            .click();
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Santralim listede yok veya lisanssız"
+                    : "My plant is not listed or has no licence",
+            })
             .click();
         await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("38.6");
         await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("32.6");
@@ -2705,6 +2830,11 @@ test("new plant arrival survives a full-document navigation after a dismissed le
     await page.goto("/app/w/1/");
 
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("39.4");
     await page.getByLabel("Longitude (°)").fill("33.4");
     await page
@@ -2787,6 +2917,11 @@ test("failed compass direction correction keeps entered direction across row, Se
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.7");
     await page.getByLabel("Longitude (°)").fill("32.7");
     await page
@@ -2885,6 +3020,11 @@ test("abandoned arrival marker clears after failed refresh navigation and does n
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/app/w/1/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.6");
     await page.getByLabel("Longitude (°)").fill("32.6");
     await page
@@ -3036,6 +3176,13 @@ for (const language of ["en", "tr"] as const) {
         await page
             .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
             .click();
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Santralim listede yok veya lisanssız"
+                    : "My plant is not listed or has no licence",
+            })
+            .click();
         await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("40.8");
         await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("29.2");
         await page
@@ -3134,6 +3281,13 @@ for (const language of ["en", "tr"] as const) {
         await page
             .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
             .click();
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Santralim listede yok veya lisanssız"
+                    : "My plant is not listed or has no licence",
+            })
+            .click();
         await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("38.9");
         await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("32.9");
         await page
@@ -3205,6 +3359,13 @@ for (const language of ["en", "tr"] as const) {
         await page.goto("/app/w/1/");
         await page
             .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+            .click();
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Santralim listede yok veya lisanssız"
+                    : "My plant is not listed or has no licence",
+            })
             .click();
         await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("38.4");
         await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("32.4");
@@ -3326,6 +3487,13 @@ for (const language of ["en", "tr"] as const) {
         await page.goto("/app/w/1/");
         await page
             .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+            .click();
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Santralim listede yok veya lisanssız"
+                    : "My plant is not listed or has no licence",
+            })
             .click();
         await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("40.9");
         await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("29.1");
@@ -3478,6 +3646,13 @@ for (const language of ["en", "tr"] as const) {
         await page.goto("/app/w/1/");
         await page
             .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+            .click();
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Santralim listede yok veya lisanssız"
+                    : "My plant is not listed or has no licence",
+            })
             .click();
         await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("40.9");
         await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("29.1");
@@ -3637,6 +3812,13 @@ for (const language of ["en", "tr"] as const) {
                 })
                 .click();
             await page
+                .getByRole("button", {
+                    name: tr
+                        ? "Santralim listede yok veya lisanssız"
+                        : "My plant is not listed or has no licence",
+                })
+                .click();
+            await page
                 .getByLabel(tr ? "Enlem (°)" : "Latitude (°)")
                 .fill("40.9");
             await page
@@ -3736,6 +3918,13 @@ for (const language of ["en", "tr"] as const) {
         await page.goto("/app/w/1/");
         await page
             .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+            .click();
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Santralim listede yok veya lisanssız"
+                    : "My plant is not listed or has no licence",
+            })
             .click();
         await page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)").fill("38.5");
         await page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)").fill("32.5");
@@ -3854,6 +4043,11 @@ test("unlicensed 14 MW land plant typed in MW keeps MWp on Review and switches t
     await setupRegistrationMock(page, { language: "en" });
     await page.goto("/app/w/1/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.5");
     await page.getByLabel("Longitude (°)").fill("33.2");
     await page
@@ -3904,6 +4098,11 @@ test("licensed 1 MW roof plant typed in kW keeps kWp on Review and switches to M
     await setupRegistrationMock(page, { language: "en" });
     await page.goto("/app/w/1/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("40.9");
     await page.getByLabel("Longitude (°)").fill("29.3");
     await page
@@ -3945,6 +4144,11 @@ test("licensed 1 MW roof plant typed in kW keeps kWp on Review and switches to M
 async function openReview(page: Page, direction: RegExp) {
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.5");
     await page.getByLabel("Longitude (°)").fill("32.5");
     await page.getByLabel("Plant name", { exact: true }).fill("Typed value");
@@ -4147,6 +4351,11 @@ test("sending one plant keeps the plant being registered in another tab", async 
         await tab.goto("/app/w/1/");
     }
     const start = async (tab: Page, name: string) => {
+        await tab
+            .getByRole("button", {
+                name: "My plant is not listed or has no licence",
+            })
+            .click();
         await tab.getByLabel("Latitude (°)").fill("38.5");
         await tab.getByLabel("Longitude (°)").fill("32.5");
         await tab.getByLabel("Plant name", { exact: true }).fill(name);
@@ -4213,6 +4422,11 @@ test("discarding a draft another tab replaced keeps the newer one", async ({
     };
     await other.goto("/app/w/1/");
     await other.getByRole("button", { name: "Add plant" }).click();
+    await other
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await type("Plant A");
 
     await page.goto("/app/w/1/");
@@ -4235,6 +4449,11 @@ test("discarding a draft another tab replaced keeps the newer one", async ({
 async function openOwnSiteReview(page: Page, agreementKw: string | null) {
     await page.goto("/app/w/1/");
     await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Latitude (°)").fill("38.5");
     await page.getByLabel("Longitude (°)").fill("32.5");
     await page.getByLabel("Plant name", { exact: true }).fill("Factory roof");
@@ -4414,6 +4633,13 @@ for (const language of ["en", "tr"] as const) {
         await page
             .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
             .first()
+            .click();
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Santralim listede yok veya lisanssız"
+                    : "My plant is not listed or has no licence",
+            })
             .click();
 
         await page

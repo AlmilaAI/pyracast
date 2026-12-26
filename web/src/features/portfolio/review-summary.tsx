@@ -24,6 +24,7 @@ import {
     type ForecastReason,
 } from "@/features/plant/forecast-notice";
 import { decimalValue } from "./decimal";
+import { normalizeEic } from "./eic";
 import {
     REGISTRATION_ANSWER_ROW_ORDER,
     REGISTRATION_ASSUMED_ROW_ORDER,
@@ -1351,6 +1352,16 @@ export function ReviewSummary({
                                 : t("reviewFooter")}
                         </p>
                     )}
+                    {answers.licence_choice === "licensed" &&
+                        normalizeEic(answers.eic) &&
+                        answers.eic_registered_name.trim() && (
+                            <Notice>
+                                {t("eicConsentNotice", {
+                                    code: normalizeEic(answers.eic),
+                                    name: answers.eic_registered_name.trim(),
+                                })}
+                            </Notice>
+                        )}
                 </>
             )}
         </div>

@@ -1,0 +1,435 @@
+import { accessibilityViolations } from "./support/accessibility";
+import { expect, test, type Page } from "./support/test";
+import {
+    accountWith,
+    licensed100MwUnits,
+    mockApi,
+    paged,
+    plant,
+    region,
+    sessionIdentity,
+    unlicensed800KwUnits,
+} from "./support/workspace";
+
+const HAMAL_EIC = "40W0000000123055";
+const PARTIAL_EIC = "40W0000000137661";
+
+type MockHit = {
+    name: string;
+    code: string;
+    known_facts: {
+        name: string | null;
+        province: string | null;
+        latitude: number | null;
+        longitude: number | null;
+        mount_card: string | null;
+        direction: string | null;
+        dc_capacity_mw: number | null;
+        permitted_power_mw: number | null;
+        production_start: string | null;
+        seller: string | null;
+        scheme: string | null;
+        scheme_ends_on: string | null;
+    } | null;
+};
+
+const HAMAL_HIT: MockHit = {
+    name: "HAMAL GES",
+    code: HAMAL_EIC,
+    known_facts: {
+        name: "Hamal GES",
+        province: "Sivas",
+        latitude: 39.0938,
+        longitude: 37.3327,
+        mount_card: "ground_fixed",
+        direction: "south",
+        dc_capacity_mw: 10.9,
+        permitted_power_mw: 9.0,
+        production_start: "2018-08-01",
+        seller: "aggregator",
+        scheme: "yekdem",
+        scheme_ends_on: "2028-12-31",
+    },
+};
+
+const PARTIAL_HIT: MockHit = {
+    name: "RA GÜNEŞ MARDİN GES",
+    code: PARTIAL_EIC,
+    known_facts: {
+        name: "Mardin GES",
+        province: "Mardin",
+        latitude: 37.2699,
+        longitude: 40.7519,
+        mount_card: "ground_fixed",
+        direction: null,
+        dc_capacity_mw: null,
+        permitted_power_mw: 8.974,
+        production_start: "2019-10-18",
+        seller: "self",
+        scheme: null,
+        scheme_ends_on: null,
+    },
+};
+
+function previewResponse(body: Record<string, unknown>) {
+    const isLicensed = body.licence_choice === "licensed";
+    const isOwnSite = body.licence_choice === "unlicensed_own_site";
+    const isTracker = body.mount_card === "tracker";
+    const permitted =
+        typeof body.permitted_power_mw === "number"
+            ? body.permitted_power_mw
+            : null;
+    return {
+        timezone: "Europe/Istanbul",
+        measurement_basis: isOwnSite ? "ac_generation" : "net_export",
+        measurement_basis_source: "assumed",
+        arrays: [
+            isTracker
+                ? {
+                      position: 1,
+                      dc_share: "1.000000",
+                      placement: "ground",
+                      mount: "single_axis",
+                      tilt: null,
+                      azimuth: null,
+                      axis_azimuth: 180,
+                      gcr: 0.45,
+                      max_angle: 55,
+                      backtrack: true,
+                      other_description: "",
+                      bifacial: null,
+                      bifaciality: null,
+                      gamma_pdc: -0.0035,
+                      thermal_class: "freestanding",
+                      field_sources: { placement: "assumed" },
+                  }
+                : {
+                      position: 1,
+                      dc_share: "1.000000",
+                      placement: body.mount_card === "roof" ? "roof" : "ground",
+                      mount: "fixed",
+                      tilt: body.mount_card === "roof" ? 10 : 31,
+                      azimuth: 180,
+                      axis_azimuth: null,
+                      gcr: null,
+                      max_angle: null,
+                      backtrack: null,
+                      other_description: "",
+                      bifacial: null,
+                      bifaciality: null,
+                      gamma_pdc: -0.0035,
+                      thermal_class:
+                          body.mount_card === "roof"
+                              ? "semi_integrated"
+                              : "freestanding",
+                      field_sources: { tilt: "assumed" },
+                  },
+        ],
+        inverter_capacity_mw: isOwnSite ? permitted : null,
+        inverter_capacity_source: isOwnSite && permitted ? "assumed" : null,
+        export_limit_mw: isOwnSite ? null : permitted,
+        seller: isLicensed ? (body.seller ?? "self") : "incumbent_supplier",
+        seller_source: isLicensed && body.seller ? "declared" : "assumed",
+        grid_level: isLicensed ? null : "distribution",
+        grid_level_source: isLicensed ? null : "assumed",
+        forecast_reasons: [],
+        not_known: [],
+        warnings: [],
+    };
+}
+
+async function openOnboarding(
+    page: Page,
+    {
+        language = "en",
+        hits = [HAMAL_HIT],
+    }: { language?: "en" | "tr"; hits?: MockHit[] } = {},
+) {
+    const tr = language === "tr";
+    const submitted: Array<Record<string, unknown>> = [];
+    const account = await mockApi(page);
+    account.current = accountWith({ language_preference: language });
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: {
+                ...sessionIdentity(account.current),
+                language,
+                session_tag: "eic3-tag-1",
+            },
+        }),
+    );
+    await page.route("**/api/tenants/1/sites/", (route) => {
+        if (route.request().method() === "GET") {
+            return route.fulfill({ json: paged([]) });
+        }
+        const body = route.request().postDataJSON() as Record<string, unknown>;
+        submitted.push(body);
+        const plantName = typeof body.name === "string" ? body.name : "Plant";
+        return route.fulfill({
+            status: 201,
+            json: {
+                ...region,
+                id: 99,
+                name: plantName,
+                latitude: Number(body.latitude ?? 39),
+                longitude: Number(body.longitude ?? 37),
+                status: "pending",
+                plant: {
+                    ...plant,
+                    id: 199,
+                    region_id: 99,
+                    name: plantName,
+                    current_configuration: null,
+                    display_units:
+                        body.licence_choice === "licensed"
+                            ? licensed100MwUnits
+                            : unlicensed800KwUnits,
+                },
+            },
+        });
+    });
+    await page.route("**/api/tenants/1/sites/location-check/", (route) =>
+        route.fulfill({ status: 204 }),
+    );
+    await page.route("**/api/tenants/1/sites/preview/", (route) =>
+        route.fulfill({
+            json: previewResponse(
+                route.request().postDataJSON() as Record<string, unknown>,
+            ),
+        }),
+    );
+    await page.route("**/api/tenants/1/registered-plants/?*", (route) => {
+        const url = new URL(route.request().url());
+        const q = (url.searchParams.get("name") ?? "").toLowerCase();
+        const matching = hits.filter((hit) => {
+            const code = hit.code.toLowerCase();
+            const name = hit.name.toLowerCase();
+            const friendly = (hit.known_facts?.name ?? "").toLowerCase();
+            return (
+                code.includes(q.replace(/\s+/g, "")) ||
+                name.includes(q) ||
+                friendly.includes(q)
+            );
+        });
+        return route.fulfill({
+            json: { plants: matching, more: false, list_held: true },
+        });
+    });
+    await page.route("**/api/tenants/1/trash/regions/", (route) =>
+        route.fulfill({ json: paged([]) }),
+    );
+    await page.goto("/app/");
+    await page
+        .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+        .click();
+    await expect(
+        page.getByRole("heading", {
+            name: tr ? "Hangi santral?" : "Which plant?",
+        }),
+    ).toBeVisible();
+    return { submitted };
+}
+
+for (const language of ["en", "tr"] as const) {
+    const tr = language === "tr";
+
+    test(`short way finds by EIC code, shows mounting visual, edits inline and submits with consent (${language})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const { submitted } = await openOnboarding(page, { language });
+
+        await page
+            .getByRole("searchbox", {
+                name: tr
+                    ? "Santral adı veya EIC kodu"
+                    : "Plant name or EIC code",
+            })
+            .fill(HAMAL_EIC);
+        const resultButton = page.getByRole("button", {
+            name: /Hamal GES/,
+        });
+        await expect(resultButton).toBeVisible();
+        await resultButton.click();
+
+        await expect(
+            page.getByRole("heading", {
+                name: tr ? "Santralinizi bulduk" : "We found your plant",
+            }),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Sabit paneller, Güney yönüne bakıyor; hareket etmez."
+                    : "Fixed panels facing South; they do not move.",
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(
+                tr
+                    ? `Bu santrali göndererek ${HAMAL_EIC} (HAMAL GES) kodunu onaylar ve Pyracast'in bu santralin üretim ile plan verilerini piyasadan okumasına izin verirsiniz.`
+                    : `By sending this plant, you confirm ${HAMAL_EIC} (HAMAL GES) and allow Pyracast to read this plant's production and plans from the exchange.`,
+            ),
+        ).toBeVisible();
+
+        // Change mounting in place from fixed south to tracker.
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Değiştir: Paneller nasıl duruyor"
+                    : "Change: How the panels stand",
+            })
+            .click();
+        await page
+            .getByRole("radio", {
+                name: tr ? "Arazide, güneşi izleyen" : "On land, sun-tracking",
+            })
+            .check();
+        await page.getByRole("button", { name: tr ? "Tamam" : "Done" }).click();
+        await expect(
+            page.getByText(
+                tr
+                    ? "Sıralar kuzey–güney uzanır, gün boyu doğudan batıya döner."
+                    : "Rows run north–south and turn east to west with the sun.",
+            ),
+        ).toBeVisible();
+
+        // No horizontal overflow at 390 px and zero axe accessibility violations.
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+        expect(await accessibilityViolations(page)).toEqual([]);
+
+        await page
+            .getByRole("button", {
+                name: tr ? "Onaya gönder" : "Send for approval",
+            })
+            .click();
+        await expect.poll(() => submitted.length).toBe(1);
+        expect(submitted[0]).toMatchObject({
+            name: "Hamal GES",
+            mount_card: "tracker",
+            licence_choice: "licensed",
+            seller: "aggregator",
+            eic: HAMAL_EIC,
+            eic_registered_name: "HAMAL GES",
+            scheme: "yekdem",
+            scheme_ends_on: "2028-12-31",
+            dc_capacity_mw: 10.9,
+            permitted_power_mw: 9,
+            production_start: "2018-08-01",
+        });
+    });
+}
+
+test("partial known facts highlights only missing fields with reasons and allows unknown scheme", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const { submitted } = await openOnboarding(page, { hits: [PARTIAL_HIT] });
+
+    await page
+        .getByRole("searchbox", { name: "Plant name or EIC code" })
+        .fill("Mardin");
+    await page.getByRole("button", { name: /Mardin GES/ }).click();
+
+    await expect(
+        page.getByRole("heading", { name: "We found your plant" }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("heading", { name: "Still needed" }),
+    ).toBeVisible();
+    await expect(
+        page.getByText(
+            "Sets the morning and evening production curve; a wrong direction causes large errors.",
+        ),
+    ).toBeVisible();
+    await expect(
+        page.getByText("Sets the plant's peak output on clear days."),
+    ).toBeVisible();
+
+    await page.getByRole("radio", { name: "South", exact: true }).check();
+    await page.getByLabel("Panel power (DC)").fill("10.8");
+    await page.getByRole("button", { name: "Send for approval" }).click();
+
+    await expect.poll(() => submitted.length).toBe(1);
+    expect(submitted[0]).toMatchObject({
+        name: "Mardin GES",
+        mount_card: "ground_fixed",
+        direction: "south",
+        dc_capacity_mw: 10.8,
+        permitted_power_mw: 8.974,
+        eic: PARTIAL_EIC,
+        eic_registered_name: "RA GÜNEŞ MARDİN GES",
+    });
+    expect(submitted[0]).not.toHaveProperty("scheme");
+});
+
+test("unlisted or unlicensed roof plant completes today's 5-step flow at 390 px", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const { submitted } = await openOnboarding(page);
+
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
+
+    // Step 1: Where
+    await expect(page.getByText("Step 1 of 5")).toBeVisible();
+    await page.getByLabel("Latitude (°)").fill("40.2");
+    await page.getByLabel("Longitude (°)").fill("29.1");
+    await page.getByLabel("Plant name", { exact: true }).fill("Bursa Roof");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Step 2: Mount
+    await expect(page.getByText("Step 2 of 5")).toBeVisible();
+    await page.getByRole("radio", { name: "On a roof" }).check();
+    await page.getByRole("radio", { name: "South", exact: true }).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Step 3: Licence
+    await expect(page.getByText("Step 3 of 5")).toBeVisible();
+    await page
+        .getByRole("radio", {
+            name: /Unlicensed, its own site uses the energy first/,
+        })
+        .check();
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Step 4: Size
+    await expect(page.getByText("Step 4 of 5")).toBeVisible();
+    await page.getByLabel("Panel power (DC)").fill("800");
+    await page.getByRole("radio", { name: "Enter power (kW)" }).check();
+    await page.getByLabel("Power in the connection agreement").fill("750");
+    await page.getByRole("radio", { name: "No", exact: true }).first().check();
+    await page
+        .getByLabel("When did the plant start producing?")
+        .fill("2024-05-01");
+    await page.getByRole("button", { name: "Continue" }).click();
+
+    // Step 5: Review
+    await expect(page.getByText("Step 5 of 5")).toBeVisible();
+    expect(
+        await page.evaluate(
+            () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+    ).toBe(true);
+    await page.getByRole("button", { name: "Send for approval" }).click();
+
+    await expect.poll(() => submitted.length).toBe(1);
+    expect(submitted[0]).toMatchObject({
+        name: "Bursa Roof",
+        mount_card: "roof",
+        direction: "south",
+        licence_choice: "unlicensed_own_site",
+        dc_capacity_mw: 0.8,
+        permitted_power_mw: 0.75,
+        zero_export_device: "no",
+        production_start: "2024-05-01",
+    });
+});

@@ -37,6 +37,7 @@ import { BinnedPlantOffer, type BinOffer } from "./binned-plant-offer";
 import { ChoiceCards } from "./choice-cards";
 import { CoordinateField } from "./coordinate-field";
 import { useDraftCopy } from "./draft-copy";
+import { FoundPlantReview } from "./found-plant-review";
 import {
     ambiguousPower,
     decimalPowerText,
@@ -45,8 +46,11 @@ import {
     powerToMw,
     refusalTarget,
     unplacedFields,
+    type WizardStep,
 } from "./onboarding-steps";
+import { normalizeEic } from "./eic";
 import { PlantCodeEntry } from "./plant-code-entry";
+import { PlantFindStep, type RegisteredPlantHit } from "./plant-find-step";
 import { NumberWithUnit, PowerAnswer, PowerUnitSwitch } from "./power-answer";
 import {
     clearCreatedPlantArrivalFor,
@@ -113,7 +117,7 @@ function holderOf(error: unknown): number | null {
 
 function emptyDraft(existing?: Site): RegistrationDraft {
     return {
-        step: existing ? "mount" : "where",
+        step: existing ? "mount" : "find",
         checkedLocation: null,
         powerUnit: "MW",
         powerUnitExplicit: false,
@@ -128,6 +132,9 @@ function emptyDraft(existing?: Site): RegistrationDraft {
             seller: "",
             seller_other: "",
             eic: "",
+            eic_registered_name: "",
+            scheme: "",
+            scheme_ends_on: "",
             dc_capacity_text: "",
             permitted_power_mode: "",
             permitted_power_text: "",
@@ -271,8 +278,11 @@ export function PlantOnboarding({
         () => ({ overrides, inverterCapacityMw }),
         [overrides, inverterCapacityMw],
     );
-    const currentStep = draft.step;
-    const step = steps.indexOf(currentStep);
+    const currentStep: WizardStep = draft.step;
+    const step =
+        currentStep === "find" || currentStep === "found"
+            ? -1
+            : steps.indexOf(currentStep);
     const [coordResetKey, setCoordResetKey] = useState(0);
     const [eicResetKey, setEicResetKey] = useState(0);
     const [entered, setEntered] = useState(() => Boolean(initialDraft));
@@ -388,24 +398,26 @@ export function PlantOnboarding({
             errorAlert.current?.focus();
     }, [status, existing]);
 
+    const moveStep = useCallback((target: WizardStep, field?: string) => {
+        if (target !== "review" && target !== "found") {
+            setPreviewResult(null);
+            setLastPreview(null);
+            setReviewEditor((editor) =>
+                editor.kind !== "none" && editor.edited ? editor : NO_EDITOR,
+            );
+        }
+        setDraft((current) => ({ ...current, step: target }));
+        setLocalErrors({});
+        setFocusRequest((prev) => ({ field, seq: (prev?.seq ?? 0) + 1 }));
+    }, []);
+
     const move = useCallback(
         (next: number, field?: string) => {
             const target = steps[next];
             if (!target) return;
-            if (target !== "review") {
-                setPreviewResult(null);
-                setLastPreview(null);
-                setReviewEditor((editor) =>
-                    editor.kind !== "none" && editor.edited
-                        ? editor
-                        : NO_EDITOR,
-                );
-            }
-            setDraft((current) => ({ ...current, step: target }));
-            setLocalErrors({});
-            setFocusRequest((prev) => ({ field, seq: (prev?.seq ?? 0) + 1 }));
+            moveStep(target, field);
         },
-        [steps],
+        [steps, moveStep],
     );
 
     const refuse = useCallback(
@@ -413,11 +425,12 @@ export function PlantOnboarding({
             const refused = error instanceof ApiError ? error.fields : {};
             const holder = holderOf(error);
             setStatus({ kind: "error", stage, error, fields: refused, holder });
+            if (draft.step === "found") return;
             const target = refusalTarget(Object.keys(refused), !!existing);
             if (holder !== null && !existing) move(0);
             else if (target) move(target.step, target.field);
         },
-        [existing, move],
+        [draft.step, existing, move],
     );
 
     const parsedLocation = useMemo(() => {
@@ -448,9 +461,10 @@ export function PlantOnboarding({
     );
 
     const awaitsPreview =
-        currentStep === "review" &&
+        (currentStep === "review" || currentStep === "found") &&
         status.kind !== "saving" &&
         status.kind !== "saved" &&
+        previewBody !== null &&
         previewResult?.key !== previewKey;
 
     useEffect(() => {
@@ -488,7 +502,7 @@ export function PlantOnboarding({
     }, [awaitsPreview, previewBody, previewKey, tenant, refuse]);
 
     const preview: PreviewState =
-        currentStep !== "review" || !previewKey
+        (currentStep !== "review" && currentStep !== "found") || !previewKey
             ? { kind: "idle" }
             : previewResult?.key === previewKey
               ? previewResult.outcome.kind === "ready"
@@ -575,9 +589,22 @@ export function PlantOnboarding({
         if (status.kind === "error") setStatus({ kind: "idle" });
     }
 
-    function updateAnswers(patch: Partial<DraftAnswers>) {
+    function updateAnswers(patch: Partial<DraftAnswers>, editedKey?: string) {
         changeDraft((current) => ({
             answers: { ...current.answers, ...patch },
+            ...(patch.latitude !== undefined || patch.longitude !== undefined
+                ? { checkedLocation: null }
+                : {}),
+            ...(editedKey && current.foundPlant
+                ? {
+                      foundPlant: {
+                          ...current.foundPlant,
+                          publicFields: current.foundPlant.publicFields.filter(
+                              (key) => key !== editedKey,
+                          ),
+                      },
+                  }
+                : {}),
         }));
         clearErrors();
     }
@@ -601,6 +628,17 @@ export function PlantOnboarding({
                     mount_other: next === "other" ? answers.mount_other : "",
                 },
                 overrides: [],
+                ...(current.foundPlant
+                    ? {
+                          foundPlant: {
+                              ...current.foundPlant,
+                              publicFields:
+                                  current.foundPlant.publicFields.filter(
+                                      (key) => key !== "mount",
+                                  ),
+                          },
+                      }
+                    : {}),
                 ...(unitUndecided
                     ? { powerUnit: next === "roof" ? "kW" : "MW" }
                     : {}),
@@ -614,6 +652,16 @@ export function PlantOnboarding({
         changeDraft((current) => ({
             answers: { ...current.answers, direction },
             overrides: [],
+            ...(current.foundPlant
+                ? {
+                      foundPlant: {
+                          ...current.foundPlant,
+                          publicFields: current.foundPlant.publicFields.filter(
+                              (key) => key !== "mount",
+                          ),
+                      },
+                  }
+                : {}),
         }));
         clearErrors();
     }
@@ -622,12 +670,190 @@ export function PlantOnboarding({
         const licensed = next === "licensed";
         updateAnswers({
             licence_choice: next,
-            ...(licensed ? {} : { seller: "", seller_other: "", eic: "" }),
+            ...(licensed
+                ? {}
+                : {
+                      seller: "",
+                      seller_other: "",
+                      eic: "",
+                      eic_registered_name: "",
+                      scheme: "",
+                      scheme_ends_on: "",
+                  }),
             ...(next === "unlicensed_own_site"
                 ? {}
                 : { zero_export_device: "" }),
         });
         if (!licensed) setEicResetKey((key) => key + 1);
+    }
+
+    async function checkLocationInPlace(
+        place: { latitude: number; longitude: number },
+        declineRestore = false,
+    ): Promise<boolean> {
+        if (running.current) return false;
+        running.current = true;
+        setStatus({ kind: "checking" });
+        setOffer({ kind: "none" });
+        try {
+            if (!declineRestore && !existing) {
+                const rows = (await regions.reload()).results;
+                const binned = binnedAt(rows, place);
+                if (!open.current) return false;
+                if (binned) {
+                    setStatus({ kind: "idle" });
+                    setOffer({
+                        kind: "offered",
+                        ...binned,
+                        label: plantLabel(rows, binned.row),
+                    });
+                    return false;
+                }
+            }
+            if (checkedLocation && sameLocation(checkedLocation, place)) {
+                setStatus({ kind: "idle" });
+                return true;
+            }
+            await api.post("/api/tenants/{tenant_id}/sites/location-check/", {
+                path: { tenant_id: tenant },
+                body: place,
+            });
+            if (!open.current) return false;
+            setDraft((current) => ({ ...current, checkedLocation: place }));
+            setStatus({ kind: "idle" });
+            return true;
+        } catch (error) {
+            if (!open.current) return false;
+            refuse(error, "check");
+            return false;
+        } finally {
+            running.current = false;
+        }
+    }
+
+    function chooseRegisteredPlant(plant: RegisteredPlantHit) {
+        clearErrors();
+        setOffer({ kind: "none" });
+        setPreviewResult(null);
+        setLastPreview(null);
+        const facts = plant.known_facts;
+        if (!facts) {
+            const base = emptyDraft(existing);
+            setEntered(true);
+            setClearedDraft(null);
+            setDraft({
+                ...base,
+                step: "where",
+                answers: {
+                    ...base.answers,
+                    name: plant.name,
+                    licence_choice: "licensed",
+                    eic: plant.code,
+                    eic_registered_name: plant.name,
+                },
+            });
+            setEicResetKey((key) => key + 1);
+            setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1 }));
+            return;
+        }
+
+        const hasLocation = facts.latitude !== null && facts.longitude !== null;
+        const mountCard: MountCardValue | "" = facts.mount_card ?? "";
+        const direction: PanelDirectionValue | "" = facts.direction ?? "";
+        const seller = (
+            facts.seller === "self" ||
+            facts.seller === "aggregator" ||
+            facts.seller === "other"
+                ? facts.seller
+                : ""
+        ) as RegistrationSellerValue | "";
+        const scheme =
+            facts.scheme === "market" ||
+            facts.scheme === "yekdem" ||
+            facts.scheme === "yeka" ||
+            facts.scheme === "other"
+                ? facts.scheme
+                : "";
+
+        const publicFields: string[] = ["eic"];
+        if (facts.name) publicFields.push("name");
+        if (hasLocation) publicFields.push("location");
+        if (mountCard) publicFields.push("mount");
+        if (seller) publicFields.push("seller");
+        if (scheme) publicFields.push("scheme");
+        if (facts.dc_capacity_mw !== null) publicFields.push("dc_capacity_mw");
+        if (facts.permitted_power_mw !== null)
+            publicFields.push("permitted_power_mw");
+        if (facts.production_start) publicFields.push("production_start");
+
+        const missingKeys: string[] = [];
+        if (!hasLocation) missingKeys.push("location");
+        if (!mountCard) missingKeys.push("mount");
+        else if (
+            (mountCard === "roof" || mountCard === "ground_fixed") &&
+            !direction
+        )
+            missingKeys.push("direction");
+        if (facts.dc_capacity_mw === null) missingKeys.push("dc_capacity_mw");
+        if (facts.permitted_power_mw === null)
+            missingKeys.push("permitted_power_mw");
+        if (!facts.production_start) missingKeys.push("production_start");
+        if (!seller) missingKeys.push("seller");
+
+        const base = emptyDraft(existing);
+        const nextAnswers: DraftAnswers = {
+            ...base.answers,
+            name: facts.name ?? plant.name,
+            latitude: facts.latitude !== null ? String(facts.latitude) : "",
+            longitude: facts.longitude !== null ? String(facts.longitude) : "",
+            mount_card: mountCard,
+            direction,
+            licence_choice: "licensed",
+            seller,
+            eic: plant.code,
+            eic_registered_name: plant.name,
+            scheme,
+            scheme_ends_on: facts.scheme_ends_on ?? "",
+            dc_capacity_text:
+                facts.dc_capacity_mw !== null
+                    ? decimalPowerText(facts.dc_capacity_mw, "MW", locale)
+                    : "",
+            permitted_power_mode:
+                facts.permitted_power_mw !== null ? "enter" : "",
+            permitted_power_text:
+                facts.permitted_power_mw !== null
+                    ? decimalPowerText(facts.permitted_power_mw, "MW", locale)
+                    : "",
+            production_start: facts.production_start ?? "",
+            site_equipment: "none",
+        };
+        setEntered(true);
+        setClearedDraft(null);
+        setDraft({
+            step: "found",
+            checkedLocation: null,
+            powerUnit: "MW",
+            powerUnitExplicit: false,
+            answers: nextAnswers,
+            overrides: [],
+            foundPlant: {
+                registeredName: plant.name,
+                province: facts.province ?? "",
+                publicFields,
+                missingKeys,
+            },
+        });
+        setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1 }));
+        if (
+            hasLocation &&
+            facts.latitude !== null &&
+            facts.longitude !== null
+        ) {
+            void checkLocationInPlace({
+                latitude: canonicalCoordinate(facts.latitude),
+                longitude: canonicalCoordinate(facts.longitude),
+            });
+        }
     }
 
     function changePowerUnit(next: PowerUnit) {
@@ -644,7 +870,7 @@ export function PlantOnboarding({
         setReviewEditor(NO_EDITOR);
         setCoordResetKey((key) => key + 1);
         setEicResetKey((key) => key + 1);
-        move(steps.indexOf(next.step));
+        moveStep(next.step);
     }
 
     function startOver() {
@@ -783,8 +1009,30 @@ export function PlantOnboarding({
 
     async function handleSend() {
         if (running.current || busy) return;
-        if (preview.kind !== "ready" || preview.key !== previewKey) return;
-        const sent = review.current?.saveOpenEditor();
+        if (currentStep === "found") {
+            const errors = stepErrors("found", answers, answerContext);
+            const firstField = Object.keys(errors)[0];
+            if (firstField) {
+                setLocalErrors(errors);
+                focusFormField(firstField);
+                return;
+            }
+            if (
+                !existing &&
+                parsedLocation &&
+                (!checkedLocation ||
+                    !sameLocation(checkedLocation, parsedLocation))
+            ) {
+                const ok = await checkLocationInPlace(parsedLocation);
+                if (!ok) return;
+            }
+        } else if (preview.kind !== "ready" || preview.key !== previewKey) {
+            return;
+        }
+        const sent =
+            currentStep === "review"
+                ? review.current?.saveOpenEditor()
+                : corrections;
         if (!sent) return;
         const body = buildPlantBody(answers, powerUnit, sent, locale);
         if (!body) return;
@@ -922,10 +1170,16 @@ export function PlantOnboarding({
     const StepHeading = existing ? "h2" : "h3";
     const unplaced = unplacedFields(serverFields, !!existing, failure);
     const canSend =
-        !busy &&
-        preview.kind === "ready" &&
-        preview.key === previewKey &&
-        plantBody !== null;
+        currentStep === "found"
+            ? !busy &&
+              !checking &&
+              offer.kind === "none" &&
+              holder === null &&
+              !(previewBody !== null && preview.kind === "loading")
+            : !busy &&
+              preview.kind === "ready" &&
+              preview.key === previewKey &&
+              plantBody !== null;
 
     const stepHeadingText = t(`stepHeading.${currentStep}`);
     const locationDisplay = parsedLocation
@@ -1002,9 +1256,11 @@ export function PlantOnboarding({
                 </Notice>
             )}
 
-            <p className="eyebrow onboarding-step-count">
-                {t("stepOf", { step: step + 1, total: steps.length })}
-            </p>
+            {step >= 0 && (
+                <p className="eyebrow onboarding-step-count">
+                    {t("stepOf", { step: step + 1, total: steps.length })}
+                </p>
+            )}
 
             <StepHeading
                 ref={stepHeadingRef}
@@ -1027,7 +1283,13 @@ export function PlantOnboarding({
                 <BinnedPlantOffer
                     offer={offer}
                     onRestore={() => void restoreBinned()}
-                    onAddNew={() => void checkWhere(true)}
+                    onAddNew={() => {
+                        if (currentStep === "found" && parsedLocation) {
+                            void checkLocationInPlace(parsedLocation, true);
+                        } else {
+                            void checkWhere(true);
+                        }
+                    }}
                 />
             )}
 
@@ -1062,7 +1324,11 @@ export function PlantOnboarding({
                     noValidate
                     onSubmit={(event) => {
                         event.preventDefault();
-                        if (currentStep === "review") {
+                        if (currentStep === "find") return;
+                        if (
+                            currentStep === "review" ||
+                            currentStep === "found"
+                        ) {
                             void handleSend();
                         } else {
                             void handleContinue();
@@ -1070,6 +1336,55 @@ export function PlantOnboarding({
                     }}
                 >
                     <fieldset className="onboarding-fieldset" disabled={busy}>
+                        {currentStep === "find" && (
+                            <PlantFindStep
+                                tenant={tenant}
+                                onChoose={chooseRegisteredPlant}
+                                onManual={() => {
+                                    setClearedDraft(null);
+                                    moveStep("where");
+                                }}
+                            />
+                        )}
+
+                        {currentStep === "found" && draft.foundPlant && (
+                            <FoundPlantReview
+                                answers={answers}
+                                foundPlant={draft.foundPlant}
+                                powerUnit={powerUnit}
+                                preview={preview}
+                                corrections={corrections}
+                                fieldErrors={fieldErrors}
+                                locationDisplay={locationDisplay}
+                                today={today}
+                                dcHighWarning={dcHighWarning}
+                                permittedAboveWarning={permittedAboveWarning}
+                                dcReadings={powerReadings(
+                                    "dc_capacity_mw",
+                                    "dc_capacity_text",
+                                    dcUnit,
+                                )}
+                                permittedReadings={powerReadings(
+                                    "permitted_power_mw",
+                                    "permitted_power_text",
+                                    powerUnit,
+                                )}
+                                onUpdateAnswers={updateAnswers}
+                                onChangeMountCard={changeMountCard}
+                                onChangeDirection={changeDirection}
+                                onChangePowerUnit={changePowerUnit}
+                                onChangeCorrections={(next) =>
+                                    changeDraft(() => next)
+                                }
+                                onLocationDone={() => {
+                                    const place = typedLocation(
+                                        answersRef.current,
+                                    );
+                                    if (place) void checkLocationInPlace(place);
+                                }}
+                                onRetryPreview={() => setPreviewResult(null)}
+                            />
+                        )}
                         {currentStep === "where" && (
                             <div
                                 key={coordResetKey}
@@ -1247,7 +1562,22 @@ export function PlantOnboarding({
                                             hint={t("marketCodeHint")}
                                             validateInitial
                                             onValueChange={(eic) =>
-                                                updateAnswers({ eic })
+                                                updateAnswers({
+                                                    eic,
+                                                    ...(normalizeEic(eic) ===
+                                                    normalizeEic(answers.eic)
+                                                        ? {}
+                                                        : {
+                                                              eic_registered_name:
+                                                                  "",
+                                                          }),
+                                                })
+                                            }
+                                            onSelectRegistered={(plant) =>
+                                                updateAnswers({
+                                                    eic_registered_name:
+                                                        plant?.name ?? "",
+                                                })
                                             }
                                         />
                                     </>
@@ -1418,44 +1748,59 @@ export function PlantOnboarding({
                             />
                         )}
 
-                        <div className="button-group onboarding-actions">
-                            {step > 0 && (
-                                <button
-                                    type="button"
-                                    className="button secondary"
-                                    disabled={busy || checking}
-                                    onClick={() => {
-                                        setReturnToReview(false);
-                                        move(step - 1);
-                                    }}
-                                >
-                                    {t("back")}
-                                </button>
-                            )}
-                            {currentStep === "review" ? (
-                                <button
-                                    type="submit"
-                                    className="button"
-                                    disabled={!canSend}
-                                >
-                                    {saving
-                                        ? t("submitting")
-                                        : savesDetails
-                                          ? decision("saveConfiguration")
-                                          : t("submitPlantForApproval")}
-                                </button>
-                            ) : (
-                                <button
-                                    type="submit"
-                                    className="button"
-                                    disabled={busy || checking}
-                                >
-                                    {checking
-                                        ? t("checkingLocation")
-                                        : t("continue")}
-                                </button>
-                            )}
-                        </div>
+                        {currentStep !== "find" && (
+                            <div className="button-group onboarding-actions">
+                                {(step > 0 ||
+                                    currentStep === "found" ||
+                                    (!existing && currentStep === "where")) && (
+                                    <button
+                                        type="button"
+                                        className="button secondary"
+                                        disabled={busy || checking}
+                                        onClick={() => {
+                                            setReturnToReview(false);
+                                            setOffer({ kind: "none" });
+                                            clearErrors();
+                                            if (
+                                                currentStep === "found" ||
+                                                (!existing &&
+                                                    currentStep === "where")
+                                            ) {
+                                                moveStep("find");
+                                            } else {
+                                                move(step - 1);
+                                            }
+                                        }}
+                                    >
+                                        {t("back")}
+                                    </button>
+                                )}
+                                {currentStep === "review" ||
+                                currentStep === "found" ? (
+                                    <button
+                                        type="submit"
+                                        className="button"
+                                        disabled={!canSend}
+                                    >
+                                        {saving
+                                            ? t("submitting")
+                                            : savesDetails
+                                              ? decision("saveConfiguration")
+                                              : t("submitPlantForApproval")}
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="submit"
+                                        className="button"
+                                        disabled={busy || checking}
+                                    >
+                                        {checking
+                                            ? t("checkingLocation")
+                                            : t("continue")}
+                                    </button>
+                                )}
+                            </div>
+                        )}
                     </fieldset>
                 </form>
             </FieldErrors>
