@@ -427,6 +427,7 @@ jobs:
       - name: Leave the gateway image to the next CI runs
         if: &collected steps.support.outcome == 'success'
         continue-on-error: true
+        timeout-minutes: 3
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.support.outputs.gateway }}
@@ -438,6 +439,7 @@ jobs:
       - name: Leave the PostgreSQL image to the next CI runs
         if: *collected
         continue-on-error: true
+        timeout-minutes: 3
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.support.outputs.postgres }}
@@ -449,6 +451,7 @@ jobs:
       - name: Leave the RabbitMQ image to the next CI runs
         if: *collected
         continue-on-error: true
+        timeout-minutes: 3
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.support.outputs.rabbitmq }}

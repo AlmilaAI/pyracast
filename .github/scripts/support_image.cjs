@@ -26,12 +26,7 @@ const leftByRelease = async (github, repository, name) => {
 module.exports = async ({ github, context, core }, image) => {
   const folder = execFileSync('git', ['rev-parse', '--verify', `HEAD:deploy/${image}`], { encoding: 'utf8' }).trim();
   const name = `support-image-${image}-${folder}`;
-  let found = null;
-  try {
-    found = await leftByRelease(github, context.repo, name);
-  } catch (error) {
-    core.warning(`The releases could not be read: ${error.message}`);
-  }
+  const found = await leftByRelease(github, context.repo, name);
   if (found) {
     core.info(`Release run ${found.run} left ${name}.`);
     core.setOutput('run', found.run);

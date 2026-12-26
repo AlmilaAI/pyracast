@@ -1387,6 +1387,10 @@ def test_the_broker_rehearsal_builds_with_the_pinned_builder_of_the_release_imag
     assert checks["steps"].index(builder) < step_index(checks, IMAGE_CHECKS["broker-rollback"])
 
 
+FIND_RUNNING = "Find the support image that production runs"
+TAKE_RUNNING = "Take it from the release that left it"
+
+
 def test_a_failed_deployment_check_image_build_or_image_check_fails_the_run() -> None:
     jobs = ci_jobs()
 
@@ -1394,7 +1398,10 @@ def test_a_failed_deployment_check_image_build_or_image_check_fails_the_run() ->
         job = jobs[identifier]
         assert identifier in needed_jobs(jobs["ci_result"])
         assert "continue-on-error" not in job
-        assert all("continue-on-error" not in candidate for candidate in job["steps"])
+        excused = [
+            candidate["name"] for candidate in job["steps"] if "continue-on-error" in candidate
+        ]
+        assert excused == ([FIND_RUNNING, TAKE_RUNNING] if identifier == "image_build" else [])
 
 
 def image_build() -> dict[str, Any]:
@@ -1546,8 +1553,8 @@ def test_no_image_build_reads_or_writes_a_shared_cache() -> None:
 
 def test_a_support_image_is_taken_from_the_release_that_left_it_or_built() -> None:
     job = ci_jobs()["image_build"]
-    find = step(job, "Find the support image that production runs")
-    take = step(job, "Take it from the release that left it")
+    find = step(job, FIND_RUNNING)
+    take = step(job, TAKE_RUNNING)
     script = " ".join(find["with"]["script"].split())
     building = job["steps"][job["steps"].index(take) + 1 : step_index(job, "docker/build-push") + 1]
 
@@ -1569,7 +1576,7 @@ def test_a_support_image_is_taken_from_the_release_that_left_it_or_built() -> No
         "digest-mismatch": "error",
     }
     assert [candidate["if"] for candidate in building] == [
-        "steps.running.outputs.artifact == ''"
+        f"steps.{take['id']}.outcome != 'success'"
     ] * 3
 
 
@@ -1582,13 +1589,12 @@ const log = [];
 const github = { rest: { actions: {
   listWorkflowRuns: async options => {
     asked.push(options);
-    if (releases === null) throw new Error('bad gateway');
     return { data: { workflow_runs: releases } };
   },
   listWorkflowRunArtifacts: async ({ run_id: run }) => ({ data: { artifacts: left[run] ?? [] } }),
 } } };
 const core = {
-  info: line => log.push(line), notice: line => log.push(line), warning: line => log.push(line),
+  info: line => log.push(line), notice: line => log.push(line),
   setOutput: (name, value) => { outputs[name] = value; },
 };
 const context = { repo: { owner: 'AlmilaAI', repo: 'pyracast' } };
@@ -1624,7 +1630,6 @@ def release_run(identifier: int, **changes: object) -> dict[str, object]:
         ([release_run(3, head_branch="pr/other")], {3: {}}, None),
         ([release_run(3, conclusion="failure")], {3: {}}, None),
         ([], {}, None),
-        (None, {}, None),
     ],
     ids=[
         "newest",
@@ -1639,12 +1644,11 @@ def release_run(identifier: int, **changes: object) -> dict[str, object]:
         "another branch",
         "failed",
         "no release",
-        "unreadable",
     ],
 )
 def test_only_a_successful_release_from_main_hands_ci_the_image_of_the_same_folder(
     tmp_path: Path,
-    releases: list[dict[str, object]] | None,
+    releases: list[dict[str, object]],
     left: dict[int, dict[str, object]],
     found: int | None,
 ) -> None:
