@@ -298,10 +298,12 @@ def test_check_before_and_after_approval_both_connect_cleanly() -> None:
     verified1 = reviewed_market_code(plant1)
     assert verified1 is not None
     assert verified1.proposal_state == "accepted"
-    assert approve_region(
+    approved1 = approve_region(
         operator, plant1.region_id, timezone.now(), verified_market_code=verified1
     )
-    assert reconcile_production()
+    assert approved1
+    reconciled1 = reconcile_production()
+    assert reconciled1
     conn1 = EpiasConnection.objects.get(plant=plant1)
     assert conn1.enabled is True
     assert conn1.eic == HAMAL_EIC
@@ -330,10 +332,14 @@ def test_check_before_and_after_approval_both_connect_cleanly() -> None:
         reference="EÜ/1234",
         note="Verified licence document",
     )
-    assert approve_region(operator, plant2.region_id, timezone.now(), verified_market_code=None)
+    approved2 = approve_region(
+        operator, plant2.region_id, timezone.now(), verified_market_code=None
+    )
+    assert approved2
     # Now the background check and activation run after approval.
     reconcile_pending_proposals(now + timedelta(seconds=4))
-    assert reconcile_production()
+    reconciled2 = reconcile_production()
+    assert reconciled2
     proposal2.refresh_from_db()
     assert proposal2.resolution == ProposalResolution.CONNECTED
     assert proposal2.accepted_by_id == system.member.pk
@@ -715,8 +721,120 @@ def test_console_plant_page_renders_while_agreed_code_is_checking() -> None:
         reference="EÜ/12345",
         note="Verified before market check.",
     )
-    assert approve_region(system.admin, region_id, timezone.now(), verified_market_code=None)
+    approved = approve_region(system.admin, region_id, timezone.now(), verified_market_code=None)
+    assert approved
 
     approved_page = client.get(f"/admin/plants/{region_id}/")
     assert approved_page.status_code == 200
     assert "No production data yet (checking agreed market code)." in approved_page.content.decode()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_between_cycle_tick_dispatches_directory_refresh_when_list_is_missing() -> None:
+    from unittest.mock import MagicMock
+
+    system = make_system()
+    response = _post_site(system, _site_payload())
+    assert response.status_code == 201, response.content
+    plant = Plant.objects.get(pk=response.json()["plant"]["id"])
+    assert isinstance(workspace_code_state(plant).proposal, CheckingProposal)
+
+    refresh_actor = MagicMock()
+    actors = {
+        "send_outbound_mail": MagicMock(),
+        "send_outreach_mail": MagicMock(),
+        "refresh_market_directory": refresh_actor,
+    }
+    _publish_between_cycles(actors, MagicMock())
+    assert refresh_actor.send.call_count == 1
+    assert isinstance(workspace_code_state(plant).proposal, CheckingProposal)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_reconcile_pending_proposals_raises_when_proposal_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.background.failures import ItemsFailedError
+    from pyracast.metering import directory_reconcile
+
+    hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.REALTIME)
+    hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.SETTLEMENT)
+    system = make_system()
+    response = _post_site(system, _site_payload())
+    assert response.status_code == 201, response.content
+
+    def _boom(*_args: object) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(directory_reconcile, "_apply_proposal", _boom)
+    with pytest.raises(ItemsFailedError) as exc_info:
+        reconcile_pending_proposals(timezone.now() + timedelta(seconds=1))
+    assert exc_info.value.count == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_search_with_spaced_short_name_matches_name_without_code_match() -> None:
+    hold_directory([("G 1 GES", "G1", HAMAL_EIC)], DirectoryScope.REALTIME)
+    system = make_system()
+
+    response = _client(system.member).get(
+        f"/api/tenants/{system.tenant.pk}/registered-plants/",
+        {"name": "G 1"},
+    )
+    assert response.status_code == 200
+    assert [row["code"] for row in response.json()["plants"]] == [HAMAL_EIC]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_held_connection_prevents_auto_acceptance_of_agreed_proposal() -> None:
+    now = timezone.now()
+    hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.REALTIME)
+    hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.SETTLEMENT)
+    system = make_system()
+
+    response = _post_site(system, _site_payload())
+    assert response.status_code == 201, response.content
+    plant = Plant.objects.get(pk=response.json()["plant"]["id"])
+    from pyracast.plants.events import DisconnectCause
+
+    EpiasConnection.objects.create(
+        plant=plant,
+        eic=HAMAL_EIC,
+        name="HAMAL GES",
+        provider_plant_id=999999,
+        enabled=False,
+        disconnect_cause=DisconnectCause.OPERATOR,
+    )
+
+    reconcile_pending_proposals(now + timedelta(seconds=2))
+    proposal = PlantCodeProposal.objects.open().get(plant=plant)
+    assert proposal.accepted_at is None
+    assert isinstance(workspace_code_state(plant).proposal, NeedsReviewProposal)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_initial_regime_domain_rules_reject_invalid_scheme_and_end_date() -> None:
+    from pyracast.errors import DomainError
+    from pyracast.plants.models import LicenceKind, SchemeKind, SellerKind
+    from pyracast.plants.regime import InitialRegime, check_initial_regime
+
+    with pytest.raises(DomainError) as bad_scheme:
+        check_initial_regime(
+            InitialRegime(
+                licence_kind=LicenceKind.LICENSED,
+                seller=SellerKind.SELF,
+                scheme=SchemeKind.UNLICENSED_PURCHASE,
+            )
+        )
+    assert bad_scheme.value.field == "scheme"
+
+    with pytest.raises(DomainError) as bad_end:
+        check_initial_regime(
+            InitialRegime(
+                licence_kind=LicenceKind.LICENSED,
+                seller=SellerKind.SELF,
+                scheme=SchemeKind.MARKET,
+                scheme_ends_on=date(2028, 12, 31),
+            )
+        )
+    assert bad_end.value.field == "scheme_ends_on"

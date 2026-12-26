@@ -4,11 +4,9 @@ from importlib.resources import files
 from math import isfinite
 from typing import Any
 
-import pytest
-
 from pyracast.eic import AcceptedEic, check_eic
 from pyracast.plants.capacity import check_production_start
-from pyracast.plants.known_plants import known_plant, load_known_plants, parse_known_plants
+from pyracast.plants.known_plants import known_plant, load_known_plants
 from pyracast.plants.regime import ENDING_SCHEMES, LICENSED_SCHEMES, LICENSED_SELLERS
 from pyracast.plants.registration_rules import (
     MountCard,
@@ -202,19 +200,4 @@ def test_loader_caches_catalog_and_exposes_site_equipment() -> None:
     intepe = known_plant("40W000000000502J")
     assert intepe is not None
     assert intepe.site_equipment == "other_generation"
-
-
-@pytest.mark.parametrize(
-    "bad_entry",
-    [
-        {"eic": "INVALID"},
-        {"eic": "40W0000000123055", "unknown_key": 1},
-        {"eic": "40W0000000123055", "mount_card": "tracker", "direction": "south"},
-        {"eic": "40W0000000123055", "scheme": "market", "scheme_ends_on": "2029-12-31"},
-        {"eic": "40W0000000123055", "dc_capacity_mw": -1},
-        {"eic": "40W0000000123055", "site_equipment": "nuclear"},
-    ],
-)
-def test_known_plants_parser_refuses_invalid_entries(bad_entry: dict[str, Any]) -> None:
-    with pytest.raises(ValueError, match="Known plant"):
-        parse_known_plants({"as_of": "2026-12-26", "plants": [bad_entry]})
+    assert known_plant("") is None

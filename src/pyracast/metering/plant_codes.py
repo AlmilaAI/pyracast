@@ -403,7 +403,7 @@ def _complete_agreed_acceptance(
     if (
         realtime is None
         or proposal.accepted_at is not None
-        or proposal.agreed_by_id is None
+        or proposal.agreed_by is None
         or proposal.agreed_at is None
         or proposal.agreed_origin not in (ActingRole.WORKSPACE, ActingRole.SUPPORT_VISIT)
         or not proposal.agreed_registered_name.strip()
@@ -416,12 +416,9 @@ def _complete_agreed_acceptance(
     state = workspace_code_state(plant)
     if not isinstance(state.proposal, FoundProposal) or state.proposal.id != proposal.pk:
         return
-    agreed_by = proposal.agreed_by
-    if agreed_by is None:
-        return
     _record_acceptance(
         proposal,
-        ActedBy(agreed_by, ActingRole(proposal.agreed_origin)),
+        ActedBy(proposal.agreed_by, ActingRole(proposal.agreed_origin)),
         proposal.agreed_at,
         state.version,
         receipt_digest(state.version, state.proposal),
