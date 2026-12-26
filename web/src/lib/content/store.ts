@@ -10,6 +10,7 @@ import {
     MIN_SCHEMA_VERSION,
     SCHEMA_VERSION,
     type Block,
+    type ChartName,
     type ContentBundle,
     type GuideArticle,
     type PlainSection,
@@ -19,6 +20,7 @@ import {
     decimal,
     energy,
     energyPrice,
+    findImbalanceExampleInput,
     findKupstExampleInput,
     inlineToPlain,
     MISSING_RULE_NOTICE,
@@ -27,8 +29,17 @@ import {
     withFigures,
     type LocalFigureData,
 } from "@/lib/content/figures";
+import {
+    imbalanceExample,
+    imbalanceOfHour,
+    imbalanceRules,
+} from "@/lib/imbalance";
 import { kupstExample, kupstOfHour, kupstRules, planWindow } from "@/lib/kupst";
-import type { KupstExampleData, RuleData } from "@/lib/market-rules";
+import type {
+    ImbalanceExampleData,
+    KupstExampleData,
+    RuleData,
+} from "@/lib/market-rules";
 
 export function defaultContentRoot(): string {
     if (process.env.PYRACAST_CONTENT_DIR)
@@ -136,16 +147,40 @@ export function latestGuideUpdate(
 }
 
 function chartToPlain(
-    name: "kupst.hour" | "kupst.floor" | "plan.window",
+    name: ChartName,
     ruleData: RuleData,
     day: string,
     kupstInput?: KupstExampleData,
+    imbalanceInput?: ImbalanceExampleData,
 ): string {
     if (name === "plan.window") {
         const win = planWindow(ruleData.rules, day);
         return win
             ? `Saat ${win.deliveryAt} üretimi için GİP kapanışı ${win.closeAt}, son KGÜP güncellemesi ${win.deadlineAt} olur.`
             : MISSING_RULE_NOTICE;
+    }
+    if (name === "imbalance.hour") {
+        const computed = imbalanceExample(
+            ruleData.rules,
+            day,
+            imbalanceInput
+                ? {
+                      soldMwh: imbalanceInput.sold,
+                      producedMwh: imbalanceInput.actual,
+                      dayAheadPrice: imbalanceInput.ptf,
+                      systemMarginalPrice: imbalanceInput.smf,
+                      direction: imbalanceInput.direction,
+                      inGroup: imbalanceInput.group === "member",
+                  }
+                : undefined,
+        );
+        if (!computed) return MISSING_RULE_NOTICE;
+        const { settlement: s } = computed;
+        const action =
+            s.epiasDirection === "pays"
+                ? `EPİAŞ ${money(s.epiasAmount)} öder`
+                : `EPİAŞ ${money(s.epiasAmount)} keser`;
+        return `${energy(s.soldMwh)} satış ve ${energy(s.producedMwh)} üretimde ${action}. Gün öncesi karşılığı ${money(s.dayAheadAmount)}, net kayıp ${money(s.netLoss)}.`;
     }
     const computed = kupstExample(
         ruleData.rules,
@@ -177,6 +212,7 @@ function blockToPlain(
     day: string,
     local?: LocalFigureData,
     kupstInput?: KupstExampleData,
+    imbalanceInput?: ImbalanceExampleData,
 ): string {
     const text = (s: string) => withFigures(s, ruleData, day, local);
     const inline = (runs: Parameters<typeof inlineToPlain>[0], href = true) =>
@@ -199,6 +235,24 @@ function blockToPlain(
                 : text(block.alt);
         case "calc": {
             const title = text(block.title);
+            if (block.inputs.kind === "imbalance") {
+                const { sold, actual, ptf, smf, direction, group } =
+                    block.inputs;
+                const rules = imbalanceRules(ruleData.rules, direction, day);
+                if (!rules) return `${title}: ${MISSING_RULE_NOTICE}`;
+                const s = imbalanceOfHour(
+                    {
+                        soldMwh: sold,
+                        producedMwh: actual,
+                        dayAheadPrice: ptf,
+                        systemMarginalPrice: smf,
+                        direction,
+                        inGroup: group === "member",
+                    },
+                    rules,
+                );
+                return `${title}: ${energy(sold)} satış, ${energy(actual)} üretim, net kayıp ${money(s.netLoss)}.`;
+            }
             const rules = kupstRules(
                 ruleData.rules,
                 block.inputs.plant,
@@ -233,7 +287,13 @@ function blockToPlain(
                 .join("\n");
         }
         case "chart":
-            return chartToPlain(block.name, ruleData, day, kupstInput);
+            return chartToPlain(
+                block.name,
+                ruleData,
+                day,
+                kupstInput,
+                imbalanceInput,
+            );
         case "sources":
             return "";
     }
@@ -247,6 +307,7 @@ export function plainSectionsOf(
     const { path: url, market, language, updated, checked } = article.meta;
     const local = articleLocalData(article.meta);
     const kupstInput = findKupstExampleInput(article.meta, ruleData);
+    const imbalanceInput = findImbalanceExampleInput(article.meta, ruleData);
     const resolve = (s: string) => withFigures(s, ruleData, day, local);
     const base = {
         articleTitle: resolve(article.meta.title),
@@ -257,7 +318,16 @@ export function plainSectionsOf(
     };
     const join = (blocks: Block[]) =>
         blocks
-            .map((b) => blockToPlain(b, ruleData, day, local, kupstInput))
+            .map((b) =>
+                blockToPlain(
+                    b,
+                    ruleData,
+                    day,
+                    local,
+                    kupstInput,
+                    imbalanceInput,
+                ),
+            )
             .filter(Boolean)
             .join("\n\n");
     const out: PlainSection[] = [

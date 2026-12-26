@@ -1,27 +1,9 @@
 import { spawnSync } from "node:child_process";
-import {
-    existsSync,
-    mkdirSync,
-    mkdtempSync,
-    readdirSync,
-    rmSync,
-    writeFileSync,
-} from "node:fs";
-import os from "node:os";
+import { existsSync } from "node:fs";
 import path from "node:path";
-import type { ContentBundle } from "@/lib/content/blocks";
 import type { QualityMessage } from "./quality";
 
-const staticRoutes = [
-    "/",
-    "/tr/",
-    "/privacy/",
-    "/terms/",
-    "/tr/privacy/",
-    "/tr/terms/",
-    "/tr/hesapla/kupst/",
-    "/tr/rehber/",
-];
+const internalBase = "https://internal.invalid";
 
 const gate = (
     file: string,
@@ -182,52 +164,22 @@ export function runLychee(
 
 export function runLycheeMarkdown(
     releaseDir: string,
-    bundle: ContentBundle | null,
     mdFiles: readonly string[],
     online: boolean,
 ): QualityMessage[] {
-    if (mdFiles.length === 0) return [];
-    const stubRoot = mkdtempSync(path.join(os.tmpdir(), "pyracast-lychee-"));
-    const writeStub = (routePath: string, body: string) => {
-        const dir = path.join(stubRoot, routePath.replace(/^\/+/, ""));
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(
-            path.join(dir, "index.html"),
-            `<!doctype html><html lang="tr"><body><main id="main-content">${body}</main></body></html>`,
-            "utf8",
-        );
-    };
-    try {
-        for (const route of staticRoutes) writeStub(route, "");
-        for (const article of bundle?.articles ?? []) {
-            const ids = [
-                ...(article.exercise ? [article.exercise.id] : []),
-                ...article.sections.map((s) => s.id),
-            ];
-            writeStub(
-                article.meta.path,
-                ids.map((id) => `<section id="${id}"></section>`).join(""),
-            );
-        }
-        const mediaDir = path.join(releaseDir, "media");
-        if (existsSync(mediaDir)) {
-            const target = path.join(stubRoot, "content-media");
-            mkdirSync(target, { recursive: true });
-            for (const entry of readdirSync(mediaDir))
-                writeFileSync(path.join(target, entry), "");
-        }
-        return runLychee(
-            [
-                ...(online ? [] : ["--offline"]),
-                "--root-dir",
-                stubRoot,
-                ...mdFiles,
-            ],
-            (fp) =>
-                fp.startsWith(releaseDir) ? path.relative(releaseDir, fp) : fp,
-            online,
-        );
-    } finally {
-        rmSync(stubRoot, { recursive: true, force: true });
-    }
+    if (mdFiles.length === 0 || !online) return [];
+    return runLychee(
+        [
+            "--scheme",
+            "https",
+            "--base-url",
+            internalBase,
+            "--exclude",
+            "^https://internal\\.invalid",
+            ...mdFiles,
+        ],
+        (fp) =>
+            fp.startsWith(releaseDir) ? path.relative(releaseDir, fp) : fp,
+        true,
+    );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, useSyncExternalStore } from "react";
+import { useId, useState } from "react";
 import type { KupstInputs } from "@/lib/content/blocks";
 import { withFigures } from "@/lib/content/figures";
 import type { ActiveRuleReview } from "@/lib/content/impact";
@@ -12,18 +12,17 @@ import {
     type PlantKind,
 } from "@/lib/kupst";
 import type { RuleData } from "@/lib/market-rules";
+import {
+    EmbeddedFrame,
+    Labelled,
+    StaticFields,
+    StatusNotice,
+    useClientEnabled,
+} from "./calculator-parts";
 import { QuarantineBanner } from "./checked-on";
 import copy from "./kupst-calculator.tr.json";
-import { Labelled, OneHour, StaticHour, WholeDay } from "./kupst-hour";
+import { OneHour, StaticHour, WholeDay } from "./kupst-hour";
 import styles from "./market-page.module.css";
-
-const subscribe = () => () => {};
-const useClientEnabled = () =>
-    useSyncExternalStore(
-        subscribe,
-        () => true,
-        () => false,
-    );
 
 export function KupstBlock({
     inputs,
@@ -51,25 +50,18 @@ export function KupstBlock({
         systemMarginalPrice: smf,
     };
     const manyFaultsText = withFigures(copy.manyFaults, ruleData, day);
-    const body = (
-        <>
+    return (
+        <EmbeddedFrame enabled={enabled} title={title}>
             {!folded && <h2>{title}</h2>}
             <QuarantineBanner reviews={reviews} compact />
             <p>{copy.kinds[plant].name}</p>
-            <p className={styles.status}>
-                <span
-                    className={enabled ? styles.hiddenSlot : undefined}
-                    aria-hidden={enabled || undefined}
-                >
-                    {copy.exampleNotice}
-                </span>
-                <span
-                    className={!enabled ? styles.hiddenSlot : undefined}
-                    aria-hidden={!enabled || undefined}
-                >
-                    {folded ? copy.compareNote : copy.interactiveNotice}
-                </span>
-            </p>
+            <StatusNotice
+                enabled={enabled}
+                staticText={copy.exampleNotice}
+                interactiveText={
+                    folded ? copy.compareNote : copy.interactiveNotice
+                }
+            />
             {plant === "licensed" && (
                 <div className={styles.faultSlot}>
                     <span className={styles.hiddenFault} aria-hidden="true">
@@ -114,20 +106,7 @@ export function KupstBlock({
             ) : (
                 <p>{withFigures(copy.noRule, ruleData, day)}</p>
             )}
-        </>
-    );
-    return enabled ? (
-        <form
-            className={styles.embedded}
-            aria-label={title}
-            onSubmit={(e) => e.preventDefault()}
-        >
-            {body}
-        </form>
-    ) : (
-        <div className={styles.embedded} role="region" aria-label={title}>
-            {body}
-        </div>
+        </EmbeddedFrame>
     );
 }
 
@@ -152,16 +131,12 @@ export function KupstCalculator({
         return (
             <section className={styles.calculator} aria-label={copy.form}>
                 <p className={styles.exampleBanner}>{copy.exampleNotice}</p>
-                <dl className={styles.pair}>
-                    <div className={styles.staticField}>
-                        <dt>{copy.kind}</dt>
-                        <dd>{copy.kinds[kind].name}</dd>
-                    </div>
-                    <div className={styles.staticField}>
-                        <dt>{copy.day}</dt>
-                        <dd>{day}</dd>
-                    </div>
-                </dl>
+                <StaticFields
+                    items={[
+                        [copy.kind, copy.kinds[kind].name],
+                        [copy.day, day],
+                    ]}
+                />
                 {rules ? (
                     <StaticHour
                         kind={kind}

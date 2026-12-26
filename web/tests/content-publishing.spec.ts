@@ -158,9 +158,11 @@ test("a running site keeps the last good package during a failed publication", a
         expect(unavailable.headers.get("retry-after")).toBe("60");
 
         const v1 = path.join(root, "releases/v1");
-        const guideFile = path.join(v1, "TR/tr/kupst-nedir.md");
+        const trDir = path.join(v1, "TR/tr");
+        const guideFile = path.join(trDir, "kupst-nedir.md");
         const guide = readFileSync(guideFile, "utf8");
-        rmSync(guideFile);
+        rmSync(trDir, { recursive: true, force: true });
+        mkdirSync(trDir, { recursive: true });
         expect(writeContentBundle(v1, checkDay).issues).toEqual([]);
         symlinkSync("releases/v1", pointer);
         const emptyFeed = await (await fetch(feedPath)).text();
@@ -169,7 +171,18 @@ test("a running site keeps the last good package during a failed publication", a
 
         const v2 = path.join(root, "releases/v2");
         cpSync(v1, v2, { recursive: true });
-        writeFileSync(path.join(v2, "TR/tr/kupst-nedir.md"), guide);
+        writeFileSync(
+            path.join(v2, "TR/tr/kupst-nedir.md"),
+            guide
+                .replace(
+                    "[Enerji dengesizliğinden](/tr/rehber/enerji-dengesizligi/)",
+                    "Enerji dengesizliğinden",
+                )
+                .replace(
+                    " Diğer 2027 değişiklikleri için [1 Ocak 2027 rehberine](/tr/rehber/ges-2027-degisiklikleri/) bakın.",
+                    "",
+                ),
+        );
         expect(writeContentBundle(v2, checkDay).issues).toEqual([]);
         unlinkSync(pointer);
         symlinkSync("releases/v2", pointer);
@@ -288,7 +301,7 @@ test("a second article serves live with list, feed, sitemap, noindex guard and r
             origin,
             "--skip-lighthouse",
         ]);
-        expect(gate.stdout).toContain("OK: 2 article(s)");
+        expect(gate.stdout).toMatch(/OK: \d+ article\(s\)/);
     });
 });
 

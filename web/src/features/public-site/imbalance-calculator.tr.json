@@ -1,0 +1,63 @@
+{
+    "exampleNotice": "Örnek hesap. Değerleri değiştirmek için JavaScript gerekir.",
+    "interactiveNotice": "Değerleri değiştirebilirsiniz.",
+    "compareNote": "İlk örneği kullanır. Yukarıdaki değişiklikleri taşımaz.",
+    "fields": {
+        "soldMwh": "Satış (MWh)",
+        "producedMwh": "Net üretim (MWh)",
+        "dayAheadPrice": "PTF (TL/MWh)",
+        "systemMarginalPrice": "SMF (TL/MWh)",
+        "direction": "Sistem yönü",
+        "day": "Tarih"
+    },
+    "directions": {
+        "deficit": "Enerji açığı",
+        "surplus": "Enerji fazlası",
+        "balanced": "Dengede"
+    },
+    "groupToggle": "Dengeden sorumlu grupta (DSG)",
+    "groupNone": "Grup dışı (bireysel uzlaşır)",
+    "groupMember": "Dengeden sorumlu grupta",
+    "problems": {
+        "missing": "Değer girin.",
+        "notANumber": "Sayı girin.",
+        "dotUnclear": "Nokta binlik mi ondalık mı belli değil. Binlik ayırıcı koymadan, ondalığı virgülle yazın.",
+        "negativeSold": "Net alış (sıfırdan küçük satış) bu hesaplayıcının dışındadır.",
+        "priceOutOfRange": "Fiyat {rule:market.priceFloor} ile {rule:market.priceCeiling} arasında olmalıdır."
+    },
+    "noRule": "Hesaplayıcı {from:market.priceCeiling} – {before:balancing.quarterHour} arasındaki günleri kapsar. Seçtiğiniz tarih bu aralığın dışında.",
+    "output": {
+        "netLoss": "Net dengesizlik kaybı",
+        "netLossIndividual": "Grup dışı net kayıp",
+        "epiasTakes": "EPİAŞ keser",
+        "epiasPays": "EPİAŞ öder",
+        "epiasNone": "EPİAŞ tutarı",
+        "dayAheadEarned": "Gün öncesinde kazanılan",
+        "dayAheadMissed": "Gün öncesinde satılsaydı",
+        "dayAheadNone": "Gün öncesi karşılığı",
+        "groupInsideOnly": "Tamamı grup içinde kalır",
+        "groupSplit": "Grup içi / grup dışı"
+    },
+    "stepsHeading": "Hesap adımları",
+    "steps": {
+        "imbalance": "Dengesizlik miktarı",
+        "negativeTag": "negatif dengesizlik",
+        "positiveTag": "pozitif dengesizlik",
+        "balancedTag": "dengesizlik yok",
+        "groupLimit": "DSG grup içi sınırı",
+        "billed": "Bireysel hesaba giren kısım",
+        "withinGroup": "grup sınırı içinde kaldı",
+        "basePrice": "Referans fiyat",
+        "highest": "eşik, PTF ve SMF arasından en yükseği",
+        "ceilingStep": "tavan fiyat adımı",
+        "lowest": "PTF ve SMF arasından en düşüğü",
+        "lowPriceBase": "düşük fiyat eşiği altı, borç tabanı",
+        "unitPrice": "Dengesizlik birim fiyatı",
+        "debtSuffix": "borç",
+        "epiasTakes": "EPİAŞ kesintisi",
+        "epiasPays": "EPİAŞ ödemesi",
+        "dayAheadEarned": "Gün öncesinde kazanılan",
+        "dayAheadMissed": "Gün öncesinde satılsaydı",
+        "netLoss": "Net dengesizlik kaybı"
+    }
+}

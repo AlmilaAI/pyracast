@@ -1,6 +1,9 @@
 import type { ContentBundle } from "@/lib/content/blocks";
 import { allBlocksOf, ruleIdsOfArticle } from "@/lib/content/impact";
-import { kupstCalculatorRuleIds } from "@/lib/market-rules";
+import {
+    imbalanceCalculatorRuleIds,
+    kupstCalculatorRuleIds,
+} from "@/lib/market-rules";
 import { marketPages } from "@/lib/public-metadata";
 
 type ImpactResult = {
@@ -43,7 +46,11 @@ export function findImpact(
     }
 
     const kupstSet = new Set<string>(kupstCalculatorRuleIds);
+    const imbalanceSet = new Set<string>(imbalanceCalculatorRuleIds);
     const touchesKupst = [...matchedRules].some((id) => kupstSet.has(id));
+    const touchesImbalance = [...matchedRules].some((id) =>
+        imbalanceSet.has(id),
+    );
     const calculators: ImpactResult["calculators"] = touchesKupst
         ? [
               {
@@ -78,15 +85,17 @@ export function findImpact(
             title: article.meta.title,
             path: article.meta.path,
         });
-        if (touchesKupst) {
-            for (const b of blocks) {
-                if (b.tag === "calc" && b.inputs.kind === "kupst") {
-                    calculators.push({
-                        title: b.title,
-                        path: article.meta.path,
-                        embedded: true,
-                    });
-                }
+        for (const b of blocks) {
+            if (
+                b.tag === "calc" &&
+                ((b.inputs.kind === "kupst" && touchesKupst) ||
+                    (b.inputs.kind === "imbalance" && touchesImbalance))
+            ) {
+                calculators.push({
+                    title: b.title,
+                    path: article.meta.path,
+                    embedded: true,
+                });
             }
         }
     }

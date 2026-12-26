@@ -1,6 +1,7 @@
 import type { Block, GuideArticle, Inline } from "@/lib/content/blocks";
 import { formatDay } from "@/lib/format/time";
 import {
+    imbalanceCalculatorRuleIds,
     kupstCalculatorRuleIds,
     type RuleData,
     type RuleReview,
@@ -89,20 +90,29 @@ export function ruleIdsOfArticle(
                 addText(block.alt);
                 if (block.caption) addText(block.caption);
                 break;
-            case "chart":
-                for (const id of block.name === "plan.window"
-                    ? [
-                          "plan.intradayGateBeforeDelivery",
-                          "plan.updateAfterIntradayGate",
-                      ]
-                    : exampleRuleIds) {
+            case "chart": {
+                const chartRules =
+                    block.name === "plan.window"
+                        ? [
+                              "plan.intradayGateBeforeDelivery",
+                              "plan.updateAfterIntradayGate",
+                          ]
+                        : block.name === "imbalance.hour"
+                          ? imbalanceCalculatorRuleIds
+                          : exampleRuleIds;
+                for (const id of chartRules) {
                     if (Object.hasOwn(ruleData.rules, id)) out.add(id);
                 }
                 break;
+            }
             case "calc":
                 addText(block.title);
                 if (block.inputs.kind === "kupst") {
                     for (const id of kupstCalculatorRuleIds) out.add(id);
+                } else {
+                    for (const id of imbalanceCalculatorRuleIds) {
+                        if (Object.hasOwn(ruleData.rules, id)) out.add(id);
+                    }
                 }
                 break;
             case "sources":
@@ -160,4 +170,10 @@ export function articleReviews(
 
 export function kupstCalculatorReviews(ruleData: RuleData): ActiveRuleReview[] {
     return activeReviewsForRules(ruleData, kupstCalculatorRuleIds);
+}
+
+export function imbalanceCalculatorReviews(
+    ruleData: RuleData,
+): ActiveRuleReview[] {
+    return activeReviewsForRules(ruleData, imbalanceCalculatorRuleIds);
 }

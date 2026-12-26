@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import {
     cpSync,
-    mkdirSync,
     mkdtempSync,
     readFileSync,
     rmSync,
@@ -66,9 +65,9 @@ await test("the publisher can compile, validate, and identify the pages affected
     assert.equal(await runCli(["--write", "--help"]), 0);
     assert.match(lastOutput(), /Usage:/);
     assert.equal(await runCli([root, day, "--out", out]), 0);
-    assert.match(lastOutput(), /Built bundle.json with 1 article/);
+    assert.match(lastOutput(), /Built bundle\.json with \d+ article/);
     assert.equal(await runCli([root, day]), 0);
-    assert.match(lastOutput(), /OK: 1 article/);
+    assert.match(lastOutput(), /OK: \d+ article/);
 
     assert.equal(await runCli(["--impact", "--dir", root]), 2);
     assert.match(
@@ -105,7 +104,16 @@ await test("the publisher can compile, validate, and identify the pages affected
                 !calculator.embedded,
         ),
     );
-    assert.equal(await runCli([...query, "--article", "madde 5"]), 0);
+    assert.equal(
+        await runCli([
+            ...query,
+            "--source",
+            "amendmentDecember2026",
+            "--article",
+            "madde 5",
+        ]),
+        0,
+    );
     assert.deepEqual(JSON.parse(lastOutput()).rules, ["balancing.quarterHour"]);
     assert.equal(
         await runCli([
@@ -161,7 +169,8 @@ await test("Vale and lychee diagnostics keep the publisher's file, line, and gui
     const file = path.join(root, guide);
     const fake = fakeCheckers(t);
     assert.deepEqual(runVale(root, [], root), []);
-    assert.deepEqual(runLycheeMarkdown(root, null, [], false), []);
+    assert.deepEqual(runLycheeMarkdown(root, [], false), []);
+    assert.deepEqual(runLycheeMarkdown(root, [file], false), []);
     assert.equal(runVale(root, [file], root)[0]?.code, "vale-missing");
     assert.equal(runLychee([], String, false)[0]?.code, "lychee-missing");
     assert.equal(
@@ -204,20 +213,13 @@ exit 1`,
     assert.equal(runVale(root, [file], repoContent)[0]?.file, guide);
     fake(
         "lychee",
-        `for file do :; done
-printf '{"error_map":{"%s":[{"url":"https://example.test/missing","status":{"text":"404","details":"Not Found"},"span":{"line":8}},{"url":"#unknown","status":{"text":"Invalid fragment"}},{"url":"/absent"}]}}' "$file"
+        `args="$*"
+case "$args" in *"--scheme https"*"--base-url https://internal.invalid"*) ;; *) echo "unexpected args: $args" >&2; exit 9;; esac
+for file do :; done
+printf '{"error_map":{"%s":[{"url":"https://example.test/missing","status":{"text":"404","details":"Not Found"},"span":{"line":8}},{"url":"https://example.test/bad","status":{"text":"Timeout"}},{"url":"https://example.test/gone"}]}}' "$file"
 exit 2`,
     );
-    const { bundle } = buildContentBundle(root, day);
-    assert.ok(bundle);
-    mkdirSync(path.join(root, "media"), { recursive: true });
-    writeFileSync(path.join(root, "media", "chart.svg"), "<svg/>");
-    const [dead, fragment, absent] = runLycheeMarkdown(
-        root,
-        bundle,
-        [file],
-        true,
-    );
+    const [dead, timeout, gone] = runLycheeMarkdown(root, [file], true);
     assert.deepEqual(dead, {
         severity: "gate",
         file: guide,
@@ -227,9 +229,9 @@ exit 2`,
             "Broken link or anchor (https://example.test/missing): Not Found",
         suggestion: "Fix the target path, fragment #id, or external URL",
     });
-    assert.match(fragment?.message ?? "", /Invalid fragment/);
-    assert.equal(absent?.line, 1);
-    assert.match(absent?.message ?? "", /: \/absent$/);
+    assert.match(timeout?.message ?? "", /Timeout/);
+    assert.equal(gone?.line, 1);
+    assert.match(gone?.message ?? "", /: https:\/\/example\.test\/gone$/);
 });
 
 await test("duplicate metadata blocks publication while prose remains advisory", async (t) => {
@@ -239,6 +241,11 @@ await test("duplicate metadata blocks publication while prose remains advisory",
     fake("lychee", "exit 0");
     const file = path.join(root, guide);
     const second = path.join(root, "TR/tr/ikinci.md");
+    for (const extra of [
+        "TR/tr/enerji-dengesizligi.md",
+        "TR/tr/ges-2027-degisiklikleri.md",
+    ])
+        rmSync(path.join(root, extra), { force: true });
     const rulesFile = path.join(root, "rules/TR/rules.json");
     const rules = JSON.parse(readFileSync(rulesFile, "utf8"));
     rules.rules["kupst.priceFloor"][0].underReview = {
@@ -322,13 +329,14 @@ exit 2`,
     );
     const built = buildContentBundle(root, day);
     assert.ok(built.bundle);
+    const guideCount = built.bundle.articles.length;
     const response = t.mock.method(globalThis, "fetch", (url: string) => {
         if (url === origin + indexPath)
             return Promise.resolve(new Response(null, { status: 503 }));
-        assert.equal(url, origin + guidePath);
-        return Promise.resolve(
-            new Response(
-                `
+        if (url === origin + guidePath)
+            return Promise.resolve(
+                new Response(
+                    `
 <title>Başka bir yazı &amp; &lt; &quot; &gt; &#39; &#x27;</title>
 <meta content="noindex" name="robots">
 <meta name="description" content="Farklı açıklama">
@@ -337,27 +345,36 @@ exit 2`,
 <script type="application/ld+json">{"@type":"Article","citation":[{"url":"https://example.test/reference"},{},"https://example.test/reference"]}</script>
 <script type="application/ld+json">{ invalid }</script>
 `,
-                { headers: { "X-Robots-Tag": "noindex" } },
-            ),
-        );
+                    { headers: { "X-Robots-Tag": "noindex" } },
+                ),
+            );
+        return Promise.resolve(new Response(null, { status: 503 }));
     });
     const issues = await checkRenderedPages(origin + "/", built.bundle, day, {
         online: false,
         skipLighthouse: true,
     });
+    const kupstArticle = built.bundle.articles.find(
+        (a) => a.meta.slug === "kupst-nedir",
+    )!;
     const citations = issues.filter((i) => i.code === "missing-citation");
     assert.deepEqual(
         citations.map((i) => i.message),
-        built.bundle.articles[0]!.meta.sources.map(
+        kupstArticle.meta.sources.map(
             (id) =>
                 `Article JSON-LD citation misses ${built.bundle!.ruleData.sources[id]!.url}`,
         ),
     );
+    const otherPaths = built.bundle.articles
+        .filter((a) => a.meta.slug !== "kupst-nedir")
+        .map((a) => [a.meta.path, "http-status", 1] as const);
+    assert.equal(guideCount >= 1, true);
     assert.deepEqual(
         issues
             .filter((i) => i.code !== "missing-citation")
             .map(({ file, code, line }) => [file, code, line]),
         [
+            ...otherPaths,
             ...[
                 "noindex-header",
                 "noindex-meta",

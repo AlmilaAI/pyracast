@@ -12,7 +12,7 @@ import styles from "./kupst-figures.module.css";
 type Example = KupstExampleResult;
 type PlanWindow = PlanWindowResult;
 
-function Hatching({ id }: { id: string }) {
+export function Hatching({ id }: { id: string }) {
     return (
         <defs>
             <pattern id={id} width="8" height="8" patternUnits="userSpaceOnUse">

@@ -1,6 +1,7 @@
 import type { GuideArticle } from "@/lib/content/blocks";
 import {
     articleLocalData,
+    findImbalanceExampleInput,
     findKupstExampleInput,
     withFigures,
 } from "@/lib/content/figures";
@@ -26,6 +27,7 @@ export function GuidePage({
     const { meta, answer, exercise, sections, closing } = article;
     const localData = articleLocalData(meta);
     const kupstInput = findKupstExampleInput(meta, ruleData);
+    const imbalanceInput = findImbalanceExampleInput(meta, ruleData);
     const resolve = (text: string) =>
         withFigures(text, ruleData, day, localData);
     const titledSections = sections.map((section) => ({
@@ -43,7 +45,7 @@ export function GuidePage({
     ];
     const checked = <CheckedOn day={day} rules={ruleData.rules} />;
     const reviews = articleReviews(article, ruleData);
-    const blockProps = { ruleData, day, localData, kupstInput };
+    const blockProps = { ruleData, day, localData, kupstInput, imbalanceInput };
 
     return (
         <>

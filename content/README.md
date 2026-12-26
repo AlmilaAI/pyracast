@@ -25,7 +25,7 @@ Optional positional arguments: `[contentDir] [YYYY-MM-DD]` (defaults to `content
 | `cover` | No | `{ url, alt }`; `url` must exist in `/content-media/` or `/identity/`. |
 | `topic`, `questions` | No | Index grouping on `/tr/rehber/`; each question uses `anchor` or `href`, not both. |
 | `next` | No | `{ question, href }` closing link. |
-| `examples`, `observations` | No | Guide-local scalars, `{ value, unit }`, groups (`from`/`until` expose `.period`), or `{ kind: "kupst", plant, plan, actual, ptf, smf }`. |
+| `examples`, `observations` | No | Guide-local scalars, `{ value, unit }`, groups (`from`/`until` expose `.period`), `{ kind: "kupst", plant, plan, actual, ptf, smf }`, or `{ kind: "imbalance", sold, actual, ptf, smf, direction, group }`. |
 
 ## Body syntax, tags and placeholders
 
@@ -37,6 +37,7 @@ Optional positional arguments: `[contentDir] [YYYY-MM-DD]` (defaults to `content
   - `{% note text="..." /%}` — highlighted callout.
   - `{% source rule="rule.id" /%}` or `{% source doc="sourceKey" article="madde 1" /%}` — inside a `##` section.
   - `{% calc kind="kupst" title="..." plant="licensed"|"storage"|"unlicensedTransmission"|"unlicensedDistribution" plan=10 actual=8 ptf=600 smf=400 folded=false /%}`
-  - `{% chart name="kupst.hour"|"kupst.floor"|"plan.window" /%}` — computed KÜPST drawings only; use `content/media/` for other illustrations.
+  - `{% calc kind="imbalance" title="..." sold=10 actual=8 ptf=2450 smf=3200 direction="deficit"|"surplus"|"balanced" group="none"|"member" folded=false /%}`
+  - `{% chart name="kupst.hour"|"kupst.floor"|"plan.window"|"imbalance.hour" /%}` — computed drawings only; use `content/media/` for other illustrations.
 - **Placeholders**: `{rule:id}`, `{rule:id@YYYY-MM-DD}`, `{from:id}`, `{before:id}`, `{example:key}`, `{obs:key}`.
-- **Rules & quarantine**: Any rule id added to `content/rules/TR/rules.json` (`TL/MWh`, `TL`, `ratio`, `count`, `minutes`, `hours`, `days`, `MWh`, `MW`) works immediately. Adding `underReview: { since, gazetteUrl }` on a rule version shows a quarantine banner on affected guides, calculators, the Atom feed and `check:content`. Bare legal rates, legal `TL/MWh` limits, minute limits and fault counts fail validation with the suggested `{rule:id}`.
+- **Rules & quarantine**: Any rule id added to `content/rules/TR/rules.json` (`TL/MWh`, `TL`, `ratio`, `count`, `minutes`, `hours`, `days`, `MWh`, `MW`, `kWh`, `kW`) works immediately. Adding `underReview: { since, gazetteUrl }` on a rule version shows a quarantine banner on affected guides, calculators, the Atom feed and `check:content`. Bare legal rates, legal `TL/MWh` limits, minute limits and fault counts fail validation with the suggested `{rule:id}`. Internal links, section anchors and images are checked by the compiler; lychee checks external `https://` URLs with `--online`.

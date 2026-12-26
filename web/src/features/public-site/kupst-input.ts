@@ -1,4 +1,9 @@
 import type { Hour, PlantKind } from "@/lib/kupst";
+import {
+    readNumber,
+    type NumberProblem,
+    type NumberRead,
+} from "./number-input";
 
 const hoursOfDay = 24;
 const fields = [
@@ -11,44 +16,18 @@ export type HourField = (typeof fields)[number];
 export type HourText = Record<HourField, string>;
 
 export type InputProblem =
-    | "missing"
-    | "notANumber"
-    | "dotUnclear"
+    | NumberProblem
     | "negativePlan"
     | "negativeProduction"
     | "fourColumns"
     | "tooManyRows";
-type Read<T> = { value: T } | { problem: InputProblem };
-
-const plain = /^[-−]?\d+(?:[.,]\d+)?$/;
-const groupedByDots = /^[-−]?\d{1,3}(?:\.\d{3})+,\d+$/;
-const wholeGroupedByDots = /^[-−]?\d{1,3}(?:\.\d{3}){2,}$/;
-// "2.500" is two and a half to one spreadsheet and two thousand five hundred to another.
-const unclearDot = /^[-−]?[1-9]\d{0,2}\.\d{3}$/;
-
-function readNumber(text: string): Read<number> {
-    const typed = text.trim();
-    if (!typed) return { problem: "missing" };
-    if (unclearDot.test(typed)) return { problem: "dotUnclear" };
-    const grouped = groupedByDots.test(typed) || wholeGroupedByDots.test(typed);
-    if (!grouped && !plain.test(typed)) return { problem: "notANumber" };
-    const digits = grouped ? typed.replaceAll(".", "") : typed;
-    const value = Number(digits.replace(",", ".").replace("−", "-"));
-    // Larger values lose digits, and their product can overflow to infinity.
-    return Math.abs(value) <= Number.MAX_SAFE_INTEGER
-        ? { value }
-        : { problem: "notANumber" };
-}
+type Read = NumberRead<InputProblem>;
 
 // Decision 14907, article 1(3): an unlicensed plant is measured by its production alone.
 export const countsConsumption = (kind: PlantKind) =>
     kind === "licensed" || kind === "storage";
 
-function readField(
-    field: HourField,
-    text: string,
-    kind: PlantKind,
-): Read<number> {
+function readField(field: HourField, text: string, kind: PlantKind): Read {
     const read = readNumber(text);
     if ("problem" in read || read.value >= 0) return read;
     if (field === "planMwh") return { problem: "negativePlan" };
