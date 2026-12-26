@@ -455,10 +455,18 @@ def test_60mw_limit_with_two_50mw_stations_loses_10mw_not_30mw(
     assert f_exp.plant.current_configuration is not None
     f_exp.plant.current_configuration.eic = "40W000009999999X"
     f_exp.plant.current_configuration.save(update_fields=["eic"])
+    EpiasConnection.objects.create(
+        plant=f_exp.plant,
+        provider_plant_id=9,
+        eic="40W000000000000Z",
+        name="DISABLED GES",
+        enabled=False,
+    )
     exp_out = _create_outage(f_exp, effect="stations_out", starts_at=day5, stations_out=[1])
     exp_notice = _list_by_id(f_exp)[exp_out["id"]]["dbp_notice"]
     assert exp_notice["unavailable_mw"] == 30.0
     assert exp_notice["eic"] == "40W000009999999X"
+    assert exp_notice["facility"] == "Plant dbp_exponly"
 
 
 def test_price_stop_is_excluded_and_does_not_stack(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -486,7 +494,7 @@ def test_unknown_effect_and_uncertain_power_never_look_below_threshold(
     day5, day6 = local_day_bounds(date(2027, 1, 5), "Europe/Istanbul")
     _, day8 = local_day_bounds(date(2027, 1, 7), "Europe/Istanbul")
 
-    # Missing AC fields, zero AC, conflicting licence, suspicious DC/AC, capacity starting later.
+    # Missing AC fields, zero (damaged) AC, or capacity row starting later -> possible.
     cases: list[tuple[str, dict[str, Any]]] = [
         (
             "missing",
@@ -504,24 +512,6 @@ def test_unknown_effect_and_uncertain_power_never_look_below_threshold(
                 "export_limit_mw": 0.0,
                 "inverter_capacity_mw": None,
                 "licence_power_mwe": None,
-            },
-        ),
-        (
-            "conflict",
-            {
-                "dc_mw": 55.0,
-                "export_limit_mw": 20.0,
-                "inverter_capacity_mw": 20.0,
-                "licence_power_mwe": 50.0,
-            },
-        ),
-        (
-            "typo",
-            {
-                "dc_mw": 50.0,
-                "export_limit_mw": 4.0,
-                "inverter_capacity_mw": 4.0,
-                "licence_power_mwe": 4.0,
             },
         ),
         ("nocapday", {"first_cap_day": date(2027, 6, 1)}),

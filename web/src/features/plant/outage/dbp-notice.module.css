@@ -1,34 +1,48 @@
 .note {
     display: grid;
-    gap: var(--space-3);
-    padding: var(--space-3) var(--space-4);
+    gap: var(--space-2-5);
+    margin: var(--space-3-5) 0;
+    padding: var(--space-3) var(--space-3-5);
     border: 1px solid var(--line);
     border-radius: var(--space-3);
     background: var(--surface);
 }
 
-.lead {
+.note p {
     margin: 0;
+}
+
+.lead {
     font-size: var(--space-3-5);
     line-height: 1.5;
     color: var(--ink);
 }
 
 .details {
-    display: grid;
-    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
     border-top: 1px solid var(--line);
-    padding-top: var(--space-3);
 }
 
 .summary {
+    padding: var(--space-2) 0;
+    margin: 0;
     cursor: pointer;
     font-size: var(--space-3-5);
     font-weight: 600;
     color: var(--success);
 }
 
+.body {
+    display: grid;
+    gap: var(--space-2-5);
+    justify-items: start;
+    padding-top: var(--space-1);
+    padding-bottom: var(--space-1);
+}
+
 .fields {
+    width: 100%;
     display: grid;
     gap: var(--space-2);
     margin: 0;
@@ -77,7 +91,6 @@
 }
 
 .subtext {
-    margin: 0;
     font-size: var(--space-3-2);
     color: var(--muted);
 }

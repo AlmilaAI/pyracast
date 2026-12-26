@@ -112,26 +112,28 @@ export function DbpNoticeNote({ outage }: { outage: OutageRow }) {
                 <summary className={styles.summary}>
                     {t("toggleFields")}
                 </summary>
-                <dl className={styles.fields}>
-                    {rows.map(([key, value]) => (
-                        <div key={key} className={styles.row}>
-                            <dt className={styles.label}>
-                                {t(`fields.${key}`)}
-                            </dt>
-                            <dd className={styles.value}>{value}</dd>
-                        </div>
-                    ))}
-                </dl>
-                <button
-                    type="button"
-                    className="button secondary"
-                    onClick={handleCopy}
-                >
-                    {copied === "copied" ? t("copied") : t("copyFields")}
-                </button>
-                {copied === "failed" && (
-                    <p className={styles.subtext}>{t("copyFailed")}</p>
-                )}
+                <div className={styles.body}>
+                    <dl className={styles.fields}>
+                        {rows.map(([key, value]) => (
+                            <div key={key} className={styles.row}>
+                                <dt className={styles.label}>
+                                    {t(`fields.${key}`)}
+                                </dt>
+                                <dd className={styles.value}>{value}</dd>
+                            </div>
+                        ))}
+                    </dl>
+                    <button
+                        type="button"
+                        className="button secondary"
+                        onClick={handleCopy}
+                    >
+                        {copied === "copied" ? t("copied") : t("copyFields")}
+                    </button>
+                    {copied === "failed" && (
+                        <p className={styles.subtext}>{t("copyFailed")}</p>
+                    )}
+                </div>
             </details>
             {!isAgg && (
                 <div className={styles.linkRow}>
