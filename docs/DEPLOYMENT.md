@@ -157,6 +157,10 @@ initialize a new data directory.
 
 ### Alert events
 
+Persistent weather service row contention fails the dispatcher's background phase once history work
+comes due. For stop judgement the delivery check is `full_stops_not_checked`. Look for recurring
+`job_claim_contended` warnings and PostgreSQL lock timeouts when investigating either check.
+
 `sudo python3 /opt/pyracast/current/deploy/operations_events.py --test-alert EVENT` writes a sample marked
 `test`.
 

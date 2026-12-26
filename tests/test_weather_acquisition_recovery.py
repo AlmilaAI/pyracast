@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 import pytest
 from django.db import IntegrityError, OperationalError, transaction
+from psycopg.errors import LockNotAvailable
 
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member
@@ -680,7 +681,7 @@ def test_history_handoff_after_feed_or_lease_loss_cannot_spend(
     assert [row.status for row in weather.feeds(plant)] == ([] if loss == "deleted" else ["active"])
 
 
-@pytest.mark.parametrize("fault", [IntegrityError, OperationalError])
+@pytest.mark.parametrize("fault", [IntegrityError, OperationalError, LockNotAvailable])
 def test_expired_storage_failure_cannot_stop_or_requeue_the_load(
     weather: WeatherScenario, fault: type[Exception]
 ) -> None:
@@ -690,6 +691,8 @@ def test_expired_storage_failure_cannot_stop_or_requeue_the_load(
 
     def fail_to_store(*args: object, **kwargs: object) -> None:
         weather.clock.advance(LEASE)
+        if fault is LockNotAvailable:
+            raise OperationalError("Storage lock unavailable") from LockNotAvailable()
         raise fault("Storage failed")
 
     weather.monkeypatch.setattr("pyracast.hosted_weather.answers.insert_run", fail_to_store)

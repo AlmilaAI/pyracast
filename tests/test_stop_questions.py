@@ -1,6 +1,6 @@
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from django.contrib.auth.models import User
+from django.db import OperationalError
 from django.utils import timezone, translation
 from dramatiq.brokers.stub import StubBroker
 
@@ -19,7 +20,7 @@ from pyracast.background.clock import Clock
 from pyracast.background.deadlines import LAST_REQUEST_START
 from pyracast.change_requests.operations import approve_request, submit_incident
 from pyracast.change_requests.queries import request_detail
-from pyracast.hosted_weather.models import SatelliteLightDay, WeatherReceipt
+from pyracast.hosted_weather.models import SatelliteLightDay, WeatherReceipt, WeatherService
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.incidents.candidates import (
     ConfirmCandidate,
@@ -59,6 +60,8 @@ from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.measurements import select_production_measurements
 from pyracast.plants.models import LicenceKind, Plant, SchemeKind
 from pyracast.retention import RETENTION
+from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
+from tests.support.delivery_health import alarm_count
 from tests.support.domain import make_system
 from tests.support.method_issues import enrol_capacity
 from tests.support.outage_cards import outage_card
@@ -845,6 +848,60 @@ def test_the_log_says_why_the_light_was_refused(
         f"stop_light_unavailable plant_id={site.plant.pk} code=provider_refused status=400 "
         "reason=Parameter 'models' is unknown"
     ) in caplog.text
+
+
+@pytest.mark.parametrize("contention", ["lock", "queue"])
+def test_stop_judgement_retries_local_contention_without_a_provider_error(
+    site: StandingPlant,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    retry_jitter: Callable[[int], None],
+    contention: str,
+) -> None:
+    def busy(*_args: object, **_options: object) -> None:
+        raise OpenMeteoError("processing_busy", retryable=True)
+
+    service = WeatherService.objects.get(mode="paid")
+    site.measure(MONDAY, range(10, 13))
+    now = timezone.now()
+    retry_jitter(7)
+    if contention == "lock":
+        with row_locked_elsewhere(WeatherService, service.pk), short_lock_timeout():
+            site.judge()
+    else:
+        with monkeypatch.context() as saturated:
+            saturated.setattr(stop_light, "fetch_light", busy)
+            site.judge()
+
+    assert "stop_light_unavailable" not in caplog.text
+    retry_at = now + timedelta(seconds=37)
+    assert site.marks() == (site.at(MONDAY, 0), retry_at)
+    assert not site.requests
+    alarm_at = now + 2 * DAY
+    assert alarm_count("full_stops_not_checked", alarm_at) == 1
+    broker = StubBroker()
+    actor = register_actors(broker)[STOP_JUDGEMENT.actor]
+    assert dispatch_stop_judgements(actor, now=now) == 0
+    site.clock(retry_at)
+    assert dispatch_stop_judgements(actor, now=retry_at) == 1
+    site.judge()
+    assert site.verdicts() == ["asked"]
+    assert alarm_count("full_stops_not_checked", alarm_at) == 0
+
+
+def test_stop_judgement_propagates_other_database_errors(
+    site: StandingPlant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    failure = OperationalError("database unavailable")
+
+    def fail(*_args: object, **_options: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(stop_light, "fetch_light", fail)
+    site.measure(MONDAY, range(10, 13))
+    with pytest.raises(OperationalError) as raised:
+        site.judge()
+    assert raised.value is failure
 
 
 def test_a_job_out_of_time_leaves_the_light_to_the_next_one(
