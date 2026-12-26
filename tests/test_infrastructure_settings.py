@@ -180,6 +180,7 @@ def test_ci_runs_the_boot_script_twice_and_more_on_a_stubbed_host() -> None:
         "a boot with a release installs its units",
         "unchanged boot",
         "changed host configuration",
+        "missing and retired needrestart configuration",
         "upgrade of a host the earlier script set up",
         "Docker restart under the release lock",
         "a package change waits for the release lock",
