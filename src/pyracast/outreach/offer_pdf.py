@@ -200,6 +200,7 @@ def _drawable() -> frozenset[int]:
     for font in pdf.fonts.values():
         assert isinstance(font, TTFFont)  # noqa: S101 -- only NotoSans TTF fonts are added above.
         cmaps.append(frozenset(font.cmap))
+        font.close()
     return frozenset.intersection(*cmaps)
 
 
