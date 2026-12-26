@@ -127,11 +127,18 @@ def _plant_is_the_firms(offer: Offer, mail: OutreachMail) -> bool:
     return region.tenant_id == mail.tenant_id and region.deleted_at is None
 
 
+def _plant_keys(offer: Offer) -> set[str]:
+    keys = {offer.plant_key}
+    if offer.plant is not None:
+        keys.add(name_key(offer.plant.name))
+    return keys
+
+
 def concern_one_plant(one: Offer, other: Offer) -> bool:
     """The same record or, where a plant was only typed or was removed, the same names."""
     if one.plant_id is not None and other.plant_id is not None:
         return one.plant_id == other.plant_id
-    return one.plant_key == other.plant_key and (
+    return bool(_plant_keys(one) & _plant_keys(other)) and (
         name_key(one.legal_name) == name_key(other.legal_name)
         or name_key(one.mail.firm_name) == name_key(other.mail.firm_name)
     )
@@ -162,17 +169,21 @@ def _ever_approved() -> Q:
     return Q(region__approved_revision__isnull=False) | Q(Exists(approved))
 
 
-def regions_of(offer: Offer) -> list[int]:
+def matching_plants(offer: Offer) -> list[Plant]:
     if offer.plant is not None:
-        return [offer.plant.region_id]
+        return [offer.plant]
     plants = Plant.objects.filter(active_region("region__"), _ever_approved()).select_related(
         "region__tenant"
     )
     return [
-        plant.region_id
+        plant
         for plant in plants
         if name_key(plant.name) == offer.plant_key and _concerns_registered(offer, plant)
     ]
+
+
+def regions_of(offer: Offer) -> list[int]:
+    return [plant.region_id for plant in matching_plants(offer)]
 
 
 def _offers_for(region: Region, offers: QuerySet[Offer]) -> list[Offer]:
@@ -205,7 +216,7 @@ def _of_the_plant(offer: Offer, others: QuerySet[Offer]) -> Iterator[Offer]:
         others.alias(covered_to=COVERED_UNTIL)
         .filter(starts_on__lte=offer.covered_until, covered_to__gte=offer.starts_on)
         .exclude(pk=offer.pk)
-        .select_related("mail")
+        .select_related("mail", "plant")
         .prefetch_related("mail__recipients")
         .defer(*MAIL_BODY)
     )

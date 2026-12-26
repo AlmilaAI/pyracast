@@ -5,7 +5,7 @@ Bcc recipients; it travels as any [email to a company](email-transport.md#emails
 `src/pyracast/outreach`.
 
 - **One source.** Mail, PDF and record take every value from one `OfferDocument`. The liability cap is the price. After
-  the press only the state, the last day, the acceptance and the note change; the PDF is stored as it left. They
+  the press only state, last day, acceptance, note and a matched plant change; the PDF stays as sent. They
   speak of the plant's KGÜP only where `is_plan_day` holds on the first day of service (`outreach/plans.py`), never for
   a typed plant.
 - **Terms.** Terms and the acceptance box of page 1 have files of their own for each version in

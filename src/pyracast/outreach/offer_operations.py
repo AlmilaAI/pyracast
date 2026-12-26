@@ -33,7 +33,7 @@ from pyracast.outreach.models import (
 from pyracast.outreach.offer_document import VAT_RATE, total_with_vat
 from pyracast.outreach.offer_mail import document_of
 from pyracast.outreach.offer_terms import TERMS_VERSION
-from pyracast.outreach.offers import istanbul_day, refuse_second_offer, take_number
+from pyracast.outreach.offers import istanbul_day, matching_plants, refuse_second_offer, take_number
 from pyracast.outreach.operations import _log, _operator, validate_addressees
 from pyracast.outreach.people import (
     Addressee,
@@ -311,10 +311,9 @@ def record_answer(
     """Every answer ends a reminder that has not left, and a yes turns the forecasts on again."""
     operator = _operator(access)
     answered = Offer.objects.select_related("mail", "plant").get(mail_id=mail_id)
+    lock_plants([answered])
     if answer == OfferAnswer.ACCEPTED:
         turn_on_for_accepted(operator, answered)
-    else:
-        lock_plants([answered])
     lock_day()
     # Mails before their offer, as the worker locks them.
     mails = OutreachMail.objects.select_for_update(of=("self",)).order_by("pk")
@@ -323,7 +322,11 @@ def record_answer(
         for mail in mails.filter(models.Q(pk=mail_id) | models.Q(reminded_offer__mail_id=mail_id))
     }
     mail = pair.pop(mail_id)
-    offer = Offer.objects.select_for_update().get(mail_id=mail_id, mail__status__in=TRANSMITTED)
+    offer = (
+        Offer.objects.select_for_update(of=("self",))
+        .select_related("mail", "plant")
+        .get(mail_id=mail_id, mail__status__in=TRANSMITTED)
+    )
     refuse_old_page(mail, revision)
     mail.revision += 1
     now = timezone.now()
@@ -347,6 +350,9 @@ def record_answer(
                 field="answer",
             )
         offer.state = state
+        if state != OfferState.ACCEPTED and not mail.of_workspace and offer.plant_id is not None:
+            offer.plant = None
+            offer.typed_firm_key = name_key(mail.firm_name)
         offer.accepted_by = offer.accepted_role = offer.acceptance = ""
         offer.accepted_on = None
         offer.ended_on, offer.end_asked_by = None, ""
@@ -354,6 +360,11 @@ def record_answer(
         _end_early(offer, end)
     if acceptance is not None and answer == OfferAnswer.ACCEPTED:
         _accept(offer, acceptance, istanbul_day(now))
+        if offer.plant_id is None and offer.typed_firm_key:
+            matched = matching_plants(offer)
+            if len(matched) == 1:
+                offer.plant = matched[0]
+                offer.typed_firm_key = ""
     if open_until is not None and answer == OfferAnswer.TALKING:
         _keep_open(offer, open_until, istanbul_day(now))
     if _confirmed_facts(offer) != confirmed:
@@ -364,6 +375,8 @@ def record_answer(
     mail.save(update_fields=["revision", "outcome", "note"])
     offer.save(
         update_fields=[
+            "plant",
+            "typed_firm_key",
             "state",
             "extended_until",
             "accepted_by",

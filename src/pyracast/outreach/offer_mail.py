@@ -36,6 +36,7 @@ def document_of(offer: Offer, sender: SenderDetails | None, now: datetime) -> Of
             offer.seller_mailbox,
             offer.seller_registration,
         )
+    registered = offer.plant if offer.mail.of_workspace else None
     return OfferDocument(
         number=offer.number,
         issued_on=issued_on,
@@ -49,11 +50,11 @@ def document_of(offer: Offer, sender: SenderDetails | None, now: datetime) -> Of
         ends_on=offer.ends_on,
         valid_until=offer.valid_until,
         terms_version=terms_version,
-        reads_plan=reads_plan(offer.plant, offer.starts_on),
+        reads_plan=reads_plan(registered, offer.starts_on),
         # Not where the forecasts are off: the offer says that they end without a yes.
-        mails_the_firm=offer.plant is not None
-        and offer.plant.region.delivery_ends_at is None
-        and offer.plant.region_id in regions_mailing_their_firm([offer.plant.region_id]),
+        mails_the_firm=registered is not None
+        and registered.region.delivery_ends_at is None
+        and registered.region_id in regions_mailing_their_firm([registered.region_id]),
         replaces=replaced.number if replaced else "",
     )
 
