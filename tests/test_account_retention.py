@@ -3,6 +3,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from allauth.account.models import EmailAddress
@@ -24,6 +25,11 @@ from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.invitations import invite_workspace_member
 from pyracast.accounts.models import (
     Membership,
+    SupportChange,
+    SupportClosing,
+    SupportEditing,
+    SupportRead,
+    SupportVisit,
     Tenant,
     WorkspaceAdminChange,
     WorkspaceInvitation,
@@ -521,3 +527,81 @@ def test_a_failed_region_purge_and_a_failed_signup_reclaim_add_up_in_one_cycle(
     assert not Session.objects.exists()
     assert User.objects.filter(pk=failing.pk).exists()
     assert retention_error() == "items_failed:2"
+
+
+def test_ended_support_visits_and_their_records_are_deleted_after_two_years() -> None:
+    now = timezone.now()
+    operator = User.objects.create_user(username="operator", is_staff=True)
+    second_operator = User.objects.create_user(username="operator-two", is_staff=True)
+
+    def make_visit(
+        actor: User,
+        started_at: datetime,
+        *,
+        closed_at: datetime | None,
+        closing: SupportClosing | None,
+        name: str,
+    ) -> SupportVisit:
+        visit = SupportVisit.objects.create(
+            user=actor,
+            tenant_id=1,
+            workspace=name,
+            reason="Check forecast",
+            session_digest="a" * 64,
+            started_at=started_at,
+            ends_at=started_at + timedelta(minutes=30),
+            closed_at=closed_at,
+            closing=closing,
+        )
+        SupportRead.objects.create(visit=visit, resource="sites", read_at=started_at)
+        SupportEditing.objects.create(visit=visit, at=started_at, editing=True)
+        SupportChange.objects.create(
+            visit=visit,
+            at=started_at,
+            method="POST",
+            resource="sites",
+            mark=uuid4(),
+        )
+        return visit
+
+    old_start = now - timedelta(days=731)
+    old_closed = make_visit(
+        operator,
+        old_start,
+        closed_at=old_start + timedelta(minutes=10),
+        closing=SupportClosing.LEFT,
+        name="Old closed",
+    )
+    old_expired_unclosed = make_visit(
+        operator,
+        old_start - timedelta(days=1),
+        closed_at=None,
+        closing=None,
+        name="Old expired unclosed",
+    )
+    recent_start = now - timedelta(days=729)
+    recent_closed = make_visit(
+        operator,
+        recent_start,
+        closed_at=recent_start + timedelta(minutes=10),
+        closing=SupportClosing.LEFT,
+        name="Recent closed",
+    )
+    live_open = make_visit(
+        second_operator,
+        now - timedelta(minutes=5),
+        closed_at=None,
+        closing=None,
+        name="Live open",
+    )
+
+    assert retention.purge_ended_support_visits(now - timedelta(days=730), 1) == 1
+    assert SupportVisit.objects.filter(pk=old_closed.pk).exists()
+    assert not SupportVisit.objects.filter(pk=old_expired_unclosed.pk).exists()
+
+    dispatch._retention()
+
+    kept = sorted(SupportVisit.objects.values_list("pk", flat=True))
+    assert kept == sorted([recent_closed.pk, live_open.pk])
+    for model in (SupportRead, SupportEditing, SupportChange):
+        assert sorted(model.objects.values_list("visit_id", flat=True)) == kept

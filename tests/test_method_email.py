@@ -26,6 +26,7 @@ from tests.support.method_email import (
     finished_morning,
     issue,
 )
+from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.method_email import stable_workbook as stable_workbook
@@ -435,7 +436,7 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
         )
         assert text.count(link) == 1
         assert not any(
-            secret in text for secret in ("Private inverter", "Private note", "Elsewhere", "token=")
+            secret in text for secret in ("Private inverter", "Private note", "Elsewhere")
         )
     assert link not in unavailable_text(delivery, SLOT)[1]
     monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=10))
@@ -777,6 +778,7 @@ def _pin_issue_with_losses(row: Any, zone: str, *records: Any, keep_inputs: bool
 @pytest.mark.parametrize("language", ["en", "tr"])
 @pytest.mark.parametrize("with_loss", [False, True], ids=["no_open_loss", "resting_open_loss"])
 def test_mail_without_asked_open_losses_matches_base_golden_bytes(
+    fixed_stop_token: None,
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     stable_workbook: None,
     monkeypatch: pytest.MonkeyPatch,
@@ -946,6 +948,7 @@ def _comparable_mime_headers(message: Any) -> list[tuple[str, str]]:
 
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
+    fixed_stop_token: None,
     method_email: tuple[System, Plant, NotificationDelivery, PlantMethodFacts],
     stable_workbook: None,
     monkeypatch: pytest.MonkeyPatch,
@@ -1860,6 +1863,14 @@ def test_delivery_loaded_before_rename_keeps_agreeing_footer_across_preparation_
     refreshed = loaded.prepared_message
     assert refreshed is not None
     assert refreshed["report_context"]["open_losses"] == []
+
+    assert process_notification(loaded.pk, SLOT + timedelta(minutes=3))
+    loaded.refresh_from_db()
+    sent = loaded.prepared_message
+    assert sent is not None
+    prepare_delivery(loaded, SLOT + timedelta(minutes=4))
+    loaded.refresh_from_db()
+    assert loaded.prepared_message == sent
     assert refreshed["body"].split("\n--\n", 1)[1] == frozen_text_footer
     assert (
         refreshed["html"].rsplit('<p class="mail-muted mail-rule"', 1)[1]

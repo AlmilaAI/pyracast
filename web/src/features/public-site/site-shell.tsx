@@ -123,10 +123,16 @@ export function SiteShell({
                                 : "Yasal bilgiler ve iletişim"
                         }
                     >
+                        <a href={publicPath(language, "terms")}>{copy.terms}</a>
                         <a href={publicPath(language, "privacy")}>
                             {copy.privacy}
                         </a>
-                        <a href={publicPath(language, "terms")}>{copy.terms}</a>
+                        <a href={publicPath(language, "data-processing")}>
+                            {copy.dataProcessing}
+                        </a>
+                        <a href={publicPath(language, "contact")}>
+                            {copy.contact}
+                        </a>
                         <ContactEmail />
                     </nav>
                 </div>

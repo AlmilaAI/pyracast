@@ -154,10 +154,10 @@ function stopRefresh() {
     mounted = undefined;
 }
 
-// Figures are kept by default; only this person's own "off" on this device, read in the store, stops it.
 export function useSavedFigures(
     client: QueryClient,
     session: Session | undefined,
+    workspaceReady: boolean,
 ) {
     const owner = sessionOwner(session);
     const user = session?.user?.id;
@@ -166,6 +166,7 @@ export function useSavedFigures(
     useEffect(() => {
         if (
             !SAVED_FIGURES ||
+            !workspaceReady ||
             platform ||
             owner === undefined ||
             user === undefined ||
@@ -204,7 +205,7 @@ export function useSavedFigures(
             unsubscribe();
             stopRefresh();
         };
-    }, [client, owner, user, platform, tag]);
+    }, [client, owner, user, platform, tag, workspaceReady]);
 }
 
 // `copy` is the last state the store confirmed; a read that fails keeps it.

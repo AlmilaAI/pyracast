@@ -122,6 +122,9 @@ msgstr "Şifreyle giriş duraklatıldı"
 msgid "Previous workspace administrator"
 msgstr "Önceki çalışma alanı yöneticisi"
 
+msgid "Privacy notice"
+msgstr "Gizlilik bildirimi"
+
 msgid "Pyracast account not found"
 msgstr "Pyracast hesabı bulunamadı"
 
@@ -151,6 +154,9 @@ msgid ""
 msgstr ""
 "Birisi %(email)s adresini Pyracast'te kullanmayı denedi, ancak bu adresi "
 "kullanan bir hesap yok."
+
+msgid "Terms of use"
+msgstr "Kullanım koşulları"
 
 msgid "The forecast email can be turned on once Pyracast approves the plant."
 msgstr "Tahmin e-postası, Pyracast santrali onayladıktan sonra açılabilir."

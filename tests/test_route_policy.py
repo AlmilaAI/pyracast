@@ -76,6 +76,9 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     "api/tenants/": {"GET": (ACCOUNT, None), "POST": (ACCOUNT, SUBMISSION)},
     "api/invitations/accept/": {"POST": (ACCOUNT, SUBMISSION)},
     "api/invitations/preview/": {"POST": (PUBLIC, INVITATION)},
+    "api/forecast-email/one-click/<str:token>/": {"POST": (PUBLIC, INVITATION)},
+    "api/forecast-email/stop/": {"POST": (PUBLIC, INVITATION)},
+    "api/forecast-email/stop/preview/": {"POST": (PUBLIC, INVITATION)},
     "api/email-refusals/": {"POST": (PUBLIC, INVITATION)},
     "api/email-refusals/preview/": {"POST": (PUBLIC, INVITATION)},
     TENANT + "change-requests/": {"GET": (MEMBER, None)},
@@ -88,6 +91,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     TENANT + "invitations/": {"GET": (ADMIN, None), "POST": (ADMIN, None)},
     TENANT + "invitations/<int:invitation_id>/": {"DELETE": (ADMIN, None)},
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": (ADMIN, None)},
+    TENANT + "terms/": {"GET": (ADMIN, None), "POST": (ADMIN, None)},
     TENANT + "members/": {"GET": (ADMIN, None)},
     TENANT + "members/<int:user_id>/": {"DELETE": (ADMIN, None)},
     TENANT + "registered-plants/": {"GET": (ADMIN, PLANT_SEARCH)},
@@ -104,6 +108,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     REGION + "plants/": {"GET": (MEMBER, None), "POST": (ADMIN, None)},
     REGION + "reminders/": {"GET": (MEMBER, None), "PUT": (ADMIN, None)},
     REGION + "reminders/preview/": {"POST": (ADMIN, None)},
+    REGION + "reminders/resume/": {"POST": (ADMIN, None)},
     REGION + "restore/": {"POST": (ADMIN, SUBMISSION)},
     REGION + "resubmit/": {"POST": (ADMIN, SUBMISSION)},
     PLANT: {"PUT": (ADMIN, None)},
@@ -165,6 +170,9 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     "api/tenants/": {"GET": OK, "POST": INVALID},
     "api/invitations/accept/": {"POST": INVALID},
     "api/invitations/preview/": {"POST": (400, "invitation_unavailable")},
+    "api/forecast-email/one-click/<str:token>/": {"POST": (415, "unsupported_media_type")},
+    "api/forecast-email/stop/": {"POST": INVALID},
+    "api/forecast-email/stop/preview/": {"POST": INVALID},
     "api/email-refusals/": {"POST": NOT_FOUND},
     "api/email-refusals/preview/": {"POST": NOT_FOUND},
     TENANT + "change-requests/": {"GET": OK},
@@ -177,6 +185,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     TENANT + "invitations/": {"GET": OK, "POST": INVALID},
     TENANT + "invitations/<int:invitation_id>/": {"DELETE": (400, "invitation_unavailable")},
     TENANT + "invitations/<int:invitation_id>/resend/": {"POST": (400, "invitation_unavailable")},
+    TENANT + "terms/": {"GET": OK, "POST": INVALID},
     TENANT + "members/": {"GET": OK},
     TENANT + "members/<int:user_id>/": {"DELETE": NO_CONTENT},
     TENANT + "registered-plants/": {"GET": INVALID},
@@ -190,6 +199,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     REGION + "plants/": {"GET": OK, "POST": INVALID},
     REGION + "reminders/": {"GET": OK, "PUT": INVALID},
     REGION + "reminders/preview/": {"POST": INVALID},
+    REGION + "reminders/resume/": {"POST": INVALID},
     REGION + "restore/": {"POST": OK},
     REGION + "resubmit/": {"POST": INVALID},
     PLANT: {"PUT": INVALID},
@@ -499,7 +509,11 @@ def visit_answer(route: str, method: str, *, editing: bool) -> tuple[int, str | 
     if POLICIES[route][method][0] == PERSONAL:
         return DENIED
     if method in SAFE_METHODS or editing:
-        return ANSWERS[route][method]
+        return (
+            DENIED
+            if method == "POST" and route in {TENANT + "terms/", REGION + "reminders/resume/"}
+            else ANSWERS[route][method]
+        )
     return READ_ONLY
 
 

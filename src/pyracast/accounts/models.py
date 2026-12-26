@@ -31,6 +31,26 @@ class Language(models.TextChoices):
     TR = "tr", "Türkçe"
 
 
+class TermsAcceptanceWay(models.TextChoices):
+    SIGNUP = "signup", "Sign-up"
+    NOTICE = "notice", "Notice"
+
+
+class TermsAcceptance(models.Model):
+    account = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    version = models.DateField()
+    accepted_at = models.DateTimeField()
+    way = models.CharField(max_length=6, choices=TermsAcceptanceWay)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("account", "version"), name="termsacceptance_account_version_uniq"
+            ),
+            choices_check("way", TermsAcceptanceWay),
+        )
+
+
 class WorkspaceRole(models.TextChoices):
     ADMIN = "admin", "Administrator"
     VIEWER = "viewer", "Viewer"
@@ -395,6 +415,8 @@ class OutboundMailKind(models.TextChoices):
     PURGE_WARNING = "plant_purge_warning", "Plant deletion warning"
     ZERO_PRICE_HOURS = "zero_price_hours", "Zero-price hours tomorrow"
     WAITING_TASKS = "waiting_tasks", "Tasks that wait for the platform administrators"
+    FORECAST_STOP_CONFIRMATION = "forecast_stop_confirmation", "Forecast email stop confirmation"
+    FORECAST_RECIPIENT_STOPPED = "forecast_recipient_stopped", "Forecast email stopped"
     FIRST_EMAIL_STEP = "first_email_step", "Step the first forecast email waits for"
 
 
@@ -413,6 +435,8 @@ EVENT_MAIL = (
     *ROLE_MAIL,
     OutboundMailKind.ZERO_PRICE_HOURS,
     OutboundMailKind.FIRST_EMAIL_STEP,
+    OutboundMailKind.FORECAST_RECIPIENT_STOPPED,
+    OutboundMailKind.FORECAST_STOP_CONFIRMATION,
 )
 # Codes an existing account holder waits for at the screen: these go ahead of due forecasts.
 WAITING_ACCOUNT_MAIL = (
@@ -478,7 +502,11 @@ def _plant_notice_constraint() -> models.CheckConstraint:
         & ~models.Q(status__in=OPEN_MAIL)
     )
     return models.CheckConstraint(
-        condition=(~plant_notice & unlinked & ~models.Q(recipient=""))
+        condition=(
+            ~plant_notice
+            & unlinked
+            & (~models.Q(recipient="") | models.Q(kind=OutboundMailKind.FORECAST_RECIPIENT_STOPPED))
+        )
         | (plant_notice & models.Q(context={}) & (bound | scrubbed)),
         name="%(class)s_plant_notice_chk",
     )

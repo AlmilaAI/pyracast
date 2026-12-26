@@ -9,7 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from pyracast.accounts.addresses import plain_address
-from pyracast.accounts.authorization import access_of
+from pyracast.accounts.authorization import access_of, member_of
 from pyracast.accounts.invitations import (
     InvitationPreview,
     accept_workspace_invitation,
@@ -21,8 +21,35 @@ from pyracast.accounts.invitations import (
 )
 from pyracast.accounts.models import InvitationState, Membership, WorkspaceInvitation, WorkspaceRole
 from pyracast.accounts.operations import remove_workspace_member
+from pyracast.accounts.terms import TERMS_VERSION, accept_notice, pending_terms
 from pyracast.api.serializers import InputSerializer
 from pyracast.notifications.overview import plants_at_recipient_limit
+
+
+class TermsNoticeInput(InputSerializer):
+    version = serializers.DateField()
+
+
+class TermsNoticeOutput(serializers.Serializer[object]):
+    version = serializers.DateField(allow_null=True)
+
+
+class WorkspaceTermsView(APIView):
+    @extend_schema(responses=TermsNoticeOutput)
+    def get(self, request: Request, tenant_id: int) -> Response:
+        access = access_of(request._request)
+        return Response(TermsNoticeOutput({"version": pending_terms(access, tenant_id)}).data)
+
+    @extend_schema(request=TermsNoticeInput, responses={204: None})
+    def post(self, request: Request, tenant_id: int) -> Response:
+        access = member_of(request._request)
+        data = TermsNoticeInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        version = data.validated_data["version"]
+        if version != TERMS_VERSION:
+            raise serializers.ValidationError({"version": "invalid"})
+        accept_notice(access, tenant_id, version)
+        return Response(status=204)
 
 
 class InvitationInput(InputSerializer):

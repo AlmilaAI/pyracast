@@ -131,7 +131,13 @@ async function signUp(page: Page, account: AccountState) {
             json: { status: 200, meta: { is_authenticated: true } },
         });
     });
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole("button", { name: "Create account" }).click();
+    const form = page.locator("form");
+    await expect(form.getByText(/By creating an account/)).toBeVisible();
+    await expect(
+        form.getByRole("link", { name: "Privacy notice" }),
+    ).toBeVisible();
     await page.getByLabel("Email", { exact: true }).fill("solar@example.test");
     await page.getByLabel("Password", { exact: true }).fill(password);
     await page

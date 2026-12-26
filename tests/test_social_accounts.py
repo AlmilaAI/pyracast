@@ -27,8 +27,15 @@ from django.test import Client, override_settings
 from pyracast.accounts import processes
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
-from pyracast.accounts.models import Membership, Tenant, UserLanguagePreference, WorkspaceRole
+from pyracast.accounts.models import (
+    Membership,
+    Tenant,
+    TermsAcceptance,
+    UserLanguagePreference,
+    WorkspaceRole,
+)
 from pyracast.accounts.social import SocialAccountAdapter
+from pyracast.accounts.terms import TERMS_VERSION
 from tests.support.auth_lifecycle import PASSWORD, member, submit
 from tests.support.company_registration import mailed_code
 from tests.support.social_accounts import (
@@ -180,6 +187,8 @@ def test_provider_signup_creates_workspace_atomically(
     )
     assert result.status_code == (200 if provider == "google" else 401)
     user = User.objects.get()
+    acceptance = TermsAcceptance.objects.get(account=user)
+    assert (acceptance.version, acceptance.way) == (TERMS_VERSION, "signup")
     assert not user.has_usable_password()
     assert not user.is_staff
     assert UserLanguagePreference.objects.get(user=user).language == "tr"
@@ -933,6 +942,7 @@ def test_social_signup_with_invitation_requires_explicit_acceptance(
     )
     assert response.status_code == 200
     invited = User.objects.get(email=oauth_profile["email"])
+    assert TermsAcceptance.objects.get(account=invited).version == TERMS_VERSION
     assert not Membership.objects.filter(user=invited).exists()
     assert Tenant.objects.count() == 1
     token = client.get("/api/session/").json()["csrf_token"]

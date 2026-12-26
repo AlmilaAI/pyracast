@@ -1,10 +1,15 @@
 import type { Metadata } from "next";
 import { languages, type Language } from "@/i18n/language";
+import {
+    publicPagePath,
+    publicPages,
+    type TranslatedPublicPage,
+} from "./public-paths";
 
+export { publicPages };
 export const siteOrigin = "https://pyracast.app";
 export const siteName = "Pyracast";
 export const contactEmail = "info@pyracast.app";
-export const publicPages = ["home", "privacy", "terms"] as const;
 export const guideListPath = "/tr/rehber/";
 export const guideFeedPath = "/tr/rehber/feed.xml";
 
@@ -40,7 +45,7 @@ export const marketPages = {
     }
 >;
 type MarketPage = keyof typeof marketPages;
-export type PublicPage = (typeof publicPages)[number] | MarketPage;
+export type PublicPage = TranslatedPublicPage | MarketPage;
 
 const marketPageNames = Object.keys(marketPages) as MarketPage[];
 
@@ -52,9 +57,8 @@ export function publicPath(language: Language, page: PublicPage): string {
     if (isMarketPage(page))
         return marketPages[page].language === language
             ? marketPages[page].path
-            : publicPath(language, "home");
-    const prefix = language === "tr" ? "/tr" : "";
-    return `${prefix}${page === "home" ? "" : `/${page}`}/`;
+            : publicPagePath(language, "home");
+    return publicPagePath(language, page);
 }
 
 export function publicRoute(
@@ -82,14 +86,24 @@ const descriptions = {
                 "Tomorrow's hourly production forecast for your solar plant, in your inbox at 09:00 every morning, with an Excel file.",
         },
         privacy: {
-            title: "Privacy policy",
+            title: "Privacy notice",
             description:
-                "How Pyracast handles account, plant and sign-in data, uses cookies and service providers, and responds to privacy requests.",
+                "What data Pyracast holds, why, for how long, which providers receive it and how to exercise your privacy rights.",
         },
         terms: {
             title: "Terms of use",
             description:
-                "Pyracast terms: responsible use, workspace access, forecast limitations and account security.",
+                "Pyracast terms: trials, workspace access, forecast limits, liability and ending the service.",
+        },
+        "data-processing": {
+            title: "Data processing",
+            description:
+                "How Pyracast handles personal data in your workspace on your company's instructions, with providers, security and deletion rules.",
+        },
+        contact: {
+            title: "Contact",
+            description:
+                "Who operates Pyracast, where it is hosted and how to reach us for support, privacy or legal requests.",
         },
     },
     tr: {
@@ -99,14 +113,24 @@ const descriptions = {
                 "Güneş santralinizin yarınki saatlik üretim tahmini her sabah 09:00'da Excel dosyasıyla e-postanızda.",
         },
         privacy: {
-            title: "Gizlilik politikası",
+            title: "Gizlilik ve aydınlatma",
             description:
-                "Pyracast hesap, santral ve giriş verilerini nasıl işler? Çerezler, hizmet sağlayıcıları ve gizlilik başvuruları hakkında bilgi alın.",
+                "Pyracast hangi verileri neden ve ne kadar süre saklar, hangi sağlayıcılar alır ve haklarınızı nasıl kullanırsınız?",
         },
         terms: {
             title: "Kullanım koşulları",
             description:
-                "Pyracast kullanım koşulları: sorumlu kullanım, çalışma alanı erişimi, tahminlerin sınırları ve hesap güvenliği.",
+                "Pyracast kullanım koşulları: deneme, çalışma alanı erişimi, tahminlerin sınırları, sorumluluk ve sona erme.",
+        },
+        "data-processing": {
+            title: "Veri işleme",
+            description:
+                "Çalışma alanınızdaki kişisel verileri şirketinizin talimatıyla nasıl işlediğimiz, sağlayıcılar, güvenlik ve silme kuralları.",
+        },
+        contact: {
+            title: "İletişim",
+            description:
+                "Pyracast'i kim işletiyor, sistem nerede barındırılıyor ve destek, gizlilik ya da yasal başvurular için bize nasıl ulaşırsınız?",
         },
     },
 };

@@ -216,12 +216,15 @@ def test_prepared_messages_keep_their_original_payload(monkeypatch: pytest.Monke
 def test_plain_forecast_failure_names_the_workspace_and_plant(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from pyracast.accounts.terms import legal_url
     from pyracast.notifications.links import reminders_url
     from pyracast.notifications.reminder_notice import reminder_footer, unavailable_text
+    from pyracast.notifications.stops import forecast_stop_url
     from tests.support.notification_report_data import report_delivery
 
     system, plant, delivery = report_delivery(monkeypatch)
     for language, workspace in (("en", "Workspace"), ("tr", "Çal\u0131şma alan\u0131")):
+        delivery.language = language
         with translation.override(language):
             subject, body = unavailable_text(delivery, FIXED)
             assert subject.startswith(f"{plant.name}: ")
@@ -231,4 +234,6 @@ def test_plain_forecast_failure_names_the_workspace_and_plant(
                 plant.name,
                 f"{workspace}: {system.tenant.name}",
             ]
-            assert body.endswith(f"{reminder_footer()}\n{reminders_url(delivery.schedule.region)}")
+            assert f"{reminder_footer()}\n{reminders_url(delivery.schedule.region)}" in body
+            assert legal_url("privacy", language) in body
+            assert body.endswith(forecast_stop_url(delivery))

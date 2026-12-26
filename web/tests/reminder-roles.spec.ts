@@ -1548,6 +1548,20 @@ for (const how of ["Use the defaults for everyone", "Cc, then Default"])
         );
     });
 
+test("a recipient who stopped the emails is named once, not also as a row that adds nobody", async ({
+    page,
+}) => {
+    await reminderApi(page, {
+        recipients: ["Left@example.test", "stays@example.test"],
+        stopped: ["left@example.test"],
+    });
+    await openReminders(page);
+    await expect(
+        page.getByRole("region", { name: "Stopped by recipients" }),
+    ).toContainText("left@example.test");
+    await expect(page.getByText("adds no recipient")).toHaveCount(0);
+});
+
 test("an active member keeps their own role control beside a typed row of their address that adds no recipient", async ({
     page,
 }) => {

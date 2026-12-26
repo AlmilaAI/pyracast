@@ -95,6 +95,7 @@ export function apiUrl<P extends PathFor<"get">>(
 const READS: ReadonlySet<string> = new Set<PathFor<"post">>([
     "/api/invitations/preview/",
     "/api/email-refusals/preview/",
+    "/api/forecast-email/stop/preview/",
     "/api/tenants/{tenant_id}/sites/location-check/",
     "/api/tenants/{tenant_id}/sites/preview/",
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/production/changes/preview/",

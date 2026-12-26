@@ -286,6 +286,12 @@ msgstr "Tahmin"
 msgid "Forecast (%(unit)s)"
 msgstr "Tahmin (%(unit)s)"
 
+msgid "Forecast email stopped for an address"
+msgstr "Bir adres tahmin e-postalarını durdurdu"
+
+msgid "Forecast emails stopped"
+msgstr "Tahmin e-postaları durduruldu"
+
 msgid "Forecasts and forecast emails for the plant are stopped."
 msgstr "Santralin tahminleri ve tahmin e-postaları durduruldu."
 
@@ -392,12 +398,21 @@ msgstr "Bu gün için tahmin verisi yok."
 msgid "No registered plant was found for the entered EIC code. Check it."
 msgstr "Girilen EIC koduyla kayıtlı santral bulunamadı. Kontrol edin."
 
+msgid "Nobody receives forecast emails for %(plant)s now."
+msgstr "Artık %(plant)s santralinin tahmin e-postalarını kimse almıyor."
+
 #, python-format
 msgid "Only %(panels)s of panel capacity in service"
 msgstr "yalnızca %(panels)s panel gücü devrede"
 
+msgid "Only resume sending if the recipient asks."
+msgstr "Yalnızca alıcı isterse yeniden gönderin."
+
 msgid "Open deleted plants"
 msgstr "Silinen santralleri aç"
+
+msgid "Open forecast email settings"
+msgstr "Tahmin e-postası ayarlarını aç"
 
 msgid "Open forecast in Pyracast"
 msgstr "Tahmini Pyracast'te aç"
@@ -469,6 +484,12 @@ msgstr "Geç gönderildi (planlanan saat %(time)s)."
 
 msgid "Set up the forecast email"
 msgstr "Tahmin e-postasını ayarla"
+
+msgid "Someone stopped the forecast emails for %(plant)s."
+msgstr "%(plant)s santralinin tahmin e-postaları bir adres için durduruldu."
+
+msgid "Stop these emails"
+msgstr "Bu e-postaları durdur"
 
 msgid "Suppressed after database recovery"
 msgstr "Veritabanı kurtarması sonrası bastırıldı"
@@ -611,6 +632,15 @@ msgstr ""
 msgid "There is nothing for you to do."
 msgstr "Yapmanız gereken bir şey yok."
 
+msgid ""
+"This address no longer receives forecast emails for %(plant)s. If you did "
+"not ask to stop them, ask your workspace administrator to turn them on "
+"again. We have notified the administrator."
+msgstr ""
+"Bu adrese artık %(plant)s santralinin tahmin e-postaları gönderilmiyor. "
+"Durdurmayı siz istemediyseniz çalışma alanı yöneticinizden yeniden açmasını "
+"isteyin. Yöneticiye haber verdik."
+
 #, python-format
 msgid "This email carries them again after %(days)s days."
 msgstr "Bu e-postada %(days)s günden sonra yeniden yer alır."
@@ -704,6 +734,9 @@ msgstr "Artık %(workspace)s çalışma alanının yöneticisi değilsiniz"
 
 msgid "You are now the workspace administrator of %(workspace)s"
 msgstr "Artık %(workspace)s çalışma alanının yöneticisisiniz"
+
+msgid "You receive this email because %(company)s added your address."
+msgstr "Bu e-postayı %(company)s adresinizi eklediği için alıyorsunuz."
 
 msgid ""
 "Your EIC code was found. Confirm it; we fetch your production from the "
