@@ -1,23 +1,45 @@
-from collections.abc import Iterable, Iterator, Sequence
-from datetime import date, datetime
+from collections.abc import Iterator, Sequence
 from decimal import Decimal
 from io import BytesIO
-from math import isfinite
 from typing import cast
 from zoneinfo import ZoneInfo
 
 from django.utils.formats import date_format
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
-from openpyxl import Workbook
-from openpyxl.cell.cell import Cell
-from openpyxl.styles import Alignment, Font, PatternFill
-from openpyxl.utils import get_column_letter
-from openpyxl.worksheet.table import Table, TableStyleInfo
 from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.display_units import DisplayUnits
+from pyracast.plants.excel import (
+    DATE_FORMAT as _DATE,
+)
+from pyracast.plants.excel import (
+    HEADER_FILL as HEADER_FILL,
+)
+from pyracast.plants.excel import (
+    HEADER_FONT as HEADER_FONT,
+)
+from pyracast.plants.excel import (
+    LABEL_FONT as _LABEL_FONT,
+)
+from pyracast.plants.excel import (
+    WRAP_ALIGNMENT as _WRAP,
+)
+from pyracast.plants.excel import (
+    XLSX_MIME as XLSX_MIME,
+)
+from pyracast.plants.excel import (
+    CellValue as Value,
+)
+from pyracast.plants.excel import (
+    Column,
+    MomentCell,
+    finite_scaled,
+    moment_cell,
+    new_workbook,
+    write_table_sheet,
+)
 from pyracast.plants.performance import (
     ComparedDay,
     ComparedInterval,
@@ -31,19 +53,6 @@ from pyracast.plants.report_identity import (
     workbook_heading,
 )
 
-XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-
-_DATE = "yyyy-mm-dd"
-_MOMENT = "yyyy-mm-dd hh:mm"
-HEADER_FONT = Font(bold=True, color="FFFFFF")
-HEADER_FILL = PatternFill("solid", fgColor="09383A")
-_LABEL_FONT = Font(bold=True)
-_WRAP = Alignment(wrap_text=True, vertical="center")
-
-type MomentCell = tuple[datetime | str, str]
-type Value = date | int | float | Decimal | str | MomentCell | None
-type Column = tuple[str, int, str]
-
 
 def _identity(data: ComparisonResult) -> ReportIdentity:
     return ReportIdentity(data.tenant_id, data.workspace_name, data.region_id, data.plant_name)
@@ -54,22 +63,11 @@ def comparison_filename(data: ComparisonResult) -> str:
     return f"{export_stem(_identity(data))}-{data.start_date}-{data.end_date}-{kind}.xlsx"
 
 
-def _moment_cell(local: datetime, *, show_offset: bool = False) -> MomentCell:
-    show_offset = show_offset or local.utcoffset() != local.replace(fold=1 - local.fold).utcoffset()
-    wall_time = local.replace(tzinfo=None)
-    if local.year < 1900:
-        return (local if show_offset else wall_time).isoformat(), ""
-    if show_offset:
-        offset = local.isoformat()[len(wall_time.isoformat()) :]
-        return wall_time, f'{_MOMENT}" (UTC{offset})"'
-    return wall_time, _MOMENT
-
-
 def _forecast_time(day: ComparedDay, zone: ZoneInfo) -> MomentCell | str | None:
     if day.forecast_calculated_afterwards:
         return _("Calculated afterwards")
     slot = day.forecast_slot_at
-    return _moment_cell(slot.astimezone(zone)) if slot is not None else None
+    return moment_cell(slot.astimezone(zone)) if slot is not None else None
 
 
 def _reason_label(reason: DayReason | None) -> str | None:
@@ -159,13 +157,6 @@ def _compared_production_label(units: DisplayUnits, *, is_quarter: bool) -> str:
     return text % {"unit": units.energy}
 
 
-def _finite_scaled(units: DisplayUnits, value: Decimal | None) -> Decimal | None:
-    scaled = units.scale_decimal_mwh(value)
-    if scaled is None or not scaled.is_finite() or not isfinite(float(scaled)):
-        return None
-    return scaled
-
-
 def _summary_rows(
     data: ComparisonResult, units: DisplayUnits, *, is_quarter: bool
 ) -> tuple[tuple[str, Decimal | str | None, str], ...]:
@@ -183,12 +174,12 @@ def _summary_rows(
         (_("Coverage"), _coverage_label(data, is_quarter=is_quarter), ""),
         (
             _error_total_label(forecast_name, units, is_quarter=is_quarter),
-            _finite_scaled(units, data.forecast_error_total_mwh),
+            finite_scaled(units, data.forecast_error_total_mwh),
             summary_format,
         ),
         (
             _error_average_label(forecast_name, units, is_quarter=is_quarter),
-            _finite_scaled(units, data.forecast_error_average_mwh),
+            finite_scaled(units, data.forecast_error_average_mwh),
             summary_format,
         ),
     ]
@@ -198,8 +189,8 @@ def _summary_rows(
             plan_average: Decimal | str | None = _("After 15:30")
             plan_format = ""
         elif data.plan_state == "paired":
-            plan_total = _finite_scaled(units, data.plan_error_total_mwh)
-            plan_average = _finite_scaled(units, data.plan_error_average_mwh)
+            plan_total = finite_scaled(units, data.plan_error_total_mwh)
+            plan_average = finite_scaled(units, data.plan_error_average_mwh)
             plan_format = summary_format
         else:
             plan_total = None
@@ -222,7 +213,7 @@ def _summary_rows(
     rows.append(
         (
             _compared_production_label(units, is_quarter=is_quarter),
-            _finite_scaled(units, data.compared_production_mwh),
+            finite_scaled(units, data.compared_production_mwh),
             summary_format,
         )
     )
@@ -342,20 +333,20 @@ def _day_rows(
     for day in data.days:
         updated = day.forecast_updated_at
         update_cell: tuple[Value, ...] = (
-            (None if updated is None else _moment_cell(updated.astimezone(zone)),)
+            (None if updated is None else moment_cell(updated.astimezone(zone)),)
             if show_updates
             else ()
         )
         plan_cell: tuple[Value, ...] = (
-            (_finite_scaled(units, day.plan_error_total_mwh),) if show_plan_columns else ()
+            (finite_scaled(units, day.plan_error_total_mwh),) if show_plan_columns else ()
         )
         yield (
             day.date,
             _forecast_time(day, zone),
             *update_cell,
             day.compared_intervals,
-            _finite_scaled(units, day.compared_production_mwh),
-            _finite_scaled(units, day.forecast_error_total_mwh),
+            finite_scaled(units, day.compared_production_mwh),
+            finite_scaled(units, day.forecast_error_total_mwh),
             *plan_cell,
             _("Yes") if day.provisional_production != "none" else None,
             _("Same") if day.plan_is_compared_forecast else _reason_label(day.reason),
@@ -397,66 +388,23 @@ def _interval_rows(
             crosses_transition = start.utcoffset() != end.utcoffset()
             plan_cells: tuple[Value, ...] = (
                 (
-                    _finite_scaled(units, hour.planned_energy_mwh),
-                    _finite_scaled(units, hour.plan_error_mwh) if hour.scored else None,
+                    finite_scaled(units, hour.planned_energy_mwh),
+                    finite_scaled(units, hour.plan_error_mwh) if hour.scored else None,
                 )
                 if show_plan_columns
                 else ()
             )
             yield (
-                _moment_cell(start, show_offset=crosses_transition),
-                _moment_cell(end, show_offset=crosses_transition),
-                _finite_scaled(units, hour.actual_energy_mwh),
-                _finite_scaled(units, hour.forecast_energy_mwh),
-                _finite_scaled(units, hour.forecast_error_mwh) if hour.scored else None,
+                moment_cell(start, show_offset=crosses_transition),
+                moment_cell(end, show_offset=crosses_transition),
+                finite_scaled(units, hour.actual_energy_mwh),
+                finite_scaled(units, hour.forecast_energy_mwh),
+                finite_scaled(units, hour.forecast_error_mwh) if hour.scored else None,
                 *plan_cells,
                 _interval_status(hour),
                 _("Yes") if hour.provisional_production else None,
                 slot,
             )
-
-
-def _sheet(
-    sheet: Worksheet,
-    table_name: str,
-    columns: Sequence[Column],
-    rows: Iterable[tuple[Value, ...]],
-    *,
-    header_row: int = 1,
-) -> None:
-    sheet.freeze_panes = f"A{header_row + 1}"
-    for index, (title, width, _format) in enumerate(columns, 1):
-        sheet.column_dimensions[get_column_letter(index)].width = width
-        header = sheet.cell(header_row, index, title)
-        header.font = HEADER_FONT
-        header.fill = HEADER_FILL
-        header.alignment = _WRAP
-    sheet.row_dimensions[header_row].height = 29
-    for row_index, row in enumerate(rows, header_row + 1):
-        for index, ((_title, _width, number_format), value) in enumerate(
-            zip(columns, row, strict=True), 1
-        ):
-            if value is None:
-                continue
-            cell = cast(Cell, sheet.cell(row_index, index))
-            cell_value: date | int | float | Decimal | str
-            if isinstance(value, tuple):
-                cell_value, number_format = value
-            elif isinstance(value, date) and value.year < 1900:
-                cell_value = value.isoformat()
-            else:
-                cell_value = value
-            cell.value = safe_text(cell_value) if isinstance(cell_value, str) else cell_value
-            if isinstance(cell_value, str):
-                cell.data_type = "s"
-                cell.alignment = _WRAP
-            else:
-                cell.number_format = number_format
-    if sheet.max_row > header_row:
-        end_column = get_column_letter(len(columns))
-        table = Table(displayName=table_name, ref=f"A{header_row}:{end_column}{sheet.max_row}")
-        table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
-        sheet.add_table(table)
 
 
 def comparison_workbook(data: ComparisonResult) -> bytes:
@@ -467,9 +415,7 @@ def comparison_workbook(data: ComparisonResult) -> bytes:
     identity = _identity(data)
     period = f"{data.start_date}\u2013{data.end_date}"
 
-    workbook = Workbook()
-    workbook.properties.creator = workbook.properties.lastModifiedBy = "Pyracast"
-    workbook.properties.title = workbook_heading(identity, " " + period)
+    workbook = new_workbook(title=workbook_heading(identity, " " + period))
 
     days_sheet = cast(Worksheet, workbook.active)
     days_sheet.title = _("Days")
@@ -484,7 +430,7 @@ def comparison_workbook(data: ComparisonResult) -> bytes:
         _summary_rows(data, units, is_quarter=is_quarter),
         merge_end_column=len(day_cols),
     )
-    _sheet(
+    write_table_sheet(
         days_sheet,
         "ComparisonDays",
         day_cols,
@@ -493,7 +439,7 @@ def comparison_workbook(data: ComparisonResult) -> bytes:
     )
 
     intervals_sheet = workbook.create_sheet(_("15 minutes") if is_quarter else _("Hours"))
-    _sheet(
+    write_table_sheet(
         intervals_sheet,
         "ComparisonIntervals",
         _interval_columns(units, show_plan_columns=show_plan_columns),

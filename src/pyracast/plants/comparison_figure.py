@@ -1,11 +1,18 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from itertools import pairwise
+from math import isfinite
 from typing import Any, cast
 
-from pyracast.plants.compared_hours import hourly_forecast_values
+from pyracast.plants.compared_hours import (
+    aggregate_decimal_intervals,
+    as_decimal,
+    hourly_forecast_values,
+)
 from pyracast.plants.day_reason import DayReason
-from pyracast.plants.forecast_selection import day_total
+from pyracast.plants.forecast_selection import IntervalKey, day_total
 from pyracast.plants.forecasting import require_resolution
 from pyracast.plants.incident_forecasts import IncidentEvidence
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
@@ -131,6 +138,53 @@ def usable_hourly_figure(
         for interval, value in hourly_forecast_values(intervals).items()
         if value is not None and value >= 0
     }
+
+
+def parse_figure_intervals(
+    plant_id: int,
+    day: date,
+    figure: Figure | None,
+    *,
+    target_minutes: int,
+    context: str = "performance",
+) -> dict[IntervalKey, Decimal | None]:
+    if figure is None or not figure.intervals:
+        return {}
+    source_minutes = figure.resolution_minutes or DEFAULT_FORECAST_INTERVAL_MINUTES
+    expected = timedelta(minutes=source_minutes)
+    entries: list[tuple[datetime, datetime, Decimal | None]] = []
+    try:
+        for interval in figure.intervals:
+            start = datetime.fromisoformat(interval["start"]).astimezone(UTC)
+            end = datetime.fromisoformat(interval["end"]).astimezone(UTC)
+            if end - start != expected:
+                continue
+            raw_energy = interval.get("energy_mwh")
+            if raw_energy is None:
+                energy: Decimal | None = None
+            elif (
+                isinstance(raw_energy, int | float)
+                and not isinstance(raw_energy, bool)
+                and isfinite(raw_energy)
+                and raw_energy >= 0
+            ):
+                energy = as_decimal(raw_energy)
+            else:
+                raise ValueError("Compared forecast energy must be finite and nonnegative.")
+            entries.append((start, end, energy))
+        entries.sort(key=lambda entry: entry[0])
+        for (_, previous_end, _), (start, _, _) in pairwise(entries):
+            if start < previous_end:
+                raise ValueError("Compared forecast intervals overlap.")
+        parsed = {(start, end): energy for start, end, energy in entries}
+        if source_minutes == 15 and target_minutes == DEFAULT_FORECAST_INTERVAL_MINUTES:
+            return aggregate_decimal_intervals(parsed, 15, DEFAULT_FORECAST_INTERVAL_MINUTES)
+        if source_minutes != target_minutes:
+            return {}
+        return parsed
+    except CALCULATION_FAULTS as error:
+        log_fault("plant", plant_id, day, context, error)
+        return {}
 
 
 def issued_hourly_forecast(
