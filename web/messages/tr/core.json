@@ -1,11 +1,11 @@
 {
     "TermsNotice": {
-        "message": "Lütfen güncel kullanım koşullarını okuyun.",
+        "message": "Kullanım koşulları yenilendi; sorumluluk ve veri bölümleri değişti.",
         "read": "Oku",
         "accept": "Kabul et"
     },
     "Auth": {
-        "acceptTerms": "Hesap oluşturarak şirketiniz adına <terms>kullanım koşullarını</terms> kabul edersiniz.",
+        "acceptTerms": "Hesap oluşturarak, Pyracast'ın sorumluluğunu sınırlayan <terms>kullanım koşullarını</terms> şirketiniz adına kabul edersiniz.",
         "privacyNotice": "Gizlilik bildirimi",
         "publicLinks": "Pyracast bilgileri",
         "homepage": "Ana sayfa",

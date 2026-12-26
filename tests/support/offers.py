@@ -61,7 +61,6 @@ OFFER = OfferDocument(
     valid_until=date(2027, 1, 31),
     terms_version=TERMS_VERSION,
     reads_plan=True,
-    mails_the_firm=True,
 )
 
 

@@ -217,7 +217,7 @@ def _only_we_are_members(_operator: User, schedule: ReminderSchedule) -> None:
     ],
     ids=["member", "address", "operator", "our-domain", "our-account", "off", "nobody"],
 )
-def test_silence_ends_the_forecast_emails_only_where_the_firm_gets_them(
+def test_regions_mailing_their_firm_counts_only_firm_recipients(
     operator: User,
     firm: Firm,
     receives: Callable[[User, ReminderSchedule], None],
@@ -226,14 +226,9 @@ def test_silence_ends_the_forecast_emails_only_where_the_firm_gets_them(
     schedule = ReminderSchedule.objects.create(
         region=Region.objects.get(), enabled=True, effective_from=NOON
     )
-    submission = write_offer(operator, firm)
     receives(operator, schedule)
     schedule.save()
-    composed = operations.offer(
-        list(operations.drafts(submission)), SenderDetails.objects.get(), NOON
-    ).composed
-    assert "Kabul gelmezse ücret doğmaz" in composed.text
-    assert ("tahmin e-postaları sona erer" in composed.text) == ends  # noqa: RUF001 -- Turkish copy.
+    assert (schedule.region_id in regions_mailing_their_firm([schedule.region_id])) == ends
 
 
 def test_a_list_of_plants_is_asked_in_as_many_queries_as_one(

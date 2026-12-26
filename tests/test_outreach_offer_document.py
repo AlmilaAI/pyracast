@@ -84,35 +84,31 @@ def test_the_pdf_and_the_mail_say_the_same() -> None:
         assert "2027 gününe kadar" not in text
     for text in (first, mail.text, strip_tags(mail.html)):
         assert "deniz@posta.example adresine" in text
-        assert "“2026-13 sayılı teklifi ve hizmet koşullarını kabul ediyoruz”" in text  # noqa: RUF001 -- Turkish copy.
-    assert "yıllık bedel olan 84.000 TL’yi aşmaz" in second  # noqa: RUF001 -- Turkish copy.
-    assert "iadeler sınırın dışındadır" in second  # noqa: RUF001 -- Turkish copy.
-    assert "yardımcılarımızın kastı, ağır kusuru" in second  # noqa: RUF001 -- Turkish copy.
-    assert "kusurları dâhil" not in second  # noqa: RUF001 -- Turkish copy.
-    assert "hiçbir santral ile kişi tanınamayacak biçimde" in second  # noqa: RUF001 -- Turkish copy.
+        assert (
+            "“2026-13 sayılı teklifi ve sorumluluk sınırı dâhil hizmet koşullarını kabul ediyoruz”"  # noqa: RUF001 -- Turkish copy.
+            in text
+        )
+        assert "Kabul etmezseniz ücret doğmaz." in text
+        assert "sona erer" not in text
+    assert (
+        "Diğer zararlar için toplam sorumluluğumuz yıllık bedel olan 84.000 TL’yi aşmaz."  # noqa: RUF001 -- Turkish copy.
+        in second
+    )
+    assert "Dış sağlayıcıların ve yardımcı kişilerimizin kusurundan sorumlu değiliz." in second  # noqa: RUF001 -- Turkish copy.
+    assert "kendi kastımız veya ağır kusurumuz varsa" in second  # noqa: RUF001 -- Turkish copy.
+    assert "santralinizi tanıtacak biçimde paylaşmayız" in second  # noqa: RUF001 -- Turkish copy.
     assert "çelişki varsa bu teklif geçerlidir" in second
-    assert "Temerrütte TCMB’nin TTK m. 1530/7 uyarınca ilan ettiği oran işler." in second  # noqa: RUF001 -- Turkish copy.
-    assert "Uyarının ulaşmasından 7 gün sonra yeni tahminleri durdurabiliriz" in second  # noqa: RUF001 -- Turkish copy.
-    assert "geçmiş kayıtlar açık kalır" in second  # noqa: RUF001 -- Turkish copy.
-    assert "diğer yasal haklarınız saklıdır" in second  # noqa: RUF001 -- Turkish copy.
+    assert (
+        "Gecikmede, ihtar gerekmeden, TCMB’nin TTK m. 1530/7 uyarınca ilan ettiği faiz işler."  # noqa: RUF001 -- Turkish copy.
+        in second
+    )
+    assert "Fatura ödenmezse e-postayla bildirerek yeni tahminleri durdurabiliriz" in second
+    assert "kesinti için başka tazminat veya indirim istenemez" in second
+    assert "taahhütsüz" not in second
     assert "sayfasındadır.\n\nSaygılarımla,\n" in mail.text  # noqa: RUF001 -- Turkish copy.
     assert "Deniz Örnek" in first
     assert "Örnek Mah. No: 1" in first
     assert "Örnek Enerji Üretim A.Ş." in second
-
-
-@pytest.mark.parametrize("mailed", [True, False])
-def test_silence_ends_only_an_email_the_firm_receives(mailed: bool) -> None:
-    offer = replace(OFFER, mails_the_firm=mailed)
-    mail = mail_of(offer)
-    sentence = (
-        "Kabul gelmezse ücret doğmaz ve aldığınız tahmin e-postaları sona erer."  # noqa: RUF001 -- Turkish copy.
-        if mailed
-        else "Kabul gelmezse ücret doğmaz."
-    )
-    for text in (pages(offer)[0], mail.text, mail.html):
-        assert sentence in text
-        assert ("sona erer" in text) == mailed
 
 
 def test_the_link_opens_the_acceptance_ready_to_send() -> None:
@@ -130,7 +126,7 @@ def test_the_link_opens_the_acceptance_ready_to_send() -> None:
     assert parse_qs(opened.query, strict_parsing=True) == {
         "subject": ["2026-13 sayılı teklifin kabulü"],  # noqa: RUF001 -- Turkish copy.
         "body": [
-            "2026-13 sayılı teklifi ve hizmet koşullarını kabul ediyoruz. "  # noqa: RUF001 -- Turkish copy.
+            "2026-13 sayılı teklifi ve sorumluluk sınırı dâhil hizmet koşullarını kabul ediyoruz. "  # noqa: RUF001 -- Turkish copy.
             "Şirketi temsile yetkiliyim.\r\n"
             "Ad soyad:\r\n"
             "Görev:\r\n"
@@ -196,7 +192,7 @@ def test_the_longest_names_and_price_stay_on_two_pages() -> None:
     assert min(place for place, _ in drawn[:seller]) > drawn[seller][0] + MARGIN
     assert min(place for place, _ in baselines(read(offer)[1])) > MARGIN
     assert "dönem bedeli olan 9.999.999,99 TL" in second
-    assert second.endswith("yetkili mahkemeyi kanun belirler.")
+    assert second.endswith("Türk hukuku uygulanır.")  # noqa: RUF001 -- Turkish copy.
     assert len(offer.subject) <= 120
 
 

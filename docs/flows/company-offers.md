@@ -5,15 +5,13 @@ Bcc recipients; it travels as any [email to a company](email-transport.md#emails
 `src/pyracast/outreach`.
 
 - **One source.** Mail, PDF and record take every value from one `OfferDocument`. The liability cap is the price. After
-  the press only state, last day, acceptance, note and a matched plant change; the PDF stays as sent. They
-  speak of the plant's KGÜP only where `is_plan_day` holds on the first day of service (`outreach/plans.py`), never for
+  the press only state, last day, acceptance, note and a matched plant change; the PDF stays as sent. The PDF
+  speaks of the plant's KGÜP only where `is_plan_day` holds on the first day of service (`outreach/plans.py`), never for
   a typed plant.
 - **Terms.** Terms and the acceptance box of page 1 have files of their own for each version in
   `src/pyracast/outreach/templates/offer`. Changed words are new files and a new `TERMS_VERSION`; a sent version is
   never edited.
 - **Acceptance.** Page 1 is enough for a signatory who was only forwarded the PDF.
-  Mail and page say that silence ends the forecast emails only where somebody of the firm gets them
-  (`outreach/people.py`).
 - **Trial.** The operator names a plant's last mail day by hand (`last_mail_operations.py`); no plant gets one by
   itself. It is a working day before two others. A sent or extended offer moves it past its own last day, even once
   that evening's stop is pressed; a yes closes it. The paid period starts after the offer's last day; more time than

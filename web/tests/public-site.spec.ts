@@ -539,6 +539,8 @@ test("the privacy notice names every period of the retention table in both langu
             ])
             .join(" ");
         for (const { rows, days } of periods) {
+            // Satellite irradiance is weather data, not personal data.
+            if (rows === "satellite_light") continue;
             if (days === 0)
                 expect(text, `${language} ${rows}`).toContain(
                     wording[language].expiry,

@@ -537,19 +537,12 @@ def test_the_offer_page_records_the_early_end(console: Client, operator: User, f
     assert offer_state(offer, local("2027-02-01 10:00")).label == "Ended"
 
 
-def test_an_offer_and_its_extension_speak_of_emails_only_where_they_still_come(
-    operator: User, firm: Firm
-) -> None:
+def test_an_offer_extension_does_not_promise_forecast_emails(operator: User, firm: Firm) -> None:
     plant = Plant.objects.select_related("region").get()
     mailed(plant)
     offer = sent_offer(operator, firm)
-    assert document_of(offer, None, NOON).mails_the_firm
-    go_on = "aynı. Tahmin e-postaları bu sürede gelmeye devam eder. Karar için"  # noqa: RUF001
-    assert go_on in extension(offer)
-    turn_off_tonight(Platform(operator), plant.region_id, ASKED)
-    offer = Offer.objects.get(pk=offer.pk)
-    assert not document_of(offer, None, NOON).mails_the_firm
-    assert "Bedel ve koşullar aynı. Karar için" in extension(offer)  # noqa: RUF001
+    assert "Bedel ve koşullar aynı. Karar için" in extension(offer)  # noqa: RUF001 -- Turkish copy.
+    assert "e-postaları" not in extension(offer)  # noqa: RUF001 -- Turkish copy.
 
 
 def test_a_yes_that_fits_two_plants_asks_whose_last_day_falls_away(
@@ -630,7 +623,7 @@ def test_accepting_a_typed_offer_locks_its_single_plant_across_renames(
     # Papers keep the sent plant name and typed-plant copy rules.
     offer = Offer.objects.select_related("mail", "plant__region").get(pk=offer.pk)
     doc = document_of(offer, None, NOON)
-    assert (doc.plant_name, doc.reads_plan, doc.mails_the_firm) == ("Örnek GES", False, False)
+    assert (doc.plant_name, doc.reads_plan) == ("Örnek GES", False)
 
     # Deleting the plant drops renewal tasks while keeping the sent name on the offer.
     Region.objects.filter(pk=plant.region_id).update(deleted_at=NOON)
