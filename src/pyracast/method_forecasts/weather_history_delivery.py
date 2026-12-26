@@ -8,12 +8,13 @@ from functools import partial
 from typing import Literal
 from uuid import UUID
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, transaction
 from django.utils import timezone
+from psycopg.errors import LockNotAvailable
 
 from pyracast import provider_retry
 from pyracast.background.admission import lock_admission
-from pyracast.background.claims import claim_unless_contended
+from pyracast.background.claims import claim_unless_contended, left_unclaimed
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
@@ -423,6 +424,21 @@ def _defer_store_only(lease: DeliveryLease, now: Callable[[], datetime]) -> None
             )
 
 
+def _defer_contended(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
+    with _leased_feed(lease, now) as locked:
+        if locked is None:
+            return
+        feed, sampled = locked
+        retry_at = provider_retry.next_retry_at(sampled, 0)
+        if lease.extension:
+            WeatherPointSpend.objects.filter(**point_fields(feed)).update(
+                extension_next_attempt_at=retry_at
+            )
+            _release_extension(feed)
+            return
+        _complete(feed, sampled, status=WeatherFeedStatus.ACTIVE, retry_at=retry_at)
+
+
 def _read_from_store(
     lease: DeliveryLease,
     access: Access,
@@ -649,6 +665,10 @@ def deliver_weather_feed(
             open_endpoints=allowance.endpoints,
         )
     except Exception as error:
+        if isinstance(error, OperationalError) and isinstance(error.__cause__, LockNotAvailable):
+            left_unclaimed(error, "deliver_weather_feed", feed_id)
+            _defer_contended(lease, now)
+            return
         log_failure(logger, "weather_history_delivery_failed", error, feed=feed_id)
         if isinstance(error, IntegrityError):
             _stop(lease, now, WeatherHistoryStop.PROCESSING_FAILED)

@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from contextlib import nullcontext
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from threading import Event
 from typing import Any
@@ -38,10 +38,15 @@ from pyracast.method_forecasts.weather_history_reservations import (
 )
 from pyracast.method_forecasts.weather_history_spending import allowance_used
 from pyracast.openmeteo.series import HourWindow, Model
-from pyracast.orchestration.dispatcher import phases
+from pyracast.orchestration.dispatcher import dispatch_cycle, phases
 from pyracast.plants.models import Plant
 from pyracast.plants.production_changes import ObservationInput
-from tests.support.concurrency import committed_elsewhere, paused_in
+from tests.support.concurrency import (
+    committed_elsewhere,
+    paused_in,
+    row_locked_elsewhere,
+    short_lock_timeout,
+)
 from tests.support.delivery_health import alarm_count
 from tests.support.production_files import enter_observations
 from tests.support.weather_loads import (
@@ -960,6 +965,44 @@ def _held_for(plant: Plant, key: WeatherKey) -> QuerySet[HostedRun]:
         kind=key.kind,
         first_hour=key.first_hour,
     )
+
+
+def test_history_retries_a_locked_weather_service_without_spending_a_failure(
+    weather: WeatherScenario,
+    caplog: pytest.LogCaptureFixture,
+    retry_jitter: Callable[[int], None],
+) -> None:
+    shorten_history(weather)
+    load = _load(weather, _plant(weather, _keys(1)))
+    weather.answer = weather_answer
+    service = WeatherService.objects.get(mode="paid")
+    retry_jitter(7)
+
+    [message] = weather.publish_weather()
+    assert tuple(message.args) == (load.pk,)
+    with row_locked_elsewhere(WeatherService, service.pk), short_lock_timeout():
+        weather.deliver(load.pk)
+
+    assert "weather_history_delivery_failed" not in caplog.text
+    assert "error_type=LockNotAvailable" in caplog.text
+    load.refresh_from_db()
+    retry_at = AS_OF + timedelta(seconds=37)
+    assert (load.status, load.lease_token, load.failures, load.next_attempt_at) == (
+        "active",
+        None,
+        0,
+        retry_at,
+    )
+    assert not weather.requests
+    assert charged(load) == 0
+    assert not weather.publish_weather()
+    weather.clock.now = retry_at
+    with row_locked_elsewhere(WeatherService, service.pk), short_lock_timeout():
+        assert "background" in dispatch_cycle(weather.actors, retry_at)
+    assert "dispatch_phase_failed phase=background" in caplog.text
+
+    weather.slice(load.pk)
+    assert _sent(weather) == _keys(1)
 
 
 @pytest.mark.parametrize(

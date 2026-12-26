@@ -38,7 +38,11 @@ from pyracast.method_forecasts.weather_history_progress import weather_history_p
 from pyracast.method_forecasts.weather_history_reservations import ReservedCall, arm_history
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.regions.operations import request_location_change
-from tests.support.concurrency import behind_open_transaction
+from tests.support.concurrency import (
+    behind_open_transaction,
+    row_locked_elsewhere,
+    short_lock_timeout,
+)
 from tests.support.morning import Morning
 from tests.support.morning import morning as morning
 from tests.support.weather_accounts import history_calls, refused, seed_calls
@@ -1264,6 +1268,37 @@ def test_local_delivery_faults_release_the_extension_lease_and_preserve_ordinary
     assert (spend.extension_status == "stopped") == (fault == "database")
     assert spend.extension_failures == int(fault == "processing")
     assert not weather.requests
+
+
+def test_extension_retries_a_locked_weather_service_on_its_own_schedule(
+    weather: WeatherScenario,
+    retry_jitter: Callable[[int], None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    retry_jitter(7)
+    plant = weather.plant()
+    feed = _ready(plant)
+    _facts(weather, plant)
+    _verified(weather)
+    weather.reconcile()
+    service = WeatherService.objects.get(mode="paid")
+    [message] = weather.publish_weather()
+    assert tuple(message.args) == (feed.pk,)
+
+    with row_locked_elsewhere(WeatherService, service.pk), short_lock_timeout():
+        weather.deliver(feed.pk)
+
+    assert "weather_history_delivery_failed" not in caplog.text
+    feed.refresh_from_db()
+    assert (feed.status, feed.lease_token, feed.next_attempt_at) == ("active", None, None)
+    spend = WeatherPointSpend.objects.get()
+    retry_at = AS_OF + 37 * SECOND
+    assert (spend.extension_failures, spend.extension_next_attempt_at) == (0, retry_at)
+    assert not weather.requests
+    assert not weather.publish_weather()
+    weather.clock.now = retry_at
+    [message] = weather.publish_weather()
+    assert tuple(message.args) == (feed.pk,)
 
 
 def test_no_earlier_demand_removes_the_feed_binding_but_cannot_authorise_new_spans(
