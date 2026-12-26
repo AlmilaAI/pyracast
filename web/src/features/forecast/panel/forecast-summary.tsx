@@ -8,7 +8,7 @@ import { forecastExport } from "@/lib/exports";
 import { AppLink } from "@/ui/app-link";
 import { ExportDownload } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
-import { plantDay } from "@/lib/format/time";
+import { plantDay, throughDay } from "@/lib/format/time";
 import { routes } from "@/lib/routes";
 import { Notice, Tag } from "@/ui/ui";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
@@ -144,11 +144,7 @@ export function ForecastSummary({
         (productionDay
             ? t("weatherAndProduction", {
                   weather,
-                  day: format.shortDay(productionDay, today, "short"),
-                  month:
-                      productionDay.slice(0, 4) === today.slice(0, 4)
-                          ? productionDay.slice(5, 7)
-                          : "year",
+                  day: throughDay(locale, productionDay, today),
               })
             : t("weatherData", { weather }));
     const refreshState =

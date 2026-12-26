@@ -37,7 +37,7 @@
         "interval_tooltip": "{time}: {value} {unit}",
         "preparedAt": "Hazırlandı {when}",
         "weatherData": "Hava verisi: {weather}",
-        "weatherAndProduction": "Hava verisi: {weather} · Üretim verisi: {day}{month, select, 01 {'ya} 08 {'ya} 12 {'ya} 04 {'e} 07 {'e} 09 {'e} 10 {'ye} year { tarihine} other {'a}} kadar",
+        "weatherAndProduction": "Hava verisi: {weather} · Üretim verisi: {day} kadar",
         "refreshCalculating": "Yeni veriyle hesaplanıyor",
         "refreshFailed": "Yeni hesap başarısız; son geçerli tahmin gösteriliyor.",
         "readingsUnavailable": "Üretim ölçümleri şu an okunamıyor. Tahmin geçerli; bu sayfa kendini yeniler.",
