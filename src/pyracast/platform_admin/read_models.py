@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypedDict
@@ -20,6 +20,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Member
 from pyracast.json_transforms import KT
+from pyracast.metering.code_state import reviewed_market_code
 from pyracast.metering.directory_models import DirectoryRefresh, DirectoryRefreshStatus
 from pyracast.metering.market_controls import RECHECK_WAIT
 from pyracast.metering.market_priority import METER
@@ -84,9 +85,11 @@ from pyracast.orchestration.waiting_steps import (
     waiting_steps,
 )
 from pyracast.outreach.waiting import waiting
-from pyracast.plants.capacity import local_day
+from pyracast.plants.capacity import local_day, plant_capacity, with_latest_capacity
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.issued_forecasts import latest_current_issue_at
+from pyracast.plants.known_plants import load_known_plants
+from pyracast.plants.known_plants.review import compare_public_record
 from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import (
     OPEN_IMPORT_STATUSES,
@@ -102,7 +105,9 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import SlotStatus, morning_phase
+from pyracast.plants.parameters import declaration
 from pyracast.plants.present_version import at_the_morning
+from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.platform_admin.forecast_renewal import all_plants_panel, days_left
 from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsForm
 from pyracast.platform_admin.health import (
@@ -121,6 +126,7 @@ from pyracast.platform_admin.plan_steps import (
 )
 from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.platform_admin.records import all_records, region_records
+from pyracast.platform_admin.silent_record import other_workspace_tenants_by_eic
 from pyracast.platform_admin.waiting_rows import WaitingRow
 from pyracast.regions.customer_order import (
     CustomerRank,
@@ -156,6 +162,9 @@ class PlantSummary:
     seen_by: StrOrPromise
     issue_reasons: tuple[str, ...] = ()
     issue_actions: tuple[IssueAction, ...] = ()
+    record_verdict: str = ""
+    record_verdict_label: StrOrPromise = ""
+    record_other_workspace: bool = False
 
 
 PLANT_SCOPES: frozenset[Scope] = frozenset({"plants", "sites"})
@@ -600,6 +609,74 @@ def listed_because(
     return details or (str(LISTED_BECAUSE.get(issue, PRESENTATION[issue].help)),)
 
 
+def _pending_record_verdicts(
+    regions: Sequence[Region],
+) -> dict[int, tuple[str, StrOrPromise, bool]]:
+    pending = {region.pk: region for region in regions if region.status == RegionStatus.PENDING}
+    if not pending:
+        return {}
+    plants_by_region: dict[int, Plant] = {}
+    loaded = with_latest_regime(
+        with_latest_capacity(
+            Plant.objects.filter(region_id__in=pending)
+            .select_related("submission", "current_configuration", "epiasconnection")
+            .order_by("pk")
+        )
+    )
+    for plant in loaded:
+        plants_by_region.setdefault(plant.region_id, plant)
+    plant_ids = [plant.pk for plant in plants_by_region.values()]
+    proposals_by_plant: dict[int, PlantCodeProposal] = {
+        proposal.plant_id: proposal
+        for proposal in PlantCodeProposal.objects.open()
+        .filter(plant_id__in=plant_ids)
+        .order_by("pk")
+    }
+    eic_by_region: dict[int, str] = {}
+    for region_id, plant in plants_by_region.items():
+        connection = getattr(plant, "epiasconnection", None)
+        if connection is not None and (connection.enabled or connection.reconnect_required):
+            eic_by_region[region_id] = connection.eic
+        elif (proposal := proposals_by_plant.get(plant.pk)) is not None:
+            eic_by_region[region_id] = proposal.eic
+    tenants_by_eic = other_workspace_tenants_by_eic(eic_by_region.values())
+    known = load_known_plants().by_eic
+    result: dict[int, tuple[str, StrOrPromise, bool]] = {}
+    for region_id, region in pending.items():
+        pending_plant = plants_by_region.get(region_id)
+        eic = eic_by_region.get(region_id, "")
+        other_ws = bool(eic and (tenants_by_eic.get(eic, set()) - {region.tenant_id}))
+        if pending_plant is None or not eic or eic not in known:
+            result[region_id] = ("no_record", _("No record"), other_ws)
+            continue
+        pending_plant.region = region
+        market_code = reviewed_market_code(pending_plant)
+        cap = plant_capacity(pending_plant)
+        reg = plant_regime(pending_plant)
+        comparison = compare_public_record(
+            region,
+            pending_plant,
+            declaration(pending_plant),
+            cap[1] if cap is not None else (),
+            reg[1] if reg is not None else (),
+            eic=market_code.code if market_code is not None else eic,
+            verified_eic=market_code is not None,
+            registered_name=market_code.registered_name if market_code is not None else "",
+        )
+        if comparison is None:
+            result[region_id] = ("no_record", _("No record"), other_ws)
+        elif comparison.verdict == "agrees":
+            result[region_id] = ("agrees", _("Agrees with record"), other_ws)
+        else:
+            count = len(comparison.differences)
+            result[region_id] = (
+                "differs",
+                ngettext("Differs (%(count)s)", "Differs (%(count)s)", count) % {"count": count},
+                other_ws,
+            )
+    return result
+
+
 def summarize_plant(
     region: WithAnnotations[Region, WorkspaceAnnotations],
     issue: str = "",
@@ -607,9 +684,11 @@ def summarize_plant(
     now: datetime | None = None,
     details: tuple[str, ...] = (),
     actions: tuple[IssueAction, ...] = (),
+    record_verdict: tuple[str, StrOrPromise, bool] = ("", "", False),
 ) -> PlantSummary:
     now = now if now is not None else timezone.now()
     issue_reasons = listed_because(issue, region, now, details) if issue and not actions else ()
+    verdict, verdict_label, other_ws = record_verdict
     return PlantSummary(
         id=region.pk,
         name=region.name,
@@ -627,6 +706,9 @@ def summarize_plant(
         seen_by=SEEN_BY[CustomerRank(region.customer_rank)][1],
         issue_reasons=issue_reasons,
         issue_actions=actions,
+        record_verdict=verdict,
+        record_verdict_label=verdict_label,
+        record_other_workspace=other_ws,
     )
 
 
@@ -696,6 +778,8 @@ def plant_list_context(
         else:
             seen_by = ""
         page_obj = Paginator(regions, 20).get_page(page)
+        page_regions = list(page_obj)
+        verdicts = _pending_record_verdicts(page_regions)
         plants = [
             summarize_plant(
                 region,
@@ -703,8 +787,9 @@ def plant_list_context(
                 now=now,
                 details=behind.details.get(region.pk, ()) if behind else (),
                 actions=behind.actions.get(region.pk, ()) if behind else (),
+                record_verdict=verdicts.get(region.pk, ("", "", False)),
             )
-            for region in page_obj
+            for region in page_regions
         ]
         return {
             "plants": plants,
@@ -889,6 +974,10 @@ def overview_context() -> dict[str, Any]:
     plan_steps = read_plan_steps(now)
     health = delivery_health(now, broker=read_broker(), plan_steps=plan_steps)
     waits = waiting(now)
+    pending_review = list(
+        regions.filter(status=RegionStatus.PENDING).order_by("created_at", "pk")[:6]
+    )
+    review_verdicts = _pending_record_verdicts(pending_review)
     return {
         "waiting": [WaitingRow(line) for line in waits.lines],
         "without_an_offer": waits.without_an_offer,
@@ -913,10 +1002,11 @@ def overview_context() -> dict[str, Any]:
         "plan_steps": plan_steps_overview(plan_steps),
         "market_production": _market_production_overview(now),
         "review_plants": [
-            summarize_plant(region)
-            for region in regions.filter(status=RegionStatus.PENDING).order_by("created_at", "pk")[
-                :6
-            ]
+            summarize_plant(
+                region,
+                record_verdict=review_verdicts.get(region.pk, ("", "", False)),
+            )
+            for region in pending_review
         ],
         "health": health,
         "health_summary": summarize_health(health),

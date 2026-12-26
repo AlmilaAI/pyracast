@@ -1,0 +1,625 @@
+import json
+import re
+from dataclasses import replace
+from datetime import timedelta
+from html import unescape
+from types import MappingProxyType
+from typing import Any
+
+import pytest
+from allauth.account.models import EmailAddress
+from django.contrib.auth.models import User
+from django.test import Client
+from django.urls import reverse
+from django.utils import timezone
+
+from pyracast.accounts.models import OutboundMail
+from pyracast.metering.directory_models import DirectoryScope
+from pyracast.metering.directory_reconcile import reconcile_pending_proposals
+from pyracast.metering.models import EpiasConnection
+from pyracast.notifications.models import ReminderSchedule
+from pyracast.plants.approval import PUBLIC_RECORD_CHANGED
+from pyracast.plants.capacity import plant_capacity
+from pyracast.plants.known_plants import KnownPlantCatalog, load_known_plants
+from pyracast.plants.known_plants.review import site_radius_km
+from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.plants.regime import plant_regime
+from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
+from tests.support.admin_setup import form_fields
+from tests.support.api import expired_admin, verified_admin
+from tests.support.domain import System, make_system
+from tests.support.market_directory import hold_directory
+
+pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+
+HAMAL_EIC = "40W0000000123055"
+VIRANSEHIR_EIC = "40W0000050050039"
+RENOE_EIC = "40W000000011623X"
+UNLISTED_EIC = "40W0000000000014"
+
+
+def _workspace_client(user: User) -> Client:
+    client = Client()
+    client.force_login(user)
+    return client
+
+
+def _hamal_payload(**overrides: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "name": "Hamal GES",
+        "latitude": 39.0938,
+        "longitude": 37.3327,
+        "mount_card": "ground_fixed",
+        "direction": "south",
+        "licence_choice": "licensed",
+        "seller": "aggregator",
+        "eic": HAMAL_EIC,
+        "eic_registered_name": "HAMAL GES",
+        "scheme": "yekdem",
+        "scheme_ends_on": "2028-12-31",
+        "dc_capacity_mw": 10.9,
+        "permitted_power_mw": 9.0,
+        "production_start": "2018-08-01",
+        "site_equipment": "none",
+    }
+    return base | overrides
+
+
+def _register_short_way(
+    system: System,
+    payload: dict[str, Any],
+    *,
+    reconcile: bool = True,
+    seed_directory: bool = True,
+    directory_rows: list[tuple[str, str, str]] | None = None,
+) -> tuple[Region, Plant]:
+    if not system.member.email:
+        system.member.email = f"{system.member.username}@example.com"
+        system.member.save(update_fields=["email"])
+    EmailAddress.objects.get_or_create(
+        user=system.member,
+        email=system.member.email,
+        defaults={"primary": True, "verified": True},
+    )
+    eic = str(payload.get("eic") or "")
+    rows = directory_rows or (
+        [(str(payload.get("eic_registered_name") or payload["name"]).upper(), "PLANT", eic)]
+        if eic
+        else []
+    )
+    if seed_directory and rows:
+        hold_directory(rows, DirectoryScope.REALTIME)
+        hold_directory(rows, DirectoryScope.SETTLEMENT)
+    resp = _workspace_client(system.member).post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        data=json.dumps(payload),
+        content_type="application/json",
+    )
+    assert resp.status_code == 201, resp.content
+    region = Region.objects.get(pk=resp.json()["id"])
+    plant = Plant.objects.get(region=region)
+    if reconcile and rows:
+        reconcile_pending_proposals(timezone.now())
+    return region, plant
+
+
+def _diff_labels(html: str) -> list[str]:
+    return [
+        re.sub(r"<[^>]+>", "", match).strip()
+        for match in re.findall(r'<p class="record-diff-label">(.*?)</p>', html, re.S)
+    ]
+
+
+def test_agrees_with_public_record_approves_in_one_press_and_audits_comparison() -> None:
+    system = make_system(label="agrees")
+    # Offset by ~220m (< 495m plant size radius for 10.9 MWp Hamal GES): still agrees.
+    region, plant = _register_short_way(system, _hamal_payload(latitude=39.0958, longitude=37.3327))
+    assert site_radius_km(10.9, 9.0) > 0.45
+
+    client, _ = verified_admin()
+    # Waiting list and overview show the verdict badge in both languages.
+    list_en = unescape(
+        client.get(
+            reverse("admin:workspace_plants") + "?status=pending",
+            headers={"Accept-Language": "en"},
+        ).content.decode()
+    )
+    assert "Agrees with record" in list_en
+    list_tr = unescape(
+        client.get(
+            reverse("admin:workspace_plants") + "?status=pending",
+            headers={"Accept-Language": "tr"},
+        ).content.decode()
+    )
+    assert "Kay\u0131tla uyumlu" in list_tr
+    overview_en = unescape(
+        client.get(reverse("admin:index"), headers={"Accept-Language": "en"}).content.decode()
+    )
+    assert "Agrees with record" in overview_en
+
+    # Detail page opens with one-line verdict, compact figures, single main Approve/Onayla button.
+    url = reverse("admin:workspace_plant", args=(region.pk,))
+    page_tr = unescape(client.get(url, headers={"Accept-Language": "tr"}).content.decode())
+    assert "Kamusal kay\u0131tla uyumlu" in page_tr
+    assert page_tr.count('value="approve"') == 1
+    assert ">Onayla</button>" in page_tr
+    assert "Tüm santral bilgileri ve işlemler" in page_tr
+
+    page_en_resp = client.get(url, headers={"Accept-Language": "en"})
+    page_en = unescape(page_en_resp.content.decode())
+    assert "Agrees with the public record" in page_en
+    assert page_en.count('value="approve"') == 1
+    assert ">Approve</button>" in page_en
+    assert 'class="record-diff-list"' not in page_en
+
+    # One press does everything approval needs today.
+    fields = form_fields(page_en_resp.content, "approve")
+    assert fields["public_record"]
+    approved = client.post(url, {**fields, "action": "approve"})
+    assert approved.status_code == 302
+    assert approved["Location"].endswith(f"/admin/plants/{region.pk}/#weather-history")
+
+    region.refresh_from_db()
+    plant.refresh_from_db()
+    assert region.status == RegionStatus.APPROVED
+    assert plant.current_configuration_id is not None
+    assert ReminderSchedule.objects.filter(region=region, enabled=True).exists()
+    # Firm's own coordinates (39.0958) were never silently replaced by the catalog's (39.0938).
+    assert region.latitude == pytest.approx(39.0958)
+
+    events = list(AuditEvent.objects.filter(region=region, action=AuditAction.REGION_APPROVED))
+    assert len(events) == 1
+    audit = events[0].details
+    assert audit["market_code"]["code"] == HAMAL_EIC
+    pr = audit["public_record"]
+    assert pr["eic"] == HAMAL_EIC
+    assert pr["as_of"] == load_known_plants().as_of.isoformat()
+    assert pr["verdict"] == "agrees"
+    assert pr["other_workspaces"] == 0
+    assert all(entry["status"] == "agrees" for entry in pr["compared"].values())
+
+
+def test_tracker_plant_agrees_with_public_record() -> None:
+    system = make_system(label="tracker")
+    region, _ = _register_short_way(
+        system,
+        {
+            "name": "G4-Viranşehir-8 GES",
+            "latitude": 37.3968,
+            "longitude": 39.9351,
+            "mount_card": "tracker",
+            "licence_choice": "licensed",
+            "seller": "self",
+            "eic": VIRANSEHIR_EIC,
+            "eic_registered_name": "G4-VİRANŞEHİR-8 GES",
+            "scheme": "yeka",
+            "dc_capacity_mw": 65.0,
+            "permitted_power_mw": 50.0,
+            "production_start": "2025-02-17",
+            "site_equipment": "none",
+        },
+    )
+    client, _ = verified_admin()
+    page = unescape(
+        client.get(
+            reverse("admin:workspace_plant", args=(region.pk,)),
+            headers={"Accept-Language": "en"},
+        ).content.decode()
+    )
+    assert "Agrees with the public record" in page
+
+
+@pytest.mark.parametrize(
+    ("fact_key", "expected_label", "overrides", "reconcile"),
+    [
+        ("code", "EIC code", {}, False),
+        ("name", "Plant name", {"name": "Other Solar Park"}, True),
+        ("dc_capacity_mw", "Panel power (DC)", {"dc_capacity_mw": 14.5}, True),
+        ("permitted_power_mw", "Licence power", {"permitted_power_mw": 7.5}, True),
+        ("place", "Location", {"latitude": 39.12, "longitude": 37.3327}, True),
+        ("licence", "Licence and sales", {"seller": "self"}, True),
+        ("licence", "Licence and sales", {"scheme": "market", "scheme_ends_on": None}, True),
+        (
+            "licence",
+            "Licence and sales",
+            {"scheme": "yekdem", "scheme_ends_on": "2029-12-31"},
+            True,
+        ),
+        ("mounting", "Mounting", {"mount_card": "tracker", "direction": None}, True),
+        ("mounting", "Mounting", {"direction": "east"}, True),
+        ("production_start", "Production start", {"production_start": "2019-08-01"}, True),
+        ("site_equipment", "On-site equipment", {"site_equipment": "storage"}, True),
+    ],
+    ids=[
+        "code_unverified",
+        "name",
+        "dc_power",
+        "permitted_power",
+        "place_outside_radius",
+        "licence_seller",
+        "licence_scheme",
+        "licence_scheme_end",
+        "mounting_kind",
+        "mounting_direction",
+        "production_start",
+        "site_equipment",
+    ],
+)
+def test_differs_in_each_fact_shows_only_the_diff_and_preserves_firms_figures(
+    fact_key: str,
+    expected_label: str,
+    overrides: dict[str, Any],
+    reconcile: bool,
+) -> None:
+    system = make_system(label=f"diff-{fact_key}")
+    payload = _hamal_payload(**overrides)
+    if payload.get("direction") is None:
+        payload.pop("direction", None)
+    if payload.get("scheme_ends_on") is None:
+        payload.pop("scheme_ends_on", None)
+    region, plant = _register_short_way(system, payload, reconcile=reconcile)
+
+    client, _ = verified_admin()
+    # Waiting list shows Differs (1)
+    listing = unescape(
+        client.get(
+            reverse("admin:workspace_plants") + "?status=pending",
+            headers={"Accept-Language": "en"},
+        ).content.decode()
+    )
+    assert "Differs (1)" in listing
+
+    url = reverse("admin:workspace_plant", args=(region.pk,))
+    resp = client.get(url, headers={"Accept-Language": "en"})
+    html = unescape(resp.content.decode())
+    assert "Differs from the public record (1)" in html
+    labels = _diff_labels(html)
+    assert len(labels) == 1
+    assert labels[0].startswith(expected_label)
+    assert "Public record" in html
+    assert "Firm's entry" in html
+
+    if not reconcile:
+        # Unverified code still requires documentary evidence before approval.
+        assert 'value="approve" class="btn btn--primary" disabled' in html
+        return
+
+    # Approving preserves the firm's own submitted values and audits the diff.
+    fields = form_fields(resp.content, "approve")
+    approved = client.post(url, {**fields, "action": "approve"})
+    assert approved.status_code == 302
+
+    region.refresh_from_db()
+    plant.refresh_from_db()
+    assert region.status == RegionStatus.APPROVED
+    cap = plant_capacity(plant)
+    reg = plant_regime(plant)
+    assert cap is not None
+    assert reg is not None
+    if "name" in overrides:
+        assert plant.name == overrides["name"]
+    if "dc_capacity_mw" in overrides:
+        assert cap[1][0].dc_capacity_mw == pytest.approx(overrides["dc_capacity_mw"])
+    if "permitted_power_mw" in overrides:
+        assert cap[1][0].export_limit_mw == pytest.approx(overrides["permitted_power_mw"])
+    if "latitude" in overrides:
+        assert region.latitude == pytest.approx(overrides["latitude"])
+    if "seller" in overrides:
+        assert reg[1][0].seller == overrides["seller"]
+    if "scheme" in overrides:
+        assert reg[1][0].scheme == overrides["scheme"]
+
+    event = AuditEvent.objects.get(region=region, action=AuditAction.REGION_APPROVED)
+    pr = event.details["public_record"]
+    assert pr["verdict"] == "differs"
+    assert pr["compared"][fact_key]["status"] == "differs"
+    for other_key, entry in pr["compared"].items():
+        if other_key != fact_key:
+            assert entry["status"] == "agrees", (other_key, entry)
+
+
+def test_partial_public_record_marks_missing_fact_not_on_record() -> None:
+    # Renoe GES has no dc_capacity_mw in known_plants.json.
+    system = make_system(label="partial")
+    region, _ = _register_short_way(
+        system,
+        {
+            "name": "Renoe GES",
+            "latitude": 37.4401,
+            "longitude": 29.439,
+            "mount_card": "tracker",
+            "licence_choice": "licensed",
+            "seller": "aggregator",
+            "eic": RENOE_EIC,
+            "eic_registered_name": "RENOE GES",
+            "scheme": "yekdem",
+            "scheme_ends_on": "2027-12-31",
+            "dc_capacity_mw": 12.0,
+            "permitted_power_mw": 10.0,
+            "production_start": "2017-10-13",
+            "site_equipment": "none",
+        },
+    )
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(region.pk,))
+    html = unescape(client.get(url, headers={"Accept-Language": "en"}).content.decode())
+    assert "Differs from the public record (1)" in html
+    assert _diff_labels(html) == ["Panel power (DC)"]
+    assert "Not on record" in html
+
+
+def test_no_public_record_keeps_todays_full_page_and_no_record_badge() -> None:
+    system = make_system(label="norecord")
+    region, _ = _register_short_way(
+        system,
+        _hamal_payload(
+            name="Unlisted GES",
+            eic=UNLISTED_EIC,
+            eic_registered_name="UNLISTED GES",
+        ),
+    )
+    client, _ = verified_admin()
+    listing = unescape(
+        client.get(
+            reverse("admin:workspace_plants") + "?status=pending",
+            headers={"Accept-Language": "en"},
+        ).content.decode()
+    )
+    assert "No record" in listing
+
+    url = reverse("admin:workspace_plant", args=(region.pk,))
+    resp = client.get(url, headers={"Accept-Language": "en"})
+    html = unescape(resp.content.decode())
+    assert "record-verdict-panel" not in html
+    assert ">Approve plant</button>" in html
+
+    fields = form_fields(resp.content, "approve")
+    assert fields["public_record"] == ""
+    assert client.post(url, {**fields, "action": "approve"}).status_code == 302
+    event = AuditEvent.objects.get(region=region, action=AuditAction.REGION_APPROVED)
+    assert "public_record" not in event.details
+
+
+def test_second_workspace_with_same_code_warns_operator_keeps_both_and_hides_firm_name() -> None:
+    first = make_system(label="firm-a")
+    first.tenant.name = "Alpha Enerji A.Ş."
+    first.tenant.save(update_fields=["name"])
+    # Make Alpha a real customer workspace (has active member/mail, not silent).
+    first_region, first_plant = _register_short_way(first, _hamal_payload())
+    client, operator = verified_admin()
+    first_url = reverse("admin:workspace_plant", args=(first_region.pk,))
+    first_fields = form_fields(client.get(first_url).content, "approve")
+    assert client.post(first_url, {**first_fields, "action": "approve"}).status_code == 302
+    EpiasConnection.objects.create(
+        plant=first_plant,
+        provider_plant_id=9001,
+        eic=HAMAL_EIC,
+        name="HAMAL GES",
+        connected_by=operator,
+    )
+
+    second = make_system(label="firm-b")
+    second.tenant.name = "Beta Güneş A.Ş."
+    second.tenant.save(update_fields=["name"])
+    second_region, second_plant = _register_short_way(
+        second, _hamal_payload(), seed_directory=False
+    )
+
+    # Waiting list flags other workspace.
+    list_html = unescape(
+        client.get(
+            reverse("admin:workspace_plants") + "?status=pending",
+            headers={"Accept-Language": "en"},
+        ).content.decode()
+    )
+    assert "Also in another workspace" in list_html
+
+    # Operator review page plainly states another workspace has this code and both stay separate.
+    second_url = reverse("admin:workspace_plant", args=(second_region.pk,))
+    page_en_resp = client.get(second_url, headers={"Accept-Language": "en"})
+    page_en = unescape(page_en_resp.content.decode())
+    assert "Another workspace already has this code:" in page_en
+    assert "Alpha Enerji A.Ş." in page_en
+    assert "Both workspaces keep a plant of their own and neither sees the other's." in page_en
+    assert "Never name that firm to the asking firm." in page_en
+
+    page_tr = unescape(client.get(second_url, headers={"Accept-Language": "tr"}).content.decode())
+    assert "Başka bir çal\u0131şma alan\u0131nda bu kod zaten var:" in page_tr
+    assert (
+        "Her iki çal\u0131şma alan\u0131n\u0131n kendi santrali olur ve birbirini görmez."
+        in page_tr
+    )
+
+    # Approving succeeds; both keep their own plant; neither sees the other's.
+    fields = form_fields(page_en_resp.content, "approve")
+    assert client.post(second_url, {**fields, "action": "approve"}).status_code == 302
+    first_region.refresh_from_db()
+    second_region.refresh_from_db()
+    assert first_region.status == RegionStatus.APPROVED
+    assert second_region.status == RegionStatus.APPROVED
+    assert first_plant.pk != second_plant.pk
+
+    # Audit records count only, never the other firm's name.
+    event = AuditEvent.objects.get(region=second_region, action=AuditAction.REGION_APPROVED)
+    assert event.details["public_record"]["other_workspaces"] == 1
+    assert "Alpha Enerji" not in json.dumps(event.details)
+
+    # Asking firm's API and approval mail NEVER see Alpha Enerji's name or plant.
+    beta_client = _workspace_client(second.member)
+    beta_sites = beta_client.get(f"/api/tenants/{second.tenant.pk}/sites/")
+    assert beta_sites.status_code == 200
+    beta_ids = {row["id"] for row in beta_sites.json()["results"]}
+    assert second_region.pk in beta_ids
+    assert first_region.pk not in beta_ids
+    assert "Alpha Enerji" not in beta_sites.content.decode()
+
+    beta_code = beta_client.get(
+        f"/api/tenants/{second.tenant.pk}/regions/{second_region.pk}/plants/{second_plant.pk}/code/"
+    )
+    assert beta_code.status_code == 200
+    assert "Alpha Enerji" not in beta_code.content.decode()
+
+    alpha_sites = _workspace_client(first.member).get(f"/api/tenants/{first.tenant.pk}/sites/")
+    assert alpha_sites.status_code == 200
+    alpha_ids = {row["id"] for row in alpha_sites.json()["results"]}
+    assert first_region.pk in alpha_ids
+    assert second_region.pk not in alpha_ids
+    assert "Beta Güneş" not in alpha_sites.content.decode()
+
+    mails = OutboundMail.objects.filter(tenant_id=second.tenant.pk)
+    assert mails.exists()
+    for mail in mails:
+        assert "Alpha Enerji" not in json.dumps(mail.context)
+
+
+def test_record_renewed_between_page_and_press_refuses_and_re_renders_updated_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system(label="renewed")
+    region, plant = _register_short_way(system, _hamal_payload())
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(region.pk,))
+
+    first_resp = client.get(url, headers={"Accept-Language": "en"})
+    assert "Agrees with the public record" in unescape(first_resp.content.decode())
+    stale_fields = form_fields(first_resp.content, "approve")
+
+    # Public record catalog is renewed with a newer date and updated DC capacity.
+    base_catalog = load_known_plants()
+    updated_hamal = replace(base_catalog.by_eic[HAMAL_EIC], dc_capacity_mw=12.5)
+    renewed_catalog = KnownPlantCatalog(
+        as_of=base_catalog.as_of + timedelta(days=1),
+        by_eic=MappingProxyType({**base_catalog.by_eic, HAMAL_EIC: updated_hamal}),
+    )
+    monkeypatch.setattr(
+        "pyracast.plants.known_plants.review.load_known_plants", lambda: renewed_catalog
+    )
+
+    refused = client.post(
+        url, {**stale_fields, "action": "approve"}, headers={"Accept-Language": "en"}
+    )
+    assert refused.status_code == 400
+    refused_html = unescape(refused.content.decode())
+    assert str(PUBLIC_RECORD_CHANGED) in refused_html
+    assert "Differs from the public record (1)" in refused_html
+    assert "12.5 MWp" in refused_html
+
+    region.refresh_from_db()
+    assert region.status == RegionStatus.PENDING
+    assert not PlantConfiguration.objects.filter(plant=plant).exists()
+    assert not AuditEvent.objects.filter(region=region, action=AuditAction.REGION_APPROVED).exists()
+
+    # Approving from the refreshed page succeeds and audits the renewed comparison.
+    fresh_fields = form_fields(refused.content, "approve")
+    assert fresh_fields["public_record"] != stale_fields["public_record"]
+    approved = client.post(url, {**fresh_fields, "action": "approve"})
+    assert approved.status_code == 302
+    event = AuditEvent.objects.get(region=region, action=AuditAction.REGION_APPROVED)
+    assert event.details["public_record"]["as_of"] == renewed_catalog.as_of.isoformat()
+    assert event.details["public_record"]["verdict"] == "differs"
+    assert event.details["public_record"]["compared"]["dc_capacity_mw"]["record"] == 12.5
+
+
+def test_double_press_approves_once_with_single_audit_and_single_email() -> None:
+    system = make_system(label="double")
+    region, _ = _register_short_way(system, _hamal_payload())
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(region.pk,))
+    fields = form_fields(client.get(url).content, "approve")
+
+    first = client.post(url, {**fields, "action": "approve"}, follow=True)
+    assert first.redirect_chain[0][1] == 302
+    assert [str(m) for m in first.context["messages"]] == ["Plant approved."]
+
+    second = client.post(url, {**fields, "action": "approve"}, follow=True)
+    assert second.redirect_chain[0][1] == 302
+    assert [str(m) for m in second.context["messages"]] == ["This plant is already approved."]
+
+    assert AuditEvent.objects.filter(region=region, action=AuditAction.REGION_APPROVED).count() == 1
+    assert OutboundMail.objects.filter(tenant_id=system.tenant.pk).count() == 1
+
+
+def test_missing_right_and_expired_passkey_proof_are_refused() -> None:
+    system = make_system(label="rights")
+    region, _ = _register_short_way(system, _hamal_payload())
+    url = reverse("admin:workspace_plant", args=(region.pk,))
+
+    admin_client, _ = verified_admin()
+    fields = form_fields(admin_client.get(url).content, "approve")
+
+    # 1. Anonymous user cannot view or approve.
+    anon = Client()
+    assert anon.post(url, {**fields, "action": "approve"}).status_code == 302
+    assert Region.objects.get(pk=region.pk).status == RegionStatus.PENDING
+
+    # 2. Workspace member (not platform admin) cannot view or approve.
+    member_client = _workspace_client(system.member)
+    member_resp = member_client.post(url, {**fields, "action": "approve"})
+    assert member_resp.status_code == 302
+    assert member_resp["Location"].startswith("/admin/login/")
+    assert member_client.get(member_resp["Location"])["Location"] == "/app/"
+    assert Region.objects.get(pk=region.pk).status == RegionStatus.PENDING
+
+    # 3. Platform admin with expired console proof is refused with 403 and confirmation demand.
+    expired_client, _ = expired_admin()
+    expired_resp = expired_client.post(url, {**fields, "action": "approve"})
+    assert expired_resp.status_code == 403
+    assert "X-Console-Confirmation" in expired_resp.headers
+    assert Region.objects.get(pk=region.pk).status == RegionStatus.PENDING
+    assert not AuditEvent.objects.filter(region=region, action=AuditAction.REGION_APPROVED).exists()
+
+
+def test_reject_records_single_audit_entry_with_what_was_compared() -> None:
+    system = make_system(label="reject-pr")
+    region, _ = _register_short_way(system, _hamal_payload(dc_capacity_mw=25.0))
+    client, _ = verified_admin()
+    decision_url = reverse("admin:workspace_decision", args=(region.pk,))
+    resp = client.post(
+        decision_url,
+        {
+            "expected_revision": region.revision,
+            "expected_status": region.status,
+            "action": "reject",
+            "decision_reason": "DC power does not match the licence.",
+        },
+    )
+    assert resp.status_code == 302
+    region.refresh_from_db()
+    assert region.status == RegionStatus.REJECTED
+    events = list(AuditEvent.objects.filter(region=region, action=AuditAction.REGION_REJECTED))
+    assert len(events) == 1
+    assert events[0].details["reason"] == "DC power does not match the licence."
+    assert events[0].details["public_record"]["verdict"] == "differs"
+    assert events[0].details["public_record"]["compared"]["dc_capacity_mw"]["status"] == "differs"
+
+
+def test_next_waiting_plant_link_appears_after_approval_when_another_plant_waits() -> None:
+    first = make_system(label="queue-1")
+    first_region, _ = _register_short_way(first, _hamal_payload())
+    second = make_system(label="queue-2")
+    second_region, _ = _register_short_way(
+        second,
+        {
+            "name": "G4-Viranşehir-8 GES",
+            "latitude": 37.3968,
+            "longitude": 39.9351,
+            "mount_card": "tracker",
+            "licence_choice": "licensed",
+            "seller": "self",
+            "eic": VIRANSEHIR_EIC,
+            "eic_registered_name": "G4-VİRANŞEHİR-8 GES",
+            "scheme": "yeka",
+            "dc_capacity_mw": 65.0,
+            "permitted_power_mw": 50.0,
+            "production_start": "2025-02-17",
+            "site_equipment": "none",
+        },
+    )
+
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(first_region.pk,))
+    fields = form_fields(client.get(url).content, "approve")
+    after = client.post(url, {**fields, "action": "approve"}, follow=True)
+    html = unescape(after.content.decode())
+    assert "Next waiting plant" in html
+    assert reverse("admin:workspace_plant", args=(second_region.pk,)) in html

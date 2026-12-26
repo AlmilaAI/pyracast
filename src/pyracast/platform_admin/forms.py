@@ -138,8 +138,9 @@ class ApprovalForm(forms.Form):
         choices=RegionStatus.choices, required=False, widget=forms.HiddenInput
     )
     declaration = forms.CharField(max_length=64, required=False, widget=forms.HiddenInput)
+    public_record = forms.CharField(max_length=64, required=False, widget=forms.HiddenInput)
 
-    def show_declaration(self, fingerprint: str) -> None:
+    def show_declaration(self, fingerprint: str, *, public_record: str = "") -> None:
         """Carries the hash of the declarations the page shows, also on a page shown again after
         a refused action, so an approval from the page approves the values on the screen."""
         if self.is_bound:
@@ -147,9 +148,14 @@ class ApprovalForm(forms.Form):
             data = QueryDict(mutable=True)
             data.update(self.data)
             data["declaration"] = fingerprint
+            data["public_record"] = public_record
             self.data = data
         else:
-            self.initial = {**self.initial, "declaration": fingerprint}
+            self.initial = {
+                **self.initial,
+                "declaration": fingerprint,
+                "public_record": public_record,
+            }
 
 
 class ConfirmationForm(SecondFactorReauthenticateInput):

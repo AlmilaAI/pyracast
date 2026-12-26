@@ -23,6 +23,7 @@ from pyracast.accounts.models import Tenant, WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.metering.official_subscriptions import reconcile_subscriptions
 from pyracast.plants.capacity import details, plant_capacity, with_latest_capacity
+from pyracast.plants.known_plants.review import PublicRecordComparison, compare_public_record
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
     Plant,
@@ -53,6 +54,10 @@ UNDECLARED_FIELDS = frozenset(
 DECLARATION_CHANGED = gettext_lazy(
     "The declared plant details changed after this page opened. "
     "The details shown now are the current ones; review them before approving."
+)
+PUBLIC_RECORD_CHANGED = gettext_lazy(
+    "The public plant record was updated after this page opened. "
+    "The comparison shown now is the current one; review it before approving."
 )
 NOT_RESUBMITTABLE = gettext_lazy(
     "Only a plant that Pyracast did not approve can be sent for approval again."
@@ -115,6 +120,7 @@ class ReviewSnapshot:
     status: str
     revision: int
     declaration: str | None = None
+    public_record: str | None = None
 
 
 type Declarations = list[tuple[Plant, PlantSubmission | PlantConfiguration | None]]
@@ -210,6 +216,35 @@ def locked_plant_id(region: Region) -> int | None:
     )
 
 
+def _public_record_from_records(
+    region: Region,
+    records: Declarations,
+    *,
+    market_code: ReviewedMarketCode | None,
+    eic: str = "",
+    other_workspaces: int = 0,
+) -> PublicRecordComparison | None:
+    if not records:
+        return None
+    target_plant, record = records[0]
+    effective_eic = market_code.code if market_code is not None else eic
+    if not effective_eic:
+        return None
+    loaded_capacity = plant_capacity(target_plant)
+    loaded_regime = plant_regime(target_plant)
+    return compare_public_record(
+        region,
+        target_plant,
+        record,
+        loaded_capacity[1] if loaded_capacity is not None else (),
+        loaded_regime[1] if loaded_regime is not None else (),
+        eic=effective_eic,
+        verified_eic=market_code is not None,
+        registered_name=market_code.registered_name if market_code is not None else "",
+        other_workspaces=other_workspaces,
+    )
+
+
 def approve_region(
     actor: User,
     region_id: int,
@@ -217,6 +252,8 @@ def approve_region(
     *,
     seen: ReviewSnapshot | None = None,
     verified_market_code: ReviewedMarketCode | Literal[False] | None,
+    review_eic: str = "",
+    other_workspaces: int = 0,
     on_approved: ApprovalHook,
     on_before_approve: Callable[[Declarations], None] | None = None,
 ) -> bool:
@@ -244,6 +281,20 @@ def approve_region(
             records, market_code=market_code
         ):
             raise ConflictError(ErrorCode.CONFLICT, DECLARATION_CHANGED)
+        public_record = _public_record_from_records(
+            region,
+            records,
+            market_code=market_code,
+            eic=review_eic,
+            other_workspaces=other_workspaces,
+        )
+        current_record = public_record.fingerprint if public_record is not None else ""
+        if (
+            seen is not None
+            and seen.public_record is not None
+            and seen.public_record != current_record
+        ):
+            raise ConflictError(ErrorCode.CONFLICT, PUBLIC_RECORD_CHANGED)
         if regime_evidence_missing(
             [plant.pk for plant, _ in records],
             verified_market_code=market_code is not None,
@@ -263,12 +314,17 @@ def approve_region(
             .order_by("pk")
         )
         on_approved(region, activated, now)
+        audit_details: dict[str, object] = {
+            "market_code": market_code.audit_details() if market_code else None
+        }
+        if public_record is not None:
+            audit_details["public_record"] = public_record.audit_details()
         event = record_audit(
             actor=actor,
             region=region,
             action=AuditAction.REGION_APPROVED,
             revision=region.revision,
-            details={"market_code": market_code.audit_details() if market_code else None},
+            details=audit_details,
         )
         enqueue_review_mail(
             region.tenant_id, event.pk, RegionStatus.APPROVED, now, plant_id=plant_id
@@ -341,6 +397,7 @@ def decide_review(
     *,
     reason: str,
     seen: ReviewSnapshot | None = None,
+    public_record: PublicRecordComparison | None = None,
 ) -> bool:
     require_platform_admin(actor)
     if decision not in ReviewDecision.values:
@@ -352,7 +409,10 @@ def decide_review(
         if region.status == target:
             return False
         _require_seen(region, seen)
-        _review_decision(actor, region, target, action, {"reason": reason})
+        audit_details: dict[str, object] = {"reason": reason}
+        if action == AuditAction.REGION_REJECTED and public_record is not None:
+            audit_details["public_record"] = public_record.audit_details()
+        _review_decision(actor, region, target, action, audit_details)
     return True
 
 

@@ -1,0 +1,81 @@
+{% load i18n l10n %}
+<section class="panel record-verdict-panel record-verdict-panel--{{ public_record.verdict }}" aria-labelledby="verdict-title">
+  <div class="panel-head record-verdict-head">
+    <h2 id="verdict-title" class="record-verdict-heading">
+      {% if public_record.verdict == "agrees" %}
+        <span class="badge badge--record-agrees">{% translate "Agrees with the public record" %}</span>
+      {% else %}
+        <span class="badge badge--record-differs">{% blocktranslate count counter=public_record.differences|length %}Differs from the public record ({{ counter }}){% plural %}Differs from the public record ({{ counter }}){% endblocktranslate %}</span>
+      {% endif %}
+    </h2>
+    <span class="row-meta">{% blocktranslate with day=public_record.as_of|date:"j M Y" %}Record: {{ day }}{% endblocktranslate %}</span>
+  </div>
+
+  {% if public_record.verdict == "agrees" %}
+    <dl class="facts record-compact">
+      {% for fact in public_record.facts %}
+        <div{% if fact.key == "place" or fact.key == "licence" or fact.key == "code" %} class="facts-wide"{% endif %}>
+          <dt>{{ fact.label }}</dt>
+          <dd>{{ fact.entry_text }}{% if fact.detail %} <span class="row-meta">· {{ fact.detail }}</span>{% endif %}</dd>
+        </div>
+      {% endfor %}
+      <div>
+        <dt>{% translate "Inverter power (AC)" %}</dt>
+        <dd>{{ public_record.inverter_capacity_text }}</dd>
+      </div>
+    </dl>
+  {% else %}
+    <ul class="record-diff-list">
+      {% for fact in public_record.differences %}
+        <li class="record-diff-item">
+          <p class="record-diff-label">{{ fact.label }}{% if fact.detail %} <span class="row-meta">· {{ fact.detail }}</span>{% endif %}</p>
+          <div class="record-diff-pair">
+            <div class="record-diff-col record-diff-col--record">
+              <span class="label">{% translate "Public record" %}</span>
+              <span class="record-diff-val">{{ fact.record_text }}</span>
+            </div>
+            <div class="record-diff-col record-diff-col--entry">
+              <span class="label">{% translate "Firm's entry" %}</span>
+              <span class="record-diff-val">{{ fact.entry_text }}</span>
+            </div>
+          </div>
+        </li>
+      {% endfor %}
+    </ul>
+    {% if public_record.agreed %}
+      <p class="row-meta record-agreed-line">
+        {% translate "Agrees with record" %}: {% for fact in public_record.agreed %}{% if not forloop.first %}, {% endif %}{{ fact.label }}{% endfor %}.
+        {% translate "Inverter power (AC)" %}: {{ public_record.inverter_capacity_text }}.
+      </p>
+    {% endif %}
+  {% endif %}
+
+  <div class="record-decision-block">
+    {% if layout_refusal_reason %}<p class="callout callout--warn" id="layout-forecast-hint">{{ layout_refusal_reason }}</p>{% endif %}
+    {% if weather_approval %}
+      <p class="row-meta" id="weather-approval-estimate">{{ weather_approval.notice }}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</p>
+    {% endif %}
+    {% if production.approval_market_code or production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
+    <form method="post" class="form-actions">
+      {% csrf_token %}
+      {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}
+      <button type="submit" name="action" value="approve" class="btn btn--primary"{% if not can_approve %} disabled{% endif %}{% if approval_descriptions %} aria-describedby="{{ approval_descriptions }}"{% endif %}>{% translate "Approve" %}</button>
+    </form>
+    {% if approval_refusal %}<p class="row-meta" id="approve-hint">{{ approval_refusal }}</p>{% endif %}
+    {% if region.status == "pending" %}
+      <details class="disclosure">
+        <summary>{% translate "Reject this plant" %}</summary>
+        <p>{% translate "Rejecting closes this review without approval." %}</p>
+        <form method="post" action="{% url 'admin:workspace_decision' region.pk %}" class="form">
+          {% csrf_token %}
+          <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
+          <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
+          <input type="hidden" name="{{ review_form.action.html_name }}" value="reject">
+          <label class="field" for="reject-reason">{% translate "Reason shown to the customer" %}</label>
+          <textarea id="reject-reason" name="{{ review_form.decision_reason.html_name }}" required rows="3" maxlength="500"></textarea>
+          <div class="form-actions"><button type="submit" class="btn btn--danger">{% translate "Reject plant" %}</button></div>
+        </form>
+      </details>
+    {% endif %}
+  </div>
+</section>

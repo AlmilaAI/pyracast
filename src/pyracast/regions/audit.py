@@ -1,5 +1,6 @@
 import re
 from collections.abc import Mapping
+from datetime import date
 
 from django.contrib.auth.models import User
 
@@ -57,6 +58,59 @@ def _market_evidence(value: object) -> bool:
 
 
 OPTIONAL_MARKET_CODE_EVIDENCE = Kind("a reviewed market identity or null", _market_evidence)
+
+_PUBLIC_RECORD_FACT_KEYS = frozenset(
+    {
+        "code",
+        "name",
+        "dc_capacity_mw",
+        "permitted_power_mw",
+        "place",
+        "licence",
+        "mounting",
+        "production_start",
+        "site_equipment",
+    }
+)
+_PUBLIC_RECORD_STATUSES = frozenset({"agrees", "differs", "missing_in_record"})
+
+
+def _public_record_audit(value: object) -> bool:
+    if not isinstance(value, dict):
+        return False
+    if value.keys() != {"as_of", "eic", "verdict", "compared", "other_workspaces"}:
+        return False
+    as_of = value["as_of"]
+    if not isinstance(as_of, str):
+        return False
+    try:
+        date.fromisoformat(as_of)
+    except ValueError:
+        return False
+    eic = value["eic"]
+    if not (isinstance(eic, str) and re.fullmatch(EIC_PATTERN, eic)):
+        return False
+    if value["verdict"] not in ("agrees", "differs"):
+        return False
+    other_workspaces = value["other_workspaces"]
+    if type(other_workspaces) is not int or other_workspaces < 0:
+        return False
+    compared = value["compared"]
+    if not isinstance(compared, dict) or compared.keys() != _PUBLIC_RECORD_FACT_KEYS:
+        return False
+    for key, item in compared.items():
+        if not isinstance(item, dict):
+            return False
+        if item.get("status") not in _PUBLIC_RECORD_STATUSES:
+            return False
+        required = {"status", "record", "entry"}
+        allowed = required | ({"distance_km", "radius_km"} if key == "place" else set())
+        if not (required <= item.keys() <= allowed):
+            return False
+    return True
+
+
+PUBLIC_RECORD_AUDIT = Kind("a public record comparison summary", _public_record_audit)
 LOCATION_REQUEST: DetailShape = {"request_id": INTEGER}
 # The reason is written for the customer and read by every member of the plant's workspace.
 REVIEW_REASON: DetailShape = {"reason": TEXT}
@@ -111,6 +165,15 @@ def record_audit(
         and details.get("superseded_by_correction") is True
     ):
         shapes = {action: {**LOCATION_REQUEST, "superseded_by_correction": BOOLEAN}}
+    elif action == AuditAction.REGION_APPROVED and details and "public_record" in details:
+        shapes = {
+            action: {
+                "market_code": OPTIONAL_MARKET_CODE_EVIDENCE,
+                "public_record": PUBLIC_RECORD_AUDIT,
+            }
+        }
+    elif action == AuditAction.REGION_REJECTED and details and "public_record" in details:
+        shapes = {action: {**REVIEW_REASON, "public_record": PUBLIC_RECORD_AUDIT}}
     return AuditEvent.objects.create(
         actor=actor,
         region=region,

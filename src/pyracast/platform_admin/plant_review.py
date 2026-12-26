@@ -8,7 +8,7 @@ from django.contrib import messages
 from django.contrib.auth.models import User
 from django.core.exceptions import NON_FIELD_ERRORS, ObjectDoesNotExist, ValidationError
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Exists, OuterRef, QuerySet
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
@@ -25,8 +25,10 @@ from pyracast.db import read_snapshot
 from pyracast.epias import TIMEZONE
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 from pyracast.metering.code_state import (
+    code_review,
     is_bin_reservation,
     locked_reviewed_market_code,
+    reviewed_market_code_from_review,
 )
 from pyracast.metering.operations import (
     connect_epias,
@@ -70,8 +72,10 @@ from pyracast.outreach.last_mail import open_day
 from pyracast.plant_reset import last_reset, reset_plant, reset_refusal
 from pyracast.plants.approval import (
     DECLARATION_CHANGED,
+    PUBLIC_RECORD_CHANGED,
     REGIME_EVIDENCE_REQUIRED,
     ReviewDecision,
+    ReviewedMarketCode,
     ReviewSnapshot,
     approve_region,
     decide_review,
@@ -82,6 +86,7 @@ from pyracast.plants.approval import (
     regime_evidence_missing,
 )
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
+from pyracast.plants.known_plants.review import PublicRecordComparison, compare_public_record
 from pyracast.plants.layout import forecast_rows, layout_refusal
 from pyracast.plants.models import (
     GridLevel,
@@ -126,7 +131,7 @@ from pyracast.platform_admin.read_models import (
     production_review_url,
     review_context,
 )
-from pyracast.platform_admin.silent_record import silent_record_of
+from pyracast.platform_admin.silent_record import other_workspaces_with_code, silent_record_of
 from pyracast.platform_admin.weather_history import (
     HISTORY_ANCHOR,
     approval_estimate,
@@ -331,6 +336,72 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
     )
 
 
+def _public_record_for(
+    region: Region,
+    shown: list[tuple[Plant, Any]],
+    *,
+    eic: str,
+    market_code: ReviewedMarketCode | None,
+    eic_status_text: str = "",
+    other_workspaces: int = 0,
+) -> PublicRecordComparison | None:
+    if not shown:
+        return None
+    target_plant, record = shown[0]
+    loaded_capacity = plant_capacity(target_plant)
+    loaded_regime = plant_regime(target_plant)
+    effective_eic = market_code.code if market_code is not None else eic
+    if not effective_eic:
+        return None
+    return compare_public_record(
+        region,
+        target_plant,
+        record,
+        loaded_capacity[1] if loaded_capacity is not None else (),
+        loaded_regime[1] if loaded_regime is not None else (),
+        eic=effective_eic,
+        verified_eic=market_code is not None,
+        eic_status_text=eic_status_text,
+        registered_name=market_code.registered_name if market_code is not None else "",
+        other_workspaces=other_workspaces,
+    )
+
+
+def _locked_review_eic(
+    plant: Plant | None,
+    market_code: ReviewedMarketCode | None,
+) -> str:
+    if market_code is not None:
+        return market_code.code
+    if plant is None:
+        return ""
+    review = code_review(plant, lock=True)
+    return getattr(review.state.proposal, "code", "") or getattr(
+        review.state.connection, "code", ""
+    )
+
+
+def _locked_public_record(
+    region: Region,
+    plant: Plant | None,
+    market_code: ReviewedMarketCode | None,
+) -> PublicRecordComparison | None:
+    if plant is None:
+        return None
+    eic = _locked_review_eic(plant, market_code)
+    if not eic:
+        return None
+    shown = declarations(region.pk)
+    other_count = len(other_workspaces_with_code(eic, tenant_id=region.tenant_id))
+    return _public_record_for(
+        region,
+        shown,
+        eic=eic,
+        market_code=market_code,
+        other_workspaces=other_count,
+    )
+
+
 def _applied(form: forms.Form, operation: Callable[[], Notice]) -> Notice | None:
     if not form.is_valid():
         return None
@@ -339,7 +410,7 @@ def _applied(form: forms.Form, operation: Callable[[], Notice]) -> Notice | None
     except ConflictError as refusal:
         if refusal.message in (SETUP_CHANGED, STATUS_CHANGED):
             code = RELOAD_PLANT
-        elif refusal.message == DECLARATION_CHANGED:
+        elif refusal.message in (DECLARATION_CHANGED, PUBLIC_RECORD_CHANGED):
             code = DECLARATION_CHANGED_CODE
         else:
             code = refusal.code
@@ -359,6 +430,7 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
             form.cleaned_data["expected_status"],
             form.cleaned_data["expected_revision"],
             form.cleaned_data["declaration"],
+            public_record=form.cleaned_data["public_record"],
         )
         try:
             with transaction.atomic():
@@ -369,12 +441,20 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
                     .first()
                 )
                 market_code = locked_reviewed_market_code(locked_plant)
+                eic = _locked_review_eic(locked_plant, market_code)
+                other_count = (
+                    len(other_workspaces_with_code(eic, tenant_id=locked_region.tenant_id))
+                    if eic
+                    else 0
+                )
                 newly_approved = approve_region(
                     _actor(request),
                     locked_region.pk,
                     timezone.now(),
                     seen=seen,
                     verified_market_code=market_code,
+                    review_eic=eic,
+                    other_workspaces=other_count,
                     on_approved=open_feeds_for_approval,
                     on_before_approve=lambda rows: verify_extension_preview(
                         form.cleaned_data["weather_preview_token"],
@@ -830,7 +910,38 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     has_declaration = any(record is not None for _plant, record in shown)
     production = production_review(primary_plant, now)
     market_code = production.approval_market_code
-    page.action_form.show_declaration(fingerprint_of(shown, market_code=market_code))
+    silent_record = (
+        silent_record_of(primary_plant)
+        if primary_plant is not None and page.region.status == RegionStatus.PENDING
+        else None
+    )
+    review_eic = market_code.code if market_code is not None else production.eic
+    other_code_workspaces = (
+        other_workspaces_with_code(
+            review_eic,
+            tenant_id=page.region.tenant_id,
+            exclude_tenant_id=silent_record.tenant_id if silent_record is not None else None,
+        )
+        if primary_plant is not None and page.region.status == RegionStatus.PENDING and review_eic
+        else ()
+    )
+    total_other_workspaces = len(other_code_workspaces) + (1 if silent_record is not None else 0)
+    public_record = (
+        _public_record_for(
+            page.region,
+            shown,
+            eic=production.eic,
+            market_code=market_code,
+            eic_status_text=production.state,
+            other_workspaces=total_other_workspaces,
+        )
+        if approvable and has_declaration
+        else None
+    )
+    page.action_form.show_declaration(
+        fingerprint_of(shown, market_code=market_code),
+        public_record=public_record.fingerprint if public_record is not None else "",
+    )
     evidence_missing = approvable and regime_evidence_missing(
         [shown_plant.pk for shown_plant, _record in shown],
         verified_market_code=market_code is not None,
@@ -891,6 +1002,40 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     forecast_altitude_source, forecast_history_source = _forecast_provenance(
         primary_plant, page.region, page.forecast_details
     )
+    next_waiting_plant = None
+    if approved:
+        next_region = (
+            Region.objects.active()
+            .filter(
+                Exists(Plant.objects.filter(region_id=OuterRef("pk"))),
+                status=RegionStatus.PENDING,
+                tenant__is_internal=False,
+            )
+            .exclude(pk=page.region.pk)
+            .select_related("tenant")
+            .order_by("created_at", "pk")
+            .first()
+        )
+        if next_region is not None:
+            next_plant_name = (
+                Plant.objects.filter(region=next_region)
+                .order_by("pk")
+                .values_list("name", flat=True)
+                .first()
+                or next_region.name
+            )
+            next_waiting_plant = {
+                "name": next_plant_name,
+                "company": next_region.tenant.name,
+                "url": reverse("admin:workspace_plant", args=(next_region.pk,)),
+            }
+    secondary_errors = bool(
+        page.epias_form.errors
+        or page.epias_version_form.errors
+        or page.epias_propose_form.errors
+        or page.regime_evidence_form.errors
+        or page.grid_level_form.errors
+    )
     return TemplateResponse(
         request,
         "admin/regions/region/setup.html",
@@ -930,9 +1075,11 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "show_stale_facts_values": stale_facts and served,
             "retrospective_available": primary_plant is not None,
             "action_form": page.action_form,
-            "silent_record": silent_record_of(primary_plant)
-            if primary_plant is not None and page.region.status == RegionStatus.PENDING
-            else None,
+            "silent_record": silent_record,
+            "other_code_workspaces": other_code_workspaces,
+            "public_record": public_record,
+            "secondary_errors": secondary_errors,
+            "next_waiting_plant": next_waiting_plant,
             "review_reload": stale_review
             or page.action_form.has_error(NON_FIELD_ERRORS, DECLARATION_CHANGED_CODE)
             or stale_facts,
@@ -1080,6 +1227,31 @@ def _decide(actor: User, region_id: int, form: ReviewDecisionForm) -> bool:
             location_change_id=form.cleaned_data["location_change_id"],
         )
     if action in ReviewDecision.values:
+        public_record = None
+        if action == ReviewDecision.REJECT:
+            with transaction.atomic():
+                locked_region = lock_approval_region(region_id)
+                locked_plant = (
+                    Plant.objects.select_for_update(of=("self",))
+                    .filter(region=locked_region)
+                    .first()
+                )
+                market_code = (
+                    reviewed_market_code_from_review(
+                        locked_plant, code_review(locked_plant, lock=True)
+                    )
+                    if locked_plant is not None
+                    else None
+                )
+                public_record = _locked_public_record(locked_region, locked_plant, market_code)
+                return decide_review(
+                    actor,
+                    region_id,
+                    action,
+                    reason=form.cleaned_data["decision_reason"],
+                    seen=form.seen(),
+                    public_record=public_record,
+                )
         return decide_review(
             actor, region_id, action, reason=form.cleaned_data["decision_reason"], seen=form.seen()
         )

@@ -245,6 +245,14 @@ msgid "%(days)s days waiting for archive verification"
 msgstr "%(days)s gün arşiv doğrulaması bekliyor"
 
 #, python-format
+msgid "%(distance)s km away (plant size limit %(radius)s km)"
+msgstr "%(distance)s km uzakta (santral boyutu sınırı %(radius)s km)"
+
+#, python-format
+msgid "%(distance)s km away (within %(radius)s km)"
+msgstr "%(distance)s km uzakta (%(radius)s km içinde)"
+
+#, python-format
 msgid "%(failed)s failed days · %(gaps)s permanent gaps · %(repairs)s repairs"
 msgstr ""
 "%(failed)s başarısız gün · %(gaps)s kalıcı boşluk · %(repairs)s onarım"
@@ -258,6 +266,10 @@ msgstr "%(lead)s MWh daha az hata"
 #, python-format
 msgid "%(left)s of the day's %(daily_mails)s places are free"
 msgstr "O gün giden en çok %(daily_mails)s e-postadan %(left)s yer kaldı"
+
+#, python-format
+msgid "%(licence)s (%(steps)s entries)"
+msgstr "%(licence)s (%(steps)s kayıt)"
 
 msgid "%(member)s is already the workspace administrator."
 msgstr "%(member)s zaten çalışma alanı yöneticisi."
@@ -311,6 +323,10 @@ msgid "%(plant)s: not turned on. %(reason)s"
 msgstr "%(plant)s: açılmadı. %(reason)s"
 
 #, python-format
+msgid "%(power)s (%(steps)s capacity entries)"
+msgstr "%(power)s (%(steps)s güç kaydı)"
+
+#, python-format
 msgid "%(price)s + VAT"
 msgstr "%(price)s + KDV"
 
@@ -319,6 +335,10 @@ msgstr "%(total)s kaydın %(ready)s tanesi hazır"
 
 msgid "%(remaining)s calls are left this month; the rest loads from %(date)s."
 msgstr "Bu ay %(remaining)s çağrı kaldı; kalanı %(date)s itibarıyla yüklenir."
+
+#, python-format
+msgid "%(scheme)s (until %(date)s)"
+msgstr "%(scheme)s (%(date)s tarihine kadar)"
 
 msgid "%(typed)s can mean two numbers. Write %(whole)s or %(decimal)s."
 msgstr ""
@@ -595,6 +615,12 @@ msgstr ""
 msgid "After this, your authenticator app and recovery codes no longer work."
 msgstr "Bundan sonra doğrulama uygulamanız ve kurtarma kodlarınız çalışmaz."
 
+msgid "Agrees with record"
+msgstr "Kayıtla uyumlu"
+
+msgid "Agrees with the public record"
+msgstr "Kamusal kayıtla uyumlu"
+
 msgid "All"
 msgstr "Tümü"
 
@@ -604,6 +630,9 @@ msgstr "Tümü"
 
 msgid "All operations"
 msgstr "Tüm işlemler"
+
+msgid "All plant details and actions"
+msgstr "Tüm santral bilgileri ve işlemler"
 
 msgid "All plants are read."
 msgstr "Bütün santraller okundu."
@@ -636,6 +665,9 @@ msgstr "Zaten kayıtlı"
 msgctxt "calculation count"
 msgid "Already saved"
 msgstr "Zaten kayıtlı"
+
+msgid "Also in another workspace"
+msgstr "Başka çalışma alanında da var"
 
 msgid "Altitude (m)"
 msgstr "Rakım (m)"
@@ -719,6 +751,11 @@ msgstr ""
 msgid "Another plant's calculation is running."
 msgstr "Başka bir santralin hesabı yapılıyor."
 
+msgid "Another workspace already has this code:"
+msgid_plural "Other workspaces already have this code:"
+msgstr[0] "Başka bir çalışma alanında bu kod zaten var:"
+msgstr[1] "Başka çalışma alanlarında bu kod zaten var:"
+
 msgid "Answer"
 msgstr "Yanıt"
 
@@ -756,6 +793,9 @@ msgid ""
 msgstr ""
 "Taşınma sonrası onay, burada yaklaşık %(calls)s ilk çağrı ile hava verisi "
 "toplamayı başlatır."
+
+msgid "Approve"
+msgstr "Onayla"
 
 msgid "Approve location change"
 msgstr "Konum değişikliğini onayla"
@@ -932,6 +972,13 @@ msgstr ""
 
 msgid "Billing period usage"
 msgstr "Fatura dönemi kullanımı"
+
+msgid ""
+"Both workspaces keep a plant of their own and neither sees the other's. "
+"Never name that firm to the asking firm."
+msgstr ""
+"Her iki çalışma alanının kendi santrali olur ve birbirini görmez. Bu "
+"firmanın adını başvuran firmaya söylemeyin."
 
 msgid "Calculate missing days"
 msgstr "Eksik günleri hesapla"
@@ -1489,6 +1536,9 @@ msgstr "Güncel konum:"
 msgid "Currently matching active approved plants"
 msgstr "Şu an eşleşen etkin onaylı santraller"
 
+msgid "Custom layout"
+msgstr "Özel yerleşim"
+
 msgid "Customer can open it"
 msgstr "Müşteri açabiliyor"
 
@@ -1622,6 +1672,18 @@ msgid ""
 msgstr ""
 "Kabul, tahmini her gün kullanan kişiden, özel bir adresten ya da başka bir "
 "firmadan mı geldi? Kaydetmeden önce imza yetkilisini sorun."
+
+#, python-format
+msgid "Differs (%(count)s)"
+msgid_plural "Differs (%(count)s)"
+msgstr[0] "Farklı (%(count)s)"
+msgstr[1] "Farklı (%(count)s)"
+
+#, python-format
+msgid "Differs from the public record (%(counter)s)"
+msgid_plural "Differs from the public record (%(counter)s)"
+msgstr[0] "Kamusal kayıttan farklı (%(counter)s)"
+msgstr[1] "Kamusal kayıttan farklı (%(counter)s)"
 
 msgid "Direction (° from north)"
 msgstr "Yön (kuzeyden °)"
@@ -2187,6 +2249,9 @@ msgstr ""
 
 msgid "Finished · Replaced %(replaced)s · Not calculated %(failed)s"
 msgstr "Tamamlandı · Yenilenen %(replaced)s · Hesaplanamayan %(failed)s"
+
+msgid "Firm's entry"
+msgstr "Firmanın girdiği"
 
 msgid "First date outside this mapping"
 msgstr "Eşleme kapsamı dışındaki ilk tarih"
@@ -2911,6 +2976,9 @@ msgstr "Hayır dedikleri için listede yok: %(companies)s"
 msgid "Legacy (before receipt tracking)"
 msgstr "Eski kayıt (teslim zamanı öncesi)"
 
+msgid "Licence power"
+msgstr "Lisans gücü"
+
 msgid "Live work goes first. It then continues by itself."
 msgstr "Canlı işler önce yapılıyor. Ardından kendiliğinden sürer."
 
@@ -3305,6 +3373,9 @@ msgstr "Sonraki deneme: %(when)s"
 msgid "Next check"
 msgstr "Sonraki kontrol"
 
+msgid "Next waiting plant"
+msgstr "Sıradaki bekleyen santral"
+
 msgid "Next: %(day)s · %(clock)s"
 msgstr "Sıradaki: %(day)s · %(clock)s"
 
@@ -3520,6 +3591,9 @@ msgstr "Gerekçe belirtilmedi"
 msgid "No recipients"
 msgstr "Alıcı yok"
 
+msgid "No record"
+msgstr "Kayıt yok"
+
 msgid "No recorded activity yet."
 msgstr "Henüz kayıtlı etkinlik yok."
 
@@ -3672,6 +3746,9 @@ msgstr "Gerekmiyor"
 
 msgid "Not on interval grid"
 msgstr "Aralık düzenine uymuyor"
+
+msgid "Not on record"
+msgstr "Kayıtta yok"
 
 msgctxt "invoice"
 msgid "Not paid yet"
@@ -3889,6 +3966,9 @@ msgstr "Açık ama alıcısı yok"
 msgid "On, but only we get it"
 msgstr "Açık ama yalnızca bize geliyor"
 
+msgid "On-site equipment"
+msgstr "Sahadaki ekipman"
+
 #, python-format
 msgid "On: %(plants)s. Next email: %(next)s. To: %(people)s."
 msgstr "Açık: %(plants)s. Sıradaki e-posta: %(next)s. Alıcılar: %(people)s."
@@ -3992,6 +4072,9 @@ msgstr "Açık kaybın sürdüğü onaylandı"
 
 msgid "Open market collection incidents"
 msgstr "Açık piyasa toplama sorunları"
+
+msgid "Open next"
+msgstr "Sıradakini aç"
 
 msgid "Open occurrences"
 msgstr "Açık kayıt"
@@ -4155,6 +4238,9 @@ msgstr "Panel dizileri"
 
 msgid "Panel capacity (MWp)"
 msgstr "Panel kurulu gücü (MWp)"
+
+msgid "Panel power (DC)"
+msgstr "Panel gücü (DC)"
 
 msgid "Partial data"
 msgstr "Kısmi veri"
@@ -4581,6 +4667,9 @@ msgstr "Üretim kayıtları değişti"
 msgid "Production records saved"
 msgstr "Üretim kayıtları kaydedildi"
 
+msgid "Production start"
+msgstr "Üretim başlangıcı"
+
 msgid "Production start date"
 msgstr "Üretime başlama tarihi"
 
@@ -4619,6 +4708,9 @@ msgstr "Sağlayıcı ızgara veya rakım değişikliği incelendi"
 
 msgid "Provider response changed"
 msgstr "Sağlayıcı yanıtı değişti"
+
+msgid "Public record"
+msgstr "Kamusal kayıt"
 
 msgid "Pyracast console"
 msgstr "Pyracast konsolu"
@@ -4773,6 +4865,10 @@ msgstr "Açılış bakiyesi beyanını kaydet"
 
 msgid "Record review"
 msgstr "İncelemeyi kaydet"
+
+#, python-format
+msgid "Record: %(day)s"
+msgstr "Kayıt: %(day)s"
 
 msgid "Records:"
 msgstr "Kayıtlar:"
@@ -6359,6 +6455,13 @@ msgstr ""
 #, python-format
 msgid "The price is between %(lowest)s and %(highest)s."
 msgstr "Bedel %(lowest)s ile %(highest)s arasında olmalı."
+
+msgid ""
+"The public plant record was updated after this page opened. The comparison "
+"shown now is the current one; review it before approving."
+msgstr ""
+"Bu sayfa açıldıktan sonra kamusal santral kaydı güncellendi. Şimdi "
+"gösterilen karşılaştırma günceldir; onaylamadan önce inceleyin."
 
 msgid "The recipient limit is already %(limit)s."
 msgstr "Alıcı sınırı zaten %(limit)s."
