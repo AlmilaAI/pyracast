@@ -25,7 +25,9 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
   nor do platform accounts or support visits. Keeping starts automatically when the app opens in standalone
   display mode, including on iOS. A browser tab needs an explicit on choice in Account settings. A tab
   clears an older copy without that choice. The worker checks display mode in the window before showing
-  an installed-only copy and honours the account's off choice and session-end marks. A copy no signed-in
+  an installed-only copy and honours the account's off choice and session-end marks. The worker cannot
+  detect display mode on a navigation, so a copy without browser opt-in first gets a notice with one
+  hashed script to check the window. Saved page responses contain no scripts. A copy no signed-in
   start confirmed within its lifetime is emptied. Change `web/src/lib/saved/store.ts` and
   `web/public/app/sw.js` together.
 - A saved record without valid units shows the connection notice, never a guessed unit. A saved past day never

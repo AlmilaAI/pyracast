@@ -1588,11 +1588,7 @@ test("the store writes a plant's days only for the attempt it marked, under the 
 
 for (const [language, path, expiry] of [
     ["en", "/privacy/", /90 days without (?:a )?sign-in/],
-    [
-        "tr",
-        "/tr/privacy/",
-        /(?:90 gün boyunca giriş yapılmazsa|Giriş yapılmazsa 90 gün)/,
-    ],
+    ["tr", "/tr/privacy/", /Giriş yoksa 90 gün/],
 ] as const)
     test(`the privacy notice at ${path} names the device setting and its lifetime`, async ({
         page,

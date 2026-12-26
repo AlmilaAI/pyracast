@@ -1237,7 +1237,7 @@ test("a workspace administrator can read and accept the current terms on a phone
 }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await mockApi(page);
-    let version: string | null = "2026-12-23";
+    let version: string | null = "2026-12-26";
     await page.route("**/api/tenants/1/terms/", async (route) => {
         if (route.request().method() === "POST") {
             expect(route.request().postDataJSON()).toEqual({ version });
@@ -1257,7 +1257,7 @@ test("a workspace administrator can read and accept the current terms on a phone
     );
     await expect(notice.locator("time")).toHaveAttribute(
         "datetime",
-        "2026-12-23",
+        "2026-12-26",
     );
     await expect(notice.locator("time")).toContainText("2026");
     await notice.getByRole("button", { name: "Accept" }).click();

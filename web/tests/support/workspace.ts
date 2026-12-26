@@ -358,6 +358,16 @@ function allauthSession(account: Account) {
     };
 }
 
+export async function mockTerms(page: Page) {
+    await page.route(/^.*\/api\/tenants\/\d+\/terms\/$/, (route) =>
+        route.request().method() === "GET"
+            ? route.fulfill({
+                  json: answer("TermsNoticeOutput", { version: null }),
+              })
+            : route.fallback(),
+    );
+}
+
 export async function mockApi(
     page: Page,
     {
@@ -457,8 +467,6 @@ export async function mockApi(
                 "PaginatedTenantOutputList",
                 paged(account.current?.user.is_platform_account ? [] : tenants),
             );
-        } else if (/^\/api\/tenants\/\d+\/terms\/$/.test(path)) {
-            data = answer("TermsNoticeOutput", { version: null });
         } else if (/\/api\/tenants\/\d+\/change-requests\/$/.test(path)) {
             data = answer("PaginatedChangeRequestSummaryOutputList", paged([]));
         } else if (path === "/api/tenants/1/sites/location-check/") {
@@ -700,6 +708,7 @@ export async function mockApi(
             json: data,
         });
     });
+    await mockTerms(page);
     return account;
 }
 

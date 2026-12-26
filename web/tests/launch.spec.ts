@@ -198,8 +198,20 @@ test("a signed-in launch reaches the plants through one navigation behind the la
     const events = recordRequests(page);
     const response = await page.goto("/app/");
     await expect(plantCard(page)).toContainText("No forecast for tomorrow.");
+    await expect
+        .poll(() => events.includes("answered GET /api/tenants/1/terms/"))
+        .toBe(true);
     const shown = [...events];
-    expect(shown.filter((event) => event.startsWith("sent "))).toEqual([
+    expect(
+        shown.filter((event) => event === "sent GET /api/tenants/1/terms/"),
+    ).toHaveLength(1);
+    expect(
+        shown.filter(
+            (event) =>
+                event.startsWith("sent ") &&
+                event !== "sent GET /api/tenants/1/terms/",
+        ),
+    ).toEqual([
         "sent document /app/",
         "sent GET /api/session/",
         "sent GET /api/tenants/",
@@ -469,7 +481,19 @@ test("a start address opened with a cached workspace list chooses from the list 
     await openStartAddress(page);
     await expect(plantCard(page)).toContainText("No forecast for tomorrow.");
     await expect(page).toHaveURL("/app/w/1/");
-    expect(events.filter((event) => event.startsWith("sent "))).toEqual([
+    await expect
+        .poll(() => events.includes("answered GET /api/tenants/1/terms/"))
+        .toBe(true);
+    expect(
+        events.filter((event) => event === "sent GET /api/tenants/1/terms/"),
+    ).toHaveLength(1);
+    expect(
+        events.filter(
+            (event) =>
+                event.startsWith("sent ") &&
+                event !== "sent GET /api/tenants/1/terms/",
+        ),
+    ).toEqual([
         "sent RSC /app/",
         "sent GET /api/tenants/",
         "sent RSC /app/w/1/",
