@@ -54,10 +54,10 @@ from pyracast.outreach.last_mail import last_mail_line
 from pyracast.plants import operations
 from pyracast.plants.capacity import CapacityConflictError, local_day
 from pyracast.plants.comparison_workbook import (
-    XLSX_MIME,
     comparison_filename,
     comparison_workbook,
 )
+from pyracast.plants.excel import XLSX_MIME
 from pyracast.plants.history import plant_outlook
 from pyracast.plants.models import Plant
 from pyracast.plants.performance import comparison_payload, plant_production_comparison

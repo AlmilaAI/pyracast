@@ -16,7 +16,7 @@ from pyracast.change_requests.models import ChangeRequest
 from pyracast.incidents.models import PlantIncident
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.capacity import Values
-from pyracast.plants.comparison_workbook import XLSX_MIME
+from pyracast.plants.excel import XLSX_MIME
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region

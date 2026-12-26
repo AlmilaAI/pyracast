@@ -15,19 +15,10 @@ from pyracast.plants.excel import (
     DATE_FORMAT as _DATE,
 )
 from pyracast.plants.excel import (
-    HEADER_FILL as HEADER_FILL,
-)
-from pyracast.plants.excel import (
-    HEADER_FONT as HEADER_FONT,
-)
-from pyracast.plants.excel import (
     LABEL_FONT as _LABEL_FONT,
 )
 from pyracast.plants.excel import (
     WRAP_ALIGNMENT as _WRAP,
-)
-from pyracast.plants.excel import (
-    XLSX_MIME as XLSX_MIME,
 )
 from pyracast.plants.excel import (
     CellValue as Value,
