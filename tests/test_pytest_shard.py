@@ -209,8 +209,10 @@ def test_the_parts_of_a_collected_suite_run_every_kept_test_exactly_once(tmp_pat
         return subprocess.run(  # noqa: S603 -- this interpreter's pytest on the files above.
             [*command, "-m", "browser", "-v"],
             cwd=tmp_path,
-            env=os.environ
+            # A hosted Python part's own selection must not reach the child.
+            env={key: value for key, value in os.environ.items() if key != "PYRACAST_TEST_SHARD"}
             | {
+                "GITHUB_STEP_SUMMARY": "",
                 "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
                 "PYTEST_ADDOPTS": "",
                 "PYTHONPATH": str(project),

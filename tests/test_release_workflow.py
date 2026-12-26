@@ -2491,7 +2491,7 @@ def test_the_production_build_job_runs_the_worker_scenarios_over_two_builds() ->
     assert all("continue-on-error" not in item for item in production["steps"])
 
 
-SUMMARY_JOBS = ("static", "deployment", "web_production", "browser_scenarios")
+SUMMARY_JOBS = ("static", "web_static", "deployment", "web_production", "browser_scenarios")
 STEP_PREREQUISITE = re.compile(r"\bsteps\.([\w-]+)\.outcome == 'success'")
 MATRIX_SUMMARY_STEPS = {
     "python_part": (

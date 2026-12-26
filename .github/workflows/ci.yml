@@ -650,7 +650,15 @@ jobs:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
       - *checkout
-      - *cached-uv
+      # Its check script has no dependencies to cache.
+      - name: Set up uv
+        id: uv
+        if: *after-checkout
+        timeout-minutes: 3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.10
+          enable-cache: false
       - *node-release
       - *cached-node
       - name: Install web dependencies
