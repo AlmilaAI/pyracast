@@ -41,6 +41,7 @@ export function tomorrowSheet(
             .sort((a, b) => byName.compare(a.name, b.name))
             .map(({ site, name }) => {
                 const read = tomorrow.get(site.id);
+                const total = read?.data ? dayTotal(read.data) : null;
                 const hours = hoursOf(read);
                 const marked =
                     typeof hours !== "string" &&
@@ -49,6 +50,7 @@ export function tomorrowSheet(
                     name: marked ? `${name} · ${provisional}` : name,
                     displayUnits: site.plant.display_units,
                     hours,
+                    dayTotalMwh: total?.kind === "total" ? total.energy : null,
                     provisional: marked,
                 };
             }),

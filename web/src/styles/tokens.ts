@@ -6,6 +6,11 @@ export const brand = {
     cream: "#f4f2e8",
 };
 
+export const workbookColours = {
+    headerText: "#ffffff",
+    headerFill: brand.forest,
+} as const;
+
 export const brandProperties = {
     "--forest": brand.forest,
     "--forest-822": "#144547",

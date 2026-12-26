@@ -4,20 +4,44 @@ import { readFile } from "node:fs/promises";
 
 type Value = string | number | null;
 
+const DAY_HEADERS = new Set(["Date", "Tarih", "Value", "Değer"]);
+
+function formatDate(value: Date, header: unknown): string {
+    if (value.getUTCFullYear() < 1900) return value.toISOString().slice(11, 16);
+    if (
+        DAY_HEADERS.has(String(header)) &&
+        value.getUTCHours() === 0 &&
+        value.getUTCMinutes() === 0 &&
+        value.getUTCSeconds() === 0
+    )
+        return value.toISOString().slice(0, 10);
+    return value.toISOString().slice(0, 16).replace("T", " ");
+}
+
 // Dates read as the wall clock the cell shows; an empty cell reads as null.
-export async function sheetRows(bytes: Buffer): Promise<Value[][]> {
-    const rows = await readSheet(bytes, { trim: false });
-    return rows.map((row) =>
-        row.map((value) =>
-            value instanceof Date
-                ? value.toISOString().slice(0, 16).replace("T", " ")
+export async function sheetRows(
+    bytes: Buffer,
+    sheet?: number | string,
+): Promise<Value[][]> {
+    const rows =
+        sheet === undefined
+            ? await readSheet(bytes, { trim: false })
+            : await readSheet(bytes, sheet, { trim: false });
+    const headers = rows[0] ?? [];
+    return rows.map((row, rowIndex) =>
+        row.map((value, colIndex) =>
+            rowIndex > 0 && value instanceof Date
+                ? formatDate(value, headers[colIndex])
                 : (value as Value),
         ),
     );
 }
 
-export async function downloadedRows(download: Download): Promise<Value[][]> {
-    return sheetRows(await readFile(await download.path()));
+export async function downloadedRows(
+    download: Download,
+    sheet?: number | string,
+): Promise<Value[][]> {
+    return sheetRows(await readFile(await download.path()), sheet);
 }
 
 export async function downloadedRecords(
@@ -28,5 +52,15 @@ export async function downloadedRecords(
         Object.fromEntries(
             header.map((title, index) => [String(title), row[index] ?? null]),
         ),
+    );
+}
+
+export async function downloadedPairs(
+    download: Download,
+    sheet?: number | string,
+): Promise<Record<string, Value>> {
+    const [, ...rows] = await downloadedRows(download, sheet);
+    return Object.fromEntries(
+        rows.map(([label, value]) => [String(label), value ?? null]),
     );
 }

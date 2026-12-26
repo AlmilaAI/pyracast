@@ -597,8 +597,9 @@ test("a full outage's lifecycle names the full outage in both figures and restor
     const records = await downloadedRecords(await download);
     expect(records).toHaveLength(3);
     expect(records[1]).toEqual({
-        Start: "2026-11-12 12:00",
-        End: "2026-11-12 13:00",
+        Date: "2026-11-12",
+        Start: "12:00",
+        End: "13:00",
         "Without full outage (MWh)": 2,
         "With full outage (MWh)": 0,
     });
