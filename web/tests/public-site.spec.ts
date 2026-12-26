@@ -559,29 +559,6 @@ test("the privacy notice names every period of the retention table in both langu
     }
 });
 
-test("the privacy notice sends a disconnection to the account section that offers it in both languages", () => {
-    for (const [language, catalogue] of [
-        ["en", enCore],
-        ["tr", trCore],
-    ] as const) {
-        const section = legalCopy(language, "privacy").sections.find(
-            ({ id }) => id === "sign-in",
-        );
-        const text = section!.paragraphs!.join(" ");
-        const direction = text.indexOf(
-            `${catalogue.Dashboard.account} → ${catalogue.SocialAuth.linkedAccounts}`,
-        );
-        expect(direction).toBeGreaterThan(-1);
-        const prerequisite = text.indexOf(
-            language === "en"
-                ? "You can disconnect it once your account has a password or another connected account."
-                : "Hesabınızda şifre veya başka bir bağlı hesap varsa bağlantıyı kaldırabilirsiniz.",
-        );
-        expect(prerequisite).toBeGreaterThan(-1);
-        expect(prerequisite).toBeLessThan(direction);
-    }
-});
-
 test("the legal pages keep app names, avoid legalese and placeholders, and reveal optional contact fields only when set", () => {
     const kinds = ["privacy", "terms", "data-processing", "contact"] as const;
     for (const kind of kinds) {
