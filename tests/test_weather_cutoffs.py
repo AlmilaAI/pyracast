@@ -64,6 +64,7 @@ def _fetches(site: WeatherSite) -> Fetches:
         lease_deadline=lambda: timezone.now() + DAY,
         clock=timezone.now,
         wait=lambda _: None,
+        read_store=lambda *_: pytest.fail("The paid road serves this check"),
     )
 
 

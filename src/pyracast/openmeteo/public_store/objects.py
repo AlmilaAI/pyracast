@@ -2,10 +2,11 @@ import json
 import math
 import re
 from collections.abc import Callable, Mapping
+from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
-from threading import Lock
+from threading import Lock, local
 from time import monotonic
 
 import httpx
@@ -44,13 +45,16 @@ def _unreachable(status: int | None = None) -> OpenMeteoError:
     return OpenMeteoError("provider_request_failed", retryable=True, status_code=status)
 
 
-def store_client(address: str = "", params: Mapping[str, str] | None = None) -> httpx.Client:
+def store_client(
+    address: str = "", params: Mapping[str, str] | None = None, *, connections: int = 20
+) -> httpx.Client:
     return httpx.Client(
         base_url=address or STORE_ADDRESS,
         params=params,
         timeout=TIMEOUT,
         follow_redirects=False,
         trust_env=False,
+        limits=httpx.Limits(max_keepalive_connections=connections, max_connections=100),
         headers={"Accept-Encoding": "identity"},
     )
 
@@ -250,7 +254,46 @@ def _generation_at(response: httpx.Response) -> datetime | None:
         return None
 
 
-class _Files:
+class SharedObjects(StoreObjects):
+    _BLOCK_BYTES = 8 * 1024
+
+    def __init__(self, client: httpx.Client, limits: Limits) -> None:
+        super().__init__(client, limits)
+        self._parts: dict[tuple[str, str, str], Future[_Part]] = {}
+
+    def part(self, path: str, start: int, count: int) -> bytes:
+        held = self._held.get(path)
+        block = start // self._BLOCK_BYTES * self._BLOCK_BYTES
+        if (
+            held is None
+            or start < 0
+            or count <= 0
+            or start + count > min(block + self._BLOCK_BYTES, held.size)
+            or held.start <= start
+        ):
+            return super().part(path, start, count)
+        body = super().part(path, block, min(self._BLOCK_BYTES, held.size - block))
+        return body[start - block : start - block + count]
+
+    def _read(self, path: str, span: str, version: str = "") -> _Part:
+        key = path, span, version
+        with self._counting:
+            if key not in self._parts:
+                pending: Future[_Part] = Future()
+                self._parts[key] = pending
+                owner = True
+            else:
+                pending = self._parts[key]
+                owner = False
+        if owner:
+            try:
+                pending.set_result(super()._read(path, span, version))
+            except Exception as error:
+                pending.set_exception(error)
+        return pending.result()
+
+
+class _Files(local):
     """What the file reader asks of a file system. It hides our errors, so the last one is kept."""
 
     def __init__(self, objects: StoreObjects) -> None:
@@ -294,6 +337,7 @@ class StoredArray:
         )
 
     def _decoded[Value](self, decode: Callable[[], Value]) -> Value:
+        self._files.error = None
         try:
             return decode()
         except _FILE_ERRORS as error:

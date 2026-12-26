@@ -1,24 +1,42 @@
-"""One named model run at one point from the provider's public store, as its Single Runs answer."""
-
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import product
 
 import httpx
 import numpy as np
+import numpy.typing as npt
+
+from pyracast.background.deadlines import HTTP_BODY_SECONDS
 
 from ..client import OpenMeteoError
 from ..series import HOUR, VARIABLES, Model, Point, Variable
 from .cells import Cell, NativeGrid, RegularGrid, Site, read_site
 from .child import NOT_READY
 from .hours import HOUR_SECONDS, hourly_light, hourly_state
-from .objects import ObjectMissingError, StoredArray, StoreObjects, unreadable
+from .objects import (
+    MAX_PART_BYTES,
+    Limits,
+    ObjectMissingError,
+    SharedObjects,
+    StoredArray,
+    StoreObjects,
+    unreadable,
+)
 from .sun import Floats, Seconds, diffuse_from_global, direct_normal
 
 # Temperature falls by 6.5 degrees per kilometre between the cell's height and the site's.
 LAPSE_PER_METRE = np.float32(0.0065)
 SIDE_BY_SIDE = 10
+BATCH_STREAMS = 64
+_BATCH_LIMITS = Limits(
+    requests=10_000,
+    bytes=64 * 1024 * 1024,
+    part_bytes=MAX_PART_BYTES,
+    seconds=HTTP_BODY_SECONDS,
+    stalled_after_seconds=3,
+)
 _CLOUDS = (
     Variable.CLOUD_COVER,
     Variable.CLOUD_COVER_LOW,
@@ -41,6 +59,15 @@ _DECIMALS = {"W/m²": 1, "°C": 1, "m/s": 2, "%": 0}
 class Place:
     site: Site
     cell: Cell
+
+
+def _attempt[Value](read: Callable[[], Value]) -> Value | OpenMeteoError:
+    try:
+        return read()
+    except ObjectMissingError:
+        return _not_ready()
+    except OpenMeteoError as error:
+        return error
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,29 +186,63 @@ def _not_ready() -> OpenMeteoError:
     return OpenMeteoError(NOT_READY, retryable=True)
 
 
-def read_named_run(
-    client: httpx.Client, model: Model, point: Point, run: datetime, hours: int
-) -> dict[str, object]:
-    """The answer of the Single Runs service for ``hours`` stamps from the run on."""
-    objects = StoreObjects(client)
+def read_named_runs(
+    client: httpx.Client, model: Model, points: Sequence[Point], run: datetime, hours: int
+) -> list[dict[str, object] | OpenMeteoError]:
+    batch = len(points) > 1
+    objects = SharedObjects(client, _BATCH_LIMITS) if batch else StoreObjects(client)
     domain = _DOMAINS[model]
     names = (*domain.light_names, *_STATES)
-    with ThreadPoolExecutor(SIDE_BY_SIDE) as pool:
+    try:
+        _require_complete(objects, domain, run)
+        pool = ThreadPoolExecutor(BATCH_STREAMS if batch else SIDE_BY_SIDE)
         try:
-            complete = pool.submit(_require_complete, objects, domain, run)
-            files = pool.map(
-                lambda name: StoredArray(
-                    objects, domain.path(run, f"{name}.om"), domain.grid.shape
-                ),
-                names,
+            opening = {
+                name: pool.submit(_open_field, objects, domain, run, hours, name) for name in names
+            }
+            locating = pool.map(
+                lambda point: _attempt(lambda: read_place(objects, model, point)), points
             )
-            place = read_place(objects, model, point)
-            complete.result()
-            steps = pool.map(lambda file: _steps(file, domain, run, hours, place.cell), files)
-            series = dict(zip(names, steps, strict=True))
-        except ObjectMissingError:
-            raise _not_ready() from None
-    return run_answer(model, run, hours, place, series)
+            files = {name: waiting.result() for name, waiting in opening.items()}
+            places = list(locating)
+            cells = {
+                (place.cell.row, place.cell.column): place.cell
+                for place in places
+                if isinstance(place, Place)
+            }
+            jobs = list(product(cells, names))
+            values = dict(
+                zip(
+                    jobs,
+                    pool.map(lambda job: _attempt(lambda: files[job[1]].at(cells[job[0]])), jobs),
+                    strict=True,
+                )
+            )
+        finally:
+            pool.shutdown(cancel_futures=True)
+    except ObjectMissingError:
+        raise _not_ready() from None
+
+    def answer(place: Place | OpenMeteoError) -> dict[str, object] | OpenMeteoError:
+        if isinstance(place, OpenMeteoError):
+            return place
+        at = (place.cell.row, place.cell.column)
+        series = {}
+        for name in names:
+            held = values[at, name]
+            if isinstance(held, OpenMeteoError):
+                return held
+            series[name] = held
+        return _attempt(lambda: run_answer(model, run, hours, place, series))
+
+    return [answer(place) for place in places]
+
+
+def _open_field(
+    objects: StoreObjects, domain: _Domain, run: datetime, hours: int, name: str
+) -> _Field:
+    array = StoredArray(objects, domain.path(run, f"{name}.om"), domain.grid.shape)
+    return _field(array, domain, run, hours)
 
 
 def read_place(objects: StoreObjects, model: Model, point: Point) -> Place:
@@ -223,7 +284,22 @@ def _require_complete(objects: StoreObjects, domain: _Domain, run: datetime) -> 
         raise unreadable()
 
 
-def _steps(array: StoredArray, domain: _Domain, run: datetime, count: int, cell: Cell) -> Floats:
+@dataclass(frozen=True, slots=True)
+class _Field:
+    array: StoredArray
+    first: int
+    end: int
+    positions: npt.NDArray[np.int64]
+    held: npt.NDArray[np.bool_]
+
+    def at(self, cell: Cell) -> Floats:
+        series = self.array.read(cell.row, cell.column, slice(self.first, self.end))
+        steps = np.full(len(self.held), np.nan, dtype=np.float32)
+        steps[self.held] = series[self.positions]
+        return steps
+
+
+def _field(array: StoredArray, domain: _Domain, run: datetime, count: int) -> _Field:
     """The steps from the run on, two past the last hour where the file has them."""
     start = int(run.timestamp())
     last = -(-(count - 1) * HOUR_SECONDS // domain.step_seconds)
@@ -236,10 +312,7 @@ def _steps(array: StoredArray, domain: _Domain, run: datetime, count: int, cell:
     if not held[1 : last + 1].all():
         raise _not_ready()
     first, end = int(positions[held][0]), int(positions[held][-1]) + 1
-    series = array.read(cell.row, cell.column, slice(first, end))
-    steps = np.full(len(wanted), np.nan, dtype=np.float32)
-    steps[held] = series[positions[held] - first]
-    return steps
+    return _Field(array, first, end, positions[held] - first, held)
 
 
 def _values(reading: _Reading, site: Site) -> dict[Variable, Floats]:

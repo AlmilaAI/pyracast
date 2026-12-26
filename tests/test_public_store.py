@@ -2,7 +2,9 @@ import json
 import resource
 import runpy
 import sys
+import threading
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from io import StringIO
@@ -21,8 +23,8 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store import child, named_run, objects
 from pyracast.openmeteo.public_store.cells import NativeGrid, RegularGrid, Site
 from pyracast.openmeteo.public_store.hours import hourly_light, hourly_state
-from pyracast.openmeteo.public_store.named_run import read_named_run
-from pyracast.openmeteo.public_store.objects import StoredArray, StoreObjects
+from pyracast.openmeteo.public_store.named_run import read_named_runs
+from pyracast.openmeteo.public_store.objects import Limits, SharedObjects, StoredArray, StoreObjects
 from pyracast.openmeteo.public_store.sun import diffuse_from_global, direct_normal
 from pyracast.openmeteo.series import HourWindow, Model, Point, decode_forecast
 from tests.support.public_store import (
@@ -41,10 +43,71 @@ TEMPERATURE = f"{ICON_FOLDER}/temperature_2m.om"
 GRID_FILE = "data/dwd_icon_global_native/static/grid.bin"
 POINT = Point(39, 35)
 SMALL_GRID = RegularGrid(3, 3, np.float32(39), np.float32(0.25), np.float32(0.25))
+SHARED_LIMITS = Limits(requests=10, bytes=64_000, part_bytes=16_384, seconds=30)
 
 
 def _client(store: Callable[[httpx.Request], httpx.Response]) -> httpx.Client:
     return httpx.Client(base_url=objects.STORE_ADDRESS, transport=httpx.MockTransport(store))
+
+
+def test_two_points_share_a_block_and_a_crossing_read_gets_its_exact_range() -> None:
+    body = bytes(range(251)) * 100
+    store = PublicStore({"field.om": whole(body)})
+
+    with _client(store) as client:
+        shared = SharedObjects(client, SHARED_LIMITS)
+        assert shared.size("field.om") == len(body)
+        assert shared.part("field.om", 40, 5) == body[40:45]
+        assert shared.part("field.om", 100, 7) == body[100:107]
+        assert shared.part("field.om", 8190, 5) == body[8190:8195]
+
+    assert [request.headers["Range"] for request in store.requests] == [
+        "bytes=-2048",
+        "bytes=0-8191",
+        "bytes=8190-8194",
+    ]
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_concurrent_readers_share_one_range_and_its_outcome(
+    monkeypatch: pytest.MonkeyPatch, fail: bool
+) -> None:
+    reached_store, joined, release = Event(), Event(), Event()
+    store = PublicStore({"field.om": whole(b"values")})
+
+    class JoiningFuture(Future[object]):
+        def result(self, timeout: float | None = None) -> object:
+            joined.set()
+            return super().result(timeout)
+
+    def response(request: httpx.Request) -> httpx.Response:
+        reached_store.set()
+        assert release.wait(5)
+        answer = store(request)
+        return httpx.Response(503) if fail else answer
+
+    monkeypatch.setattr(objects, "Future", JoiningFuture)
+    with _client(response) as client, ThreadPoolExecutor(2) as pool:
+        shared = SharedObjects(client, SHARED_LIMITS)
+        first = pool.submit(shared.part, "field.om", 0, 6)
+        try:
+            assert reached_store.wait(5)
+            second = pool.submit(shared.part, "field.om", 0, 6)
+            assert joined.wait(5)
+        finally:
+            release.set()
+        if fail:
+            with pytest.raises(OpenMeteoError) as left:
+                first.result(5)
+            with pytest.raises(OpenMeteoError) as right:
+                second.result(5)
+            assert left.value is right.value
+            assert (left.value.code, left.value.status_code) == ("provider_request_failed", 503)
+        else:
+            assert first.result(5) == b"values"
+            assert second.result(5) == b"values"
+
+    assert len(store.requests) == 1
 
 
 def _heights(folder: Path, values: npt.NDArray[np.float64]) -> PublicStore:
@@ -65,7 +128,10 @@ def _read(
     with httpx.Client(
         base_url=objects.STORE_ADDRESS, transport=httpx.MockTransport(store)
     ) as client:
-        return read_named_run(client, model, point, run, hours)
+        answer = read_named_runs(client, model, (point,), run, hours)[0]
+    if isinstance(answer, OpenMeteoError):
+        raise answer
+    return answer
 
 
 def _refusal(
@@ -427,7 +493,7 @@ def reader(
     return read
 
 
-def _failure(reader: Callable[..., dict[str, object]], *order: object) -> tuple[str, bool]:
+def _failure(reader: Callable[..., object], *order: object) -> tuple[str, bool]:
     with pytest.raises(OpenMeteoError) as caught:
         reader(*order)
     assert caught.value.status_code is None
@@ -440,6 +506,60 @@ def test_process_of_its_own_gives_the_same_answer(
     answer = next(row for row in RECORDED["answers"] if row["model"] == Model.ICON_GLOBAL)
 
     assert reader(recorded_store()) == answer["payload"]
+
+
+def test_one_reader_shares_the_run_and_keeps_other_points_when_terrain_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = recorded_store()
+    recorded = [answer for answer in RECORDED["answers"] if answer["model"] == Model.ICON_GLOBAL]
+    points = [Point(answer["latitude"], answer["longitude"]) for answer in recorded]
+    missing = Point(4, 35)
+
+    with served(store) as address:
+        monkeypatch.setattr(child, "PROGRAM", reader_of(address))
+        answers = child.read_runs_apart(
+            Model.ICON_GLOBAL, (points[0], missing, points[1]), ICON_RUN, 73, child.CHILD_SECONDS
+        )
+
+    assert answers == [
+        recorded[0]["payload"],
+        {"failure": child.NOT_READY},
+        recorded[1]["payload"],
+    ]
+    assert sum(request.url.path.endswith("/meta.json") for request in store.requests) == 1
+    assert (
+        sum(
+            request.url.path == f"/{TEMPERATURE}" and request.headers["Range"] == "bytes=-2048"
+            for request in store.requests
+        )
+        == 1
+    )
+
+
+@pytest.mark.parametrize(
+    ("missing", "code"), [(False, "invalid_provider_schema"), (True, child.NOT_READY)]
+)
+def test_unreadable_terrain_leaves_the_other_points_answer(missing: bool, code: str) -> None:
+    store = recorded_store()
+    recorded = [answer for answer in RECORDED["answers"] if answer["model"] == Model.ICON_GLOBAL]
+    points = [Point(answer["latitude"], answer["longitude"]) for answer in recorded]
+    terrain = "data/copernicus_dem90/static/lat_36.om"
+    if missing:
+        del store.objects[terrain]
+
+    def corrupt(request: httpx.Request) -> httpx.Response:
+        answer = store(request)
+        if not missing and request.url.path == f"/{terrain}":
+            del answer.headers["ETag"]
+        return answer
+
+    with _client(corrupt) as client:
+        good, bad = read_named_runs(client, Model.ICON_GLOBAL, points, ICON_RUN, 73)
+
+    assert good == recorded[0]["payload"]
+    assert isinstance(bad, OpenMeteoError)
+    assert bad.code == code
 
 
 def test_damaged_file_ends_only_the_process_that_reads_it(
@@ -502,7 +622,9 @@ def test_reader_limits_itself_before_the_first_byte(
     held: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     limits: dict[int, tuple[int, int]] = {}
+    stacks: list[int] = []
     monkeypatch.setattr(resource, "setrlimit", lambda kind, limit: limits.update({kind: limit}))
+    monkeypatch.setattr(threading, "stack_size", stacks.append)
     store = recorded_store()
     if not held:
         del store.objects[f"{ICON_FOLDER}/meta.json"]
@@ -515,8 +637,7 @@ def test_reader_limits_itself_before_the_first_byte(
         monkeypatch.setattr(objects, "STORE_ADDRESS", address)
         order = {
             "model": "icon_global",
-            "latitude": 39,
-            "longitude": 35,
+            "points": [[39, 35]],
             "run": ICON_RUN.isoformat(),
             "hours": 73,
         }
@@ -524,6 +645,9 @@ def test_reader_limits_itself_before_the_first_byte(
         runpy.run_module(child.__package__, run_name="__main__")
 
     result = json.loads(capsys.readouterr().out)
-    assert result.keys() == ({"failure"} if not held else RECORDED["answers"][0]["payload"].keys())
+    assert result == (
+        {"points": [RECORDED["answers"][0]["payload"]]} if held else {"failure": child.NOT_READY}
+    )
     assert limits[resource.RLIMIT_AS][0] <= 512 * 1024 * 1024
     assert limits[resource.RLIMIT_CORE] == (0, 0)
+    assert stacks == [512 * 1024]
