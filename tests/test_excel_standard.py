@@ -20,8 +20,19 @@ from pyracast.notifications.workbook import build_workbook
 from pyracast.outreach.comparison_table import comparison_table
 from pyracast.outreach.figures import compare
 from pyracast.plants.comparison_workbook import comparison_workbook
+from pyracast.plants.display_units import display_units_for
 from pyracast.plants.performance import ComparedInterval
+from pyracast.plants.plant_export import (
+    ExportCapacityStep,
+    ExportDay,
+    ExportInterval,
+    ExportOutage,
+    ExportRegimeStep,
+    PlantExportData,
+)
+from pyracast.plants.plant_export_workbook import plant_export_workbook
 from pyracast.plants.refused_rows_workbook import refused_rows_workbook
+from tests.support.comparison_result import synthetic_result
 from tests.support.domain import NOW
 from tests.support.excel_standard import (
     MAX_CELL_CHARS,
@@ -33,7 +44,6 @@ from tests.support.excel_standard import (
 )
 from tests.support.figures import month
 from tests.support.forecast_report import forecast_report
-from tests.test_comparison_workbook import _synthetic_result
 
 BROWSER_FIXTURES_DIR = ROOT / "tests" / "fixtures" / "browser_exports"
 
@@ -75,7 +85,7 @@ def _build_server_comparison() -> bytes:
         curtailed=False,
         scored=True,
     )
-    result = _synthetic_result(
+    result = synthetic_result(
         day=date(2026, 8, 6),
         timezone_name="Europe/Istanbul",
         plant_name="Doğu",
@@ -105,11 +115,107 @@ def _build_server_offer_table() -> bytes:
     return comparison_table("Doğu", [period], NOW, public=True)
 
 
+def _build_server_plant_export() -> bytes:
+    day1 = date(2026, 9, 28)
+    start = datetime(2026, 9, 28, 7, tzinfo=UTC)
+    interval = ExportInterval(
+        day=day1,
+        start=start,
+        end=start + timedelta(hours=1),
+        actual_mwh=Decimal("14.250"),
+        forecast_mwh=Decimal("15.100"),
+        plan_mwh=Decimal("14.800"),
+        outage=True,
+        curtailed=False,
+        provisional=False,
+        calculated_afterwards=False,
+    )
+    data = PlantExportData(
+        tenant_id=1,
+        workspace_name="Ege Güneş",
+        region_id=11,
+        plant_id=11,
+        plant_name="Doğu",
+        latitude=37.7,
+        longitude=33.5,
+        timezone="Europe/Istanbul",
+        measurement_basis="net_export",
+        production_start=date(2024, 1, 1),
+        forecast_interval_minutes=60,
+        market_code=None,
+        display_units=display_units_for(None, None),
+        evaluated_at=datetime(2026, 9, 29, 9, tzinfo=UTC),
+        start_date=day1,
+        end_date=day1,
+        is_all_data=False,
+        has_plan=True,
+        has_quarter_intervals=False,
+        quarter_hours_omitted=False,
+        days=(
+            ExportDay(
+                date=day1,
+                production_mwh=Decimal("14.250"),
+                forecast_mwh=Decimal("15.100"),
+                plan_mwh=Decimal("14.800"),
+                has_production=True,
+                has_forecast=True,
+                has_outage=True,
+                has_unknown_outage=False,
+                provisional=False,
+                calculated_afterwards=False,
+                is_past=True,
+                is_today=False,
+                intervals=(interval,),
+            ),
+        ),
+        outages=(
+            ExportOutage(
+                title="=SUM(A1:A2) Inverter",
+                kind="planned",
+                status="ended",
+                starts_at=start,
+                ends_at=start + timedelta(hours=1),
+                effect="stations_out",
+                stations_out=(1, 2),
+                available_dc_mw=18.5,
+                notes="+90 note",
+            ),
+        ),
+        capacity_steps=(
+            ExportCapacityStep(
+                first_day=date(2024, 1, 1),
+                dc_capacity_mw=20.0,
+                inverter_capacity_mw=18.0,
+                export_limit_mw=18.0,
+                inverter_station_count=4,
+                mounting="fixed",
+            ),
+        ),
+        regime_steps=(
+            ExportRegimeStep(
+                first_day=date(2024, 1, 1),
+                licence_kind="licensed",
+                seller="epias",
+                seller_other=None,
+                scheme=None,
+                scheme_ends_on=None,
+            ),
+        ),
+    )
+    with translation.override("tr"):
+        return plant_export_workbook(data)
+
+
 SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
     "server:comparison": (
         "src/pyracast/plants/comparison_workbook.py",
         _build_server_comparison,
         Profile(header_sheets=frozenset({1}), repeat_header_sheets=frozenset({1})),
+    ),
+    "server:plant_export": (
+        "src/pyracast/plants/plant_export_workbook.py",
+        _build_server_plant_export,
+        Profile(allow_filter=True),
     ),
     "server:refused_rows": (
         "src/pyracast/plants/refused_rows_workbook.py",
@@ -147,9 +253,10 @@ KNOWN_SERVER_FAULTS: dict[str, frozenset[str]] = {
     "server:comparison": frozenset(
         {"sdk", "fonts", "header_style", "number_formats", "no_table_or_filter", "print_setup"}
     ),
-    "server:refused_rows": frozenset(
-        {"sdk", "fonts", "text_cells_are_text", "header_style", "print_setup"}
+    "server:plant_export": frozenset(
+        {"sdk", "fonts", "header_style", "number_formats", "print_setup"}
     ),
+    "server:refused_rows": frozenset({"sdk", "fonts", "header_style", "print_setup"}),
     "server:mail": frozenset(
         {"sdk", "fonts", "text_cells_are_text", "number_formats", "print_setup"}
     ),
@@ -181,13 +288,14 @@ def test_every_browser_fixture_and_server_writer_is_registered_in_the_gate() -> 
     assert {p.name for p in BROWSER_FIXTURES_DIR.glob("*.xlsx")} == {
         name for names in BROWSER_SAMPLES.values() for name in names
     }
-    writer_pattern = re.compile(r"\bWorkbook\(|import xlsxwriter\b")
+    writer_pattern = re.compile(r"\bWorkbook\(|\bnew_workbook\(|import xlsxwriter\b")
+    shared_writer = "src/pyracast/plants/excel.py"
     found = {
         p.relative_to(ROOT).as_posix()
         for p in (ROOT / "src" / "pyracast").rglob("*.py")
         if writer_pattern.search(p.read_text(encoding="utf-8"))
     }
-    assert found == {module for module, _, _ in SERVER_BUILDERS.values()}
+    assert found - {shared_writer} == {module for module, _, _ in SERVER_BUILDERS.values()}
 
 
 def test_every_workbook_passes_the_sdk_validator_and_standard_rules(
