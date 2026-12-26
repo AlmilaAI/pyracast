@@ -2072,6 +2072,9 @@ def test_refusal_page_masks_address_hides_bcc_and_accepts_other_address(
     assert refusals.refused(mehmet.email)
     mail_b.refresh_from_db()
     assert refusals.mail_outcome(mail_b) == OutreachOutcome.NO_MORE_MAIL
+    # Once both addresses are our own, no company is left that could have refused.
+    ours = {ayse.email, mehmet.email}
+    assert refusals.mail_outcome(mail_b, ours=ours) == ""
 
 
 @override_settings(**CONNECTED)

@@ -143,9 +143,9 @@ def all_company_recipients_refused(
     refusing: Collection[str] | None = None,
 ) -> bool:
     addresses = {row.address for row in company_recipients(mail, ours=ours)}
-    if not addresses:
-        return False
-    return addresses.issubset(refused_among(addresses) if refusing is None else refusing)
+    if refusing is None:
+        refusing = refused_among(addresses)
+    return bool(addresses) and addresses.issubset(refusing)
 
 
 def mail_outcome(
