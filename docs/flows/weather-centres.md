@@ -22,7 +22,8 @@ and WeatherNext. [The forecast method](../FORECAST_METHOD.md#versions) describes
 - At intake, check mean light against the sun for the source's own cell and time interval. Cloud layers
   must be percentages. Unusable locations leave gaps while the rest of a run is kept. An answer
   without usable locations follows the missing-run path.
-- The stored Met Office layout (`light_is`) distinguishes hourly means from instants. Instantaneous light keeps its range check.
+- Met Office's stored layout (`light_is`) distinguishes means for the hour after the stamp from instants.
+  Instantaneous light keeps its range check.
 - A forecast reads the runs in hand and pins them for replay (`src/pyracast/method_forecasts/centre_weather.py`).
   An issue without pins uses its original cutoff. A slow reading leaves a live day to the base. Damaged rows
   affect only the versions that read their source.
