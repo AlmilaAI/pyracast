@@ -742,6 +742,7 @@ export type ReminderOptions = {
     includeMembers?: boolean;
     viewer?: (method: string) => boolean;
     hidden?: boolean;
+    stopped?: string[];
     typed?: Record<string, Role | (TypedChoice & { ties?: number[] })>;
     state?: Schemas["ReminderStateEnum"];
     sendTime?: Schemas["SendTimeEnum"];
@@ -1493,6 +1494,16 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
         });
         return {
             ...found,
+            addresses: found.addresses && {
+                ...found.addresses,
+                added: found.addresses.added.map((row) => ({
+                    ...row,
+                    eligible:
+                        row.eligible &&
+                        !options.stopped?.includes(identity(row.address)),
+                })),
+                stopped: options.stopped ?? [],
+            },
             ...(options.state && { state: options.state }),
             next_send_at: value.enabled ? (options.nextSendAt ?? null) : null,
             files_plan: options.filesPlan ?? true,

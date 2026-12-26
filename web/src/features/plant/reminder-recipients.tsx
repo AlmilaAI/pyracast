@@ -188,6 +188,7 @@ function RecipientProblems({
     addresses: Addresses;
 }) {
     const t = useTranslations("Reminders");
+    const stopped = new Set(addresses.stopped?.map(identity));
     return (
         <>
             {answer.state === "over_recipient_limit" && (
@@ -198,7 +199,10 @@ function RecipientProblems({
                 </Notice>
             )}
             {addresses.added
-                .filter((item) => !item.eligible)
+                .filter(
+                    (item) =>
+                        !item.eligible && !stopped.has(identity(item.address)),
+                )
                 .map((item, index) => (
                     <p key={index} className="fine">
                         {t("addsNoRecipient", { address: item.address })}
