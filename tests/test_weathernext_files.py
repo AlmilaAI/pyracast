@@ -111,6 +111,35 @@ def test_every_point_has_the_cell_and_whole_watts_of_the_paid_service(
     assert files.hour(24).endswith("/c/47/0/0")
 
 
+def test_the_archive_box_preserves_hourly_watts_for_later_point_cuts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    corners_and_middle = ((1258, 256), (1290, 350), (1323, 450))
+    files = serve(
+        monkeypatch,
+        WeatherNextFiles(
+            RUN,
+            {
+                cell: tuple(value + offset if value > 10 else value for value in LIGHT)
+                for cell, offset in zip((*corners_and_middle, CELL), (0, 10, 20, 30), strict=True)
+            },
+        ),
+    )
+    published = last_use(RUN) - timedelta(hours=2)
+    files.generations = dict.fromkeys(files.objects, int(published.timestamp() * 1_000_000))
+
+    content, _ = roads.read_run(RUN, Road.GOOGLE, [], seconds=60)
+
+    assert content.layout == {"hours_end_utc": list(range(1, 25))}
+    assert content.published_at == published
+    assert content.per_unit == 1
+    assert content.values.shape == (24, 66, 195)
+    for row, column, offset in ((0, 0, 0), (32, 94, 10), (65, 194, 20), (36, 82, 30)):
+        assert content.values[:, row, column].tolist() == [
+            value + offset if value > 10 else value for value in LIGHT
+        ]
+
+
 def test_an_hour_is_read_in_parts_of_one_version_no_further_than_the_point(
     files: WeatherNextFiles,
 ) -> None:

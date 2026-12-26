@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 from django.conf import LazySettings
 from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.forecast_method.contract import Site
@@ -100,7 +101,7 @@ class Store:
     ) -> ReadRun:
         self.asked[run] += 1
         if error := self.gaps.get(run):
-            raise OpenMeteoError(error, retryable=error == NOT_READY)
+            raise OpenMeteoError(error, retryable=error in (NOT_READY, "provider_request_failed"))
         if run.source == Source.WEATHERNEXT:
             assert (road, points) == (Road.GOOGLE, [])
             return box_of(run)
@@ -165,6 +166,10 @@ def test_new_point_cuts_the_held_box_and_reads_four_sources_without_changing_pin
     assert {
         row.pk: bytes(row.content or b"") for row in CentreRun.objects.filter(pk__in=held)
     } == held
+    for source in (Source.CLOUD_LAYERS, Source.WEATHERNEXT):
+        replay_at_new_point = read_source(source, site_b, DAY, DAY, known_at=NOW, recorded=recorded)
+        assert replay_at_new_point.runs
+        assert replay_at_new_point.by_day == {}
     assert source_states() == states
     assert {row.pk for row in newest_light_runs()} == newest
 
@@ -348,9 +353,26 @@ def test_paid_clouds_batch_ordered_points_and_recovery_never_pays_for_them_twice
         assert values[:, 0].tolist() == [37, 37, 37]
 
 
-@pytest.mark.parametrize("damage", ["offset", "coordinates", "hour", "units", "missing"])
+@pytest.mark.parametrize(
+    ("damage", "kept", "gap_kind"),
+    [
+        ("offset", [], "unreadable"),
+        ("coordinates", [], "unreadable"),
+        ("hour", [], "unreadable"),
+        ("units", [], "unreadable"),
+        ("batch_length", [], "unreadable"),
+        ("batch_item", [], "unreadable"),
+        ("missing", [B], "missing"),
+        ("all_missing", [], "missing"),
+    ],
+)
 def test_paid_clouds_keep_gaps_for_invalid_or_incomplete_answers(
-    store: Store, settings: LazySettings, monkeypatch: pytest.MonkeyPatch, damage: str
+    store: Store,
+    settings: LazySettings,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+    kept: list[tuple[float, float]],
+    gap_kind: str,
 ) -> None:
     settings.PYRACAST_OPENMETEO_API_KEY = "test-cloud-history"
     run = cloud_run(DAY - timedelta(days=1))
@@ -370,8 +392,15 @@ def test_paid_clouds_keep_gaps_for_invalid_or_incomplete_answers(
                 damaged["hourly"]["time"].pop()
             case "units":
                 damaged["hourly_units"]["cloud_cover_low"] = "W/m²"
+            case "batch_length":
+                payload.pop()
+            case "batch_item":
+                payload[0] = None
             case "missing":
                 damaged["hourly"]["cloud_cover_low"][40] = None
+            case "all_missing":
+                for answer in payload:
+                    answer["hourly"]["cloud_cover_low"][40] = None
         return httpx.Response(200, json=payload)
 
     monkeypatch.setattr(
@@ -380,12 +409,14 @@ def test_paid_clouds_keep_gaps_for_invalid_or_incomplete_answers(
         lambda _, **hooks: open_client(httpx.MockTransport(exchange), **hooks),
     )
     deliver(run)
-    deliver(run)
-
-    assert WeatherReceipt.objects.count() == 1
     gap = CentreRun.objects.exclude(gap="").get()
-    assert gap.layout["points"] == ([list(A)] if damage == "missing" else [list(A), list(B)])
-    assert CentreRun.objects.filter(gap="").exists() == (damage == "missing")
+    assert gap.gap == gap_kind
+    assert gap.layout["points"] == [list(point) for point in (A, B) if point not in kept]
+    assert list(CentreRun.objects.filter(gap="").values_list("layout__points", flat=True)) == (
+        [[list(point) for point in kept]] if kept else []
+    )
+    deliver(run)
+    assert WeatherReceipt.objects.count() == 1
 
 
 def test_archive_keeps_a_run_finished_late_on_its_own_day(
@@ -461,27 +492,63 @@ def test_legacy_in_time_rows_keep_teaching_when_a_new_point_is_cut(store: Store)
     assert read_source(Source.WEATHERNEXT, Site(*B, 0), DAY, DAY, known_at=NOW).runs
 
 
-def test_missing_paid_key_is_logged_instead_of_escaping(
-    store: Store, settings: LazySettings, pyracast_logs: pytest.LogCaptureFixture
+@pytest.mark.parametrize("debug", [False, True])
+def test_missing_paid_key_leaves_cloud_history_pending(
+    store: Store, settings: LazySettings, pyracast_logs: pytest.LogCaptureFixture, debug: bool
 ) -> None:
-    settings.DEBUG = False
+    settings.DEBUG = debug
     settings.PYRACAST_OPENMETEO_API_KEY = ""
     approve(A)
     run = cloud_run(DAY - timedelta(days=1))
     store.gaps[run] = NOT_READY
     deliver(run)
     assert "code=paid_mode_required" in pyracast_logs.text
+    assert not WeatherReceipt.objects.exists()
+    assert not CentreRun.objects.exists()
 
 
-def test_an_archive_turn_keeps_more_than_one_run(
-    store: Store, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("error", "gaps"),
+    [("", [""]), ("invalid_provider_schema", ["unreadable"]), ("provider_request_failed", [])],
+)
+def test_an_archive_turn_continues_after_an_old_cloud_file(
+    store: Store, monkeypatch: pytest.MonkeyPatch, error: str, gaps: list[str]
 ) -> None:
     approve(A)
     previous = cloud_run(DAY - timedelta(days=1))
+    older = cloud_run(DAY - timedelta(days=2))
+    store.gaps[previous] = error
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter(()))
-    monkeypatch.setattr(point_history, "HISTORY_DAYS", 2)
-    collection.deliver_centre_run(CLOUDS.job, paid_meter=centre_run_meter)
-    assert store.asked[previous] == 1
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 3)
+    collection.deliver_centre_run(previous.job, paid_meter=centre_run_meter)
+    cloud_rows = CentreRun.objects.filter(source=Source.CLOUD_LAYERS)
+    earlier = cloud_rows.filter(day=previous.day)
+    assert list(earlier.values_list("gap", flat=True)) == gaps
+    if gaps:
+        assert earlier.get().layout["points"] == [list(A)]
+    assert cloud_rows.get(day=older.day).gap == ""
+
+
+def test_a_young_unreadable_cloud_file_can_still_supply_the_plant(store: Store) -> None:
+    approve(A)
+    tomorrow = cloud_run(DAY + timedelta(days=1))
+    store.gaps[tomorrow] = "invalid_provider_schema"
+    deliver(tomorrow)
+    assert not CentreRun.objects.exists()
+    assert not WeatherReceipt.objects.exists()
+
+    del store.gaps[tomorrow]
+    deliver(tomorrow)
+    assert CentreRun.objects.get(gap="").layout["points"] == [list(A)]
+
+
+def test_a_queued_point_run_with_no_active_point_reads_nothing(store: Store) -> None:
+    with CaptureQueriesContext(connection) as queries:
+        deliver(CLOUDS)
+    assert all(CentreRun._meta.db_table not in query["sql"] for query in queries)
+    assert not store.asked
+    assert not CentreRun.objects.exists()
+    assert not WeatherReceipt.objects.exists()
 
 
 def test_a_legacy_insert_without_part_still_creates_part_zero() -> None:
@@ -569,6 +636,54 @@ def test_archive_clouds_cannot_spend_the_morning_reserve(
     charge.before_send()
     charge.finish(ExchangeOutcome(status_code=200), NOW)
     assert WeatherReceipt.objects.get().usage_class == Usage.MORNING
+
+
+def test_archive_cloud_purchase_cannot_reserve_during_morning_protection(
+    settings: LazySettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings.PYRACAST_OPENMETEO_API_KEY = "test-cloud-history"
+    run = cloud_run(DAY - timedelta(days=1))
+    now = NOW.replace(hour=5, minute=30)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    paid_requests: list[httpx.Request] = []
+
+    def exchange(request: httpx.Request) -> httpx.Response:
+        paid_requests.append(request)
+        return _paid_answer(run, [A])
+
+    monkeypatch.setattr(
+        paid_clouds, "open_client", lambda _, **kw: open_client(httpx.MockTransport(exchange), **kw)
+    )
+    access = configured_access()
+    meter = centre_run_meter(access, points=[A])
+    with pytest.raises(OpenMeteoError, match="live_priority") as refused:
+        paid_clouds.read_paid_clouds(run, [A], access, meter, timezone.now)
+    assert refused.value.retryable
+    assert not paid_requests
+    assert not WeatherReceipt.objects.exists()
+
+    now = now.replace(hour=6, minute=11)
+    answer = paid_clouds.read_paid_clouds(run, [A], access, meter, timezone.now)
+    assert answer is not None
+    assert answer.layout["points"] == [A]
+    assert len(paid_requests) == 1
+    assert WeatherReceipt.objects.get().possible_transmission
+
+
+def test_an_expired_history_turn_leaves_the_run_for_the_next_delivery(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(A)
+    elapsed = iter((0.0, 121.0))
+    monkeypatch.setattr(collection, "monotonic", lambda: next(elapsed, 121.0))
+    with CaptureQueriesContext(connection) as queries:
+        collection.deliver_centre_run(CLOUDS.job, paid_meter=centre_run_meter)
+    assert len(queries) == 2  # Only taking and releasing the advisory lock.
+    assert not store.asked
+    assert not CentreRun.objects.exists()
+
+    deliver(CLOUDS)
+    assert CentreRun.objects.get(gap="").layout["points"] == [list(A)]
 
 
 @pytest.mark.parametrize("live_due", [False, True])

@@ -30,7 +30,7 @@ from pyracast.openmeteo.client import (
 )
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.weather_centres import collection, point_history
-from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres.models import CentreRun, WeatherNextBox
 from pyracast.weather_centres.reading.child import MOST_SECONDS, ReadRun
 from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE
 from pyracast.weather_centres.runs import Road, Run, Source, bid_run, last_look, weathernext_runs
@@ -75,9 +75,10 @@ def at(monkeypatch: pytest.MonkeyPatch) -> Callable[[datetime], None]:
 
 
 @pytest.fixture(autouse=True)
-def feed(at: Callable[[datetime], None]) -> None:
+def feed(at: Callable[[datetime], None], request: pytest.FixtureRequest) -> None:
     at(DAWN)
-    open_point_feed(39.05, 35.05, "Europe/Istanbul", DAWN)
+    latitude, longitude = getattr(request, "param", (39.05, 35.05))
+    open_point_feed(latitude, longitude, "Europe/Istanbul", DAWN)
 
 
 @pytest.fixture
@@ -632,16 +633,59 @@ def test_nothing_is_asked_without_a_key(
     assert not CentreRun.objects.exists()
 
 
+@pytest.mark.parametrize(
+    ("feed", "bid", "google", "paid"),
+    [
+        ((39.05, 35.05), False, [[39.05, 35.05]], [[35.2, 33.3]]),
+        ((35.3, 33.4), False, [], [[35.2, 33.3], [35.3, 33.4]]),
+        ((39.05, 35.05), True, [], [[35.2, 33.3], [39.05, 35.05]]),
+    ],
+    indirect=["feed"],
+)
 def test_live_points_outside_the_box_use_the_paid_road(
-    service: WeatherNextService, files: Files
+    service: WeatherNextService,
+    files: Files,
+    at: Callable[[datetime], None],
+    bid: bool,
+    google: list[list[float]],
+    paid: list[list[float]],
 ) -> None:
     open_point_feed(35.2, 33.3, "Europe/Istanbul", DAWN)
     files.there = True
-    deliver(DAWN_RUN)
-    assert CentreRun.objects.get(road="google").layout["points"] == [[39.05, 35.05]]
-    assert CentreRun.objects.get(road="paid").layout["points"] == [[35.2, 33.3]]
+    run = BID_RUN if bid else DAWN_RUN
+    if bid:
+        now = _on_the_25th("08:40")
+        at(now)
+        service.notes = [note_of(run, there_at=now - 10 * MINUTE)]
+
+    deliver(run)
+
+    assert WeatherNextBox.objects.filter(pk=run.starts_at).exists()
+    assert list(
+        CentreRun.objects.filter(road="google").values_list("layout__points", flat=True)
+    ) == ([google] if google else [])
+    row = CentreRun.objects.get(road="paid", gap="")
+    assert row.layout["points"] == paid
+    assert values(row) == [list(LIGHT)] * len(paid)
     [request] = [item for item in service.requests if item.url.path == "/v1/ensemble"]
-    assert request.url.params["latitude"] == "35.2"
+    assert request.url.params["latitude"] == ",".join(str(point[0]) for point in paid)
+    assert request.url.params["longitude"] == ",".join(str(point[1]) for point in paid)
+
+
+def test_archive_keeps_a_box_even_when_the_paid_run_already_covers_the_point(
+    service: WeatherNextService, files: Files, at: Callable[[datetime], None]
+) -> None:
+    deliver(DAWN_RUN)
+    live = CentreRun.objects.get(road="paid", gap="")
+    service.requests.clear()
+    files.there = True
+    at(datetime.combine(DAY, time(12), UTC))
+
+    deliver(DAWN_RUN)
+
+    assert WeatherNextBox.objects.filter(pk=DAWN_RUN.starts_at).exists()
+    assert list(CentreRun.objects.values_list("pk", flat=True)) == [live.pk]
+    assert service.requests == []
 
 
 def test_a_replaced_bid_run_is_kept_as_a_gap(

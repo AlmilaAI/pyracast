@@ -4,6 +4,7 @@ No forecast waits for it: a failure leaves a line in the log and the run is aske
 """
 
 import logging
+from abc import abstractmethod
 from collections import Counter
 from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
@@ -98,9 +99,11 @@ type Points = list[WeatherPoint]
 
 
 class PaidMeter(Protocol):
+    @abstractmethod
     def __call__(
         self, access: Access, *, purpose: str = "centre_run", points: Points | None = None
-    ) -> ExchangeMeter: ...
+    ) -> ExchangeMeter:
+        """Meter paid requests, retaining the purpose and any points for recovery."""
 
 
 _deferred = Deferrals(RETRY_AFTER)
