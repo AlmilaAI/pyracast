@@ -1,0 +1,492 @@
+[
+    {
+        "eic": "40W000000013383H",
+        "name": "Afta GES",
+        "province": "Konya"
+    },
+    {
+        "eic": "40W000000016223O",
+        "name": "Alages Adilcevaz GES",
+        "province": "Bitlis"
+    },
+    {
+        "eic": "40W0000050165506",
+        "name": "Alıç GES",
+        "province": "Kırşehir"
+    },
+    {
+        "eic": "40W000005014305T",
+        "name": "Aliağa-1 GES",
+        "province": "İzmir"
+    },
+    {
+        "eic": "40W000000014503S",
+        "name": "Alibey GES",
+        "province": "Konya"
+    },
+    {
+        "eic": "40W000000013603T",
+        "name": "Alibeyhöyüğü GES",
+        "province": "Konya"
+    },
+    {
+        "eic": "40W000000013463J",
+        "name": "Apa GES",
+        "province": "Konya"
+    },
+    {
+        "eic": "40W000005013946X",
+        "name": "Artuklu-1 GES",
+        "province": "Mardin"
+    },
+    {
+        "eic": "40W000005016983C",
+        "name": "Batman-1 DGES",
+        "province": "Batman"
+    },
+    {
+        "eic": "40W0000050169005",
+        "name": "Batman-2 DGES",
+        "province": "Batman"
+    },
+    {
+        "eic": "40W0000000164634",
+        "name": "Burdur GES",
+        "province": "Burdur"
+    },
+    {
+        "eic": "40W000000015164J",
+        "name": "Büget GES",
+        "province": "Kahramanmaraş"
+    },
+    {
+        "eic": "40W000000015165H",
+        "name": "Büget GES",
+        "province": "Kahramanmaraş"
+    },
+    {
+        "eic": "40W000000016747R",
+        "name": "Büyükalan 1 GES",
+        "province": "Antalya"
+    },
+    {
+        "eic": "40W000000013605P",
+        "name": "Cıngıllı GES",
+        "province": "Niğde"
+    },
+    {
+        "eic": "40W000000000729S",
+        "name": "Çamseki RES",
+        "province": "Çanakkale"
+    },
+    {
+        "eic": "40W0000000156259",
+        "name": "Çaypınar RES",
+        "province": "Balıkesir"
+    },
+    {
+        "eic": "40W000000013743D",
+        "name": "Denizli Tavas GES",
+        "province": "Denizli"
+    },
+    {
+        "eic": "40W000005017115J",
+        "name": "Düzmeşe DGES",
+        "province": "Batman"
+    },
+    {
+        "eic": "40W0000000150036",
+        "name": "Edikli GES",
+        "province": "Niğde"
+    },
+    {
+        "eic": "40W000000013023A",
+        "name": "Engil 207 GES",
+        "province": "Van"
+    },
+    {
+        "eic": "40W000000012347Q",
+        "name": "Engil 208 GES",
+        "province": "Van"
+    },
+    {
+        "eic": "40W000000012346S",
+        "name": "Erciş GES",
+        "province": "Van"
+    },
+    {
+        "eic": "40W000000010600D",
+        "name": "Erzurum GES",
+        "province": "Erzurum"
+    },
+    {
+        "eic": "40W000005016825U",
+        "name": "Fatih Depolamalı GES",
+        "province": "Kayseri"
+    },
+    {
+        "eic": "40W0000000159150",
+        "name": "Fernas-4 GES",
+        "province": "Burdur"
+    },
+    {
+        "eic": "40W000005015964L",
+        "name": "G24-Karapınar GES",
+        "province": "Konya"
+    },
+    {
+        "eic": "40W000005014943Y",
+        "name": "G24-Kütahya GES",
+        "province": "Kütahya"
+    },
+    {
+        "eic": "40W000005015943T",
+        "name": "G24-Malatya GES",
+        "province": "Malatya"
+    },
+    {
+        "eic": "40W0000050137812",
+        "name": "G3-Ağrı-1-2 GES",
+        "province": "Ağrı"
+    },
+    {
+        "eic": "40W0000050137820",
+        "name": "G3-Ağrı-2-2 GES",
+        "province": "Ağrı"
+    },
+    {
+        "eic": "40W000005002941H",
+        "name": "G3-Gaziantep-1-1 GES",
+        "province": "Gaziantep"
+    },
+    {
+        "eic": "40W0000050028827",
+        "name": "G3-Gaziantep-2-1 GES",
+        "province": "Gaziantep"
+    },
+    {
+        "eic": "40W0000050029629",
+        "name": "G3-Gaziantep-3-1 GES",
+        "province": "Gaziantep"
+    },
+    {
+        "eic": "40W000000020704W",
+        "name": "G4-Bor-2 GES",
+        "province": "Niğde"
+    },
+    {
+        "eic": "40W000005000620A",
+        "name": "G4-Bor-3 GES",
+        "province": "Niğde"
+    },
+    {
+        "eic": "40W000005002942F",
+        "name": "G4-Erzin-1 GES",
+        "province": "Hatay"
+    },
+    {
+        "eic": "40W0000050028819",
+        "name": "G4-Erzin-2 GES",
+        "province": "Hatay"
+    },
+    {
+        "eic": "40W000005004085N",
+        "name": "G4-Viranşehir-1 GES",
+        "province": "Şanlıurfa"
+    },
+    {
+        "eic": "40W0000050051027",
+        "name": "G4-Viranşehir-10 GES",
+        "province": "Şanlıurfa"
+    },
+    {
+        "eic": "40W000005005081Q",
+        "name": "G4-Viranşehir-2 GES",
+        "province": "Şanlıurfa"
+    },
+    {
+        "eic": "40W0000050040610",
+        "name": "G4-Viranşehir-3 GES",
+        "province": "Şanlıurfa"
+    },
+    {
+        "eic": "40W0000050050217",
+        "name": "G4-Viranşehir-4 GES",
+        "province": "Şanlıurfa"
+    },
+    {
+        "eic": "40W0000050050055",
+        "name": "G4-Viranşehir-5 GES",
+        "province": "Şanlıurfa"
+    },
+    {
+        "eic": "40W0000050051213",
+        "name": "G4-Viranşehir-6 GES",
+        "province": "Şanlıurfa"
+    },
+    {
+        "eic": "40W000005005002B",
+        "name": "G4-Viranşehir-7 GES",
+        "province": "Şanlıurfa"
+    },
+    {
+        "eic": "40W0000050050039",
+        "name": "G4-Viranşehir-8 GES",
+        "province": "Şanlıurfa"
+    },
+    {
+        "eic": "40W0000050050225",
+        "name": "G4-Viranşehir-9 GES",
+        "province": "Şanlıurfa"
+    },
+    {
+        "eic": "40W000000016645Z",
+        "name": "Gitaş-1 GES",
+        "province": "Konya"
+    },
+    {
+        "eic": "40W0000000123055",
+        "name": "Hamal GES",
+        "province": "Sivas"
+    },
+    {
+        "eic": "40W0000050140240",
+        "name": "Hoşhaber DGES",
+        "province": "Iğdır"
+    },
+    {
+        "eic": "40W000000000502J",
+        "name": "İntepe RES",
+        "province": "Çanakkale"
+    },
+    {
+        "eic": "40W000000017763O",
+        "name": "İpektepe RES",
+        "province": "Ağrı"
+    },
+    {
+        "eic": "40W000005016952N",
+        "name": "Karahallı 1 DGES",
+        "province": "Uşak"
+    },
+    {
+        "eic": "40W000000015303V",
+        "name": "Karapınar YEKA-1 GES",
+        "province": "Konya"
+    },
+    {
+        "eic": "40W000000016744X",
+        "name": "Kıvanç-2 GES",
+        "province": "Mersin"
+    },
+    {
+        "eic": "40W000000013363N",
+        "name": "Konya GES",
+        "province": "Konya"
+    },
+    {
+        "eic": "40W0000000159118",
+        "name": "Küçükköy GES",
+        "province": "Antalya"
+    },
+    {
+        "eic": "40W000000015043V",
+        "name": "M. Fırıncı GES",
+        "province": "Malatya"
+    },
+    {
+        "eic": "40W0000000137661",
+        "name": "Mardin GES",
+        "province": "Mardin"
+    },
+    {
+        "eic": "40W0000000123500",
+        "name": "Me-Se GES",
+        "province": "Konya"
+    },
+    {
+        "eic": "40W000000012349M",
+        "name": "MT GES",
+        "province": "Konya"
+    },
+    {
+        "eic": "40W000005016883G",
+        "name": "Narsait-FU DGES",
+        "province": "Şanlıurfa"
+    },
+    {
+        "eic": "40W0000050146617",
+        "name": "Nepsun Hadim GES",
+        "province": "Konya"
+    },
+    {
+        "eic": "40W000005013262Q",
+        "name": "Oze Depolamalı GES",
+        "province": "Eskişehir"
+    },
+    {
+        "eic": "40W000000014723E",
+        "name": "Örlemiş RES",
+        "province": "İzmir"
+    },
+    {
+        "eic": "40W000005016955H",
+        "name": "Özbek Gölbaşı Depolamalı GES",
+        "province": "Ankara"
+    },
+    {
+        "eic": "40W000000015605F",
+        "name": "Özgüçlü GES",
+        "province": "Adıyaman"
+    },
+    {
+        "eic": "40W0000050170925",
+        "name": "Özler DGES",
+        "province": "Batman"
+    },
+    {
+        "eic": "40W0000000158243",
+        "name": "Özmen-1 GES",
+        "province": "Muğla"
+    },
+    {
+        "eic": "40W000005015221U",
+        "name": "Pamuk DGES",
+        "province": "Gaziantep"
+    },
+    {
+        "eic": "40W000000011623X",
+        "name": "Renoe GES",
+        "province": "Denizli"
+    },
+    {
+        "eic": "40W000000010062F",
+        "name": "Sarıtepe RES",
+        "province": "Osmaniye"
+    },
+    {
+        "eic": "40W000000015163L",
+        "name": "Saros RES",
+        "province": "Çanakkale"
+    },
+    {
+        "eic": "40W0000050165239",
+        "name": "Saruhanlı-1 DGES",
+        "province": "Manisa"
+    },
+    {
+        "eic": "40W000000014863Z",
+        "name": "Serra GES",
+        "province": "Antalya"
+    },
+    {
+        "eic": "40W000000016683R",
+        "name": "Silopi GES",
+        "province": "Şırnak"
+    },
+    {
+        "eic": "40W000005016916R",
+        "name": "Sivaslı 1 DGES",
+        "province": "Uşak"
+    },
+    {
+        "eic": "40W000000010590R",
+        "name": "Solentegre GES",
+        "province": "Elazığ"
+    },
+    {
+        "eic": "40W000000004265O",
+        "name": "Susurluk RES",
+        "province": "Balıkesir"
+    },
+    {
+        "eic": "40W0000000094059",
+        "name": "Süloğlu RES",
+        "province": "Edirne"
+    },
+    {
+        "eic": "40W000000016588L",
+        "name": "Taşkesiği GES",
+        "province": "Antalya"
+    },
+    {
+        "eic": "40W000000016043Q",
+        "name": "Taşpınar RES",
+        "province": "Bursa"
+    },
+    {
+        "eic": "40W000000013923B",
+        "name": "Tatlıpınar RES",
+        "province": "Balıkesir"
+    },
+    {
+        "eic": "40W0000050168894",
+        "name": "Tatvan DGES",
+        "province": "Bitlis"
+    },
+    {
+        "eic": "40W000000015183F",
+        "name": "Teksin GES",
+        "province": "Karaman"
+    },
+    {
+        "eic": "40W000005016163D",
+        "name": "Tozor GES",
+        "province": "Kars"
+    },
+    {
+        "eic": "40W000000009921S",
+        "name": "Uluborlu RES",
+        "province": "Isparta"
+    },
+    {
+        "eic": "40W000000007459X",
+        "name": "Uşak RES",
+        "province": "Uşak"
+    },
+    {
+        "eic": "40W000000012663G",
+        "name": "Üçpınar RES",
+        "province": "Çanakkale"
+    },
+    {
+        "eic": "40W000000015764W",
+        "name": "Van Arısu GES",
+        "province": "Van"
+    },
+    {
+        "eic": "40W0000000104425",
+        "name": "Yahyalı BAK RES",
+        "province": "Kayseri"
+    },
+    {
+        "eic": "40W100000009623N",
+        "name": "Yahyalı RES",
+        "province": "Kayseri"
+    },
+    {
+        "eic": "40W000000012348O",
+        "name": "Yaysun GES",
+        "province": "Konya"
+    },
+    {
+        "eic": "40W000005016023T",
+        "name": "Yeni DGES",
+        "province": "Elazığ"
+    },
+    {
+        "eic": "40W000000000587M",
+        "name": "Yuntdağı RES",
+        "province": "İzmir"
+    },
+    {
+        "eic": "40W000005016918N",
+        "name": "Zile Depolamalı GES",
+        "province": "Yozgat"
+    },
+    {
+        "eic": "40W000000010141J",
+        "name": "Zincirli RES",
+        "province": "Kayseri"
+    }
+]

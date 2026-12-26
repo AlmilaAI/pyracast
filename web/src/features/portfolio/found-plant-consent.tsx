@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { normalizeEic } from "./eic";
+import { normalizeEic } from "@/lib/eic";
 import type { DraftAnswers } from "./registration-draft";
 import styles from "./found-plant-review.module.css";
 

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { checkEic, outsideMarket } from "../src/features/portfolio/eic";
+import { checkEic, outsideMarket } from "../src/lib/eic";
 import cases from "./support/eic-cases.json";
 
 for (const { entered, code, outsideMarket: outside, why } of cases.filter(

@@ -1,5 +1,5 @@
 import type { components } from "@/lib/schema";
-import { normalizeEic } from "./eic";
+import { normalizeEic } from "@/lib/eic";
 import { powerToMw } from "./onboarding-steps";
 import type {
     DraftAnswers,

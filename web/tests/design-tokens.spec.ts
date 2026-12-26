@@ -163,7 +163,6 @@ test("scripts take colours from the tokens module", async () => {
 });
 
 const kitArtwork = "src/app/icon.svg";
-const exampleMail = "src/features/public-site/example-mail.json";
 
 function channels(hex: string) {
     return [1, 3, 5].map(
@@ -416,8 +415,7 @@ test("the brand shades are written once, in the tokens module", async () => {
     const values = Object.values(shades).map((value) => value.slice(0, 7));
     const written: string[] = [];
     for (const file of await sourceFiles()) {
-        if (["src/styles/tokens.ts", kitArtwork, exampleMail].includes(file))
-            continue;
+        if (["src/styles/tokens.ts", kitArtwork].includes(file)) continue;
         const text = (
             await readFile(path.join(web, file), "utf8")
         ).toLowerCase();

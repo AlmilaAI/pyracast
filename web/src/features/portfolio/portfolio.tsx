@@ -3,6 +3,7 @@ import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { cadence, useApiList, useRefresh } from "@/lib/api/query";
+import { takeChosenPlant } from "@/lib/chosen-plant";
 import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
@@ -39,6 +40,8 @@ import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { DeletedNotice } from "@/features/trash/recent-deletion";
 
 type SiteStatus = components["schemas"]["RegionStatusEnum"];
+type Creation =
+    { kind: "closed" } | { kind: "manual" } | { kind: "chosen"; eic: string };
 
 const FILTER_THRESHOLD = 8;
 const SITE_STATUSES: readonly SiteStatus[] = [
@@ -58,10 +61,28 @@ export function Portfolio() {
     const refresh = useRefresh();
     const { tenant, tenantLabel } = useWorkspace();
     usePageTitle(`${t("plants")} · ${tenantLabel}`);
-    const { manage: canManage, keep } = useWorkspaceCapabilities();
+    const {
+        manage: canManage,
+        write: canAdd,
+        keep,
+    } = useWorkspaceCapabilities();
     const { session } = useSessionState();
     const keptPref = useKeptFiguresPreference();
-    const [creating, setCreating] = useState(false);
+    const [creation, setCreation] = useState<Creation>({ kind: "closed" });
+    const creating = creation.kind !== "closed";
+    useEffect(() => {
+        const frame = requestAnimationFrame(() => {
+            const eic = takeChosenPlant();
+            if (canAdd && eic) {
+                setCreation((current) =>
+                    current.kind === "closed"
+                        ? { kind: "chosen", eic }
+                        : current,
+                );
+            }
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [canAdd]);
     const [draftVersion, setDraftVersion] = useState(0);
     const [discardedDraft, setDiscardedDraft] = useState<StoredDraft | null>(
         null,
@@ -149,7 +170,7 @@ export function Portfolio() {
                         className="button"
                         onClick={() => {
                             setDiscardedDraft(null);
-                            setCreating(true);
+                            setCreation({ kind: "manual" });
                         }}
                     >
                         {t("addPlant")}
@@ -194,7 +215,7 @@ export function Portfolio() {
                             className="button"
                             onClick={() => {
                                 setDiscardedDraft(null);
-                                setCreating(true);
+                                setCreation({ kind: "manual" });
                             }}
                         >
                             {onboarding("continue")}
@@ -221,8 +242,13 @@ export function Portfolio() {
                 <Suspense fallback={null}>
                     <PlantOnboarding
                         tenant={tenant.id}
+                        chosenEic={
+                            creation.kind === "chosen"
+                                ? creation.eic
+                                : undefined
+                        }
                         onCancel={() => {
-                            setCreating(false);
+                            setCreation({ kind: "closed" });
                             setDraftVersion((n) => n + 1);
                         }}
                         onOpen={open}
@@ -312,7 +338,9 @@ export function Portfolio() {
                                     action={
                                         <button
                                             className="button"
-                                            onClick={() => setCreating(true)}
+                                            onClick={() =>
+                                                setCreation({ kind: "manual" })
+                                            }
                                         >
                                             {t("addPlant")}
                                         </button>

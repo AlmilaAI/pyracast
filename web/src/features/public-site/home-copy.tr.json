@@ -5,31 +5,57 @@
     "terms": "Kullanım koşulları",
     "dataProcessing": "Veri işleme",
     "contact": "İletişim",
-    "footer": "Güneş santralleri için saatlik üretim tahmini.",
-    "title": "Yarının saatlik üretim tahmini, santraliniz için hazır.",
-    "intro": "Gün öncesi teklifinizi ve KGÜP'ünüzü hazırlarken uygulamada görürsünüz.",
-    "mailNote": "Örnek e-posta, santral gerçek değil.",
-    "answersTitle": "Karar vermeden önce",
-    "answers": [
-        {
-            "title": "Tahmin ne kadar yakın?",
-            "text": "Genel bir oran vermiyoruz; her santral farklı. Kendi santralinizin geçmiş aylarını saat saat gösteririz: tahminimiz, üretiminiz ve varsa ilk KGÜP'ünüz yan yana, kötü günler dâhil. Bu tahminler sonradan, bir gün önce yayımlanmış hava tahminiyle hesaplanır."
-        },
-        {
-            "title": "Başlamak için ne yaparsınız?",
-            "text": "Lisanslı santralde hiçbir şey: üretiminizi ve KGÜP'ünüzü kamuya açık kayıtlardan okuruz. Lisanssız santralde saatlik üretiminizin olduğu bir Excel veya CSV dosyası ile santralin birkaç bilgisi. Tahmin için son üç hafta yeter; geçmiş aylarınız için üç aydan uzun bir dosya gerekir."
-        },
-        {
-            "title": "Arıza veya duruş olursa?",
-            "text": "Devre dışı istasyonu veya planlı duruşu girersiniz, tahmin ona göre düşer. Tahmin değişirse uygulamada son hâlini görürsünüz. Santral gündüz durmuş ve kimse kaydetmemişse size sorarız."
-        }
-    ],
-    "askTitle": "Önce kendi santralinizde görün.",
-    "askText": "Santralinizin adını yazın, geçmiş aylarını gösterelim.",
-    "ask": "Santralinizin adını yazın",
-    "askSubject": "Santralimin geçmiş ayları",
-    "askBody": "Santralin adı: \nLisanslı mı, lisanssız mı: \n",
     "updated": "Son güncelleme",
     "contents": "Bu sayfada",
-    "back": "Ana sayfaya dön"
+    "back": "Ana sayfaya dön",
+    "trial": "Ücretsiz deneyin",
+    "how": "Nasıl çalışır",
+    "title": "Güneş santralinizin yarınki üretimi,",
+    "accent": "saat saat.",
+    "intro": "Gün öncesi teklifinizi ve KGÜP’ünüzü hazırlarken yarının üretimini saatlik veya 15 dakikalık görürsünüz. Bugünün tahmini, hava verileri geldikçe güncellenir.",
+    "comparison": "Tahminimizi kendi santralinizin geçmişinde görün.",
+    "basis": "Geçmiş günlerin tahminini, bir gün önceki hava tahminiyle sonradan hesaplarız. Tutmayan günler de listede kalır.",
+    "process": "Tekliften üretim gününe",
+    "steps": [
+        [
+            "Gün öncesi teklifi",
+            "Yarının tahminini açın. Seçtiğiniz tarih aralığını Excel’e indirin."
+        ],
+        [
+            "KGÜP",
+            "Planlı duruşu girin. Pyracast duruştan etkilenen saatlerin üretim tahminini düşürür."
+        ],
+        [
+            "Ertesi gün",
+            "Gündüz üretim durmuş ve nedeni belli değilse ertesi gün size sorarız."
+        ]
+    ],
+    "requirements": "Sizden ne gerekir?",
+    "plants": [
+        [
+            "Lisanslı santral",
+            "Adı veya EIC koduyla başlayın. Üretim ve plan kayıtlarını EPİAŞ’tan alırız."
+        ],
+        [
+            "Lisanssız santral",
+            "Santral bilgilerini girin, en az son üç haftanın saatlik üretimini Excel veya CSV olarak yükleyin."
+        ]
+    ],
+    "future": "Hedefimiz otonom işletme.",
+    "plans": [
+        ["Rüzgâr", "Rüzgâr santralleri için üretim tahmini planlıyoruz."],
+        [
+            "İnverter ve SCADA",
+            "Arıza tespiti, alarm ve kesintilerde otomatik müdahale planlıyoruz."
+        ],
+        [
+            "Piyasa",
+            "Gün içi ticarette önce karar desteği, ardından otomatik alım satım planlıyoruz."
+        ],
+        [
+            "Raporlama",
+            "Üretim ve ticaret raporlarını tek yerde sunmayı planlıyoruz."
+        ]
+    ],
+    "direction": "Bugün üretimi tahmin ediyoruz."
 }

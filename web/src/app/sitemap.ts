@@ -17,7 +17,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
         languages.map((language) => ({
             url: `${siteOrigin}${publicPath(language, page)}`,
             ...(page === "home"
-                ? {}
+                ? { lastModified: "2026-12-26" }
                 : { lastModified: legalCopy(language, page).updated }),
             alternates: {
                 languages: {

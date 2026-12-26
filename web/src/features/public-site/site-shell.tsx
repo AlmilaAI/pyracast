@@ -1,7 +1,5 @@
 import type { ReactNode } from "react";
-import { articleLocalData, withFigures } from "@/lib/content/figures";
-import { tryRequestBundle } from "@/lib/content/request";
-import { plantDay } from "@/lib/format/time";
+import { signUpPath } from "@/lib/chosen-plant";
 import {
     marketPages,
     publicPath,
@@ -30,33 +28,23 @@ export function SiteShell({
     const copy = homeCopy[language];
     const other = language === "en" ? "tr" : "en";
     const home = publicPath(language, "home");
-    const bundle = language === "tr" ? tryRequestBundle() : null;
-    const day = bundle ? plantDay("Europe/Istanbul") : "";
-    const articles = bundle?.articles ?? [];
-    const guides =
-        language === "tr"
-            ? [
-                  {
-                      path: marketPages.guideIndex.path,
-                      title: marketPages.guideIndex.title,
-                  },
-                  ...articles.map(({ meta }) => ({
-                      path: meta.path,
-                      title: bundle
-                          ? withFigures(
-                                meta.title,
-                                bundle.ruleData,
-                                day,
-                                articleLocalData(meta),
-                            )
-                          : meta.title,
-                  })),
-                  {
-                      path: marketPages.kupstCalculator.path,
-                      title: marketPages.kupstCalculator.title,
-                  },
-              ]
-            : [];
+    const links = (
+        <>
+            <a href={home + "#how"}>{copy.how}</a>
+            {language === "tr" && (
+                <>
+                    <a href={marketPages.guideIndex.path}>Rehberler</a>
+                    <a href={marketPages.kupstCalculator.path}>KÜPST hesapla</a>
+                </>
+            )}
+            <a href={publicPath(language, "contact")}>{copy.contact}</a>
+        </>
+    );
+    const trial = (
+        <a className={styles.trial} href={signUpPath(language)}>
+            {copy.trial}
+        </a>
+    );
     const switchHref =
         languageHref ??
         `${publicPath(other, page === "guide" ? "home" : page)}?language=${other}`;
@@ -80,6 +68,7 @@ export function SiteShell({
                     <a className={styles.brand} href={home}>
                         <Brand surface="light" />
                     </a>
+                    <nav className={styles.desktop}>{links}</nav>
                     <div className={styles.headerActions}>
                         <LanguageLink
                             className={styles.language}
@@ -93,8 +82,25 @@ export function SiteShell({
                             href={routes.signIn(language)}
                         >
                             {copy.login}
-                            <span aria-hidden="true"> ↗</span>
                         </a>
+                        <div className={styles.desktop}>{trial}</div>
+                        <details className={styles.mobile}>
+                            <summary
+                                aria-label={language === "tr" ? "Menü" : "Menu"}
+                            >
+                                <svg width="24" height="24" aria-hidden="true">
+                                    <path
+                                        d="M1 8h22M1 16h22"
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                    />
+                                </svg>
+                            </summary>
+                            <nav>
+                                {links}
+                                {trial}
+                            </nav>
+                        </details>
                     </div>
                 </div>
             </header>
@@ -105,17 +111,7 @@ export function SiteShell({
                         <a className={styles.footerBrand} href={home}>
                             <Brand surface="light" />
                         </a>
-                        <p>{copy.footer}</p>
                     </div>
-                    {guides.length > 0 && (
-                        <nav aria-label="Rehber ve hesaplama">
-                            {guides.map(({ path, title }) => (
-                                <a key={path} href={path}>
-                                    {title}
-                                </a>
-                            ))}
-                        </nav>
-                    )}
                     <nav
                         aria-label={
                             language === "en"

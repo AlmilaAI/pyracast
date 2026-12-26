@@ -1,0 +1,269 @@
+.solar-timeline {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 3%;
+    margin-top: var(--space-10);
+}
+.solar-timeline article {
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    min-width: 0;
+}
+.solar-timeline b {
+    min-height: 1.6em;
+    color: var(--amber);
+    font-size: 1.125rem;
+    font-weight: 550;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+}
+.solar-timeline b:before {
+    content: "";
+    background: var(--amber);
+    border: 3px solid var(--forest);
+    outline: 1px solid var(--amber);
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+}
+.solar-timeline b:after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--teal-708);
+    margin-right: -9%;
+}
+.solar-timeline article:last-child b:after {
+    margin-right: 0;
+}
+.solar-timeline article h3 {
+    font-size: clamp(1.55rem, 2vw, 2.1rem);
+    margin: var(--space-4) 0 var(--space-2);
+}
+.solar-timeline article p {
+    margin-bottom: var(--space-6);
+    font-size: 1.04rem;
+}
+.solar-fragment {
+    background: var(--cream);
+    color: var(--forest);
+    --ink: var(--forest);
+    --muted: var(--neutral-624);
+    margin-top: auto;
+    padding: var(--space-5);
+    border-radius: 14px;
+    font-size: 1rem;
+    line-height: 1.36;
+    min-height: 245px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+}
+.solar-fragment .chart {
+    height: 105px;
+    background-size: 100% 25%;
+    gap: 3px;
+}
+.solar-fragment .chart-column > div:first-child,
+.solar-fragment .chart-legend .affected {
+    background: var(--teal-729);
+}
+.solar-fragment .chart-column > div:last-child,
+.solar-fragment .chart-legend .normal {
+    background: var(--amber);
+}
+.solar-fragment .chart-legend {
+    gap: var(--space-1) var(--space-3);
+}
+.solar-axisLabels {
+    display: flex;
+    font-size: 0.75rem;
+    margin-top: var(--space-1);
+    color: var(--muted);
+}
+.solar-axisLabels span {
+    flex: 1;
+    text-align: center;
+}
+.solar-fragment table {
+    margin-top: var(--space-2);
+    font-family: inherit;
+}
+.solar-fragment table thead th {
+    background: none;
+    color: var(--muted);
+}
+.solar-fragment table :is(th, td) {
+    padding: var(--space-2) 0;
+}
+.solar-answers {
+    display: flex;
+    gap: var(--space-2);
+    flex-wrap: wrap;
+    margin-top: var(--space-5);
+}
+.solar-answers span {
+    font-size: 0.9rem;
+    border-radius: 8px;
+    border: 1px solid var(--green-225);
+    padding: var(--space-2) var(--space-3);
+    font-weight: 600;
+}
+.solar-valley {
+    position: relative;
+}
+.solar-panorama {
+    display: block;
+    width: 100%;
+    aspect-ratio: 3;
+    height: auto;
+}
+.solar-valley ol {
+    margin: 0;
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding: 0 3% var(--space-10);
+    gap: var(--space-6);
+}
+.solar-valley li {
+    font-size: 1rem;
+}
+.solar-valley strong {
+    color: var(--amber);
+    font-size: 1.25rem;
+    display: block;
+    margin-bottom: var(--space-2);
+}
+.solar-valley span {
+    color: var(--green-139);
+}
+.solar-valley:before,
+.solar-valley:after {
+    position: absolute;
+    content: "";
+    left: 0;
+    right: 0;
+    height: 5vw;
+    top: 0;
+    background: linear-gradient(var(--forest), transparent);
+}
+.solar-valley:after {
+    top: 28.35vw;
+    background: linear-gradient(transparent, var(--forest));
+}
+@media (min-width: 901px) {
+    .solar-valley strong {
+        position: absolute;
+        top: 4vw;
+        left: var(--at);
+        transform: translateX(-50%);
+        white-space: nowrap;
+        color: var(--white);
+        font-size: clamp(1.2rem, 1.45vw, 1.7rem);
+    }
+    .solar-valley li:nth-child(1) {
+        --at: 15%;
+        --stem: 3vw;
+    }
+    .solar-valley li:nth-child(2) {
+        --at: 38%;
+        --stem: 14vw;
+    }
+    .solar-valley li:nth-child(3) {
+        --at: 55%;
+        --stem: 9vw;
+    }
+    .solar-valley li:nth-child(4) {
+        --at: 83%;
+        --stem: 7vw;
+    }
+    .solar-valley strong:before,
+    .solar-valley strong:after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 115%;
+        width: 1px;
+        height: var(--stem);
+        background: var(--cream);
+    }
+    .solar-valley strong:after {
+        width: 11px;
+        height: 11px;
+        background: var(--amber);
+        border-radius: 50%;
+        border: 2px solid var(--forest);
+        transform: translate(-50%, var(--stem));
+    }
+}
+@media (max-width: 1160px) {
+    .solar-fragment {
+        padding: var(--space-4);
+        font-size: 0.92rem;
+    }
+    .solar-fragment .chart-column {
+        gap: 0;
+    }
+}
+@media (max-width: 900px) {
+    .solar-timeline {
+        grid-template-columns: 100%;
+        gap: var(--space-6);
+    }
+    .solar-timeline article {
+        padding-left: var(--space-6);
+        margin-left: var(--space-2);
+        border-left: 1px solid var(--teal-708);
+    }
+    .solar-timeline b {
+        margin-left: calc(-1 * var(--space-6) - 9px);
+    }
+    .solar-timeline b:after {
+        display: none;
+    }
+    .solar-fragment {
+        min-height: 0;
+        padding: var(--space-5);
+    }
+    .solar-fragment table {
+        max-width: 100%;
+    }
+    .solar-timeline article p {
+        margin-bottom: var(--space-4);
+    }
+    .solar-valley ol {
+        grid-template-columns: 1fr 1fr;
+        gap: var(--space-5);
+        padding: var(--space-6) 5% var(--space-10);
+        text-align: left;
+    }
+}
+@media (max-width: 740px) {
+    .solar-valley ol {
+        grid-template-columns: 100%;
+    }
+    .solar-valley strong {
+        font-size: 1.07rem;
+        margin-bottom: 0;
+    }
+    .solar-panorama {
+        aspect-ratio: 2;
+    }
+    .solar-valley:after {
+        top: 45vw;
+    }
+}
+@media (scripting: none) {
+    .solar-panorama {
+        aspect-ratio: 3;
+        background: url(/solar/dusk.avif) center/100% 100% no-repeat;
+    }
+}
+@media (scripting: none) and (max-width: 740px) {
+    .solar-valley:after {
+        top: 28.35vw;
+    }
+}

@@ -186,7 +186,6 @@
   "tests/test_error_contract.py": 24.368,
   "tests/test_error_pages.py": 0.669,
   "tests/test_error_raise_sites.py": 9.004,
-  "tests/test_example_mail.py": 0.156,
   "tests/test_expected_return_day.py": 27.526,
   "tests/test_fair_scheduling.py": 12.758,
   "tests/test_false_refusal_resolved.py": 45.951,

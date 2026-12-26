@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { useApiQuery } from "@/lib/api/query";
 import type { components } from "@/lib/schema";
 import { Field } from "@/ui/form";
-import { normalizeEic } from "./eic";
+import { normalizeEic } from "@/lib/eic";
 import { EicField } from "./plant-configuration-fields";
 import styles from "./plant-code-entry.module.css";
 

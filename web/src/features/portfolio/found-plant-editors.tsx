@@ -2,7 +2,7 @@
 import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 import { Field } from "@/ui/form";
-import { normalizeEic } from "./eic";
+import { normalizeEic } from "@/lib/eic";
 import {
     CoordinateFields,
     DcPowerFields,
