@@ -145,11 +145,12 @@ PLAN_OTHER_SOURCES = (
 )
 _UNIT_KEYS = ("id", "eic", "name")
 _DIRECTORY_KEYS = ("id", "eic", "name", "shortName")
+_PLANT_ID_KEYS = ("powerplantId", "powerPlantId")
 READ_KEYS: Mapping[EpiasCall, tuple[str, ...]] = {
     EpiasCall.REALTIME_DIRECTORY: _DIRECTORY_KEYS,
     EpiasCall.SETTLEMENT_DIRECTORY: _DIRECTORY_KEYS,
-    EpiasCall.REALTIME_GENERATION: ("date", "hour", "total", "sun", "powerPlantId"),
-    EpiasCall.SETTLEMENT_INJECTION: ("date", "hour", "total", "sun", "powerplantId"),
+    EpiasCall.REALTIME_GENERATION: ("date", "hour", "total", "sun", *_PLANT_ID_KEYS),
+    EpiasCall.SETTLEMENT_INJECTION: ("date", "hour", "total", "sun", *_PLANT_ID_KEYS),
     EpiasCall.PLANT_LIST: ("id", "eic"),
     EpiasCall.UNITS_BY_PLANT: _UNIT_KEYS,
     EpiasCall.UNITS_BY_ORG: _UNIT_KEYS,
@@ -489,9 +490,12 @@ def _reading(
     hour = _integer(row.get("hour")) if settlement else row.get("hour")
     if hour != (start.hour if settlement else start.strftime("%H:%M")):
         raise EpiasError("invalid_epias_interval")
-    identity_key = "powerplantId" if settlement else "powerPlantId"
-    if identity_key in row and _integer(row[identity_key]) != plant.id:
-        raise EpiasError("invalid_epias_plant")
+    returned_id = None
+    for key in _PLANT_ID_KEYS:
+        if row.get(key) is not None:
+            returned_id = _integer(row[key])
+            if returned_id != plant.id:
+                raise EpiasError("invalid_epias_plant")
     return EpiasReading(
         start,
         start.strftime("%H:%M"),
@@ -499,7 +503,7 @@ def _reading(
         _signed_energy(row.get("sun")),
         "total" in row,
         "sun" in row,
-        plant.id if identity_key in row else None,
+        returned_id,
     )
 
 
@@ -860,7 +864,10 @@ class EpiasClient:
                 reported_total=total if type(total) is int else None,
             )
         with _answer(call):
-            return _object(payload)
+            data = _object(payload)
+            if data.get("errors") or data.get("error"):
+                raise EpiasError("epias_request_failed")
+            return data
 
     def schedule_units(
         self, organization_id: int, target_date: date, *, deadline: float | None = None
@@ -1064,12 +1071,7 @@ class EpiasClient:
         result: list[EpiasPlant] = []
         ids: set[int] = set()
         with _answer(call):
-            if (
-                payload.get("errors")
-                or payload.get("error")
-                or not isinstance(items, list)
-                or len(items) > 100_000
-            ):
+            if not isinstance(items, list) or len(items) > 100_000:
                 raise EpiasError("invalid_epias_schema")
             if payload.get("page") is not None:
                 _check_directory_page(_object(payload["page"]), len(items))

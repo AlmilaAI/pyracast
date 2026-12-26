@@ -44,6 +44,8 @@ NEGATIVE_RECHECK = timedelta(minutes=5)
 FAILED_REFRESH_COOLDOWN = timedelta(hours=1)
 RETRY_MINIMUM = timedelta(minutes=5)
 MAX_ATTEMPTS = 5
+# EPİAŞ lists thousands of plants; more than this many gone at once can be an incomplete answer.
+ORDINARY_LOSS = 20
 logger = logging.getLogger(__name__)
 INVALID_TEXT = re.compile(r"[\x00\ud800-\udfff]")
 
@@ -314,6 +316,11 @@ def _finish(claim: Claim, clock: Clock, result: Download | Exception) -> bool:
         return False
     if isinstance(result, Download):
         head, _ = DirectoryHead.objects.select_for_update().get_or_create(scope=claim.scope)
+        previous = head.current_edition
+        if previous is not None:
+            lost = previous.content.keyed_entry_count - result.keyed_count
+            if lost > max(ORDINARY_LOSS, result.keyed_count):
+                result = EpiasError(EpiasJobError.PARTIAL_DATA)
     refresh = (
         DirectoryRefresh.objects.select_for_update()
         .filter(
@@ -338,6 +345,7 @@ def _finish(claim: Claim, clock: Clock, result: Download | Exception) -> bool:
         refresh.status = DirectoryRefreshStatus.SUCCEEDED
         refresh.last_error = refresh.last_call = refresh.last_call_status = ""
     else:
+        log_failure(logger, "market_directory_refresh_failed", result, scope=claim.scope)
         _refused(refresh, result, now)
     refresh.lease_token = refresh.lease_expires_at = None
     refresh.save()
@@ -392,7 +400,6 @@ def run_market_directory_refresh(
                 acquired_at,
             )
     except Exception as error:
-        log_failure(logger, "market_directory_refresh_failed", error, scope=claim.scope)
         _finish(claim, clock, error)
         if not isinstance(error, EpiasError):
             raise

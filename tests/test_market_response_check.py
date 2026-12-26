@@ -407,8 +407,8 @@ def test_every_call_through_the_production_path_matches_what_is_stored(site: Sit
     lines = result.lines()
     assert lines["realtime_generation"] == (
         "matches | rows 24 | hours compared 24, differing 0 | date: string 24 | "
-        "hour: string 24 | total: number 24 | sun: number 24 | powerPlantId: number 24 | "
-        "unknown keys in 0 rows"
+        "hour: string 24 | total: number 24 | sun: number 24 | "
+        "powerplantId: absent in 24 of 24 rows | powerPlantId: number 24 | unknown keys in 0 rows"
     )
     assert "rows 744 | hours compared 744, differing 0" in lines["settlement_injection"]
     assert "rows 24 | hours compared 24, differing 0" in lines["plan"]
