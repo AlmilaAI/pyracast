@@ -95,7 +95,7 @@
     <h2 id="mappings-title" tabindex="-1">{% translate "Verified market unit mappings" %}</h2>
     <p>{% translate "An enabled EPİAŞ production connection is checked automatically for a matching official plan." %}</p>
     {% if discovery %}
-      <p role="status">{% translate "Automatic verification" %} · {{ discovery.get_status_display }}{% if discovery.last_error %} · {{ discovery.get_last_error_display }}{% endif %}</p>
+      <p role="status">{% if discovery.last_error == "unmatched" %}{% translate "No matching market unit yet. We check again daily." %}{% else %}{% translate "Automatic verification" %} · {{ discovery.get_status_display }}{% if discovery.last_error %} · {{ discovery.get_last_error_display }}{% endif %}{% endif %}</p>
       {% if discovery.last_error == "mapping_changed" %}
         <p>{% translate "Set a new effective mapping with the verified market units to resume daily collection." %}</p>
       {% endif %}

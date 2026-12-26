@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 
 import httpx
@@ -6,6 +6,7 @@ import numpy as np
 
 from pyracast.forecast_method.contract import Site
 from pyracast.forecast_method.weather_selection import daylight_starts
+from pyracast.method_forecasts import morning_store
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.client import FORECAST_PATH, OpenMeteoError
 from pyracast.openmeteo.series import HourWindow, Model, Point
@@ -28,13 +29,16 @@ _KEPT = (
 )
 
 type Answer = Callable[[httpx.Request], httpx.Response]
+type BatchReader = Callable[[Model, Sequence[Point], datetime, int, float], list[dict[str, object]]]
 
 
 def refused(_: httpx.Request) -> httpx.Response:
     return key_refusal(401)
 
 
-def weather_roads(morning: Morning, store: Answer, *, paid: Answer = refused, free: Answer) -> None:
+def weather_roads(
+    morning: Morning, store: Answer, *, paid: Answer = refused, free: Answer
+) -> BatchReader:
     """Every road writes into morning.received; the store refuses with 404 what it lacks."""
 
     def by_host(request: httpx.Request) -> httpx.Response:
@@ -43,7 +47,9 @@ def weather_roads(morning: Morning, store: Answer, *, paid: Answer = refused, fr
     morning.transport(by_host)
     received = morning.received
 
-    def read(model: Model, point: Point, run: datetime, hours: int, seconds: float) -> object:
+    def read(
+        model: Model, point: Point, run: datetime, hours: int, seconds: float
+    ) -> dict[str, object]:
         _, params = fetch.weather_parameters(
             model, point, HourWindow(run, run + (hours - 1) * HOUR), suffix="", run=run
         )
@@ -51,11 +57,26 @@ def weather_roads(morning: Morning, store: Answer, *, paid: Answer = refused, fr
         received.append(request)
         answer = store(request)
         if answer.status_code == 200:
-            return answer.json()
+            payload: dict[str, object] = answer.json()
+            return payload
         code = "run_not_ready" if answer.status_code == 404 else "request_failed"
         raise OpenMeteoError(f"provider_{code}", retryable=True)
 
     morning.monkeypatch.setattr(fetch, "read_run_apart", read)
+
+    def read_batch(
+        model: Model, points: Sequence[Point], run: datetime, hours: int, seconds: float
+    ) -> list[dict[str, object]]:
+        def answer(point: Point) -> dict[str, object]:
+            try:
+                return read(model, point, run, hours, seconds)
+            except OpenMeteoError as error:
+                return {"failure": error.code}
+
+        return [answer(point) for point in points]
+
+    morning.monkeypatch.setattr(morning_store, "read_runs_apart", read_batch)
+    return read_batch
 
 
 def asked(morning: Morning) -> list[tuple[str, str]]:

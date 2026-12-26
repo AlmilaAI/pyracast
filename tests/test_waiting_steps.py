@@ -110,7 +110,7 @@ def discovery(revision: EpiasConnectionRevision, reason: str) -> ScheduleDiscove
 
 
 def plan_link_review(system: System, plant: Plant) -> Callable[[], None]:
-    discovery(schedule_connection(plant, system), OfficialScheduleDiscoveryError.UNMATCHED)
+    discovery(schedule_connection(plant, system), OfficialScheduleDiscoveryError.AMBIGUOUS)
 
     def map_by_hand() -> None:
         manual_mapping(system, plant)
@@ -290,7 +290,7 @@ def test_a_plan_link_that_needs_nobody_raises_no_step(
         OfficialScheduleMapping.objects.filter(pk=mapping.pk).update(ends_before=TODAY - 20 * DAY)
     else:
         assert mapping.connection_revision is not None
-        discovery(mapping.connection_revision, OfficialScheduleDiscoveryError.UNMATCHED)
+        discovery(mapping.connection_revision, OfficialScheduleDiscoveryError.AMBIGUOUS)
         manual_mapping(system, linked)
 
     assert check(KEY).scope == "sites"
