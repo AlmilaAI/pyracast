@@ -17,6 +17,7 @@ from pyracast.notifications.rendering import (
     ForecastMail,
     no_forecast_subject,
     not_ready_text,
+    recipient_notice,
     workspace_line,
 )
 from pyracast.notifications.report_data import needs_plant_id
@@ -54,12 +55,6 @@ def forecast_mail(delivery: NotificationDelivery, *, with_stop: bool = True) -> 
         edition=edition(delivery),
         due_line=due_line(delivery),
         settings_url=reminders_url(region),
-        recipient_notice=(
-            _("You receive this email because %(company)s added your address.")
-            % {"company": region.tenant.name}
-            if with_stop
-            else ""
-        ),
         privacy_url=legal_url("privacy", delivery.language) if with_stop else "",
         stop_url=forecast_stop_url(delivery) if with_stop else "",
     )
@@ -95,7 +90,7 @@ def unavailable_text(delivery: NotificationDelivery, now: datetime) -> tuple[str
             reminder_footer(),
             reminders_url(region),
             "",
-            mail.recipient_notice,
+            recipient_notice(identity),
             f"{_('Privacy notice')}: {mail.privacy_url}",
             f"{_('Stop these emails')}: {mail.stop_url}",
         )

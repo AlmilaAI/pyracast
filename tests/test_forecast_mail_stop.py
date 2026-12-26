@@ -9,10 +9,11 @@ from django.core.mail import EmailMultiAlternatives
 from django.db import connections
 from django.test import Client, override_settings
 
-from pyracast.accounts.models import OutboundMail, OutboundMailKind
+from pyracast.accounts.models import OutboundMail, OutboundMailError, OutboundMailKind
 from pyracast.accounts.operations import reassign_workspace_admin
 from pyracast.erasure import erase_account
 from pyracast.mail.errors import NotSentError
+from pyracast.notifications.event_messages import compose_event_mail
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import (
     NotificationDelivery,
@@ -92,7 +93,8 @@ def test_a_shared_forecast_stops_one_address_once_and_never_retries_it() -> None
     client = Client(enforce_csrf_checks=True)
     body = {"token": token, "address": ADDRESS}
     assert client.get("/api/forecast-email/stop/preview/").status_code == 405
-    assert post(client, "/api/forecast-email/stop/preview/", {"token": token}).json() == {
+    assert confirmed_post(client, "/api/forecast-email/stop/preview/", {"token": token}) == 200
+    assert post(Client(), "/api/forecast-email/stop/preview/", {"token": token}).json() == {
         "needs_address": True
     }
     assert post(client, STOP, body).status_code == 403
@@ -157,19 +159,27 @@ def test_a_sole_recipient_can_stop_forecasts_with_no_account(dkim: bool) -> None
         message = forecast(queue_forecast_slot(schedule, 0))
     token = stop_token(message)
     client = Client(enforce_csrf_checks=True)
-    assert post(client, "/api/forecast-email/stop/preview/", {"token": token}).json() == {
+    assert confirmed_post(client, "/api/forecast-email/stop/preview/", {"token": token}) == 200
+    assert post(Client(), "/api/forecast-email/stop/preview/", {"token": token}).json() == {
         "needs_address": False
     }
     assert (
-        post(client, "/api/forecast-email/stop/preview/", {"token": token + "a"}).status_code == 404
+        confirmed_post(client, "/api/forecast-email/stop/preview/", {"token": token + "a"}) == 404
     )
     if dkim:
         assert message.extra_headers["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
         parsed = urlsplit(message.extra_headers["List-Unsubscribe"].strip("<>"))
-        url = f"{parsed.path}?{parsed.query}"
+        assert not parsed.query
+        url = parsed.path
         assert client.get(url).status_code == 405
-        assert client.post(url, {}).status_code == 400
-        assert client.post(url, {"List-Unsubscribe": "One-Click"}).status_code == 204
+        invalid = client.post(url, {"List-Unsubscribe": "wrong"})
+        assert (invalid.status_code, invalid.json()["code"]) == (400, "invalid_request")
+        assert (
+            Client(enforce_csrf_checks=True)
+            .post(url, {"List-Unsubscribe": "One-Click"})
+            .status_code
+            == 204
+        )
     else:
         assert "List-Unsubscribe" not in message.extra_headers
         assert confirmed_post(client, STOP, {"token": token}) == 204
@@ -250,3 +260,57 @@ def test_account_erasure_removes_a_stop_key_that_is_no_longer_listed() -> None:
 
     schedule.refresh_from_db()
     assert schedule.stopped_recipients == []
+
+
+def test_an_expired_forecast_link_can_no_longer_stop_mail() -> None:
+    system = make_system(approved=True)
+    schedule = save_forecast_schedule(system, [ADDRESS])
+    delivery = queue_forecast_slot(schedule, 0)
+    token = stop_token(forecast(delivery))
+    assert trim_rendered_mail(delivery.scheduled_for + timedelta(days=91), 10) == 1
+
+    client = Client(enforce_csrf_checks=True)
+    assert confirmed_post(client, STOP + "preview/", {"token": token}) == 404
+    assert confirmed_post(client, STOP, {"token": token}) == 404
+    assert effective_recipients(schedule) == [ADDRESS]
+
+
+def test_a_stop_notice_is_skipped_if_its_administrator_or_plant_is_gone() -> None:
+    from pyracast.accounts.authorization import Member
+    from pyracast.trash import trash_region
+
+    system = make_system(approved=True)
+    schedule = save_forecast_schedule(system, [ADDRESS])
+    token = stop_token(forecast(queue_forecast_slot(schedule, 0)))
+    assert confirmed_post(Client(), STOP, {"token": token}) == 204
+    notice = OutboundMail.objects.get(kind=OutboundMailKind.FORECAST_RECIPIENT_STOPPED)
+
+    system.member.is_active = False
+    system.member.save(update_fields=["is_active"])
+    assert compose_event_mail(notice) == OutboundMailError.RECIPIENT_UNAVAILABLE
+
+    system.member.is_active = True
+    system.member.save(update_fields=["is_active"])
+    system.member.email = "administrator@example.com"
+    system.member.save(update_fields=["email"])
+    EmailAddress.objects.create(
+        user=system.member, email=system.member.email, primary=True, verified=True
+    )
+    trash_region(Member(system.member), system.tenant.pk, system.region.pk)
+    assert compose_event_mail(notice) == OutboundMailError.SUBJECT_UNAVAILABLE
+    schedule.delete()
+    assert compose_event_mail(notice) == OutboundMailError.SUBJECT_UNAVAILABLE
+
+
+def test_erasing_an_unverified_account_keeps_a_stop_for_a_listed_address() -> None:
+    system = make_system(approved=True)
+    person = member(system, ADDRESS, verified=False)
+    schedule = save_forecast_schedule(system, [ADDRESS])
+    token = stop_token(forecast(queue_forecast_slot(schedule, 0)))
+    assert confirmed_post(Client(), STOP, {"token": token}) == 204
+
+    erase_account(person.pk, execute=True)
+
+    schedule.refresh_from_db()
+    assert schedule.stopped_recipients == [ADDRESS]
+    assert effective_recipients(schedule) == []

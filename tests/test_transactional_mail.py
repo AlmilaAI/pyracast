@@ -78,8 +78,8 @@ def test_authentication_code_mail_has_accessible_html_and_matching_plain_text(
             "email_confirmation_signup",
             10,
             "Your Pyracast verification code",
-            "237115b90d22144b87a157e688eda9d9e91ea16558160cd73f718de4a65e403f",
-            "7a644dba43f1bccbd6a9443ca31a98e406e9c7c5de750f9b01efab092f288f8b",
+            "48a669a86a184d3778ab3666e7483cad4ee9e825dd38aa490d86bf8474823833",
+            "f23b63bdbf5a74074d8f5e89a76d8ea3702033644ae598b1e0eb90fb3962ecaf",
         ),
         (
             "en",
@@ -110,8 +110,8 @@ def test_authentication_code_mail_has_accessible_html_and_matching_plain_text(
             "email_confirmation_signup",
             10,
             "Pyracast doğrulama kodunuz",
-            "ae00aaff0884f87f27d0684e93b4d5fcf89d2993bd3af5c290162f6149b53c47",
-            "0c6f4d795b312f3e29b2689e64d0abec6c8d81aafc1193ac82006a9cf0a00214",
+            "4374b7831399df83688300df572f1634472074e34c1e1ba9ff6cad326bb72e91",
+            "6dabcc8a94e28cd8cbfb23de981a6ade2f80d519d9ec67d78c0c95647588f898",
         ),
         (
             "tr",
@@ -136,9 +136,13 @@ def test_authentication_code_mail_preserves_rendered_bytes(
 ) -> None:
     prefix = f"account/email/{kind}"
     context = {"code": "012345", "user": User(username="member")}
+    footer = {}
+    if kind == "email_confirmation_signup":
+        origin = "https://testserver/tr" if language == "tr" else "https://testserver"
+        footer = {"terms_url": f"{origin}/terms/", "privacy_url": f"{origin}/privacy/"}
     with translation.override(language):
         raw_html = render_to_string(
-            f"{prefix}_message.html", {**context, "code_timeout_minutes": minutes}
+            f"{prefix}_message.html", {**context, **footer, "code_timeout_minutes": minutes}
         )
         message = AccountAdapter().render_mail(prefix, "member@example.com", context)
 

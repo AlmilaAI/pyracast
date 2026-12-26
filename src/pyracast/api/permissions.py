@@ -74,6 +74,9 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     "api/tenants/": {"GET": ACCOUNT, "POST": Policy(Access.ACCOUNT, Throttle.SUBMISSION)},
     "api/invitations/accept/": {"POST": Policy(Access.ACCOUNT, Throttle.SUBMISSION)},
     "api/invitations/preview/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
+    "api/forecast-email/one-click/<str:token>/": {
+        "POST": Policy(Access.PUBLIC, Throttle.INVITATION)
+    },
     "api/forecast-email/stop/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
     "api/forecast-email/stop/preview/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},
     "api/email-refusals/": {"POST": Policy(Access.PUBLIC, Throttle.INVITATION)},

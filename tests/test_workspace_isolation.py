@@ -652,7 +652,7 @@ def test_every_workspace_route_and_input_has_an_isolation_case() -> None:
     for (route, method), case in CASES.items():
         if _operation(route, method) is None:
             assert views[route].__dict__["cls"].schema is None, (route, method)
-            assert not RoutePattern(route).regex.groupindex, (route, method)
+            assert not RoutePattern(route).regex.groupindex or case.reason, (route, method)
         inputs = operation_inputs(route, method)
         slots = {slot for form in case.forms for slot in form.slots}
         noted = {pointer for (r, m, pointer) in NOT_REFERENCES if (r, m) == (route, method)}

@@ -1,10 +1,9 @@
-from django.http import HttpRequest, HttpResponse
 from django.utils.decorators import method_decorator
-from django.views.decorators.csrf import csrf_exempt, csrf_protect
+from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.debug import sensitive_variables
-from django.views.decorators.http import require_POST
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -12,7 +11,6 @@ from rest_framework.views import APIView
 from pyracast.accounts.addresses import plain_address
 from pyracast.accounts.authorization import member_of
 from pyracast.api.serializers import InputSerializer
-from pyracast.errors import DomainError
 from pyracast.notifications.stops import resume_forecast_mail, stop_forecast_mail, stop_preview
 
 
@@ -40,6 +38,7 @@ class ResumeForecastMailInput(InputSerializer):
         return plain_address(value)
 
 
+@method_decorator(csrf_protect, name="dispatch")
 class ForecastMailStopPreviewView(APIView):
     @extend_schema(request=ForecastStopToken, responses=ForecastStopPreview)
     def post(self, request: Request) -> Response:
@@ -68,16 +67,15 @@ class ResumeForecastMailView(APIView):
         return Response(status=204)
 
 
-@csrf_exempt
-@require_POST
-@sensitive_variables("token")
-def one_click_stop(request: HttpRequest) -> HttpResponse:
-    # RFC 8058 sends a form POST from the mailbox provider with no session or CSRF token.
-    if request.POST.getlist("List-Unsubscribe") != ["One-Click"]:
-        return HttpResponse(status=400)
-    token = request.GET.get("token", "")
-    try:
+class OneClickStopView(APIView):
+    # The signed URL authorizes a mailbox provider's POST without a session.
+    authentication_classes = ()
+    parser_classes = (FormParser, MultiPartParser)
+    schema = None
+
+    @sensitive_variables("token")
+    def post(self, request: Request, token: str) -> Response:
+        if request.POST.getlist("List-Unsubscribe") != ["One-Click"]:
+            raise serializers.ValidationError({"List-Unsubscribe": "invalid"})
         stop_forecast_mail(token)
-    except DomainError as error:
-        return HttpResponse(status=error.status)
-    return HttpResponse(status=204)
+        return Response(status=204)

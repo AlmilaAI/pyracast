@@ -1039,18 +1039,20 @@ def test_a_delivery_row_erasure_keeps_for_another_verified_holder_keeps_its_visi
     ]
 
 
-def test_a_delivery_row_the_retention_sweep_passes_keeps_its_visible_role() -> None:
+def test_recipient_roles_are_visible_until_the_address_retention_cutoff() -> None:
     system, alice, bob = workspace()
     visible_save(system, alice, bob)
     sent_headers(0)
     rows = list(DeliveryRecipient.objects.order_by("pk").values_list("address", "role"))
-
-    assert trim_rendered_mail(SLOT + timedelta(days=1), 10) == 1
-
     assert ("boss@example.com", TO) in rows
-    assert list(DeliveryRecipient.objects.order_by("pk").values_list("address", "role")) == rows
+    assert trim_rendered_mail(SLOT, 10) == 0
     ((status, roles),) = history_roles(system)
     assert (status, [(entry["address"], entry["role"]) for entry in roles]) == ("sent", rows)
+
+    assert trim_rendered_mail(SLOT + timedelta(seconds=1), 10) == 1
+
+    assert not DeliveryRecipient.objects.exists()
+    assert history_roles(system) == [("sent", None)]
 
 
 def test_a_hidden_typed_entry_naming_other_members_than_the_addresses_refuses_the_save() -> None:

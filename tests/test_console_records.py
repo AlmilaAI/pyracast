@@ -429,6 +429,7 @@ VISIT_ACTIVITY = (
         "Konum değişikliği talepleri",
     ),
     ("GET", "regions/plants", "Plant technical details", "Santral teknik bilgileri"),
+    ("GET", "terms", "Terms acceptance status", "Koşullar\u0131n kabul durumu"),
     ("GET", "regions/reminders", "Forecast email settings", "Tahmin e-postas\u0131 ayarlar\u0131"),
     ("GET", "regions/plants/code", "Plant EIC code", "Santral EIC kodu"),
     ("GET", "regions/plants/days", "Available days", "Verisi olan günler"),
@@ -597,6 +598,8 @@ VISIT_ACTIVITY = (
     ),
 )
 NON_RECORDING_POSTS = {
+    ("POST", "terms"),
+    ("POST", "regions/reminders/resume"),
     ("POST", "sites/location-check"),
     ("POST", "sites/preview"),
     ("POST", "regions/reminders/preview"),

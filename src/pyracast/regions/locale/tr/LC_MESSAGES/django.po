@@ -5765,6 +5765,9 @@ msgstr "Bittiğini firmaya bildirin"
 msgid "Tell the company the new day"
 msgstr "Yeni günü firmaya yazın"
 
+msgid "Terms acceptance status"
+msgstr "Koşulların kabul durumu"
+
 msgid "Text for the start of the trial"
 msgstr "Deneme başlangıcı için metin"
 

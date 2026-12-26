@@ -31,6 +31,7 @@ from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from tests.support.metering import connect
+from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.method_issues import capacity_of, pending_slot, sample_stages
 from tests.support.morning import (
     DAYS,
@@ -155,7 +156,7 @@ def _issue_and_send(morning: Morning) -> tuple[list[tuple[object, ...]], tuple[s
 
 
 def test_an_unrecorded_day_keeps_its_forecast_and_email(
-    morning: Morning, pyracast_logs: pytest.LogCaptureFixture
+    fixed_stop_token: None, morning: Morning, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
     capture = open_blend._stages
 

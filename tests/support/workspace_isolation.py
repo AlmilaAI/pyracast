@@ -1268,6 +1268,11 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
         every(INVITATION_UNAVAILABLE),
         body(lambda _pair, _values: {"token": "unknown-invitation"}),
     ),
+    ("api/forecast-email/one-click/<str:token>/", "POST"): unscoped(
+        "The signed forecast token is scoped to its delivery.",
+        every(Outcome(415, "unsupported_media_type")),
+        empty_body,
+    ),
     ("api/forecast-email/stop/", "POST"): unscoped(
         "The signed capability identifies one delivered forecast.",
         every(NOT_FOUND),
