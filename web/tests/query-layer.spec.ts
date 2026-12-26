@@ -208,10 +208,12 @@ test("a portfolio of 101 plants over three pages keeps the request budget while 
     expect(siteReads).toBe(3);
     await expect(tomorrow).toHaveCount(20);
     expect(forecastReads).toBe(20);
-    await page.clock.runFor(FIVE_MINUTES);
+    await page.clock.runFor(60_000);
+    expect(siteReads).toBe(3);
+    await page.clock.runFor(30_000);
     await pollRead;
-    expect(siteReads).toBe(6);
     await expect(tomorrow).toHaveCount(40);
+    expect(siteReads).toBe(6);
     expect(forecastReads).toBeLessThanOrEqual(40);
     expect(requests.value - forecastReads).toBeLessThanOrEqual(25);
 });
