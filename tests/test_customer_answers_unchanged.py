@@ -14,7 +14,7 @@ from openpyxl import load_workbook
 from pyracast.accounts.invitations import compose_invitation
 from pyracast.accounts.models import InvitationDeliveryStatus, WorkspaceInvitation
 from pyracast.api.permissions import ROUTE_POLICIES, TENANT
-from pyracast.plants.excel import XLSX_MIME
+from pyracast.xlsx import XLSX_MIME
 from tests.support.domain import NOW
 from tests.support.workspace_screens import WorkspaceScreens, client_for, workspace_screens
 

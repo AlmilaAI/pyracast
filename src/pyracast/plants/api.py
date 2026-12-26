@@ -57,7 +57,6 @@ from pyracast.plants.comparison_workbook import (
     comparison_filename,
     comparison_workbook,
 )
-from pyracast.plants.excel import XLSX_MIME
 from pyracast.plants.history import plant_outlook
 from pyracast.plants.models import Plant
 from pyracast.plants.performance import comparison_payload, plant_production_comparison
@@ -100,6 +99,7 @@ from pyracast.plants.serializers import (
 from pyracast.plants.site_api import propose_registration_eic
 from pyracast.regions.models import Region
 from pyracast.update_clock import morning_of
+from pyracast.xlsx import XLSX_MIME
 
 OFFICIAL_PLAN_READ = OfficialPlanRead(
     official_schedule_configured, official_schedule_hours, official_schedule_spans

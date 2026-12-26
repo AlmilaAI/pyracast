@@ -1903,7 +1903,7 @@ def test_contradicted_manual_link_hides_official_plan_and_never_falls_back_to_co
     assert export.status_code == 200, export.content
     wb = load_workbook(BytesIO(export.content))
     try:
-        assert len(wb.worksheets) == 2
+        assert len(wb.worksheets) == 3
     finally:
         wb.close()
     assert not _workbook_contains_number(export.content, 29.0)
@@ -1944,7 +1944,7 @@ def test_contradicted_manual_link_blanks_only_contradicted_day_in_mixed_range(
     assert export.status_code == 200, export.content
     wb = load_workbook(BytesIO(export.content))
     try:
-        assert wb.sheetnames == ["Days", "Hours"]
+        assert wb.sheetnames == ["Days", "Hours", "About"]
         hours_sheet = wb["Hours"]
         headers = [str(c.value or "") for c in hours_sheet[1]]
         kgup_col = headers.index("KGÜP (MWh)")
@@ -2009,9 +2009,9 @@ def test_contradicted_manual_link_without_company_plan_is_blank_across_api_workb
             headers = [str(c.value or "") for c in hours_sheet[1]]
             kgup_col = headers.index("KGÜP (MWh)")
             noon_by_day = {
-                row[0].date(): row[kgup_col]
+                row[1].date(): row[kgup_col]
                 for row in hours_sheet.iter_rows(min_row=2, values_only=True)
-                if isinstance(row[0], datetime) and row[0].hour == 12
+                if isinstance(row[1], datetime) and row[1].hour == 12
             }
             assert noon_by_day[d0] == 23
             assert noon_by_day[d1] is None
@@ -2444,9 +2444,9 @@ def test_withheld_plan_uses_company_only_for_wholly_unavailable_ranges_in_api_an
         export = client.get(read.path("performance/export"), query, headers=headers)
         assert export.status_code == 200, export.content
         with closing(load_workbook(BytesIO(export.content))) as workbook:
-            assert len(workbook.worksheets) == 2
+            assert len(workbook.worksheets) == 3
             if mixed:
-                _daily, hourly = workbook.worksheets
+                _daily, hourly, _about = workbook.worksheets
                 h_headers = [str(c.value or "") for c in hourly[1]]
                 kgup_col = h_headers.index("KGÜP (MWh)")
                 assert {

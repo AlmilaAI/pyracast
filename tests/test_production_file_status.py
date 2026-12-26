@@ -7,9 +7,9 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from openpyxl import load_workbook
 
-from pyracast.plants.excel import XLSX_MIME
 from pyracast.plants.models import PlantEvent, ProductionImportJob, ProductionObservation
 from pyracast.plants.production_import_runtime import claim_import, deliver_production_import
+from pyracast.xlsx import XLSX_MIME
 from tests.support.domain import NOW
 from tests.support.plant_operations import add_capacity_row, make_plant
 from tests.support.weather_loads import TODAY, WeatherScenario

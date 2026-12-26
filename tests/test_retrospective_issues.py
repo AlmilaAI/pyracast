@@ -380,7 +380,7 @@ def test_a_licensed_plant_compares_one_unmarked_estimate_before_its_first_live_d
     )
     assert export.status_code == 200
     wb = load_workbook(BytesIO(export.content))
-    assert wb.sheetnames == ["Days", "Hours"]
+    assert wb.sheetnames == ["Days", "Hours", "About"]
     text = " ".join(
         str(cell)
         for sheet in wb.worksheets

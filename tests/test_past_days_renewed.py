@@ -793,7 +793,7 @@ def _surfaces(site: Morning, day: date) -> dict[str, Any]:
         "compared": compared,
         "saved": saved,
         "workbook_forecast_sum": sum(
-            (float(row[3]) for row in hour_rows if isinstance(row[3], int | float)),
+            (float(row[4]) for row in hour_rows if isinstance(row[4], int | float)),
             0.0,
         ),
         "workbook_times": sorted({str(row[-1]) for row in hour_rows if row[-1] is not None}),

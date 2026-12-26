@@ -15,7 +15,6 @@ from pyracast.accounts.models import WorkspaceRole
 from pyracast.api.serializers import InputSerializer
 from pyracast.plants.api import ScopedView, WorkbookNegotiation
 from pyracast.plants.display_units import plant_display_units
-from pyracast.plants.excel import XLSX_MIME
 from pyracast.plants.models import (
     OPEN_IMPORT_STATUSES,
     MeasurementBasis,
@@ -34,6 +33,7 @@ from pyracast.plants.production_import_review import (
 )
 from pyracast.plants.refused_rows_workbook import refused_rows_workbook
 from pyracast.plants.serializers import DisplayUnitsOutput
+from pyracast.xlsx import XLSX_MIME
 
 
 @extend_schema_field(OpenApiTypes.BINARY)

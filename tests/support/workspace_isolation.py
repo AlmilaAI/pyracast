@@ -773,9 +773,9 @@ def _measured_in_report(body: Any) -> MeasuredDays:
 
 
 def _measured_in_workbook(workbook: Any) -> MeasuredDays:
-    daily, hourly = workbook["sheets"]
-    assert daily[0][1]
-    assert daily[1][1]
+    daily, hourly, about = workbook["sheets"]
+    assert about[1][1]
+    assert about[2][1]
     header_idx = next(idx for idx, row in enumerate(daily) if row and row[0] == "Date")
     day_dates = [
         row[0].date().isoformat() if isinstance(row[0], datetime) else row[0].isoformat()
@@ -784,7 +784,7 @@ def _measured_in_workbook(workbook: Any) -> MeasuredDays:
     ]
     return _by_day(
         day_dates,
-        ((row[0].date().isoformat(), row[2]) for row in hourly[1:]),
+        ((row[0].date().isoformat(), row[3]) for row in hourly[1:]),
     )
 
 

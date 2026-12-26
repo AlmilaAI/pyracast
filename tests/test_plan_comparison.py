@@ -241,7 +241,7 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
     assert response.status_code == 200
     wb = load_workbook(BytesIO(response.content))
     try:
-        assert wb.sheetnames == ["Days", "Hours"]
+        assert wb.sheetnames == ["Days", "Hours", "About"]
     finally:
         wb.close()
 
@@ -405,7 +405,7 @@ def test_automatic_kgup_exports_plain_comparison_without_an_official_plan(
     assert response.status_code == 200
     wb = load_workbook(BytesIO(response.content))
     try:
-        assert wb.sheetnames == ["Days", "Hours"]
+        assert wb.sheetnames == ["Days", "Hours", "About"]
         headers = [str(cell.value or "") for cell in wb["Hours"][1]]
         assert ("KGÜP (MWh)" in headers) is expect_kgup_column
     finally:

@@ -307,8 +307,8 @@ def test_range_hourly_totals_match_workbook_errors_on_compared_days(
     assert response.status_code == 200
     wb = load_workbook(BytesIO(response.content))
     try:
-        assert wb.sheetnames == ["Days", "Hours"]
-        daily, hourly = wb.worksheets
+        assert wb.sheetnames == ["Days", "Hours", "About"]
+        daily, hourly, _about = wb.worksheets
         days_rows = list(daily.iter_rows(values_only=True))
         header_idx = next(idx for idx, row in enumerate(days_rows) if row and row[0] == "Date")
         daily_header = days_rows[header_idx]
@@ -387,7 +387,7 @@ def test_a_row_adds_up_while_averages_come_from_unrounded_values(
     )
     wb = load_workbook(BytesIO(export.content))
     try:
-        assert wb["Hours"]["E6"].value == 2.071
+        assert wb["Hours"]["F6"].value == 2.071
     finally:
         wb.close()
 
@@ -465,7 +465,7 @@ def test_provisional_production_follows_effective_measurements_in_api_and_excel(
     assert response.status_code == 200
     wb = load_workbook(BytesIO(response.content))
     try:
-        daily, hourly = wb.worksheets
+        daily, hourly, _about = wb.worksheets
         days_rows = list(daily.iter_rows(values_only=True))
         header_idx = next(
             idx for idx, row in enumerate(days_rows) if row and row[0] in ("Date", "Tarih")
@@ -481,7 +481,7 @@ def test_provisional_production_follows_effective_measurements_in_api_and_excel(
         rows = list(hourly.iter_rows(min_row=2, values_only=True))
         assert len(rows) == sum(len(day["hours"]) for day in days)
         for row in rows:
-            start = row[0]
+            start = row[1]
             assert isinstance(start, datetime)
             day_d = start.date()
             provisional = day_d in {local_day(-4), local_day(-1)} or (
@@ -831,7 +831,7 @@ def test_mixed_range_scores_at_hours_while_all_quarter_and_default_behind_pendin
     assert wb_resp.status_code == 200
     wb = load_workbook(BytesIO(wb_resp.content))
     try:
-        assert wb.sheetnames == ["Days", "Hours"]
+        assert wb.sheetnames == ["Days", "Hours", "About"]
     finally:
         wb.close()
 
@@ -1267,7 +1267,7 @@ def test_unlicensed_quarter_plant_uses_kwh_without_x4_and_default_day_keeps_miss
     assert export.status_code == 200
     wb = load_workbook(BytesIO(export.content))
     try:
-        assert wb.sheetnames == ["Days", "15 minutes"]
+        assert wb.sheetnames == ["Days", "15 minutes", "About"]
         all_cells = [
             cell
             for sheet in wb.worksheets
@@ -1507,7 +1507,7 @@ def test_comparison_edge_branches_and_fault_guards(series_reads: SeriesReads) ->
     assert late_export.status_code == 200
     wb = load_workbook(BytesIO(late_export.content))
     try:
-        summary_values = [wb["Days"].cell(r, 2).value for r in range(1, 13)]
+        summary_values = [wb["About"].cell(r, 2).value for r in range(1, wb["About"].max_row + 1)]
         assert "After 15:30" in summary_values
     finally:
         wb.close()

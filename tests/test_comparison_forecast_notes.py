@@ -279,7 +279,7 @@ def test_the_file_names_no_source_of_an_hour_that_is_not_counted(series_reads: S
     )
     book = load_workbook(BytesIO(response.content))
     try:
-        said = {row[0]: row[1] for row in book.worksheets[0].values}
+        said = {row[0]: row[1] for row in book.worksheets[2].values}
     finally:
         book.close()
     assert said["Production"] == "Settlement (UEVM)"
@@ -304,11 +304,12 @@ def test_the_file_says_what_it_counts(series_reads: SeriesReads, language: str) 
     )
     book = load_workbook(BytesIO(response.content))
     try:
-        rows = list(book.worksheets[0].values)
+        day_rows = list(book.worksheets[0].values)
+        about_rows = list(book.worksheets[2].values)
     finally:
         book.close()
-    said = {str(row[0]): row[1] for row in rows[: rows.index((None,) * len(rows[0]))]}
-    header, only_day = rows[-2:]
+    said = {str(row[0]): row[1] for row in about_rows[1:]}
+    header, only_day = day_rows[0], day_rows[1]
     if language == "tr":
         expected = {
             "Kapsam": f"1 gün \u00b7 {counted}/{daylight} saat",
