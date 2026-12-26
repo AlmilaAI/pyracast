@@ -603,21 +603,13 @@ for (const language of ["en", "tr"] as const) {
             .getByLabel(tr ? "Panel gücü (DC)" : "Panel power (DC)")
             .fill("12");
         await expect(
-            page.getByText(
-                tr
-                    ? "Lisanstaki elektriksel güç"
-                    : "Electrical power in the licence",
-            ),
+            page.getByText(tr ? "Lisans gücü" : "Licensed power"),
         ).toBeVisible();
         await page
             .getByLabel(tr ? "Güç girin (MW)" : "Enter power (MW)")
             .check();
         await page
-            .getByLabel(
-                tr
-                    ? "Lisanstaki elektriksel güç (MW)"
-                    : "Electrical power in the licence (MW)",
-            )
+            .getByLabel(tr ? "Lisans gücü (MW)" : "Licensed power (MW)")
             .fill("10");
         await page
             .getByLabel(
@@ -1703,7 +1695,7 @@ test("a missing market code has one Add action after sending", async ({
     await page.getByRole("button", { name: "Continue" }).click();
     await page.getByLabel("Panel power (DC)").fill("10");
     await page.getByLabel("Enter power (MW)").check();
-    await page.getByLabel("Electrical power in the licence (MW)").fill("8");
+    await page.getByLabel("Licensed power (MW)").fill("8");
     await page
         .getByLabel("When did the plant start producing?")
         .fill("2025-10-01");
@@ -1751,7 +1743,7 @@ test("a stored power with two readings returns to its step and sends the one cho
     const panels = page.getByLabel("Panel power (DC)");
     await panels.fill("1,300.5");
     await page.getByLabel("Enter power (MW)").check();
-    const licence = page.getByLabel("Electrical power in the licence (MW)");
+    const licence = page.getByLabel("Licensed power (MW)");
     await licence.fill("1.1");
     await page
         .getByLabel("When did the plant start producing?")
@@ -4683,11 +4675,7 @@ for (const language of ["en", "tr"] as const) {
             .getByLabel(tr ? "Güç girin (MW)" : "Enter power (MW)")
             .check();
         await page
-            .getByLabel(
-                tr
-                    ? "Lisanstaki elektriksel güç (MW)"
-                    : "Electrical power in the licence (MW)",
-            )
+            .getByLabel(tr ? "Lisans gücü (MW)" : "Licensed power (MW)")
             .fill("50");
         await page
             .getByLabel(

@@ -221,7 +221,7 @@
         "firstPlant": "Start with your first plant",
         "noPlants": "No plants yet.",
         "differentSearch": "Try a different name or status.",
-        "addDetails": "Search by plant name or EIC code. If your plant is not listed, you can enter its details in 5 short steps.",
+        "addDetails": "For most licensed plants, the plant name or EIC code is enough.",
         "members": "Members",
         "inbox": "Inbox",
         "inboxCount": "{count, number}",
@@ -520,7 +520,7 @@
         "SellerKind": {
             "self": "The plant's own company",
             "incumbent_supplier": "Incumbent supplier",
-            "aggregator": "Aggregator",
+            "aggregator": "Aggregator company",
             "none": "Nobody — all used on site",
             "other": "Other"
         },

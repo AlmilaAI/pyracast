@@ -675,6 +675,7 @@ export function PlantOnboarding({
         setOffer({ kind: "none" });
         setPreviewResult(null);
         setLastPreview(null);
+        setReviewEditor(NO_EDITOR);
         const { draft: nextDraft, locationToCheck } = draftFromRegisteredPlant(
             plant,
             locale,
@@ -683,7 +684,8 @@ export function PlantOnboarding({
         setEntered(true);
         setClearedDraft(null);
         setDraft(nextDraft);
-        if (!plant.known_facts) setEicResetKey((key) => key + 1);
+        setCoordResetKey((key) => key + 1);
+        setEicResetKey((key) => key + 1);
         setFocusRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1 }));
         if (locationToCheck) void checkLocationInPlace(locationToCheck);
     }
@@ -703,6 +705,18 @@ export function PlantOnboarding({
         setCoordResetKey((key) => key + 1);
         setEicResetKey((key) => key + 1);
         moveStep(next.step);
+    }
+
+    function returnToFind() {
+        draftCopy.clear();
+        setEntered(false);
+        setClearedDraft(null);
+        setStatus({ kind: "idle" });
+        setOffer({ kind: "none" });
+        setPreviewResult(null);
+        setLastPreview(null);
+        setReturnToReview(false);
+        showDraft(emptyDraft(existing));
     }
 
     function startOver() {
@@ -983,6 +997,30 @@ export function PlantOnboarding({
         answers.permitted_power_mode === "not_sure" &&
         (answers.licence_choice !== "unlicensed_own_site" ||
             inverterCapacityMw === undefined);
+    const permittedNotSureNotice = powerWaits ? (
+        <Notice>
+            {answers.licence_choice === "unlicensed_own_site"
+                ? t("unknownInverterNotice")
+                : unknownPowerText(
+                      t,
+                      {
+                          missing_field:
+                              answers.licence_choice === "licensed"
+                                  ? "licence_power"
+                                  : "agreement_power",
+                      },
+                      {
+                          locale,
+                          surface: "registration",
+                          canWrite: true,
+                      },
+                  )}
+        </Notice>
+    ) : undefined;
+    const backReturnsToFind =
+        currentStep === "found" || (!existing && currentStep === "where");
+    const showStartOver =
+        entered && currentStep !== "find" && !backReturnsToFind;
     const dcHighWarning =
         dcMw !== undefined &&
         !Number.isNaN(dcMw) &&
@@ -1040,7 +1078,7 @@ export function PlantOnboarding({
                     {dashboard(existing ? "completeSetup" : "addPlant")}
                 </TitleHeading>
                 <div className="button-group">
-                    {entered && (
+                    {showStartOver && (
                         <button
                             type="button"
                             className="text-button"
@@ -1174,7 +1212,14 @@ export function PlantOnboarding({
                                 onChoose={chooseRegisteredPlant}
                                 onManual={() => {
                                     setClearedDraft(null);
-                                    moveStep("where");
+                                    clearErrors();
+                                    setOffer({ kind: "none" });
+                                    setPreviewResult(null);
+                                    setLastPreview(null);
+                                    showDraft({
+                                        ...emptyDraft(existing),
+                                        step: "where",
+                                    });
                                 }}
                             />
                         )}
@@ -1201,6 +1246,7 @@ export function PlantOnboarding({
                                     "permitted_power_text",
                                     powerUnit,
                                 )}
+                                permittedNotSureNotice={permittedNotSureNotice}
                                 onUpdateAnswers={updateAnswers}
                                 onChangeMountCard={changeMountCard}
                                 onChangeDirection={changeDirection}
@@ -1356,6 +1402,7 @@ export function PlantOnboarding({
                                         "permitted_power_text",
                                         powerUnit,
                                     )}
+                                    notSureNotice={permittedNotSureNotice}
                                     onModeChange={(permitted_power_mode) =>
                                         updateAnswers({
                                             permitted_power_mode,
@@ -1369,28 +1416,6 @@ export function PlantOnboarding({
                                         updateAnswers({ permitted_power_text })
                                     }
                                 />
-                                {powerWaits && (
-                                    <Notice>
-                                        {answers.licence_choice ===
-                                        "unlicensed_own_site"
-                                            ? t("unknownInverterNotice")
-                                            : unknownPowerText(
-                                                  t,
-                                                  {
-                                                      missing_field:
-                                                          answers.licence_choice ===
-                                                          "licensed"
-                                                              ? "licence_power"
-                                                              : "agreement_power",
-                                                  },
-                                                  {
-                                                      locale,
-                                                      surface: "registration",
-                                                      canWrite: true,
-                                                  },
-                                              )}
-                                    </Notice>
-                                )}
                                 {answers.licence_choice ===
                                     "unlicensed_own_site" && (
                                     <ChoiceCards
@@ -1470,9 +1495,7 @@ export function PlantOnboarding({
 
                         {currentStep !== "find" && (
                             <div className="button-group onboarding-actions">
-                                {(step > 0 ||
-                                    currentStep === "found" ||
-                                    (!existing && currentStep === "where")) && (
+                                {(step > 0 || backReturnsToFind) && (
                                     <button
                                         type="button"
                                         className="button secondary"
@@ -1481,12 +1504,8 @@ export function PlantOnboarding({
                                             setReturnToReview(false);
                                             setOffer({ kind: "none" });
                                             clearErrors();
-                                            if (
-                                                currentStep === "found" ||
-                                                (!existing &&
-                                                    currentStep === "where")
-                                            ) {
-                                                moveStep("find");
+                                            if (backReturnsToFind) {
+                                                returnToFind();
                                             } else {
                                                 move(step - 1);
                                             }

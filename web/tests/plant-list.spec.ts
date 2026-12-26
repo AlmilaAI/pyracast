@@ -116,7 +116,7 @@ test("a workspace without a plant says what to have at hand, and deleted plants 
     await serve(page, []);
     await expect(
         page.getByText(
-            "Search by plant name or EIC code. If your plant is not listed, you can enter its details in 5 short steps.",
+            "For most licensed plants, the plant name or EIC code is enough.",
         ),
     ).toBeVisible();
     const deleted = page.getByRole("button", { name: "Deleted plants" });

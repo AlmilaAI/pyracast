@@ -507,7 +507,7 @@ test("new plants start on the location step with 5 steps", async ({ page }) => {
     await expect
         .soft(
             page.getByText(
-                "Search by plant name or EIC code. If your plant is not listed, you can enter its details in 5 short steps.",
+                "For most licensed plants, the plant name or EIC code is enough.",
             ),
         )
         .toHaveCount(0);

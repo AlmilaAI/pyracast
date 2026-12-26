@@ -221,7 +221,7 @@
         "firstPlant": "İlk santralinizi ekleyin",
         "noPlants": "Henüz santral yok.",
         "differentSearch": "Farklı bir ad veya durum deneyin.",
-        "addDetails": "Santral adı veya EIC koduyla arayın. Listede yoksa bilgilerini 5 kısa adımda girebilirsiniz.",
+        "addDetails": "Çoğu lisanslı santral için santral adı veya EIC kodu yeterlidir.",
         "members": "Üyeler",
         "inbox": "Gelen kutusu",
         "inboxCount": "{count, number}",
@@ -520,7 +520,7 @@
         "SellerKind": {
             "self": "Santralin kendi şirketi",
             "incumbent_supplier": "Görevli tedarik şirketi",
-            "aggregator": "Toplayıcı",
+            "aggregator": "Toplayıcı şirket",
             "none": "Kimse — tamamı tesiste tüketiliyor",
             "other": "Diğer"
         },

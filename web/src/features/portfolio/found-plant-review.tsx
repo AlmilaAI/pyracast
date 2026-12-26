@@ -2,6 +2,7 @@
 import { useLocale, useTranslations } from "next-intl";
 import { useState, type ReactNode } from "react";
 import { useFormat } from "@/lib/format/use-format";
+import { useLabel } from "@/ui/vocabulary";
 import { decimalValue } from "./decimal";
 import { normalizeEic } from "./eic";
 import { FoundPlantAssumptions } from "./found-plant-assumptions";
@@ -42,6 +43,7 @@ type FoundPlantReviewProps = {
     permittedAboveWarning?: string;
     dcReadings?: ReactNode;
     permittedReadings?: ReactNode;
+    permittedNotSureNotice?: ReactNode;
     onUpdateAnswers: (patch: Partial<DraftAnswers>, editedKey?: string) => void;
     onChangeMountCard: (next: MountCardValue) => void;
     onChangeDirection: (next: PanelDirectionValue) => void;
@@ -61,6 +63,10 @@ type RowSpec = {
     onDone?: () => void;
 };
 
+const OMIT_EXPORT_LIMIT_REASON: ReadonlySet<string> = new Set([
+    "export_limit_not_known",
+]);
+
 export function FoundPlantReview(props: FoundPlantReviewProps) {
     const {
         answers,
@@ -69,6 +75,7 @@ export function FoundPlantReview(props: FoundPlantReviewProps) {
         preview,
         corrections,
         locationDisplay,
+        permittedNotSureNotice,
         onChangeCorrections,
         onLocationDone,
         onRetryPreview,
@@ -77,6 +84,7 @@ export function FoundPlantReview(props: FoundPlantReviewProps) {
     const config = useTranslations("PlantConfiguration");
     const locale = useLocale();
     const format = useFormat();
+    const label = useLabel();
 
     const [openInline, setOpenInline] = useState<InlineField | null>(null);
     const [coordKey, setCoordKey] = useState(0);
@@ -112,8 +120,8 @@ export function FoundPlantReview(props: FoundPlantReviewProps) {
         if (!answers.seller || answers.seller === "not_sure")
             return t("notSure");
         if (answers.seller === "other" && answers.seller_other.trim())
-            return `${t("foundSellerOption.other")} (${answers.seller_other.trim()})`;
-        return t(`foundSellerOption.${answers.seller}`);
+            return `${label("SellerKind", "other")} (${answers.seller_other.trim()})`;
+        return label("SellerKind", answers.seller);
     };
     const schemeSummary = () => {
         if (!answers.scheme) return t("schemeNotKnown");
@@ -283,7 +291,7 @@ export function FoundPlantReview(props: FoundPlantReviewProps) {
                         {!missing.has("permitted_power_mw") &&
                             renderRow({
                                 field: "permitted_power_mw",
-                                term: t("foundLicensedPowerLabel"),
+                                term: t("licensedPowerQuestion"),
                                 value:
                                     answers.permitted_power_mode === "enter"
                                         ? formatPower(
@@ -292,6 +300,10 @@ export function FoundPlantReview(props: FoundPlantReviewProps) {
                                           )
                                         : t("notSure"),
                             })}
+                        {!missing.has("permitted_power_mw") &&
+                            openInline !== "permitted_power_mw" &&
+                            answers.permitted_power_mode === "not_sure" &&
+                            permittedNotSureNotice}
                     </div>
                 </section>
             )}
@@ -347,6 +359,11 @@ export function FoundPlantReview(props: FoundPlantReviewProps) {
                 powerUnit={powerUnit}
                 corrections={corrections}
                 extraRows={equipmentInAssumptions ? equipmentRow : undefined}
+                omitReasonCodes={
+                    permittedNotSureNotice
+                        ? OMIT_EXPORT_LIMIT_REASON
+                        : undefined
+                }
                 onChangeCorrections={onChangeCorrections}
                 onRetryPreview={onRetryPreview}
             />

@@ -3468,6 +3468,9 @@ msgstr "Henüz santral yok. İlk santrali konumu ve kapasitesiyle ekleyin."
 msgid "No production collection jobs match this view."
 msgstr "Bu görünümde üretim verisi toplama işi yok."
 
+msgid "No production data yet (checking agreed market code)."
+msgstr "Henüz üretim verisi yok (onaylanan piyasa kodu kontrol ediliyor)."
+
 msgid "No production data yet (checking market code)."
 msgstr "Henüz üretim verisi yok (piyasa kodu kontrol ediliyor)."
 

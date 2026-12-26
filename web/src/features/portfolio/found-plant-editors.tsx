@@ -47,6 +47,7 @@ export type FoundEditorHandlers = {
     permittedAboveWarning?: string;
     dcReadings?: ReactNode;
     permittedReadings?: ReactNode;
+    permittedNotSureNotice?: ReactNode;
     onUpdateAnswers: (patch: Partial<DraftAnswers>, editedKey?: string) => void;
     onChangeMountCard: (next: MountCardValue) => void;
     onChangeDirection: (next: PanelDirectionValue) => void;
@@ -250,6 +251,7 @@ export function FoundFieldControl({
                     warning={handlers.permittedAboveWarning}
                     error={fieldErrors.permitted_power_mw}
                     readings={handlers.permittedReadings}
+                    notSureNotice={handlers.permittedNotSureNotice}
                     onModeChange={(permitted_power_mode) =>
                         onUpdateAnswers(
                             {

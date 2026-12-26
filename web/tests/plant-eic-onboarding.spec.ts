@@ -135,7 +135,21 @@ function previewResponse(body: Record<string, unknown>) {
         seller_source: isLicensed && body.seller ? "declared" : "assumed",
         grid_level: isLicensed ? null : "distribution",
         grid_level_source: isLicensed ? null : "assumed",
-        forecast_reasons: [],
+        forecast_reasons:
+            isLicensed && permitted === null
+                ? [
+                      {
+                          code: "export_limit_not_known",
+                          actor: "workspace_admin",
+                          remedy: null,
+                          first_day: null,
+                          missing_field: "licence_power",
+                          after_approval: false,
+                          progress: null,
+                          mean_level: null,
+                      },
+                  ]
+                : [],
         not_known: [],
         warnings: [],
     };
@@ -515,11 +529,18 @@ for (const language of ["en", "tr"] as const) {
                 { exact: true },
             ),
         ).toBeVisible();
+        await expect(
+            page.getByRole("radio", {
+                name: tr
+                    ? "Hayır, batarya yok ya da henüz çalışmıyor"
+                    : "No, there is no battery or it is not operating yet",
+                exact: true,
+            }),
+        ).toBeVisible();
         await page
             .getByRole("radio", {
-                name: tr
-                    ? "Evet, batarya çalışıyor"
-                    : "Yes, the battery is operating",
+                name: tr ? "Evet" : "Yes",
+                exact: true,
             })
             .check();
         await page
@@ -569,6 +590,315 @@ for (const language of ["en", "tr"] as const) {
             name: "İntepe RES",
             site_equipment: "other_generation",
         });
+    });
+
+    test(`leaving found or unlisted never leaks fields, hides Start over where Back does the same, and keeps one-line empty copy (${language})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const missingLocationHit: MockHit = {
+            ...PARTIAL_HIT,
+            known_facts: {
+                ...PARTIAL_HIT.known_facts!,
+                latitude: null,
+                longitude: null,
+                province: null,
+            },
+        };
+        const account = await mockApi(page);
+        account.current = accountWith({ language_preference: language });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: {
+                    ...sessionIdentity(account.current),
+                    language,
+                    session_tag: "eic3-tag-1",
+                },
+            }),
+        );
+        await page.route("**/api/tenants/1/sites/", (route) =>
+            route.fulfill({ json: paged([]) }),
+        );
+        await page.route("**/api/tenants/1/sites/location-check/", (route) =>
+            route.fulfill({ status: 204 }),
+        );
+        await page.route("**/api/tenants/1/sites/preview/", (route) =>
+            route.fulfill({
+                json: previewResponse(
+                    route.request().postDataJSON() as Record<string, unknown>,
+                ),
+            }),
+        );
+        await page.route("**/api/tenants/1/registered-plants/?*", (route) =>
+            route.fulfill({
+                json: {
+                    plants: [HAMAL_HIT, missingLocationHit],
+                    more: false,
+                    list_held: true,
+                },
+            }),
+        );
+        await page.route("**/api/tenants/1/trash/regions/", (route) =>
+            route.fulfill({ json: paged([]) }),
+        );
+
+        await page.goto("/app/");
+        // Ruling 4: empty workspace shows one-line search guidance, not 5 steps.
+        await expect(
+            page.getByText(
+                tr
+                    ? "Çoğu lisanslı santral için santral adı veya EIC kodu yeterlidir."
+                    : "For most licensed plants, the plant name or EIC code is enough.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(
+            page.getByText(tr ? /5 kısa adım/ : /5 short steps/),
+        ).toHaveCount(0);
+
+        await page
+            .getByRole("button", { name: tr ? "Santral ekle" : "Add plant" })
+            .click();
+        await expect(
+            page.getByText(
+                tr
+                    ? "5 kısa adım. Konumu, panel gücünü ve lisansı ya da bağlantı anlaşmasını hazır bulundurun."
+                    : "5 short steps. Have the location, the panel power and the licence or connection agreement at hand.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+
+        // Pick a found plant -> Ruling 6: only Cancel at top and Back at bottom (no Start over).
+        await page
+            .getByRole("searchbox", {
+                name: tr
+                    ? "Santral adı veya EIC kodu"
+                    : "Plant name or EIC code",
+            })
+            .fill("Hamal");
+        await page.getByRole("button", { name: /Hamal GES/ }).click();
+        await expect(
+            page.getByRole("heading", {
+                name: tr ? "Santralinizi bulduk" : "We found your plant",
+            }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("button", {
+                name: tr ? "Baştan başla" : "Start over",
+                exact: true,
+            }),
+        ).toHaveCount(0);
+        await expect(
+            page.getByRole("button", {
+                name: tr ? "Vazgeç" : "Cancel",
+                exact: true,
+            }),
+        ).toBeVisible();
+        await expect(
+            page.getByRole("button", {
+                name: tr ? "Geri" : "Back",
+                exact: true,
+            }),
+        ).toBeVisible();
+
+        // Ruling 3 (found -> unlisted): Back then manual starts empty (no Hamal name or coords).
+        await page
+            .getByRole("button", { name: tr ? "Geri" : "Back", exact: true })
+            .click();
+        await page
+            .getByRole("button", {
+                name: tr
+                    ? "Santralim listede yok veya lisanssız"
+                    : "My plant is not listed or has no licence",
+                exact: true,
+            })
+            .click();
+        await expect(
+            page.getByRole("button", {
+                name: tr ? "Baştan başla" : "Start over",
+                exact: true,
+            }),
+        ).toHaveCount(0);
+        await expect(
+            page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)"),
+        ).toHaveValue("");
+        await expect(
+            page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)"),
+        ).toHaveValue("");
+        await expect(
+            page.getByLabel(tr ? "Santral adı" : "Plant name", { exact: true }),
+        ).toHaveValue("");
+
+        // Ruling 3 (unlisted -> found): type manual name/place, Back, pick a found plant missing location -> stays blank.
+        await page
+            .getByLabel(tr ? "Enlem (°)" : "Latitude (°)")
+            .fill(tr ? "38,5" : "38.5");
+        await page
+            .getByLabel(tr ? "Boylam (°)" : "Longitude (°)")
+            .fill(tr ? "32,5" : "32.5");
+        await page
+            .getByLabel(tr ? "Santral adı" : "Plant name", { exact: true })
+            .fill("Unlisted Roof");
+        await page
+            .getByRole("button", { name: tr ? "Geri" : "Back", exact: true })
+            .click();
+        await page
+            .getByRole("searchbox", {
+                name: tr
+                    ? "Santral adı veya EIC kodu"
+                    : "Plant name or EIC code",
+            })
+            .fill("Mardin");
+        await page.getByRole("button", { name: /Mardin GES/ }).click();
+        await expect(
+            page.getByLabel(tr ? "Enlem (°)" : "Latitude (°)"),
+        ).toHaveValue("");
+        await expect(
+            page.getByLabel(tr ? "Boylam (°)" : "Longitude (°)"),
+        ).toHaveValue("");
+        await expect(page.getByText("Unlisted Roof")).toHaveCount(0);
+    });
+
+    test(`same labels on found review and submitted record, and Not sure power consequence sits beside the answer (${language})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const missingPowerHit: MockHit = {
+            ...HAMAL_HIT,
+            known_facts: {
+                ...HAMAL_HIT.known_facts!,
+                permitted_power_mw: null,
+            },
+        };
+        await openOnboarding(page, { language, hits: [missingPowerHit] });
+
+        await page
+            .getByRole("searchbox", {
+                name: tr
+                    ? "Santral adı veya EIC kodu"
+                    : "Plant name or EIC code",
+            })
+            .fill("Hamal");
+        await page.getByRole("button", { name: /Hamal GES/ }).click();
+
+        // Ruling 7: unified labels on found plant review ("Lisans gücü" / "Licensed power", "Toplayıcı şirket" / "Aggregator company").
+        const powerFieldset = page.getByRole("group", {
+            name: tr ? "Lisans gücü" : "Licensed power",
+            exact: true,
+        });
+        await expect(powerFieldset).toBeVisible();
+        await expect(
+            page.getByText(tr ? "Toplayıcı şirket" : "Aggregator company", {
+                exact: true,
+            }),
+        ).toBeVisible();
+
+        // Ruling 8: choosing Not sure shows the consequence immediately inside the power fieldset, not duplicated at the foot.
+        await powerFieldset
+            .getByRole("radio", {
+                name: tr ? "Bilmiyorum" : "Not sure",
+                exact: true,
+            })
+            .check();
+        const consequencePattern = tr
+            ? /Lisans gücü \(şebekeye veriş sınırı\) bilinmeden tahmin yapılamaz\./
+            : /No forecasts until we know the licensed power \(grid export limit\)\./;
+        await expect(powerFieldset.getByText(consequencePattern)).toBeVisible();
+        await expect(page.getByText(consequencePattern)).toHaveCount(1);
+
+        // Check submitted record screen uses the exact same labels ("Lisans gücü" and "Toplayıcı şirket").
+        const pendingSite = {
+            ...region,
+            id: 11,
+            name: "Hamal GES",
+            status: "pending",
+            plant: {
+                ...plant,
+                id: 101,
+                region_id: 11,
+                name: "Hamal GES",
+                current_configuration: null,
+                display_units: licensed100MwUnits,
+                capacity: {
+                    rows: [
+                        {
+                            state: "current",
+                            dc_capacity_mw: 10.9,
+                            export_limit_mw: 9.0,
+                            inverter_capacity_mw: null,
+                            storage: { present: false },
+                            other_generation: { present: false },
+                            arrays: [
+                                {
+                                    position: 1,
+                                    dc_share: "1.000000",
+                                    placement: "ground",
+                                    mount: "fixed",
+                                    tilt: 31,
+                                    azimuth: 180,
+                                    other_description: "",
+                                    field_sources: { tilt: "assumed" },
+                                },
+                            ],
+                            field_sources: {},
+                        },
+                    ],
+                },
+                regime: {
+                    rows: [
+                        {
+                            state: "current",
+                            licence_kind: "licensed",
+                            feeds_consumer_at_connection_point: false,
+                            connection_power_mw: null,
+                            seller: "aggregator",
+                            seller_other: "",
+                            grid_level: null,
+                            field_sources: { seller: "declared" },
+                        },
+                    ],
+                },
+                parameters: {
+                    measurement_basis: "net_export",
+                    production_start: "2018-08-01",
+                    forecast_reasons: [
+                        {
+                            code: "in_review",
+                            actor: "platform_admin",
+                            remedy: null,
+                            first_day: null,
+                            missing_field: null,
+                            after_approval: false,
+                            progress: null,
+                            mean_level: null,
+                        },
+                    ],
+                },
+                parameters_revision: 1,
+            },
+        };
+        await page.route("**/api/tenants/1/sites/", (route) =>
+            route.fulfill({ json: paged([pendingSite]) }),
+        );
+        await page.route("**/api/tenants/1/sites/11/", (route) =>
+            route.fulfill({ json: pendingSite }),
+        );
+        await page.goto("/app/w/1/plants/11/forecast/");
+        await expect(
+            page.getByText(tr ? "Gönderilen kayıt" : "Submitted record", {
+                exact: true,
+            }),
+        ).toBeVisible();
+        await expect(
+            page.locator("dt", {
+                hasText: tr ? /^Lisans gücü$/ : /^Licensed power$/,
+            }),
+        ).toBeVisible();
+        await expect(
+            page.locator("dd", {
+                hasText: tr ? /^Toplayıcı şirket$/ : /^Aggregator company$/,
+            }),
+        ).toBeVisible();
     });
 }
 

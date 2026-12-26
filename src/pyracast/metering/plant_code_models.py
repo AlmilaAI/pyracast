@@ -150,8 +150,10 @@ class PlantCodeProposal(models.Model):
         settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
     )
     agreed_at = models.DateTimeField(null=True)
-    agreed_origin = models.CharField(max_length=20, choices=ProposalOrigin, blank=True, default="")
-    agreed_registered_name = models.CharField(max_length=300, blank=True, default="")
+    agreed_origin = models.CharField(
+        max_length=20, choices=ProposalOrigin, blank=True, default="", db_default=""
+    )
+    agreed_registered_name = models.CharField(max_length=300, blank=True, default="", db_default="")
     accepted_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
     )

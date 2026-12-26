@@ -602,3 +602,121 @@ def test_registration_allows_omitting_scheme_when_unknown() -> None:
     _, rows = loaded
     assert rows[0].scheme is None
     assert rows[0].scheme_ends_on is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_proposal_insert_without_agreed_columns_uses_database_defaults() -> None:
+    system = make_system()
+    response = _post_site(system, _site_payload(eic="", eic_registered_name=""))
+    assert response.status_code == 201, response.content
+    plant = Plant.objects.get(pk=response.json()["plant"]["id"])
+    now = timezone.now()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO metering_plantcodeproposal (
+                plant_id,
+                eic,
+                proposed_by_id,
+                proposed_at,
+                origin,
+                accepted_by_id,
+                accepted_at,
+                accepted_origin,
+                accepted_version,
+                accepted_receipt_digest,
+                offer_realtime_id,
+                offer_settlement_id,
+                offer_registered_name,
+                accepted_eic,
+                accepted_realtime_id,
+                accepted_settlement_id,
+                accepted_registered_name,
+                restored_from_id,
+                operator_verified,
+                resolution,
+                connected_revision,
+                outcome,
+                provider_plant_id,
+                settlement_plant_id,
+                epias_name,
+                candidates,
+                available_at,
+                realtime_edition_id,
+                settlement_edition_id,
+                requested_at,
+                looked_up_at,
+                retired_at,
+                manual_only,
+                manual_error,
+                manual_candidates
+            ) VALUES (
+                %s, %s, %s, %s, %s,
+                NULL, NULL, '', '', NULL,
+                NULL, NULL, '', '', NULL, NULL, '',
+                NULL, FALSE, '', NULL, %s,
+                NULL, NULL, '', '[]'::jsonb, %s,
+                NULL, NULL, %s, NULL, NULL,
+                FALSE, '', '[]'::jsonb
+            )
+            RETURNING id
+            """,
+            [
+                plant.pk,
+                HAMAL_EIC,
+                system.member.pk,
+                now,
+                ProposalOrigin.WORKSPACE,
+                LookupOutcome.PENDING,
+                now,
+                now,
+            ],
+        )
+        row = cursor.fetchone()
+    assert row is not None
+    proposal = PlantCodeProposal.objects.get(pk=row[0])
+    assert proposal.agreed_at is None
+    assert proposal.agreed_by_id is None
+    assert proposal.agreed_origin == ""
+    assert proposal.agreed_registered_name == ""
+
+
+@pytest.mark.django_db(transaction=True)
+def test_console_plant_page_renders_while_agreed_code_is_checking() -> None:
+    from allauth.account.internal.flows.login import record_authentication
+    from allauth.mfa.models import Authenticator
+    from django.test import RequestFactory
+
+    from tests.support.step_up import stamped
+
+    system = make_system()
+    response = _post_site(system, _site_payload())
+    assert response.status_code == 201, response.content
+    region_id = response.json()["id"]
+
+    client = _client(system.admin)
+    authenticator = Authenticator.objects.create(user=system.admin, type="totp", data={})
+    request = RequestFactory().get("/admin/")
+    request.user = system.admin
+    request.session = client.session
+    record_authentication(request, system.admin, method="mfa", type="totp", id=authenticator.pk)
+    stamped(request, system.admin)
+    request.session.save()
+
+    page = client.get(f"/admin/plants/{region_id}/")
+    assert page.status_code == 200
+    assert "HAMAL GES" in page.content.decode()
+
+    plant = Plant.objects.get(pk=response.json()["plant"]["id"])
+    record_regime_evidence(
+        system.admin,
+        plant.pk,
+        kind="epdk_licence",
+        reference="EÜ/12345",
+        note="Verified before market check.",
+    )
+    assert approve_region(system.admin, region_id, timezone.now(), verified_market_code=None)
+
+    approved_page = client.get(f"/admin/plants/{region_id}/")
+    assert approved_page.status_code == 200
+    assert "No production data yet (checking agreed market code)." in approved_page.content.decode()

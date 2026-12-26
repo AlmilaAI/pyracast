@@ -287,6 +287,7 @@ export function PermittedPowerFields({
     warning,
     error,
     readings,
+    notSureNotice,
     onModeChange,
     onTextChange,
 }: {
@@ -298,6 +299,7 @@ export function PermittedPowerFields({
     warning?: string;
     error?: string;
     readings?: ReactNode;
+    notSureNotice?: ReactNode;
     onModeChange: (next: "enter" | "not_sure") => void;
     onTextChange: (next: string) => void;
 }) {
@@ -318,6 +320,7 @@ export function PermittedPowerFields({
             warning={warning}
             error={error}
             readings={readings}
+            notSureNotice={notSureNotice}
         />
     );
 }

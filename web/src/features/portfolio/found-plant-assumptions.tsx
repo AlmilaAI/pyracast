@@ -24,6 +24,7 @@ export function FoundPlantAssumptions({
     powerUnit,
     corrections,
     extraRows,
+    omitReasonCodes,
     onChangeCorrections,
     onRetryPreview,
 }: {
@@ -31,6 +32,7 @@ export function FoundPlantAssumptions({
     powerUnit: PowerUnit;
     corrections: ReviewCorrections;
     extraRows?: ReactNode;
+    omitReasonCodes?: ReadonlySet<string>;
     onChangeCorrections: (next: ReviewCorrections) => void;
     onRetryPreview: () => void;
 }) {
@@ -161,7 +163,11 @@ export function FoundPlantAssumptions({
                         </Notice>
                     ))}
                     {shownData.forecast_reasons
-                        .filter((r) => !r.after_approval)
+                        .filter(
+                            (r) =>
+                                !r.after_approval &&
+                                !omitReasonCodes?.has(r.code),
+                        )
                         .map((reason) => (
                             <Notice key={reason.code}>
                                 {noticeText(reason)}

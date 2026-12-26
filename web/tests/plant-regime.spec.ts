@@ -258,7 +258,7 @@ for (const [language, copy] of [
             unlicensed: "Unlicensed",
             selfSeller: "The plant's own company",
             incumbent: "Incumbent supplier",
-            aggregator: "Aggregator",
+            aggregator: "Aggregator company",
             feedsConsumer: "Does its own site use the energy first?",
             save: "Save licence and sales",
         },
@@ -275,7 +275,7 @@ for (const [language, copy] of [
             unlicensed: "Lisanssız",
             selfSeller: "Santralin kendi şirketi",
             incumbent: "Görevli tedarik şirketi",
-            aggregator: "Toplayıcı",
+            aggregator: "Toplayıcı şirket",
             feedsConsumer: "Enerjiyi önce kendi tesisi mi kullanıyor?",
             save: "Lisans ve satış bilgilerini kaydet",
         },
@@ -637,7 +637,9 @@ test("editor enforces required seller_other, 409 conflict reload and leave guard
     expect(posted).toHaveLength(0);
 
     // 409 reloads row with updated first_day and lists ChangedFields.
-    await page.getByRole("radio", { name: "Toplayıcı", exact: true }).check();
+    await page
+        .getByRole("radio", { name: "Toplayıcı şirket", exact: true })
+        .check();
     await page
         .getByRole("button", { name: "Lisans ve satış bilgilerini kaydet" })
         .click();
@@ -728,7 +730,9 @@ test("a viewer of a licensed plant sees no licence warnings", async ({
         regime: { revision: 1, rows: [licensedRow] },
     });
     await page.goto(SALES_URL);
-    await expect(page.getByText("Aggregator", { exact: true })).toBeVisible();
+    await expect(
+        page.getByText("Aggregator company", { exact: true }),
+    ).toBeVisible();
     await expect(page.getByText(/more than 100 MW/)).toHaveCount(0);
 });
 
@@ -1542,7 +1546,9 @@ test("add form starts from row in force on chosen first day so untouched consume
 
     // Change only first_day and seller to Aggregator without touching consumer presence.
     await page.getByLabel("Applies from").fill("2026-06-15");
-    await page.getByRole("radio", { name: "Aggregator", exact: true }).check();
+    await page
+        .getByRole("radio", { name: "Aggregator company", exact: true })
+        .check();
     await page.getByRole("button", { name: "Save licence and sales" }).click();
     await expect(page.locator(".capacity-receipt")).toHaveText("Saved.");
     expect(posted).toHaveLength(1);
@@ -1652,7 +1658,9 @@ test("add form tracks the row in force as Applies from moves across periods and 
     );
 
     // Change only seller to Aggregator without touching Grid level -> transmission survives.
-    await page.getByRole("radio", { name: "Aggregator", exact: true }).check();
+    await page
+        .getByRole("radio", { name: "Aggregator company", exact: true })
+        .check();
     await page.getByRole("button", { name: "Save licence and sales" }).click();
     await expect(page.locator(".capacity-receipt")).toHaveText("Saved.");
     expect(posted[0]).toEqual({
@@ -1763,7 +1771,9 @@ test("add form handles add-mode 409 diff refresh, declared unlicensed grid level
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByRole("button", { name: "Add dated change" }).click();
     await page.getByLabel("Applies from").fill("2026-06-15");
-    await page.getByRole("radio", { name: "Aggregator", exact: true }).check();
+    await page
+        .getByRole("radio", { name: "Aggregator company", exact: true })
+        .check();
     await page.getByRole("button", { name: "Save licence and sales" }).click();
 
     const alert = page.locator("main").getByRole("alert");
@@ -1773,7 +1783,7 @@ test("add form handles add-mode 409 diff refresh, declared unlicensed grid level
         page.getByRole("radio", { name: "Yes", exact: true }),
     ).toBeChecked();
     await expect(
-        page.getByRole("radio", { name: "Aggregator", exact: true }),
+        page.getByRole("radio", { name: "Aggregator company", exact: true }),
     ).toBeChecked();
 
     // Retry submits revision 2 with refreshed consumer presence and preserved seller.
@@ -2034,7 +2044,7 @@ for (const [way, choose] of [
         "arrow keys from Aggregator to Other",
         async (page: Page) => {
             await page
-                .getByRole("radio", { name: "Aggregator", exact: true })
+                .getByRole("radio", { name: "Aggregator company", exact: true })
                 .check();
             await page.keyboard.press("ArrowDown");
             await page.keyboard.press("ArrowDown");
@@ -2052,7 +2062,7 @@ for (const [way, choose] of [
                 .getByRole("radio", { name: "Nobody — all used on site" })
                 .check();
             await page
-                .getByRole("radio", { name: "Aggregator", exact: true })
+                .getByRole("radio", { name: "Aggregator company", exact: true })
                 .check();
         },
     ],
@@ -2085,7 +2095,10 @@ for (const [way, choose] of [
         ).toBeChecked();
         await choose(page);
         await expect(
-            page.getByRole("radio", { name: "Aggregator", exact: true }),
+            page.getByRole("radio", {
+                name: "Aggregator company",
+                exact: true,
+            }),
         ).toBeChecked();
         await page
             .getByRole("button", { name: "Save licence and sales" })

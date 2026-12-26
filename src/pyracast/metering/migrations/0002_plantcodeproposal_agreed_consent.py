@@ -41,6 +41,7 @@ class Migration(migrations.Migration):
                     ("platform", "Platform"),
                     ("system", "System"),
                 ],
+                db_default="",
                 default="",
                 max_length=20,
             ),
@@ -48,7 +49,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="plantcodeproposal",
             name="agreed_registered_name",
-            field=models.CharField(blank=True, default="", max_length=300),
+            field=models.CharField(blank=True, db_default="", default="", max_length=300),
         ),
         migrations.AddConstraint(
             model_name="plantcodeproposal",
