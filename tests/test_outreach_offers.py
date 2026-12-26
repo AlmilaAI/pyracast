@@ -38,7 +38,7 @@ from pyracast.outreach.models import (
     SenderDetails,
 )
 from pyracast.outreach.offer_letters import confirmation
-from pyracast.outreach.offer_operations import OfferAnswer, answer_of
+from pyracast.outreach.offer_operations import Acceptance, OfferAnswer, answer_of
 from pyracast.outreach.people import Firm, regions_mailing_their_firm, team
 from pyracast.outreach.refusals import refuse_by_link
 from pyracast.plants.models import LicenceKind, Plant
@@ -1157,3 +1157,50 @@ def test_an_offer_without_recipients_creates_no_draft(operator: User, firm: Firm
     with pytest.raises(DomainError, match="Choose at least one person"):
         offer_operations.write_offer(Platform(operator), submission, [], terms_for(firm))
     assert not OutreachMail.objects.filter(submission=submission).exists()
+
+
+def test_an_acceptance_naming_another_offer_is_refused(operator: User, firm: Firm) -> None:
+    first = sent_offer(operator, firm)
+    second = sent_offer(operator, firm, plant=plant_of(firm, "İkinci GES", latitude=40))
+    reply = f"{first.number} sayılı teklifi ve hizmet koşullarını kabul ediyoruz."  # noqa: RUF001 -- Turkish copy.
+    with pytest.raises(DomainError, match=f"{first.number}.*{second.number}") as raised:
+        offer_operations.record_answer(
+            Platform(operator),
+            second.mail_id,
+            second.mail.revision,
+            OfferAnswer.ACCEPTED,
+            Acceptance("Ayşe Gök", "Genel Müdür", date(2026, 12, 24), reply),
+            "",
+        )
+    assert raised.value.field == "acceptance"
+    second.refresh_from_db()
+    assert second.state == OfferState.OPEN
+
+    # The matching offer accepts the exact same sentence.
+    offer_operations.record_answer(
+        Platform(operator),
+        first.mail_id,
+        first.mail.revision,
+        OfferAnswer.ACCEPTED,
+        Acceptance("Ayşe Gök", "Genel Müdür", date(2026, 12, 24), reply),
+        "",
+    )
+    first.refresh_from_db()
+    assert first.state == OfferState.ACCEPTED
+
+    # A date or nonexistent number is not mistaken for another offer, nor is naming both.
+    for text in (
+        "2026-2027 ve 2026-13-01 için kabul ediyoruz.",
+        f"{first.number} yerine {second.number} sayılı teklifi kabul ediyoruz.",  # noqa: RUF001 -- Turkish copy.
+    ):
+        second.mail.refresh_from_db()
+        offer_operations.record_answer(
+            Platform(operator),
+            second.mail_id,
+            second.mail.revision,
+            OfferAnswer.ACCEPTED,
+            Acceptance("Ayşe Gök", "Genel Müdür", date(2026, 12, 24), text),
+            "",
+        )
+    second.refresh_from_db()
+    assert second.state == OfferState.ACCEPTED

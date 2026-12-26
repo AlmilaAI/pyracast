@@ -1,6 +1,7 @@
 """What the platform operator does with an offer; its mail is planned, stopped and sent as any
 other (operations.py, queue.py)."""
 
+import re
 import uuid
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
@@ -43,11 +44,13 @@ from pyracast.outreach.people import (
 )
 from pyracast.outreach.queue import invalid_recipient_ids, lock_day
 from pyracast.outreach.refusals import mail_outcome, record_told_refusals, refused_among
-from pyracast.outreach.wording import name_key, one_line
+from pyracast.outreach.wording import name_key, one_line, readable
 from pyracast.plants.models import Plant
 from pyracast.regions.models import active_region
 
 REMIND_AFTER = timedelta(days=7)
+# Year and counter of an offer number, avoiding dates like 2026-04-15.
+_OFFER_NUMBER = re.compile(r"(?<![\d-])(\d{4})-([1-9]\d{0,8})(?![\d-])")
 
 
 def plants_of(tenant_id: int) -> models.QuerySet[Plant]:
@@ -226,6 +229,25 @@ def _keep_open(offer: Offer, until: date, today: date) -> None:
     offer.extended_until = until
 
 
+def _refuse_other_offer_number(offer: Offer, sentence: str) -> None:
+    named = [
+        (int(year), int(counter)) for year, counter in _OFFER_NUMBER.findall(readable(sentence))
+    ]
+    if not named or (offer.year, offer.counter) in named:
+        return
+    match = models.Q()
+    for year, counter in dict.fromkeys(named):
+        match |= models.Q(year=year, counter=counter)
+    existing = set(Offer.objects.filter(match).exclude(pk=offer.pk).values_list("year", "counter"))
+    if other := next((pair for pair in named if pair in existing), None):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("This sentence names offer %(named)s, not %(this)s.")
+            % {"named": f"{other[0]}-{other[1]}", "this": offer.number},
+            field="acceptance",
+        )
+
+
 def _accept(offer: Offer, acceptance: Acceptance, today: date) -> None:
     if acceptance.on > offer.ends_on:
         raise DomainError(
@@ -240,6 +262,7 @@ def _accept(offer: Offer, acceptance: Acceptance, today: date) -> None:
             _("The answer came between the day of the offer and today."),
             field="accepted_on",
         )
+    _refuse_other_offer_number(offer, acceptance.sentence)
     offer.accepted_by, offer.accepted_role = acceptance.by, acceptance.role
     offer.accepted_on, offer.acceptance = acceptance.on, acceptance.sentence
 

@@ -6876,6 +6876,10 @@ msgstr ""
 msgid "This review decision is unavailable for the current review status."
 msgstr "Bu inceleme kararı güncel inceleme durumu için kullanılamaz."
 
+#, python-format
+msgid "This sentence names offer %(named)s, not %(this)s."
+msgstr "Bu cümle %(this)s değil, %(named)s sayılı teklifi anıyor."
+
 msgid "This took too long. Try again later."
 msgstr "İşlem çok uzun sürdü. Daha sonra tekrar deneyin."
 
