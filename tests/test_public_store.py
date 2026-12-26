@@ -2,6 +2,7 @@ import json
 import resource
 import runpy
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -21,7 +22,7 @@ from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store import child, named_run, objects
 from pyracast.openmeteo.public_store.cells import NativeGrid, RegularGrid, Site
 from pyracast.openmeteo.public_store.hours import hourly_light, hourly_state
-from pyracast.openmeteo.public_store.named_run import read_named_run
+from pyracast.openmeteo.public_store.named_run import read_named_runs
 from pyracast.openmeteo.public_store.objects import StoredArray, StoreObjects
 from pyracast.openmeteo.public_store.sun import diffuse_from_global, direct_normal
 from pyracast.openmeteo.series import HourWindow, Model, Point, decode_forecast
@@ -65,7 +66,10 @@ def _read(
     with httpx.Client(
         base_url=objects.STORE_ADDRESS, transport=httpx.MockTransport(store)
     ) as client:
-        return read_named_run(client, model, point, run, hours)
+        answer = read_named_runs(client, model, (point,), run, hours)[0]
+    if isinstance(answer, OpenMeteoError):
+        raise answer
+    return answer
 
 
 def _refusal(
@@ -427,7 +431,7 @@ def reader(
     return read
 
 
-def _failure(reader: Callable[..., dict[str, object]], *order: object) -> tuple[str, bool]:
+def _failure(reader: Callable[..., object], *order: object) -> tuple[str, bool]:
     with pytest.raises(OpenMeteoError) as caught:
         reader(*order)
     assert caught.value.status_code is None
@@ -440,6 +444,42 @@ def test_process_of_its_own_gives_the_same_answer(
     answer = next(row for row in RECORDED["answers"] if row["model"] == Model.ICON_GLOBAL)
 
     assert reader(recorded_store()) == answer["payload"]
+
+
+def test_one_reader_shares_the_run_and_keeps_other_points_when_terrain_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = recorded_store()
+    recorded = [answer for answer in RECORDED["answers"] if answer["model"] == Model.ICON_GLOBAL]
+    points = [Point(answer["latitude"], answer["longitude"]) for answer in recorded]
+    missing = Point(4, 35)
+
+    with served(store) as address:
+        monkeypatch.setattr(child, "PROGRAM", reader_of(address))
+        answers = child.read_runs_apart(
+            Model.ICON_GLOBAL, (points[0], missing, points[1]), ICON_RUN, 73, child.CHILD_SECONDS
+        )
+
+    assert answers == [
+        recorded[0]["payload"],
+        {"failure": child.NOT_READY},
+        recorded[1]["payload"],
+    ]
+    assert sum(request.url.path.endswith("/meta.json") for request in store.requests) == 1
+    assert (
+        sum(
+            request.url.path == f"/{TEMPERATURE}" and request.headers["Range"] == "bytes=-2048"
+            for request in store.requests
+        )
+        == 1
+    )
+
+
+@pytest.mark.parametrize("count", [0, child.MAX_BATCH_POINTS + 1])
+def test_reader_refuses_an_order_outside_its_point_limit(count: int) -> None:
+    assert _failure(
+        child.read_runs_apart, Model.ICON_GLOBAL, [POINT] * count, ICON_RUN, 73, child.CHILD_SECONDS
+    ) == ("invalid_provider_schema", True)
 
 
 def test_damaged_file_ends_only_the_process_that_reads_it(
@@ -502,7 +542,9 @@ def test_reader_limits_itself_before_the_first_byte(
     held: bool, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     limits: dict[int, tuple[int, int]] = {}
+    stacks: list[int] = []
     monkeypatch.setattr(resource, "setrlimit", lambda kind, limit: limits.update({kind: limit}))
+    monkeypatch.setattr(threading, "stack_size", stacks.append)
     store = recorded_store()
     if not held:
         del store.objects[f"{ICON_FOLDER}/meta.json"]
@@ -515,8 +557,7 @@ def test_reader_limits_itself_before_the_first_byte(
         monkeypatch.setattr(objects, "STORE_ADDRESS", address)
         order = {
             "model": "icon_global",
-            "latitude": 39,
-            "longitude": 35,
+            "points": [[39, 35]],
             "run": ICON_RUN.isoformat(),
             "hours": 73,
         }
@@ -524,6 +565,9 @@ def test_reader_limits_itself_before_the_first_byte(
         runpy.run_module(child.__package__, run_name="__main__")
 
     result = json.loads(capsys.readouterr().out)
-    assert result.keys() == ({"failure"} if not held else RECORDED["answers"][0]["payload"].keys())
-    assert limits[resource.RLIMIT_AS][0] <= 512 * 1024 * 1024
+    assert result == (
+        {"points": [RECORDED["answers"][0]["payload"]]} if held else {"failure": child.NOT_READY}
+    )
+    assert limits[resource.RLIMIT_AS][0] <= 300_000_000
     assert limits[resource.RLIMIT_CORE] == (0, 0)
+    assert stacks == [512 * 1024]

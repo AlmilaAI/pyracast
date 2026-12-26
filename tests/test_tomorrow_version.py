@@ -29,7 +29,6 @@ from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotSta
 from pyracast.method_forecasts.replay_reads import ReplayArms, replay_report, run_arm
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.status import export_inputs
-from pyracast.openmeteo import fetch
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.orchestration.delivery_health import DISPATCH_LAG, Window, check, listed
@@ -273,7 +272,7 @@ def test_every_day_reads_the_same_german_run_and_again_when_computed_anew(
         raise OpenMeteoError(NOT_READY, retryable=True)
 
     monkeypatch.setattr(morning_history, "_solar_answer", without_midnight)
-    monkeypatch.setattr(fetch, "read_run_apart", not_ready)
+    monkeypatch.setattr("pyracast.method_forecasts.morning_store.read_runs_apart", not_ready)
     monkeypatch.setattr(gate, "EVENING_STANDS_IN_FROM", TODAY)
     _keep_tomorrow(ensemble_run, evening_run, cloud_run)
     if its_centre_has_it:

@@ -62,6 +62,8 @@ COMPUTE_START_LIMIT = (TIME_LIMIT - COMPUTE_RESERVE).total_seconds()
 LAST_REQUEST_START = COMPUTE_START_LIMIT - PROVIDER_REQUEST.total_seconds()
 REQUEST_PREVIOUS = True
 
+type StoreReader = Callable[[Model, Point, datetime, int, Callable[[], float]], dict[str, object]]
+
 
 class RunOutcome(StrEnum):
     HELD = "held"
@@ -243,6 +245,7 @@ class Fetches:
     lease_deadline: Callable[[], datetime | None]
     clock: Callable[[], datetime]
     wait: Callable[[float], None]
+    read_store: StoreReader
     authorized: Callable[[], bool] | None = None
     blocked_until: datetime | None = None
     yielded: set[HistoryItem] = field(default_factory=set)
@@ -454,7 +457,11 @@ class Fetches:
         same_morning = result.buyer == AttemptBuyer.MORNING and result.slot_at == self.slot
         if not sent and not same_morning and result.outcome != AttemptOutcome.RATE_LIMITED:
             until = None
-        lacks_run = result.outcome in LACKS_RUN or result.weatherreceipt.outcome == NOT_READY
+        lacks_run = (
+            result.outcome in LACKS_RUN
+            or result.weatherreceipt.outcome == NOT_READY
+            or (self.road.road == Road.STORE and result.outcome == AttemptOutcome.TRANSIENT_FAILURE)
+        )
         return Observation(
             fault,
             until,
@@ -497,13 +504,16 @@ class Fetches:
         order = (self.road, item.model, self.point, item.window.start, item.window)
         if self.road.road == Road.DWD:
             return fetch_from_files(icon_answer, *order, now=self.clock, before_send=before_send)
-        return fetch_run(
-            *order,
-            now=self.clock,
-            before_send=before_send,
-            # The other half is left for the road after the store.
-            store_seconds=self._remaining() / 2,
-        )
+        if self.road.road == Road.STORE:
+            return fetch_from_files(
+                lambda model, point, run, hours: self.read_store(
+                    model, point, run, hours, self._remaining
+                ),
+                *order,
+                now=self.clock,
+                before_send=before_send,
+            )
+        return fetch_run(*order, now=self.clock, before_send=before_send)
 
     def _purchase(
         self, item: HistoryItem, days: tuple[date, ...], *, join: bool

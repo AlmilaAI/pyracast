@@ -10,7 +10,10 @@
   contract stay paid; the run keeps the host and the receipt the road. Paid readers exclude debug's free
   runs. Scrub keys from logs and reject echoes.
 - A process with its own time and memory limits reads the store (`src/pyracast/openmeteo/public_store`),
-  since damaged bytes can crash the decoder. A run it lacks is not ready, never absent.
+  since damaged bytes can crash the decoder. A live check shares one reading of a model run across
+  waiting points, including a new group if more points become due. Each point claims and settles its
+  own zero-weight receipt and publishes its own run. A run the store lacks is not ready, never absent.
+  A failed reading leaves the other models and the next road available.
 - Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.
   Paid operations (morning, steady-state satellite) keep a fifth; history, diagnostics and
   satellite backfill share the rest (backfill bypasses the monthly history guard and yields to morning work). The free road uses four fifths of its rolling
