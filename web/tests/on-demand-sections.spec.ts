@@ -396,6 +396,75 @@ async function routeTurkishSession(page: Page, account: AccountState) {
     );
 }
 
+test("loading the terms notice leaves the email change ready to submit", async ({
+    page,
+}) => {
+    await mockApi(page);
+    await page.route("**/api/auth/browser/v1/account/authenticators", (route) =>
+        route.fulfill({
+            json: {
+                status: 200,
+                data: [{ type: "totp" }, { type: "recovery_codes" }],
+            },
+        }),
+    );
+    const workspaces = Promise.withResolvers<void>();
+    await page.route("**/api/tenants/", async (route) => {
+        await workspaces.promise;
+        await route.fallback();
+    });
+    await page.route("**/api/auth/browser/v1/account/email", (route) => {
+        if (route.request().method() === "GET") return route.fallback();
+        expect(route.request().postDataJSON()).toEqual({
+            email: "new@example.test",
+        });
+        return route.fulfill({
+            status: 401,
+            json: {
+                status: 401,
+                meta: { is_authenticated: true },
+                data: {
+                    flows: [
+                        {
+                            id: "mfa_reauthenticate",
+                            types: ["totp", "recovery_codes"],
+                        },
+                    ],
+                },
+            },
+        });
+    });
+    const terms = await interceptScript(
+        page,
+        readingTexts("TermsNotice"),
+        "held",
+    );
+    try {
+        await page.goto("/app/account/", { waitUntil: "commit" });
+        const change = page.locator("details").filter({
+            has: page.getByText("Change email", { exact: true }),
+        });
+        await change.getByText("Change email", { exact: true }).click();
+        const address = change.getByLabel("New email address");
+        await address.focus();
+        await expect(address).toBeFocused();
+        workspaces.resolve();
+        await terms.reached;
+        await expect(
+            page.getByRole("button", { name: "Members", exact: true }),
+        ).toBeVisible();
+        await expect(address).toBeFocused();
+        await page.keyboard.insertText("new@example.test");
+        await change.getByRole("button", { name: "Send email code" }).click();
+        await expect(
+            change.getByLabel("Authenticator code or recovery code"),
+        ).toBeVisible();
+    } finally {
+        workspaces.resolve();
+        terms.release();
+    }
+});
+
 test("a Turkish visit loads only the Turkish catalogue", async ({
     page,
     baseURL,
