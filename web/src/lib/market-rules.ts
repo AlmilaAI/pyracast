@@ -302,5 +302,8 @@ export function checkedOnDay(
             ({ source }) => source.readOn,
         );
     });
-    return dates.toSorted()[0]!;
+    return dates.reduce(
+        (earliest, current) => (current < earliest ? current : earliest),
+        day,
+    );
 }
