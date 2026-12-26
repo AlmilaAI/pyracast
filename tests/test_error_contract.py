@@ -1023,6 +1023,7 @@ def test_csrf_refusal_outside_the_api_keeps_the_html_page() -> None:
 
 # Browsers send CSP violation reports without a CSRF token.
 REPORT_ROUTES = ("/api/csp-reports/",)
+COOKIELESS_MAIL_POST = "/api/forecast-email/one-click/1/"
 NAVIGATION_ROUTES = (
     f"{ALLAUTH}auth/provider/redirect",
     "/api/accounts/google/login/callback/",
@@ -1048,7 +1049,9 @@ def test_csrf_refusal_on_every_other_api_route_is_the_coded_body(mode: str) -> N
     client = Client(enforce_csrf_checks=True)
     client.force_login(User.objects.create_user(username="person"))
     refusals = {}
-    for path in sorted(set(api_routes()) - set(NAVIGATION_ROUTES) - set(REPORT_ROUTES)):
+    for path in sorted(
+        set(api_routes()) - set(NAVIGATION_ROUTES) - set(REPORT_ROUTES) - {COOKIELESS_MAIL_POST}
+    ):
         response = client.post(
             path,
             {},

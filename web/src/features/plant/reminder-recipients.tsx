@@ -18,7 +18,14 @@ import {
     answerLost,
     liftedInPlace,
 } from "@/lib/api/errors";
-import { ActionForm, CheckboxField, Select, useErrorMessage } from "@/ui/form";
+import { useRefresh } from "@/lib/api/query";
+import {
+    ActionForm,
+    AsyncButton,
+    CheckboxField,
+    Select,
+    useErrorMessage,
+} from "@/ui/form";
 import { Notice } from "@/ui/ui";
 import {
     controlsOf,
@@ -181,6 +188,7 @@ function RecipientProblems({
     addresses: Addresses;
 }) {
     const t = useTranslations("Reminders");
+    const stopped = new Set(addresses.stopped?.map(identity));
     return (
         <>
             {answer.state === "over_recipient_limit" && (
@@ -191,7 +199,10 @@ function RecipientProblems({
                 </Notice>
             )}
             {addresses.added
-                .filter((item) => !item.eligible)
+                .filter(
+                    (item) =>
+                        !item.eligible && !stopped.has(identity(item.address)),
+                )
                 .map((item, index) => (
                     <p key={index} className="fine">
                         {t("addsNoRecipient", { address: item.address })}
@@ -546,6 +557,46 @@ function RecipientSection({
     );
 }
 
+function StoppedRecipients({
+    addresses,
+    scope,
+}: {
+    addresses: string[];
+    scope: RegionScope;
+}) {
+    const t = useTranslations("Reminders");
+    const refresh = useRefresh();
+    return (
+        <section aria-label={t("stoppedRecipients")}>
+            <h3>{t("stoppedRecipients")}</h3>
+            <p className="fine">{t("resumeHint")}</p>
+            <ul className="member-list">
+                {addresses.map((address) => (
+                    <li key={address} className="workspace-member">
+                        <span>{address}</span>
+                        <AsyncButton
+                            variant="secondary"
+                            label={t("resumeAddress", { address })}
+                            onClick={async () => {
+                                await api.post(
+                                    "/api/tenants/{tenant_id}/regions/{region_id}/reminders/resume/",
+                                    {
+                                        path: scope,
+                                        body: { address },
+                                    },
+                                );
+                                await refresh.workspace(scope.tenant_id);
+                            }}
+                        >
+                            {t("resumeSending")}
+                        </AsyncButton>
+                    </li>
+                ))}
+            </ul>
+        </section>
+    );
+}
+
 export function ReminderEditor({
     answer,
     addresses,
@@ -671,6 +722,12 @@ export function ReminderEditor({
 
     return (
         <>
+            {!!addresses.stopped?.length && (
+                <StoppedRecipients
+                    addresses={addresses.stopped}
+                    scope={scope}
+                />
+            )}
             {!answer.hide_recipients && <VisibleRecipients answer={answer} />}
             <div ref={wrapper}>
                 <ActionForm

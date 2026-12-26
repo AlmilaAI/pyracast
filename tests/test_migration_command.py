@@ -122,15 +122,17 @@ def test_migrate_refuses_a_ledger_that_names_unknown_project_migrations(
 def test_the_plan_asks_a_precondition_once_every_earlier_migration_ran(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    (leaf,) = MigrationLoader(None).graph.leaf_nodes("accounts")
+
     def refuse(stored: StateApps, _: BaseDatabaseSchemaEditor) -> None:
         stored.get_model("accounts", "Tenant").objects.get()
 
     class Refusing(Migration):
-        dependencies: ClassVar[list[tuple[str, str]]] = [("accounts", "0001_initial")]
+        dependencies: ClassVar[list[tuple[str, str]]] = [leaf]
         operations: ClassVar[list[Operation]] = [Precondition(refuse)]
 
     class Later(Migration):
-        dependencies: ClassVar[list[tuple[str, str]]] = [("accounts", "0002_refusing")]
+        dependencies: ClassVar[list[tuple[str, str]]] = [("accounts", "9000_refusing")]
         operations: ClassVar[list[Operation]] = [Precondition(lambda *_: pytest.fail("asked"))]
 
     load_disk = MigrationLoader.load_disk
@@ -138,8 +140,8 @@ def test_the_plan_asks_a_precondition_once_every_earlier_migration_ran(
     def with_pending(loader: MigrationLoader) -> None:
         load_disk(loader)
         for migration in (
-            Refusing("0002_refusing", "accounts"),
-            Later("0003_later", "accounts"),
+            Refusing("9000_refusing", "accounts"),
+            Later("9001_later", "accounts"),
         ):
             loader.disk_migrations["accounts", migration.name] = migration
 

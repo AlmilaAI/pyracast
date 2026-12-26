@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from pyracast.accounts.retention import (
     end_expired_sessions,
     purge_closed_invitations,
+    purge_ended_support_visits,
     reclaim_abandoned_signups,
 )
 from pyracast.method_forecasts.stop_light import purge_old_light
@@ -46,4 +47,5 @@ RETENTION = (
     Retention("closed_invitations", timedelta(days=90), purge_closed_invitations),
     Retention("rendered_reminder_mail", timedelta(days=90), trim_rendered_mail),
     Retention("satellite_light", timedelta(days=150), purge_old_light),
+    Retention("ended_support_visits", timedelta(days=730), purge_ended_support_visits),
 )

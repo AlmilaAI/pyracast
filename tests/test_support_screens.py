@@ -11,6 +11,7 @@ from openpyxl import load_workbook
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, OutboundMail, Tenant, WorkspaceInvitation
+from pyracast.accounts.terms import TERMS_VERSION
 from pyracast.api.permissions import ROUTE_POLICIES, TENANT
 from pyracast.change_requests.models import ChangeRequest
 from pyracast.incidents.models import PlantIncident
@@ -81,6 +82,10 @@ def test_a_visit_reads_every_tenant_route_as_the_administrator_whether_editing_o
     route_reads = screens.route_reads()
     assert set(route_reads) == tenant_read_routes()
     mine = screens.paths()["mine"]
+    hidden = screens.paths()["hidden_email"]
+    ReminderSchedule.objects.filter(region_id=screens.second.region_id).update(
+        stopped_recipients=[ADDRESS]
+    )
     user = screens.admin
     if promote_author:
         Membership.objects.filter(tenant=screens.tenant, user=user).update(role="viewer")
@@ -111,7 +116,24 @@ def test_a_visit_reads_every_tenant_route_as_the_administrator_whether_editing_o
                         changed.add(key)
                         row[key] = personal[key]
             assert actual == expected, (editing, path)
+            if path == hidden:
+                assert actual["addresses"]["stopped"] == [ADDRESS]
         assert changed == set(personal)
+        terms = screens.paths()["terms"]
+        version = {"version": str(TERMS_VERSION)}
+        assert answer(visitor, terms, headers) == ({"version": None} if editing else version)
+        for path, body in (
+            (terms, version),
+            (hidden + "resume/", {"address": ADDRESS}),
+        ):
+            assert (
+                visitor.post(
+                    path, body, content_type="application/json", headers=headers
+                ).status_code
+                == 403
+            )
+        if not editing:
+            assert admin.post(terms, version, content_type="application/json").status_code == 204
 
 
 def test_a_visit_reads_forecast_email_addresses_settings_and_recorded_placements(

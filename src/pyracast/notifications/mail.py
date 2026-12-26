@@ -68,15 +68,20 @@ def _plain_message(
 
 def build_unavailable_message(
     delivery: NotificationDelivery, now: datetime
-) -> tuple[EmailMultiAlternatives, dict[str, str]]:
+) -> tuple[EmailMultiAlternatives, dict[str, object]]:
     existing = delivery.prepared_message
     if isinstance(existing, dict) and existing.get("format") == PreparedMessageFormat.PLAIN:
         payload = existing
     else:
         with translation.override(delivery.language):
             subject, body = unavailable_text(delivery, now)
-        payload = {"format": PreparedMessageFormat.PLAIN, "subject": subject, "body": body}
-    return _plain_message(delivery, payload), payload
+        payload = {
+            "format": PreparedMessageFormat.PLAIN,
+            "subject": subject,
+            "body": body,
+            "stop_footer": True,
+        }
+    return _plain_message(delivery, cast(dict[str, str], payload)), payload
 
 
 def _restore_message(

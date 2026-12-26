@@ -22,9 +22,14 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
   newer build serves, its next in-app navigation loads a full document after the leave guard asked about
   unsaved input.
 - Only customer accounts keep figures on the device, for a bounded number of plants; the server keeps nothing,
-  nor do platform accounts or support visits. A person's "off" mark or a session's "ended" mark refuses the
-  copy, and a copy no signed-in start confirmed within its lifetime is emptied. The worker repeats both rules:
-  change `web/src/lib/saved/store.ts` and `web/public/app/sw.js` together.
+  nor do platform accounts or support visits. Keeping starts automatically when the app opens in standalone
+  display mode, including on iOS. A browser tab needs an explicit on choice in Account settings. A tab
+  clears an older copy without that choice. The worker checks display mode in the window before showing
+  an installed-only copy and honours the account's off choice and session-end marks. The worker cannot
+  detect display mode on a navigation, so a copy without browser opt-in first gets a notice with one
+  hashed script to check the window. Saved page responses contain no scripts. A copy no signed-in
+  start confirmed within its lifetime is emptied. Change `web/src/lib/saved/store.ts` and
+  `web/public/app/sw.js` together.
 - A saved record without valid units shows the connection notice, never a guessed unit. A saved past day never
   shows an update time, and a stale-production notice names the latest usable day.
 - In-progress plant registration drafts (`web/src/features/portfolio/registration-draft.ts`) follow the same

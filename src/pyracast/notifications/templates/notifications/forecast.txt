@@ -1,4 +1,4 @@
-{% autoescape off %}{% if update_lead %}{{ update_lead }}{% for line in update_details %}
+{% load i18n %}{% autoescape off %}{% if update_lead %}{{ update_lead }}{% for line in update_details %}
 {{ line }}{% endfor %}
 
 {% endif %}{% if heading %}{{ heading }}
@@ -44,4 +44,8 @@
 
 --
 {{ footer }}{% if settings_url %}
-{{ settings_url }}{% endif %}{% endautoescape %}
+{{ settings_url }}{% endif %}
+{% if stop_url %}
+{{ recipient_notice }}
+{% translate "Privacy notice" %}: {{ privacy_url }}
+{% translate "Stop these emails" %}: {{ stop_url }}{% endif %}{% endautoescape %}

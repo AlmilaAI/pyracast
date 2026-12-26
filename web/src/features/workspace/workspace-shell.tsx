@@ -1,6 +1,6 @@
 "use client";
 import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import {
@@ -28,6 +28,8 @@ import {
     useApiList,
     useRefresh,
 } from "@/lib/api/query";
+import { isLanguage } from "@/i18n/language";
+import { publicPagePath } from "@/lib/public-paths";
 import { routes, screenOf, type Screen } from "@/lib/routes";
 import {
     confirmAnswer,
@@ -51,6 +53,10 @@ import { ReplaceDocument } from "@/features/session/replace-document";
 import { RecentDeletionProvider } from "@/features/trash/recent-deletion";
 import { chooseWorkspace, rememberWorkspace } from "./workspace-choice";
 import type { PaginatedTenantList } from "./workspace-opening";
+
+const TermsNotice = dynamic(() =>
+    import("./terms-notice").then((module) => module.TermsNotice),
+);
 
 const NewWorkspaceDialog = dynamic(() =>
     import("./new-workspace-dialog").then(
@@ -182,7 +188,7 @@ function DeviceWorkspace({
 }) {
     const { session } = useSessionState();
     const client = useQueryClient();
-    useSavedFigures(client, session);
+    useSavedFigures(client, session, !chosen || tenant !== undefined);
     useEffect(() => {
         if (chosen && tenant !== undefined) rememberWorkspace(tenant);
     }, [chosen, tenant]);
@@ -203,6 +209,8 @@ function Shell({
 }) {
     const t = useTranslations("Dashboard");
     const errors = useTranslations("Errors");
+    const locale = useLocale();
+    const language = isLanguage(locale) ? locale : "en";
     const navigate = useNavigate();
     const screen = screenOf(usePathname());
     const { session, changed } = useSessionState();
@@ -450,6 +458,9 @@ function Shell({
                     {screen !== "account" && <LanguageUnavailableNotice />}
                     {changed && <Notice>{errors("sessionChanged")}</Notice>}
                     <RefreshFailed resource={tenants} />
+                    {!visit && tenant?.role === "admin" && (
+                        <TermsNotice key={tenant.id} tenantId={tenant.id} />
+                    )}
                     {visit && workspace && (
                         <p className="eyebrow">{workspace.tenant.name}</p>
                     )}
@@ -527,6 +538,22 @@ function Shell({
                         </Workspace>
                     </WorkspaceCapabilities>
                 </main>
+                <footer className="app-footer">
+                    <nav aria-label={t("legalLinks")}>
+                        <a href={publicPagePath(language, "terms")}>
+                            {t("terms")}
+                        </a>
+                        <a href={publicPagePath(language, "privacy")}>
+                            {t("privacy")}
+                        </a>
+                        <a href={publicPagePath(language, "data-processing")}>
+                            {t("dataProcessing")}
+                        </a>
+                        <a href={publicPagePath(language, "contact")}>
+                            {t("contact")}
+                        </a>
+                    </nav>
+                </footer>
             </div>
             {!user.is_platform_account && creatingWorkspace && (
                 <NewWorkspaceDialog

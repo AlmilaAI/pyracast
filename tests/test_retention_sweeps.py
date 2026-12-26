@@ -24,6 +24,8 @@ from pyracast.notifications.models import (
     PreparedMessageKind,
 )
 from pyracast.notifications.outbox import purge_finished_mail, send_outbound_mail
+from pyracast.notifications.overview import reminder_overview
+from pyracast.notifications.recipients import delivery_recipient_count
 from pyracast.notifications.retention import trim_rendered_mail
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.models import DispatcherStatus
@@ -48,6 +50,7 @@ def test_the_retention_table_names_each_kind_of_row_with_its_period() -> None:
         "unused_comparisons": timedelta(0),
         "finished_mail": timedelta(days=7),
         "closed_invitations": timedelta(days=90),
+        "ended_support_visits": timedelta(days=730),
         "rendered_reminder_mail": timedelta(days=90),
         "satellite_light": timedelta(days=150),
     }
@@ -244,9 +247,7 @@ def delivery_at(
     return delivery
 
 
-def test_rendered_reminder_mail_of_ended_deliveries_is_trimmed_oldest_first_in_bounded_runs() -> (
-    None
-):
+def test_old_forecast_mail_loses_addresses_and_body_but_keeps_the_count() -> None:
     template = ready()
     sent = delivery_at(template, CUTOFF - timedelta(hours=2), NotificationDeliveryStatus.SENT)
     failed = delivery_at(
@@ -258,14 +259,21 @@ def test_rendered_reminder_mail_of_ended_deliveries_is_trimmed_oldest_first_in_b
     uncertain = delivery_at(
         template, CUTOFF - timedelta(hours=3), NotificationDeliveryStatus.UNCERTAIN
     )
-    recent = delivery_at(template, CUTOFF + timedelta(hours=1), NotificationDeliveryStatus.SENT)
+    recent = delivery_at(
+        template, CUTOFF + timedelta(hours=1), NotificationDeliveryStatus.SENT, recipient_count=1
+    )
+    # Earlier versions trimmed only the body.
+    NotificationDelivery.objects.filter(pk=failed.pk).update(prepared_message=None)
     rendered = NotificationDelivery.objects.filter(prepared_message__isnull=False)
+    count = delivery_recipient_count(sent)
 
     assert trim_rendered_mail(CUTOFF, 1) == 1
-    assert set(rendered.values_list("pk", flat=True)) == {failed.pk, uncertain.pk, recent.pk}
+    assert not uncertain.recipient_rows.exists()
+    assert set(rendered.values_list("pk", flat=True)) == {sent.pk, recent.pk}
+    assert trim_rendered_mail(CUTOFF, 1) == 1
     assert trim_rendered_mail(CUTOFF, 1) == 1
     assert trim_rendered_mail(CUTOFF, 1) == 0
-    assert set(rendered.values_list("pk", flat=True)) == {uncertain.pk, recent.pk}
+    assert set(rendered.values_list("pk", flat=True)) == {recent.pk}
     trimmed = NotificationDelivery.objects.get(pk=sent.pk)
     assert (
         trimmed.status,
@@ -274,7 +282,15 @@ def test_rendered_reminder_mail_of_ended_deliveries_is_trimmed_oldest_first_in_b
         trimmed.prepared_at,
         trimmed.prepared_message,
     ) == ("sent", "current", False, sent.prepared_at, None)
-    assert DeliveryRecipient.objects.filter(delivery=trimmed).count() == 1
+    assert not trimmed.recipient_rows.exists()
+    assert not failed.recipient_rows.exists()
+    assert recent.recipient_rows.count() == 1
+    assert trimmed.recipient_count == delivery_recipient_count(trimmed) == count == 1
+    history = reminder_overview(template.schedule, NOW, administrator=True).deliveries
+    shown = next(row for row in history if row.id == trimmed.pk)
+    assert (shown.recipient_count, shown.recipients, shown.recipient_roles) == (1, None, None)
+    visible = next(row for row in history if row.id == recent.pk)
+    assert (visible.recipient_count, visible.recipients) == (1, ["a@example.com"])
 
 
 def test_trimming_a_sent_forecast_keeps_both_issues_and_the_forecast_kind(

@@ -47,6 +47,7 @@ Deleting, restoring and purging a plant with its location (`src/pyracast/trash.p
   produced, what stopped it, what was forecast for it and the emails with those forecasts. The plant, its facts,
   codes and meter connection, its users, history and the shared weather stay; admin history keeps the counts.
 - Only an approved plant of an internal workspace is emptied, and none with an offer, a comparison sent or about to leave,
-  or an email that went to an address of neither a member nor a platform administrator.
+  or an email that went to an address of neither a member nor a platform administrator. A retained count
+  also prevents a reset when the forecast email had recipients whose addresses have since been purged.
 - A calculation that is running finds its row gone and stores nothing. A connected meter fills the readings
   again, otherwise the file is uploaded; forecast and email resume the next morning. Past days wait for a request.

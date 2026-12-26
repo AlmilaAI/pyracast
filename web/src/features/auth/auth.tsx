@@ -7,7 +7,7 @@ import { authRequest, type AuthData, type AuthResult } from "@/lib/auth-api";
 import { usePasskeySupport } from "@/lib/passkeys";
 import { loadSession, signOut, useSessionState } from "@/lib/session-client";
 import { isLanguage } from "@/i18n/language";
-import { publicPath } from "@/lib/public-metadata";
+import { publicPagePath } from "@/lib/public-paths";
 import {
     addressWithout,
     appQuery,
@@ -28,7 +28,6 @@ import { usePasskeyAutofill } from "./passkey-autofill";
 import { LanguageSelect } from "@/ui/language-select";
 import { clearWorkspaceInvitation } from "@/features/workspace/workspace-invitation";
 import { LaunchCard } from "@/features/session/app-root";
-import { AuthFields } from "./steps/auth-fields";
 import { AuthStory } from "./steps/auth-story";
 import {
     isPending,
@@ -41,6 +40,8 @@ import {
 import { ResendCode } from "./steps/resend-code";
 import { LeaveStage, RefusalStage, StageGuide } from "./steps/stage";
 import { submitAuth } from "./steps/submit";
+
+import AuthFields from "./steps/auth-fields";
 
 type ProviderCompletion = "signedIn" | "pending" | "refused";
 
@@ -388,6 +389,7 @@ export function Auth({
                                 >
                                     <AuthFields
                                         mode={mode}
+                                        language={language}
                                         invitationToken={invitationToken}
                                         socialEmail={socialEmail}
                                         showPassword={showPassword}
@@ -435,13 +437,21 @@ export function Auth({
                         aria-label={t("publicLinks")}
                         className="auth-public-links"
                     >
-                        <a href={publicPath(language, "home")}>
+                        <a href={publicPagePath(language, "home")}>
                             {t("homepage")}
                         </a>{" "}
-                        <a href={publicPath(language, "privacy")}>
+                        <a href={publicPagePath(language, "terms")}>
+                            {t("terms")}
+                        </a>{" "}
+                        <a href={publicPagePath(language, "privacy")}>
                             {t("privacy")}
                         </a>{" "}
-                        <a href={publicPath(language, "terms")}>{t("terms")}</a>
+                        <a href={publicPagePath(language, "data-processing")}>
+                            {t("dataProcessing")}
+                        </a>{" "}
+                        <a href={publicPagePath(language, "contact")}>
+                            {t("contact")}
+                        </a>
                     </nav>
                 </section>
             </div>

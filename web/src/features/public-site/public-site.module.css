@@ -299,7 +299,7 @@
 .legalHeader {
     max-width: 48rem;
     margin-top: var(--space-10);
-    margin-bottom: var(--space-12);
+    margin-bottom: var(--space-8);
 }
 .legalHeader .eyebrow {
     margin-bottom: var(--space-4);
@@ -323,8 +323,15 @@
     border-top: 1px solid var(--line);
     padding-top: var(--space-8);
 }
+.legalLayoutSingle {
+    max-width: 48rem;
+    border-top: 1px solid var(--line);
+    padding-top: var(--space-8);
+}
 .contents {
     align-self: start;
+    position: sticky;
+    top: var(--space-8);
 }
 .site .contents h2 {
     font-size: 0.85rem;
@@ -376,7 +383,7 @@
     border-top: 1px solid var(--line);
 }
 .site .legalContact a,
-.site .legalSection p a {
+.site .legalSection :is(p, li, dd, th, td) a {
     color: var(--article-link);
     text-decoration: underline;
     text-underline-offset: 3px;
@@ -437,6 +444,9 @@
     .legalLayout {
         grid-template-columns: 1fr;
         gap: var(--space-10);
+    }
+    .contents {
+        position: static;
     }
     .legalHeader {
         margin-top: var(--space-6);

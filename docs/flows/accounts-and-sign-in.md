@@ -65,3 +65,13 @@ limits: `src/pyracast/settings.py`.
 - Connecting needs a fresh confirmation before the redirect and again at completion. An identity can be
   removed only while a usable password with a verified address, or an identity of an enabled provider,
   remains.
+
+## Terms of use
+
+- The sign-up form shows the terms and a separate privacy link. The code email carries both links.
+- The account records the version, time and action. A workspace administrator can read and accept the
+  current version from the workspace bar while continuing to work. Anonymising an account preserves
+  this record under its anonymised account ID.
+- For a future change, publish the dated terms and notify workspace administrators by email at least
+  30 days before it applies. Update the version with the published date so the in-app notice appears
+  in the same release. A change to an existing customer's disadvantage requires acceptance.

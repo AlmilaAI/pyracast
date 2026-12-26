@@ -119,6 +119,7 @@ def test_the_administrator_reads_the_addresses() -> None:
         Membership.objects.filter(tenant=system.tenant).values_list("user__email", "pk")
     )
     assert body["addresses"] == {
+        "stopped": [],
         "recipients": ["ops@example.com"],
         "workspace_recipients": ["admin@example.com", "viewer@example.com"],
         "members": [

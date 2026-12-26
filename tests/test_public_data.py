@@ -9,6 +9,7 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.plants.serializers import projected
 from tests.support.domain import NOW
 from tests.support.method_email import TOMORROW, enroll_reminder, issue
+from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.notifications import SLOT, attached_sheet, configured, prepare_without_wait
 
 
@@ -25,6 +26,7 @@ def test_projection_keeps_a_stored_part_that_is_null() -> None:
 
 @pytest.mark.django_db(transaction=True)
 def test_saved_forecast_email_hides_the_provider_in_all_alternatives(
+    fixed_stop_token: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, _ = configured()
