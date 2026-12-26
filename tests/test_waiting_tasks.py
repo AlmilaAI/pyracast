@@ -245,7 +245,7 @@ def test_other_open_invoices_keep_owners_in_one_workspace_apart(operator: User, 
             operator,
             firm,
             plant=plant_of(firm, "Third", latitude=41),
-            legal_name="SAHİP A ENERJİ A.Ş.",  # noqa: RUF001 -- Turkish copy.
+            legal_name="SAHİP A ENERJİ A.Ş.",
         ),
     ]
     for number, offer in enumerate(offers, 1):

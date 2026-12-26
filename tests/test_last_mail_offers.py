@@ -610,7 +610,7 @@ def test_accepting_a_typed_offer_locks_its_single_plant_across_renames(
     assert offer.plant_id is None
 
     answer(operator, offer.mail, OfferAnswer.ACCEPTED, TODAY)
-    offer.refresh_from_db()
+    offer = Offer.objects.get(pk=offer.pk)
     assert offer.plant_id == plant.pk
     assert offer.typed_firm_key == ""
     write_invoice(operator, offer, "PYR-1", TODAY, date(2027, 1, 24))
@@ -619,6 +619,7 @@ def test_accepting_a_typed_offer_locks_its_single_plant_across_renames(
     # Rename the registered plant; stop check and second offers still find the acceptance.
     Plant.objects.filter(pk=plant.pk).update(name="Yeni Ad GES")
     Region.objects.filter(pk=plant.region_id).update(name="Yeni Ad GES")
+    plant.refresh_from_db()
     with pytest.raises(ConflictError, match=offer.number):
         turn_off_tonight(Platform(operator), plant.region_id, ASKED)
     with pytest.raises(ConflictError, match=offer.number):
@@ -645,10 +646,10 @@ def test_correcting_a_typed_acceptance_restores_its_typed_key(operator: User, fi
     set_review_status(plant.region, RegionStatus.APPROVED, now=NOON)
     offer = sent_offer(operator, typed_firm(operator, firm.name.upper()))
     answer(operator, offer.mail, OfferAnswer.ACCEPTED, TODAY)
-    offer.refresh_from_db()
+    offer = Offer.objects.get(pk=offer.pk)
     assert offer.plant_id == plant.pk
 
     answer(operator, offer.mail, OfferAnswer.DECLINED)
-    offer.refresh_from_db()
+    offer = Offer.objects.get(pk=offer.pk)
     assert offer.plant_id is None
     assert offer.typed_firm_key != ""
