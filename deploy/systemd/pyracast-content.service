@@ -35,6 +35,8 @@ MemoryDenyWriteExecute=true
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
+# tarfile asks for each file's owner when it runs as root; without a capability it can only keep it.
+SystemCallFilter=@chown
 Nice=10
 MemoryMax=128M
 CPUQuota=50%

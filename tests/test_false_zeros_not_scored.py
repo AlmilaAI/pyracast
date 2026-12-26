@@ -339,19 +339,11 @@ def test_day_ahead_accuracy_names_the_hours_it_leaves_out(series_reads: SeriesRe
     _outage(read, _at(read, -1, 10), _at(read, -1, 11))
 
     report = json.loads(_report(read, "day_ahead_accuracy", day, "--json"))
-    [scores] = report["days"]
-    every = scores["variants"]["settlement_all_hours"]
-    for meter in ("settlement", "provisional"):
-        left = scores["variants"][f"{meter}_without_outages"]
-        assert left["hours"] == every["hours"] - 4
-        assert left["forecast_error_mwh"] == 0
-    assert every["forecast_error_mwh"] == 3 * 70 + 50
-    assert report["hours_left_out"] == {
-        f"{meter}_without_outages": {"outage": 1, "curtailed": 1, "false_zero": 2}
-        for meter in ("settlement", "provisional")
-    }
+    bid = report["decisions"]["12:30"]
+    assert bid["forecast"]["forecast"]["mae_mwh"] == 0
+    assert bid["hours_left_out"] == {"outage": 1, "curtailed": 1, "false_zero": 2}
     text = _report(read, "day_ahead_accuracy", day)
-    assert text.count("Hours left out: 1 outage, 1 curtailed, 2 false zero") == 2
+    assert text.count("Hours left out · 1 outage, 1 curtailed, 2 false zero") == 2
 
 
 def test_an_hour_that_no_figure_could_count_is_not_named_as_left_out(
@@ -364,13 +356,12 @@ def test_an_hour_that_no_figure_could_count_is_not_named_as_left_out(
 
     _issued(read, -1, time(9, 50))
     report = json.loads(_report(read, "day_ahead_accuracy", day, "--json"))
-    assert report["hours_left_out"] == {
-        "provisional_without_outages": {"curtailed": 1, "false_zero": 3}
-    }
+    assert report["decisions"]["12:30"]["hours_left_out"] == {"curtailed": 1, "false_zero": 3}
 
 
 def test_a_report_that_leaves_no_hour_out_says_nothing_of_it(series_reads: SeriesReads) -> None:
     _issued(series_reads, -1, time(9, 50))
     day = local_day(-1)
     assert "left out" not in _report(series_reads, "day_ahead_accuracy", day)
-    assert "hours_left_out" not in _report(series_reads, "day_ahead_accuracy", day, "--json")
+    report = json.loads(_report(series_reads, "day_ahead_accuracy", day, "--json"))
+    assert all(not result["hours_left_out"] for result in report["decisions"].values())

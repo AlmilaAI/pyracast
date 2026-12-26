@@ -2,6 +2,7 @@
 import { useTranslations } from "next-intl";
 import { useCallback, useState } from "react";
 import { OutageApproval } from "./outage-approval";
+import { DbpNoticeNote } from "./dbp-notice";
 import type { ApprovalLink } from "./loss-placement";
 import { DisplayError } from "@/lib/api/errors";
 import { useFormat } from "@/lib/format/use-format";
@@ -206,6 +207,7 @@ export function OutageCard({
                 )}
             {outage.notes && <p>{outage.notes}</p>}
             <LossRecord outage={outage} timezone={timezone} />
+            {outage.dbp_notice && <DbpNoticeNote outage={outage} />}
             {configurationChanged && (
                 <Notice>{t("configurationChanged")}</Notice>
             )}

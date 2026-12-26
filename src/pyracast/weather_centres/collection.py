@@ -86,6 +86,7 @@ _BID_ROADS = {
 MORNING_WAIT = timedelta(minutes=4)
 LEAST_SECONDS = 20
 HISTORY_TURN_SECONDS = 100
+PAID_WEATHERNEXT_READ_LIMIT = 6
 # Sources publish late by hours, never by days.
 GAP_AFTER = timedelta(days=2)
 # From the latest end of a reading: old runs have their turn, and the source its rest.
@@ -564,12 +565,12 @@ def _read_weathernext(
 
 def _from_the_paid_service(run: Run, points: Points, paid_meter: PaidMeter) -> list[CentreRun]:
     purpose = f"weathernext:{run.job}"
-    # Leave room for one stale copy while the paid servers switch to the named run.
+    # The paid servers switch to the named run at different times.
     if (
         WeatherReceipt.objects.filter(
             purpose=purpose, exchange_kind=ExchangeKind.ENSEMBLE, possible_transmission=True
         ).count()
-        >= 2
+        >= PAID_WEATHERNEXT_READ_LIMIT
     ):
         return []
     access = configured_access()

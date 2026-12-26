@@ -799,6 +799,30 @@ def comparison_issues_by_id(
     return qs.only(*_COMPARISON_FIGURE_FIELDS).in_bulk(ids)
 
 
+@dataclass(frozen=True, slots=True)
+class LiveIssue:
+    issue: MethodIssue
+    is_morning: bool
+    versions: tuple[MethodIssueVersion, ...]
+
+
+def live_issues_with_versions(
+    plant_id: int, first: date, last: date, *, known_by: datetime
+) -> tuple[LiveIssue, ...]:
+    issues = list(
+        _eligible_issues(plant_id, known_by)
+        .filter(issue_at_current_location(), target_date__range=(first, last))
+        .annotate(is_morning=of_the_morning())
+        .only(*_COMPARISON_FIGURE_FIELDS, "reference_at")
+        .order_by("-reference_at", "-slot_at", "-issued_at", "-pk")
+    )
+    versions = _version_rows(plant_id, [issue.pk for issue in issues], known_by, whole=True)
+    return tuple(
+        LiveIssue(issue, bool(issue.is_morning), tuple(versions.get(issue.pk, ())))
+        for issue in issues
+    )
+
+
 def day_ahead_issues(
     plant_id: int,
     cutoffs: Mapping[date, datetime],

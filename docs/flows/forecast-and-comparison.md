@@ -65,4 +65,5 @@
   columns.
 - Unlicensed 15-minute plants without a link compare quarters when data and `"15"` payloads exist;
   mixed ranges aggregate to 60 minutes.
-- Operator/lab reads cut off at 12:00 (`src/pyracast/method_forecasts/as_issued_reads.py`).
+- `day_ahead_accuracy` scores hourly misses at the prior day's 09:00 mail, 12:30 bid and 15:30 plan decisions.
+  It pairs First KGÜP and refresh gains on matching hours, and marks recalculations as missing.

@@ -174,7 +174,7 @@ def test_the_paid_service_brings_the_run_that_the_files_still_lack(
     assert bool(service.requests) == bool(road)
 
 
-def test_a_wrong_paid_run_has_a_bounded_cost_for_the_day(
+def test_a_wrong_paid_run_costs_eighteen_units_for_one_point_in_a_day(
     service: WeatherNextService,
     at: Callable[[datetime], None],
     pyracast_logs: pytest.LogCaptureFixture,
@@ -187,9 +187,9 @@ def test_a_wrong_paid_run_has_a_bounded_cost_for_the_day(
         deliver(BID_RUN)
 
     assert not CentreRun.objects.exists()
-    assert len(service.requests) == 6
-    assert WeatherUsage.objects.get().billed_weight == 6
-    assert pyracast_logs.text.count("reason=daylight_zero") == 2
+    assert len(service.requests) == 18
+    assert WeatherUsage.objects.get().billed_weight == 18
+    assert pyracast_logs.text.count("reason=daylight_zero") == 6
     assert "39.05" not in pyracast_logs.text
 
 
@@ -436,8 +436,9 @@ def test_numbers_of_the_evening_under_the_name_of_dawn_are_asked_again(
     service.notes = [note_of(EVENING_RUN)]
     deliver(EVENING_RUN)
     service.notes = [note_of(DAWN_RUN)]
-    deliver(DAWN_RUN)
-    assert [row.starts_at for row in CentreRun.objects.all()] == [EVENING_RUN.starts_at]
+    for _ in range(5):
+        deliver(DAWN_RUN)
+        assert [row.starts_at for row in CentreRun.objects.all()] == [EVENING_RUN.starts_at]
     assert "source=WEATHERNEXT" in pyracast_logs.text
     assert "code=provider_run_not_ready" in pyracast_logs.text
 
