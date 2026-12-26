@@ -8,6 +8,8 @@ The marketing, legal and market-law pages: `web/src/features/public-site`,
 - The front page loads the licensed directory on focus. Only the name, EIC and province are public.
   Its 10 MW illustration uses a city centre and a clear sky. The range and comparison examples never use
   a selected plant’s measurements, plan, equipment or forecast.
+  The two finders share one choice. Only the sign-up link for that choice saves its EIC in tab storage.
+  The timeline and panorama use the page-only stylesheet in `web/public/solar/scenes.css`.
 - After each renewal of `src/pyracast/plants/known_plants/known_plants.json`, run
   `node --import ./web/content-tools/register.mjs web/content-tools/licensed-plants.ts` from the root to
   refresh `web/src/features/public-site/licensed-plants.json` with the names, codes and provinces of

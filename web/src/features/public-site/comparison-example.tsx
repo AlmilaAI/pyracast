@@ -1,118 +1,170 @@
 "use client";
 import { useState } from "react";
-import styles from "./home.module.css";
 import { clock } from "./solar";
+import styles from "./home.module.css";
 
-const clear = [
-    0, 0, 0, 0, 0, 0, 0, 0.6, 2.3, 4.4, 6.3, 7.6, 8.2, 8, 7, 5.2, 3.1, 1.2, 0.1,
-    0, 0, 0, 0, 0,
+import { clearDay as clear } from "./example-day";
+const schedule = [0, 0.5, 2.1, 4, 5.9, 7, 7.8, 7.6, 6.7, 5, 2.8, 1.1, 0, 0];
+const actual = [0, 0.5, 2.5, 4.6, 6.1, 7.8, 8.1, 7.7, 7.2, 4.9, 3.3, 1.1, 0, 0];
+const cloudy = [
+    [0, 0.5, 2.2, 3.8, 2.4, 5.8, 7.3, 6.9, 4.3, 4.9, 2.6, 0.9, 0.1, 0],
+    [0, 0.6, 2, 4.2, 2.2, 6.1, 6.6, 2.1, 3.8, 5.1, 1.2, 0.8, 0, 0],
+    [0, 0.5, 2, 3.6, 3.4, 6.2, 7.6, 7.4, 5.5, 4.6, 2.7, 1, 0, 0],
 ];
+const stop = (values: number[]) =>
+    values.map((value, i) => (i >= 7 ? 0 : value));
+const cases = [
+    [clear, actual, schedule],
+    cloudy,
+    [stop(clear), stop(actual), schedule],
+];
+const last = clear.length - 1;
+const percent = (index: number) => (100 * index) / last + "%";
+const points = (values: number[]) =>
+    values.map((v, i) => i * 10 + "," + (100 - v * 10)).join(" ");
+
 export function ComparisonExample({ tr }: { tr: boolean }) {
     const [scenario, select] = useState(1);
-    const [hour, inspect] = useState(13);
-    const forecast = clear.map((value, i) =>
-        scenario === 2 && i >= 13 ? 0 : value,
-    );
-    const actual = forecast.map((value, i) =>
-        scenario === 1 && i === 13 ? 2.1 : value * (1 + Math.sin(i) * 0.06),
-    );
-    const series = [forecast, actual, clear.map((value) => value * 0.92)];
+    const [index, inspect] = useState(7);
+    const series = cases[scenario]!;
     const labels = tr
         ? ["Tahmin", "Gerçek üretim", "İlk KGÜP"]
         : ["Forecast", "Actual output", "First schedule"];
     const days = tr
         ? ["Açık gün", "Bulutlu gün", "Arızalı gün"]
         : ["Clear day", "Cloudy day", "Outage"];
+    const period = clock((6 + index) * 60) + "–" + clock((7 + index) * 60);
+    const energy = (i: number) =>
+        series[i]![index]!.toFixed(1).replace(".", tr ? "," : ".");
     return (
         <div className={styles.example} data-nosnippet="">
-            <h3>{tr ? "Örnek santral" : "Example plant"}</h3>
-            <div className={styles.choices}>
-                {days.map((title, i) => (
-                    <button
-                        key={title}
-                        type="button"
-                        aria-pressed={scenario === i}
-                        onClick={() => {
-                            select(i);
-                            inspect(13);
-                        }}
-                    >
-                        {title}
-                    </button>
-                ))}
-            </div>
-            <div className={styles.chart}>
-                <svg
-                    viewBox="0 0 240 100"
-                    preserveAspectRatio="none"
-                    aria-hidden="true"
-                >
-                    {series.map((line, index) => (
-                        <polyline
-                            key={labels[index]}
-                            points={line
-                                .map(
-                                    (v, i) =>
-                                        i * 10 +
-                                        5 +
-                                        "," +
-                                        (100 - v * 10).toFixed(1),
-                                )
-                                .join(" ")}
-                        />
+            <div className={styles.tools}>
+                <strong>{tr ? "Örnek santral" : "Example plant"}</strong>
+                <div className={styles.choices}>
+                    {days.map((day, i) => (
+                        <button
+                            key={day}
+                            type="button"
+                            aria-pressed={i === scenario}
+                            onClick={() => select(i)}
+                        >
+                            {day}
+                        </button>
                     ))}
-                </svg>
-                <div
-                    className={styles.cursor}
-                    style={{ left: ((hour + 0.5) / 24) * 100 + "%" }}
-                />
-                <input
-                    type="range"
-                    min={0}
-                    max={23}
-                    value={hour}
-                    aria-label={tr ? "Karşılaştırma saati" : "Comparison hour"}
-                    aria-valuetext={clock(hour * 60)}
-                    onChange={(e) => inspect(e.target.valueAsNumber)}
-                />
+                </div>
             </div>
-            <div className={styles.hours}>
-                <span>00</span>
-                <span>06</span>
-                <span>12</span>
-                <span>18</span>
-                <span>24</span>
-            </div>
-            <strong className={styles.period}>
-                {clock(hour * 60)}–{clock((hour + 1) * 60)}
-            </strong>
-            <dl>
-                {labels.map((title, i) => (
-                    <div key={title}>
-                        <dt>{title}</dt>
-                        <dd>
-                            {series[i]![hour]!.toFixed(1).replace(
-                                ".",
-                                tr ? "," : ".",
-                            )}{" "}
-                            MWh
-                        </dd>
+            <div className={styles.analysis}>
+                <div className={styles.graph}>
+                    <div className={styles.chart}>
+                        {[0, 2, 4, 6, 8, 10].map((v) => (
+                            <span
+                                aria-hidden="true"
+                                className={styles.tick}
+                                key={v}
+                                style={{ bottom: v * 10 + "%" }}
+                            >
+                                {v}
+                            </span>
+                        ))}
+                        <svg
+                            viewBox="0 0 130 100"
+                            aria-hidden="true"
+                            preserveAspectRatio="none"
+                        >
+                            <polygon points={points(series[1]!)} />
+                            {series.map((line, i) => (
+                                <polyline
+                                    key={labels[i]}
+                                    points={points(line)}
+                                />
+                            ))}
+                        </svg>
+                        <div
+                            className={styles.cursor}
+                            style={{ left: percent(index) }}
+                        >
+                            {series.map((line, i) => (
+                                <i
+                                    key={labels[i]}
+                                    style={{ bottom: line[index]! * 10 + "%" }}
+                                />
+                            ))}
+                        </div>
+                        <input
+                            type="range"
+                            min={0}
+                            max={last}
+                            value={index}
+                            aria-label={
+                                tr ? "Karşılaştırma saati" : "Comparison hour"
+                            }
+                            aria-valuetext={
+                                period +
+                                ", " +
+                                labels
+                                    .map(
+                                        (label, i) =>
+                                            label + " " + energy(i) + " MWh",
+                                    )
+                                    .join(", ")
+                            }
+                            onChange={(e) => inspect(e.target.valueAsNumber)}
+                            onPointerMove={(e) => {
+                                if (e.pointerType !== "mouse" || e.buttons)
+                                    return;
+                                const rect =
+                                    e.currentTarget.parentElement!.getBoundingClientRect();
+                                inspect(
+                                    Math.max(
+                                        0,
+                                        Math.min(
+                                            last,
+                                            Math.round(
+                                                (last *
+                                                    (e.clientX - rect.left)) /
+                                                    rect.width,
+                                            ),
+                                        ),
+                                    ),
+                                );
+                            }}
+                        />
                     </div>
-                ))}
-            </dl>
+                    <div className={styles.hours} aria-hidden="true">
+                        {clear.map((_, i) => (
+                            <span key={i}>
+                                {String(6 + i).padStart(2, "0")}
+                            </span>
+                        ))}
+                    </div>
+                </div>
+                <div className={styles.numbers}>
+                    <strong>{period}</strong>
+                    <dl>
+                        {labels.map((label, i) => (
+                            <div key={label}>
+                                <dt>{label}</dt>
+                                <dd>
+                                    {energy(i)} <small>MWh</small>
+                                </dd>
+                            </div>
+                        ))}
+                    </dl>
+                </div>
+            </div>
             <p>
                 {
-                    [
-                        tr
-                            ? "Üretim gün boyu tahmine yakın kaldı."
-                            : "Output tracked the forecast throughout the day.",
-                        tr
-                            ? "Saat 13.00’te beklenmeyen bulutlar üretimi düşürdü."
-                            : "Unexpected cloud cut output at 13:00.",
-                        tr
-                            ? "Saat 13.00’te başlayan duruş girilince tahmin sıfıra indi."
-                            : "After the outage was logged, the forecast fell to zero from 13:00.",
-                    ][scenario]
+                    (tr
+                        ? [
+                              "Üretim gün boyu tahmine yakın kaldı.",
+                              "10:00’daki düşüşü öngördük. 13:00’te bulutlar beklediğimizden daha yoğundu.",
+                              "13:00’te başlayan duruş girilince o saatten itibaren tahmin sıfıra indi.",
+                          ]
+                        : [
+                              "Output closely followed the forecast all day.",
+                              "We anticipated the dip at 10:00. Cloud cover was heavier than expected at 13:00.",
+                              "Once the outage was recorded, the forecast fell to zero from 13:00.",
+                          ])[scenario]
                 }
             </p>
         </div>

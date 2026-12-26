@@ -43,6 +43,9 @@ export const appWindowColour = brand.forest;
 export const socialImageSpacing = { page: "54px 62px", title: 48 };
 
 export const landscapePaint = {
+    sunset: "#b97576",
+    afterglow: "#ffc078",
+    moon: "#ffebac",
     midnight: "#0d2537",
     paper: "#f9f8ef",
     dusk: "#19374e",

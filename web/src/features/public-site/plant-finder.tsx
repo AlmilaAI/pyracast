@@ -9,13 +9,16 @@ type Directory =
 
 export function PlantFinder({
     tr,
+    closing = false,
     chosen,
     choose,
 }: {
     tr: boolean;
+    closing?: boolean;
     chosen: Plant | null;
     choose: (plant: Plant | null) => void;
 }) {
+    const id = closing ? "last-plant" : "plant";
     const [directory, setDirectory] = useState<Directory>({ status: "idle" });
     const [query, setQuery] = useState("");
     const [open, setOpen] = useState(false);
@@ -40,10 +43,10 @@ export function PlantFinder({
         choose(plant);
         setOpen(false);
         setActive(-1);
-        setQuery(plant.name + " · " + plant.province);
+        setQuery("");
     }
     return (
-        <div className={styles.finder} id="find">
+        <div className={styles.finder}>
             <div
                 className={styles.search}
                 onBlur={(event) => {
@@ -51,7 +54,7 @@ export function PlantFinder({
                         setOpen(false);
                 }}
             >
-                <label htmlFor="plant">{label}</label>
+                <label htmlFor={id}>{label}</label>
                 <div className={styles.field}>
                     <svg
                         width="22"
@@ -66,15 +69,15 @@ export function PlantFinder({
                         <path d="M15 15l7 7" />
                     </svg>
                     <input
-                        id="plant"
+                        id={id}
                         type="text"
                         role="combobox"
                         aria-expanded={visible}
-                        aria-controls="plants"
+                        aria-controls={id + "s"}
                         aria-autocomplete="list"
                         aria-activedescendant={
                             visible && matches[active]
-                                ? "result-" + active
+                                ? id + "-" + active
                                 : undefined
                         }
                         autoComplete="off"
@@ -83,7 +86,11 @@ export function PlantFinder({
                                 ? "Santral adı veya EIC kodu"
                                 : "Plant name or EIC code"
                         }
-                        value={query}
+                        value={
+                            chosen
+                                ? chosen.name + " · " + chosen.province
+                                : query
+                        }
                         onFocus={(event) => {
                             event.target.select();
                             if (!chosen) load();
@@ -115,13 +122,13 @@ export function PlantFinder({
                                 setOpen(true);
                                 requestAnimationFrame(() =>
                                     document
-                                        .getElementById("result-" + next)
+                                        .getElementById(id + "-" + next)
                                         ?.scrollIntoView({ block: "nearest" }),
                                 );
                             }
                         }}
                     />
-                    {query && (
+                    {(query || chosen) && (
                         <button
                             type="button"
                             aria-label={tr ? "Temizle" : "Clear"}
@@ -130,7 +137,7 @@ export function PlantFinder({
                                 setQuery("");
                                 setActive(-1);
                                 load();
-                                document.getElementById("plant")?.focus();
+                                document.getElementById(id)?.focus();
                             }}
                         >
                             ×
@@ -143,7 +150,7 @@ export function PlantFinder({
                         !visible && !(open && directory.status === "failed")
                     }
                 >
-                    <div role="listbox" id="plants" aria-label={label}>
+                    <div role="listbox" id={id + "s"} aria-label={label}>
                         {visible &&
                             matches.map((plant, index) => (
                                 <button
@@ -151,7 +158,7 @@ export function PlantFinder({
                                     tabIndex={-1}
                                     key={plant.eic}
                                     role="option"
-                                    id={"result-" + index}
+                                    id={id + "-" + index}
                                     aria-selected={index === active}
                                     onMouseDown={(e) => e.preventDefault()}
                                     onClick={() => pick(plant)}

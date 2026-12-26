@@ -8,6 +8,8 @@ import { homeCopy, type PublicLanguage } from "./home-copy";
 import { operatorDetails } from "./legal-copy";
 import { SiteShell } from "./site-shell";
 import { ComparisonExample } from "./comparison-example";
+import { MarketDay } from "./market-day";
+import { Panorama } from "./panorama";
 import { Opening } from "./opening";
 import countries from "./countries.json";
 import { konya } from "./places";
@@ -26,9 +28,9 @@ function Guides() {
     if (!bundle?.articles.length) return null;
     const today = plantDay("Europe/Istanbul");
     return (
-        <section className={styles.split}>
+        <section>
             <h2>Rehberler</h2>
-            <div className={styles.rows}>
+            <div className={styles.questions}>
                 {bundle.articles.slice(0, 3).map(({ meta }) => (
                     <a key={meta.path} href={meta.path}>
                         {withFigures(
@@ -45,21 +47,6 @@ function Guides() {
     );
 }
 
-function Workflow({ title, rows }: { title: string; rows: string[][] }) {
-    return (
-        <div className={styles.split}>
-            <h2>{title}</h2>
-            <div className={styles.rows}>
-                {rows.map(([heading, text]) => (
-                    <article key={heading}>
-                        <h3>{heading}</h3>
-                        <p>{text}</p>
-                    </article>
-                ))}
-            </div>
-        </div>
-    );
-}
 export async function HomePage({ language }: { language: PublicLanguage }) {
     const copy = homeCopy[language];
     const tr = language === "tr";
@@ -68,11 +55,38 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
     return (
         <SiteShell language={language}>
             <main id="main-content" tabIndex={-1} className={styles.home}>
+                <link
+                    rel="stylesheet"
+                    href={
+                        "/solar/scenes.css?v=" +
+                        (process.env.NEXT_PUBLIC_APP_BUILD ?? "dev")
+                    }
+                    precedence="default"
+                />
                 <Opening
                     tr={tr}
                     place={place}
                     initial={new Date().getTime()}
                     contact={
+                        <address>
+                            {address[language]}, {country}{" "}
+                            {phone && (
+                                <a href={"tel:" + phone.replaceAll(" ", "")}>
+                                    {phone}
+                                </a>
+                            )}
+                            <ContactEmail label={email} />
+                        </address>
+                    }
+                    lead={
+                        <>
+                            <h1>
+                                {copy.title} <em>{copy.accent}</em>
+                            </h1>
+                            <p className={styles.intro}>{copy.intro}</p>
+                        </>
+                    }
+                    elsewhere={
                         !tr && (
                             <p className={styles.elsewhere}>
                                 Plant outside Türkiye?{" "}
@@ -81,55 +95,60 @@ export async function HomePage({ language }: { language: PublicLanguage }) {
                         )
                     }
                 >
-                    <h1>
-                        {copy.title} <em>{copy.accent}</em>
-                    </h1>
-                    <p className={styles.intro}>{copy.intro}</p>
+                    <section className={styles.proof}>
+                        <div className={styles.proofHeading}>
+                            <h2>{copy.comparison}</h2>
+                            <div>
+                                <p>{copy.basis}</p>
+                                {tr && (
+                                    <a
+                                        className={styles.link}
+                                        href={marketPages.kupstCalculator.path}
+                                    >
+                                        Sapmanın bedelini hesaplayın ↗
+                                    </a>
+                                )}
+                            </div>
+                        </div>
+                        <ComparisonExample tr={tr} />
+                    </section>
+                    <MarketDay
+                        tr={tr}
+                        steps={copy.steps}
+                        title={copy.process}
+                    />
+                    <div className={styles.resources}>
+                        <section>
+                            <h2>{copy.requirements}</h2>
+                            <div className={styles.needs}>
+                                {copy.plants.map(([title, text]) => (
+                                    <article key={title}>
+                                        <h3>{title}</h3>
+                                        <p>{text}</p>
+                                    </article>
+                                ))}
+                            </div>
+                        </section>
+                        {tr && <Guides />}
+                    </div>
+                    <section className={styles.vision}>
+                        <div className={styles.wrap}>
+                            <h2>{copy.future}</h2>
+                            <p>{copy.direction}</p>
+                        </div>
+                        <div className="solar-valley">
+                            <Panorama />
+                            <ol>
+                                {copy.plans.map(([name, detail]) => (
+                                    <li key={name}>
+                                        <strong>{name}</strong>
+                                        <span>{detail}</span>
+                                    </li>
+                                ))}
+                            </ol>
+                        </div>
+                    </section>
                 </Opening>
-                <section className={styles.split}>
-                    <div>
-                        <h2>{copy.comparison}</h2>
-                        <p>{copy.basis}</p>
-                        {tr && (
-                            <a
-                                className={styles.link}
-                                href={marketPages.kupstCalculator.path}
-                            >
-                                Sapmanın bedelini hesaplayın ↗
-                            </a>
-                        )}
-                    </div>
-                    <ComparisonExample tr={tr} />
-                </section>
-                <section id="how" className={styles.band}>
-                    <Workflow title={copy.process} rows={copy.steps} />
-                </section>
-                <section>
-                    <Workflow title={copy.requirements} rows={copy.plants} />
-                </section>
-                <section className={styles.split}>
-                    <h2>{copy.future}</h2>
-                    <div className={styles.rows}>
-                        {copy.plans.map((plan) => (
-                            <p key={plan}>{plan}</p>
-                        ))}
-                    </div>
-                </section>
-                {tr && <Guides />}
-                <section className={styles.close}>
-                    <a href="#plant" className={styles.action}>
-                        {copy.find} ↑
-                    </a>
-                    <address>
-                        {address[language]}, {country}{" "}
-                        {phone && (
-                            <a href={"tel:" + phone.replaceAll(" ", "")}>
-                                {phone}
-                            </a>
-                        )}
-                        <ContactEmail label={email} />
-                    </address>
-                </section>
             </main>
         </SiteShell>
     );

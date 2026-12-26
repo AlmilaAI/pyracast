@@ -17,7 +17,8 @@
 }
 .wrap,
 .console,
-.split,
+.proof,
+.resources,
 .close {
     width: min(88%, 1600px);
     margin: auto;
@@ -51,8 +52,7 @@
     position: relative;
     z-index: 1;
 }
-.home .lead h1,
-.home .split h2 {
+.home .lead h1 {
     font-size: clamp(2.95rem, 4.75vw, 5.6rem);
     line-height: 1.02;
     letter-spacing: -0.052em;
@@ -354,19 +354,6 @@
     cursor: ew-resize;
     touch-action: pan-y;
 }
-.chart input[type="range"]::-webkit-slider-thumb {
-    appearance: none;
-    background: var(--amber);
-    height: 18px;
-    width: 18px;
-    border-radius: 50%;
-    border: 3px solid var(--forest);
-}
-.chart input[type="range"]::-moz-range-thumb {
-    background: var(--amber);
-    border: 3px solid var(--forest);
-    border-radius: 50%;
-}
 .hours {
     display: flex;
     justify-content: space-between;
@@ -416,97 +403,240 @@
     background: var(--forest);
     border-color: var(--forest);
 }
-.split {
-    display: grid;
-    grid-template-columns: 1fr 1.2fr;
-    gap: 9%;
-    padding: 7% 0;
-    border-bottom: 1px solid var(--rule);
-}
-.home .split h2 {
-    font-size: clamp(2.5rem, 4.25vw, 5rem);
-    text-wrap: balance;
-}
-.split h2 + p,
-.example dl + p,
-.choices {
-    margin-top: var(--space-5);
-}
-.link {
-    display: inline-block;
-    margin-top: var(--space-6);
-    font-weight: 550;
-}
-.rows > * {
-    display: block;
-    padding: var(--space-5) 0;
-    border-top: 1px solid var(--rule);
-}
-.rows a:hover {
-    text-decoration: underline;
-}
-.rows h3,
-.example h3 {
-    font-size: 1.5rem;
-}
-.band {
-    background: var(--forest);
-    --ink: var(--cream);
-    --paper: var(--forest);
-    --muted: var(--green-139);
-    --rule: var(--teal-729);
-}
-.chart {
-    height: 144px;
-    margin-top: var(--space-7);
-    position: relative;
-    border-bottom: 1px solid var(--green-278);
-    background: repeating-linear-gradient(
-        to top,
-        var(--rule) 0 1px,
-        transparent 1px 25%
-    );
-}
-.chart .cursor {
-    background: var(--neutral-445);
-}
 .plot polyline {
     fill: var(--amber-329-a20);
 }
-.chart polyline:nth-child(2) {
-    stroke: var(--amber-684);
+.home h2 {
+    font-size: clamp(2.2rem, 3.75vw, 4.1rem);
+    line-height: 1.06;
+    letter-spacing: -0.049em;
+}
+.proof,
+.resources,
+.band {
+    padding: 5% 0;
+}
+.proofHeading,
+.analysis,
+.resources,
+.needs {
+    display: grid;
+    gap: 5%;
+    grid-template-columns: 1.5fr 1fr;
+    align-items: center;
+}
+.proofHeading h2 {
+    max-width: 17em;
+}
+.link {
+    display: inline-block;
+    margin-top: var(--space-3);
+    font-weight: 600;
+}
+.example {
+    margin-top: var(--space-10);
+    font-variant-numeric: tabular-nums;
+}
+.tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    flex-wrap: wrap;
+}
+.tools > strong {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: 0.95rem;
+    font-weight: 600;
+}
+.tools > strong:before {
+    content: "";
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--amber);
+}
+.choices button {
+    padding: 0 var(--space-5);
+    white-space: nowrap;
+}
+.analysis {
+    grid-template-columns: 3.7fr minmax(220px, 1fr);
+    margin: var(--space-9) 0 var(--space-4);
+}
+.graph {
+    padding: 0 var(--space-3) 0 var(--space-8);
+}
+.chart {
+    height: clamp(300px, 25vw, 440px);
+    position: relative;
+    background: repeating-linear-gradient(
+        to top,
+        var(--rule) 0 1px,
+        transparent 1px 20%
+    );
+    border-top: 1px solid var(--rule);
+}
+.tick {
+    position: absolute;
+    right: calc(100% + 12px);
+    transform: translateY(50%);
+    font-size: 0.82rem;
+    color: var(--muted);
+}
+.chart .cursor {
+    background: var(--forest);
+    width: 1px;
+}
+.chart .cursor i {
+    position: absolute;
+    transform: translate(-50%, 50%);
+    width: 15px;
+    height: 15px;
+    border: 3px solid var(--teal-729);
+    border-radius: 50%;
+    background: var(--paper);
+}
+.chart .cursor i:nth-child(2) {
+    border-color: var(--amber-684);
+    background: var(--amber);
+    z-index: 1;
+}
+.chart .cursor i:last-child {
+    border-color: var(--forest);
+    border-radius: 2px;
+    width: 12px;
+    height: 12px;
+}
+.chart polygon {
+    fill: var(--amber-329-a20);
+}
+.chart polyline {
     stroke-width: 3;
+    stroke-linejoin: round;
+}
+.chart polyline:nth-of-type(2) {
+    stroke: var(--amber-684);
 }
 .chart polyline:last-child {
     stroke: var(--forest);
-    stroke-dasharray: 4 5;
+    stroke-dasharray: 6 5;
+    stroke-width: 2;
 }
 .chart input {
     height: 100%;
     bottom: 0;
-    width: calc(96% + 18px);
-    left: calc(2% - 9px);
+    opacity: 0;
+}
+.chart:focus-within {
+    outline: 3px solid var(--teal-729);
+    outline-offset: 8px;
+}
+.graph .hours {
+    margin: var(--space-3) calc(-1 * var(--space-2)) 0;
+}
+.numbers > strong {
+    font-size: 1.25rem;
 }
 .example dl {
-    display: flex;
-    justify-content: space-between;
-    font-size: 0.95rem;
-    flex-wrap: wrap;
+    display: grid;
+    gap: var(--space-5);
+    margin: var(--space-4) 0 0;
 }
 .example dd {
     margin: 0;
-    font-size: 1.18rem;
-    font-weight: 600;
+    font-size: clamp(2rem, 3.2vw, 4rem);
+    line-height: 1.15;
+    letter-spacing: -0.045em;
+    font-weight: 550;
+}
+.example dd small {
+    font-size: 0.45em;
+    letter-spacing: -0.02em;
+    font-weight: 450;
 }
 .example dt {
-    border-top: 3px solid var(--teal-729);
-    padding-top: var(--space-2);
+    font-size: 1rem;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
 }
-.example dl div:nth-child(2) dt {
+.example dt:before {
+    content: "";
+    width: 26px;
+    border-top: 3px solid var(--teal-729);
+}
+.example dl div:nth-child(2) dt:before {
     border-color: var(--amber-684);
 }
-.example dl div:last-child dt {
-    border-top: 3px dashed var(--forest);
+.example dl div:last-child dt:before {
+    border-top: 2px dashed var(--forest);
+}
+.example p {
+    padding-left: var(--space-4);
+    border-left: 4px solid var(--amber);
+    color: var(--ink);
+}
+.band {
+    background: var(--forest);
+    --ink: var(--cream);
+    --muted: var(--green-139);
+    color: var(--ink);
+}
+.resources {
+    align-items: start;
+    grid-template-columns: 1.25fr 1fr;
+}
+.resources section:only-child {
+    grid-column: 1/-1;
+}
+.resources h2 {
+    font-size: clamp(2rem, 2.6vw, 3.25rem);
+    margin-bottom: var(--space-7);
+}
+.needs {
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+    gap: var(--space-6);
+}
+.needs article {
+    border-top: 3px solid var(--teal-729);
+    padding-top: var(--space-4);
+}
+.needs article + article {
+    border-color: var(--amber);
+}
+.needs p,
+.questions {
+    font-size: 1.03rem;
+}
+.questions a {
+    display: block;
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--rule);
+    font-weight: 550;
+}
+.questions a:first-child {
+    padding-top: 0;
+}
+.questions a:hover {
+    text-decoration: underline;
+}
+.vision {
+    --ink: var(--cream);
+    --muted: var(--green-139);
+    color: var(--ink);
+    background: var(--forest);
+    text-align: center;
+}
+.vision .wrap {
+    padding-top: var(--space-14);
+}
+.vision p {
+    margin-top: var(--space-4);
 }
 .close,
 .close address {
@@ -514,11 +644,28 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: var(--space-4);
+    gap: var(--space-5);
     font-style: normal;
 }
 .close {
-    padding: 5% 0;
+    padding: var(--space-10) 0;
+}
+.close address {
+    flex-direction: column;
+    align-items: end;
+    gap: var(--space-1);
+}
+.close .finder {
+    width: 100%;
+    margin: 0;
+}
+.close label {
+    font-size: 1.6rem;
+    letter-spacing: -0.04em;
+}
+.close .results {
+    top: auto;
+    bottom: 100%;
 }
 @media (max-width: 1160px) {
     .console {
@@ -547,7 +694,8 @@
     }
     .wrap,
     .console,
-    .split,
+    .proof,
+    .resources,
     .close {
         width: 91%;
     }
@@ -557,9 +705,6 @@
     .mark,
     .sunTime {
         font-size: 0.72rem;
-    }
-    .split {
-        gap: 6%;
     }
 }
 @media (max-width: 900px) {
@@ -672,29 +817,9 @@
         padding: 0 var(--space-2);
         font-size: 0.8rem;
     }
-    .split {
-        grid-template-columns: 1fr;
-        gap: var(--space-7);
-        padding: var(--space-12) 0;
-    }
-    .home .split h2 {
-        font-size: 2.35rem;
-    }
+
     .home {
         font-size: 1rem;
-    }
-    .example dl {
-        font-size: 0.77rem;
-    }
-    .example dd {
-        font-size: 0.91rem;
-    }
-    .close {
-        padding: var(--space-10) 0;
-    }
-    .close address {
-        flex-direction: column;
-        align-items: start;
     }
 }
 @media (max-width: 370px) {
@@ -723,8 +848,7 @@
     .home .instrument,
     .home .search,
     .home .choices,
-    .chart input,
-    .close .action {
+    .chart input {
         display: none;
     }
     .home .fallback {
@@ -796,8 +920,82 @@
         white-space: nowrap;
     }
 }
-.period {
-    display: block;
-    font-size: 0.95rem;
-    margin-top: var(--space-3);
+@media (max-width: 900px) {
+    .proofHeading,
+    .analysis,
+    .resources {
+        grid-template-columns: 100%;
+        gap: var(--space-6);
+    }
+    .numbers {
+        text-align: center;
+    }
+    .example dl {
+        display: flex;
+        justify-content: space-around;
+        gap: var(--space-2);
+        flex-wrap: wrap;
+    }
+    .example dt {
+        justify-content: center;
+    }
+    .close address {
+        align-items: start;
+    }
+}
+@media (max-width: 740px) {
+    .resources,
+    .band,
+    .proof {
+        padding: var(--space-8) 0;
+    }
+    .example {
+        margin-top: var(--space-5);
+    }
+    .proofHeading {
+        gap: var(--space-4);
+    }
+    .home h2 {
+        font-size: 2.15rem;
+    }
+    .analysis {
+        margin-top: var(--space-6);
+        gap: var(--space-4);
+    }
+    .chart {
+        height: 210px;
+    }
+    .graph {
+        padding-left: var(--space-5);
+    }
+    .example dt {
+        display: block;
+        font-size: 0.8rem;
+    }
+    .example dt:before {
+        display: block;
+        margin: 0 auto var(--space-1);
+    }
+    .example dl {
+        margin-top: var(--space-2);
+    }
+    .example dd {
+        font-size: 1.45rem;
+    }
+    .choices {
+        width: 100%;
+        flex-wrap: wrap;
+    }
+    .needs {
+        grid-template-columns: 100%;
+    }
+    .close .finder {
+        max-width: 100%;
+    }
+    .band .tools {
+        display: block;
+    }
+    .band .tools strong {
+        margin-top: var(--space-4);
+    }
 }

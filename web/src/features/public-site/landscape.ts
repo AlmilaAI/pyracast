@@ -4,14 +4,14 @@ type Point = [number, number];
 type Paint = string | CanvasGradient;
 export function landscape(
     canvas: HTMLCanvasElement,
-    path: SolarDay,
-    position: Sun,
-    time: number,
-    rotation: number,
+    scene:
+        | "dusk"
+        | { path: SolarDay; position: Sun; time: number; rotation: number },
 ) {
     const width = canvas.clientWidth,
         height = canvas.clientHeight;
-    const mobile = width <= 740;
+    const dusk = scene === "dusk";
+    const mobile = !dusk && width <= 740;
     const scale = Math.min(devicePixelRatio, 2, 2400 / width);
     if (canvas.width !== Math.round(width * scale))
         canvas.width = Math.round(width * scale);
@@ -19,14 +19,17 @@ export function landscape(
         canvas.height = Math.round(height * scale);
     const c = canvas.getContext("2d", { alpha: false })!;
     const sx = canvas.width / (mobile ? 850 : 1440);
-    const sy = mobile ? sx * 0.9 : canvas.height / 740;
+    const sy = mobile ? sx * 0.9 : canvas.height / (dusk ? 480 : 740);
     const left = mobile ? 590 : 0,
         top = 740 - canvas.height / sy;
     c.setTransform(sx, 0, 0, sy, -left * sx, -top * sy);
     let seed = 257;
     const rand = () =>
         (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
-    const { altitude: h, azimuth } = position;
+    const { altitude: h, azimuth } = dusk
+        ? { altitude: -6, azimuth: 0 }
+        : scene.position;
+    const rotation = dusk ? 0 : scene.rotation;
     const night = h < -5,
         warm = Math.min(1, Math.max(0, 1 - h / 28));
     const mix = (a: number[], b: number[], k: number) =>
@@ -69,7 +72,7 @@ export function landscape(
     }
     c.fillStyle = paper;
     c.fillRect(left, top, 1440, 741 - top);
-    function sky() {
+    function sky({ path, time }: { path: SolarDay; time: number }) {
         const sky = gradient(
             0,
             mobile ? 100 : 0,
@@ -279,14 +282,49 @@ export function landscape(
             }
         }
         c.save();
-        c.beginPath();
-        c.moveTo(0, 631);
-        c.bezierCurveTo(420, 641, 490, 624, 640, 553);
-        c.lineTo(750, 370);
-        c.lineTo(1440, 200);
-        c.lineTo(1440, 750);
-        c.lineTo(0, 750);
-        c.clip();
+        if (dusk) {
+            hill(
+                [
+                    [0, 535],
+                    [150, 498],
+                    [260, 531],
+                    [310, 513],
+                    [410, 556],
+                    [721, 505],
+                    [956, 453],
+                    [1440, 388],
+                ],
+                26,
+                paint.horizon,
+                paint.snow,
+            );
+            hill(
+                [
+                    [0, 589],
+                    [91, 555],
+                    [218, 545],
+                    [309, 543],
+                    [399, 561],
+                    [590, 535],
+                    [710, 521],
+                    [820, 495],
+                    [1300, 480],
+                    [1440, 438],
+                ],
+                14,
+                paint.nightSlope,
+            );
+            windFarm();
+        } else {
+            c.beginPath();
+            c.moveTo(0, 631);
+            c.bezierCurveTo(420, 641, 490, 624, 640, 553);
+            c.lineTo(750, 370);
+            c.lineTo(1440, 200);
+            c.lineTo(1440, 750);
+            c.lineTo(0, 750);
+            c.clip();
+        }
         hill(
             [
                 [0, 660],
@@ -619,9 +657,161 @@ export function landscape(
             1.6,
         );
     }
-    sky();
+    function evening() {
+        c.fillStyle = gradient(
+            0,
+            260,
+            0,
+            630,
+            paint.midnight,
+            paint.twilight,
+            paint.sunset,
+            paint.afterglow,
+            paint.discCentre,
+        );
+        c.fillRect(0, 260, 1440, 480);
+        for (let i = 0; i < 84; i++)
+            dot(
+                rand() * 1440,
+                260 + rand() * 145,
+                rand() * 1.1,
+                paint.starlight,
+            );
+        for (let i = 0; i < 55; i++) {
+            const x = rand() * 1440,
+                y = 393 + rand() * 125;
+            poly(paint.straw, [
+                [x, y],
+                [x + rand() * 175, y - 3],
+                [x + rand() * 50, y + rand() * 5],
+            ]);
+        }
+        const light = c.createRadialGradient(693, 507, 20, 693, 507, 308);
+        light.addColorStop(0, paint.halo);
+        light.addColorStop(1, paint.transparentHalo);
+        c.fillStyle = light;
+        c.fillRect(0, 260, 1440, 480);
+        c.save();
+        c.translate(693, 497);
+        c.scale(1, sx / sy);
+        dot(0, 0, 36, paint.moon);
+        c.restore();
+    }
+    function windFarm() {
+        for (const [x, y, r] of [
+            [29, 590, 40],
+            [105, 567, 52],
+            [218, 559, 79],
+            [326, 552, 50],
+            [384, 568, 35],
+        ] as const) {
+            const hub = y - r * 1.6;
+            poly(paint.nightRidge, [
+                [x - 4, y],
+                [x - 1.8, hub],
+                [x + 1.8, hub],
+                [x + 5, y],
+            ]);
+            poly(paint.afterglow, [
+                [x + 4, y],
+                [x + 1, hub],
+                [x + 2, hub],
+                [x + 5, y],
+            ]);
+            c.save();
+            c.translate(x, hub);
+            c.scale(1, sx / sy);
+            c.rotate(x);
+            for (let n = 0; n < 3; n++) {
+                c.rotate((Math.PI * 2) / 3);
+                poly(paint.nightRidge, [
+                    [0, 0],
+                    [-r * 0.052, -r * 0.21],
+                    [-r * 0.016, -r * 0.68],
+                    [1, -r],
+                    [r * 0.02, -r * 0.19],
+                    [0, 0],
+                ]);
+            }
+            c.restore();
+            dot(x, hub, r * 0.062, paint.nightHill);
+            dot(x + 1, hub - 1, 1.7, paint.lamp);
+        }
+    }
+    function station(x: number, y: number, w: number, room: boolean) {
+        const height = room ? 71 : 48;
+        c.save();
+        c.translate(x, y);
+        poly(paint.nightSteel, [
+            [0, 0],
+            [0, -height],
+            [w, -height - 8],
+            [w, -7],
+        ]);
+        poly(paint.nightSlope, [
+            [0, 0],
+            [-29, -10],
+            [-29, -height - 8],
+            [0, -height],
+        ]);
+        poly(paint.rock, [
+            [-29, -height - 8],
+            [w - 25, -height - 16],
+            [w + 5, -height - 8],
+            [0, -height],
+        ]);
+        for (let i = 8; i < w - 10; i += 18) {
+            const top = -height - (8 * i) / w + 9;
+            if (room) {
+                c.fillStyle = i % 4 === 0 ? paint.afterglow : paint.lamp;
+                c.fillRect(i, top, 15, 24);
+                c.fillStyle = paint.nightHill;
+                c.fillRect(i, top + 7, 15, 2);
+                const glow = c.createRadialGradient(
+                    i + 7,
+                    top + 10,
+                    6,
+                    i + 7,
+                    top + 10,
+                    45,
+                );
+                glow.addColorStop(0, paint.lampGlow);
+                glow.addColorStop(1, paint.transparentHalo);
+                dot(i + 7, top + 10, 45, glow);
+                c.fillStyle = paint.nightRidge;
+                c.fillRect(i, top + 33, 15, 3);
+            } else {
+                c.fillStyle = paint.nightRidge;
+                c.fillRect(i, top, 16, 34);
+                c.fillStyle = paint.nightSteel;
+                for (let j = 0; j < 6; j++)
+                    c.fillRect(i + 3, top + 5 + j * 3, 10, 1);
+                dot(i + 9, top + 26, 1.4, paint.lamp);
+            }
+        }
+        poly(
+            paint.starlight,
+            [
+                [0, -height],
+                [w, -height - 8],
+            ],
+            1.5,
+        );
+        c.restore();
+    }
+
+    if (dusk) evening();
+    else sky(scene);
     terrain();
     skyline();
+    if (dusk) {
+        station(470, 628, 151, false);
+        station(1136, 555, 164, true);
+        array(-50, 743, 60, 408);
+        array(295, 816, 100, 1480);
+        array(920, 671, 60, 1510);
+        return;
+    }
     for (let i = 0; i < 4; i++)
         array(260 + 84 * i, 626 + i * 20, 12 + i * 5, 1470);
     array(-120, 690, 57, 405);

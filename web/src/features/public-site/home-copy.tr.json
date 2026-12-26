@@ -13,8 +13,8 @@
     "title": "Güneş santralinizin yarınki üretimi,",
     "accent": "saat saat.",
     "intro": "Gün öncesi teklifinizi ve KGÜP’ünüzü hazırlarken yarının üretimini saatlik veya 15 dakikalık görürsünüz. Bugünün tahmini, hava verileri geldikçe güncellenir.",
-    "comparison": "Kendi santralinizin geçmişinde görün.",
-    "basis": "Geçmiş günler için eksik tahminleri, bir gün önce yayımlanan hava tahminini kullanarak sonradan hesaplarız. Tutmayan günler de listede kalır.",
+    "comparison": "Tahminimizi kendi santralinizin geçmişinde görün.",
+    "basis": "Geçmiş günlerin tahminini, bir gün önceki hava tahminiyle sonradan hesaplarız. Tutmayan günler de listede kalır.",
     "process": "Tekliften üretim gününe",
     "steps": [
         [
@@ -27,26 +27,32 @@
         ],
         [
             "Üretim günü",
-            "Yeni hava verileriyle tahmin güncellenir. Gün sonunda kayıtları kontrol ederiz. Gündüz üretimin neden durduğu kayıtlardan anlaşılmıyorsa size sorarız."
+            "Tahmin yeni hava verileriyle güncellenir. Gündüz üretim durmuş ve nedeni belli değilse gün sonunda size sorarız."
         ]
     ],
     "requirements": "Sizden ne gerekir?",
     "plants": [
         [
             "Lisanslı santral",
-            "Santralinizi adıyla veya EIC koduyla bulun. Bağlantı kurulduğunda üretim ve plan kayıtlarını EPİAŞ’tan alırız."
+            "Adı veya EIC kodu yeter. Üretim ve plan kayıtlarını EPİAŞ’tan alırız."
         ],
         [
             "Lisanssız santral",
-            "Santral bilgilerinizi girin. Saatlik üretim kayıtlarınızı Excel veya CSV dosyası olarak yükleyin."
+            "Santral bilgilerini girin, saatlik üretim kayıtlarınızı Excel veya CSV olarak yükleyin."
         ]
     ],
     "future": "Hedefimiz otonom işletme.",
     "plans": [
-        "Gün içi ticarette önce karar desteği sunmayı, ardından alım satımı otomatikleştirmeyi planlıyoruz.",
-        "İnverter ve SCADA bağlantılarıyla arızaları tespit etmeyi, alarm vermeyi ve kesintilerde otomatik işlem yapmayı planlıyoruz.",
-        "Üretim ve ticaret raporlarını tek yerde toplamayı planlıyoruz.",
-        "Rüzgâr santralleri için de üretim tahmini sunmayı planlıyoruz."
+        ["Rüzgâr", "Rüzgâr santralleri için üretim tahmini."],
+        [
+            "İnverter ve SCADA",
+            "Arıza tespiti, alarm ve kesintilerde otomatik müdahale."
+        ],
+        [
+            "Piyasa",
+            "Gün içi ticarette önce karar desteği, ardından otomatik alım satım."
+        ],
+        ["Raporlama", "Üretim ve ticaret raporlarına tek yerden erişim."]
     ],
-    "find": "Santralinizi bulun"
+    "direction": "Bugün üretimi tahmin ediyoruz. Şunları da geliştirmeyi planlıyoruz:"
 }

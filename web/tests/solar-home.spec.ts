@@ -64,7 +64,9 @@ test("the finder carries the chosen EIC through the sign-up link", async ({
 }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/tr/");
-    const input = page.getByRole("combobox", { name: "Santralinizi bulun" });
+    const input = page
+        .getByRole("combobox", { name: "Santralinizi bulun" })
+        .first();
     const plant = plants.find((p) => p.province !== "Konya")!;
     await input.fill(plant.eic);
     await expect(page.getByRole("option")).toHaveCount(1);
@@ -76,7 +78,9 @@ test("the finder carries the chosen EIC through the sign-up link", async ({
     await input.press("Enter");
     await expect(input).toHaveValue(plant.name + " · " + plant.province);
     await expect(page.getByText(plant.province, { exact: true })).toBeVisible();
-    const link = page.getByRole("link", { name: "Geçmiş günlerimi göster" });
+    const link = page
+        .getByRole("link", { name: "Geçmiş günlerimi göster" })
+        .first();
     await expect(link).toHaveAttribute("href", SIGN_UP_PATH);
     await page.route("**/app/?signup=1", (route) =>
         route.fulfill({ body: "" }),
@@ -96,10 +100,13 @@ test("a mobile visitor can choose, clear or register a missing plant", async ({
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/");
-    const input = page.getByRole("combobox");
+    const input = page.getByRole("combobox").first();
     await input.focus();
     await page.getByRole("option").first().click();
-    await page.getByRole("button", { name: "Clear", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Clear", exact: true })
+        .first()
+        .click();
     await input.fill("no match 9999");
     await expect(page.getByRole("option")).toHaveCount(0);
     await expect(
@@ -129,7 +136,7 @@ test("the keyboard turns the plant from daylight to night without an opening und
     ).toBeNull();
     for (const night of [false, true]) {
         if (night) await axis.press("End");
-        await expect(page.locator("canvas")).toHaveAttribute(
+        await expect(page.locator("canvas[data-night]")).toHaveAttribute(
             "data-night",
             String(night),
         );
@@ -191,7 +198,7 @@ test("a visitor can still register when the directory or tab storage is unavaila
     await page.goto("/tr/");
     await expect(page.getByRole("slider").first()).toHaveValue("765");
     await page.route("**/_next/static/chunks/*.js*", (route) => route.abort());
-    await page.getByRole("combobox").focus();
+    await page.getByRole("combobox").first().focus();
     await expect(
         page.getByRole("link", { name: "Listede yok mu? Hesap açın" }),
     ).toHaveAttribute("href", SIGN_UP_PATH);
@@ -203,13 +210,13 @@ test("night selection and a manual drag stay usable on a phone", async ({
     await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "dark" });
     await page.clock.setFixedTime(new Date("2026-12-26T19:30:00Z"));
     await page.goto("/tr/");
-    const input = page.getByRole("combobox");
+    const input = page.getByRole("combobox").first();
     await input.fill(plants[0]!.eic);
     await expect(page.getByRole("option")).toHaveCount(1);
     await input.press("ArrowUp");
     await input.press("Enter");
     await expect(
-        page.getByRole("link", { name: "Geçmiş günlerimi göster" }),
+        page.getByRole("link", { name: "Geçmiş günlerimi göster" }).first(),
     ).toBeVisible();
     expect(await accessibilityViolations(page)).toEqual([]);
     const axis = page.getByRole("slider").first();
@@ -219,7 +226,10 @@ test("night selection and a manual drag stay usable on a phone", async ({
     await page.mouse.down();
     await page.mouse.move(x + width / 2, y + height / 2, { steps: 6 });
     await page.mouse.up();
-    await expect(page.locator("canvas")).toHaveAttribute("data-night", "false");
+    await expect(page.locator("canvas[data-night]")).toHaveAttribute(
+        "data-night",
+        "false",
+    );
     expect(Number(await axis.inputValue())).toBeCloseTo(720, -1);
 });
 test("polar winter has no false sunrise or example production", async ({
@@ -250,8 +260,103 @@ test("the English dial fits on a phone and follows the clock after sunrise", asy
     const axis = page.getByRole("slider").first();
     await expect(axis).toHaveValue("765");
     await page.evaluate(() => document.fonts.ready);
-    await expect(page.getByText("12:00–13:00")).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText("12:00–13:00").first()).toBeInViewport({
+        ratio: 1,
+    });
     await page.clock.setFixedTime(new Date("2026-12-26T09:46:00Z"));
     await page.clock.fastForward(15000);
     await expect(axis).toHaveValue("766");
+});
+
+test("the comparison follows the pointer, click and keys through misses and outages", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/tr/");
+    const range = page.getByRole("slider", { name: "Karşılaştırma saati" });
+    await expect(range).toHaveAttribute(
+        "aria-valuetext",
+        /13:00–14:00, Tahmin 6,9 MWh, Gerçek üretim 2,1 MWh/,
+    );
+    const { width } = (await range.boundingBox())!;
+    await range.hover({ position: { x: (width * 4) / 13, y: 55 } });
+    await expect(range).toHaveAttribute(
+        "aria-valuetext",
+        /10:00–11:00, Tahmin 2,4 MWh, Gerçek üretim 2,2 MWh/,
+    );
+    await range.click({ position: { x: (width * 6) / 13, y: 55 } });
+    await page.getByRole("button", { name: "Arızalı gün" }).click();
+    await expect(range).toHaveAttribute(
+        "aria-valuetext",
+        /12:00–13:00, Tahmin 8,2 MWh/,
+    );
+    await range.press("ArrowRight");
+    await expect(range).toHaveAttribute(
+        "aria-valuetext",
+        /13:00–14:00, Tahmin 0,0 MWh, Gerçek üretim 0,0 MWh, İlk KGÜP 7,6 MWh/,
+    );
+});
+test("the closing finder shares the choice and clears both fields on a phone", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/tr/");
+    const fields = page.getByRole("combobox");
+    await fields.last().fill(plants[0]!.eic);
+    await page.getByRole("option").click();
+    await expect(fields.first()).toHaveValue(
+        plants[0]!.name + " · " + plants[0]!.province,
+    );
+    await expect(
+        page.getByRole("link", { name: "Geçmiş günlerimi göster" }).last(),
+    ).toHaveAttribute("href", SIGN_UP_PATH);
+    await page.getByRole("button", { name: "Temizle" }).last().click();
+    await expect(fields.first()).toHaveValue("");
+    await expect(fields.last()).toBeFocused();
+});
+test("the market timeline and the plan remain readable without a script", async ({
+    browser,
+    baseURL,
+}) => {
+    const page = await browser.newPage({
+        baseURL,
+        javaScriptEnabled: false,
+        viewport: { width: 390, height: 844 },
+    });
+    try {
+        await page.goto("/tr/");
+        await expect(page.locator("#how table")).toContainText("11:00–12:00");
+        await expect(page.locator("#how")).toContainText("Kesinti miydi?");
+        await expect(page.locator("canvas").last()).toHaveCSS(
+            "background-image",
+            /dusk.avif/,
+        );
+        await expect(page.locator("main ol")).toBeVisible();
+        await expect(
+            page.getByText("İnverter ve SCADA", { exact: true }),
+        ).toBeVisible();
+        await expect(page.getByRole("slider")).toHaveCount(0);
+    } finally {
+        await page.close();
+    }
+});
+
+test.describe("touch", () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+    test("a tap selects a comparison hour without dragging", async ({
+        page,
+    }) => {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.goto("/");
+        const axis = page.getByRole("slider", { name: "Comparison hour" });
+        await axis.tap({ position: { x: 12, y: 45 } });
+        await expect(axis).toHaveAttribute(
+            "aria-valuetext",
+            /^06:00–07:00, Forecast 0.0 MWh/,
+        );
+        await page.getByRole("button", { name: "Outage", exact: true }).tap();
+        await expect(
+            page.getByText("Once the outage was recorded", { exact: false }),
+        ).toBeVisible();
+    });
 });

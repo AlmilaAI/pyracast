@@ -85,13 +85,12 @@ function useLandscape(
 ) {
     const sun = useMemo(() => day.at(minute), [day, minute]);
     const redraw = useEffectEvent(() =>
-        landscape(
-            canvas.current!,
-            day,
-            sun,
-            minute,
-            tracker && sun.altitude > 0 ? tilt(sun) / 60 : 0,
-        ),
+        landscape(canvas.current!, {
+            path: day,
+            position: sun,
+            time: minute,
+            rotation: tracker && sun.altitude > 0 ? tilt(sun) / 60 : 0,
+        }),
     );
     useEffect(() => {
         if (visible) redraw();

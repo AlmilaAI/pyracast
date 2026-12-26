@@ -43,8 +43,8 @@ export function DayAxis({
     const time = clock(minute);
     const marks = turkey
         ? ([
-              [750, "12.30 " + (tr ? "teklif" : "bid")],
-              [930, "15.30 KGÜP"],
+              [750, "12:30 " + (tr ? "teklif" : "bid")],
+              [930, "15:30 KGÜP"],
           ] as const)
         : [];
     return (

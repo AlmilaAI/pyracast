@@ -149,9 +149,9 @@ for (const entry of pages) {
             if (entry.path === "/" || entry.path === "/tr/") {
                 await expect(
                     page.locator('main a[href="' + SIGN_UP_PATH + '"]:visible'),
-                ).toBeVisible();
+                ).toHaveCount(2);
                 await expect(page.getByRole("combobox")).toHaveCount(0);
-                await expect(page.locator("canvas")).toHaveCSS(
+                await expect(page.locator("canvas[data-night]")).toHaveCSS(
                     "background-image",
                     /field.jpg/,
                 );
@@ -291,7 +291,7 @@ test("public home pages remain usable with enlarged text and keyboard navigation
                 () => document.documentElement.scrollWidth <= window.innerWidth,
             ),
         ).toBe(true);
-        await expect(page.getByRole("combobox")).toBeVisible();
+        await expect(page.getByRole("combobox")).toHaveCount(2);
         await expect(page.getByRole("slider").first()).toBeVisible();
     }
 });

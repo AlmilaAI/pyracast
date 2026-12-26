@@ -13,8 +13,8 @@
     "title": "Your solar plant’s output tomorrow,",
     "accent": "hour by hour.",
     "intro": "Use hourly or 15-minute forecasts for your day-ahead bid and schedule. Today’s forecast updates with new weather data.",
-    "comparison": "Check against your plant’s history.",
-    "basis": "For days without a forecast, we reconstruct one using the weather forecast published the day before. You can see the misses too.",
+    "comparison": "Check our forecast against your plant’s history.",
+    "basis": "We reconstruct past forecasts using the weather forecast issued the day before. You can see the days we got wrong, too.",
     "process": "From bid to delivery",
     "steps": [
         [
@@ -27,26 +27,32 @@
         ],
         [
             "Day of delivery",
-            "The forecast updates with new weather data. After the day ends, we ask about any unexplained daytime stop we detect."
+            "New weather data updates the forecast. If generation stops during daylight with no clear cause, we ask you about it at the end of the day."
         ]
     ],
     "requirements": "What do you need to get started?",
     "plants": [
         [
             "Licensed plant in Türkiye",
-            "Find your plant by name or EIC code. Once connected, we get generation records and schedules from EPİAŞ."
+            "We only need the plant name or EIC code. We get production records and schedules from EPİAŞ."
         ],
         [
             "Unlicensed plant",
-            "Enter your plant details and upload hourly generation records as an Excel or CSV file."
+            "Enter your plant details and upload hourly production records in Excel or CSV format."
         ]
     ],
     "future": "Our goal is autonomous operation.",
     "plans": [
-        "We plan to support intraday trading decisions first, then automate trading.",
-        "We plan to connect to inverters and SCADA systems to detect faults, raise alarms and respond to outages automatically.",
-        "We plan to bring generation and trading reports together in one place.",
-        "We plan to forecast output for wind farms too."
+        ["Wind", "Generation forecasts for wind farms."],
+        [
+            "Inverters and SCADA",
+            "Fault detection, alerts and automatic responses to outages."
+        ],
+        [
+            "Trading",
+            "Decision support for intraday trading, followed by automated trading."
+        ],
+        ["Reporting", "Production and trading reports in one place."]
     ],
-    "find": "Find your plant"
+    "direction": "Today we forecast generation. Here’s what we plan to develop next:"
 }

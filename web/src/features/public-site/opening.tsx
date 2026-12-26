@@ -12,29 +12,41 @@ export function Opening({
     initial,
     place,
     children,
+    lead,
+    elsewhere,
     contact,
 }: {
     tr: boolean;
     initial: number;
     place: Place;
     children: ReactNode;
+    lead: ReactNode;
+    elsewhere: ReactNode;
     contact: ReactNode;
 }) {
     const [chosen, choose] = useState<Plant | null>(null);
+    const finder = { tr, chosen, choose };
     return (
-        <section className={styles.opening}>
-            <div className={styles.wrap}>
-                <div className={styles.lead}>
-                    {children}
-                    <PlantFinder tr={tr} chosen={chosen} choose={choose} />
-                    {contact}
+        <>
+            <section className={styles.opening}>
+                <div className={styles.wrap}>
+                    <div className={styles.lead}>
+                        {lead}
+                        <PlantFinder {...finder} />
+                        {elsewhere}
+                    </div>
                 </div>
-            </div>
-            <Daylight
-                place={chosen ? province(chosen.province) : place}
-                initial={initial}
-                tr={tr}
-            />
-        </section>
+                <Daylight
+                    place={chosen ? province(chosen.province) : place}
+                    initial={initial}
+                    tr={tr}
+                />
+            </section>
+            {children}
+            <section className={styles.close}>
+                <PlantFinder {...finder} closing />
+                {contact}
+            </section>
+        </>
     );
 }
