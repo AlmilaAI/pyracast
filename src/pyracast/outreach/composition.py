@@ -9,7 +9,15 @@ from django.template.loader import render_to_string
 from django.utils import translation
 
 from pyracast.outreach import mailbox
-from pyracast.outreach.models import TRANSMITTED, OutreachKind, OutreachMail, SenderDetails
+from pyracast.outreach.models import (
+    TRANSMITTED,
+    OutreachKind,
+    OutreachMail,
+    OutreachRecipient,
+    RecipientRole,
+    SenderDetails,
+)
+from pyracast.outreach.people import greeting_of_mail, own_addresses, recipients_of
 
 REFUSAL_PATH = "/app/stop-emails/"
 
@@ -40,13 +48,24 @@ def _paragraphs(text: str) -> list[list[str]]:
 
 
 def address_source(mail: OutreachMail) -> str:
-    """Told once: in the first mail to an address."""
-    if mail.contact is None or not mail.contact.source:
+    """Told once, in the first mail to an address. Never reads Bcc contacts, and renders only
+    when every visible (To/Cc) non-own recipient shares that same first-time source."""
+    rows = recipients_of(mail)
+    ours = own_addresses([row.address for row in rows])
+    visible = [row for row in rows if row.role != RecipientRole.BCC and row.address not in ours]
+    sources = {row.contact.source if row.contact is not None else "" for row in visible}
+    if len(sources) != 1:
         return ""
-    before = OutreachMail.objects.filter(
-        address=mail.address, copy_of=None, status__in=TRANSMITTED
-    ).exclude(pk=mail.pk)
-    return "" if before.exists() else mail.contact.source
+    (source,) = sources
+    if not source:
+        return ""
+    addresses = [row.address for row in visible]
+    before = OutreachRecipient.objects.filter(
+        address__in=addresses,
+        mail__copy_of=None,
+        mail__status__in=TRANSMITTED,
+    ).exclude(mail_id=mail.pk)
+    return "" if before.exists() else source
 
 
 def compose(
@@ -59,6 +78,7 @@ def compose(
     """The mail as it is read. Its refusal link carries no token yet, so previews, test copies
     and the stored text can refuse nothing."""
     context = {
+        "greeting": greeting_of_mail(mail),
         "subject": mail.subject,
         "message": mail.message,
         "paragraphs": _paragraphs(mail.message),

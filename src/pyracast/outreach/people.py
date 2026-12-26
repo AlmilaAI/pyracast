@@ -1,22 +1,33 @@
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from email.utils import parseaddr
 
-from django.conf import settings
-from django.db.models import Q, QuerySet
+from django.db.models import Case, Q, QuerySet, When
 from django.utils.translation import gettext as _
 
+from pyracast.accounts.addresses import is_plain, plain_address
 from pyracast.accounts.authorization import platform_accounts
 from pyracast.accounts.event_mail import reachable_members
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.notifications.models import ReminderSchedule
-from pyracast.notifications.recipients import effective, explicit_recipients, workspaces
-from pyracast.outreach import mailbox
-from pyracast.outreach.models import Contact, ContactReason, OutreachMail
+from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
+from pyracast.notifications.recipients import effective, explicit_recipients, workspace, workspaces
+from pyracast.outreach.mailbox import own_address as own_address
+from pyracast.outreach.mailbox import own_addresses as own_addresses
+from pyracast.outreach.models import (
+    COMMITTED,
+    Contact,
+    ContactReason,
+    OutreachMail,
+    OutreachRecipient,
+    RecipientRole,
+)
 from pyracast.outreach.refusals import refused_among
+from pyracast.plants.models import Plant
 from pyracast.regions.models import active_region
 
 SEARCH_LIMIT = 20
+MAX_GREETING_NAMES = 3
+MAX_RECIPIENTS = 15
+ROLE_ORDER: dict[str, int] = {RecipientRole.TO: 0, RecipientRole.CC: 1, RecipientRole.BCC: 2}
 
 
 @dataclass(frozen=True)
@@ -25,7 +36,7 @@ class Firm:
     tenant_id: int | None = None
 
     def contacts(self) -> QuerySet[Contact]:
-        rows = Contact.objects.order_by("name", "pk")
+        rows = Contact.objects.order_by("name", "address", "pk")
         if self.tenant_id is not None:
             return rows.filter(tenant_id=self.tenant_id)
         return rows.filter(tenant__isnull=True, firm_name=self.name)
@@ -50,14 +61,39 @@ class Person:
     member_id: int | None = None
     administrator: bool = False
     contact: Contact | None = None
+    forecast_recipient_id: int | None = None
+    plant_name: str = ""
+    own: bool = False
 
     @property
     def key(self) -> str:
-        return f"member-{self.member_id}" if self.contact is None else f"contact-{self.contact.pk}"
+        if self.contact is not None:
+            return f"contact-{self.contact.pk}"
+        if self.own and self.member_id is not None:
+            return f"own-{self.member_id}"
+        if self.member_id is not None:
+            return f"member-{self.member_id}"
+        return f"forecast-{self.forecast_recipient_id}"
 
     @property
     def label(self) -> str:
         return self.name or self.address
+
+    @property
+    def general(self) -> bool:
+        return self.contact is not None and self.contact.reason == ContactReason.GENERAL_ADDRESS
+
+    @property
+    def is_team_member(self) -> bool:
+        return self.member_id is not None and not self.own
+
+
+@dataclass(frozen=True)
+class Addressee:
+    """One chosen recipient on a company's mail, with their header role."""
+
+    person: Person
+    role: RecipientRole
 
 
 @dataclass(frozen=True)
@@ -79,35 +115,114 @@ def refusing(people: Iterable[Person]) -> list[NotWritten]:
     return [not_written([person], reason) for person in people if person.refused]
 
 
-def person_of(mail: OutreachMail) -> Person:
-    return Person(
-        firm_of(mail),
-        mail.recipient_name,
-        mail.address,
-        refused=False,
-        member_id=mail.member_id,
-        contact=mail.contact,
+def recipients_of(mail: OutreachMail) -> list[OutreachRecipient]:
+    """The mail's recipients in To, Cc, Bcc then insertion order."""
+    if "recipients" in getattr(mail, "_prefetched_objects_cache", {}):
+        rows = list(mail.recipients.all())
+    else:
+        rows = list(mail.recipients.select_related("contact").all())
+    return sorted(rows, key=lambda row: (ROLE_ORDER.get(row.role, 9), row.pk))
+
+
+def has_company_to(addressees: Sequence[Addressee]) -> bool:
+    return any(item.role == RecipientRole.TO and not item.person.own for item in addressees)
+
+
+def _recipient_fields(
+    item: OutreachRecipient | Addressee,
+) -> tuple[str, str, str, int | None, int | None]:
+    if isinstance(item, OutreachRecipient):
+        return (str(item.role), item.address.lower(), item.name, item.member_id, item.contact_id)
+    return (
+        item.role.value,
+        plain_address(item.person.address.strip().lower()),
+        item.person.name,
+        item.person.member_id,
+        item.person.contact.pk if item.person.contact else None,
     )
 
 
-def greeting(name: str, contact: Contact | None) -> str:
-    general = contact is not None and contact.reason == ContactReason.GENERAL_ADDRESS
-    return "Merhaba," if general or not name else f"Sayın {name},"  # noqa: RUF001 -- Turkish copy.
+def recipient_signature(
+    items: Sequence[OutreachRecipient | Addressee],
+) -> tuple[tuple[str, str, str, int | None, int | None], ...]:
+    return tuple(_recipient_fields(item) for item in items)
 
 
-def greeting_of_all(people: Sequence[Person]) -> str:
-    """A text that goes to several people names none of them."""
-    if len(people) > 1:
-        return greeting("", None)
-    return greeting(people[0].name, people[0].contact)
+def save_recipients(mail: OutreachMail, items: Sequence[Addressee | OutreachRecipient]) -> None:
+    OutreachRecipient.objects.bulk_create(
+        OutreachRecipient(
+            mail=mail,
+            role=role,
+            address=address,
+            name=name,
+            member_id=member_id,
+            contact_id=contact_id,
+        )
+        for role, address, name, member_id, contact_id in map(_recipient_fields, items)
+    )
 
 
-def one_mail_each(people: Iterable[Person]) -> list[Person]:
-    """Who belongs to two firms is written to for the first of them."""
-    first: dict[str, Person] = {}
-    for person in people:
-        first.setdefault(person.address, person)
-    return list(first.values())
+def addressees_of(mail: OutreachMail) -> list[Addressee]:
+    firm = firm_of(mail)
+    rows = recipients_of(mail)
+    ours = own_addresses([row.address for row in rows])
+    return [
+        Addressee(
+            Person(
+                firm,
+                row.name,
+                row.address,
+                refused=False,
+                member_id=row.member_id,
+                contact=row.contact,
+                own=row.address in ours,
+            ),
+            RecipientRole(row.role),
+        )
+        for row in rows
+    ]
+
+
+def greeting_for(to_people: Sequence[Person | OutreachRecipient]) -> str:
+    """Names of 1-3 named non-general To recipients in natural Turkish, else 'Merhaba,'."""
+    if not 1 <= len(to_people) <= MAX_GREETING_NAMES:
+        return "Merhaba,"
+    names: list[str] = []
+    for recipient in to_people:
+        general = (
+            recipient.general
+            if isinstance(recipient, Person)
+            else recipient.contact is not None
+            and recipient.contact.reason == ContactReason.GENERAL_ADDRESS
+        )
+        name = recipient.name.strip()
+        if general or not name:
+            return "Merhaba,"
+        names.append(name)
+    if len(names) == 1:
+        return f"Sayın {names[0]},"  # noqa: RUF001 -- Turkish copy.
+    if len(names) == 2:
+        return f"Sayın {names[0]} ve {names[1]},"  # noqa: RUF001 -- Turkish copy.
+    return f"Sayın {names[0]}, {names[1]} ve {names[2]},"  # noqa: RUF001 -- Turkish copy.
+
+
+def greeting_of_mail(mail: OutreachMail) -> str:
+    return greeting_for([row for row in recipients_of(mail) if row.role == RecipientRole.TO])
+
+
+def one_mail_each(addressees: Iterable[Addressee]) -> list[Addressee]:
+    """Who belongs to two firms is written to for the first of them; our own Cc/Bcc may stand on
+    several companies' mails."""
+    first: dict[str, Addressee] = {}
+    kept: list[Addressee] = []
+    for item in addressees:
+        if item.person.own:
+            kept.append(item)
+            continue
+        if item.person.address not in first:
+            first[item.person.address] = item
+            kept.append(item)
+    return kept
 
 
 def written_already(person: Person, first: Firm) -> NotWritten:
@@ -115,32 +230,20 @@ def written_already(person: Person, first: Firm) -> NotWritten:
     return not_written([person], reason)
 
 
-def without_a_second_mail(people: Sequence[Person]) -> list[NotWritten]:
-    first = {person.address: person for person in one_mail_each(people)}
-    return [
-        written_already(person, first[person.address].firm)
-        for person in people
-        if person is not first[person.address]
-    ]
+def without_a_second_mail(addressees: Sequence[Addressee]) -> list[NotWritten]:
+    first: dict[str, Addressee] = {}
+    dropped: list[NotWritten] = []
+    for item in addressees:
+        if item.person.own:
+            continue
+        earlier = first.setdefault(item.person.address, item)
+        if item is not earlier:
+            dropped.append(written_already(item.person, earlier.person.firm))
+    return dropped
 
 
 def _domain(address: str) -> str:
     return address.rpartition("@")[2].lower()
-
-
-def own_addresses(addresses: Collection[str]) -> set[str]:
-    """Ours: the sending domains and every platform account, also in a firm's workspace."""
-    domains = {_domain(parseaddr(settings.DEFAULT_FROM_EMAIL)[1]), _domain(mailbox.address())}
-    accounts = {email.lower() for email in platform_accounts().values_list("email", flat=True)}
-    return {
-        address
-        for address in addresses
-        if _domain(address) in domains or address.lower() in accounts
-    }
-
-
-def own_address(address: str) -> bool:
-    return bool(own_addresses([address]))
 
 
 def regions_mailing_their_firm(region_ids: Collection[int] | None = None) -> set[int]:
@@ -167,14 +270,60 @@ def regions_mailing_their_firm(region_ids: Collection[int] | None = None) -> set
     return {region_id for region_id, addresses in recipients.items() if addresses - ours}
 
 
+def _eligible_forecast_rows(tenant_id: int) -> list[tuple[int, str, str]]:
+    """Distinct lowercased plain forecast-email addresses typed on active plants of `tenant_id`
+    (regardless of `enabled`), with the lowest `ReminderRecipient.pk` and plant name(s)."""
+    schedules = list(
+        ReminderSchedule.objects.filter(
+            active_region("region__"), region__tenant_id=tenant_id
+        ).values_list("pk", "region_id", "region__name")
+    )
+    if not schedules:
+        return []
+    schedule_ids = [pk for pk, _rid, _rname in schedules]
+    plant_by_region = dict(
+        Plant.objects.filter(region_id__in=[rid for _pk, rid, _rname in schedules])
+        .order_by("pk")
+        .values_list("region_id", "name")
+    )
+    plant_by_schedule = {pk: plant_by_region.get(rid, rname) for pk, rid, rname in schedules}
+    members = workspace(tenant_id)
+    found: dict[str, tuple[int, list[str]]] = {}
+    ties_by_row: dict[int, tuple[str, int, set[int]]] = {}
+    for pk, address, schedule_id, membership_id in (
+        ReminderRecipient.objects.filter(schedule_id__in=schedule_ids)
+        .order_by("pk")
+        .values_list("pk", "address", "schedule_id", "ties__membership_id")
+    ):
+        ties = ties_by_row.setdefault(pk, (address, schedule_id, set()))[2]
+        if membership_id is not None:
+            ties.add(membership_id)
+    for pk, (raw_address, schedule_id, ties) in ties_by_row.items():
+        if ties and not (members.active & ties):
+            continue
+        cleaned = raw_address.strip()
+        if not cleaned or not is_plain(cleaned):
+            continue
+        normalized = plain_address(cleaned.lower())
+        plant_name = plant_by_schedule.get(schedule_id, "")
+        _first_pk, plants = found.setdefault(normalized, (pk, []))
+        if plant_name and plant_name not in plants:
+            plants.append(plant_name)
+    return [(pk, address, ", ".join(plants)) for address, (pk, plants) in found.items()]
+
+
+def eligible_forecast_addresses(tenant_id: int) -> set[str]:
+    return {address for _, address, _ in _eligible_forecast_rows(tenant_id)}
+
+
 def team(firm: Firm) -> list[Person]:
     if firm.tenant_id is None:
         return []
     members = [
         member
-        for member in reachable_members(firm.tenant_id).order_by(
-            "role", "user__first_name", "user_id"
-        )
+        for member in reachable_members(firm.tenant_id)
+        .annotate(admin_rank=Case(When(role=WorkspaceRole.ADMIN, then=0), default=1))
+        .order_by("admin_rank", "user__first_name", "user_id")
         if not own_address(member.user.email)
     ]
     refusals = refused_among([member.user.email for member in members])
@@ -193,36 +342,142 @@ def team(firm: Firm) -> list[Person]:
 
 def outsiders(firm: Firm, members: Sequence[Person]) -> list[Person]:
     addresses = {member.address for member in members}
-    contacts = [contact for contact in firm.contacts() if contact.address not in addresses]
+    contacts = [
+        contact
+        for contact in firm.contacts()
+        if contact.address.lower() not in addresses and not own_address(contact.address)
+    ]
     refusals = refused_among([contact.address for contact in contacts])
     return [
-        Person(firm, contact.name, contact.address, contact.address in refusals, contact=contact)
+        Person(
+            firm,
+            contact.name,
+            contact.address.lower(),
+            contact.address in refusals,
+            contact=contact,
+        )
         for contact in contacts
     ]
 
 
-def picked(firm: Firm, keys: Collection[str]) -> list[Person]:
-    """Also who refuses our emails."""
-    members = team(firm)
+def forecast_people(firm: Firm, known: Collection[str]) -> list[Person]:
+    if firm.tenant_id is None:
+        return []
+    rows = sorted(
+        (
+            (pk, address, plant_name)
+            for pk, address, plant_name in _eligible_forecast_rows(firm.tenant_id)
+            if address not in known and not own_address(address)
+        ),
+        key=lambda item: (item[2], item[1], item[0]),
+    )
+    refusals = refused_among([address for _, address, _ in rows])
     return [
-        person
-        for person in [*members, *outsiders(firm, members)]
-        if person.key in keys and not own_address(person.address)
+        Person(
+            firm,
+            "",
+            address,
+            address in refusals,
+            forecast_recipient_id=pk,
+            plant_name=plant_name,
+        )
+        for pk, address, plant_name in rows
     ]
 
 
-def chosen(firm: Firm, keys: Collection[str]) -> list[Person]:
-    return [person for person in picked(firm, keys) if not person.refused]
+def own_people(firm: Firm) -> list[Person]:
+    accounts = list(
+        platform_accounts()
+        .filter(is_active=True, is_staff=True, is_superuser=True)
+        .exclude(email="")
+        .order_by("first_name", "last_name", "pk")
+    )
+    seen: set[str] = set()
+    result: list[Person] = []
+    for account in accounts:
+        cleaned = account.email.strip()
+        if not is_plain(cleaned) or (address := plain_address(cleaned.lower())) in seen:
+            continue
+        seen.add(address)
+        result.append(
+            Person(
+                firm,
+                account.get_full_name(),
+                address,
+                refused=False,
+                member_id=account.pk,
+                own=True,
+            )
+        )
+    return result
+
+
+@dataclass(frozen=True)
+class OfferedPeople:
+    team: list[Person]
+    forecast: list[Person]
+    contacts: list[Person]
+    own: list[Person]
+
+    @property
+    def everyone(self) -> list[Person]:
+        return [*self.team, *self.forecast, *self.contacts, *self.own]
+
+
+def offered(firm: Firm) -> OfferedPeople:
+    """Everyone offered for one company, each address once: members, contacts, typed forecast
+    addresses without an account, and our own platform administrators (Cc/Bcc only)."""
+    members = team(firm)
+    contacts = outsiders(firm, members)
+    known = {person.address for person in (*members, *contacts)}
+    forecast = forecast_people(firm, known)
+    return OfferedPeople(members, forecast, contacts, own_people(firm))
+
+
+def default_selection(firm: Firm) -> dict[str, RecipientRole]:
+    """Start with the still-reachable unrefused people and roles of the last committed mail to
+    this company; if none remain in To, fall back to its unrefused workspace administrators."""
+    people = offered(firm)
+    by_address = {person.address: person for person in people.everyone if not person.refused}
+    last = firm.mails().filter(status__in=COMMITTED).order_by("-planned_at", "-pk").first()
+    if last is not None:
+        selection: dict[str, RecipientRole] = {}
+        for row in recipients_of(last):
+            person = by_address.get(row.address.lower())
+            role = RecipientRole(row.role)
+            if person is None or (person.own and role == RecipientRole.TO):
+                continue
+            selection[person.key] = role
+        if any(role == RecipientRole.TO for role in selection.values()):
+            return selection
+    return {
+        member.key: RecipientRole.TO
+        for member in people.team
+        if member.administrator and not member.refused
+    }
+
+
+def picked_with_roles(firm: Firm, roles_by_key: Mapping[str, RecipientRole]) -> list[Addressee]:
+    """Also who refuses our emails, ordered To, Cc, Bcc."""
+    people = offered(firm).everyone
+    found = [
+        Addressee(person, roles_by_key[person.key])
+        for person in people
+        if person.key in roles_by_key
+    ]
+    return sorted(found, key=lambda item: ROLE_ORDER[item.role])
 
 
 def unfamiliar_domain(firm: Firm, address: str) -> bool:
     known = {_domain(member.address) for member in team(firm)}
     known |= {_domain(contact) for contact in firm.contacts().values_list("address", flat=True)}
+    if firm.tenant_id is not None:
+        known |= {_domain(addr) for addr in eligible_forecast_addresses(firm.tenant_id)}
     return bool(known) and _domain(address) not in known
 
 
 def find_firms(text: str) -> list[Firm]:
-    workspaces = (
+    workspaces_qs = (
         Tenant.objects.filter(
             Q(name__icontains=text)
             | Q(
@@ -244,7 +499,7 @@ def find_firms(text: str) -> list[Firm]:
         .values_list("firm_name", flat=True)
         .distinct()[:SEARCH_LIMIT]
     )
-    return [*(Firm(name, pk) for name, pk in workspaces), *(Firm(name) for name in typed)]
+    return [*(Firm(name, pk) for name, pk in workspaces_qs), *(Firm(name) for name in typed)]
 
 
 def _people_named(text: str) -> QuerySet[Contact]:

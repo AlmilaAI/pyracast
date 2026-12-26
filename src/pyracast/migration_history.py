@@ -8,6 +8,7 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("notifications", "0001_initial"),
     ("orchestration", "0001_initial"),
     ("outreach", "0001_initial"),
+    ("outreach", "0002_mail_recipients"),
     ("plants", "0001_initial"),
     ("regions", "0001_initial"),
     ("weather_centres", "0001_initial"),

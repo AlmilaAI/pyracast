@@ -114,16 +114,24 @@ class EmailBackend(SMTPEmailBackend):
 
     def _address(self, connection: smtplib.SMTP, recipients: list[str]) -> None:
         codes: list[int] = []
+        rejected: list[str] = []
         for recipient in recipients:
             code, _response = connection.rcpt(recipient)
             if code not in {250, 251}:
                 codes.append(code)
+                if 500 <= code < 600:
+                    rejected.append(recipient)
             if code == 421:
                 break
         if codes:
             # No DATA is transmitted when any envelope recipient is rejected.
             self._reset_transaction(connection, codes[-1])
-            raise _rejection(550 if all(500 <= code < 600 for code in codes) else 450)
+            if all(500 <= code < 600 for code in codes):
+                raise PermanentlyNotSentError(
+                    "The mail server rejected the message.",
+                    rejected_recipients=rejected,
+                )
+            raise _rejection(450)
 
     def _reset_transaction(self, connection: smtplib.SMTP, code: int) -> None:
         if code != 421:

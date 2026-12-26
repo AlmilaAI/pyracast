@@ -5,7 +5,7 @@ from django.contrib.postgres.constraints import ExclusionConstraint
 from django.contrib.postgres.fields import DateRangeField, RangeBoundary, RangeOperators
 from django.db import models
 from django.db.models import Case, F, Q, Value, When
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, Lower
 
 from pyracast.accounts.models import Tenant
 from pyracast.db import choices_check, lease_check
@@ -24,9 +24,9 @@ class Contact(models.Model):
     tenant = models.ForeignKey(Tenant, on_delete=models.CASCADE, null=True)
     # The typed name of a firm that has no workspace.
     firm_name = models.CharField(max_length=120, blank=True, default="")
-    name = models.CharField(max_length=120)
+    name = models.CharField(max_length=120, blank=True, default="")
     address = models.EmailField(max_length=254)
-    reason = models.CharField(max_length=15, choices=ContactReason)
+    reason = models.CharField(max_length=15, choices=ContactReason, blank=True, default="")
     request = models.CharField(max_length=200, blank=True, default="")
     # Where the address came from; the first mail to it says so.
     source = models.CharField(max_length=120, blank=True, default="", db_default="")
@@ -37,7 +37,7 @@ class Contact(models.Model):
 
     class Meta:
         constraints = (
-            choices_check("reason", ContactReason),
+            choices_check("reason", ContactReason, blank=True),
             models.CheckConstraint(
                 condition=Q(tenant__isnull=False, firm_name="")
                 | (Q(tenant__isnull=True) & ~Q(firm_name="")),
@@ -163,24 +163,23 @@ class Comparison(models.Model):
         )
 
 
+class RecipientRole(models.TextChoices):
+    TO = "to"
+    CC = "cc"
+    BCC = "bcc"
+
+
 class OutreachMail(models.Model):
-    """One mail to one person; the row is its own queue entry and its own record."""
+    """One mail to one company; the row is its own queue entry and its own record."""
 
     kind = models.CharField(max_length=10, choices=OutreachKind, default=OutreachKind.OWN_TEXT)
-    # The form that wrote it: one row for each person, however often the form is sent.
+    # The form that wrote it: one row for each company, however often the form is sent.
     submission = models.UUIDField()
     copy_of = models.ForeignKey("self", on_delete=models.CASCADE, null=True)
     tenant = models.ForeignKey(Tenant, on_delete=models.SET_NULL, null=True)
     # Stays when the workspace is deleted, so its mails never join a typed firm of the same name.
     of_workspace = models.BooleanField(default=False)
     firm_name = models.CharField(max_length=200)
-    contact = models.ForeignKey(Contact, on_delete=models.SET_NULL, null=True)
-    member = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+"
-    )
-    # A member's first and last name have 150 characters each.
-    recipient_name = models.CharField(max_length=301)
-    address = models.EmailField(max_length=254)
     subject = models.CharField(max_length=120)
     message = models.TextField()
     comparison = models.ForeignKey(Comparison, on_delete=models.PROTECT, null=True)
@@ -192,10 +191,12 @@ class OutreachMail(models.Model):
     html = models.TextField(blank=True, default="")
     status = models.CharField(max_length=9, choices=OutreachStatus, default=OutreachStatus.DRAFT)
     held_back = models.CharField(max_length=18, choices=HeldBack, blank=True, default="")
-    # Raised by each change of the text or of an offer's answer and by each return to a draft; a
-    # form of an older revision sends and records nothing.
+    # Names who caused the mail to return to its draft (refused, departed, unverified).
+    held_back_detail = models.CharField(max_length=300, blank=True, default="", db_default="")
+    # Raised by each change of the text, recipients or an offer's answer and by each return to a
+    # draft; a form of an older revision sends and records nothing.
     revision = models.PositiveIntegerField(default=1)
-    # Names the text the operator last opened alone; another text counts as not opened.
+    # Names the text and recipients the operator last opened alone; another counts as not opened.
     opened_digest = models.CharField(max_length=64, blank=True, default="", db_default="")
     planned_at = models.DateTimeField(null=True)
     published_at = models.DateTimeField(null=True)
@@ -230,18 +231,19 @@ class OutreachMail(models.Model):
                 name="%(class)s_transmit_chk",
             ),
             models.CheckConstraint(
-                condition=Q(contact__isnull=True) | Q(member__isnull=True),
-                name="%(class)s_recipient_chk",
-            ),
-            models.CheckConstraint(
                 condition=~Q(kind__in=(OutreachKind.COMPARISON, OutreachKind.TABLE))
                 | Q(comparison__isnull=False),
                 name="%(class)s_comparison_chk",
             ),
             models.UniqueConstraint(
-                fields=("submission", "address"),
-                condition=Q(copy_of__isnull=True),
-                name="%(class)s_submission_address_uniq",
+                fields=("submission", "tenant"),
+                condition=Q(copy_of__isnull=True, tenant__isnull=False),
+                name="%(class)s_submission_tenant_uniq",
+            ),
+            models.UniqueConstraint(
+                fields=("submission", "firm_name"),
+                condition=Q(copy_of__isnull=True, of_workspace=False),
+                name="%(class)s_submission_firm_uniq",
             ),
         )
         indexes = (
@@ -262,6 +264,44 @@ class OutreachMail(models.Model):
     @property
     def workspace_deleted(self) -> bool:
         return self.of_workspace and self.tenant_id is None
+
+
+class OutreachRecipient(models.Model):
+    """One person on an outreach mail, in To, Cc or Bcc."""
+
+    mail = models.ForeignKey(OutreachMail, on_delete=models.CASCADE, related_name="recipients")
+    role = models.CharField(max_length=3, choices=RecipientRole)
+    contact = models.ForeignKey(Contact, on_delete=models.SET_NULL, null=True)
+    member = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    # A member's first and last name have 150 characters each.
+    name = models.CharField(max_length=301, blank=True, default="")
+    address = models.EmailField(max_length=254)
+
+    class Meta:
+        ordering = ("pk",)
+        constraints = (
+            choices_check("role", RecipientRole),
+            models.CheckConstraint(
+                condition=Q(contact__isnull=True) | Q(member__isnull=True),
+                name="%(class)s_source_chk",
+            ),
+            models.UniqueConstraint(
+                Lower("address"),
+                "mail",
+                name="%(class)s_mail_address_uniq",
+            ),
+        )
+        indexes = (
+            models.Index(
+                Lower("address"),
+                name="%(class)s_address_idx",
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"Outreach recipient {self.pk}: {self.role}"
 
 
 class OutreachFile(models.Model):
@@ -561,13 +601,32 @@ class MailRefusal(models.Model):
     """An address that gets none of these mails again, from any firm; the forecast goes on."""
 
     address_digest = models.CharField(max_length=64, unique=True)
-    mail = models.ForeignKey(OutreachMail, on_delete=models.PROTECT)
+    recipient = models.ForeignKey(
+        OutreachRecipient, on_delete=models.PROTECT, related_name="refusals"
+    )
     source = models.CharField(max_length=4, choices=RefusalSource)
     recorded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True)
     refused_at = models.DateTimeField()
+    withdrawn_at = models.DateTimeField(null=True)
+    withdrawn_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, related_name="+"
+    )
+    withdrawal_note = models.CharField(max_length=300, blank=True, default="", db_default="")
 
     class Meta:
-        constraints = (choices_check("source", RefusalSource),)
+        constraints = (
+            choices_check("source", RefusalSource),
+            models.CheckConstraint(
+                condition=Q(
+                    withdrawn_at__isnull=True, withdrawn_by__isnull=True, withdrawal_note=""
+                )
+                | (
+                    Q(withdrawn_at__isnull=False, withdrawn_by__isnull=False)
+                    & ~Q(withdrawal_note="")
+                ),
+                name="%(class)s_withdrawn_chk",
+            ),
+        )
 
     def __str__(self) -> str:
         return f"Mail refusal {self.pk}"

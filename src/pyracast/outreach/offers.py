@@ -24,9 +24,11 @@ from pyracast.outreach.models import (
     OutreachKind,
     OutreachMail,
     OutreachStatus,
+    RecipientRole,
 )
 from pyracast.outreach.offer_document import Seller
 from pyracast.outreach.offer_terms import TERMS_VERSION
+from pyracast.outreach.people import own_addresses, recipients_of
 from pyracast.outreach.wording import name_key
 from pyracast.plants.models import Plant
 from pyracast.regions.models import AuditAction, AuditEvent, Region, active_region
@@ -177,15 +179,24 @@ def _of_the_plant(offer: Offer, others: QuerySet[Offer]) -> Iterator[Offer]:
         .filter(starts_on__lte=offer.covered_until, covered_to__gte=offer.starts_on)
         .exclude(pk=offer.pk)
         .select_related("mail")
+        .prefetch_related("mail__recipients")
         .defer(*MAIL_BODY)
     )
     return (other for other in overlapping if concern_one_plant(offer, other))
 
 
+def _visible_company_addresses(mail: OutreachMail) -> set[str]:
+    """Non-own To and Cc addresses; Bcc is never used to link two offers."""
+    if mail._state.adding:
+        return set()
+    visible = [row.address.lower() for row in recipients_of(mail) if row.role != RecipientRole.BCC]
+    return set(visible) - own_addresses(visible)
+
+
 def _went_to_the_same_company(offer: Offer, earlier: Offer) -> bool:
     """Adviser and owner may share a workspace; the legal name tells them apart."""
     mail, before = offer.mail, earlier.mail
-    if mail.address == before.address:
+    if _visible_company_addresses(mail) & _visible_company_addresses(before):
         return True
     one_firm = (
         mail.tenant_id == before.tenant_id

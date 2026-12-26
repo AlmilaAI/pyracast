@@ -1258,6 +1258,9 @@ a.stat:hover {
         justify-content: flex-start;
         text-align: left;
     }
+    .facts--mail > div {
+        grid-template-columns: minmax(0, 1fr);
+    }
     .stats {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -1398,10 +1401,162 @@ a.stat:hover {
 }
 .form:not(:has([name="answer"][value="accepted"]:checked)) .offer-acceptance,
 .form:not(:has([name="answer"][value="ended"]:checked)) .offer-early-end,
-.form:not(:has([name="answer"][value="talking"]:checked)) .offer-open-until {
+.form:not(:has([name="answer"][value="talking"]:checked)) .offer-open-until,
+.form:not(:has([name="outcome"][value="no_more_mail"]:checked)):not(:has([name="answer"][value="no_more_mail"]:checked)) .refused-recipients {
     display: none;
 }
 .ready-letter {
     margin-top: 12px;
     field-sizing: content;
+}
+.person-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 16px;
+    padding: 4px 0;
+    border-bottom: 1px solid var(--line);
+}
+.person-row:last-of-type {
+    border-bottom: 0;
+}
+.person-row > label {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-height: 44px;
+    padding: 4px 0;
+    cursor: pointer;
+}
+.person-row > label input[type="checkbox"] {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    margin: 2px 0 0;
+    accent-color: var(--teal-753);
+}
+.person-row:not(:has(> label input[type="checkbox"]:checked)) .role-bar {
+    display: none;
+}
+.field .role-bar,
+.role-bar {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    width: 234px;
+    border: 1px solid var(--field-line);
+    border-radius: 10px;
+    background: var(--white);
+    overflow: hidden;
+}
+.field .role-bar--own,
+.role-bar--own {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 156px;
+}
+.field .role-bar .role-segment,
+.role-bar .role-segment {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 40px;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0 8px;
+    border-radius: 0;
+    color: var(--ink);
+    font-size: 14px;
+    cursor: pointer;
+}
+.role-bar .role-segment + .role-segment {
+    border-left: 1px solid var(--field-line);
+}
+.role-bar .role-segment input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--teal-753);
+}
+.role-bar .role-segment:has(input:checked) {
+    background: var(--teal-65);
+    color: var(--teal-824);
+    font-weight: 600;
+}
+.group:not(:has(.person-row:has(> label input[type="checkbox"]:checked) .role-bar input[value="bcc"]:checked)) .bcc-note {
+    display: none;
+}
+.bcc-note {
+    margin-top: 8px;
+    font-size: 14px;
+    color: var(--muted);
+}
+.add-inline {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+}
+.add-inline-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: end;
+}
+.add-inline-row .field {
+    margin-bottom: 0;
+}
+.add-inline-row .btn {
+    min-height: 44px;
+}
+.recipient-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.recipient-list > .cell + .cell {
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+}
+.recipient-list .bcc-hint {
+    margin: 4px 0 0;
+    padding-top: 8px;
+    border-top: 1px dashed var(--line);
+}
+.facts--mail > div {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    align-items: start;
+    gap: 4px 16px;
+}
+.facts--mail dd {
+    justify-content: flex-start;
+    text-align: left;
+}
+.facts--mail .row-meta {
+    font-weight: 400;
+    color: var(--muted);
+}
+@media (max-width: 639px) {
+    .person-row {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 8px;
+        padding: 8px 0;
+    }
+    .add-inline-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .add-inline-row .btn {
+        width: 100%;
+    }
+    .field .role-bar,
+    .role-bar,
+    .field .role-bar--own,
+    .role-bar--own {
+        width: 100%;
+    }
+    .field .role-bar .role-segment,
+    .role-bar .role-segment {
+        min-height: 44px;
+    }
 }

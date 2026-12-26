@@ -24,7 +24,7 @@ from pyracast.outreach.invoice_operations import InvoiceFacts
 from pyracast.outreach.models import Invoice, Offer, OutreachMail, RefusalSource
 from pyracast.outreach.offer_operations import OfferAnswer
 from pyracast.outreach.people import Firm
-from pyracast.outreach.refusals import record_mail_refusal
+from pyracast.outreach.refusals import record_recipient_refusals
 from pyracast.outreach.waiting import WaitingLine, waiting, waiting_lines
 from pyracast.outreach.waiting_mail import tell_what_waits
 from pyracast.plants.models import Plant
@@ -252,7 +252,9 @@ def test_an_offer_without_an_answer_asks_for_a_reminder_and_then_for_a_call(
 
 def test_nobody_is_asked_to_write_to_a_person_who_refused(operator: User, firm: Firm) -> None:
     offer = sent_offer(operator, firm)
-    record_mail_refusal(offer.mail, RefusalSource.TOLD, NOON, recorded_by=operator.pk)
+    record_recipient_refusals(
+        list(offer.mail.recipients.all()), RefusalSource.TOLD, NOON, recorded_by=operator.pk
+    )
     assert texts("2027-01-05") == texts("2027-01-29") == []
 
 
