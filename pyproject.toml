@@ -184,5 +184,7 @@ relative_files = true
 source = ["src", "deploy"]
 
 [tool.coverage.report]
+# A directory without __init__.py is measured too: Sonar leaves src and deploy to this floor.
+include_namespace_packages = true
 fail_under = 100
 show_missing = true
