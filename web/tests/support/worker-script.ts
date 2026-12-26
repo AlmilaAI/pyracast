@@ -12,6 +12,7 @@ export type Navigation = {
     url?: string;
     method?: string;
     mode?: string;
+    display?: "installed" | "tab";
     preloadResponse?: Promise<Response | undefined>;
 };
 
@@ -106,6 +107,11 @@ export function loadScript(file: string, options: ScriptOptions = {}) {
             url: navigation.url ?? `${SCOPE}w/1/`,
             method: navigation.method ?? "GET",
             mode: navigation.mode ?? "navigate",
+            headers: new Headers(
+                navigation.display
+                    ? { "X-Pyracast-Saved-Display": navigation.display }
+                    : {},
+            ),
         };
         const answers: Promise<Response>[] = [];
         listeners.get("fetch")?.({

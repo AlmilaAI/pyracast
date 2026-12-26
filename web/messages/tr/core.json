@@ -277,7 +277,7 @@
     },
     "KeptFigures": {
         "label": "Son değerleri bu cihazda sakla (internetsiz açılır)",
-        "hint": "Bu tarayıcıyı kullanan herkes, siz çıkış yapana kadar bunları giriş yapmadan görebilir."
+        "hint": "Yüklü uygulamada varsayılan olarak açık, tarayıcı sekmelerinde kapalı. Çıkışa kadar bu cihazı kullanan herkes kayıtlı değerleri görebilir."
     },
     "Common": {
         "unexpected": "Bir sorun oluştu. Tekrar deneyin.",

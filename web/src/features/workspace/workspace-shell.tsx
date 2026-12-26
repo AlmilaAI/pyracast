@@ -186,7 +186,7 @@ function DeviceWorkspace({
 }) {
     const { session } = useSessionState();
     const client = useQueryClient();
-    useSavedFigures(client, session);
+    useSavedFigures(client, session, !chosen || tenant !== undefined);
     useEffect(() => {
         if (chosen && tenant !== undefined) rememberWorkspace(tenant);
     }, [chosen, tenant]);

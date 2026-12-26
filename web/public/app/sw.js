@@ -443,6 +443,30 @@ td.number { text-align: right; font-variant-numeric: tabular-nums; }
 }`;
 
 const NOTICE = noticePage({ languages: LANGUAGES });
+// Only a window can tell whether it opened in standalone display mode.
+const DISPLAY_SCRIPT = `(async () => {
+    const installed = navigator.standalone === true ||
+        matchMedia("(display-mode: standalone)").matches;
+    const response = await fetch(location.href, {
+        credentials: "omit",
+        headers: { "X-Pyracast-Saved-Display": installed ? "installed" : "tab" },
+    });
+    if (response.status !== 503) return;
+    const view = new DOMParser().parseFromString(await response.text(), "text/html");
+    document.documentElement.lang = view.documentElement.lang;
+    document.head.replaceChildren(...view.head.childNodes);
+    document.body.replaceChildren(...view.body.childNodes);
+})().catch(() => {});`;
+const DISPLAY_CHECK = NOTICE.replace(
+    "</body>",
+    `<script>${DISPLAY_SCRIPT}</script></body>`,
+);
+const DISPLAY_HEADERS = {
+    ...PAGE_HEADERS,
+    "Content-Security-Policy":
+        PAGE_HEADERS["Content-Security-Policy"] +
+        "; connect-src 'self'; script-src 'sha256-Wf9BKJKo1y6nFHSO2RU/VxU5e+LuDWQBYkQRIgPeuR4='",
+};
 
 function escape(value) {
     return String(value)
@@ -493,26 +517,36 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
     const { request } = event;
     if (
-        request.mode === "navigate" &&
-        request.method === "GET" &&
-        request.url.startsWith(self.registration.scope)
+        request.method !== "GET" ||
+        !request.url.startsWith(self.registration.scope)
     )
+        return;
+    if (request.mode === "navigate") {
         event.respondWith(answer(event));
+        return;
+    }
+    const display = request.headers.get("X-Pyracast-Saved-Display");
+    if (display === "installed" || display === "tab")
+        event.respondWith(offline(request.url, display));
 });
 
 async function answer(event) {
     try {
         return (await event.preloadResponse) ?? (await fetch(event.request));
     } catch {
-        return page(await saved(event.request.url).catch(() => NOTICE));
+        return offline(event.request.url);
     }
 }
 
-function page(html) {
-    return new Response(html, { status: 503, headers: PAGE_HEADERS });
+async function offline(url, display) {
+    const html = await saved(url, display).catch(() => NOTICE);
+    return new Response(html, {
+        status: 503,
+        headers: html === DISPLAY_CHECK ? DISPLAY_HEADERS : PAGE_HEADERS,
+    });
 }
 
-async function saved(url) {
+async function saved(url, display) {
     const address = addressOf(new URL(url));
     const build = (copy, outcome) =>
         buildPage(copy, address, {
@@ -523,7 +557,25 @@ async function saved(url) {
     const read = await limited((limit) =>
         connected(limit, (database) => readCopy(database, limit, address)),
     );
-    if (!read.copy) return NOTICE;
+    if (!read.copy?.holder) return NOTICE;
+    const { holder, marks } = read.copy;
+    const tabAllowed = marks.some(
+        (mark) =>
+            Array.isArray(mark) && mark[0] === "on" && mark[1] === holder.user,
+    );
+    if (!tabAllowed && display !== "installed") {
+        if (display === undefined) return DISPLAY_CHECK;
+        if (holder.installed !== true)
+            await limited((limit) =>
+                connected(limit, (database) =>
+                    readCopy(database, limit, address, {
+                        holder,
+                        legacyTab: true,
+                    }),
+                ),
+            );
+        return NOTICE;
+    }
     const removal = removalOf(read.copy, address);
     if (!removal) return build(read.copy);
     const written = await limited((limit) =>
@@ -729,7 +781,19 @@ function removed(transaction, copy, removal) {
         )
     )
         return "changed";
-    if (copy.held === 0) return "nothing";
+    if (removal.legacyTab) {
+        if (
+            copy.holder.installed === true ||
+            copy.marks.some(
+                (mark) =>
+                    Array.isArray(mark) &&
+                    mark[0] === "on" &&
+                    mark[1] === copy.holder.user,
+            )
+        )
+            return "changed";
+        transaction.objectStore("holder").delete("holder");
+    } else if (copy.held === 0) return "nothing";
     if (removal.sentence === "expired" && !expired(copy.holder, copy.readAt))
         return "changed";
     transaction.objectStore("plants").clear();

@@ -277,7 +277,7 @@
     },
     "KeptFigures": {
         "label": "Keep the latest figures on this device (open offline)",
-        "hint": "Anyone using this browser can see them without signing in until you sign out."
+        "hint": "On by default in the installed app. Browser tabs start off. Anyone using this device can see saved figures until you sign out."
     },
     "Common": {
         "unexpected": "Something went wrong. Try again.",

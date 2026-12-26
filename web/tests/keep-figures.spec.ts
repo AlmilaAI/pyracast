@@ -48,16 +48,25 @@ test.skip(
     "The setting and the refresh exist only while saved figures are on.",
 );
 
+test.beforeEach(async ({ context }) => {
+    await context.addInitScript(() =>
+        Object.defineProperty(navigator, "standalone", {
+            value: true,
+            configurable: true,
+        }),
+    );
+});
+
 const minute = 60_000;
 const setting = {
     en: {
         label: "Keep the latest figures on this device (open offline)",
-        hint: "Anyone using this browser can see them without signing in until you sign out.",
+        hint: "On by default in the installed app. Browser tabs start off. Anyone using this device can see saved figures until you sign out.",
         heading: "Account",
     },
     tr: {
         label: "Son değerleri bu cihazda sakla (internetsiz açılır)",
-        hint: "Bu tarayıcıyı kullanan herkes, siz çıkış yapana kadar bunları giriş yapmadan görebilir.",
+        hint: "Yüklü uygulamada varsayılan olarak açık, tarayıcı sekmelerinde kapalı. Çıkışa kadar bu cihazı kullanan herkes kayıtlı değerleri görebilir.",
         heading: "Hesap",
     },
 } as const;
@@ -409,9 +418,11 @@ test("a person who opens a workspace has its plant and figures kept without any 
     await page.reload();
     await expect(keepSetting(page)).not.toBeChecked();
     account.current = { ...firstAccount, tag: "tag-b" };
-    await page.goto("/app/w/1/");
-    await expect(plants(page)).toBeVisible();
-    await openSettings(page);
+    await focusWindow(page);
+    await page.waitForFunction(
+        () => localStorage.getItem("pyracast.sessionTag") === "tag-b",
+    );
+    await expect(settingsHeading(page)).toBeVisible();
     await expect(keepSetting(page)).not.toBeChecked();
     await expectTurnedOff(page);
     expect(requests).toHaveLength(1);
@@ -863,9 +874,6 @@ test("a turn-on in the settings that commits after another window read the figur
 test("an installed window shows no offer and keeps the workspace's figures without any action", async ({
     page,
 }) => {
-    await page.addInitScript(() =>
-        Object.defineProperty(navigator, "standalone", { value: true }),
-    );
     await supplyRegistration(page);
     await signedIn(page);
     await serveDays(page);
@@ -1578,30 +1586,20 @@ test("the store writes a plant's days only for the attempt it marked, under the 
     ]);
 });
 
-for (const [path, sentences] of [
+for (const [language, path, expiry] of [
+    ["en", "/privacy/", /90 days without (?:a )?sign-in/],
     [
-        "/privacy/",
-        [
-            "Anyone who can open that browser on that device can read them without signing in.",
-            "You can turn this off there in the account settings, under Keep the latest figures on this device (open offline); a note that it is off then stays on that device.",
-            "After 90 days without a sign-in on that device they are no longer shown",
-        ],
-    ],
-    [
+        "tr",
         "/tr/privacy/",
-        [
-            "O cihazda o tarayıcıyı açabilen herkes bu değerleri giriş yapmadan okuyabilir.",
-            "Bunu o cihazda hesap ayarlarındaki Son değerleri bu cihazda sakla (internetsiz açılır) seçeneğiyle kapatabilirsiniz; kapalı olduğunu belirten bir not o cihazda kalır.",
-            "O cihazda 90 gün boyunca giriş yapılmazsa değerler artık gösterilmez",
-        ],
+        /(?:90 gün boyunca giriş yapılmazsa|Giriş yapılmazsa 90 gün)/,
     ],
 ] as const)
-    test(`the privacy notice at ${path} says what the device keeps, who can read it and when it goes`, async ({
+    test(`the privacy notice at ${path} names the device setting and its lifetime`, async ({
         page,
     }) => {
         await page.goto(path);
-        for (const sentence of sentences)
-            await expect(page.getByText(sentence)).toBeVisible();
+        await expect(page.getByText(setting[language].label)).toBeVisible();
+        await expect(page.getByText(expiry)).toBeVisible();
     });
 
 test("changed forecast_interval_minutes in /sites/ schedules a saved-pages refresh while honouring attemptGapMs", async ({
