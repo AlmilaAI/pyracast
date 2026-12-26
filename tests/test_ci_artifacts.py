@@ -141,7 +141,8 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
     jobs = ci_jobs()
     consumers = {identifier: job for identifier, job in jobs.items() if downloads(job)}
     # It reads an artifact of a Release run, not of this one.
-    assert len(downloads(consumers.pop("image_build"))) == 1
+    image_build = consumers.pop("image_build")
+    assert len(downloads(image_build)) == 1
 
     assert set(consumers) == {"sonar", "python_coverage", "web_coverage", "images", "image_checks"}
     for identifier, job in consumers.items():
