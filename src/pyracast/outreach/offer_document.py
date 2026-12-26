@@ -65,10 +65,8 @@ class OfferDocument:
     ends_on: date
     valid_until: date
     terms_version: str
-    # Only then do the mail and the PDF speak of the plant's KGÜP.
+    # Only then does the PDF speak of the plant's KGÜP.
     reads_plan: bool
-    # Only then does silence end an email that the firm receives.
-    mails_the_firm: bool
     # The number of the offer whose place this one takes.
     replaces: str = ""
 
@@ -136,7 +134,10 @@ class OfferDocument:
 
     @property
     def acceptance(self) -> str:
-        return f"{self.number} sayılı teklifi ve hizmet koşullarını kabul ediyoruz"  # noqa: RUF001 -- Turkish copy.
+        return (
+            f"{self.number} sayılı teklifi ve sorumluluk sınırı dâhil "  # noqa: RUF001 -- Turkish copy.
+            "hizmet koşullarını kabul ediyoruz"  # noqa: RUF001 -- Turkish copy.
+        )
 
     @property
     def ready_email(self) -> str:

@@ -2,7 +2,7 @@
 
 One Compute Engine VM runs every service under Docker Compose behind Cloudflare; PostgreSQL, RabbitMQ and the
 gateway's certificates live on a persistent data disk. Hourly and pre-release dumps go to a private bucket
-that deletes each generation seven days after creation, as the public legal text promises; there is no
+that deletes each generation seven days after creation; there is no
 point-in-time recovery and no failover. A release may run at any time; it closes the site while it migrates,
 otherwise for seconds. On the VM, `compose` stands for
 `docker compose --env-file deploy/release.env -f deploy/compose.yaml`,
@@ -119,8 +119,6 @@ and release the file as a runtime change.
   its container running: stop and remove that container by hand.
 - Account erasure cannot be undone: run `pyracast erase_account --account ID` (a dry run), take a backup
   (`systemctl start pyracast-backup.service`, check its upload), then add `--execute`.
-- Before enabling `backup_daily_tier`, which keeps copies past seven days, change the legal copy
-  (`web/src/features/public-site/legal-copy.en.json` and the Turkish one).
 - Never mount a Debian PostgreSQL data directory into the PostgreSQL 19.0 on Alpine image; dump and restore.
   The installer refuses a new PostgreSQL major: plan, build and rehearse carrying the data over first.
 - To require Authenticated Origin Pulls, check that `curl https://DOMAIN/health/live/` from the VM answers

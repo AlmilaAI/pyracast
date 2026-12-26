@@ -93,13 +93,13 @@ variable "backup_retention_days" {
 }
 
 variable "backup_daily_tier" {
-  description = "Keep the first hourly backup of each UTC day for 30 days under daily/ (storage cost). Change the published seven-day backup statement first."
+  description = "Keep the first hourly backup of each UTC day for 30 days under daily/ (storage cost)."
   type        = bool
   default     = false
 }
 
 variable "data_disk_snapshot_days" {
-  description = "Days a daily snapshot of the data disk is kept (storage cost); 0 takes none. At most seven, the published backup lifetime."
+  description = "Days a daily snapshot of the data disk is kept (storage cost); 0 takes none. At most seven days."
   type        = number
   default     = 0
 

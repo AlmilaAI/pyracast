@@ -42,7 +42,6 @@ from pyracast.outreach.offer_operations import Acceptance, OfferAnswer, answer_o
 from pyracast.outreach.people import Firm, regions_mailing_their_firm, team
 from pyracast.outreach.refusals import refuse_by_link
 from pyracast.plants.models import LicenceKind, Plant
-from pyracast.plants.plan_source import PLAN_GATE_DEADLINE
 from pyracast.platform_admin.outreach import MailRow
 from pyracast.regions.models import Region
 from tests.support.concurrency import behind_open_transaction
@@ -177,9 +176,7 @@ def test_only_a_plant_whose_plan_we_read_is_promised_its_kgup(
     drafts = list(operations.drafts(submission))
     composed = operations.offer(drafts, SenderDetails.objects.get(), NOON).composed
     first_page = PdfReader(BytesIO(composed.files[0].content)).pages[0].extract_text()
-    for part in (composed.text, composed.html, " ".join(first_page.split())):
-        assert ("KGÜP" in part) == (licence == LicenceKind.LICENSED)
-        assert (f"{PLAN_GATE_DEADLINE:%H.%M}" in part) != (licence == LicenceKind.LICENSED)
+    assert ("KGÜP" in first_page) == (licence == LicenceKind.LICENSED)
 
 
 def _included_member(_operator: User, schedule: ReminderSchedule) -> None:
@@ -217,7 +214,7 @@ def _only_we_are_members(_operator: User, schedule: ReminderSchedule) -> None:
     ],
     ids=["member", "address", "operator", "our-domain", "our-account", "off", "nobody"],
 )
-def test_silence_ends_the_forecast_emails_only_where_the_firm_gets_them(
+def test_regions_mailing_their_firm_counts_only_firm_recipients(
     operator: User,
     firm: Firm,
     receives: Callable[[User, ReminderSchedule], None],
@@ -226,14 +223,9 @@ def test_silence_ends_the_forecast_emails_only_where_the_firm_gets_them(
     schedule = ReminderSchedule.objects.create(
         region=Region.objects.get(), enabled=True, effective_from=NOON
     )
-    submission = write_offer(operator, firm)
     receives(operator, schedule)
     schedule.save()
-    composed = operations.offer(
-        list(operations.drafts(submission)), SenderDetails.objects.get(), NOON
-    ).composed
-    assert "Kabul gelmezse ücret doğmaz" in composed.text
-    assert ("tahmin e-postaları sona erer" in composed.text) == ends  # noqa: RUF001 -- Turkish copy.
+    assert (schedule.region_id in regions_mailing_their_firm([schedule.region_id])) == ends
 
 
 def test_a_list_of_plants_is_asked_in_as_many_queries_as_one(

@@ -1249,7 +1249,7 @@ test("a workspace administrator can read and accept the current terms on a phone
     });
     await page.goto("/app/w/1/");
     const notice = page.getByRole("region", {
-        name: "Please review the current terms of use.",
+        name: "The new terms of use limit our liability and change the data processing rules.",
     });
     await expect(notice.getByRole("link", { name: "Read" })).toHaveAttribute(
         "href",

@@ -2786,7 +2786,7 @@
       "/api/tenants/1/terms/": [
         200,
         {
-          "version": "2026-12-26"
+          "version": "2026-12-27"
         }
       ],
       "/api/tenants/1/trash/regions/": [

@@ -114,7 +114,7 @@ class _Pages(FPDF):
             self._indent(27)
             self._write(f"**{name}:** {promise}", 12, markup=True)
             self._indent(LEFT)
-            self.ln(2.6)
+            self.ln(2.0)
 
     def _price(self) -> None:
         offer = self.offer

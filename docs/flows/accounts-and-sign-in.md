@@ -72,6 +72,6 @@ limits: `src/pyracast/settings.py`.
 - The account records the version, time and action. A workspace administrator can read and accept the
   current version from the workspace bar while continuing to work. Anonymising an account preserves
   this record under its anonymised account ID.
-- For a future change, publish the dated terms and notify workspace administrators by email at least
-  30 days before it applies. Update the version with the published date so the in-app notice appears
-  in the same release. A change to an existing customer's disadvantage requires acceptance.
+- For a future change, publish the dated terms and update `TERMS_VERSION` with the published date so
+  the in-app notice appears in the same release. Acceptance decides whether the new terms apply; a
+  paid period keeps the terms dated on its offer unless accepted.

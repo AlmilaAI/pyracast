@@ -83,7 +83,7 @@ const descriptions = {
         home: {
             title: "Solar generation forecasts",
             description:
-                "Tomorrow's hourly production forecast for your solar plant, in your inbox at 09:00 every morning, with an Excel file.",
+                "Tomorrow's hourly production forecast for your solar plant, ready while you prepare your day-ahead offer and your daily plan.",
         },
         privacy: {
             title: "Privacy notice",
@@ -110,7 +110,7 @@ const descriptions = {
         home: {
             title: "Güneş enerjisi üretim tahmini",
             description:
-                "Güneş santralinizin yarınki saatlik üretim tahmini her sabah 09:00'da Excel dosyasıyla e-postanızda.",
+                "Güneş santralinizin yarınki saatlik üretim tahmini, gün öncesi teklifinizi ve KGÜP'ünüzü hazırlarken hazır.",
         },
         privacy: {
             title: "Gizlilik ve aydınlatma",
