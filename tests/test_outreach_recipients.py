@@ -1041,7 +1041,12 @@ def test_offer_reminder_after_recipient_refusals(
         def withdraw(actor: User, refusal: MailRefusal) -> None:
             try:
                 start.wait()
-                operations.withdraw_refusal(Platform(actor), refusal.pk, "Asked for emails again.")
+                operations.withdraw_refusal(
+                    Platform(actor),
+                    refusal.pk,
+                    "Asked for emails again.",
+                    refused_at=refusal.refused_at,
+                )
             finally:
                 connections.close_all()
 
@@ -1053,7 +1058,9 @@ def test_offer_reminder_after_recipient_refusals(
             for future in pending:
                 future.result(timeout=10)
     elif withdrawal != "none":
-        operations.withdraw_refusal(access, first.pk, "Asked for emails again.")
+        operations.withdraw_refusal(
+            access, first.pk, "Asked for emails again.", refused_at=first.refused_at
+        )
 
     later = LEAVES + timedelta(days=8)
     _at(monkeypatch, later)
@@ -2107,16 +2114,27 @@ def test_console_refusal_withdrawal_keeps_history_and_allows_re_refusal(
     console = _console(operator)
     withdraw_url = _url("email_refusal_withdraw", refusal.pk)
     # Blank note is refused (both via view and direct operation call).
-    assert console.post(withdraw_url, {"note": "   "}).status_code == 400
+    assert (
+        console.post(
+            withdraw_url, {"refused_at": refusal.refused_at.isoformat(), "note": "   "}
+        ).status_code
+        == 400
+    )
     with pytest.raises(DomainError):
-        operations.withdraw_refusal(Platform(operator), refusal.pk, "   ")
+        operations.withdraw_refusal(
+            Platform(operator), refusal.pk, "   ", refused_at=refusal.refused_at
+        )
     assert refusals.refused(ayse.email)
 
     # Valid note withdraws the refusal while keeping the row in history; second call is idempotent.
     note_text = "Ayşe telefonda istedi, 26 Aralik"
-    ok = console.post(withdraw_url, {"note": note_text})
+    ok = console.post(
+        withdraw_url, {"refused_at": refusal.refused_at.isoformat(), "note": note_text}
+    )
     assert ok.status_code == 302
-    operations.withdraw_refusal(Platform(operator), refusal.pk, "second note ignored")
+    operations.withdraw_refusal(
+        Platform(operator), refusal.pk, "second note ignored", refused_at=refusal.refused_at
+    )
     assert MailRefusal.objects.count() == 1
     refusal.refresh_from_db()
     assert refusal.withdrawn_at is not None
@@ -2156,6 +2174,58 @@ def test_console_refusal_withdrawal_keeps_history_and_allows_re_refusal(
     reopened = MailRefusal.objects.get(pk=refusal.pk)
     assert reopened.withdrawn_at is None
     assert reopened.withdrawal_note == ""
+
+
+@override_settings(**CONNECTED)
+def test_stale_refusal_withdrawal_page_cannot_clear_a_newer_refusal(
+    operator: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _at(monkeypatch, NOON)
+    firm, ayse = firm_with_team()
+    by_addr = _by_address(firm)
+
+    sub = uuid4()
+    operations.write_drafts(
+        Platform(operator),
+        sub,
+        [Addressee(by_addr[ayse.email], RecipientRole.TO)],
+        "Konu",
+        "Metin.",
+    )
+    (mail,) = plan(operator, sub, NOON)
+    Mailbox.reset()
+    queue.send_outreach_mail(mail.pk, LEAVES)
+    token = token_of(cast(EmailMultiAlternatives, Mailbox.sent[0]))
+
+    refusals.refuse_by_link(token, "", LEAVES)
+    refusal = MailRefusal.objects.get()
+    console = _console(operator)
+    withdraw_url = _url("email_refusal_withdraw", refusal.pk)
+
+    # Two pages opened for the first refusal both carry its moment.
+    first_page = console.get(_url("email_refusals")).content.decode()
+    assert f'name="refused_at" value="{refusal.refused_at.isoformat()}"' in first_page
+    stale_post = {"refused_at": refusal.refused_at.isoformat(), "note": "Asked on phone"}
+
+    # First page withdraws the refusal, then the recipient refuses again.
+    assert console.post(withdraw_url, stale_post).status_code == 302
+    refusals.refuse_by_link(token, "", LEAVES + timedelta(hours=1))
+    refusal.refresh_from_db()
+    assert refusals.refused(ayse.email)
+
+    # Second old page is refused and leaves the newer refusal in place.
+    stale_resp = console.post(withdraw_url, stale_post)
+    assert stale_resp.status_code == 400
+    assert "The refusal changed after you opened this page." in stale_resp.content.decode()
+    assert refusals.refused(ayse.email)
+
+    # A fresh page carrying the newer moment withdraws it.
+    fresh = console.post(
+        withdraw_url,
+        {"refused_at": refusal.refused_at.isoformat(), "note": "Asked again later"},
+    )
+    assert fresh.status_code == 302
+    assert not refusals.refused(ayse.email)
 
 
 def test_inline_contact_form_keeps_the_valid_company_among_malformed_rows(operator: User) -> None:

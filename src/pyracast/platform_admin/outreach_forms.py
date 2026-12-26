@@ -142,6 +142,7 @@ class OutcomeForm(forms.Form):
 
 
 class RefusalWithdrawalForm(forms.Form):
+    refused_at = forms.DateTimeField(widget=forms.HiddenInput)
     note = LineField(
         max_length=300,
         label=gettext_lazy("Who asked, and when?"),

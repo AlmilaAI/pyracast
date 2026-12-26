@@ -12,6 +12,8 @@
     {% else %}{% if report_by %}<p class="row-meta">{% blocktranslate with day=report_by|date:"j F Y" %}Enter it in İYS by {{ day }}.{% endblocktranslate %}</p>{% endif %}
     <details class="disclosure"{% if open_form %} open{% endif %}><summary>{% translate "They asked us to write again" %}</summary>
       <form method="post" class="form" action="{% url 'admin:workspace_email_refusal_withdraw' refusal.pk %}">{% csrf_token %}
+        {% if withdraw_form.errors %}<div class="notice notice--error" role="alert">{% include "admin/workspace/form_errors.html" with form=withdraw_form %}</div>{% endif %}
+        {{ withdraw_form.refused_at }}
         {% include "admin/workspace/field.html" with field=withdraw_form.note %}
         <div class="form-actions"><button type="submit" class="btn">{% translate "They asked us to write again" %}</button></div>
       </form>

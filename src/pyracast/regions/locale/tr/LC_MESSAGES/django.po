@@ -6342,6 +6342,9 @@ msgstr "Bedel %(lowest)s ile %(highest)s arasında olmalı."
 msgid "The recipient limit is already %(limit)s."
 msgstr "Alıcı sınırı zaten %(limit)s."
 
+msgid "The refusal changed after you opened this page. Open it again."
+msgstr "Bu sayfayı açtıktan sonra ret kaydı değişti. Sayfayı yeniden açın."
+
 msgid "The refusal was withdrawn."
 msgstr "İstememe kaydı geri alındı."
 

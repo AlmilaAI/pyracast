@@ -798,7 +798,9 @@ def record_note(access: Platform, mail_id: int, note: str) -> None:
 
 
 @transaction.atomic
-def withdraw_refusal(access: Platform, refusal_id: int, note: str) -> MailRefusal:
+def withdraw_refusal(
+    access: Platform, refusal_id: int, note: str, *, refused_at: datetime
+) -> MailRefusal:
     """Keep the refusal in history as withdrawn so the person can be written to again."""
     operator = _operator(access)
     cleaned = one_line(note)
@@ -817,6 +819,11 @@ def withdraw_refusal(access: Platform, refusal_id: int, note: str) -> MailRefusa
     refusal = (
         MailRefusal.objects.select_for_update().select_related("recipient__mail").get(pk=refusal_id)
     )
+    if refusal.refused_at != refused_at:
+        raise ConflictError(
+            ErrorCode.CONFLICT,
+            _("The refusal changed after you opened this page. Open it again."),
+        )
     if refusal.withdrawn_at is None:
         refusal.withdrawn_at = timezone.now()
         refusal.withdrawn_by = operator

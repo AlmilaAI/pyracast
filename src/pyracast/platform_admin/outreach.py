@@ -1411,7 +1411,9 @@ def _refusals_response(
             departure.workday_after(refused_on, REFUSAL_REPORT_WORKDAYS)
             if refusal.withdrawn_at is None and registered_on and refused_on >= registered_on
             else None,
-            failed_form if refusal.pk == failed_id else RefusalWithdrawalForm(),
+            failed_form
+            if refusal.pk == failed_id
+            else RefusalWithdrawalForm(initial={"refused_at": refusal.refused_at.isoformat()}),
             refusal.pk == failed_id,
         )
         for refusal in page
@@ -1438,10 +1440,19 @@ def withdraw_refusal(
 ) -> HttpResponse:
     get_object_or_404(MailRefusal, pk=refusal_id)
     form = RefusalWithdrawalForm(request.POST)
-    if form.is_valid():
-        operations.withdraw_refusal(_platform(request), refusal_id, form.cleaned_data["note"])
+
+    def withdraw() -> HttpResponse:
+        operations.withdraw_refusal(
+            _platform(request),
+            refusal_id,
+            form.cleaned_data["note"],
+            refused_at=form.cleaned_data["refused_at"],
+        )
         messages.success(request, _("The refusal was withdrawn."))
         return redirect("admin:workspace_email_refusals")
+
+    if response := submitted(request, form, withdraw):
+        return response
     return _refusals_response(
         request, site=site, failed_id=refusal_id, failed_form=form, status=400
     )
