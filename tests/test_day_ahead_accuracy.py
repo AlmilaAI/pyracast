@@ -430,6 +430,7 @@ def test_accuracy_uses_the_forecast_available_at_each_decision(
         assert result["refresh"]["hours"] == 2
         assert result["refresh"]["forecast"]["mae_mwh"] == mae
         assert result["refresh"]["reference"]["mae_mwh"] == 2.0
+        assert f"1 newer d · 2 paired h / 1 d · MAE 2 → {mae:g} MWh" in accuracy(*arguments)
 
 
 def test_a_morning_on_a_short_record_is_missing_because_no_mail_carried_it(
