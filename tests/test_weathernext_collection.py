@@ -640,9 +640,9 @@ def test_an_answer_for_another_place_hour_or_unit_is_refused_whole(
     assert "code=invalid_provider_schema" in pyracast_logs.text
 
 
-@pytest.mark.parametrize("there_at", [None, 0])
-def test_an_answer_or_a_note_that_lacks_a_part_is_refused(
-    service: WeatherNextService, there_at: int | None
+@pytest.mark.parametrize("there_at", [None, 0, "now", 10**100])
+def test_an_incomplete_answer_or_an_invalid_note_is_refused(
+    service: WeatherNextService, there_at: int | str | None
 ) -> None:
     open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
     service.lost_answers = 1

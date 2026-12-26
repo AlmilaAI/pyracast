@@ -187,7 +187,3 @@ def centre_run_meter(
     return DatabaseExchangeMeter(
         access, Usage.ENTRY if points is not None else Usage.MORNING, timezone.now, purpose, points
     )
-
-
-def diagnostic_meter(access: Access, clock: Callable[[], datetime]) -> DatabaseExchangeMeter:
-    return DatabaseExchangeMeter(access, Usage.DIAGNOSTIC, clock)

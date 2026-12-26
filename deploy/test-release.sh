@@ -294,7 +294,7 @@ case "$MODE:$*" in
   stop-failed:*' stop -t 660 worker background notifications') exit 47 ;;
   deploy-check:*' run --rm --no-deps migrate pyracast check --deploy --fail-level WARNING') exit 48 ;;
   plan:*' run --rm --no-deps migrate pyracast migrate --plan')
-    echo 'CommandError: The migration ledger names Pyracast migrations that are not on disk' >&2
+    echo 'CommandError: The migration ledger names unknown Pyracast migrations' >&2
     exit 49
     ;;
   support-rabbit:*' up -d rabbitmq' | resume-unready:*' up -d rabbitmq') exit 42 ;;
@@ -1395,7 +1395,7 @@ PY
           check-secrets) [[ "$result" == 56 ]] ;;
           plan)
             [[ "$result" == 49 ]]
-            grep -Fq 'not on disk' /result
+            grep -Fq 'unknown Pyracast migrations' /result
             grep -q 'migrate pyracast migrate --plan$' /calls
             ;;
           postgres-major)
