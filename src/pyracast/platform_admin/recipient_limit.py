@@ -3,13 +3,7 @@ from dataclasses import dataclass
 from django.urls import reverse
 
 from pyracast.notifications.models import ReminderSchedule
-from pyracast.notifications.recipients import (
-    NO_MEMBERS,
-    effective,
-    explicit_recipients,
-    needs_members,
-    workspaces,
-)
+from pyracast.notifications.recipients import resolve_schedules
 from pyracast.plants.models import Plant
 from pyracast.regions.models import active_region
 
@@ -33,22 +27,10 @@ def crowded_plants(limit: int) -> list[CrowdedPlant]:
         .select_related("region__tenant")
         .order_by("region__tenant__name", "region_id")
     )
-    explicit = explicit_recipients(schedule.pk for schedule in schedules)
-    members = workspaces(
-        schedule.region.tenant_id
-        for schedule in schedules
-        if needs_members(schedule.include_workspace_members, explicit.get(schedule.pk, []))
-    )
     crowded = []
-    for schedule in schedules:
+    for schedule, resolved in zip(schedules, resolve_schedules(schedules), strict=True):
         region = schedule.region
-        count = len(
-            effective(
-                schedule.include_workspace_members,
-                explicit.get(schedule.pk, []),
-                members.get(region.tenant_id, NO_MEMBERS),
-            )
-        )
+        count = len(resolved.addresses)
         if count > limit:
             crowded.append(
                 CrowdedPlant(

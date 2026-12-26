@@ -64,6 +64,8 @@ class ForecastMail:
     outages_url: str = ""
     production_upload_url: str = ""
     settings_url: str = ""
+    privacy_url: str = ""
+    stop_url: str = ""
 
 
 def text_heading(plant: str) -> str:
@@ -80,6 +82,12 @@ def _subject_values(identity: MailIdentity, day: date) -> dict[str, str]:
 
 def workspace_line(identity: MailIdentity) -> str:
     return _("Workspace: %(workspace)s") % {"workspace": identity.mail_workspace()}
+
+
+def recipient_notice(identity: MailIdentity) -> str:
+    return _("You receive this email because %(company)s added your address.") % {
+        "company": identity.mail_workspace()
+    }
 
 
 def no_forecast_subject(plant: MailIdentity, day: date) -> str:
@@ -461,6 +469,9 @@ def render_no_forecast(
         "url": mail.plant_url,
         "footer": mail.footer,
         "settings_url": mail.settings_url,
+        "recipient_notice": recipient_notice(plant) if mail.stop_url else "",
+        "privacy_url": mail.privacy_url,
+        "stop_url": mail.stop_url,
     }
     return {
         "subject": resolved_subject,
@@ -603,6 +614,9 @@ def _render_report_bodies(
         ),
         "footer": mail.footer,
         "settings_url": mail.settings_url,
+        "recipient_notice": recipient_notice(report) if mail.stop_url else "",
+        "privacy_url": mail.privacy_url,
+        "stop_url": mail.stop_url,
     }
     return {
         "subject": resolved_subject,

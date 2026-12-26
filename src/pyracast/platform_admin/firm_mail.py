@@ -311,7 +311,7 @@ def _recipients(row: PlantMail, members: Workspace) -> str:
     """Addresses from outside the workspace stay out of the console: they are counted."""
     known = [address for address in row.recipients if members.member(address)]
     outside = len(row.recipients) - len(known)
-    if row.schedule.include_workspace_members:
+    if row.schedule.include_workspace_members and known and set(known) == set(members.addresses):
         known = [_("all members")]
     if outside:
         known.append(

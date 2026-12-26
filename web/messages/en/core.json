@@ -1,9 +1,18 @@
 {
+    "TermsNotice": {
+        "message": "Please review the current terms of use.",
+        "read": "Read",
+        "accept": "Accept"
+    },
     "Auth": {
+        "acceptTerms": "By creating an account, you accept the <terms>terms of use</terms> for your company.",
+        "privacyNotice": "Privacy notice",
         "publicLinks": "Pyracast information",
         "homepage": "Homepage",
         "privacy": "Privacy",
         "terms": "Terms",
+        "dataProcessing": "Data processing",
+        "contact": "Contact",
         "unableSignIn": "Could not sign in. Check your details and try again.",
         "welcome": "Welcome back",
         "verifyTitle": "Verify your email",
@@ -253,7 +262,12 @@
         "tomorrowAllPlants": "Tomorrow, all plants (Excel)",
         "stationsInService": "{working}/{count} stations in service",
         "panelsInService": "{panels} in service",
-        "needsReply": "needs reply"
+        "needsReply": "needs reply",
+        "legalLinks": "Legal and contact",
+        "terms": "Terms",
+        "privacy": "Privacy",
+        "dataProcessing": "Data processing",
+        "contact": "Contact"
     },
     "Session": {
         "signingOut": "Signing out…",
@@ -270,7 +284,7 @@
     },
     "KeptFigures": {
         "label": "Keep the latest figures on this device (open offline)",
-        "hint": "Anyone using this browser can see them without signing in until you sign out."
+        "hint": "On by default in the installed app. Browser tabs start off. Anyone using this device can see saved figures until you sign out."
     },
     "Common": {
         "unexpected": "Something went wrong. Try again.",

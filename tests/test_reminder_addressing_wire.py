@@ -37,7 +37,15 @@ from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.serializers import ReminderInput
 from pyracast.regions.models import AuditEvent
 from tests.support.domain import NOW, System, make_system
-from tests.support.method_email import MORNING, TODAY, TOMORROW, enroll_reminder, issue
+from tests.support.method_email import (
+    FIXED_STOP_LINK_VALUE,
+    MORNING,
+    TODAY,
+    TOMORROW,
+    enroll_reminder,
+    issue,
+)
+from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.notification_groups import member
 from tests.support.notifications import (
     ABSENT_HEADERS,
@@ -426,7 +434,20 @@ def expected_text(system: System, shape: str) -> str:
     else:
         lines = [*heading, NO_FIGURES, "", "Open plant in Pyracast:", plant]
     settings = plant.replace("/forecast/", "/settings/?view=reminders")
-    return "\n".join([*lines, "", "--", FOOTER, settings, ""])
+    return "\n".join(
+        [
+            *lines,
+            "",
+            "--",
+            FOOTER,
+            settings,
+            "",
+            "You receive this email because Tenant added your address.",
+            "Privacy notice: https://testserver/privacy/",
+            f"Stop these emails: https://testserver/app/stop-forecast-emails/#token={FIXED_STOP_LINK_VALUE}",
+            "",
+        ]
+    )
 
 
 def assert_shape(message: WireMessage, shape: str, system: System) -> None:
@@ -441,14 +462,18 @@ def assert_shape(message: WireMessage, shape: str, system: System) -> None:
         content = html.get_content()
         assert FOOTER in " ".join(unescape(content).split())
         hrefs = links(content)
-        assert 1 <= len(hrefs) <= 2
-        assert all(href.startswith("https://testserver/app/") for href in hrefs), hrefs
+        assert hrefs[-2:] == [
+            "https://testserver/privacy/",
+            f"https://testserver/app/stop-forecast-emails/#token={FIXED_STOP_LINK_VALUE}",
+        ]
+        assert 1 <= len(hrefs[:-2]) <= 2
+        assert all(href.startswith("https://testserver/app/") for href in hrefs[:-2]), hrefs
 
 
 @pytestdb
 @pytest.mark.parametrize("shape", list(SHAPES))
 def test_smtp_carries_the_automatic_mail_headers_and_parts_of_each_mail_shape(
-    monkeypatch: pytest.MonkeyPatch, shape: str
+    fixed_stop_token: None, monkeypatch: pytest.MonkeyPatch, shape: str
 ) -> None:
     system = workspace()
     typed_schedule(system)
@@ -513,7 +538,7 @@ def test_the_gmail_request_carries_each_plain_address_as_typed(
 @pytestdb
 @pytest.mark.parametrize("shape", list(SHAPES))
 def test_gmail_carries_the_automatic_mail_headers_and_parts_of_each_mail_shape(
-    gmail_requests: list[bytes], monkeypatch: pytest.MonkeyPatch, shape: str
+    fixed_stop_token: None, gmail_requests: list[bytes], monkeypatch: pytest.MonkeyPatch, shape: str
 ) -> None:
     system = workspace()
     typed_schedule(system)

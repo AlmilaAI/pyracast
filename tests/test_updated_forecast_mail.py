@@ -42,7 +42,6 @@ from pyracast.notifications.models import DEFAULT_SEND_TIME
 from pyracast.notifications.models import NotificationDelivery as Delivery
 from pyracast.notifications.overview import reminder_overview, reminder_summaries
 from pyracast.notifications.reminder_slot import edition, slot_days
-from pyracast.notifications.retention import trim_rendered_mail
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.notifications.send_window import regular_slot
 from pyracast.orchestration import restore_hold
@@ -380,13 +379,13 @@ def test_offsetting_hours_and_unchanged_unknown_outage(morning: Morning) -> None
     assert process_notification(morning.update(SALE + 5 * MINUTE, "plan").pk, SALE + 5 * MINUTE)
 
 
-def test_small_unlicensed_plant_gets_an_update_after_retention(
+def test_small_unlicensed_plant_gets_an_update_without_the_previous_mail_body(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     m = mail_plant(monkeypatch, small=True)
     m.publish(SLOT - HOUR, 0.005)
     m.sent()
-    assert trim_rendered_mail(CHANGE, 1) == 1
+    Delivery.objects.filter(schedule__region__plant=m.facts.plant_id).update(prepared_message=None)
     m.publish(CHANGE, 0.0052)
     update = m.update(CHANGE)
     assert process_notification(update.pk, DUE)

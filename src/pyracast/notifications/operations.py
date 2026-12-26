@@ -107,9 +107,9 @@ def _all_valid(addresses: list[str]) -> bool:
 def invalid_recipient_region_ids() -> set[int]:
     """Regions whose enabled reminders would go to an invalid address, or read people holding
     one, in at most three statements."""
-    schedules: dict[int, tuple[int, bool, bool, int]] = {}
+    schedules: dict[int, tuple[int, bool, bool, int, list[str]]] = {}
     rows: list[tuple[int, int, str, int | None]] = []
-    for pk, region_id, include, hide, tenant_id, row, address, membership_id in (
+    for pk, region_id, include, hide, tenant_id, stopped, row, address, membership_id in (
         ReminderSchedule.objects.filter(
             active_region("region__"),
             approved_at_current_revision("region__"),
@@ -122,24 +122,27 @@ def invalid_recipient_region_ids() -> set[int]:
             "include_workspace_members",
             "hide_recipients",
             "region__tenant_id",
+            "stopped_recipients",
             "recipient_rows__pk",
             "recipient_rows__address",
             "recipient_rows__ties__membership_id",
         )
     ):
-        schedules[pk] = (region_id, include, hide, tenant_id)
+        schedules[pk] = (region_id, include, hide, tenant_id, stopped)
         if row is not None:
             rows.append((pk, row, address, membership_id))
     explicit = grouped_recipients(rows)
     read = {
         pk: reads_people(include, hide, explicit.get(pk, []))
-        for pk, (_, include, hide, _) in schedules.items()
+        for pk, (_, include, hide, _, _) in schedules.items()
     }
-    members = workspaces({tenant_id for pk, (*_, tenant_id) in schedules.items() if read[pk]})
+    members = workspaces(
+        {tenant_id for pk, (_, _, _, tenant_id, _) in schedules.items() if read[pk]}
+    )
     found = set()
-    for pk, (region_id, include, _, tenant_id) in schedules.items():
+    for pk, (region_id, include, _, tenant_id, stopped) in schedules.items():
         people = members[tenant_id] if read[pk] else NO_MEMBERS
-        addresses = effective(include, explicit.get(pk, []), people)
+        addresses = effective(include, explicit.get(pk, []), people, stopped=stopped)
         if people.holds_non_plain or not _all_valid(addresses):
             found.add(region_id)
     return found
@@ -423,11 +426,14 @@ def configure_reminders(
             raise ConflictError(ErrorCode.REMINDER_SCHEDULE_CHANGED)
         _check_entries([*(address_roles or ()), *(member_roles or ())], members)
         decided = _member_choices(member_roles or ())
-        current = len(effective(stored.include_workspace_members, explicit, members))
+        stopped = schedule.stopped_recipients
+        current = len(
+            effective(stored.include_workspace_members, explicit, members, stopped=stopped)
+        )
         planned = planned_recipients(members, explicit, submitted.recipients)
         schedule.include_workspace_members = include_workspace_members
         unchanged_pause = not enabled and replace(submitted, enabled=stored.enabled) == stored
-        addresses = effective(include_workspace_members, planned, members)
+        addresses = effective(include_workspace_members, planned, members, stopped=stopped)
         _check_recipient_limit(len(addresses), current, limit, unchanged_pause)
         stored_typed = typed_choices(schedule)
         stored_roles = [choice for _, choice, _ in stored_typed]

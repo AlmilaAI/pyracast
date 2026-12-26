@@ -48,6 +48,15 @@ import {
     type Holder,
 } from "./support/saved-copy";
 
+test.beforeEach(async ({ context }) => {
+    await context.addInitScript(() =>
+        Object.defineProperty(navigator, "standalone", {
+            value: true,
+            configurable: true,
+        }),
+    );
+});
+
 test.afterEach(async ({ page }) => {
     await page.unrouteAll({ behavior: "ignoreErrors" });
 });
@@ -678,8 +687,13 @@ for (const { name, marks, shown } of refusalCases(1, "tag-a"))
         await seedCopy(page, { marks });
         await loadStore(page);
         const owner = { user: 1, session: "tag-a" };
+        const off = marks.some(
+            ([kind, user]) => kind === "off" && user === owner.user,
+        );
+        const state = shown ? "on" : "paused";
         expect(await writeStore(page, "copyState", owner)).toMatchObject({
-            state: shown ? "on" : "paused",
+            state: off ? "off" : state,
+            off,
         });
         expect(Boolean(await writeStore(page, "held", owner))).toBe(shown);
         await expectHeldFigures(page);

@@ -294,6 +294,7 @@ async function savedForecastHtml(
 ) {
     const database = savedDatabase({
         records: {
+            marks: [["on", 1]],
             holder: {
                 user: 1,
                 language,

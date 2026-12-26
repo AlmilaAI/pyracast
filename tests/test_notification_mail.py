@@ -169,6 +169,25 @@ def test_smtp_does_not_send_when_the_open_connection_loses_transmission_authorit
         assert caught.value.code == "mail_preparation_failed"
 
 
+def test_an_authorized_send_with_no_resolved_recipient_is_not_transmitted(
+    smtp: type[SMTP],
+) -> None:
+    with (
+        override_settings(
+            MAILERS={
+                "default": {
+                    "BACKEND": "pyracast.mail.smtp.EmailBackend",
+                    "OPTIONS": {"host": "localhost"},
+                }
+            }
+        ),
+        pytest.raises(NotSentError, match="no recipient"),
+    ):
+        send(EmailMultiAlternatives(subject="Forecast", body="Saved"), before_send=lambda: True)
+    assert smtp.accepted == 0
+    assert smtp.closed
+
+
 def test_configured_mailer_lookups_create_independent_backends_without_connecting() -> None:
     barrier = Barrier(2)
 

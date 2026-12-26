@@ -930,6 +930,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         const now = Date.parse("2026-11-11T12:00:00Z");
         const database = savedDatabase({
             records: {
+                marks: [["on", 1]],
                 holder: {
                     user: 1,
                     language: "en",

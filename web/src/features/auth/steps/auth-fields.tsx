@@ -1,16 +1,20 @@
 "use client";
 import { useTranslations } from "next-intl";
+import type { Language } from "@/i18n/language";
+import { publicPath } from "@/lib/public-metadata";
 import { Field } from "@/ui/form";
 import type { Mode } from "./modes";
 
-export function AuthFields({
+export default function AuthFields({
     mode,
+    language,
     invitationToken,
     socialEmail,
     showPassword,
     onShowPassword,
 }: {
     mode: Mode;
+    language: Language;
     invitationToken?: string | null;
     socialEmail: string;
     showPassword: boolean;
@@ -90,6 +94,39 @@ export function AuthFields({
                     required
                 />
             )}
+            {(mode === "register" || mode === "socialSignup") && (
+                <SignupTerms language={language} />
+            )}
         </>
+    );
+}
+
+function SignupTerms({ language }: { language: Language }) {
+    const t = useTranslations("Auth");
+    return (
+        <div className="field-hint">
+            <p>
+                {t.rich("acceptTerms", {
+                    terms: (label) => (
+                        <a
+                            href={publicPath(language, "terms")}
+                            target="_blank"
+                            rel="noopener"
+                        >
+                            {label}
+                        </a>
+                    ),
+                })}
+            </p>
+            <p>
+                <a
+                    href={publicPath(language, "privacy")}
+                    target="_blank"
+                    rel="noopener"
+                >
+                    {t("privacyNotice")}
+                </a>
+            </p>
+        </div>
     );
 }

@@ -74,6 +74,7 @@ class ReminderSchedule(models.Model):
     enabled = models.BooleanField(default=False)
     include_workspace_members = models.BooleanField(default=False)
     hide_recipients = models.BooleanField(default=True)
+    stopped_recipients = ArrayField(models.TextField(), default=list, db_default=[])
     effective_from = models.DateTimeField()
     language = models.CharField(max_length=2, choices=Language, default=Language.EN)
     revision = models.PositiveIntegerField(default=0)
@@ -361,8 +362,9 @@ class NotificationDelivery(models.Model):
     forecast_update_waited_at = models.DateTimeField(null=True)
     region_revision = models.PositiveIntegerField(gettext_lazy("Location revision"))
     preparation_deadline = models.DateTimeField()
-    # The rendered mail; the retention sweep clears it on ended deliveries, the columns below stay.
+    # The retention sweep clears the rendered mail and recipient rows together.
     prepared_message = models.JSONField(null=True)
+    recipient_count = models.PositiveIntegerField(null=True)
     forecast_kind = models.CharField(
         max_length=14, choices=PreparedMessageKind, blank=True, default=""
     )

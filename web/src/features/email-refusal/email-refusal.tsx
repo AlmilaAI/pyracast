@@ -1,8 +1,9 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
+import { useLinkToken } from "@/lib/link-token";
 import { Brand } from "@/ui/brand";
 import { ActionForm, AsyncButton, Field, useErrorMessage } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
@@ -15,20 +16,8 @@ type State =
     | { status: "unavailable" }
     | { status: "failed"; error: unknown };
 
-function subscribeAddress(listener: () => void) {
-    window.addEventListener("hashchange", listener);
-    return () => window.removeEventListener("hashchange", listener);
-}
-
-// The token stays in the address, so a reload still shows the same question; browsers keep the fragment to themselves.
-function linkToken() {
-    return (
-        new URLSearchParams(window.location.hash.slice(1)).get("token") ?? ""
-    );
-}
-
 export function EmailRefusal() {
-    const token = useSyncExternalStore(subscribeAddress, linkToken, () => "");
+    const token = useLinkToken();
     return <Question key={token} token={token} />;
 }
 
