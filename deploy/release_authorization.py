@@ -723,9 +723,9 @@ def _deployed(records: object) -> list[str] | None:
 
 def _waits_to_deploy(jobs: Sequence[Mapping[str, Any]]) -> bool:
     # GitHub may not list a job yet that waits for its turn.
-    scans = [job["conclusion"] for job in jobs if job["name"] == "scan"]
+    authorizations = [job["conclusion"] for job in jobs if job["name"] == "authorize"]
     deploys = [job["status"] for job in jobs if job["name"] == "deploy"]
-    return scans == ["success"] and not {"in_progress", "completed"} & set(deploys)
+    return authorizations == ["success"] and not {"in_progress", "completed"} & set(deploys)
 
 
 def _waiting(releases: object) -> list[str] | None:

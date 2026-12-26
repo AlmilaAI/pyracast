@@ -1723,9 +1723,9 @@ def current_after(tmp_path: Path, records: object) -> tuple[int, dict[str, str],
 
 
 def unfinished(
-    sha: str, deploy: str | None = "pending", scan: str | None = "success"
+    sha: str, deploy: str | None = "pending", authorize: str | None = "success"
 ) -> dict[str, Any]:
-    jobs = [{"name": "scan", "status": "completed", "conclusion": scan}]
+    jobs = [{"name": "authorize", "status": "completed", "conclusion": authorize}]
     if deploy is not None:
         jobs.append({"name": "deploy", "status": deploy, "conclusion": None})
     return {"name": f"Release of CI run 71 attempt 1 at {sha}", "jobs": jobs}
@@ -1839,9 +1839,10 @@ def test_a_newer_operator_dispatch_that_waits_also_contains_an_older_release(mai
 @pytest.mark.parametrize(
     "other",
     [
-        {"scan": None},
-        {"scan": "failure"},
-        {"scan": "cancelled"},
+        {"authorize": None},
+        {"authorize": "failure"},
+        {"authorize": "skipped"},
+        {"authorize": "cancelled"},
         {"deploy": "completed"},
         {"deploy": "in_progress"},
     ],
