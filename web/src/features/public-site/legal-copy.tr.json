@@ -205,7 +205,7 @@
                         [
                             "Firmalarla ilk iletişim",
                             "Şirketin kamuya açık sayfalarından, kamuya açık sicillerden veya kendi talebinden alınan iş adresi, kaynak ve ret kaydı",
-                            "Kurumsal tanıtım meşru menfaatimiz ve İYS kontrolü (KVKK m. 5/2-f, 6563 m. 6 · GDPR m. 6/1-f). İletideki bağlantıyla durdurabilirsiniz.",
+                            "Kurumsal tanıtım meşru menfaatimiz (KVKK m. 5/2-f, 6563 m. 6 · GDPR m. 6/1-f). İletideki bağlantıyla durdurabilirsiniz.",
                             "Gönderilen iletiler 10 yıl. Ret kaydı tekrar yazmamak için kalıcı."
                         ]
                     ]
@@ -392,7 +392,7 @@
                 "id": "subprocessors",
                 "title": "Alt işleyenler",
                 "paragraphs": [
-                    "Gizlilik sayfasındaki sağlayıcılar tablosunda yer alan alt işleyenleri (Google Cloud, Cloudflare ve Google Workspace) kullanırız. Her alt işleyen yalnızca görevi için gereken veriyi alır ve bu sayfadakiyle eşdeğer koruma yükümlülüklerine tabi olur.",
+                    "Gizlilik sayfasındaki sağlayıcılar tablosunda yer alan alt işleyenleri (Google Cloud, Cloudflare ve Google Workspace) kullanırız. Her alt işleyen yalnızca görevi için gereken veriyi alır.",
                     "Yeni alt işleyen eklemeden veya değiştirmeden en az 30 gün önce e-postayla ve uygulamada haber veririz. Haklı gerekçeyle itiraz ederseniz ve çözüm bulamazsak değişiklik başlamadan hizmeti bitirebilirsiniz, kalan dönemin bedelini iade ederiz."
                 ],
                 "links": [

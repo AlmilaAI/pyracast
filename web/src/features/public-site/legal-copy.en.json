@@ -200,7 +200,7 @@
                         [
                             "First contact with companies",
                             "Work address from public company pages, public registers or your inquiry, plus source and refusal record",
-                            "Legitimate interest in B2B outreach and İYS check (KVKK Art. 5(2)(f), Law 6563 Art. 6 · GDPR Art. 6(1)(f)). Stop via the email link.",
+                            "Legitimate interest in B2B outreach (KVKK Art. 5(2)(f), Law 6563 Art. 6 · GDPR Art. 6(1)(f)). Stop via the email link.",
                             "Sent messages 10 years. Refusal record permanent so we do not write again."
                         ]
                     ]
@@ -387,7 +387,7 @@
                 "id": "subprocessors",
                 "title": "Sub-processors",
                 "paragraphs": [
-                    "We use the sub-processors in the privacy notice's providers table (Google Cloud, Cloudflare and Google Workspace). Each receives only the data needed for its task under equivalent data-protection duties.",
+                    "We use the sub-processors in the privacy notice's providers table (Google Cloud, Cloudflare and Google Workspace). Each receives only the data needed for its task.",
                     "We give at least 30 days' email and in-app notice before adding or replacing a sub-processor. If you object on reasonable grounds and we cannot resolve it, you may end the service before the change takes effect and we refund the remaining period."
                 ],
                 "links": [
