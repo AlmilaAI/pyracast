@@ -373,8 +373,8 @@ jobs:
           cache-binary: false
           driver-opts: image=moby/buildkit:v0.35.0@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
       - run: mkdir "$RUNNER_TEMP/image"
-      # Only main writes the shared cache. Of the builds that may be released, only a queue run's gateway,
-      # postgres and rabbitmq read it.
+      # Only main writes the shared cache. Of the builds that may be released, only a queue run's gateway
+      # reads it: a cached package layer of another image would outlive its upstream fixes.
       - name: Build the production image without cloud credentials
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -386,7 +386,7 @@ jobs:
           provenance: mode=max
           sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
           labels: org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: ${{ (env.RELEASE_BUILD != 'true' || (github.event_name == 'merge_group' && contains(fromJSON('["gateway","postgres","rabbitmq"]'), matrix.image))) && format('type=gha,scope={0}-linux-amd64,timeout=2m', matrix.image) || '' }}
+          cache-from: ${{ (env.RELEASE_BUILD != 'true' || (github.event_name == 'merge_group' && matrix.image == 'gateway')) && format('type=gha,scope={0}-linux-amd64,timeout=2m', matrix.image) || '' }}
           cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,scope={0}-linux-amd64,mode=max,ignore-error=true,timeout=2m', matrix.image) || '' }}
       - name: Hand the image archive to the job that binds all five
         id: handed
