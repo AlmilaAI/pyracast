@@ -94,7 +94,7 @@ def ledger_rows(*rows: tuple[str, str]) -> Iterator[None]:
 @pytest.mark.parametrize(
     "options", [{"plan": True}, {"check_unapplied": True}, {"interactive": False}]
 )
-def test_migrate_refuses_a_ledger_that_names_project_migrations_missing_from_disk(
+def test_migrate_refuses_a_ledger_that_names_unknown_project_migrations(
     options: dict[str, bool],
 ) -> None:
     started: list[object] = []
@@ -105,14 +105,14 @@ def test_migrate_refuses_a_ledger_that_names_project_migrations_missing_from_dis
     pre_migrate.connect(record, dispatch_uid="fence-test")
     try:
         with (
-            ledger_rows(("plants", "0099_replaced_history"), ("accounts", "0099_replaced")),
-            pytest.raises(CommandError) as refusal,
+            ledger_rows(("plants", "0099_unknown"), ("accounts", "0099_unknown")),
+            pytest.raises(CommandError, match="unknown Pyracast migrations") as refusal,
         ):
             call_command("migrate", verbosity=0, **options)
     finally:
         pre_migrate.disconnect(dispatch_uid="fence-test")
     message = str(refusal.value)
-    assert "accounts.0099_replaced, plants.0099_replaced_history" in message
+    assert "accounts.0099_unknown, plants.0099_unknown" in message
     assert "deploy/reset_database.py" in message
     assert started == []
     assert_migration_lock_released_after_close()

@@ -32,7 +32,6 @@
   "tests/test_admin_weather_grid.py": 13.857,
   "tests/test_admin_workspace.py": 20.954,
   "tests/test_admin_workspace_management.py": 9.914,
-  "tests/test_adopted_history.py": 60.0,
   "tests/test_agent_graph.py": 0.204,
   "tests/test_api.py": 2.283,
   "tests/test_api_cache.py": 0.054,
