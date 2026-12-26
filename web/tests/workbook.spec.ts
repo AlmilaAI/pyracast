@@ -2,17 +2,26 @@ import { readFile, writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
 import type { Language } from "../src/i18n/language";
-import { readable, type ExportFile } from "../src/lib/export-file";
+import { readable, type ExportFile, type Sheet } from "../src/lib/export-file";
 import {
     forecastExport,
     outagesExport,
+    plantExport,
+    plantsForecastExport,
     productionExport,
+    retrospectiveExport,
+    type ForecastRow,
+    type HourEnergy,
 } from "../src/lib/exports";
 import type { components } from "../src/lib/schema";
 import { workbookBlob } from "../src/lib/workbook";
 import { fileTexts } from "./support/export-texts";
 import { sheetRows } from "./support/workbook";
-import { defaultDisplayUnits, unlicensed800KwUnits } from "./support/workspace";
+import {
+    defaultDisplayUnits,
+    defaultRowLayout,
+    unlicensed800KwUnits,
+} from "./support/workspace";
 
 type Schemas = components["schemas"];
 type Day = {
@@ -46,11 +55,12 @@ const parts = (bytes: Uint8Array) =>
         ]),
     );
 
-// tests/test_browser_exports.py reads the saved samples through the upload; `--update-snapshots` renews them.
+// tests/test_browser_exports.py and tests/test_excel_standard.py read the saved samples; `--update-snapshots` renews them.
 async function expectSample(
     file: ExportFile,
     language: Language,
     name: string,
+    sheet?: number | string,
 ) {
     const blob = await workbookBlob(readable(file, fileTexts(language)));
     const bytes = Buffer.from(await blob.arrayBuffer());
@@ -58,7 +68,7 @@ async function expectSample(
     if (test.info().config.updateSnapshots === "all")
         await writeFile(sample, bytes);
     expect(parts(bytes)).toEqual(parts(await readFile(sample)));
-    return sheetRows(bytes);
+    return sheetRows(bytes, sheet);
 }
 
 function production(day: Day): ExportFile {
@@ -100,10 +110,10 @@ for (const name of ["hourly", "quarter", "clock-change"])
                 await readFile(`${samples}/production.json`, "utf8"),
             );
             const day = days[name]!;
-            const uploaded = fileTexts(language).text({
-                kind: "word",
-                word: "uploaded",
-            });
+            const uploaded = fileTexts(language).text(
+                { kind: "word", word: "uploaded" },
+                plant.displayUnits,
+            );
             const rows = await expectSample(
                 production(day),
                 language,
@@ -120,68 +130,316 @@ for (const name of ["hourly", "quarter", "clock-change"])
             );
         });
 
-test("typed outage text stays text and an open end stays empty", async () => {
-    const outage = {
-        kind: "inverter",
-        starts_at: "2026-11-11T08:00:00Z",
-        ends_at: null,
-        effect: "reduced_capacity",
-        stations_out: [],
-        available_dc_mw: 120.5,
-        status: "active",
-    };
-    const titles = ["=1+1", "+90 555", "-panel", "@SUM(A1)"];
-    const rows = await expectSample(
-        outagesExport(
-            plant,
-            titles.map((title, index) => ({
-                ...outage,
-                title,
-                notes: index ? "" : '=HYPERLINK("x")\nline two',
-            })) as unknown as Schemas["IncidentOutput"][],
-            "kesintiler",
-        ),
-        "tr",
-        "outages",
-    );
-    expect(rows.slice(1).map((row) => row[0])).toEqual(titles);
-    expect(rows[1]?.[4]).toBeNull();
-    expect(rows[1]?.[8]).toBe('=HYPERLINK("x")\nline two');
-});
+const hourlyCurve = [
+    [5, 0.425],
+    [6, 2.85],
+    [7, 6.412],
+    [8, 9.78],
+    [9, 12.145],
+    [10, 13.02],
+    [11, 12.31],
+    [12, 10.44],
+    [13, 7.125],
+    [14, 3.38],
+    [15, 0.615],
+] as const;
 
-test("a quarter-hour forecast file keeps its numbers and leaves a missing one empty", async () => {
-    const rows = await expectSample(
-        forecastExport(
+const hourlyForecastRows: ForecastRow[] = hourlyCurve.map(
+    ([utcHour, energy]) => ({
+        start: `2026-08-06T${String(utcHour).padStart(2, "0")}:00:00Z`,
+        end: `2026-08-06T${String(utcHour + 1).padStart(2, "0")}:00:00Z`,
+        energy_mwh: energy,
+        mean_power_mw: energy,
+    }),
+);
+
+for (const language of ["tr", "en"] as const) {
+    test(`the hourly forecast sample has Date, Start, End and an About sheet in ${language}`, async () => {
+        const file = forecastExport(plant, "2026-08-06", hourlyForecastRows, {
+            scenario: null,
+            file: language === "tr" ? "uretim" : "generation",
+            madeAt: "2026-08-05T09:00:00Z",
+            resolutionMinutes: 60,
+        });
+        const rows = await expectSample(file, language, "forecast-hourly");
+        expect(rows[0]).toEqual(
+            language === "tr"
+                ? ["Tarih", "Başlangıç", "Bitiş", "Tahmin (MWh)"]
+                : ["Date", "Start", "End", "Forecast (MWh)"],
+        );
+        expect(rows[1]).toEqual(["2026-08-06", "08:00", "09:00", 0.425]);
+        const about = await expectSample(file, language, "forecast-hourly", 2);
+        expect(about[1]).toEqual([
+            language === "tr" ? "Santral" : "Plant",
+            "Doğu",
+        ]);
+        expect(about[3]).toEqual([
+            language === "tr" ? "Günlük toplam (MWh)" : "Daily total (MWh)",
+            78.5,
+        ]);
+        expect(about[4]).toEqual([
+            language === "tr" ? "Saat dilimi" : "Time zone",
+            language === "tr"
+                ? "Türkiye saati (UTC+3)"
+                : "Türkiye time (UTC+3)",
+        ]);
+    });
+
+    test(`the past-weather forecast sample records its model forecast and note in ${language}`, async () => {
+        const file = retrospectiveExport(
             plant,
-            "2026-11-11",
+            "2026-08-06",
+            hourlyForecastRows.map((row) => ({
+                start: row.start,
+                end: row.end,
+                energy_mwh: row.energy_mwh ?? null,
+                mean_power_mw: row.mean_power_mw ?? null,
+                quality_flags: [],
+            })),
+            language === "tr" ? "model-tahmini" : "model-forecast",
+            60,
+        );
+        const rows = await expectSample(file, language, "retrospective");
+        expect(rows[0]).toEqual(
+            language === "tr"
+                ? ["Tarih", "Başlangıç", "Bitiş", "Model tahmini (MWh)"]
+                : ["Date", "Start", "End", "Model forecast (MWh)"],
+        );
+        const about = await expectSample(file, language, "retrospective", 2);
+        expect(about.at(-1)?.[0]).toBe(language === "tr" ? "Not" : "Note");
+    });
+
+    test(`the all-plants sample lists plant hours and totals in About in ${language}`, async () => {
+        const makeHours = (factor: number): HourEnergy[] =>
+            hourlyCurve.map(([utcHour, energy]) => ({
+                start: `2026-08-06T${String(utcHour).padStart(2, "0")}:00:00Z`,
+                end: `2026-08-06T${String(utcHour + 1).padStart(2, "0")}:00:00Z`,
+                energy_mwh: Number((energy * factor).toFixed(3)),
+                without_outage_mwh: Number((energy * factor).toFixed(3)),
+                sunlit: true,
+            }));
+        const file = plantsForecastExport(
+            plant,
+            "2026-08-06",
             [
                 {
-                    start: "2026-11-11T08:00:00Z",
-                    end: "2026-11-11T08:15:00Z",
-                    energy_mwh: 632.125,
-                    mean_power_mw: 2528.5,
+                    name: "Doğu",
+                    displayUnits: defaultDisplayUnits,
+                    hours: makeHours(1),
                 },
                 {
-                    start: "2026-11-11T08:15:00Z",
-                    end: "2026-11-11T08:30:00Z",
-                    energy_mwh: null,
-                    mean_power_mw: null,
+                    name: "Kuzey",
+                    displayUnits: defaultDisplayUnits,
+                    hours: makeHours(0.6),
+                },
+                {
+                    name: "Çatı",
+                    displayUnits: unlicensed800KwUnits,
+                    hours: makeHours(0.05),
                 },
             ],
-            { scenario: null, file: "uretim", resolutionMinutes: 15 },
-        ),
-        "tr",
-        "forecast-quarter",
+            language === "tr" ? "tum-santraller" : "all-plants",
+        );
+        const rows = await expectSample(file, language, "all-plants");
+        expect(rows[0]).toEqual(
+            language === "tr"
+                ? [
+                      "Tarih",
+                      "Başlangıç",
+                      "Bitiş",
+                      "Doğu (MWh)",
+                      "Kuzey (MWh)",
+                      "Çatı (MWh)",
+                      "Toplam (MWh)",
+                  ]
+                : [
+                      "Date",
+                      "Start",
+                      "End",
+                      "Doğu (MWh)",
+                      "Kuzey (MWh)",
+                      "Çatı (MWh)",
+                      "Total (MWh)",
+                  ],
+        );
+        const about = await expectSample(file, language, "all-plants", 2);
+        expect(about.map((row) => row[0])).toEqual(
+            language === "tr"
+                ? [
+                      "Bilgi",
+                      "Çalışma alanı",
+                      "Tarih",
+                      "Saat dilimi",
+                      "Doğu (MWh)",
+                      "Kuzey (MWh)",
+                      "Çatı (MWh)",
+                      "Tüm santraller toplamı (MWh)",
+                  ]
+                : [
+                      "Detail",
+                      "Workspace",
+                      "Date",
+                      "Time zone",
+                      "Doğu (MWh)",
+                      "Kuzey (MWh)",
+                      "Çatı (MWh)",
+                      "All plants total (MWh)",
+                  ],
+        );
+    });
+
+    test(`typed outage text stays text and an open end stays empty in ${language}`, async () => {
+        const outage = {
+            kind: "inverter",
+            starts_at: "2026-08-06T08:00:00Z",
+            ends_at: null,
+            effect: "reduced_capacity",
+            stations_out: [],
+            available_dc_mw: 120.5,
+            status: "active",
+        };
+        const titles = ["=1+1", "+90 555", "-panel", "@SUM(A1)"];
+        const rows = await expectSample(
+            outagesExport(
+                plant,
+                titles.map((title, index) => ({
+                    ...outage,
+                    title,
+                    ends_at: index === 1 ? "2026-08-06T12:30:00Z" : null,
+                    notes: index ? "" : '=HYPERLINK("x")\nline two',
+                })) as unknown as Schemas["IncidentOutput"][],
+                language === "tr" ? "kesintiler" : "outages",
+            ),
+            language,
+            "outages",
+        );
+        expect(rows.slice(1).map((row) => row[0])).toEqual(titles);
+        expect(rows[1]?.[4]).toBeNull();
+        expect(rows[1]?.[8]).toBe('=HYPERLINK("x")\nline two');
+    });
+
+    test(`the plant settings sample lists name and value under each other in ${language}`, async () => {
+        const file = plantExport(
+            {
+                ...plant,
+                market_code: {
+                    code: "40W0000000123456",
+                    registered_name: "",
+                },
+            },
+            { latitude: 37.8715, longitude: 32.4846 },
+            {
+                inverter_capacity_mw: 14,
+                measurement_basis: "net_export",
+                mounting_type: "fixed",
+                forecast_reasons: [],
+                production_start: "2024-06-01",
+            },
+            {
+                revision: 1,
+                rows: [
+                    {
+                        ...defaultRowLayout,
+                        entry: 1,
+                        first_day: "2024-06-01",
+                        state: "current",
+                        dc_capacity_mw: 16.5,
+                        inverter_capacity_mw: 14,
+                        export_limit_mw: 13.5,
+                        inverter_station_count: null,
+                    },
+                ],
+            },
+            language === "tr" ? "teknik-bilgiler" : "technical-details",
+        );
+        const rows = await expectSample(file, language, "settings");
+        expect(rows[0]).toEqual(
+            language === "tr" ? ["Alan", "Değer"] : ["Field", "Value"],
+        );
+        expect(rows[1]).toEqual([
+            language === "tr" ? "Santral" : "Plant",
+            "Doğu",
+        ]);
+        expect(rows[10]).toEqual([
+            language === "tr"
+                ? "Üretime başlama tarihi"
+                : "Production start date",
+            "2024-06-01",
+        ]);
+    });
+}
+
+test("a quarter-hour forecast file keeps its numbers, leaves a missing one empty and omits the day total", async () => {
+    const file = forecastExport(
+        plant,
+        "2026-11-11",
+        [
+            {
+                start: "2026-11-11T08:00:00Z",
+                end: "2026-11-11T08:15:00Z",
+                energy_mwh: 632.125,
+                mean_power_mw: 2528.5,
+            },
+            {
+                start: "2026-11-11T08:15:00Z",
+                end: "2026-11-11T08:30:00Z",
+                energy_mwh: null,
+                mean_power_mw: null,
+            },
+        ],
+        { scenario: null, file: "uretim", resolutionMinutes: 15 },
     );
+    const rows = await expectSample(file, "tr", "forecast-quarter");
     expect(rows).toEqual([
-        ["Başlangıç", "Bitiş", "Tahmin (MWh)", "Ortalama güç (MW)"],
-        ["2026-11-11 11:00", "2026-11-11 11:15", 632.125, 2528.5],
-        ["2026-11-11 11:15", "2026-11-11 11:30", null, null],
+        ["Tarih", "Başlangıç", "Bitiş", "Tahmin (MWh)", "Ortalama güç (MW)"],
+        ["2026-11-11", "11:00", "11:15", 632.125, 2528.5],
+        ["2026-11-11", "11:15", "11:30", null, null],
+    ]);
+    const about = await expectSample(file, "tr", "forecast-quarter", 2);
+    expect(about.map((row) => row[0])).toEqual([
+        "Bilgi",
+        "Santral",
+        "Tarih",
+        "Saat dilimi",
     ]);
 });
 
-test("a column is wide enough for a whole coordinate and a grouped number", async () => {
+test("a forecast on a repeated clock-change hour keeps its UTC offset visible", async () => {
+    const file = forecastExport(
+        { ...plant, timezone: "Europe/Berlin" },
+        "2026-10-25",
+        [
+            {
+                start: "2026-10-25T00:00:00Z",
+                end: "2026-10-25T01:00:00Z",
+                energy_mwh: 1.25,
+            },
+            {
+                start: "2026-10-25T01:00:00Z",
+                end: "2026-10-25T02:00:00Z",
+                energy_mwh: 1.5,
+            },
+            {
+                start: "2026-10-25T02:00:00Z",
+                end: "2026-10-25T03:00:00Z",
+                energy_mwh: 2,
+            },
+        ],
+        { scenario: null, file: "generation", resolutionMinutes: 60 },
+    );
+    const rows = await expectSample(file, "en", "forecast-clock-change");
+    expect(rows).toEqual([
+        ["Date", "Start", "End", "Forecast (MWh)"],
+        ["2026-10-25", "02:00", "02:00", 1.25],
+        ["2026-10-25", "02:00", "03:00", 1.5],
+        ["2026-10-25", "03:00", "04:00", 2],
+    ]);
+});
+
+test("a column is wide enough for a whole coordinate and a grouped number, within 8 to 40", async () => {
     const blob = await workbookBlob({
+        name: "Check",
+        columns: ["number", "number"],
         header: ["a", "b"],
         rows: [
             [
@@ -199,18 +457,32 @@ test("a column is wide enough for a whole coordinate and a grouped number", asyn
     expect(widths).toHaveLength(2);
     expect(widths[0]).toBeGreaterThan("-122.419416".length);
     expect(widths[1]).toBeGreaterThan("1,234,567.125".length);
+    for (const width of widths) {
+        expect(width).toBeGreaterThanOrEqual(8);
+        expect(width).toBeLessThanOrEqual(40);
+    }
 });
 
-test("a file names its font, its Normal style and only the pane it has", async () => {
-    const blob = await workbookBlob({ header: ["a"], rows: [["b"]] });
+test("a file names its font, its Normal style, its print setup and only the pane it has", async () => {
+    const blob = await workbookBlob({
+        name: "Forecast",
+        columns: ["text"],
+        header: ["a"],
+        rows: [["b"]],
+    });
     const files = parts(new Uint8Array(await blob.arrayBuffer()));
     const sheet = files["xl/worksheets/sheet1.xml"]!;
     const styles = files["xl/styles.xml"]!;
+    const book = files["xl/workbook.xml"]!;
     expect(sheet).toContain(
         '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft"',
     );
     expect(sheet).not.toContain("xSplit");
-    expect(files["xl/workbook.xml"]).not.toContain("<definedNames/>");
+    expect(sheet).toContain('<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>');
+    expect(sheet).toContain('paperSize="9"');
+    expect(sheet).toContain('fitToWidth="1" fitToHeight="0"');
+    expect(book).toContain('name="_xlnm.Print_Titles" localSheetId="0"');
+    expect(book).toContain("&apos;Forecast&apos;!$1:$1");
     expect(styles).toContain('<cellStyle name="Normal"');
     expect(styles).not.toContain("theme=");
     const fonts = [...styles.matchAll(/<font>(.*?)<\/font>/g)].map((font) =>
@@ -220,4 +492,140 @@ test("a file names its font, its Normal style and only the pane it has", async (
         ["sz", "name", "family"],
         ["b", "sz", "color", "name", "family"],
     ]);
+});
+
+const baseSheet = (override: Partial<Sheet>): Sheet => ({
+    name: "Sheet",
+    columns: ["text"],
+    header: ["Col"],
+    rows: [["ok"]],
+    ...override,
+});
+
+for (const [label, broken] of [
+    [
+        "NaN",
+        baseSheet({
+            columns: ["number"],
+            rows: [[{ kind: "number", value: Number.NaN }]],
+        }),
+    ],
+    [
+        "Infinity",
+        baseSheet({
+            columns: ["number"],
+            rows: [[{ kind: "number", value: Number.POSITIVE_INFINITY }]],
+        }),
+    ],
+    [
+        "negative Infinity",
+        baseSheet({
+            columns: ["number"],
+            rows: [[{ kind: "number", value: Number.NEGATIVE_INFINITY }]],
+        }),
+    ],
+    [
+        "invalid day",
+        baseSheet({
+            columns: ["day"],
+            rows: [[{ kind: "day", day: "2026-02-30" }]],
+        }),
+    ],
+    [
+        "invalid time",
+        baseSheet({
+            columns: ["time"],
+            rows: [[{ kind: "time", clock: "25:00", offset: null }]],
+        }),
+    ],
+    [
+        "invalid moment",
+        baseSheet({
+            columns: ["moment"],
+            rows: [
+                [{ kind: "moment", wall: "2026-02-30T10:00:00", offset: null }],
+            ],
+        }),
+    ],
+    [
+        "text over 32,767 characters",
+        baseSheet({ rows: [["a".repeat(32_768)]] }),
+    ],
+    ["sheet name over 31 characters", baseSheet({ name: "x".repeat(32) })],
+    ["sheet name with slash", baseSheet({ name: "A/B" })],
+] as const)
+    test(`the writer refuses ${label} before writing`, () => {
+        expect(() => workbookBlob(broken)).toThrow();
+    });
+
+test("the writer handles an empty day, a 200-char plant name and 300 outages", async () => {
+    const empty = await workbookBlob(
+        readable(
+            forecastExport(plant, "2026-12-21", [], {
+                scenario: null,
+                file: "generation",
+                complete: true,
+                dayTotalMwh: 0,
+            }),
+            fileTexts("en"),
+        ),
+    );
+    expect(await sheetRows(Buffer.from(await empty.arrayBuffer()))).toEqual([
+        ["Date", "Start", "End", "Forecast (MWh)"],
+    ]);
+
+    const longName = "A".repeat(200);
+    const longBook = await workbookBlob(
+        readable(
+            plantsForecastExport(
+                plant,
+                "2026-08-06",
+                [
+                    {
+                        name: longName,
+                        displayUnits: defaultDisplayUnits,
+                        hours: [
+                            {
+                                start: "2026-08-06T05:00:00Z",
+                                end: "2026-08-06T06:00:00Z",
+                                energy_mwh: 1,
+                                without_outage_mwh: 1,
+                                sunlit: true,
+                            },
+                        ],
+                    },
+                ],
+                "all-plants",
+            ),
+            fileTexts("en"),
+        ),
+    );
+    expect(
+        (await sheetRows(Buffer.from(await longBook.arrayBuffer())))[0]?.[3],
+    ).toBe(`${longName} (MWh)`);
+
+    const manyOutages = Array.from({ length: 300 }, (_, i) => ({
+        kind: "inverter",
+        title: `Outage ${i + 1}`,
+        notes: "",
+        starts_at: "2026-08-06T08:00:00Z",
+        ends_at: "2026-08-06T09:00:00Z",
+        effect: "reduced_capacity",
+        stations_out: [],
+        available_dc_mw: null,
+        status: "resolved",
+    })) as unknown as Schemas["IncidentOutput"][];
+    const outagesBlob = await workbookBlob(
+        readable(outagesExport(plant, manyOutages, "outages"), fileTexts("en")),
+    );
+    expect(
+        await sheetRows(Buffer.from(await outagesBlob.arrayBuffer())),
+    ).toHaveLength(301);
+});
+
+test("the writer accepts text of exactly 32,767 characters", async () => {
+    const blob = await workbookBlob(
+        baseSheet({ rows: [["a".repeat(32_767)]] }),
+    );
+    expect(blob.size).toBeGreaterThan(0);
 });

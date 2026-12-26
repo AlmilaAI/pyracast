@@ -13,6 +13,7 @@ from pyracast.weather_centres.reading import weathernext
 from pyracast.weather_centres.runs import Run
 
 HOST = "customer-ensemble-api.open-meteo.com"
+FREE_HOST = "ensemble-api.open-meteo.com"
 MODEL = "google_weathernext3_ensemble_mean"
 # The first of five places of a real answer: W/m², the mean of the hour that ends at 01 to 24 UTC.
 LIGHT = (0, 0, 0, 0, 1, 40, 154, 278, 374, 416, 393, 309, 193, 71, 2, *[0] * 9)
@@ -50,7 +51,7 @@ class WeatherNextService:
     before_answer: Callable[[], None] = lambda: None
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        assert request.url.host == HOST
+        assert request.url.host in (HOST, FREE_HOST)
         self.requests.append(request)
         self.before_answer()
         if self.refusal:

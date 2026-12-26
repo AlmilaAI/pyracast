@@ -538,11 +538,10 @@ def test_legacy_in_time_rows_keep_teaching_when_a_new_point_is_cut(store: Store)
     assert read_source(Source.WEATHERNEXT, Site(*B, 0), DAY, DAY, known_at=NOW).runs
 
 
-@pytest.mark.parametrize("debug", [False, True])
-def test_missing_paid_key_leaves_cloud_history_pending(
-    store: Store, settings: LazySettings, pyracast_logs: pytest.LogCaptureFixture, debug: bool
+def test_dev_without_key_leaves_cloud_history_pending(
+    store: Store, settings: LazySettings, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    settings.DEBUG = debug
+    settings.DEBUG = True
     settings.PYRACAST_OPENMETEO_API_KEY = ""
     approve(A)
     run = cloud_run(DAY - timedelta(days=1))
@@ -820,9 +819,11 @@ def test_unfillable_cloud_archive_gets_only_one_attempt_per_poll_for_an_hour(
     monkeypatch.setattr(point_history, "FIRST_WEATHERNEXT_DAY", DAY + timedelta(days=2))
     store.gaps.update({cloud_run(DAY - timedelta(days=day)): NOT_READY for day in range(275)})
     if refusal == "paid_mode_required":
+        settings.DEBUG = True
         settings.PYRACAST_OPENMETEO_API_KEY = ""
     else:
         settings.PYRACAST_OPENMETEO_API_KEY = "test-monthly-limit"
+        WeatherService.objects.filter(mode="free").update(in_use=False)
         service = WeatherService.objects.get(mode="paid")
         assert service.active_terms is not None
         guard = capacity(service, service.active_terms, NOW).guard

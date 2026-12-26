@@ -1324,6 +1324,7 @@ def test_unsent_earlier_trial_restores_the_due_time_and_its_own_budget(
     assert not weather.requests
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize("retry_after", [False, True])
 def test_rate_limited_earlier_trial_preserves_failed_days_and_ordinary_health(
     weather: WeatherScenario, retry_after: bool
@@ -1353,6 +1354,7 @@ def test_rate_limited_earlier_trial_preserves_failed_days_and_ordinary_health(
     assert (feed.failures, feed.next_trial_at) == (0, None)
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize("status", [429, 503])
 def test_extension_retries_add_boundary_jitter(
     weather: WeatherScenario,

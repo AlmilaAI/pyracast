@@ -702,11 +702,19 @@ def test_a_refusal_of_this_address_leaves_the_road_of_the_morning_open(
         == 1
     )
     assert f"code={code}" in pyracast_logs.text
-    receipt = WeatherReceipt.objects.get()
-    assert (receipt.outcome, receipt.http_status) == (code, refusal.status_code)
+    receipts = list(WeatherReceipt.objects.order_by("pk"))
+    assert [(r.service.mode, r.outcome, r.http_status) for r in receipts] == [
+        ("paid", code, refusal.status_code),
+        ("free", code, refusal.status_code),
+    ]
     assert not WeatherIncident.objects.exists()
-    assert not _paused()
-    assert _ask_the_forecast_address(httpx.Response(200, json={"open": True})) == {"open": True}
+    if refusal.status_code == 429:
+        assert _paused()
+        with pytest.raises(OpenMeteoError, match="rate_limited"):
+            _ask_the_forecast_address(httpx.Response(200, json={"open": True}))
+    else:
+        assert not _paused()
+        assert _ask_the_forecast_address(httpx.Response(200, json={"open": True})) == {"open": True}
 
 
 @pytest.mark.parametrize(("refusal", "code"), REFUSALS)
@@ -744,11 +752,30 @@ def _pause_the_account() -> None:
     WeatherService.objects.filter(mode="paid").update(admission_paused=True)
 
 
-@pytest.mark.parametrize("close", [_deny, _pause_requests, _pause_the_account])
-def test_a_closed_account_is_not_asked(
+def _switch_paid_off() -> None:
+    WeatherService.objects.filter(mode="paid").update(in_use=False)
+
+
+@pytest.mark.parametrize("close", [_deny, _pause_requests, _pause_the_account, _switch_paid_off])
+def test_a_closed_paid_road_falls_back_to_the_free_host(
     service: WeatherNextService, close: Callable[[], None]
 ) -> None:
     close()
+
+    deliver(DAWN_RUN)
+
+    assert len(service.requests) == 3
+    assert {request.url.host for request in service.requests} == {"ensemble-api.open-meteo.com"}
+    assert all("apikey" not in request.url.params for request in service.requests)
+    assert CentreRun.objects.filter(source=Source.WEATHERNEXT, gap="").count() == 1
+    assert set(WeatherReceipt.objects.values_list("service__mode", flat=True)) == {"free"}
+
+
+def test_nothing_is_asked_when_both_paid_and_free_roads_are_closed(
+    service: WeatherNextService,
+) -> None:
+    _switch_paid_off()
+    WeatherService.objects.filter(mode="free").update(rate_limited_until=DAWN + MINUTE)
 
     deliver(DAWN_RUN)
 
@@ -757,7 +784,7 @@ def test_a_closed_account_is_not_asked(
 
 
 @pytest.mark.parametrize("debug", [True, False])
-def test_nothing_is_asked_without_a_key(
+def test_without_a_key_dev_asks_nothing_and_production_uses_the_free_host(
     service: WeatherNextService, settings: LazySettings, debug: Any
 ) -> None:
     settings.DEBUG = debug
@@ -765,8 +792,13 @@ def test_nothing_is_asked_without_a_key(
 
     deliver(DAWN_RUN)
 
-    assert service.requests == []
-    assert not CentreRun.objects.exists()
+    if debug:
+        assert service.requests == []
+        assert not CentreRun.objects.exists()
+    else:
+        assert {request.url.host for request in service.requests} == {"ensemble-api.open-meteo.com"}
+        assert all("apikey" not in request.url.params for request in service.requests)
+        assert CentreRun.objects.filter(source=Source.WEATHERNEXT, gap="").count() == 1
 
 
 @pytest.mark.parametrize(

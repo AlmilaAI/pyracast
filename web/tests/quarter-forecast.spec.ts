@@ -311,12 +311,14 @@ test("15-minute forecast renders gapless quarter chart, closed hour table with d
     const parsed = await downloadedRecords(await download);
     expect(parsed).toHaveLength(44);
     expect(parsed[0]).toMatchObject({
-        Start: "2026-11-14 06:00",
-        End: "2026-11-14 06:15",
+        Date: "2026-11-14",
+        Start: "06:00",
+        End: "06:15",
     });
     expect(parsed.at(-1)).toMatchObject({
-        Start: "2026-11-14 16:45",
-        End: "2026-11-14 17:00",
+        Date: "2026-11-14",
+        Start: "16:45",
+        End: "17:00",
     });
 
     // Another day starts with every hour closed again.

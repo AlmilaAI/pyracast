@@ -245,6 +245,7 @@ test("an issued forecast uses its update time in the file name", async ({
     );
     const records = await downloadedRecords(file);
     expect(Object.keys(records[0]!)).toEqual([
+        "Date",
         "Start",
         "End",
         "Forecast (MWh)",
@@ -296,8 +297,9 @@ test("generation intervals show energy without redundant visible power columns",
     const records = await downloadedRecords(await download);
     expect(records).toHaveLength(2);
     expect(records[0]).toMatchObject({
-        Start: "2026-11-14 12:00",
-        End: "2026-11-14 13:00",
+        Date: "2026-11-14",
+        Start: "12:00",
+        End: "13:00",
         "Forecast (MWh)": 2,
     });
     expect(
@@ -376,6 +378,7 @@ for (const scenario of ["outage"] as const) {
             .click();
         const records = await downloadedRecords(await download);
         expect(Object.keys(records[0]!)).toEqual([
+            "Date",
             "Start",
             "End",
             "Without full outage (MWh)",

@@ -771,10 +771,10 @@ def test_no_data_alarm_counts_one_point_across_approvals_and_suspension(
         assert count in panel
         assert 'value="retry_weather_feed"' not in panel
 
-    holds = WeatherService.objects.filter(mode="paid")
-    assert holds.update(rate_limited_until=AS_OF + timedelta(days=30, hours=1)) == 1
+    holds = WeatherService.objects.filter(mode__in=("paid", "free"))
+    assert holds.update(rate_limited_until=AS_OF + timedelta(days=30, hours=1)) == 2
     assert "Next attempt: 9 Jan 2027, 14:00" in weather.page(plant)
-    assert holds.update(rate_limited_until=None) == 1
+    assert holds.update(rate_limited_until=None) == 2
 
     neighbor = weather.plant("Nearby plant", first=first)
     weather.connect(neighbor)

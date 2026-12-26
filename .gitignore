@@ -55,6 +55,8 @@ out/
 /web/playwright-report/
 /web/test-results/
 /web/AGENTS.md
+/scripts/excel_validator/bin/
+/scripts/excel_validator/obj/
 
 /.codex/*
 !/.codex/hooks.json

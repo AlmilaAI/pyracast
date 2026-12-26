@@ -9,10 +9,25 @@ export type ExportUnits = Pick<
     "energy" | "power" | "dc_power" | "ac_power"
 >;
 
+export type ColumnKind =
+    "day" | "time" | "moment" | "number" | "text" | "value";
+
+export type ExportSheetName =
+    | "forecast"
+    | "model_forecast"
+    | "production"
+    | "outages"
+    | "technical_details"
+    | "all_plants";
+
 const COLUMN_UNITS = {
     plant: null,
+    date: null,
     start: null,
     end: null,
+    setting: null,
+    about_item: null,
+    value: null,
     forecast_mwh: "energy",
     model_forecast_mwh: "energy",
     power_mw: "power",
@@ -22,8 +37,10 @@ const COLUMN_UNITS = {
     power_with_outage_mw: "power",
     without_full_outage_mwh: "energy",
     with_full_outage_mwh: "energy",
+    with_planned_full_outage_mwh: "energy",
     power_without_full_outage_mw: "power",
     power_with_full_outage_mw: "power",
+    power_with_planned_full_outage_mw: "power",
     actual_mwh: null,
     actual_kwh: null,
     status: null,
@@ -58,6 +75,33 @@ export function columnUnit(
     return unit && units[unit];
 }
 
+const FACT_UNITS = {
+    plant: null,
+    workspace: null,
+    date: null,
+    time_zone: null,
+    made_at: null,
+    day_total: "energy",
+    day_total_without_outage: "energy",
+    day_total_with_outage: "energy",
+    day_total_without_full_outage: "energy",
+    day_total_with_full_outage: "energy",
+    day_total_with_planned_full_outage: "energy",
+    all_plants_total: "energy",
+    all_plants_provisional_total: "energy",
+    note: null,
+} as const satisfies Record<string, keyof ExportUnits | null>;
+
+export type ExportFactKey = keyof typeof FACT_UNITS;
+
+export function factUnit(
+    fact: ExportFactKey,
+    units: ExportUnits,
+): string | null {
+    const unit = FACT_UNITS[fact];
+    return unit && units[unit];
+}
+
 export type ExportWord =
     | "mixed"
     | "settlement"
@@ -72,13 +116,17 @@ export type ExportWord =
     | "other"
     | "multiple_arrays"
     | "no_forecast"
-    | "unreadable_forecast";
+    | "unreadable_forecast"
+    | "retrospective_note"
+    | "turkiye_time";
 
 type Group = keyof Vocabulary;
 type Label = { [G in Group]: { group: G; value: Vocabulary[G] } }[Group];
 
 export type ExportText =
-    { kind: "word"; word: ExportWord } | ({ kind: "label" } & Label);
+    | { kind: "word"; word: ExportWord }
+    | { kind: "column"; column: ExportColumn }
+    | ({ kind: "label" } & Label);
 
 // A number without decimals is a recorded figure and shows exactly as it was entered.
 export type SheetCell =
@@ -86,6 +134,7 @@ export type SheetCell =
     | null
     | { kind: "number"; value: number; decimals?: number }
     | { kind: "day"; day: string }
+    | { kind: "time"; clock: string; offset: string | null }
     | { kind: "moment"; wall: string; offset: string | null };
 
 export type ExportCell = SheetCell | ExportText;
@@ -93,36 +142,81 @@ export type ExportCell = SheetCell | ExportText;
 // A plant's name heads its column of energy.
 export type ExportHeader = ExportColumn | { plant: string };
 
+type ExportFactLabel = ExportFactKey | { plant: string };
+export type ExportFact = readonly [label: ExportFactLabel, value: ExportCell];
+
 export type ExportFile = {
     filename: string;
+    sheet: ExportSheetName;
+    columns: readonly ColumnKind[];
     header: readonly ExportHeader[];
     rows: readonly (readonly ExportCell[])[];
     units: ExportUnits;
+    facts?: readonly ExportFact[];
 };
 
 export type ExportTexts = {
+    sheet: (sheet: ExportSheetName | "about") => string;
     column: (column: ExportColumn, units: ExportUnits) => string;
-    text: (text: ExportText) => string;
+    fact: (label: ExportFactKey, units: ExportUnits) => string;
+    text: (text: ExportText, units: ExportUnits) => string;
+};
+
+type SheetFact = readonly [label: string, value: SheetCell];
+
+type SheetFacts = {
+    name: string;
+    header: readonly [label: string, value: string];
+    rows: readonly SheetFact[];
 };
 
 export type Sheet = {
+    name: string;
+    columns: readonly ColumnKind[];
     header: readonly string[];
     rows: readonly (readonly SheetCell[])[];
+    facts?: SheetFacts;
 };
+
+function isExportText(cell: ExportCell): cell is ExportText {
+    return (
+        typeof cell === "object" &&
+        cell !== null &&
+        (cell.kind === "word" ||
+            cell.kind === "label" ||
+            cell.kind === "column")
+    );
+}
 
 export function readable(file: ExportFile, texts: ExportTexts): Sheet {
     const value = (cell: ExportCell): SheetCell =>
-        typeof cell === "object" &&
-        (cell?.kind === "word" || cell?.kind === "label")
-            ? texts.text(cell)
-            : cell;
+        isExportText(cell) ? texts.text(cell, file.units) : cell;
+    const facts: SheetFacts | undefined =
+        file.facts && file.facts.length > 0
+            ? {
+                  name: texts.sheet("about"),
+                  header: [
+                      texts.column("about_item", file.units),
+                      texts.column("value", file.units),
+                  ],
+                  rows: file.facts.map(([label, cell]) => [
+                      typeof label === "object"
+                          ? `${label.plant} (${file.units.energy})`
+                          : texts.fact(label, file.units),
+                      value(cell),
+                  ]),
+              }
+            : undefined;
     return {
+        name: texts.sheet(file.sheet),
+        columns: file.columns,
         header: file.header.map((column) =>
             typeof column === "object"
                 ? `${column.plant} (${file.units.energy})`
                 : texts.column(column, file.units),
         ),
         rows: file.rows.map((row) => row.map(value)),
+        ...(facts ? { facts } : {}),
     };
 }
 

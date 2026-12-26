@@ -57,9 +57,9 @@ test("partial generation explains hidden missing hours", async ({ page }) => {
     await page
         .getByRole("button", { name: "Download Excel", exact: true })
         .click();
-    const cells = (await downloadedRows(await downloadPromise)).flat();
-    expect(cells.join(" ")).not.toContain("missing_source_interval");
-    expect(cells).toContain("2026-11-14 03:30");
+    const rows = await downloadedRows(await downloadPromise);
+    expect(rows.flat().join(" ")).not.toContain("missing_source_interval");
+    expect(rows[1]?.slice(0, 2)).toEqual(["2026-11-14", "03:30"]);
 });
 
 for (const width of [320, 390]) {
@@ -158,12 +158,13 @@ test("the outage file writes both scenarios per interval without provenance", as
     const download = await downloadPromise;
     const [header, row] = await downloadedRows(download);
     expect(header).toEqual([
+        "Date",
         "Start",
         "End",
         "Without full outage (MWh)",
         "With full outage (MWh)",
     ]);
-    expect(row).toEqual(["2026-11-11 07:00", "2026-11-11 07:30", 0.5, 0.5]);
+    expect(row).toEqual(["2026-11-11", "07:00", "07:30", 0.5, 0.5]);
 });
 
 test("the forecast shows its figure without a production shortfall notice on a phone", async ({
@@ -232,5 +233,5 @@ test("the forecast shows its figure without a production shortfall notice on a p
         .getByRole("button", { name: "Download Excel", exact: true })
         .click();
     const [header] = await downloadedRows(await download);
-    expect(header).toEqual(["Start", "End", "Forecast (MWh)"]);
+    expect(header).toEqual(["Date", "Start", "End", "Forecast (MWh)"]);
 });

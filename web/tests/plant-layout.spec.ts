@@ -15,7 +15,7 @@ import {
     tenantRow,
     unlicensed800KwUnits,
 } from "./support/workspace";
-import { downloadedRows } from "./support/workbook";
+import { downloadedPairs } from "./support/workbook";
 
 const settingsPath = "/app/w/1/plants/11/settings/?view=configuration";
 const fallbackFont = "Arial, Liberation Sans, sans-serif";
@@ -650,9 +650,15 @@ for (const language of ["en", "tr"] as const) {
                     })
                     .click(),
             ]);
-            const parsed = await downloadedRows(download);
-            expect(parsed[1]?.[6]).toBe(0);
-            expect(parsed[1]?.[8]).toBe(tr ? "Çoklu dizi" : "Multiple arrays");
+            const parsed = await downloadedPairs(download);
+            expect(
+                parsed[
+                    tr ? "Şebekeye veriş sınırı (MW)" : "Grid export limit (MW)"
+                ],
+            ).toBe(0);
+            expect(parsed[tr ? "Montaj" : "Mounting"]).toBe(
+                tr ? "Çoklu dizi" : "Multiple arrays",
+            );
 
             expect(await accessibilityViolations(page)).toEqual([]);
             for (const width of [390, 1280]) {
@@ -781,8 +787,12 @@ for (const language of ["en", "tr"] as const) {
                 })
                 .click(),
         ]);
-        const parsed = await downloadedRows(download);
-        expect(parsed[1]?.[6]).toBeNull();
+        const parsed = await downloadedPairs(download);
+        expect(
+            parsed[
+                tr ? "Şebekeye veriş sınırı (MW)" : "Grid export limit (MW)"
+            ],
+        ).toBeNull();
 
         // Admin can edit name and meter point without sending mounting_type.
         await detailsPanel

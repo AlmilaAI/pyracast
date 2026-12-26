@@ -1073,7 +1073,7 @@ def test_background_production_turn_order_ignores_neighbor_live_issue_status(
 ) -> None:
     system, first = tracking_site(monkeypatch)
     second = other_tracking_plant(system)
-    facts = enroll(system, first, monkeypatch, at=NOW - 2 * DAY)
+    facts = enroll(system, first, monkeypatch, at=NOW - 2 * DAY, with_feed=False)
     held_issue(
         facts,
         day=NOW.date() + DAY,

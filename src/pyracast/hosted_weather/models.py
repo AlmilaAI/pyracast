@@ -1023,6 +1023,11 @@ class WeatherService(models.Model):
     credential_fingerprint = models.CharField(max_length=64, blank=True)
     credential_deployment_ref = models.CharField(max_length=120, blank=True)
     credential_attested_at = models.DateTimeField(null=True)
+    in_use = models.BooleanField(default=True, db_default=True)
+    in_use_changed_at = models.DateTimeField(null=True)
+    free_satellite_charges = models.JSONField(
+        default=list, db_default=models.Value([], output_field=models.JSONField())
+    )
     admission_paused = models.BooleanField(default=False)
     rate_limited_until = models.DateTimeField(null=True)
     unverified_opening_weight = models.DecimalField(

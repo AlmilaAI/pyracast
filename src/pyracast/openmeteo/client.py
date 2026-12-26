@@ -44,6 +44,7 @@ HOSTS: Mapping[tuple[Road, Endpoint], str] = {
     (Road.FREE, Endpoint.PREVIOUS_RUNS): "previous-runs-api.open-meteo.com",
     (Road.FREE, Endpoint.SINGLE_RUNS): "single-runs-api.open-meteo.com",
     (Road.FREE, Endpoint.SATELLITE): "satellite-api.open-meteo.com",
+    (Road.FREE, Endpoint.ENSEMBLE): "ensemble-api.open-meteo.com",
     (Road.STORE, Endpoint.SINGLE_RUNS): "openmeteo.s3.amazonaws.com",
     (Road.DWD, Endpoint.SINGLE_RUNS): "opendata.dwd.de",
     (Road.PAID, Endpoint.SATELLITE): "customer-satellite-api.open-meteo.com",
@@ -224,6 +225,8 @@ def get_json(
     meter: ExchangeMeter | None = None,
     spec: ExchangeSpec | None = None,
 ) -> tuple[object, RequestRecord]:
+    if access.road == Road.PAID and not access.key:
+        raise OpenMeteoError("paid_mode_required", retryable=False)
     fetched_at = now()
     if fetched_at.tzinfo != UTC:
         raise ValueError("The fetch clock must return UTC.")

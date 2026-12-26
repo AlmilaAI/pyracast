@@ -22,7 +22,7 @@ import {
     paste,
 } from "./support/coordinate-pastes";
 import { accessibilityViolations } from "./support/accessibility";
-import { downloadedRecords } from "./support/workbook";
+import { downloadedPairs } from "./support/workbook";
 
 const fallbackFont = "Arial, Liberation Sans, sans-serif";
 const site = { ...region, plant, reminder: null };
@@ -1016,7 +1016,7 @@ test("the plant file is offered with the technical details", async ({
     await page
         .getByRole("button", { name: "Download technical details (Excel)" })
         .click();
-    const [record] = await downloadedRecords(await download);
+    const record = await downloadedPairs(await download);
     expect(record).toMatchObject({
         Plant: "East array",
         "Panel power (DC, MWp)": 5,

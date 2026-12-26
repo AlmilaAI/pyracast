@@ -343,7 +343,7 @@ def test_transient_failures_retry_until_the_attempt_budget_is_spent(
     unit = start(system, facts).units.get()
     if failure == "access":
         settings.DEBUG = False
-        settings.PYRACAST_OPENMETEO_API_KEY = ""
+        settings.PYRACAST_OPENMETEO_API_KEY = "bad key"
     elif failure == "database":
 
         def unavailable(*args: object) -> None:

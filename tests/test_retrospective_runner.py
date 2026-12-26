@@ -943,9 +943,11 @@ def test_a_cycle_publishes_one_market_request_beside_a_past_day(
     assert [(message.actor_name, message.args) for message in sent] == [
         (METER_ACQUISITION.actor, (daily.requirement_id,))
     ]
+    from pyracast.hosted_weather.models import WeatherFeed
+
     assert discovery.dispatched_at is None
-    assert DispatcherStatus.objects.get(phase="background").published == 1
-    assert queued(broker, "retrospective") == [unit.pk]
+    assert DispatcherStatus.objects.get(phase="background").published == 2
+    assert set(queued(broker, "retrospective")) == {WeatherFeed.objects.get().pk, unit.pk}
 
     complete_meter_requirements(
         MeterRequirement.objects.filter(status="pending", background=False),

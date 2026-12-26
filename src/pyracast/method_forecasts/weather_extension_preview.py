@@ -19,7 +19,7 @@ from pyracast.hosted_weather.models import (
     WeatherService,
 )
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.hosted_weather.roads import weather_refusal
+from pyracast.hosted_weather.roads import primary_road, weather_refusal
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.approval import Declarations, declarations
 from pyracast.plants.models import Plant, PlantConfiguration
@@ -106,7 +106,9 @@ def initial_requests(
             held += result.held_ambiguous
     if not served:
         return None
-    service = WeatherService.objects.select_related("active_terms").get(mode="paid")
+    service = WeatherService.objects.select_related("active_terms").get(
+        mode=primary_road(Mode.PAID)
+    )
     terms = service.active_terms
     if not terms:
         return WeatherEstimate(current is not None, 0, 0, 0, 0, 0, 0, {}, available=False)
@@ -130,8 +132,10 @@ def initial_requests(
         weight = sum(costs, Decimal(0))
         room = capacity(service, terms, now)
         notice = weather_refusal(Mode.PAID)
-        rolling = room.rolling
-        protected = weight > room.other or weight + room.history_weight > room.guard
+        rolling = room.rolling and terms.monthly_allowance is not None
+        protected = (
+            terms.monthly_allowance is not None and weight > room.other
+        ) or weight + room.history_weight > room.guard
         feed.entry_remaining_items = sum(
             work.bucket == ChargeBucket.ENTRY for work in plan.outstanding
         )

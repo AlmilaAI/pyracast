@@ -32,15 +32,15 @@ and WeatherNext. [The forecast method](../FORECAST_METHOD.md#versions) describes
   a gap. Earlier archive days known to have been backfilled are skipped. The public copy has no guaranteed
   retention. The collector keeps a packed Türkiye box and cuts new points from it. For
   past days it collects the dawn run, with the evening run as reserve.
-- The paid WeatherNext service is the live reserve. It holds its newest run and its note must name the
-  wanted run before and after the answer. The values at shared points must differ from the other runs of
-  that day. Receipts limit paid readings of a run and leave the public road open for recovery. Refreshes
-  for tomorrow and the next morning's forecast for today can read the midnight run, with refused
-  locations left as gaps. It stays out of correction history.
-- The public cloud store has a rolling archive. Older named cloud runs are bought in one request for the
-  missing active points, through the paid service's history allowance. A receipt that may have been
-  sent protects those points against another charge after a restart. The paid cloud archive supplies the
-  run initialisation time. Its publication time is recorded as the time the answer was received.
+- The hosted WeatherNext service is the live reserve (paid first, free host when paid is closed).
+  It holds its newest run and its note must name the wanted run before and after the answer. Values
+  at shared points must differ from other runs of that day. Receipts limit hosted readings and leave
+  the public road open. Refreshes for tomorrow and next morning's forecast for today can read the
+  midnight run, leaving refused locations as gaps and out of correction history.
+- The public cloud store has a rolling archive. Older named cloud runs are read in one request for
+  missing active points (paid first, free host when paid is closed) under its history allowance. A
+  receipt that may have been sent guards against duplicate charges after a restart. The archive
+  supplies initialisation time; publication time is receipt time.
 - A new location's past starts once the cloud and WeatherNext runs at that point have values or a recorded
   gap and its hosted weather history is ready. Two days after hosted history completes, the past proceeds
   with the values in hand. A later renewal can pick up more history. Tomorrow uses what is already held.

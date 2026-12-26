@@ -121,7 +121,8 @@ def test_the_mail_check_refuses_a_runtime_secret_without_a_public_relay(
     assert deployed({"PYRACAST_EMAIL_HOST": None}) == [("accounts.E001", 40)]
 
 
-def test_the_weather_check_refuses_a_runtime_secret_without_the_paid_key(
+def test_the_weather_check_allows_an_empty_key_and_refuses_a_malformed_one(
     deployed: Callable[..., list[tuple[str, int]]],
 ) -> None:
-    assert deployed({"PYRACAST_OPENMETEO_API_KEY": None}) == [("hosted_weather.E001", 40)]
+    assert deployed({"PYRACAST_OPENMETEO_API_KEY": None}) == []
+    assert deployed({"PYRACAST_OPENMETEO_API_KEY": "bad key"}) == [("hosted_weather.E001", 40)]

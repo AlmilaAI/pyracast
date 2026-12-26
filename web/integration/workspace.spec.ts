@@ -225,10 +225,12 @@ test("a customer manages one plant site through the real API", async ({
         expect(daylightHours.length).toBeLessThan(
             hourlyForecast.intervals.length,
         );
-        expect(rows.map((row) => [row.Start, row.End])).toEqual(
+        expect(
+            rows.map((row) => [`${row.Date} ${row.Start}`, row.End]),
+        ).toEqual(
             daylightHours.map((row) => [
                 plantClock(row.start),
-                plantClock(row.end),
+                plantClock(row.end).slice(-5),
             ]),
         );
         for (const [index, row] of daylightHours.entries())
