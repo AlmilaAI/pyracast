@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useState } from "react";
 import { money } from "@/lib/content/figures";
 import type { ActiveRuleReview } from "@/lib/content/impact";
 import {
@@ -11,6 +11,7 @@ import {
     type KupstRules,
     type PlantKind,
 } from "@/lib/kupst";
+import { Labelled, NumberField, StaticFields } from "./calculator-parts";
 import { QuarantineBanner } from "./checked-on";
 import copy from "./kupst-calculator.tr.json";
 import {
@@ -23,52 +24,15 @@ import {
 } from "./kupst-input";
 import { KupstSteps } from "./kupst-steps";
 import styles from "./market-page.module.css";
+import { formatInputNumber } from "./number-input";
 
 function initialFields(hour: Hour): HourText {
-    const input = (v: number) => String(v).replace(".", ",");
     return {
-        planMwh: input(hour.planMwh),
-        producedMwh: input(hour.producedMwh),
-        dayAheadPrice: input(hour.dayAheadPrice),
-        systemMarginalPrice: input(hour.systemMarginalPrice),
+        planMwh: formatInputNumber(hour.planMwh),
+        producedMwh: formatInputNumber(hour.producedMwh),
+        dayAheadPrice: formatInputNumber(hour.dayAheadPrice),
+        systemMarginalPrice: formatInputNumber(hour.systemMarginalPrice),
     };
-}
-
-export function Labelled({
-    label,
-    hint,
-    problem,
-    children,
-}: {
-    label: string;
-    hint?: string;
-    problem?: string;
-    children: (control: {
-        id: string;
-        "aria-describedby": string | undefined;
-        "aria-invalid": boolean;
-    }) => ReactNode;
-}) {
-    const id = useId();
-    const note = problem ?? hint;
-    return (
-        <div className={`field ${styles.field}`}>
-            <label htmlFor={id}>{label}</label>
-            {children({
-                id,
-                "aria-describedby": note ? `${id}-note` : undefined,
-                "aria-invalid": Boolean(problem),
-            })}
-            {note && (
-                <span
-                    id={`${id}-note`}
-                    className={problem ? "field-error" : "field-hint"}
-                >
-                    {note}
-                </span>
-            )}
-        </div>
-    );
 }
 
 function Total({
@@ -159,14 +123,7 @@ export function StaticHour({
     ];
     return (
         <>
-            <dl className={styles.pair}>
-                {items.map(([label, value]) => (
-                    <div key={label} className={styles.staticField}>
-                        <dt>{label}</dt>
-                        <dd>{value}</dd>
-                    </div>
-                ))}
-            </dl>
+            <StaticFields items={items} />
             <HourResult
                 plantName={copy.kinds[kind].name}
                 charge={kupstOfHour(hour, rules)}
@@ -195,28 +152,17 @@ export function OneHour({
     const read = readHour(typed, kind);
     const problems = "problems" in read ? read.problems : {};
     const field = (name: HourField, label: string) => (
-        <Labelled
+        <NumberField
             label={label}
+            value={typed[name]}
             problem={problems[name] && copy.problems[problems[name]]}
-        >
-            {(control) => (
-                <input
-                    {...control}
-                    type="text"
-                    inputMode={
-                        name === "producedMwh" && countsConsumption(kind)
-                            ? "text"
-                            : "decimal"
-                    }
-                    autoComplete="off"
-                    value={typed[name]}
-                    onFocus={(e) => e.target.select()}
-                    onChange={(e) =>
-                        setTyped({ ...typed, [name]: e.target.value })
-                    }
-                />
-            )}
-        </Labelled>
+            inputMode={
+                name === "producedMwh" && countsConsumption(kind)
+                    ? "text"
+                    : "decimal"
+            }
+            onChange={(value) => setTyped({ ...typed, [name]: value })}
+        />
     );
     const charge = rules && "hour" in read && kupstOfHour(read.hour, rules);
     return (

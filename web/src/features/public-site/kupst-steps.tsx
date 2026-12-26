@@ -1,5 +1,3 @@
-import type { ReactNode } from "react";
-import type { MarketRule } from "@/lib/market-rules";
 import {
     decimal,
     energy,
@@ -8,31 +6,8 @@ import {
     percent,
 } from "@/lib/content/figures";
 import type { Charge, KupstRules } from "@/lib/kupst";
+import { Step, StepList } from "./calculator-parts";
 import copy from "./kupst-calculator.tr.json";
-import styles from "./market-page.module.css";
-import { RuleSource } from "./rule-source";
-
-function Step({
-    name,
-    formula,
-    result,
-    rule,
-}: {
-    name: string;
-    formula: ReactNode;
-    result: string;
-    rule?: MarketRule;
-}) {
-    return (
-        <li>
-            <span className={styles.stepName}>{name}</span>
-            <span>
-                {formula} = <strong>{result}</strong>
-            </span>
-            {rule && <RuleSource rule={rule} />}
-        </li>
-    );
-}
 
 export function KupstSteps({
     charge,
@@ -49,7 +24,7 @@ export function KupstSteps({
         charge.systemMarginalPrice,
     ];
     return (
-        <ol className={styles.steps}>
+        <StepList>
             <Step
                 name={steps.deviation}
                 formula={`|${decimal(charge.producedMwh)} − ${decimal(charge.planMwh)}|`}
@@ -82,6 +57,6 @@ export function KupstSteps({
                 result={money(charge.amount)}
                 rule={coefficient}
             />
-        </ol>
+        </StepList>
     );
 }

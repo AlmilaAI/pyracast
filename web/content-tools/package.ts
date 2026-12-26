@@ -210,26 +210,39 @@ export function buildContentBundle(
     }
 
     for (const link of pendingLinks) {
-        const [rawPath, hash] = link.href.split("#");
+        const hashIndex = link.href.indexOf("#");
+        const rawPath =
+            hashIndex >= 0 ? link.href.slice(0, hashIndex) : link.href;
+        const hash =
+            hashIndex >= 0 ? link.href.slice(hashIndex + 1) : undefined;
         const target = rawPath || link.from;
-        if (!staticAppPaths.has(target) && !byPath.has(target)) {
+        const knownMedia =
+            target.startsWith("/content-media/") &&
+            mediaFiles.has(target.slice("/content-media/".length));
+        if (!staticAppPaths.has(target) && !byPath.has(target) && !knownMedia) {
             issues.push({
                 file: link.file,
                 line: link.line,
                 code: "broken-link",
                 message: `Broken internal link "${link.href}"; link to an existing guide or app page`,
             });
-        } else if (
-            hash &&
-            byPath.has(target) &&
-            !sectionIds.get(target)?.has(hash)
-        ) {
-            issues.push({
-                file: link.file,
-                line: link.line,
-                code: "broken-anchor",
-                message: `Unknown anchor "#${hash}" on "${target}"; use ${[...(sectionIds.get(target) ?? [])].map((id) => `#${id}`).join(", ")}`,
-            });
+        } else if (hash !== undefined) {
+            const validAnchor = byPath.has(target)
+                ? Boolean(hash && sectionIds.get(target)?.has(hash))
+                : hash === "main-content";
+            if (!validAnchor) {
+                const known = [...(sectionIds.get(target) ?? [])]
+                    .map((id) => `#${id}`)
+                    .join(", ");
+                issues.push({
+                    file: link.file,
+                    line: link.line,
+                    code: "broken-anchor",
+                    message: known
+                        ? `Unknown anchor "#${hash}" on "${target}"; use ${known}`
+                        : `Unknown anchor "#${hash}" on "${target}"`,
+                });
+            }
         }
     }
 

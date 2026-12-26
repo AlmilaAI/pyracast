@@ -193,7 +193,7 @@ observations:
     days: 355
 ---
 
-10 Aralık 2026 öğle saatinde (12:00–13:00) **10 MWh** sattınız, *8 MWh* ürettiniz. PTF 2.450 TL/MWh, SMF 3.200 TL/MWh iken [KÜPST rehberi](/tr/rehber/kupst-nedir/) ayrı işler; kayıp {example:sample.loss} ({example:sample.shortfall}) olur.
+10 Aralık 2026 öğle saatinde (12:00–13:00) **10 MWh** sattınız, *8 MWh* ürettiniz. PTF 2.450 TL/MWh, SMF 3.200 TL/MWh iken [KÜPST oranları](/tr/rehber/kupst-nedir/#oranlar) ve [görsel](/content-media/ornek.svg) ayrı işler; kayıp {example:sample.loss} ({example:sample.shortfall}) olur.
 
 ![Saatlik örnek grafik](ornek.svg "Örnek grafik alt yazısı")
 
@@ -396,9 +396,13 @@ await test("bundle orders article filenames and withdrawn slugs by code unit", (
         );
         const { bundle, issues } = buildContentBundle(root, checkDay);
         assert.deepEqual(issues, []);
+        const slugs =
+            bundle?.articles.map((article) => article.meta.slug) ?? [];
+        assert.equal(slugs[0], "Zincir");
+        assert.ok(slugs.includes("kupst-nedir"));
         assert.deepEqual(
-            bundle?.articles.map((article) => article.meta.slug),
-            ["Zincir", "kupst-nedir"],
+            slugs,
+            [...slugs].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
         );
         assert.deepEqual(bundle?.withdrawn, ["a", "a-b", "a0"]);
     } finally {
@@ -560,17 +564,45 @@ await test("a withdrawn guide, a broken rules file, and an absent question ancho
                 ?.message ?? "",
             /#olmayan/,
         );
-        writeFileSync(guidePath, kupstRaw + "\n[Ayrıntılar](#olmayan)\n");
-        assert.match(
-            buildContentBundle(root, checkDay).issues.find(
-                (i) => i.code === "broken-anchor",
-            )?.message ?? "",
-            /#olmayan/,
+        writeFileSync(
+            guidePath,
+            kupstRaw +
+                "\n[Ayrıntılar](#olmayan)\n[Hesap](/tr/hesapla/kupst/#yok)\n[Boş](#)\n",
         );
+        const anchorIssues = buildContentBundle(root, checkDay).issues.filter(
+            (i) => i.code === "broken-anchor",
+        );
+        assert.equal(anchorIssues.length, 3);
+        assert.match(anchorIssues[0]?.message ?? "", /#olmayan/);
+        assert.match(anchorIssues[1]?.message ?? "", /#yok/);
+        assert.match(anchorIssues[2]?.message ?? "", /#"/);
+
+        writeFileSync(
+            guidePath,
+            kupstRaw + "\n[Ana içerik](/tr/hesapla/kupst/#main-content)\n",
+        );
+        assert.deepEqual(buildContentBundle(root, checkDay).issues, []);
 
         const rules = JSON.parse(readFileSync(rulesPath, "utf8"));
-        rules.rules["kupst.priceFloor"][0].value = "750";
+        delete rules.rules["imbalance.ceilingStep"];
         writeFileSync(rulesPath, JSON.stringify(rules));
+        assert.equal(
+            buildContentBundle(root, checkDay).issues.some(
+                (i) =>
+                    i.code === "unknown-rule" &&
+                    i.message.includes("imbalance.ceilingStep"),
+            ),
+            true,
+        );
+
+        const freshRules = JSON.parse(
+            readFileSync(
+                path.join(repoContentDir, "rules/TR/rules.json"),
+                "utf8",
+            ),
+        );
+        freshRules.rules["kupst.priceFloor"][0].value = "750";
+        writeFileSync(rulesPath, JSON.stringify(freshRules));
         const wrongNumber = buildContentBundle(root, checkDay);
         assert.equal(wrongNumber.bundle, null);
         assert.match(

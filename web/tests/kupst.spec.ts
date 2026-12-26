@@ -20,7 +20,11 @@ import {
     readDay,
     readHour,
 } from "../src/features/public-site/kupst-input";
-import { checkedOnDay, ruleOn } from "../src/lib/market-rules";
+import {
+    checkedOnDay,
+    imbalanceOptionalRuleIds,
+    ruleOn,
+} from "../src/lib/market-rules";
 import { marketPages } from "../src/lib/public-metadata";
 import { plantDay, shiftDay } from "../src/lib/format/time";
 
@@ -158,12 +162,15 @@ test("the page comparison date takes the earliest active readOn across the regis
 
 test("every rule has a version that has not ended, and its versions follow each other", () => {
     const today = plantDay("Europe/Istanbul");
+    const optionalSunset = new Set<string>(imbalanceOptionalRuleIds);
     for (const [id, versions] of Object.entries(marketRules)) {
         const last = versions.at(-1)!;
-        expect(
-            !last.validUntil || last.validUntil >= today,
-            `${id} ended on ${last.validUntil}: read the new text and add it`,
-        ).toBe(true);
+        if (!optionalSunset.has(id)) {
+            expect(
+                !last.validUntil || last.validUntil >= today,
+                `${id} ended on ${last.validUntil}: read the new text and add it`,
+            ).toBe(true);
+        }
         for (const [index, next] of versions.slice(1).entries())
             expect(next.validFrom, id).toBe(
                 shiftDay(versions[index]!.validUntil!, 1),

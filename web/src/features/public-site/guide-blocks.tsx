@@ -7,15 +7,22 @@ import {
     withFigures,
     type LocalFigureData,
 } from "@/lib/content/figures";
-import { kupstCalculatorReviews } from "@/lib/content/impact";
+import {
+    imbalanceCalculatorReviews,
+    kupstCalculatorReviews,
+} from "@/lib/content/impact";
+import { imbalanceExample } from "@/lib/imbalance";
 import { kupstExample, planWindow } from "@/lib/kupst";
 import {
     ruleOnOrAfter,
     type Citation,
+    type ImbalanceExampleData,
     type KupstExampleData,
     type RuleData,
 } from "@/lib/market-rules";
 import layout from "./guide.module.css";
+import { ImbalanceBlock } from "./imbalance-calculator";
+import { ImbalanceHourFigure } from "./imbalance-figures";
 import { KupstBlock } from "./kupst-calculator";
 import { FloorFigure, HourFigure, PlanWindowFigure } from "./kupst-figures";
 import styles from "./market-page.module.css";
@@ -109,11 +116,18 @@ function Sources({
                 });
         }
     }
-    if (citations.length === 0) return null;
+    const seen = new Set<string>();
+    const unique = citations.filter((citation) => {
+        const key = `${citation.source.url}#${citation.article}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+    });
+    if (unique.length === 0) return null;
     return (
         <details className={styles.sources}>
             <summary>Dayanak</summary>
-            {citations.map((citation) => (
+            {unique.map((citation) => (
                 <RuleSource
                     key={`${citation.source.url}#${citation.article}`}
                     rule={citation}
@@ -193,12 +207,14 @@ export function GuideBlocks({
     day,
     localData,
     kupstInput,
+    imbalanceInput,
 }: {
     blocks: Block[];
     ruleData: RuleData;
     day: string;
     localData?: LocalFigureData;
     kupstInput?: KupstExampleData;
+    imbalanceInput?: ImbalanceExampleData;
 }) {
     const ctx: RenderCtx = { ruleData, day, localData };
     return blocks.map((block, index) => {
@@ -277,6 +293,27 @@ export function GuideBlocks({
                         missingNotice(index)
                     );
                 }
+                if (block.name === "imbalance.hour") {
+                    const ex = imbalanceExample(
+                        ruleData.rules,
+                        day,
+                        imbalanceInput
+                            ? {
+                                  soldMwh: imbalanceInput.sold,
+                                  producedMwh: imbalanceInput.actual,
+                                  dayAheadPrice: imbalanceInput.ptf,
+                                  systemMarginalPrice: imbalanceInput.smf,
+                                  direction: imbalanceInput.direction,
+                                  inGroup: imbalanceInput.group === "member",
+                              }
+                            : undefined,
+                    );
+                    return ex ? (
+                        <ImbalanceHourFigure key={index} {...ex} />
+                    ) : (
+                        missingNotice(index)
+                    );
+                }
                 const hour = kupstExample(
                     ruleData.rules,
                     day,
@@ -306,17 +343,28 @@ export function GuideBlocks({
                     day,
                     localData,
                 );
-                const calc = (
-                    <KupstBlock
-                        key={index}
-                        inputs={block.inputs}
-                        ruleData={ruleData}
-                        day={day}
-                        title={title}
-                        folded={block.folded}
-                        reviews={kupstCalculatorReviews(ruleData)}
-                    />
-                );
+                const calc =
+                    block.inputs.kind === "imbalance" ? (
+                        <ImbalanceBlock
+                            key={index}
+                            inputs={block.inputs}
+                            ruleData={ruleData}
+                            day={day}
+                            title={title}
+                            folded={block.folded}
+                            reviews={imbalanceCalculatorReviews(ruleData)}
+                        />
+                    ) : (
+                        <KupstBlock
+                            key={index}
+                            inputs={block.inputs}
+                            ruleData={ruleData}
+                            day={day}
+                            title={title}
+                            folded={block.folded}
+                            reviews={kupstCalculatorReviews(ruleData)}
+                        />
+                    );
                 return block.folded ? (
                     <details key={index} className={layout.compare}>
                         <summary>{title}</summary>

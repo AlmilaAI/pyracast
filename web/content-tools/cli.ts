@@ -155,7 +155,7 @@ See content/README.md for the guide schema, tags, and placeholders.`);
                 );
             }
         }
-        gate.push(...runLycheeMarkdown(releaseDir, bundle, mdFiles, online));
+        gate.push(...runLycheeMarkdown(releaseDir, mdFiles, online));
         gate.push(...runVale(releaseDir, mdFiles, repoContentDir));
         const advice = collectAdvice(releaseDir, mdFiles, bundle, day);
         if (asJson) {

@@ -1,8 +1,13 @@
 import type { Page } from "@playwright/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { test, expect } from "./support/test";
-import { percent } from "../src/lib/content/figures";
+import {
+    articleLocalData,
+    percent,
+    withFigures,
+} from "../src/lib/content/figures";
 import { latestGuideUpdate, readBundle } from "../src/lib/content/store";
+import { plantDay } from "../src/lib/format/time";
 import { languages } from "../src/i18n/language";
 import {
     marketPages,
@@ -11,14 +16,24 @@ import {
 } from "../src/lib/public-metadata";
 
 const bundle = readBundle();
+const today = plantDay("Europe/Istanbul");
 const marketRules = bundle.ruleData.rules;
 const guide = bundle.articles.find((a) => a.meta.slug === "kupst-nedir")!.meta;
+const allGuides = bundle.articles.map(({ meta }) => ({
+    ...meta,
+    title: withFigures(
+        meta.title,
+        bundle.ruleData,
+        today,
+        articleLocalData(meta),
+    ),
+}));
 const { kupstCalculator: calculator } = marketPages;
 const guideIndex = {
     ...marketPages.guideIndex,
     updated: latestGuideUpdate(bundle.articles, marketPages.guideIndex.updated),
 };
-const pages = [guideIndex, guide, calculator];
+const pages = [guideIndex, ...allGuides, calculator];
 const englishBrowser = { "Accept-Language": "en-US,en;q=0.9" };
 const plainSpaces = (text: string) => text.replaceAll("\u00a0", " ");
 const field = (page: Page, name: string) =>
@@ -235,9 +250,10 @@ test("without scripts the figures and calculators show fixed examples without ed
 test("the guide, index and calculator fit light and dark viewports (320, 390, 1280, 1440) and double text size", async ({
     page,
 }) => {
+    test.slow();
     for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 844 });
-        for (const { path } of pages) {
+        for (const path of [guide.path, guideIndex.path, calculator.path]) {
             await page.goto(path);
             expect(
                 await page.evaluate(

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { shiftDay } from "@/lib/format/time";
+import { groupModes, systemDirections } from "@/lib/imbalance";
 import { plantKinds } from "@/lib/kupst";
 import {
     isIsoDay,
@@ -33,6 +34,18 @@ const kupstExampleSchema = z
     })
     .strict();
 
+const imbalanceExampleSchema = z
+    .object({
+        kind: z.literal("imbalance"),
+        sold: z.number().finite().nonnegative(),
+        actual: z.number().finite(),
+        ptf: z.number().finite(),
+        smf: z.number().finite(),
+        direction: z.enum(systemDirections),
+        group: z.enum(groupModes),
+    })
+    .strict();
+
 export const observationEntrySchema = z.union([
     figureScalarSchema,
     z
@@ -49,6 +62,7 @@ export const observationEntrySchema = z.union([
 
 export const exampleEntrySchema = z.union([
     kupstExampleSchema,
+    imbalanceExampleSchema,
     figureScalarSchema,
     z.record(z.string().regex(dataKey), figureScalarSchema),
 ]);

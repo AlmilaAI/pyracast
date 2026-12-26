@@ -1,3 +1,4 @@
+import type { GroupMode, SystemDirection } from "@/lib/imbalance";
 import type { PlantKind } from "@/lib/kupst";
 import type {
     ExampleEntry,
@@ -10,9 +11,14 @@ export const MIN_SCHEMA_VERSION = 1 as const;
 export const SCHEMA_VERSION = 1 as const;
 
 // Computed drawings only; static illustrations use pictures in content/media/.
-export const chartNames = ["kupst.hour", "kupst.floor", "plan.window"] as const;
+export const chartNames = [
+    "kupst.hour",
+    "kupst.floor",
+    "plan.window",
+    "imbalance.hour",
+] as const;
 
-type ChartName = (typeof chartNames)[number];
+export type ChartName = (typeof chartNames)[number];
 
 export type SourceRef = { rule: string } | { doc: string; article: string };
 
@@ -33,6 +39,18 @@ export type KupstInputs = {
     smf: number;
 };
 
+export type ImbalanceInputs = {
+    kind: "imbalance";
+    sold: number;
+    actual: number;
+    ptf: number;
+    smf: number;
+    direction: SystemDirection;
+    group: GroupMode;
+};
+
+type CalcInputs = KupstInputs | ImbalanceInputs;
+
 export type Block =
     | { tag: "text"; content: Inline[] }
     | { tag: "note"; text: string }
@@ -52,7 +70,7 @@ export type Block =
           height: number;
           caption?: string;
       }
-    | { tag: "calc"; title: string; inputs: KupstInputs; folded?: boolean }
+    | { tag: "calc"; title: string; inputs: CalcInputs; folded?: boolean }
     | { tag: "sources"; refs: SourceRef[] };
 
 export type GuideSection = {

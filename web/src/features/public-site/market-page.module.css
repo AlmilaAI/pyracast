@@ -128,7 +128,8 @@
     margin: 0;
     font-size: 0.85rem;
 }
-.embedded :is(.field input, .staticField dd) {
+.embedded :is(.field input, .field select, .staticField dd) {
+    height: 46px;
     border-radius: 6px;
     font-weight: 550;
 }
@@ -248,6 +249,23 @@
     padding: var(--space-2) var(--space-4);
     border-radius: 8px;
 }
+.total dl {
+    width: 100%;
+    margin: var(--space-2) 0 0;
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--neutral-0-a16);
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+}
+.total dl div {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+.total dd {
+    margin: 0;
+    font-weight: 600;
+}
 .embedded output {
     color: var(--amber);
     font-variant-numeric: tabular-nums;
@@ -275,29 +293,26 @@
     .calculator summary {
         color: var(--ink);
     }
-    .embedded .field input,
-    .embedded .staticField dd,
-    .calculator .field :is(input, select, textarea),
-    .calculator .staticField dd {
+    :is(.embedded, .calculator)
+        :is(.field :is(input, select, textarea), .staticField dd) {
         background: var(--forest);
         color: var(--ink);
         border-color: var(--green-267);
     }
-    .embedded .field :global(.field-error),
-    .calculator .field :global(.field-error),
+    :is(.embedded, .calculator) .field :global(.field-error),
     .calculator .total output {
         color: var(--amber);
     }
-    .embedded input[type="checkbox"],
-    .calculator .span input,
-    .calculator input[type="checkbox"] {
+    :is(.embedded, .calculator) input[type="checkbox"],
+    .calculator .span input {
         accent-color: var(--amber);
     }
     .calculator .field :is(input, textarea)::placeholder {
         color: var(--muted);
     }
-    .calculator .field :is(input, select, textarea)[aria-invalid="true"],
-    .embedded .field input[aria-invalid="true"] {
+    :is(.embedded, .calculator)
+        .field
+        :is(input, select, textarea)[aria-invalid="true"] {
         border-color: var(--amber);
     }
 }

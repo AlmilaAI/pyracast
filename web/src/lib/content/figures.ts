@@ -1,6 +1,7 @@
 import { formatPercent } from "@/lib/format/number";
 import { formatDay, shiftDay } from "@/lib/format/time";
 import type { GuideMeta, Inline } from "@/lib/content/blocks";
+import { imbalanceExample } from "@/lib/imbalance";
 import { kupstExample, planWindow } from "@/lib/kupst";
 import {
     isIsoDay,
@@ -8,6 +9,7 @@ import {
     ruleOnOrAfter,
     type ExampleEntry,
     type FigureScalar,
+    type ImbalanceExampleData,
     type KupstExampleData,
     type MarketRule,
     type MarketRuleBook,
@@ -63,6 +65,10 @@ function formatWithUnit(value: number, unit: RuleUnit): string {
             return energy(value);
         case "MW":
             return `${decimal(value)}${unitSpace}MW`;
+        case "kWh":
+            return `${decimal(value)}${unitSpace}kWh`;
+        case "kW":
+            return `${decimal(value)}${unitSpace}kW`;
         case "count":
             return decimal(value);
     }
@@ -72,6 +78,11 @@ const isKupstExampleData = (v: unknown): v is KupstExampleData =>
     typeof v === "object" &&
     v !== null &&
     (v as { kind?: unknown }).kind === "kupst";
+
+const isImbalanceExampleData = (v: unknown): v is ImbalanceExampleData =>
+    typeof v === "object" &&
+    v !== null &&
+    (v as { kind?: unknown }).kind === "imbalance";
 
 const isScalar = (v: unknown): v is FigureScalar =>
     typeof v === "string" ||
@@ -157,6 +168,50 @@ function resolveKupstField(
           };
 }
 
+function resolveImbalanceField(
+    rules: MarketRuleBook,
+    entry: ImbalanceExampleData,
+    field: string,
+    day: string,
+): RefResult {
+    const computed = imbalanceExample(rules, day, {
+        soldMwh: entry.sold,
+        producedMwh: entry.actual,
+        dayAheadPrice: entry.ptf,
+        systemMarginalPrice: entry.smf,
+        direction: entry.direction,
+        inGroup: entry.group === "member",
+    });
+    if (!computed)
+        return {
+            error: {
+                code: "rule-out-of-force",
+                message: `Imbalance example rules are not in force on ${day}`,
+            },
+        };
+    const { settlement: s } = computed;
+    const map: Record<string, string> = {
+        sold: energy(s.soldMwh),
+        produced: energy(s.producedMwh),
+        dayAheadPrice: energyPrice(s.dayAheadPrice),
+        systemMarginalPrice: energyPrice(s.systemMarginalPrice),
+        imbalance: energy(s.absImbalanceMwh),
+        billed: energy(s.billedMwh),
+        unitPrice: energyPrice(s.unitPrice),
+        epiasAmount: proseMoney(s.epiasAmount),
+        dayAheadAmount: proseMoney(s.dayAheadAmount),
+        netLoss: proseMoney(s.netLoss),
+    };
+    return Object.hasOwn(map, field)
+        ? { value: map[field] }
+        : {
+              error: {
+                  code: "unknown-example",
+                  message: `Unknown imbalance example field "${field}"`,
+              },
+          };
+}
+
 export function resolveExampleRef(
     name: string,
     ruleData: RuleData,
@@ -175,6 +230,8 @@ export function resolveExampleRef(
         const field = name.slice(dot + 1);
         if (isKupstExampleData(group))
             return resolveKupstField(ruleData.rules, group, field, day);
+        if (isImbalanceExampleData(group))
+            return resolveImbalanceField(ruleData.rules, group, field, day);
         if (
             group &&
             typeof group === "object" &&
@@ -366,6 +423,16 @@ export function findKupstExampleInput(
         ...(ruleData.examples ?? {}),
         ...(meta.examples ?? {}),
     }).find(isKupstExampleData);
+}
+
+export function findImbalanceExampleInput(
+    meta: GuideMeta,
+    ruleData: RuleData,
+): ImbalanceExampleData | undefined {
+    return Object.values({
+        ...(ruleData.examples ?? {}),
+        ...(meta.examples ?? {}),
+    }).find(isImbalanceExampleData);
 }
 
 export function inlineToPlain(

@@ -6,9 +6,10 @@ import Markdoc, {
 } from "@markdoc/markdoc";
 import { z } from "zod";
 import { chartNames, type Block, type SourceRef } from "@/lib/content/blocks";
+import { groupModes, systemDirections } from "@/lib/imbalance";
 import { mediaFilenamePattern, type ImageSize } from "./media";
 import { plantKinds } from "@/lib/kupst";
-import type { RuleData } from "@/lib/market-rules";
+import { imbalanceRequiredRuleIds, type RuleData } from "@/lib/market-rules";
 
 export type MediaCatalog = ReadonlyMap<string, ImageSize | null>;
 
@@ -25,7 +26,7 @@ type TagEntry = {
     ) => ValidationError[];
 };
 
-const calcSchema = z
+const kupstCalcSchema = z
     .object({
         kind: z.literal("kupst"),
         title: z.string().trim().min(1),
@@ -37,6 +38,29 @@ const calcSchema = z
         folded: z.boolean().optional(),
     })
     .strict();
+const imbalanceCalcSchema = z
+    .object({
+        kind: z.literal("imbalance"),
+        title: z.string().trim().min(1),
+        sold: z.number().finite().nonnegative(),
+        actual: z.number().finite(),
+        ptf: z.number().finite(),
+        smf: z.number().finite(),
+        direction: z.enum(systemDirections),
+        group: z.enum(groupModes),
+        folded: z.boolean().optional(),
+    })
+    .strict();
+const calcSchema = z.discriminatedUnion("kind", [
+    kupstCalcSchema,
+    imbalanceCalcSchema,
+]);
+const calcKeys = [
+    ...new Set([
+        ...Object.keys(kupstCalcSchema.shape),
+        ...Object.keys(imbalanceCalcSchema.shape),
+    ]),
+];
 const chartSchema = z.object({ name: z.enum(chartNames) }).strict();
 const noteSchema = z.object({ text: z.string().trim().min(1) }).strict();
 const imageBase = z
@@ -75,25 +99,42 @@ const err = (id: string, message: string): ValidationError => ({
     message,
 });
 
+function missingImbalanceRules(ruleData: RuleData): ValidationError[] {
+    return imbalanceRequiredRuleIds
+        .filter((id) => !Object.hasOwn(ruleData.rules, id))
+        .map((id) =>
+            err(
+                "unknown-rule",
+                `Imbalance block requires rule "${id}" in content/rules/TR/rules.json`,
+            ),
+        );
+}
+
 const registry: Record<string, TagEntry> = {
     calc: {
-        keys: Object.keys(calcSchema.shape),
+        keys: calcKeys,
         schema: calcSchema,
         toBlock: (a) => {
-            const { kind, title, plant, plan, actual, ptf, smf, folded } =
-                calcSchema.parse(a);
+            const parsed = calcSchema.parse(a);
+            const { title, folded, ...inputs } = parsed;
             return {
                 tag: "calc",
                 title,
-                inputs: { kind, plant, plan, actual, ptf, smf },
+                inputs,
                 ...(folded ? { folded: true } : {}),
             };
         },
+        extra: (attrs, { ruleData }) =>
+            attrs.kind === "imbalance" ? missingImbalanceRules(ruleData) : [],
     },
     chart: {
         keys: Object.keys(chartSchema.shape),
         schema: chartSchema,
         toBlock: (a) => ({ tag: "chart", ...chartSchema.parse(a) }),
+        extra: (attrs, { ruleData }) =>
+            attrs.name === "imbalance.hour"
+                ? missingImbalanceRules(ruleData)
+                : [],
     },
     note: {
         keys: Object.keys(noteSchema.shape),

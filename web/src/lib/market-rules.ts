@@ -10,6 +10,8 @@ export const ruleUnits = [
     "days",
     "MWh",
     "MW",
+    "kWh",
+    "kW",
 ] as const;
 export type RuleUnit = (typeof ruleUnits)[number];
 
@@ -68,10 +70,23 @@ export type KupstExampleData = {
     smf: number;
 };
 
-export type ExampleEntry =
-    FigureScalar | KupstExampleData | Record<string, FigureScalar>;
+export type ImbalanceExampleData = {
+    kind: "imbalance";
+    sold: number;
+    actual: number;
+    ptf: number;
+    smf: number;
+    direction: "deficit" | "surplus" | "balanced";
+    group: "none" | "member";
+};
 
-// Typed subset required by the KÜPST calculator; guides may use any rule id in rules.json.
+export type ExampleEntry =
+    | FigureScalar
+    | KupstExampleData
+    | ImbalanceExampleData
+    | Record<string, FigureScalar>;
+
+// Typed subsets required by each calculator; guides may use any rule id in rules.json.
 export const kupstCalculatorRuleIds = [
     "kupst.priceFloor",
     "kupst.tolerance.licensed",
@@ -85,6 +100,30 @@ export const kupstCalculatorRuleIds = [
     "kupst.coefficient.unlicensedTransmission",
     "kupst.coefficient.unlicensedDistribution",
     "balancing.quarterHour",
+] as const;
+
+export const imbalanceRequiredRuleIds = [
+    "imbalance.k.deficit",
+    "imbalance.k.surplus",
+    "imbalance.k.balanced",
+    "imbalance.l.deficit",
+    "imbalance.l.surplus",
+    "imbalance.l.balanced",
+    "imbalance.groupLimit",
+    "market.priceFloor",
+    "market.priceCeiling",
+    "balancing.quarterHour",
+] as const;
+
+export const imbalanceOptionalRuleIds = [
+    "imbalance.lowPriceThreshold",
+    "imbalance.lowPriceBase",
+    "imbalance.ceilingStep",
+] as const;
+
+export const imbalanceCalculatorRuleIds = [
+    ...imbalanceRequiredRuleIds,
+    ...imbalanceOptionalRuleIds,
 ] as const;
 
 export type KupstRuleId = (typeof kupstCalculatorRuleIds)[number];
