@@ -262,6 +262,13 @@ def _flip(root: Path, sequence: int) -> None:
     _fsync_dir(root)
 
 
+def _remove_leftovers(root: Path) -> None:
+    """A killed run skips its own cleaning; the lock keeps this away from a running one."""
+    shutil.rmtree(root / ".tmp", ignore_errors=True)
+    for staging in (root / "releases").glob(".staging-*"):
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def sync(
     root: Path,
     base_url: str = DEFAULT_BASE_URL,
@@ -279,6 +286,7 @@ def sync(
     with host.open_lock(root / "content.lock") as lock:
         if not host.try_lock(lock):
             return 0
+        _remove_leftovers(root)
         state = _load_state(root)
         try:
             raw, _, _ = _fetch(

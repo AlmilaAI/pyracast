@@ -90,6 +90,7 @@ def reserve_receipt(
     attempt: WeatherPurchaseAttempt | None = None,
     bucket: str = "",
     purpose: str = "diagnostic",
+    request_points: list[tuple[float, float]] | None = None,
 ) -> WeatherReceipt:
     receipt = WeatherReceipt(
         service=service,
@@ -101,6 +102,7 @@ def reserve_receipt(
         utc_date=at.date(),
         usage_class=usage,
         purpose=attempt.purpose if attempt else SATELLITE_PURPOSES.get(usage, purpose),
+        request_points=request_points,
         endpoint=spec.endpoint,
         exchange_kind=spec.kind,
         site_scoped=usage in SATELLITE_USAGES,

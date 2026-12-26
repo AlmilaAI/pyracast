@@ -50,6 +50,7 @@ from pyracast.shared_correction.correction_file import DamagedCorrectionFileErro
 from pyracast.shared_correction.day_net import DayNet
 from pyracast.shared_correction.version import NewBaseDiagnostics
 from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres.point_history import missing_history_points
 from pyracast.weather_centres.runs import (
     Run,
     Source,
@@ -489,11 +490,14 @@ def test_tomorrow_goes_out_at_the_first_check_with_what_is_there(
     held: tuple[Callable[..., Run], ...],
     sources: set[str],
 ) -> None:
+    point = (SITE.latitude, SITE.longitude)
+    assert missing_history_points(REFERENCE, {point}) == {point}
     _keep_tomorrow(*held)
 
     run_morning_schedule(plant, monkeypatch)
 
     assert _versions(plant) == _all(NEW)
+    assert missing_history_points(REFERENCE, {point}) == {point}
     row = _tomorrow(plant)
     assert row.issued_at < WINDOW[0] + MINUTE
     assert set(_target(row)) == sources

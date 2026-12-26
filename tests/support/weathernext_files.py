@@ -68,6 +68,7 @@ class WeatherNextFiles:
             said = {cell: day[end - 1] for cell, day in light.items()}
             self.objects[self.hour(end)] = whole(globe(said))
         self.requests: list[httpx.Request] = []
+        self.generations: dict[str, int] = {}
         self.before_answer: Callable[[str], None] = lambda _: None
 
     def hour(self, end: int) -> str:
@@ -86,7 +87,10 @@ class WeatherNextFiles:
         self.requests.append(request)
         path = request.url.path.removeprefix("/")
         self.before_answer(path)
-        return part_of(self.objects.get(path), request)
+        response = part_of(self.objects.get(path), request)
+        if path in self.generations:
+            response.headers["x-goog-generation"] = str(self.generations[path])
+        return response
 
 
 def serve(monkeypatch: pytest.MonkeyPatch, files: WeatherNextFiles) -> WeatherNextFiles:
