@@ -1,0 +1,83 @@
+.note {
+    display: grid;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--line);
+    border-radius: var(--space-3);
+    background: var(--surface);
+}
+
+.lead {
+    margin: 0;
+    font-size: var(--space-3-5);
+    line-height: 1.5;
+    color: var(--ink);
+}
+
+.details {
+    display: grid;
+    gap: var(--space-3);
+    border-top: 1px solid var(--line);
+    padding-top: var(--space-3);
+}
+
+.summary {
+    cursor: pointer;
+    font-size: var(--space-3-5);
+    font-weight: 600;
+    color: var(--success);
+}
+
+.fields {
+    display: grid;
+    gap: var(--space-2);
+    margin: 0;
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--space-2);
+    background: var(--white);
+}
+
+.row {
+    display: grid;
+    gap: var(--space-0-5);
+    padding-bottom: var(--space-2);
+    border-bottom: 1px solid var(--line);
+}
+
+.row:last-child {
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+.label {
+    font-size: var(--space-3-2);
+    color: var(--muted);
+}
+
+.value {
+    margin: 0;
+    font-size: var(--space-3-5);
+    color: var(--ink);
+    overflow-wrap: anywhere;
+}
+
+.linkRow {
+    display: grid;
+    gap: var(--space-1);
+}
+
+.link {
+    width: fit-content;
+    font-size: var(--space-3-5);
+    font-weight: 600;
+    color: var(--success);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.subtext {
+    margin: 0;
+    font-size: var(--space-3-2);
+    color: var(--muted);
+}
