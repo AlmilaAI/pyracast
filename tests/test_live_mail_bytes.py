@@ -2,13 +2,8 @@ import base64
 import datetime as dt
 import hashlib
 import json
-import zipfile
-from os import PathLike
 from pathlib import Path
-from typing import Any, Self
 
-import openpyxl.packaging.core as core_mod
-import openpyxl.writer.excel as excel_mod
 import pytest
 from django.utils import translation
 
@@ -17,65 +12,8 @@ from pyracast.plants.display_units import display_units_for
 
 BASELINE = Path(__file__).parent / "fixtures" / "method_issues" / "live_mail_bytes.json"
 FIXED = dt.datetime(2026, 12, 5, 9, 0, tzinfo=dt.UTC)
-ZIP_TIME = (2026, 12, 5, 9, 0, 0)
 START = dt.datetime(2026, 12, 5, 5, 0, tzinfo=dt.UTC)
 PLANT_URL = "https://testserver/app/w/1/plants/1/forecast/"
-
-
-class _FixedDatetime(dt.datetime):
-    @classmethod
-    def now(cls, tz: dt.tzinfo | None = None) -> Self:
-        value = FIXED if tz is not None else FIXED.replace(tzinfo=None)
-        return cls(
-            value.year,
-            value.month,
-            value.day,
-            value.hour,
-            value.minute,
-            value.second,
-            value.microsecond,
-            value.tzinfo,
-        )
-
-
-class _FixedDatetimeModule:
-    datetime = _FixedDatetime
-    timezone = dt.timezone
-
-
-class _DeterministicZipFile(zipfile.ZipFile):
-    def writestr(
-        self,
-        zinfo_or_arcname: str | zipfile.ZipInfo,
-        data: Any,
-        compress_type: int | None = None,
-        compresslevel: int | None = None,
-    ) -> None:
-        if isinstance(zinfo_or_arcname, str):
-            zinfo = zipfile.ZipInfo(zinfo_or_arcname, date_time=ZIP_TIME)
-        else:
-            zinfo = zinfo_or_arcname
-            zinfo.date_time = ZIP_TIME
-        zinfo.compress_type = compress_type if compress_type is not None else self.compression
-        super().writestr(zinfo, data, compress_type=compress_type, compresslevel=compresslevel)
-
-    def write(
-        self,
-        filename: Any,
-        arcname: str | PathLike[str] | None = None,
-        compress_type: int | None = None,
-        compresslevel: int | None = None,
-    ) -> None:
-        raw = Path(filename).read_bytes()
-        name = str(arcname) if arcname is not None else str(filename)
-        zinfo = zipfile.ZipInfo(name, date_time=ZIP_TIME)
-        self.writestr(zinfo, raw, compress_type=compress_type, compresslevel=compresslevel)
-
-
-def _pin_openpyxl(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(core_mod, "datetime", _FixedDatetimeModule)
-    monkeypatch.setattr(excel_mod, "datetime", _FixedDatetimeModule)
-    monkeypatch.setattr(excel_mod, "ZipFile", _DeterministicZipFile)
 
 
 def _payload(total: float, hours: list[float]) -> dict[str, object]:
@@ -141,9 +79,8 @@ def _live_context(*, with_outage: bool) -> dict[str, object]:
 @pytest.mark.parametrize("with_outage", [False, True], ids=["normal", "outage"])
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_live_plant_mail_and_xlsx_archive_bytes_match_baseline(
-    monkeypatch: pytest.MonkeyPatch, with_outage: bool, language: str
+    with_outage: bool, language: str
 ) -> None:
-    _pin_openpyxl(monkeypatch)
     expected = json.loads(BASELINE.read_text(encoding="utf-8"))[
         f"{'outage' if with_outage else 'normal'}_{language}"
     ]
@@ -169,10 +106,7 @@ def test_live_plant_mail_and_xlsx_archive_bytes_match_baseline(
     [("summary_decimals", 0), ("hourly_decimals", 2)],
     ids=["total_format", "hourly_format"],
 )
-def test_live_plant_byte_check_detects_number_format_drift(
-    monkeypatch: pytest.MonkeyPatch, field: str, mutated: int
-) -> None:
-    _pin_openpyxl(monkeypatch)
+def test_live_plant_byte_check_detects_number_format_drift(field: str, mutated: int) -> None:
     expected_xlsx = base64.b64decode(
         json.loads(BASELINE.read_text(encoding="utf-8"))["normal_en"]["xlsx_base64"]
     )
@@ -237,3 +171,50 @@ def test_plain_forecast_failure_names_the_workspace_and_plant(
             assert f"{reminder_footer()}\n{reminders_url(delivery.schedule.region)}" in body
             assert legal_url("privacy", language) in body
             assert body.endswith(forecast_stop_url(delivery))
+
+
+@pytest.mark.django_db(transaction=True)
+def test_mail_prepared_before_release_sends_once_after_release_without_rebuilding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from io import BytesIO
+
+    from django.core import mail
+    from openpyxl import Workbook as OpenpyxlWorkbook
+
+    from pyracast.notifications.jobs import process_notification
+    from pyracast.notifications.models import NotificationDelivery
+    from tests.support.method_email import TOMORROW, enroll_reminder, issue
+    from tests.support.notifications import (
+        LOCAL_MAIL,
+        SLOT,
+        configured,
+        prepare_without_wait,
+    )
+
+    monkeypatch.setattr("django.conf.settings.MAILERS", LOCAL_MAIL)
+    system, _ = configured()
+    facts = enroll_reminder(system, monkeypatch)
+    issue(facts, TOMORROW, SLOT - dt.timedelta(hours=1), 50)
+    from pyracast.notifications.scheduler import enqueue_due
+
+    (delivery_id,) = enqueue_due(SLOT)
+    delivery = NotificationDelivery.objects.get(pk=delivery_id)
+    prepare_without_wait(delivery, SLOT)
+    assert delivery.prepared_message is not None
+
+    # Replace frozen attachment bytes with a pre-release openpyxl workbook.
+    legacy = OpenpyxlWorkbook()
+    buf = BytesIO()
+    legacy.save(buf)
+    legacy_bytes = buf.getvalue()
+    pre_release = {
+        **delivery.prepared_message,
+        "attachment_base64": base64.b64encode(legacy_bytes).decode("ascii"),
+    }
+    NotificationDelivery.objects.filter(pk=delivery.pk).update(prepared_message=pre_release)
+
+    assert process_notification(delivery.pk, SLOT) is True
+    assert process_notification(delivery.pk, SLOT) is False
+    assert len(mail.outbox) == 1
+    assert mail.outbox[0].attachments[0][1] == legacy_bytes

@@ -560,25 +560,12 @@ def test_first_preparation_open_loss_failure_sends_ordinary_forecast_and_logs(
     caplog: pytest.LogCaptureFixture,
     failure_target: str,
 ) -> None:
-    from openpyxl.writer import excel
-
     from pyracast.accounts.authorization import Member
     from pyracast.incidents.models import OpenLossAnswer
     from pyracast.incidents.open_losses import OpenLossQuestionKind
     from pyracast.incidents.operations import record_open_loss_answer, save_incident
     from pyracast.local_time import local_day_bounds
-    from tests.support.method_email import WorkbookZip
     from tests.support.method_issues import count_stations
-
-    write_data = excel.ExcelWriter.write_data
-
-    def stable_write(writer: excel.ExcelWriter) -> None:
-        writer.workbook.properties.created = SLOT.replace(tzinfo=None)
-        writer.workbook.properties.modified = SLOT.replace(tzinfo=None)
-        write_data(writer)
-
-    monkeypatch.setattr(excel, "ZipFile", WorkbookZip)
-    monkeypatch.setattr(excel.ExcelWriter, "write_data", stable_write)
 
     system, _ = configured()
     facts = enroll_reminder(system, monkeypatch)

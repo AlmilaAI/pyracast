@@ -206,6 +206,16 @@ def _shown_width(
     return float(min(longest, MAX_WIDTH))
 
 
+def _merged_spans(root: ET.Element) -> dict[str, tuple[int, int]]:
+    spans: dict[str, tuple[int, int]] = {}
+    for merge in root.findall(f".//{SS}mergeCells/{SS}mergeCell"):
+        ref = merge.attrib.get("ref", "")
+        if ":" in ref:
+            start, end = ref.split(":", 1)
+            spans[start] = (_col_index(start), _col_index(end))
+    return spans
+
+
 def _check_cells(
     name: str,
     root: ET.Element,
@@ -214,9 +224,10 @@ def _check_cells(
     xfs: list[ET.Element],
     used_xfs: set[int],
     add: defaultdict[str, list[str]],
-) -> tuple[set[int], dict[int, float]]:
+) -> tuple[set[int], dict[tuple[int, int], float]]:
     used_cols: set[int] = set()
-    required_widths: dict[int, float] = {}
+    required_widths: dict[tuple[int, int], float] = {}
+    merged = _merged_spans(root)
     for row_el in root.findall(f".//{SS}sheetData/{SS}row"):
         row_day: int | None = None
         for cell in row_el.findall(f"{SS}c"):
@@ -267,9 +278,10 @@ def _check_cells(
                 if raw_value and raw_value.startswith(FORMULA_PREFIXES) and fmt != "@":
                     add["text_cells_are_text"].append(f"{name}!{ref}: formula-like text lacks '@'")
             if col_i:
+                span = merged.get(ref, (col_i, col_i))
                 needed = _shown_width(cell_type, raw_value, fmt, wrapped=wrapped)
-                if needed > required_widths.get(col_i, 0.0):
-                    required_widths[col_i] = needed
+                if needed > required_widths.get(span, 0.0):
+                    required_widths[span] = needed
     return used_cols, required_widths
 
 
@@ -353,10 +365,19 @@ def evaluate_own_rules(data: bytes, profile: Profile = Profile()) -> dict[str, l
                         add["column_widths"].append(
                             f"{name}: col {col_i} width {w} outside [{MIN_WIDTH}, {MAX_WIDTH}]"
                         )
-                    elif w < required_widths.get(col_i, 0.0):
+                for (start_col, end_col), needed in sorted(required_widths.items()):
+                    if any(widths.get(c) is None for c in range(start_col, end_col + 1)):
+                        continue
+                    total = sum(widths[c] for c in range(start_col, end_col + 1))
+                    if total < needed:
+                        col_label = (
+                            f"col {start_col}"
+                            if start_col == end_col
+                            else f"cols {start_col}..{end_col}"
+                        )
                         add["column_widths"].append(
-                            f"{name}: col {col_i} width {w} narrower than shown value "
-                            f"({required_widths[col_i]:.0f})"
+                            f"{name}: {col_label} width {total} narrower than shown value "
+                            f"({needed:.0f})"
                         )
             if profile.check_print:
                 fit, setup = root.find(f"{SS}sheetPr/{SS}pageSetUpPr"), root.find(f"{SS}pageSetup")

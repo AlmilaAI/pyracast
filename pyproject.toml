@@ -130,8 +130,6 @@ select = ["E", "F", "I", "B", "UP", "SIM", "S", "PT", "RUF", "N", "ERA", "TID251
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["S101", "TID251"]
 "src/pyracast/xlsx/**/*.py" = ["TID251"]
-"src/pyracast/notifications/workbook.py" = ["TID251"]
-"src/pyracast/accounts/management/commands/check_mail.py" = ["TID251"]
 
 [tool.mypy]
 python_version = "3.15"

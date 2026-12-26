@@ -114,7 +114,7 @@ def test_mail_rendering_restores_the_caller_language_and_preserves_typed_workboo
     sheet = attached_sheet(message)
     assert sheet.title == "Tahmin"
     assert sheet["A7"].value == datetime(2026, 11, 11)
-    assert sheet["A7"].number_format == "dd.mm.yyyy"
+    assert sheet["A7"].number_format == "dd mmm yyyy"
     assert sheet["C7"].value == 150
     assert sheet["A8"].value == datetime(2026, 11, 10)
     assert isinstance(sheet["C8"].value, float)

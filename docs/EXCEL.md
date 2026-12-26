@@ -7,7 +7,7 @@ Every spreadsheet Pyracast writes must open silently in Excel (desktop and phone
 Build a file where its data already lives:
 
 - **Browser** (`web/src/lib/workbook.ts`): screen downloads whose data the page already holds.
-- **Server** (`src/pyracast/xlsx/`): everything without a browser or not wholly on the page (multi-day ranges, comparisons, refused rows, outreach tables; daily mail moves onto it next). Builders construct a typed `Workbook` (`TableSheet`, `FactsSheet`, closed cell values) and call `render` or `render_to` on `xlsxwriter` (`constant_memory=True` for multi-day exports). Ruff `TID251` bans direct `xlsxwriter` and `openpyxl` writer imports outside `src/pyracast/xlsx/` (and the mail builder until migrated); `openpyxl` stays only for reading uploads and tests.
+- **Server** (`src/pyracast/xlsx/`): everything without a browser or not wholly on the page (daily mail, multi-day ranges, comparisons, refused rows, outreach tables, mail test probe). Builders construct a typed `Workbook` (`TableSheet`, `FactsSheet`, `DocumentSheet`, closed cell values) and call `render` or `render_to` on `xlsxwriter` (`constant_memory=True` for multi-day exports). Ruff `TID251` bans direct `xlsxwriter` and `openpyxl` writer imports outside `src/pyracast/xlsx/`; `openpyxl` stays only for reading uploads and tests.
 
 ## Non-obvious rules
 

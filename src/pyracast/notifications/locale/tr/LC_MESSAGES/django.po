@@ -744,10 +744,6 @@ msgid ""
 msgstr ""
 "EIC kodunuz bulundu. Onaylayın; üretiminizi piyasa sayacınızdan biz alırız."
 
-msgctxt "Excel date format"
-msgid "dd mmm yyyy"
-msgstr "dd.mm.yyyy"
-
 msgid "forecast email settings"
 msgstr "tahmin e-postası ayarları"
 

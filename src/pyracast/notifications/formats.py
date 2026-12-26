@@ -5,7 +5,6 @@ from zoneinfo import ZoneInfo
 
 from django.utils.formats import date_format, number_format
 from django.utils.translation import pgettext
-from openpyxl.compat import safe_string
 
 from pyracast.plants.display_units import round_energy_decimal
 from pyracast.plants.report_identity import MailIdentity, mail_export_stem
@@ -62,7 +61,7 @@ def energy_number(value: float, *, scale: int = 1, decimals: int = 2) -> str:
 
 
 def _power_number_decimal(value: float, scale: int, decimals: int) -> Decimal:
-    stored = Decimal(safe_string(value))
+    stored = Decimal(f"{value:.16g}")
     if scale == 1000:
         stored = stored.scaleb(3)
     quantum = Decimal(1).scaleb(-decimals)
