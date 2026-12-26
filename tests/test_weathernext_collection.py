@@ -563,6 +563,27 @@ def test_today_does_not_cover_a_point_still_waiting_for_tomorrow(
     assert CentreRun.objects.get(day=DAY, road="paid").layout["points"] == [[35.2, 33.3]]
 
 
+def test_today_is_kept_once_when_another_collector_was_faster(
+    files: Files, at: Callable[[datetime], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at(_on_the_25th("01:20"))
+    files.there = True
+    read = collection.read_apart
+
+    def after_another(run: Run, road: Road, points: Any, **options: Any) -> Any:
+        answer = read(run, road, points, **options)
+        if day := options.get("day"):
+            row = collection._row(run, road, answer, day=day)
+            row.part, row.seconds, row.read_at = 0, 0, timezone.now()
+            row.save()
+        return answer
+
+    monkeypatch.setattr(collection, "read_apart", after_another)
+    deliver(DAWN_RUN)
+    assert CentreRun.objects.filter(day=DAY - timedelta(days=1)).count() == 1
+    assert CentreRun.objects.filter(day=DAY).count() == 1
+
+
 def test_runs_are_wanted_from_their_usual_hour_and_past_starts_with_dawn() -> None:
     def wanted(now: datetime) -> list[Run]:
         found: list[Run] = []

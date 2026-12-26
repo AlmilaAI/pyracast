@@ -375,7 +375,7 @@ def _deliver(run: Run, paid_meter: PaidMeter, *, until: float | None = None) -> 
     if box_stored and _wants_today(run, now := timezone.now()):
         # Older collectors combine both days' point coverage by initialisation.
         covered = point_coverage(now, day=run.day).get(run, Coverage()).points
-        _deliver_today(run, [p for p in all_points if p in covered], until=until)
+        _deliver_today(run, [p for p in all_points if p in covered])
     return bool(results) or box_stored
 
 
@@ -402,7 +402,7 @@ def _wants_today(run: Run, now: datetime) -> bool:
     )
 
 
-def _deliver_today(run: Run, points: Points, *, until: float | None = None) -> None:
+def _deliver_today(run: Run, points: Points) -> None:
     today = run.day - DAY
     if (
         not points
@@ -413,12 +413,8 @@ def _deliver_today(run: Run, points: Points, *, until: float | None = None) -> N
     # Leave the shared collector one full turn for tomorrow before the morning pause.
     if _in_update_window(now, MOST_SECONDS + most_seconds(Source.ICON)):
         return
-    seconds = _seconds_for(run, now)
     started = monotonic()
-    if until is not None:
-        seconds = min(seconds, until - started)
-    if seconds < LEAST_SECONDS:
-        return
+    seconds = most_seconds(run.source)
     try:
         answer = read_apart(run, Road.GOOGLE, points, seconds=seconds, day=today)
     except OpenMeteoError as error:
