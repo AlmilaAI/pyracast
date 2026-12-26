@@ -499,7 +499,7 @@
   ["hosted_weather_weatherservice", "credential_deployment_ref", "5", "character varying(120)", "0", "true", "", "", "", "pg_catalog.default", "", "x", ""],
   ["hosted_weather_weatherservice", "credential_fingerprint", "4", "character varying(64)", "0", "true", "", "", "", "pg_catalog.default", "", "x", ""],
   ["hosted_weather_weatherservice", "credential_generation", "3", "integer", "0", "true", "", "", "", "", "", "p", ""],
-  ["hosted_weather_weatherservice", "free_satellite_charges", "15", "jsonb", "0", "true", "'{}'::jsonb", "", "", "", "", "x", ""],
+  ["hosted_weather_weatherservice", "free_satellite_charges", "15", "jsonb", "0", "true", "'[]'::jsonb", "", "", "", "", "x", ""],
   ["hosted_weather_weatherservice", "id", "1", "bigint", "0", "true", "", "d", "", "", "", "p", ""],
   ["hosted_weather_weatherservice", "in_use", "13", "boolean", "0", "true", "true", "", "", "", "", "p", ""],
   ["hosted_weather_weatherservice", "in_use_changed_at", "14", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
