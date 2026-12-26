@@ -29,7 +29,7 @@ Each morning plants receive [forecasts](../FORECAST_METHOD.md#weather-to-power-c
   usable production change. Missing sources alone neither trigger nor block. Older shared runs
   block refreshes unless withdrawn. Yesterday never blocks a morning. A retry yields to a result
   from this morning or later if every shared run regresses. A shared advance counts even with
-  correction withheld. Pin only used runs. Today may use yesterday's pre-bid WeatherNext.
+  correction withheld. Pin only used runs. Today may use yesterday's 18 UTC or pre-bid WeatherNext.
   Scan and calculation apply identical meter withdrawals. Terminal jobs remember refused and
   exhausted inputs including outage and capacity revisions in `check_retry.outcomes`.
 - `of_the_morning` (`src/pyracast/plants/present_version.py`) scores each day, clears the

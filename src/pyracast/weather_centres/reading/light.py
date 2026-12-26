@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import date
 from typing import Any
 
 import numpy as np
@@ -22,11 +23,11 @@ def _axis(spec: dict[str, Any]) -> np.ndarray:
     return float(spec["first"]) + float(spec["step"]) * np.arange(int(spec["count"]))
 
 
-def screen(run: Run, content: Content) -> Content:
+def screen(run: Run, content: Content, *, day: date | None = None) -> Content:
     values = content.values
     layout: dict[str, Any] = dict(content.layout)
     starts: np.ndarray
-    midnight = run.starts_at.timestamp() + run.hours_to(0) * 3600
+    midnight = run.starts_at.timestamp() + run.hours_to(0, day=day) * 3600
     if run.source == Source.CLOUD_LAYERS:
         reasons = np.where(((values >= 0) & (values <= 100)).all(axis=(1, 2)), "", "cloud_range")
     elif layout.get("light_is") == "at_the_stamp":

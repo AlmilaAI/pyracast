@@ -6,7 +6,7 @@ be read from its front, and says neither its hour nor its place.
 
 from collections.abc import Sequence
 from compression.zstd import ZstdDecompressor, ZstdError, get_frame_info
-from datetime import UTC, datetime, time
+from datetime import UTC, date, datetime, time
 
 import numpy as np
 import numpy.typing as npt
@@ -132,10 +132,10 @@ def _publication(run: Run, written: datetime | None, now: datetime) -> datetime 
 
 
 def _follows_the_sun(
-    light: npt.NDArray[np.float32], run: Run, points: Sequence[tuple[float, float]]
+    light: npt.NDArray[np.float32], day: date, points: Sequence[tuple[float, float]]
 ) -> npt.NDArray[np.bool_]:
     """Whether the hours and places are the ones meant: a shifted grid is as finite as this one."""
-    midnight = np.datetime64(datetime.combine(run.day, time()), "s")
+    midnight = np.datetime64(datetime.combine(day, time()), "s")
     starts = midnight + np.arange(HOURS) * np.timedelta64(1, "h")
     sun = np.stack([hour_mid_elevation(Site(*point, 0.0), starts) for point in points])
     return ((sun <= _CLEAR_OF_THE_HORIZON_DEGREES) | (light > 0)).all(axis=1) & (
@@ -144,13 +144,18 @@ def _follows_the_sun(
 
 
 def read_weathernext_files(
-    objects: StoreObjects, run: Run, points: Sequence[tuple[float, float]]
+    objects: StoreObjects,
+    run: Run,
+    points: Sequence[tuple[float, float]],
+    *,
+    day: date | None = None,
 ) -> Content:
-    """The mean of each hour of the run's day in whole W/m², as the paid service gives it."""
+    """The mean of each hour of the target UTC day in whole W/m², as the paid service gives it."""
+    target = run.day if day is None else day
     folder = f"zarr/2026_to_present/{run.starts_at:%Y%m%d_%H}hr_01_preds/predictions.zarr"
     # The first array ends an hour after the run's start.
     ends = range(1, HOURS + 1)
-    paths = [f"{folder}/{_FIELD}/c/{run.hours_to(end) - 1}/0/0" for end in ends]
+    paths = [f"{folder}/{_FIELD}/c/{run.hours_to(end, day=target) - 1}/0/0" for end in ends]
     size = _ROWS * _COLUMNS * _VALUE_BYTES
     sizes, written = [], []
     for hour, path in enumerate(paths):
@@ -175,7 +180,7 @@ def read_weathernext_files(
             box[hour] = globe[
                 _FIRST_ROW : _LAST_ROW + 1, _FIRST_COLUMN : _LAST_COLUMN + 1
             ] / np.float32(HOUR.total_seconds())
-    follows_sun = _follows_the_sun(light, run, places)
+    follows_sun = _follows_the_sun(light, target, places)
     if not follows_sun.any():
         raise unreadable()
     if points:

@@ -106,12 +106,28 @@ class Store:
         points: list[tuple[float, float]],
         *,
         seconds: float,
+        day: date | None = None,
     ) -> ReadRun:
         self.asked[run] += 1
         if error := self.gaps.get(run):
             raise OpenMeteoError(error, retryable=error in (NOT_READY, "provider_request_failed"))
         if run.source == Source.WEATHERNEXT:
-            assert (road, points) == (Road.GOOGLE, [])
+            assert road == Road.GOOGLE
+            if day is not None:
+                values = np.full((len(points), 24), 139.0)
+                return ReadRun(
+                    last_look(run.day) - timedelta(hours=2),
+                    NOW,
+                    450_000_000,
+                    {
+                        "points": [list(point) for point in points],
+                        "hours_end_utc": list(range(1, 25)),
+                        "shape": list(values.shape),
+                        "per_unit": 1,
+                    },
+                    packed(values, 1),
+                )
+            assert points == []
             return box_of(run)
         assert road == Road.AWS
         values = np.full((len(points), 3, len(HOURS)), 26.0)
@@ -591,7 +607,7 @@ def test_a_missing_archive_can_still_arrive_after_the_last_look(
     now += timedelta(hours=3)
     store.gaps.clear()
     deliver(DAWN)
-    assert CentreRun.objects.get().road == "google"
+    assert CentreRun.objects.get(day=DAY).road == "google"
 
 
 def test_a_global_gap_from_an_earlier_release_is_not_asked_again(store: Store) -> None:

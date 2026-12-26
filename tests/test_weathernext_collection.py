@@ -103,7 +103,13 @@ class Files:
     before_answer: Callable[[], None] = lambda: None
 
     def __call__(
-        self, run: Run, road: Road, points: list[tuple[float, float]], *, seconds: float
+        self,
+        run: Run,
+        road: Road,
+        points: list[tuple[float, float]],
+        *,
+        seconds: float,
+        day: date | None = None,
     ) -> ReadRun:
         assert road == Road.GOOGLE
         assert 0 < seconds <= MOST_SECONDS
@@ -112,6 +118,21 @@ class Files:
         self.before_answer()
         if not self.there:
             raise OpenMeteoError(NOT_READY, retryable=True)
+        if day is not None:
+            assert points
+            point_values = np.broadcast_to(np.array(OTHER_LIGHT), (len(points), 24))
+            return ReadRun(
+                published_at=run.starts_at + timedelta(hours=7, minutes=10),
+                first_seen_at=timezone.now(),
+                downloaded_bytes=450_000_000,
+                layout={
+                    "points": [list(point) for point in points],
+                    "hours_end_utc": list(range(1, 25)),
+                    "shape": list(point_values.shape),
+                    "per_unit": 1,
+                },
+                content=packed(point_values, 1),
+            )
         assert points == []
         values = np.broadcast_to(np.array(OTHER_LIGHT)[:, None, None], BOX_SHAPE)
         return ReadRun(
@@ -301,8 +322,11 @@ def test_google_is_first_for_the_morning_forecast(
 
     deliver(DAWN_RUN)
 
-    assert [row.road for row in CentreRun.objects.all()] == ([road] if road else [])
-    assert files.asked == ([DAWN_RUN] if road else [])
+    assert [row.road for row in CentreRun.objects.filter(day=DAY)] == ([road] if road else [])
+    assert [row.day for row in CentreRun.objects.order_by("day")] == (
+        [DAY - timedelta(days=1), DAY] if road else []
+    )
+    assert files.asked == ([DAWN_RUN, DAWN_RUN] if road else [])
     assert service.requests == []
 
 
@@ -509,8 +533,9 @@ def test_after_the_last_look_only_the_public_archive_is_asked(
 
     deliver(DAWN_RUN)
 
-    assert CentreRun.objects.get().road == "google"
-    assert files.asked == [DAWN_RUN]
+    assert CentreRun.objects.get(day=DAY).road == "google"
+    assert CentreRun.objects.get(day=DAY - timedelta(days=1)).road == "google"
+    assert files.asked == [DAWN_RUN, DAWN_RUN]
     assert service.requests == []
 
 
@@ -729,7 +754,9 @@ def test_live_points_outside_the_box_use_the_paid_road(
 
     assert WeatherNextBox.objects.filter(pk=run.starts_at).exists()
     assert list(
-        CentreRun.objects.filter(road="google").values_list("layout__points", flat=True)
+        CentreRun.objects.filter(road="google", day=run.day).values_list(
+            "layout__points", flat=True
+        )
     ) == ([google] if google else [])
     row = CentreRun.objects.get(road="paid", gap="")
     assert row.layout["points"] == paid

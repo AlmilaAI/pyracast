@@ -177,6 +177,7 @@ class Prepared:
                 recorded=self.centre_runs,
                 missing=self.missing_points,
                 include_bid=not is_morning(self.inputs.slot_at) or day == today,
+                include_today=day == today,
             )
             # The values of the runs that two days share are a hundred megabytes.
             self._sources[day, source] = next(
