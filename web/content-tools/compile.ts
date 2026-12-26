@@ -36,7 +36,7 @@ const slugify = (text: string) =>
         .toLowerCase()
         .replaceAll(/[çğıİöşü]/g, (c) => trFold[c] ?? c)
         .replaceAll(/[^a-z0-9]+/g, "-")
-        .replaceAll(/^-+|-+$/g, "");
+        .replaceAll(/^-|-$/g, "");
 
 const inlineText = (node: Node): string =>
     node.type === "text"

@@ -51,6 +51,46 @@ function contentCopy(t: TestContext) {
     return dir;
 }
 
+await test("advice skips link destinations and scans long unmatched brackets", (t) => {
+    const root = tempDir(t);
+    const file = path.join(root, "prose.md");
+    writeFileSync(
+        file,
+        "[".repeat(50_000) + "]\n[Ölçüm](" + "kelime ".repeat(100) + ")",
+    );
+    const start = performance.now();
+    assert.deepEqual(collectAdvice(root, [file], null, day), []);
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 200, "advice took " + elapsed.toFixed(1) + " ms");
+});
+
+await test("rendered checks trim only trailing origin slashes", async (t) => {
+    const { bundle } = buildContentBundle(repoContent, day);
+    assert.ok(bundle);
+    const base = origin + "/".repeat(50_000) + "prefix";
+    const request = t.mock.method(globalThis, "fetch", () =>
+        Promise.resolve(new Response(null, { status: 404 })),
+    );
+    const start = performance.now();
+    const issues = await checkRenderedPages(base + "///", bundle, day, {
+        online: false,
+        skipLighthouse: true,
+    });
+    const elapsed = performance.now() - start;
+    assert.ok(
+        elapsed < 200,
+        "rendered checks took " + elapsed.toFixed(1) + " ms",
+    );
+    assert.deepEqual(
+        request.mock.calls.map((call) => call.arguments[0]),
+        [base + guidePath, base + indexPath],
+    );
+    assert.deepEqual(
+        issues.map((issue) => issue.code),
+        ["http-status", "http-status"],
+    );
+});
+
 await test("the publisher can compile, validate, and identify the pages affected by a rule change", async (t) => {
     const root = contentCopy(t);
     const fake = fakeCheckers(t);

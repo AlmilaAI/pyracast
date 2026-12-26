@@ -52,6 +52,23 @@ await test("the watcher reads the published rule register and names unknown cita
     );
 });
 
+await test("a long invalid SVG length falls back to viewBox dimensions", (t) => {
+    const dir = temporaryDirectory(t);
+    writeFileSync(
+        path.join(dir, "chart.svg"),
+        '<svg width="12' +
+            " ".repeat(3500) +
+            'x" height=" 8 PX " viewBox="0 0 5 3"></svg>' +
+            " ".repeat(50_000),
+    );
+    const start = performance.now();
+    assert.deepEqual(scanMediaDir(dir).get("chart.svg"), {
+        width: 5,
+        height: 3,
+    });
+    assert.ok(performance.now() - start < 200);
+});
+
 await test("uploaded image headers provide intrinsic dimensions and unusable files remain unidentified", (t) => {
     const dir = temporaryDirectory(t);
     const files = {

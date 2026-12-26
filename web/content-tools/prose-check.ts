@@ -17,14 +17,15 @@ import {
 } from "@/lib/market-rules";
 
 const citationPattern =
-    /\d+ sayılı|(?:Yönetmelik |LÜY )?madde \d+(?:\/\d+)?(?: \([a-zçğıöşü]\)(?:(?:,| ve) \([a-zçğıöşü]\))*)?/gi;
-const unknownPlaceholderPattern = /\{([^}\s]+)\}/g;
+    /(?<!\d)\d+ sayılı|(?:Yönetmelik |LÜY )?madde \d+(?:\/\d+)?(?: \([a-zçğıöşü]\)(?:(?:,| ve) \([a-zçğıöşü]\))*)?/gi;
+const placeholderCandidatePattern = /\{[^}\s]*\}?/g;
 const barePercentPattern =
     /(?:%\s*(\d+(?:[.,]\d+)?)|\byüzde\s+(\d+(?:[.,]\d+)?)\b)/gi;
-const barePricePattern = /(\d+(?:\.\d{3})*(?:,\d+)?)\s*TL\/MWh/gi;
+// Find the unit first, then capture its amount backwards in one pass.
+const barePricePattern = /TL\/MWh(?<=((\d+(?:\.\d{3})*(?:,\d+)?)\s*TL\/MWh))/gi;
 const bareMinutesPattern = /\b(\d+(?:[.,]\d+)?)\s+dakika\b/gi;
 const bareFaultCountPattern = /\b(\d+)\s+arıza\b/gi;
-const sampleMarketPrefix = /(?:PTF|SMF)(?:['’][a-zçğıöşü]+)?\s*[:=]?\s*$/i;
+const sampleMarketPrefix = /(?:PTF|SMF)(?:['’][a-zçğıöşü]+)?\s*(?:[:=]\s*)?$/i;
 const legalPriceContext =
     /^(?:['’][a-zçğıöşü]+)?\s*(?:taban|tavan|eşik|sınır|limit)/i;
 
@@ -129,18 +130,21 @@ export function checkProseFigures(
     }
 
     const stripped = text.replaceAll(placeholderPattern, "");
-    for (const [full] of stripped.matchAll(unknownPlaceholderPattern)) {
-        issues.push({
-            file,
-            line,
-            code: "unknown-placeholder",
-            message: `Unknown placeholder "${full}"; use {rule:id}, {from:id}, {before:id}, {example:name} or {obs:name}`,
-        });
-    }
+    const withoutPlaceholders = stripped.replaceAll(
+        placeholderCandidatePattern,
+        (full) => {
+            if (full.length <= 2 || !full.endsWith("}")) return full;
+            issues.push({
+                file,
+                line,
+                code: "unknown-placeholder",
+                message: `Unknown placeholder "${full}"; use {rule:id}, {from:id}, {before:id}, {example:name} or {obs:name}`,
+            });
+            return "";
+        },
+    );
 
-    const cleaned = stripped
-        .replaceAll(unknownPlaceholderPattern, "")
-        .replaceAll(citationPattern, "");
+    const cleaned = withoutPlaceholders.replaceAll(citationPattern, "");
     const bareChecks: [
         RegExp,
         string,
@@ -176,20 +180,23 @@ export function checkProseFigures(
             });
         }
     }
-    for (const m of cleaned.matchAll(barePricePattern)) {
-        const start = m.index ?? 0;
+    for (const {
+        0: unit,
+        1: full = "",
+        2: amount = "",
+        index,
+    } of cleaned.matchAll(barePricePattern)) {
+        const end = index + unit.length;
+        const start = end - full.length;
         const before = cleaned.slice(Math.max(0, start - 20), start);
-        const after = cleaned.slice(
-            start + m[0].length,
-            start + m[0].length + 24,
-        );
+        const after = cleaned.slice(end, end + 24);
         if (sampleMarketPrefix.test(before) && !legalPriceContext.test(after))
             continue;
         issues.push({
             file,
             line,
             code: "bare-legal-number",
-            message: `Bare legal price "${m[0]}" in prose; ${bareHint(ruleData.rules, "TL/MWh", parseTurkishNumber(m[1] ?? "0"))}`,
+            message: `Bare legal price "${full}" in prose; ${bareHint(ruleData.rules, "TL/MWh", parseTurkishNumber(amount))}`,
         });
     }
 }
