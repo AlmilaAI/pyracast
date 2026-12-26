@@ -31,6 +31,7 @@ from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ProductionChange, change_production
 from pyracast.regions.models import Region
+from tests.support.centre_weather import keep_point_history_gaps
 from tests.support.method_issues import (
     capacity_of,
     count_stations,
@@ -71,6 +72,7 @@ def site(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Morning:
 
 def weather_arrives(site: Morning) -> None:
     weather_feed(site.plant, entry_complete_at=NOW, recent_entry_complete_at=NOW)
+    keep_point_history_gaps(site.plant.region.latitude, site.plant.region.longitude, site.now)
 
 
 def production_arrives(site: Morning, first: date = PRODUCTION_FROM, last: date = LAST) -> None:

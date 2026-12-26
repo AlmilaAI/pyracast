@@ -56,7 +56,7 @@ _TOKEN_ADDRESS = roads.TOKEN_ADDRESS.removeprefix("https://")
 
 def deliver(run: Run) -> None:
     """As the job does (`orchestration/kinds.py`)."""
-    collection.deliver_centre_run(run.job, paid_meter=centre_run_meter)
+    collection.deliver_centre_run(run.job, paid_meter=centre_run_meter, batch=False)
 
 
 class CentreStores:

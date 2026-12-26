@@ -476,6 +476,7 @@
   ["hosted_weather_weatherreceipt", "refunded_at", "31", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
   ["hosted_weather_weatherreceipt", "reported_cost_status", "18", "character varying(20)", "0", "true", "", "", "", "pg_catalog.default", "", "x", ""],
   ["hosted_weather_weatherreceipt", "reported_weight", "16", "numeric(16,4)", "0", "false", "", "", "", "", "", "m", ""],
+  ["hosted_weather_weatherreceipt", "request_points", "37", "jsonb", "0", "false", "", "", "", "", "", "x", ""],
   ["hosted_weather_weatherreceipt", "reserved_at", "26", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
   ["hosted_weather_weatherreceipt", "service_id", "35", "bigint", "0", "true", "", "", "", "", "", "p", ""],
   ["hosted_weather_weatherreceipt", "settled_at", "30", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
@@ -1888,13 +1889,19 @@
   ["weather_centres_centrerun", "gap", "5", "character varying(10)", "0", "true", "", "", "", "pg_catalog.default", "", "x", ""],
   ["weather_centres_centrerun", "id", "1", "bigint", "0", "true", "", "d", "", "", "", "p", ""],
   ["weather_centres_centrerun", "layout", "12", "jsonb", "0", "true", "", "", "", "", "", "x", ""],
+  ["weather_centres_centrerun", "part", "15", "integer", "0", "true", "0", "", "", "", "", "p", ""],
   ["weather_centres_centrerun", "published_at", "7", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
   ["weather_centres_centrerun", "read_at", "9", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
   ["weather_centres_centrerun", "road", "6", "character varying(6)", "0", "true", "", "", "", "pg_catalog.default", "", "x", ""],
   ["weather_centres_centrerun", "seconds", "10", "double precision", "0", "true", "", "", "", "", "", "p", ""],
   ["weather_centres_centrerun", "sha256", "13", "character varying(64)", "0", "true", "", "", "", "pg_catalog.default", "", "x", ""],
   ["weather_centres_centrerun", "source", "2", "smallint", "0", "true", "", "", "", "", "", "p", ""],
-  ["weather_centres_centrerun", "starts_at", "3", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""]
+  ["weather_centres_centrerun", "starts_at", "3", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
+  ["weather_centres_weathernextbox", "content", "5", "bytea", "0", "true", "", "", "", "", "", "x", ""],
+  ["weather_centres_weathernextbox", "downloaded_bytes", "4", "bigint", "0", "true", "", "", "", "", "", "p", ""],
+  ["weather_centres_weathernextbox", "first_seen_at", "3", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
+  ["weather_centres_weathernextbox", "published_at", "2", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
+  ["weather_centres_weathernextbox", "starts_at", "1", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""]
  ],
  "comments": [
   ["extension btree_gist", "support for indexing common datatypes in GiST"],
@@ -6072,7 +6079,7 @@
   ["usersessions_usersession", "usersessions_usersession_user_id_not_null", "n", "NOT NULL user_id", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerun", "centrerun_gap_chk", "c", "CHECK (((gap)::text = ANY ((ARRAY[''::character varying, 'missing'::character varying, 'unreadable'::character varying])::text[])))", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerun", "centrerun_road_chk", "c", "CHECK (((road)::text = ANY ((ARRAY[''::character varying, 'google'::character varying, 'aws'::character varying, 'azure'::character varying, 'paid'::character varying, 'dwd'::character varying])::text[])))", "false", "false", "true", "false", "true"],
-  ["weather_centres_centrerun", "centrerun_run_uniq", "u", "UNIQUE (source, starts_at)", "false", "false", "true", "true", "true"],
+  ["weather_centres_centrerun", "centrerun_run_uniq", "u", "UNIQUE (source, starts_at, part)", "false", "false", "true", "true", "true"],
   ["weather_centres_centrerun", "centrerun_source_chk", "c", "CHECK ((source = ANY (ARRAY[1, 2, 3, 4, 5])))", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerun", "centrerun_values_chk", "c", "CHECK ((((content IS NOT NULL) AND (first_seen_at IS NOT NULL) AND ((gap)::text = ''::text) AND (published_at IS NOT NULL) AND ((sha256)::text ~ '^[0-9a-f]{64}$'::text) AND (NOT ((road)::text = ''::text))) OR ((NOT ((gap)::text = ''::text)) AND (content IS NULL) AND ((road)::text = ''::text) AND ((sha256)::text = ''::text))))", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerun", "weather_centres_centrerun_day_not_null", "n", "NOT NULL day", "false", "false", "true", "false", "true"],
@@ -6081,6 +6088,8 @@
   ["weather_centres_centrerun", "weather_centres_centrerun_gap_not_null", "n", "NOT NULL gap", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerun", "weather_centres_centrerun_id_not_null", "n", "NOT NULL id", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerun", "weather_centres_centrerun_layout_not_null", "n", "NOT NULL layout", "false", "false", "true", "false", "true"],
+  ["weather_centres_centrerun", "weather_centres_centrerun_part_check", "c", "CHECK ((part >= 0))", "false", "false", "true", "false", "true"],
+  ["weather_centres_centrerun", "weather_centres_centrerun_part_not_null", "n", "NOT NULL part", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerun", "weather_centres_centrerun_pkey", "p", "PRIMARY KEY (id)", "false", "false", "true", "true", "true"],
   ["weather_centres_centrerun", "weather_centres_centrerun_read_at_not_null", "n", "NOT NULL read_at", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerun", "weather_centres_centrerun_road_not_null", "n", "NOT NULL road", "false", "false", "true", "false", "true"],
@@ -6088,7 +6097,14 @@
   ["weather_centres_centrerun", "weather_centres_centrerun_sha256_not_null", "n", "NOT NULL sha256", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerun", "weather_centres_centrerun_source_check", "c", "CHECK ((source >= 0))", "false", "false", "true", "false", "true"],
   ["weather_centres_centrerun", "weather_centres_centrerun_source_not_null", "n", "NOT NULL source", "false", "false", "true", "false", "true"],
-  ["weather_centres_centrerun", "weather_centres_centrerun_starts_at_not_null", "n", "NOT NULL starts_at", "false", "false", "true", "false", "true"]
+  ["weather_centres_centrerun", "weather_centres_centrerun_starts_at_not_null", "n", "NOT NULL starts_at", "false", "false", "true", "false", "true"],
+  ["weather_centres_weathernextbox", "weather_centres_weathernextbox_content_not_null", "n", "NOT NULL content", "false", "false", "true", "false", "true"],
+  ["weather_centres_weathernextbox", "weather_centres_weathernextbox_downloaded_bytes_check", "c", "CHECK ((downloaded_bytes >= 0))", "false", "false", "true", "false", "true"],
+  ["weather_centres_weathernextbox", "weather_centres_weathernextbox_downloaded_bytes_not_null", "n", "NOT NULL downloaded_bytes", "false", "false", "true", "false", "true"],
+  ["weather_centres_weathernextbox", "weather_centres_weathernextbox_first_seen_at_not_null", "n", "NOT NULL first_seen_at", "false", "false", "true", "false", "true"],
+  ["weather_centres_weathernextbox", "weather_centres_weathernextbox_pkey", "p", "PRIMARY KEY (starts_at)", "false", "false", "true", "true", "true"],
+  ["weather_centres_weathernextbox", "weather_centres_weathernextbox_published_at_not_null", "n", "NOT NULL published_at", "false", "false", "true", "false", "true"],
+  ["weather_centres_weathernextbox", "weather_centres_weathernextbox_starts_at_not_null", "n", "NOT NULL starts_at", "false", "false", "true", "false", "true"]
  ],
  "extensions": [
   ["btree_gist", "1.9", "public"],
@@ -6342,6 +6358,7 @@
   ["hosted_weather_weatherreceipt", "hosted_weather_weatherreceipt_token_key", "CREATE UNIQUE INDEX hosted_weather_weatherreceipt_token_key ON public.hosted_weather_weatherreceipt USING btree (token)", "true", "false", "false", "true", "true", "false", "false", "false", "", ""],
   ["hosted_weather_weatherreceipt", "weatherreceipt_due_idx", "CREATE INDEX weatherreceipt_due_idx ON public.hosted_weather_weatherreceipt USING btree (expires_at, id) WHERE ((status)::text = ANY ((ARRAY['reserved'::character varying, 'armed'::character varying])::text[]))", "false", "false", "false", "true", "true", "false", "false", "false", "", ""],
   ["hosted_weather_weatherreceipt", "weatherreceipt_free_idx", "CREATE INDEX weatherreceipt_free_idx ON public.hosted_weather_weatherreceipt USING btree (service_id, armed_at) WHERE (billed_weight > (0)::numeric)", "false", "false", "false", "true", "true", "false", "false", "false", "", ""],
+  ["hosted_weather_weatherreceipt", "weatherreceipt_sent_points_uniq", "CREATE UNIQUE INDEX weatherreceipt_sent_points_uniq ON public.hosted_weather_weatherreceipt USING btree (purpose) WHERE (possible_transmission AND (request_points IS NOT NULL))", "true", "false", "false", "true", "true", "false", "false", "false", "", ""],
   ["hosted_weather_weatherservice", "hosted_weather_weatherservice_active_terms_id_14b8fc59", "CREATE INDEX hosted_weather_weatherservice_active_terms_id_14b8fc59 ON public.hosted_weather_weatherservice USING btree (active_terms_id)", "false", "false", "false", "true", "true", "false", "false", "false", "", ""],
   ["hosted_weather_weatherservice", "hosted_weather_weatherservice_mode_14d4ae20_like", "CREATE INDEX hosted_weather_weatherservice_mode_14d4ae20_like ON public.hosted_weather_weatherservice USING btree (mode varchar_pattern_ops)", "false", "false", "false", "true", "true", "false", "false", "false", "", ""],
   ["hosted_weather_weatherservice", "hosted_weather_weatherservice_mode_key", "CREATE UNIQUE INDEX hosted_weather_weatherservice_mode_key ON public.hosted_weather_weatherservice USING btree (mode)", "true", "false", "false", "true", "true", "false", "false", "false", "", ""],
@@ -6887,9 +6904,10 @@
   ["usersessions_usersession", "usersessions_usersession_session_key_fd35de43_like", "CREATE INDEX usersessions_usersession_session_key_fd35de43_like ON public.usersessions_usersession USING btree (session_key varchar_pattern_ops)", "false", "false", "false", "true", "true", "false", "false", "false", "", ""],
   ["usersessions_usersession", "usersessions_usersession_session_key_key", "CREATE UNIQUE INDEX usersessions_usersession_session_key_key ON public.usersessions_usersession USING btree (session_key)", "true", "false", "false", "true", "true", "false", "false", "false", "", ""],
   ["usersessions_usersession", "usersessions_usersession_user_id_af5e0a6d", "CREATE INDEX usersessions_usersession_user_id_af5e0a6d ON public.usersessions_usersession USING btree (user_id)", "false", "false", "false", "true", "true", "false", "false", "false", "", ""],
-  ["weather_centres_centrerun", "centrerun_run_uniq", "CREATE UNIQUE INDEX centrerun_run_uniq ON public.weather_centres_centrerun USING btree (source, starts_at)", "true", "false", "false", "true", "true", "false", "false", "false", "", ""],
+  ["weather_centres_centrerun", "centrerun_run_uniq", "CREATE UNIQUE INDEX centrerun_run_uniq ON public.weather_centres_centrerun USING btree (source, starts_at, part)", "true", "false", "false", "true", "true", "false", "false", "false", "", ""],
   ["weather_centres_centrerun", "centrerun_source_day_idx", "CREATE INDEX centrerun_source_day_idx ON public.weather_centres_centrerun USING btree (source, day)", "false", "false", "false", "true", "true", "false", "false", "false", "", ""],
-  ["weather_centres_centrerun", "weather_centres_centrerun_pkey", "CREATE UNIQUE INDEX weather_centres_centrerun_pkey ON public.weather_centres_centrerun USING btree (id)", "true", "true", "false", "true", "true", "false", "false", "false", "", ""]
+  ["weather_centres_centrerun", "weather_centres_centrerun_pkey", "CREATE UNIQUE INDEX weather_centres_centrerun_pkey ON public.weather_centres_centrerun USING btree (id)", "true", "true", "false", "true", "true", "false", "false", "false", "", ""],
+  ["weather_centres_weathernextbox", "weather_centres_weathernextbox_pkey", "CREATE UNIQUE INDEX weather_centres_weathernextbox_pkey ON public.weather_centres_weathernextbox USING btree (starts_at)", "true", "true", "false", "true", "true", "false", "false", "false", "", ""]
  ],
  "sequences": [
   ["account_emailaddress_id_seq", "integer", "1", "1", "1", "2147483647", "1", "false", "account_emailaddress.id i", "p"],
@@ -7206,7 +7224,8 @@
   ["socialaccount_socialapp", "p", "", "", "false", "false", "d", "heap", ""],
   ["socialaccount_socialtoken", "p", "", "", "false", "false", "d", "heap", ""],
   ["usersessions_usersession", "p", "", "", "false", "false", "d", "heap", ""],
-  ["weather_centres_centrerun", "p", "", "", "false", "false", "d", "heap", ""]
+  ["weather_centres_centrerun", "p", "", "", "false", "false", "d", "heap", ""],
+  ["weather_centres_weathernextbox", "p", "", "", "false", "false", "d", "heap", ""]
  ],
  "triggers": [
   ["accounts_membership", "membership_platform_account_guard", "CREATE TRIGGER membership_platform_account_guard BEFORE INSERT OR UPDATE OF user_id ON public.accounts_membership FOR EACH ROW EXECUTE FUNCTION guard_membership_platform_account()", "O"],

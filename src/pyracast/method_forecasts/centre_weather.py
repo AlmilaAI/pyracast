@@ -53,11 +53,29 @@ class RecordedRuns:
 
 
 def _runs_for(
-    source: Source, first: date, day: date, known_at: datetime, *, include_bid: bool = False
+    source: Source,
+    site: Site,
+    first: date,
+    day: date,
+    known_at: datetime,
+    *,
+    include_bid: bool = False,
 ) -> list[CentreRun]:
     """No forecast waits for a run. The clouds are read for the day itself."""
     since = day if source == Source.CLOUD_LAYERS else first
-    return list(runs_by_day(source, since, day, known_at, include_bid=include_bid).values())
+    point = rounded_point(site.latitude, site.longitude)
+    return list(
+        runs_by_day(
+            source,
+            since,
+            day,
+            known_at,
+            include_bid=include_bid,
+            point=(point.latitude, point.longitude)
+            if source in (Source.CLOUD_LAYERS, Source.WEATHERNEXT)
+            else None,
+        ).values()
+    )
 
 
 def pins_of(readings: Iterable[SourceReading], day: date) -> dict[str, object]:
@@ -145,7 +163,7 @@ def read_source(
     if recorded is not None and source in recorded.sources:
         runs = recorded.of(source)
     else:
-        runs = _runs_for(source, first, day, known_at, include_bid=include_bid)
+        runs = _runs_for(source, site, first, day, known_at, include_bid=include_bid)
     return SourceReading(runs, site)
 
 

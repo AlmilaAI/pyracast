@@ -11,12 +11,11 @@ class Gap(models.TextChoices):
 
 
 class CentreRun(models.Model):
-    """One model run of a weather centre over the box of every plant, as it was read, or its gap."""
-
     source = models.PositiveSmallIntegerField(
         choices=[(source.value, source.name) for source in Source]
     )
     starts_at = models.DateTimeField()
+    part = models.PositiveIntegerField(default=0, db_default=0)
     # The UTC day whose forecast the run is read for.
     day = models.DateField()
     gap = models.CharField(max_length=10, choices=Gap, blank=True, default="")
@@ -37,7 +36,9 @@ class CentreRun(models.Model):
 
     class Meta:
         constraints: ClassVar[list[models.BaseConstraint]] = [
-            models.UniqueConstraint(fields=("source", "starts_at"), name="%(class)s_run_uniq"),
+            models.UniqueConstraint(
+                fields=("source", "starts_at", "part"), name="%(class)s_run_uniq"
+            ),
             models.CheckConstraint(
                 condition=models.Q(source__in=[source.value for source in Source]),
                 name="%(class)s_source_chk",
@@ -65,3 +66,11 @@ class CentreRun(models.Model):
         indexes: ClassVar[list[models.Index]] = [
             models.Index(fields=("source", "day"), name="centrerun_source_day_idx")
         ]
+
+
+class WeatherNextBox(models.Model):
+    starts_at = models.DateTimeField(primary_key=True)
+    published_at = models.DateTimeField()
+    first_seen_at = models.DateTimeField()
+    downloaded_bytes = models.PositiveBigIntegerField()
+    content = models.BinaryField()

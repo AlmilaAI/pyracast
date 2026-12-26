@@ -5,20 +5,24 @@ from datetime import UTC, date, datetime, timedelta
 from functools import cache
 
 import numpy as np
+from django.db.models import Max
 
 from pyracast.forecast_method.contract import FloatArray, Site
 from pyracast.hosted_weather.points import rounded_point
 from pyracast.shared_correction.centre_light import CentreWeather, HourSky, MetOfficeLight
+from pyracast.weather_centres import point_history
 from pyracast.weather_centres.collection import USUAL_DELAY
-from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres.models import CentreRun, Gap
 from pyracast.weather_centres.reading.content import EAST, NORTH, SOUTH, WEST
 from pyracast.weather_centres.runs import (
+    HISTORY_DAYS,
     ROADS,
     Run,
     Source,
     cloud_run,
     ensemble_run,
     morning_run,
+    weathernext_runs,
 )
 from pyracast.weather_centres.values import digest, packed
 
@@ -131,3 +135,38 @@ def keep_history(site: Site, first: date, last: date) -> None:
     days = [first + offset * DAY for offset in range((last - first).days + 1)]
     keep(site, *(ensemble_run(day) for day in days), *(morning_run(day) for day in days))
     keep(site, cloud_run(last))
+
+
+def keep_point_history_gaps(
+    latitude: float, longitude: float, now: datetime, *, without_clouds: date | None = None
+) -> None:
+    point = rounded_point(latitude, longitude)
+    latest_part = {
+        (source, starts_at): part
+        for source, starts_at, part in CentreRun.objects.filter(
+            source__in=point_history.POINT_SOURCES, day__lte=now.date()
+        )
+        .values("source", "starts_at")
+        .annotate(part_number=Max("part"))
+        .values_list("source", "starts_at", "part_number")
+    }
+    rows = []
+    for offset in range(HISTORY_DAYS):
+        day = now.date() - offset * DAY
+        for run in (cloud_run(day), *weathernext_runs(day)):
+            if run.source == Source.CLOUD_LAYERS and day == without_clouds:
+                continue
+            rows.append(
+                CentreRun(
+                    source=run.source,
+                    starts_at=run.starts_at,
+                    part=latest_part.get((run.source, run.starts_at), -1) + 1,
+                    day=day,
+                    read_at=now,
+                    gap=Gap.MISSING,
+                    layout={"points": [[point.latitude, point.longitude]]}
+                    if run.source == Source.CLOUD_LAYERS
+                    else {"archive_gap": True},
+                )
+            )
+    CentreRun.objects.bulk_create(rows)

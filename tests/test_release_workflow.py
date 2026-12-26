@@ -1464,7 +1464,15 @@ def test_ci_builds_each_release_image_once_into_the_archive_the_release_reads() 
 
 DEPLOYMENT_DEPENDENCIES = {
     **dict.fromkeys(
-        ("actionlint", "shellcheck", "release_recovery", "boot", "systemd", "terraform"),
+        (
+            "actionlint",
+            "shellcheck",
+            "release_recovery",
+            "boot",
+            "systemd",
+            "content_unit",
+            "terraform",
+        ),
         ("checkout",),
     ),
     "terraform_fmt": ("terraform",),
@@ -1499,6 +1507,7 @@ def test_deployment_steps_run_after_their_own_prerequisites() -> None:
         "release_recovery": "/source/test-release.sh",
         "boot": "/source/test-boot.sh",
         "systemd": "systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer",
+        "content_unit": "bash deploy/test-content-sync.sh",
         "terraform_fmt": "terraform fmt -check -recursive",
         "terraform_init": "terraform init -backend=false -input=false -lockfile=readonly",
         "terraform_validate": "terraform validate",

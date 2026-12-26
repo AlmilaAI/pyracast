@@ -3,7 +3,7 @@ import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from threading import Lock
 from time import monotonic
@@ -80,6 +80,7 @@ class _Part:
     body: bytes
     size: int
     version: str
+    generation: datetime | None
 
 
 class StoreObjects:
@@ -110,6 +111,9 @@ class StoreObjects:
         with self._counting:
             changes = {change for change in self._changes if change}
             return max(changes) if changes and None not in self._changes else None
+
+    def generation(self, path: str) -> datetime | None:
+        return self._held[path].generation
 
     def document(self, path: str) -> object:
         try:
@@ -224,13 +228,25 @@ class StoreObjects:
         # Only a strong tag, which is quoted and has no prefix, can hold the next reads to one file.
         if place is None or not served.startswith('"'):
             raise unreadable()
-        return _Part(int(place[1]), body, int(place[2]), served)
+        return _Part(int(place[1]), body, int(place[2]), served, _generation_at(response))
 
 
 def _changed_at(response: httpx.Response) -> datetime | None:
     try:
         return parsedate_to_datetime(response.headers["Last-Modified"])
     except KeyError, ValueError:
+        return None
+
+
+def _generation_at(response: httpx.Response) -> datetime | None:
+    try:
+        micros = int(response.headers["x-goog-generation"])
+        return (
+            datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=micros)
+            if micros > 0
+            else None
+        )
+    except KeyError, ValueError, OverflowError:
         return None
 
 

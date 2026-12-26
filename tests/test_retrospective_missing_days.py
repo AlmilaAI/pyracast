@@ -12,6 +12,7 @@ from psycopg.errors import LockNotAvailable
 from pyracast.accounts.authorization import Member as Operator
 from pyracast.accounts.models import Tenant
 from pyracast.errors import ConflictError
+from pyracast.forecast_method.contract import Site
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.hosted_weather.models import (
     HostedRun,
@@ -39,6 +40,8 @@ from pyracast.plants.models import (
 from pyracast.plants.performance import plant_production_comparison
 from pyracast.regions.models import Region
 from pyracast.trash import trash_region
+from pyracast.weather_centres.runs import cloud_run
+from tests.support.centre_weather import keep, keep_point_history_gaps
 from tests.support.incidents import incident
 from tests.support.job_states import fail_meter_requirements, seed_completed_meter_history
 from tests.support.meter_periods import Meter
@@ -135,7 +138,14 @@ def test_days_wait_for_the_whole_weather_history(site: Morning) -> None:
     WeatherFeed.objects.update(
         entry_complete_at=NOW, recent_entry_complete_at=NOW, entry_remaining_items=0
     )
+    latitude, longitude = site.plant.region.latitude, site.plant.region.longitude
+    keep_point_history_gaps(latitude, longitude, site.now, without_clouds=LAST)
+    plans_nothing(site)
+
+    keep(Site(latitude, longitude, 0), cloud_run(LAST))
     assert planned_days(site) == QUALIFYING
+    assert [outcome for _, outcome, _ in deliver(site)] == ["computed"] * len(QUALIFYING)
+    plans_nothing(site)
 
 
 def test_days_are_planned_while_another_plant_waits_for_the_market(site: Morning) -> None:
