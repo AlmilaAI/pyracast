@@ -209,17 +209,16 @@ function isOff(marks: unknown[], user: number) {
     );
 }
 
+function isEnded(marks: unknown[], session: string) {
+    return marks.some(
+        (mark) =>
+            Array.isArray(mark) && mark[0] === "ended" && mark[2] === session,
+    );
+}
+
 // The one rule of the copy: no figures are kept, refreshed or shown for a person who turned keeping off here or for a session that is ending or ended.
 function refuses(marks: unknown[], { user, session }: Owner) {
-    return (
-        isOff(marks, user) ||
-        marks.some(
-            (mark) =>
-                Array.isArray(mark) &&
-                mark[0] === "ended" &&
-                mark[2] === session,
-        )
-    );
+    return isOff(marks, user) || isEnded(marks, session);
 }
 
 function isInstant(value: unknown): value is number {
@@ -304,6 +303,11 @@ export async function removeCopy(limit: Deadline) {
     if (outcome === "done") await deleteDatabase(limit);
 }
 
+function recordSessionEnd(store: IDBObjectStore, session: string, now: number) {
+    store.delete(IDBKeyRange.bound(["ended"], ["ended", now - keptForMs]));
+    store.put(true, ["ended", now, session]);
+}
+
 // The mark and the removal it implies commit together, so no figures outlive a record that refuses them.
 export async function endSession(leaving: Owner, limit: Deadline) {
     const read = { done: false };
@@ -311,11 +315,7 @@ export async function endSession(leaving: Owner, limit: Deadline) {
         "readwrite",
         (transaction) =>
             withHolder(transaction, (holder, store) => {
-                const now = Date.now();
-                store.delete(
-                    IDBKeyRange.bound(["ended"], ["ended", now - keptForMs]),
-                );
-                store.put(true, ["ended", now, leaving.session]);
+                recordSessionEnd(store, leaving.session, Date.now());
                 if (heldFor(holder, leaving)) {
                     clearFigures(transaction);
                     store.put({ ...holder, active: false }, holderKey);
@@ -326,6 +326,67 @@ export async function endSession(leaving: Owner, limit: Deadline) {
         { creating: true, abortLate: true },
     );
     return written(outcome, read);
+}
+
+type EndCopy =
+    | "ended"
+    | "unchanged"
+    | "absent"
+    | "superseded"
+    | "blocked"
+    | "unavailable"
+    | "failed";
+
+export async function endCopy(
+    sentAt: number,
+    present: () => boolean,
+    limit: Deadline,
+): Promise<EndCopy> {
+    const read: {
+        outcome: "ended" | "unchanged" | "superseded" | "unavailable";
+    } = {
+        outcome: "unchanged",
+    };
+    const outcome = await transact(
+        "readwrite",
+        (transaction) =>
+            withMarks(transaction, (holder, store, marks) => {
+                if (limit.expired()) {
+                    read.outcome = "unavailable";
+                    return;
+                }
+                if (!present()) {
+                    read.outcome = "superseded";
+                    return;
+                }
+                if (holder === undefined) return;
+                if (!isHolder(holder)) {
+                    dropHolder(transaction, store);
+                    read.outcome = "ended";
+                    return;
+                }
+                if (
+                    holder.confirmedAt >= sentAt &&
+                    current(holder.confirmedAt, sentAt)
+                ) {
+                    read.outcome = "superseded";
+                    return;
+                }
+                if (!holder.active && isEnded(marks, holder.session)) return;
+                recordSessionEnd(store, holder.session, Date.now());
+                clearFigures(transaction);
+                store.put({ ...holder, active: false }, holderKey);
+                read.outcome = "ended";
+            }),
+        limit,
+        { abortLate: true },
+    );
+    if (outcome === "absent") return "absent";
+    if (outcome === "blocked") return "blocked";
+    if (outcome === "pending" || outcome === "unavailable" || limit.expired())
+        return "unavailable";
+    if (outcome !== "done") return "failed";
+    return read.outcome;
 }
 
 export async function setKept(user: number, kept: boolean, limit: Deadline) {

@@ -7,8 +7,9 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
 
 - The session answer only says who the caller is; the screen the browser picks carries no authority
   ([ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization)).
-- A signed-in session is adopted only once the device's saved figures are handed over in time. Sign-out first
-  records the session's end on the device, or deletes the device's store when that fails, so it never blocks.
+- A signed-in session is adopted only once the device's saved figures are handed over in time. Sign-out, and
+  a confirmed signed-out read for an older copy, record the session's end on the device (or delete the store
+  when that fails) without blocking.
 
 ## Installed app, worker and saved figures
 
@@ -29,7 +30,8 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
 - In-progress plant registration drafts (`web/src/features/portfolio/registration-draft.ts`) follow the same
   device-storage boundary: scoped by `(user_id, tenant_id, target)` and `session_tag` in `localStorage`,
   never written for platform accounts, during support visits or when device storage is turned off, and cleared
-  on sign-out, session/owner change, support-visit end, device-storage off, Start over and successful submission.
+  on sign-out, document start for other owners or sessions, session/owner change, support-visit end,
+  device-storage off, Start over and successful submission.
   Tabs share one draft per target: the last change is kept, only the tab that holds it clears it, and the
   other tab asks before leaving.
 

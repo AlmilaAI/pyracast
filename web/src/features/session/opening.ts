@@ -6,7 +6,7 @@ import {
     clearInvitationWith,
     openSession,
 } from "@/lib/session-client";
-import { clearAllPlantDrafts } from "@/features/portfolio/registration-draft-clear";
+import { clearOtherPlantDrafts } from "@/features/portfolio/registration-draft-clear";
 import { clearWorkspaceInvitation } from "@/features/workspace/workspace-invitation";
 
 // Asks for what every app page waits for while the page still hydrates, which takes a slow phone
@@ -14,7 +14,7 @@ import { clearWorkspaceInvitation } from "@/features/workspace/workspace-invitat
 export function openApp({ pathname, search }: Location) {
     // The first answer may end an earlier session, so its clean-up is set before the read.
     clearInvitationWith(clearWorkspaceInvitation);
-    clearDraftsWith(clearAllPlantDrafts);
+    clearDraftsWith(clearOtherPlantDrafts);
     // The server also answers the entry without its trailing slash.
     if (!`${pathname}/`.startsWith(routes.entry())) return;
     openSession();
