@@ -1301,6 +1301,12 @@ export interface components {
             in_licence: boolean | null;
             in_market_unit: boolean | null;
         };
+        /**
+         * @description * `required` - required
+         *     * `possible` - possible
+         * @enum {string}
+         */
+        CertaintyEnum: "required" | "possible";
         ChangeFollowUpOutput: {
             email: components["schemas"]["EmailEnum"];
             /** Format: time */
@@ -1518,6 +1524,17 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at: string;
+        };
+        DbpNoticeOutput: {
+            certainty: components["schemas"]["CertaintyEnum"];
+            filer: components["schemas"]["FilerEnum"];
+            facility: string;
+            eic: string | null;
+            uevcb: string | null;
+            /** Format: double */
+            available_mw: number | null;
+            /** Format: double */
+            unavailable_mw: number | null;
         };
         /**
          * @description * `MWp` - MWp
@@ -1759,6 +1776,12 @@ export interface components {
             | "plant_edit_blocked"
             | "unapproved_workspace_limit"
             | "outage_update_confirmation_required";
+        /**
+         * @description * `plant` - plant
+         *     * `aggregator` - aggregator
+         * @enum {string}
+         */
+        FilerEnum: "plant" | "aggregator";
         FirstEmailWaitOutput: {
             reasons: components["schemas"]["ForecastReasonOutput"][];
             /** Format: date */
@@ -2150,6 +2173,7 @@ export interface components {
             readonly open_loss_recorded_by: string | null;
             /** Format: date */
             readonly open_loss_confirmed_on: string | null;
+            dbp_notice?: components["schemas"]["DbpNoticeOutput"] | null;
         };
         IncidentOutput: {
             readonly id: number;
@@ -4496,6 +4520,7 @@ export interface components {
             readonly open_loss_recorded_by: string | null;
             /** Format: date */
             readonly open_loss_confirmed_on: string | null;
+            dbp_notice?: components["schemas"]["DbpNoticeOutput"] | null;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;
             change_follow_up?:

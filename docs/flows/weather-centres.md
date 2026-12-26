@@ -20,8 +20,8 @@ and WeatherNext. [The forecast method](../FORECAST_METHOD.md#versions) describes
   evening run stands in until then.
 - Each reading of files is a process of its own at the lowest priority, with limits of time and memory
   (`src/pyracast/weather_centres/reading`), since damaged bytes can crash a decoder.
-- Met Office values changed with one run from the mean of the hour after the stamp to the light at the stamp.
-  The files do not say so; the stored layout does (`light_is`).
+- Compare hourly decision accuracy across model upgrades. [ECMWF cycle history](https://www.ecmwf.int/en/forecasts/documentation-and-support/changes-ecmwf-model), [Met Office notices](https://datahub.metoffice.gov.uk/support/changes-and-updates).
+- Met Office's stored layout (`light_is`) distinguishes means for the hour after the stamp from instants.
 - A forecast reads the runs in hand and pins them for replay (`src/pyracast/method_forecasts/centre_weather.py`).
   An issue without pins uses its original cutoff. A slow reading leaves a live day to the base. Damaged rows
   affect only the versions that read their source.
