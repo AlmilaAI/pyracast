@@ -14,7 +14,7 @@ from django.db import IntegrityError, connection, connections, transaction
 from psycopg import sql
 
 from pyracast.openmeteo.access import Mode, access_for
-from pyracast.openmeteo.fetch import fetch_by_lead, fetch_newest, fetch_run
+from pyracast.openmeteo.fetch import fetch_by_lead, fetch_run
 from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point
 from tests.support.hosted_weather import (
     FIXED_DAY,
@@ -25,7 +25,7 @@ from tests.support.hosted_weather import (
     refuse_socket,
     seed_hosted_runs,
 )
-from tests.support.openmeteo import clock, recorded
+from tests.support.openmeteo import clock
 
 if TYPE_CHECKING:
     from pyracast.hosted_weather.plan import HistoryItem
@@ -173,7 +173,7 @@ def test_fixed_lead_stores_a_utc_day_without_an_initialization(
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("mismatch", ["window", "run", "model", "lead", "mode", "point", "newest"])
+@pytest.mark.parametrize("mismatch", ["window", "run", "model", "lead", "mode", "point", "no_run"])
 def test_storage_refuses_a_series_from_a_different_request(
     single_run: tuple[HistoryItem, ModelSeries],
     mismatch: str,
@@ -196,18 +196,7 @@ def test_storage_refuses_a_series_from_a_different_request(
     elif mismatch == "point":
         point = Point(39.01, 35)
     else:
-        start = RUN + timedelta(days=1, hours=12)
-        newest = fetch_newest(
-            access_for("", production=False),
-            Model.ICON_GLOBAL,
-            POINT,
-            HourWindow(start, start + timedelta(days=2)),
-            now=clock,
-            transport=httpx.MockTransport(recorded),
-        )
-        assert isinstance(newest, ModelSeries)
-        series = newest
-        item = replace(item, model=series.model, window=series.window)
+        series = replace(series, run=None)
     with pytest.raises(SeriesMismatch):
         store_series(item, series, point)
     assert not HostedRun.objects.exists()

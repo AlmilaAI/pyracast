@@ -139,19 +139,6 @@ class GridCell:
     elevation_m: float
 
 
-type RunStatus = Literal["known", "changed", "unknown"]
-
-
-@dataclass(frozen=True)
-class ModelRun:
-    domain: str
-    initialised_at: datetime | None
-    available_at: datetime | None
-    status: RunStatus
-    previous_initialised_at: datetime | None = None
-    previous_available_at: datetime | None = None
-
-
 @dataclass(frozen=True)
 class Missing:
     variable: Variable
@@ -167,7 +154,6 @@ class ModelSeries:
     cell: GridCell
     missing: tuple[Missing, ...]
     requests: tuple[RequestRecord, ...]
-    runs: tuple[ModelRun, ...] | None
     lead_days: int | None
     run: datetime | None
 
@@ -294,23 +280,4 @@ def decode_metadata(payload: object) -> tuple[datetime | None, datetime | None]:
     return (
         _timestamp(document.get("last_run_initialisation_time")),
         _timestamp(document.get("last_run_availability_time")),
-    )
-
-
-def compare_runs(
-    domain: str,
-    before: tuple[datetime | None, datetime | None],
-    after: tuple[datetime | None, datetime | None],
-) -> ModelRun:
-    previous_run, previous_availability = before
-    current_run, current_availability = after
-    status: RunStatus
-    if previous_run is None or current_run is None:
-        status = "unknown"
-    elif previous_run != current_run:
-        status = "changed"
-    else:
-        status = "known"
-    return ModelRun(
-        domain, current_run, current_availability, status, previous_run, previous_availability
     )

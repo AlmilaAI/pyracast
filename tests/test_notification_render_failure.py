@@ -5,7 +5,8 @@ import pytest
 from django.conf import settings
 from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.db import OperationalError
-from django.template import TemplateSyntaxError, loader
+from django.template import TemplateSyntaxError
+from django.template.loader import render_to_string
 
 from pyracast.mail.errors import NotSentError
 from pyracast.notifications import jobs
@@ -87,14 +88,13 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
         f"{settings.PYRACAST_PUBLIC_ORIGIN}/app/w/{region.tenant_id}/plants/{region.pk}/settings/"
         "?view=reminders"
     )
-    load = loader.get_template
 
-    def failing(name: str, using: str | None = None) -> object:
+    def failing(name: str, context: dict[str, object]) -> str:
         if name.endswith(".html"):
             raise TemplateSyntaxError(f"{name} cannot be parsed.")
-        return load(name, using=using)
+        return render_to_string(name, context)
 
-    monkeypatch.setattr(loader, "get_template", failing)
+    monkeypatch.setattr("pyracast.notifications.rendering.render_to_string", failing)
     messages: list[EmailMessage] = []
 
     def refuse_first(message: EmailMessage) -> None:

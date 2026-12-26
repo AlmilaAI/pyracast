@@ -11,12 +11,10 @@ import pytest
 from pyracast import outbound
 from pyracast.openmeteo.access import Mode, access_for
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.openmeteo.fetch import fetch_by_lead, fetch_newest
+from pyracast.openmeteo.fetch import fetch_by_lead, fetch_run
 from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point, Variable
 from tests.support.openmeteo import (
     DEMO_KEY,
-    FORECAST_END,
-    FORECAST_START,
     HISTORY_END,
     HISTORY_START,
     MALFORMED_KEY_CHARACTERS,
@@ -83,10 +81,11 @@ def test_a_malformed_key_is_refused_at_access_without_a_request(
     requests: list[httpx.Request] = []
     transport = recorder(requests, lambda _request: httpx.Response(403))
     with pytest.raises(OpenMeteoError) as caught:
-        fetch_newest(
+        fetch_run(
             access_for(key, production=production),
             Model.ICON_GLOBAL,
             POINT,
+            START,
             WINDOW,
             now=clock,
             transport=transport,
@@ -245,18 +244,24 @@ def test_invalid_weather_data_has_no_result_or_key_disclosure(
     container, _, name = field.rpartition(".")
     target = answer[container] if container else answer
     target[name] = value
+    for part in ("hourly", "hourly_units"):
+        columns = answer[part]
+        if isinstance(columns, dict):
+            answer[part] = {
+                key if key == "time" else f"{key}_previous_day1": cell
+                for key, cell in columns.items()
+            }
 
-    def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/v1/forecast":
-            return httpx.Response(200, content=json.dumps(answer).encode())
-        return httpx.Response(200, content=body("meta-dwd_icon"))
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=json.dumps(answer).encode())
 
     with pytest.raises(OpenMeteoError) as caught:
-        fetch_newest(
+        fetch_by_lead(
             access_for(DEMO_KEY, production=True),
             Model.ICON_GLOBAL,
             POINT,
             WINDOW,
+            1,
             now=clock,
             transport=recorder([], respond),
         )
@@ -266,30 +271,6 @@ def test_invalid_weather_data_has_no_result_or_key_disclosure(
     assert error.status_code is None
     assert error.retry_after_seconds is None
     assert_error_is_safe(error)
-    assert_logs_are_safe(wire_logs)
-
-
-@pytest.mark.parametrize(
-    "metadata",
-    [[], {"last_run_initialisation_time": "now"}, {"last_run_availability_time": 10**100}],
-)
-def test_malformed_metadata_fails_before_the_forecast(
-    metadata: object, wire_logs: pytest.LogCaptureFixture
-) -> None:
-    requests: list[httpx.Request] = []
-    with pytest.raises(OpenMeteoError) as caught:
-        fetch_newest(
-            access_for(DEMO_KEY, production=True),
-            Model.ICON_GLOBAL,
-            POINT,
-            WINDOW,
-            now=clock,
-            transport=recorder(requests, lambda _: httpx.Response(200, json=metadata)),
-        )
-    assert caught.value.code == INVALID
-    assert caught.value.retryable is False
-    assert len(requests) == 1
-    assert_error_is_safe(caught.value)
     assert_logs_are_safe(wire_logs)
 
 
@@ -307,24 +288,23 @@ def test_malformed_metadata_fails_before_the_forecast(
 def test_paid_results_and_logs_never_expose_the_key(
     cell: tuple[Variable, float | None] | None, wire_logs: pytest.LogCaptureFixture
 ) -> None:
-    def respond(request: httpx.Request) -> httpx.Response:
+    def respond(_request: httpx.Request) -> httpx.Response:
         logger = logging.getLogger("httpcore.http11")
         logger.debug(
             "receive_response_headers.complete return_value=%r", [(b"x-echo", DEMO_KEY.encode())]
         )
-        if request.url.path != "/v1/forecast":
-            return httpx.Response(200, content=body("meta-dwd_icon"))
-        answer = payload("newest-icon_global")
+        answer = payload("run-icon_global")
         if cell is not None:
             variable, value = cell
-            answer["hourly"][variable][0] = value
+            answer["hourly"][variable][1] = value
         return httpx.Response(200, json=answer)
 
-    result = fetch_newest(
+    result = fetch_run(
         access_for(DEMO_KEY, production=True),
         Model.ICON_GLOBAL,
         POINT,
-        HourWindow(FORECAST_START, FORECAST_END),
+        HISTORY_START,
+        HourWindow(HISTORY_START, HISTORY_END),
         now=clock,
         transport=recorder([], respond),
     )
@@ -349,7 +329,6 @@ def test_request_hook_can_veto_without_receiving_provider_credentials(
     wire_logs: pytest.LogCaptureFixture,
 ) -> None:
     from pyracast.openmeteo.client import RequestNotSentError
-    from pyracast.openmeteo.fetch import fetch_run
 
     events = []
 
