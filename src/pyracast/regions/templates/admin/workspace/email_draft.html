@@ -3,11 +3,15 @@
 {% block title %}{{ title }}{% endblock %}
 {% block heading %}{{ title }}{% endblock %}
 {% block backlink %}<a class="back-link" href="{% url 'admin:workspace_email_look' submission %}">{% translate "Look and send" %}</a>{% endblock %}
-{% block lead %}<p class="lead">{{ row.who }}, {{ row.mail.firm_name }}</p>{% endblock %}
+{% block lead %}<p class="lead">{{ row.mail.firm_name }}</p>{% endblock %}
 {% block content %}<div class="form-page">
+  <section class="panel"><dl class="facts facts--compact facts--mail facts--first">
+    {% include "admin/workspace/email_recipients_dl.html" with row=row %}
+  </dl></section>
   <iframe class="mail-view" sandbox="allow-same-origin" src="{% url 'admin:workspace_email_one_preview' submission row.mail.pk %}" title="{% translate "The email as its reader sees it" %}"></iframe>
   {% include "admin/workspace/email_hints.html" %}
   <p class="form-actions"><a class="btn" href="{% url 'admin:workspace_email_look' submission %}">{% translate "Back to all emails" %}</a>
     <a class="text-link" href="{% url 'admin:workspace_email_one_edit' submission row.mail.pk %}">{% translate "Change the text" %}</a>
+    <a class="text-link" href="{% url 'admin:workspace_email_draft_people' submission row.mail.pk %}">{% translate "Change recipients" %}</a>
     {% if row.mail.comparison_id %}<a class="text-link" href="{% url 'admin:workspace_email_comparison_table' row.mail.comparison_id %}">{% translate "Download the hourly table" %}</a>{% endif %}</p>
 </div>{% endblock %}

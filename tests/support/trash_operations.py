@@ -96,6 +96,7 @@ DETACHED = frozenset(
         "outreach.Invoice",
         # They reach the plant only through the comparison, which stays without its hourly values.
         "outreach.OutreachMail",
+        "outreach.OutreachRecipient",
         "outreach.OutreachFile",
         "outreach.MailRefusal",
     }

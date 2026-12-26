@@ -17,12 +17,20 @@ msgstr ""
 "Bu karşılaştırma %(address)s adresine daha önce gitti; ikinci kez "
 "gönderilmez."
 
+#, python-format
+msgid "%(address)s is listed more than once."
+msgstr "%(address)s birden fazla kez yazılmış."
+
 msgid ""
 "%(address)s is not checked in İYS, the state's register for promotional "
 "emails. The fine starts at %(amount)s TL in %(year)s."
 msgstr ""
 "%(address)s İYS’de kontrol edilmedi. İYS, devletin tanıtım e-postası "
 "kaydıdır; cezası %(year)s yılında %(amount)s TL’den başlıyor."
+
+#, python-format
+msgid "%(address)s no longer belongs to the company's people."
+msgstr "%(address)s artık firmanın kişileri arasında değil."
 
 #, python-format
 msgid "%(amount)s, VAT included"
@@ -36,6 +44,12 @@ msgstr[1] "%(count)d iş sizi bekliyor"
 
 msgid "%(count)s arrays"
 msgstr "%(count)s dizi"
+
+#, python-format
+msgid "%(count)s company"
+msgid_plural "%(count)s companies"
+msgstr[0] "%(count)s firma"
+msgstr[1] "%(count)s firma"
 
 #, python-format
 msgid "%(count)s day %(places)s was forecast by an earlier method."
@@ -134,12 +148,6 @@ msgstr[0] "%(count)s başka adres"
 msgstr[1] "%(count)s başka adres"
 
 #, python-format
-msgid "%(count)s person"
-msgid_plural "%(count)s people"
-msgstr[0] "%(count)s kişi"
-msgstr[1] "%(count)s kişi"
-
-#, python-format
 msgid "%(count)s plant of the company sends no forecast email."
 msgid_plural "%(count)s plants of the company send no forecast email."
 msgstr[0] "Firmanın %(count)s santralinden tahmin e-postası gitmiyor."
@@ -199,11 +207,6 @@ msgid "%(counter)s member"
 msgid_plural "%(counter)s members"
 msgstr[0] "%(counter)s üye"
 msgstr[1] "%(counter)s üye"
-
-msgid "%(counter)s person"
-msgid_plural "%(counter)s people"
-msgstr[0] "%(counter)s kişi"
-msgstr[1] "%(counter)s kişi"
 
 msgid "%(counter)s plant"
 msgid_plural "%(counter)s plants"
@@ -500,19 +503,22 @@ msgstr "Etkin"
 msgid "Active plants"
 msgstr "Etkin santraller"
 
+msgid "Add"
+msgstr "Ekle"
+
 msgid "Add a passkey"
 msgstr "Geçiş anahtarı ekle"
 
 msgid "Add a passkey in the console to make changes."
 msgstr "Değişiklik yapmak için konsolda bir geçiş anahtarı ekleyin."
 
-msgid "Add a person"
-msgstr "Yeni kişi ekle"
-
 msgid "Add a second passkey on another device in case you lose this one."
 msgstr ""
 "Bunu kaybetme ihtimaline karşı başka bir cihaza ikinci bir geçiş anahtarı "
 "ekleyin."
+
+msgid "Add an email address"
+msgstr "E-posta adresi ekle"
 
 msgid "Add another company"
 msgstr "Başka firma ekle"
@@ -537,9 +543,6 @@ msgstr "Firmayı ekle"
 
 msgid "Add the first plant"
 msgstr "İlk santrali ekle"
-
-msgid "Add the person"
-msgstr "Kişiyi ekle"
 
 msgid "Added %(date)s"
 msgstr "Eklendi: %(date)s"
@@ -672,8 +675,8 @@ msgstr ""
 "Bu teklifin geçerli bir faturası var. Yanıtı değiştirmek için önce faturayı "
 "iptal edin."
 
-msgid "An offer goes to one person. Choose one."
-msgstr "Teklif tek kişiye gider. Birini seçin."
+msgid "An offer goes to one company. Choose one."
+msgstr "Teklif tek firmaya gider. Tek firma seçin."
 
 msgid "An order form or “it is with purchasing” belongs here."
 msgstr "Sipariş formu ya da “satın almada” yanıtı buraya girer."
@@ -810,6 +813,10 @@ msgid ""
 "one."
 msgstr "Günde en çok %(limit)s e-posta gider; o gün için %(left)s yer kaldı."
 
+#, python-format
+msgid "At most %(limit)s recipients can stand in one email."
+msgstr "Bir e-postada en fazla %(limit)s alıcı olabilir."
+
 msgid "At plants that nobody outside Pyracast sees: %(count)s."
 msgstr "Pyracast dışından kimsenin görmediği santrallerde: %(count)s."
 
@@ -895,6 +902,13 @@ msgstr "Geri takip"
 
 msgid "Based on revision"
 msgstr "Esas alınan revizyon"
+
+msgid "Bcc"
+msgstr "Gizli"
+
+msgctxt "email recipient"
+msgid "Bcc"
+msgstr "Gizli"
 
 msgid "Before"
 msgstr "Önce"
@@ -982,8 +996,18 @@ msgstr "Katalog tarihi"
 msgid "Cause unknown; reviewed"
 msgstr "Nedeni bilinmiyor; incelendi"
 
+msgid "Cc"
+msgstr "Bilgi"
+
+msgctxt "email recipient"
+msgid "Cc"
+msgstr "Bilgi"
+
 msgid "Change designation"
 msgstr "Türü değiştir"
+
+msgid "Change recipients"
+msgstr "Alıcıları değiştir"
 
 msgid "Change requests"
 msgstr "Değişiklik talepleri"
@@ -1183,6 +1207,9 @@ msgstr "En az bir santral ve bir gün seçin."
 msgid "Choose at least one plant."
 msgstr "En az bir santral seçin."
 
+msgid "Choose at least one recipient in To."
+msgstr "Kime alanına en az bir alıcı seçin."
+
 msgid "Choose each member's role once."
 msgstr "Her üyenin rolünü bir kez seçin."
 
@@ -1226,6 +1253,9 @@ msgstr "Bugün dahil en fazla 366 günlük bir aralık seçin."
 
 msgid "Choose what the plan measures."
 msgstr "Planın neyi ölçtüğünü seçin."
+
+msgid "Choose who does not want our emails."
+msgstr "E-postalarımızı kimin istemediğini seçin."
 
 msgid "Choose whole days for stations out or less panel capacity."
 msgstr "Devre dışı istasyonlar veya azalan panel gücü için tam günler seçin."
@@ -1747,15 +1777,18 @@ msgstr "EPİAŞ doğrulaması şu anda yapılamıyor."
 msgid "Each array must have a share above 0."
 msgstr "Her dizinin payı 0'dan büyük olmalıdır."
 
+msgid "Each company gets an email of its own."
+msgstr "Her firma kendi e-postasını alır."
+
+msgid "Each company gets one email in a batch."
+msgstr "Bir gönderimde her firmaya tek e-posta gider."
+
 msgid ""
 "Each is asked for again once the wait shown is over. The plant has nothing "
 "to do."
 msgstr ""
 "Yazan bekleme bitince kendiliğinden yeniden istenir. Santralin yapacağı bir "
 "şey yok."
-
-msgid "Each person gets an email of their own and sees nobody else."
-msgstr "Herkes kendi e-postasını alır, ötekileri görmez."
 
 msgid "Earlier history is waiting for archive verification."
 msgstr "Daha eski geçmiş arşiv doğrulaması bekliyor."
@@ -1972,6 +2005,9 @@ msgstr ""
 
 msgid "Enter the altitude in metres."
 msgstr "Rakımı metre olarak girin."
+
+msgid "Enter the company name."
+msgstr "Firma adını yazın."
 
 msgid "Enter the email of the person you are inviting."
 msgstr "Davet ettiğiniz kişinin e-posta adresini girin."
@@ -2212,6 +2248,12 @@ msgstr "İncelenecek tahmin e-postası sonuçları"
 msgid "Forecast email pages"
 msgstr "Tahmin e-postası sayfaları"
 
+msgid "Forecast email recipients"
+msgstr "Tahmin e-postası alıcıları"
+
+msgid "Forecast email recipients · %(plant)s"
+msgstr "Tahmin e-postası alıcıları · %(plant)s"
+
 msgid "Forecast email settings"
 msgstr "Tahmin e-postası ayarları"
 
@@ -2315,11 +2357,17 @@ msgstr "%(date)s tarihinden itibaren: %(reason)s"
 msgid "From %(first)s · %(basis)s"
 msgstr "%(first)s tarihinden itibaren · %(basis)s"
 
+msgid "From us"
+msgstr "Bizden"
+
+msgid "From us (Cc or Bcc only)"
+msgstr "Bizden (yalnızca Bilgi veya Gizli)"
+
 msgid "From weather data"
 msgstr "Hava verilerinden"
 
-msgid "Full name"
-msgstr "Ad soyad"
+msgid "Full name (optional)"
+msgstr "Ad soyad (isteğe bağlı)"
 
 msgid "Full stops not checked"
 msgstr "Tam duruşlar denetlenmiyor"
@@ -2376,8 +2424,8 @@ msgstr "Deneme verin ya da firmaya bitişi bildirin"
 msgid "Give more time"
 msgstr "Süre ver"
 
-msgid "Goes to one person; choose one in step 1"
-msgstr "Tek kişiye gider; 1. adımda bir kişi seçin"
+msgid "Goes to one company; choose one in step 1"
+msgstr "Tek firmaya gider; 1. adımda tek firma seçin"
 
 msgid "Google WeatherNext 3 mean"
 msgstr "Google WeatherNext 3 ortalaması"
@@ -2474,19 +2522,6 @@ msgstr "Planı başkası giriyorsa onun adresini de ekleyin."
 
 msgid "If they paid too little, write the difference here."
 msgstr "Eksik ödedilerse farkı buraya yazın."
-
-msgid ""
-"If you fill it in, the first email says: “Adresinizi … üzerinden aldık.”"
-msgstr ""
-"Yazarsanız ilk e-postada şöyle geçer: “Adresinizi … üzerinden aldık.” Örnek:"
-" web siteniz"
-
-msgid ""
-"If you found an employee's address on the web, do not write; call first. The"
-" personal data fine starts at %(amount)s TL in %(year)s."
-msgstr ""
-"Çalışanın adresini internetten bulduysanız yazmayın, önce arayın. Kişisel "
-"veri cezası %(year)s yılında %(amount)s TL’den başlıyor."
 
 msgid "If you have one."
 msgstr "Varsa yazın."
@@ -3207,6 +3242,9 @@ msgstr "Birden fazla piyasa birimi veya kuruluş eşleşti"
 msgid "My telephone: %(phone)s"
 msgstr "Telefonum: %(phone)s"
 
+msgid "Name (if known)"
+msgstr "Ad soyad (biliniyorsa)"
+
 msgid "Name (optional)"
 msgstr "Ad (isteğe bağlı)"
 
@@ -3215,9 +3253,6 @@ msgstr "Kabul için gerekli."
 
 msgid "Needed for an early end."
 msgstr "Erken bitiş için gerekli."
-
-msgid "Needed if they asked us to write."
-msgstr "Yazmamızı kendisi istediyse gerekli."
 
 msgid "Needs a workspace administrator"
 msgstr "Çalışma alanı yöneticisi gerekiyor"
@@ -3470,6 +3505,17 @@ msgstr "Alıcı yok"
 msgid "No recorded activity yet."
 msgstr "Henüz kayıtlı etkinlik yok."
 
+msgid "No reminder can be sent: everyone in To does not want our emails."
+msgstr ""
+"Hatırlatma gönderilemez: Kime satırındaki herkes e-posta almak istemiyor."
+
+msgid ""
+"No reminder can be sent: nobody in To still belongs to the company's people."
+" Write a new email if someone else should hear from us."
+msgstr ""
+"Hatırlatma gönderilemez: Kime satırında şirketten kimse kalmadı. Başka "
+"birine yazmak için yeni e-posta oluşturun."
+
 #, python-format
 msgid "No room for %(counter)s emails"
 msgstr "%(counter)s e-posta için yer yok"
@@ -3529,8 +3575,8 @@ msgstr "Firmadan henüz üye yok."
 msgid "Nobody so far."
 msgstr "Şimdiye kadar kimse yok."
 
-msgid "Nobody to write to here yet. Add a person below."
-msgstr "Burada yazılacak kimse yok. Aşağıdan kişi ekleyin."
+msgid "Nobody to write to here yet. Add an address below."
+msgstr "Burada yazılacak kimse yok. Aşağıdan adres ekleyin."
 
 msgid "None"
 msgstr "Yok"
@@ -3590,9 +3636,6 @@ msgstr ""
 
 msgid "Not in the bank? Send this text to the company."
 msgstr "Hesapta yok mu? Firmaya bu metni gönderin."
-
-msgid "Not in the team"
-msgstr "Ekipte olmayanlar"
 
 msgid "Not known"
 msgstr "Bilinmiyor"
@@ -4002,6 +4045,10 @@ msgstr "Başka üretim"
 msgid "Other generation on site"
 msgstr "Sahada başka üretim"
 
+msgid "Others do not see Bcc recipients, but replying to all reveals them."
+msgstr ""
+"Gizli alıcıları diğerleri görmez; ancak tümünü yanıtlarlarsa görünürler."
+
 #, python-format
 msgid "Our forecast is missing on %(gap)s of %(days)s days."
 msgstr "%(days)s günün %(gap)s gününde tahminimiz eksik."
@@ -4011,6 +4058,9 @@ msgstr "Tahminlerimiz bu ayın içinde başladı."
 
 msgid "Our mean hourly error in daylight beside the first KGÜP."
 msgstr "Gündüz saatlerindeki ortalama saatlik hatamız, ilk KGÜP’ün yanında."
+
+msgid "Our own addresses can only be in Cc or Bcc."
+msgstr "Kendi adreslerimiz yalnızca Bilgi veya Gizli olabilir."
 
 msgid "Outage added"
 msgstr "Kesinti eklendi"
@@ -4166,6 +4216,9 @@ msgstr "Tarama bekliyor"
 
 msgid "People"
 msgstr "Kişiler"
+
+msgid "People of two companies cannot stand in one email."
+msgstr "İki firmanın kişileri aynı e-postada yer alamaz."
 
 msgid "People to add"
 msgstr "Eklenecek kişiler"
@@ -4685,6 +4738,9 @@ msgstr "Alıcılar bilinmiyor"
 msgid "Recipients per plant"
 msgstr "Santral başına alıcı"
 
+msgid "Recipients updated."
+msgstr "Alıcılar güncellendi."
+
 msgid "Reconnection pending"
 msgstr "Yeniden bağlantı bekleniyor"
 
@@ -5086,6 +5142,10 @@ msgstr "Yetki kalktı"
 msgid "Role"
 msgstr "Rol"
 
+#, python-format
+msgid "Role for %(address)s"
+msgstr "%(address)s için rol"
+
 msgid "Role in the company"
 msgstr "Şirketteki görevi"
 
@@ -5134,6 +5194,9 @@ msgstr "Sınırı kaydet"
 msgid "Save opening balance"
 msgstr "Açılış bakiyesini kaydet"
 
+msgid "Save recipients"
+msgstr "Alıcıları kaydet"
+
 msgid "Save the answer"
 msgstr "Yanıtı kaydet"
 
@@ -5166,6 +5229,9 @@ msgstr "Kaydedildi"
 
 msgid "Saved at"
 msgstr "Kayıt zamanı"
+
+msgid "Saved contacts"
+msgstr "Kayıtlı kişiler"
 
 msgid "Saved day"
 msgstr "Arşivlenmiş gün"
@@ -5743,9 +5809,6 @@ msgstr "Firma listede yok"
 msgid "The company's full legal name"
 msgstr "Firmanın tam unvanı"
 
-msgid "The company's general address, such as info@, not a person's name"
-msgstr "Firmanın genel adresi (info@ gibi, bir kişinin adı olmayan)"
-
 msgid "The company's order number"
 msgstr "Firmanın sipariş numarası"
 
@@ -5898,6 +5961,9 @@ msgid ""
 msgstr ""
 "%(plant)s için ücretsiz deneme başladı. Son tahmin e-postası %(day)s günü "
 "gelir; süre sonunda ücret doğmaz."
+
+msgid "The greeting, your signature and address are added."
+msgstr "Hitap, imzanız ve adresiniz eklenir."
 
 msgid "The hourly table (Excel)"
 msgstr "Saatlik tablo (Excel)"
@@ -6276,6 +6342,9 @@ msgstr "Bedel %(lowest)s ile %(highest)s arasında olmalı."
 msgid "The recipient limit is already %(limit)s."
 msgstr "Alıcı sınırı zaten %(limit)s."
 
+msgid "The refusal was withdrawn."
+msgstr "İstememe kaydı geri alındı."
+
 #, python-format
 msgid ""
 "The religious holidays of %(year)s are not entered; mails may leave on them"
@@ -6319,6 +6388,9 @@ msgstr ""
 #, python-format
 msgid "The same person already gets the email of %(company)s."
 msgstr "Aynı kişi %(company)s e-postasını zaten alıyor."
+
+msgid "The same person cannot stand in two roles."
+msgstr "Aynı kişi iki rolde birden yer alamaz."
 
 msgid "The selected data is not available for this date. Choose another date."
 msgstr "Seçilen veri bu tarih için yok. Başka bir tarih seçin."
@@ -6381,9 +6453,6 @@ msgstr "Hava servisi veri döndürmedi"
 
 msgid "The weather service sent data that could not be read."
 msgstr "Hava servisi okunamayan veri gönderdi."
-
-msgid "The whole team"
-msgstr "Bütün ekip"
 
 msgid ""
 "The workspace administrator can invite members and edit this workspace. "
@@ -6479,8 +6548,8 @@ msgstr "Yanıt gelmiş, sonucu gir"
 msgid "They asked in writing for other terms; this offer ends"
 msgstr "Yazıyla başka koşul istedi; bu teklif kapanır"
 
-msgid "They asked us to write"
-msgstr "Yazmamızı kendisi istedi"
+msgid "They asked us to write again"
+msgstr "Yeniden yazmamızı istediler"
 
 #, python-format
 msgid "They count as %(weight)s calls."
@@ -6766,6 +6835,9 @@ msgstr ""
 msgid "This plant no longer belongs to the company."
 msgstr "Bu santral artık firmanın değil."
 
+msgid "This plant no longer belongs to the company. Delete the draft."
+msgstr "Bu santral artık bu şirkete ait değil. Taslağı silin."
+
 msgid "This plant was already emptied. Nothing more was deleted."
 msgstr "Bu santral zaten boşaltılmış. Başka bir şey silinmedi."
 
@@ -6838,6 +6910,12 @@ msgid ""
 msgstr ""
 "Bu sayfayı açtıktan sonra çalışma alanı değişti. Güncel adı görmek için "
 "sayfayı yeniden yükleyin."
+
+msgid "This workspace was deleted."
+msgstr "Bu çalışma alanı silindi."
+
+msgid "This workspace was deleted. Delete the draft instead."
+msgstr "Bu çalışma alanı silindi. Taslağı silin."
 
 msgid "Through"
 msgstr "Bitiş (dahil)"
@@ -7334,9 +7412,6 @@ msgstr "Hava durumu kaynakları"
 msgid "What a change does"
 msgstr "Değişikliğin etkisi"
 
-msgid "What did they ask, and when?"
-msgstr "Ne istedi, ne zaman?"
-
 msgid "What do we send?"
 msgstr "Ne gönderelim?"
 
@@ -7355,9 +7430,6 @@ msgstr "Ne olacak"
 msgid "When should it leave?"
 msgstr "Ne zaman gitsin?"
 
-msgid "Where did you get the address?"
-msgstr "Adresi nereden aldınız?"
-
 msgid "Which company first?"
 msgstr "Önce hangi firma?"
 
@@ -7369,6 +7441,12 @@ msgstr "Kim, ne zaman istedi?"
 
 msgid "Who asked for it, and when? Only you see it."
 msgstr "Kim, ne zaman istedi? Yalnız siz görürsünüz."
+
+msgid "Who asked, and when?"
+msgstr "Kim ve ne zaman istedi?"
+
+msgid "Who does not want our emails?"
+msgstr "E-postalarımızı kim istemiyor?"
 
 msgid "Who sees it"
 msgstr "Kim görüyor"
@@ -7382,9 +7460,6 @@ msgstr ""
 
 msgid "Whole period (%(first)s – %(last)s)"
 msgstr "Tüm dönem (%(first)s – %(last)s)"
-
-msgid "Why do we write to this address?"
-msgstr "Bu adrese neden yazıyoruz?"
 
 msgid "Why listed"
 msgstr "Listelenme nedeni"
@@ -7413,6 +7488,9 @@ msgstr "Hava gözlemini geri çek"
 
 msgid "Withdrawn"
 msgstr "Geri çekildi"
+
+msgid "Withdrawn on %(day)s: %(note)s"
+msgstr "%(day)s tarihinde geri alındı: %(note)s"
 
 msgid "Withdrawn weather observation"
 msgstr "Geri çekilen hava gözlemi"
@@ -7491,8 +7569,8 @@ msgstr "Rakamsız tanışma yazısı hazırla"
 msgid "Write the price like 84.000 or 84.000,50."
 msgstr "Bedeli 84.000 veya 84.000,50 gibi yazın."
 
-msgid "Write what they asked and when."
-msgstr "Ne istediğini ve zamanını yazın."
+msgid "Write who asked us to write again and when."
+msgstr "Yeniden yazmamızı kimin ve ne zaman istediğini yazın."
 
 msgid "Write your text."
 msgstr "Yazınızı yazın."
@@ -7555,9 +7633,6 @@ msgstr "Kaydınız"
 
 msgid "Your session has ended."
 msgstr "Oturum kapandı."
-
-msgid "Your signature and address are added."
-msgstr "İmzanız ve adresiniz kendiliğinden eklenir."
 
 msgid "Zero (no grid export)"
 msgstr "Sıfır (şebekeye veriş yok)"

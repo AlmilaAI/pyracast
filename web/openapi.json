@@ -96,7 +96,7 @@
                     "content": {
                         "application/json": {
                             "schema": {
-                                "$ref": "#/components/schemas/MailRefusalInput"
+                                "$ref": "#/components/schemas/MailRefusalPreviewInput"
                             }
                         }
                     },
@@ -10968,6 +10968,20 @@
                     "token": {
                         "type": "string",
                         "maxLength": 128
+                    },
+                    "address": {
+                        "oneOf": [
+                            {
+                                "type": "string",
+                                "format": "email",
+                                "default": "",
+                                "maxLength": 254
+                            },
+                            {
+                                "type": "string",
+                                "maxLength": 0
+                            }
+                        ]
                     }
                 },
                 "required": ["token"]
@@ -10976,13 +10990,24 @@
                 "type": "object",
                 "properties": {
                     "address": {
-                        "type": "string"
+                        "type": "string",
+                        "nullable": true
                     },
                     "refused": {
                         "type": "boolean"
                     }
                 },
                 "required": ["address", "refused"]
+            },
+            "MailRefusalPreviewInput": {
+                "type": "object",
+                "properties": {
+                    "token": {
+                        "type": "string",
+                        "maxLength": 128
+                    }
+                },
+                "required": ["token"]
             },
             "MarketCodeOutput": {
                 "type": "object",

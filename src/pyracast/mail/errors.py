@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from enum import StrEnum
 
 
@@ -25,9 +26,16 @@ class NotSentError(Exception):
 
     default_code = MailFailure.NOT_SENT
 
-    def __init__(self, message: str = "", *, code: MailFailure | None = None) -> None:
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        code: MailFailure | None = None,
+        rejected_recipients: Sequence[str] = (),
+    ) -> None:
         super().__init__(message)
         self.code = code or self.default_code
+        self.rejected_recipients = tuple(rejected_recipients)
 
     @property
     def refuses_message(self) -> bool:

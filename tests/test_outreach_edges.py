@@ -275,7 +275,12 @@ def test_a_support_visit_writes_no_mail(operator: User) -> None:
         operations.add_contact(
             Platform(operator),
             firm,
-            NewContact("Mehmet Demir", "mehmet@baska.example", ContactReason.ASKED, "Telefonda"),
+            NewContact(
+                address="mehmet@baska.example",
+                name="Mehmet Demir",
+                reason=ContactReason.ASKED,
+                request="Telefonda",
+            ),
         )
 
 
@@ -323,10 +328,23 @@ def test_a_member_who_never_proved_the_address_gets_no_mail(
 def test_a_rewritten_draft_leaves_the_mails_that_keep_the_old_text(
     operator: User, mailbox: type[Mailbox]
 ) -> None:
+    from pyracast.outreach.models import RecipientRole
+    from pyracast.outreach.people import Addressee
+
     access = Platform(operator)
-    firm, _user = firm_with_team()
-    add_contact(operator, firm, "mehmet@baska.example")
-    submission = draft(operator, firm)
+    first_firm, _u1 = firm_with_team("İlk Enerji")
+    second_firm, _u2 = firm_with_team("İkinci Enerji")
+    submission = uuid4()
+    operations.write_drafts(
+        access,
+        submission,
+        [
+            Addressee(team(first_firm)[0], RecipientRole.TO),
+            Addressee(team(second_firm)[0], RecipientRole.TO),
+        ],
+        "Örnek GES: 30 günlük deneme",
+        "Merhaba,\n\nGeçen hafta konuştuk.",
+    )
     first, second = plan(operator, submission, NOON)
     operations.stop(access, [first.pk])
     assert operations.rewrite_drafts(access, submission, first.subject, first.message) == submission
@@ -407,7 +425,7 @@ def test_the_longest_names_fit(operator: User) -> None:
     firm, user = firm_with_team("F" * 200)
     User.objects.filter(pk=user.pk).update(first_name="A" * 150, last_name="B" * 150)
     row = plan(operator, draft(operator, firm), NOON)[0]
-    assert (row.firm_name, len(row.recipient_name)) == (firm.name, 301)
+    assert (row.firm_name, len(row.recipients.get().name)) == (firm.name, 301)
 
 
 def test_an_erased_account_keeps_the_rows_of_an_address_someone_else_proved(

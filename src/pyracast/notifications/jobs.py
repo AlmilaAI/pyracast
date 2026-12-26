@@ -38,7 +38,7 @@ from pyracast.notifications.cancellation import CANCELLING_REASONS
 from pyracast.notifications.delivery_ends import superseded
 from pyracast.notifications.eligibility import revision_can_notify
 from pyracast.notifications.mail import build_message, build_unavailable_message
-from pyracast.notifications.mail_queue import reminders
+from pyracast.notifications.mail_queue import MailTier, preceding_work_due, reminders
 from pyracast.notifications.models import (
     ForecastUpdateMailReason,
     NotificationDelivery,
@@ -48,7 +48,6 @@ from pyracast.notifications.models import (
     RecipientRole,
 )
 from pyracast.notifications.operations import list_refusal, recipient_limit
-from pyracast.notifications.outbox import protected_mail_due
 from pyracast.notifications.preparation import (
     FigureChangedError,
     ProductionDays,
@@ -519,7 +518,7 @@ def _claim_assessed(
             return None
         region = delivery.schedule.region
         internal = region.tenant.is_internal
-        if internal and (protected_mail_due(now) or reminders(now, internal=False).exists()):
+        if internal and preceding_work_due(MailTier.INTERNAL_FORECAST, now):
             return None
         if delivery.is_update:
             if refusal := _authority_refusal(delivery, now):
@@ -776,7 +775,7 @@ def _record_outcome(
 
 def pending_notification_ids(now: datetime, limit: int = 100) -> list[int]:
     for internal in (False, True):
-        if internal and protected_mail_due(now):
+        if internal and preceding_work_due(MailTier.INTERNAL_FORECAST, now):
             return []
         ids = select_fair_ids(
             band("mail:reminders", internal),

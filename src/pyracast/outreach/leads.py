@@ -30,7 +30,9 @@ def companies_that_said_no() -> QuerySet[Tenant]:
         state__in=(OfferState.DRAFT, OfferState.UNDELIVERED)
     )
     # An address refuses once; at a second company only the mail's outcome tells of it.
-    refusals = MailRefusal.objects.filter(mail__tenant__isnull=False).values("mail__tenant")
+    refusals = MailRefusal.objects.filter(
+        withdrawn_at__isnull=True, recipient__mail__tenant__isnull=False
+    ).values("recipient__mail__tenant")
     refusing = OutreachMail.objects.filter(
         tenant__isnull=False, outcome=OutreachOutcome.NO_MORE_MAIL
     ).values("tenant")

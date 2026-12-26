@@ -7,11 +7,11 @@
   {% if refused %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary>{% include "admin/workspace/form_errors.html" with form=refused %}</section>{% endif %}
   {% if row.mail.status == "uncertain" %}<p class="callout callout--warn">{% translate "It is not known whether this offer left, so it counts as sent. Look in the mailbox's sent folder; if it is not there, record that it did not reach the address." %}</p>{% endif %}
   <section class="panel" aria-labelledby="offer-title"><div class="panel-head"><h2 id="offer-title">{{ offer.offer.plant_name }}</h2><span class="badge badge--{{ offer.state.badge }}">{{ offer.state.label }}</span></div>
-    <dl class="facts facts--compact">
+    <dl class="facts facts--compact facts--mail">
       <div><dt>{% translate "Price" %}</dt><dd>{% blocktranslate with price=offer.price %}{{ price }} + VAT{% endblocktranslate %}</dd></div>
       <div><dt>{% translate "Period" %}</dt><dd>{{ offer.offer.starts_on|date:"j M Y" }} – {{ offer.offer.ends_on|date:"j M Y" }}</dd></div>
       <div><dt>{% translate "Valid until" context "offer" %}</dt><dd>{% if offer.offer.extended_until %}<span class="cell"><span>{{ offer.offer.extended_until|date:"j F Y" }}</span><span class="row-meta">{% blocktranslate with day=offer.offer.valid_until|date:"j F Y" %}The PDF says {{ day }}{% endblocktranslate %}</span></span>{% else %}{{ offer.offer.valid_until|date:"j F Y" }}{% endif %}</dd></div>
-      <div><dt>{% translate "To" context "email recipient" %}</dt><dd><span class="cell"><span>{{ row.who }}</span>{% if row.mail.recipient_name %}<span class="row-meta">{{ row.mail.address }}</span>{% endif %}</span></dd></div>
+      {% include "admin/workspace/email_recipients_dl.html" with row=row %}
       <div><dt>{% if row.mail.status == "sent" %}{% translate "Sent" %}{% else %}{% translate "Tried" context "email" %}{% endif %}</dt><dd>{{ row.mail.finished_at|date:"j M H:i" }}</dd></div>
       <div><dt>{% translate "Attached" context "file" %}</dt><dd><a class="text-link" href="{% url 'admin:workspace_email_file' row.mail.pk %}" target="_blank" rel="noopener">{{ file }}</a></dd></div>
       {% if offer.offer.accepted_on %}<div><dt>{% translate "Accepted" context "offer" %}</dt><dd><span class="cell"><span>{{ offer.offer.accepted_on|date:"j F Y" }}, {{ offer.offer.accepted_by }}, {{ offer.offer.accepted_role }}</span><span class="row-meta">“{{ offer.offer.acceptance }}”</span></span></dd></div>{% endif %}
@@ -20,7 +20,7 @@
     </dl>
     <details class="disclosure"><summary>{% translate "The email" %}</summary><iframe class="mail-view" sandbox="allow-same-origin" src="{% url 'admin:workspace_email_preview' row.mail.pk %}" title="{% translate "The email as its reader sees it" %}"></iframe></details>
   </section>
-  {% if offer.reminder_due %}<form method="post" class="callout" action="{% url 'admin:workspace_email_reminder' row.mail.pk %}">{% csrf_token %}<p>{% translate "No answer is recorded for seven days." %}</p><button type="submit" class="btn">{% translate "Prepare the reminder" %}</button></form>{% endif %}
+  {% if offer.reminder_due %}<form method="post" class="callout" action="{% url 'admin:workspace_email_reminder' row.mail.pk %}">{% csrf_token %}<p>{% translate "No answer is recorded for seven days." %}</p><button type="submit" class="btn">{% translate "Prepare the reminder" %}</button></form>{% elif offer.reminder_blocked %}<p class="callout">{{ offer.reminder_blocked }}</p>{% endif %}
   {% if ending_plants %}<div class="callout callout--warn"><p>{% translate "This offer fits more than one plant, so no forecasts were turned on and no last day was taken away. Which one is it for? Do it there." %}</p><ul>{% for region in ending_plants %}<li><a class="text-link" href="{% url 'admin:workspace_plant' region.pk %}">{{ region.name }} · {{ region.tenant.name }}</a></li>{% endfor %}</ul></div>{% endif %}
   {% if letter %}<section class="panel" aria-labelledby="letter-title">
     {% if offer.offer.confirmed_on %}<details class="disclosure"><summary id="letter-title">{% blocktranslate with day=offer.offer.confirmed_on|date:"j F Y" %}Confirmed on {{ day }}{% endblocktranslate %}</summary>
@@ -28,8 +28,8 @@
     <p>{% translate "Send it as an answer to their email." %}</p>{% endif %}
     <div class="field"><textarea class="ready-letter" rows="16" readonly aria-labelledby="letter-title">{{ letter }}</textarea></div>
     {% if offer.offer.confirmed_on %}</details>
-    {% elif offer.offer.accepted_on %}<dl class="facts facts--compact">
-      <div><dt>{% translate "To" context "email recipient" %}</dt><dd><span class="cell"><span>{{ offer.offer.accepted_by }}</span>{% if row.who != offer.offer.accepted_by %}<span>{{ row.who }}</span>{% endif %}{% if row.mail.recipient_name %}<span class="row-meta">{{ row.mail.address }}</span>{% endif %}</span></dd></div>
+    {% elif offer.offer.accepted_on %}<dl class="facts facts--compact facts--mail">
+      <div><dt>{% translate "To" context "email recipient" %}</dt><dd class="recipient-list">{% if not acceptor_in_to %}<span class="cell"><span>{{ offer.offer.accepted_by }}</span></span>{% endif %}{% for person in row.to %}<span class="cell"><span>{% if person.name %}{{ person.name }}{% else %}{{ person.address }}{% endif %}</span>{% if person.name %}<span class="row-meta">{{ person.address }}</span>{% endif %}</span>{% endfor %}</dd></div>
       <div><dt>{% translate "Attached" context "file" %}</dt><dd><a class="text-link" href="{% url 'admin:workspace_email_file' row.mail.pk %}" download="{{ file }}">{{ file }}</a></dd></div>
     </dl>
     <form method="post" class="form-actions" action="{% url 'admin:workspace_email_offer_confirmation' row.mail.pk %}">{% csrf_token %}<input type="hidden" name="revision" value="{{ row.mail.revision|unlocalize }}"><button type="submit" class="btn btn--primary">{% translate "I sent the confirmation" %}</button></form>{% endif %}
@@ -39,6 +39,7 @@
     {% if answered %}<details class="disclosure"{% if form.errors %} open{% endif %}><summary>{% translate "Change the answer" %}</summary>{% endif %}
     {% if invoice.invoice and not invoice.invoice.paid_on %}<p class="callout callout--warn">{% translate "An invoice stands for this offer. Cancel the invoice first." %} {% translate "An early end does not need that." %}</p>{% endif %}
     {% include "admin/workspace/field.html" with field=form.answer %}
+    {% if form.asks_who_refused %}<div class="refused-recipients">{% include "admin/workspace/field.html" with field=form.refused_recipients %}</div>{% endif %}
     <div class="offer-open-until">{% include "admin/workspace/field.html" with field=form.open_until %}</div>
     <fieldset class="group offer-early-end"><legend>{% translate "Early end" %}</legend>
       {% include "admin/workspace/field.html" with field=form.ended_on %}

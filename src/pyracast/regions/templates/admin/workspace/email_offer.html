@@ -4,6 +4,7 @@
 {% block lead %}<p class="lead">{% translate "Step 2 of 3" %} · {{ written_to }}</p>{% endblock %}
 {% block notes %}{% include "admin/workspace/email_kinds.html" %}{% endblock %}
 {% block fields %}
+  {% if people %}<input type="hidden" name="people" value="{{ people }}">{% endif %}
   {% for field in form.visible_fields %}{% include "admin/workspace/field.html" %}{% endfor %}
   <p class="row-meta">{% blocktranslate %}{{ vat_rate }} % VAT is added. One invoice, 30 days to pay.{% endblocktranslate %}</p>
 {% endblock %}

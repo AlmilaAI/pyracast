@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -6,6 +7,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from django.contrib.auth.models import User
+from django.db import connections
 from django.template.loader import render_to_string
 from django.test import override_settings
 from django.utils import timezone
@@ -21,7 +23,14 @@ from pyracast.method_forecasts.as_issued_reads import SpanTruth
 from pyracast.outreach import evidence, operations, queue
 from pyracast.outreach.comparisons import compare_plant, drop_unused_comparisons
 from pyracast.outreach.figures import LeftOut, Origin, PowerOut, Reason
-from pyracast.outreach.models import Comparison, OutreachKind, OutreachMail
+from pyracast.outreach.models import (
+    Comparison,
+    Contact,
+    HeldBack,
+    OutreachKind,
+    OutreachMail,
+    OutreachStatus,
+)
 from pyracast.outreach.people import Person, team
 from pyracast.outreach.statement import verdict_text
 from pyracast.plants.capacity import Row, plant_capacity
@@ -42,6 +51,7 @@ from tests.support.outreach import (
     CONNECTED,
     Mailbox,
     add_contact,
+    as_to,
     firm_with_team,
     plan,
     platform_operator,
@@ -80,7 +90,7 @@ def write(
     return operations.write_drafts(
         Platform(operator_of_the_test()),
         submission or uuid4(),
-        people,
+        as_to(people),
         "Örnek GES: Ekim 2026",
         MESSAGE,
         kind=kind,
@@ -381,16 +391,24 @@ def test_private_output_follows_the_membership_not_the_address(series_reads: Ser
     sender(operator)
     member = team_member(plant)
     contact = replace(outsider_of(plant), address=member.email)
+    assert contact.contact is not None
+    Contact.objects.filter(pk=contact.contact.pk).update(address=member.email)
     submission = write(plant, [contact], freeze(plant))
     with pytest.raises(ConflictError, match="other people"):
         write(plant, team(plant.firm), private(plant), submission=submission)
 
-    Comparison.objects.update(public=False)
     (planned,) = plan(operator, submission, NOW)
+    Comparison.objects.update(public=False)
     queue.send_outreach_mail(planned.pk, LEAVES)
     planned.refresh_from_db()
-    assert (planned.status, planned.held_back) == ("draft", "not_of_the_firm")
+    assert (planned.status, planned.held_back, planned.held_back_detail) == (
+        "draft",
+        "not_of_the_firm",
+        member.email,
+    )
     assert Mailbox.sent == []
+    with pytest.raises(DomainError, match="no longer belongs"):
+        plan(operator, submission, NOW)
 
 
 @override_settings(**CONNECTED)
@@ -413,7 +431,7 @@ def test_no_copy_of_private_output_leaves_the_team(
     assert (copy.status, copy.held_back) == ("draft", "not_of_the_firm")
     (planned,) = plan(operator, submission, NOW)
     queue.send_outreach_mail(planned.pk, LEAVES)
-    assert [message.to for message in Mailbox.sent] == [[planned.address]]
+    assert [message.to for message in Mailbox.sent] == [[planned.recipients.get().address]]
 
 
 @override_settings(**CONNECTED)
@@ -430,6 +448,40 @@ def test_an_own_text_repeats_no_comparison(series_reads: SeriesReads) -> None:
     with pytest.raises(DomainError, match="got this comparison before"):
         plan(operator, again, NOW)
     assert plan(operator, table, NOW)
+
+
+@override_settings(**CONNECTED)
+def test_the_worker_stops_a_comparison_when_its_reader_became_staff_during_planning(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plant = recalculated_plant(series_reads)
+    operator = operator_of_the_test()
+    sender(operator)
+    reader = outsider_of(plant)
+    submission = write(plant, [reader])
+
+    def promote() -> None:
+        try:
+            User.objects.create_superuser("new-operator", reader.address)
+        finally:
+            connections.close_all()
+
+    def validate_then_promote(mail: OutreachMail) -> list[str]:
+        result = queue.invalid_recipients(mail)
+        with ThreadPoolExecutor(max_workers=1) as threads:
+            threads.submit(promote).result(timeout=5)
+        return result
+
+    monkeypatch.setattr(operations, "invalid_recipients", validate_then_promote)
+    (mail,) = plan(operator, submission, NOW)
+    queue.send_outreach_mail(mail.pk, LEAVES)
+    mail.refresh_from_db()
+    assert (mail.status, mail.held_back, mail.held_back_detail) == (
+        OutreachStatus.DRAFT,
+        HeldBack.NOT_OF_THE_FIRM,
+        reader.address,
+    )
+    assert not Mailbox.sent
 
 
 def test_without_output_there_is_nothing_to_count(series_reads: SeriesReads) -> None:

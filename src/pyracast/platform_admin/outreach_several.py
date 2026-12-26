@@ -18,9 +18,9 @@ from django.utils.translation import gettext_lazy
 from django.views.decorators.http import require_GET
 
 from pyracast.outreach import operations
-from pyracast.outreach.models import OutreachKind, OutreachMail
+from pyracast.outreach.models import OutreachKind, OutreachMail, RecipientRole
 from pyracast.outreach.operations import Letter
-from pyracast.outreach.people import Firm, NotWritten, Person, greeting
+from pyracast.outreach.people import Addressee, Firm, NotWritten
 from pyracast.outreach.several_firms import (
     PRESS_READING_TIME,
     FirmFigures,
@@ -36,7 +36,7 @@ from pyracast.platform_admin.outreach import (
     _asked_firms,
     _drafts_or_result,
     _first_step,
-    _picked_people,
+    _picked_addressees,
     _platform,
     _preview,
     _rows,
@@ -74,7 +74,7 @@ def _shown(figures: FirmFigures) -> dict[str, object]:
     period = figures.period
     return {
         "firm": figures.firm,
-        "people": figures.people,
+        "addressees": figures.addressees,
         "plant": figures.plant,
         "plants": figures.plants,
         "field": plant_field(figures.firm),
@@ -83,31 +83,23 @@ def _shown(figures: FirmFigures) -> dict[str, object]:
     }
 
 
-def _letters(figures: FirmFigures, closing: str) -> list[Letter]:
+def _letter(figures: FirmFigures, closing: str) -> Letter:
     compared, period = figures.compared, figures.period
     assert compared is not None  # noqa: S101 -- a sendable firm has figures.
-    assert period is not None  # noqa: S101 -- a sendable firm has figures.
+    assert period is not None  # noqa: S101 -- follows from the figures.
     comparison = compared.freeze(period)
     with translation.override("tr"):
         span = span_name(period.first, period.last)
-    letters = []
-    for person in figures.people:
-        subject, message = comparison_text(
-            greeting(person.name, person.contact),
-            compared.plant.name,
-            span,
-            to_a_user=figures.to_a_user,
-        )
-        letters.append(Letter(person, subject, message, closing, comparison))
-    return letters
+    subject, message = comparison_text(compared.plant.name, span, to_a_user=figures.to_a_user)
+    return Letter(figures.firm, figures.addressees, subject, message, closing, comparison)
 
 
 @dataclass(frozen=True)
 class _GoingFirm:
     tenant_id: int
     plant_id: int
-    # The label of each person by key.
-    people: dict[str, str]
+    # `[role, label]` for each person by key.
+    people: dict[str, list[str]]
 
 
 @dataclass(frozen=True)
@@ -127,7 +119,10 @@ class _Shown:
             _GoingFirm(
                 figures.firm.tenant_id,
                 figures.plant.pk,
-                {person.key: person.label for person in figures.people},
+                {
+                    item.person.key: [item.role.value, item.person.label]
+                    for item in figures.addressees
+                },
             )
             for figures in going
             if figures.firm.tenant_id is not None and figures.plant is not None
@@ -151,12 +146,15 @@ class _Shown:
 def _read_again(request: HttpRequest, shown: _Shown) -> list[FirmFigures]:
     """Only what the page showed as going; refused when any of it would go otherwise now."""
     firms = {firm.tenant_id: firm for firm in _asked_firms(request)}
-    chosen: dict[Firm, list[Person]] = {}
+    chosen: dict[Firm, list[Addressee]] = {}
     plants: dict[Firm, str] = {}
     lost: list[NotWritten] = []
     for going in shown.going:
         if firm := firms.get(going.tenant_id):
-            chosen[firm], missing = still_reachable(firm, going.people)
+            roles_and_labels = {
+                key: (RecipientRole(role), label) for key, (role, label) in going.people.items()
+            }
+            chosen[firm], missing = still_reachable(firm, roles_and_labels)
             plants[firm] = str(going.plant_id)
             lost += missing
     each: list[FirmFigures] = []
@@ -186,7 +184,7 @@ def _write_comparisons(request: HttpRequest) -> uuid.UUID:
     written = operations.write_letters(
         _platform(request),
         data["submission"],
-        [letter for figures in each for letter in _letters(figures, closing)],
+        [_letter(figures, closing) for figures in each],
         kind=OutreachKind.COMPARISON,
         replaces=uuid.UUID(newest[choice]) if choice in newest else None,
     )
@@ -211,19 +209,19 @@ def _press(request: HttpRequest) -> HttpResponse:
 def new_comparisons(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
     if request.method == "POST":
         return _press(request)
-    everyone, refused = _picked_people(request)
+    everyone, refused = _picked_addressees(request)
     if not everyone:
         messages.error(request, _("Choose at least one person."))
         return redirect(_first_step(request))
     span = next((span for span in Span if span == request.GET.get("span")), Span.MONTH)
-    chosen: dict[Firm, list[Person]] = {}
-    for person in everyone:
-        chosen.setdefault(person.firm, []).append(person)
+    chosen: dict[Firm, list[Addressee]] = {}
+    for item in everyone:
+        chosen.setdefault(item.person.firm, []).append(item)
     plants = {firm: request.GET.get(plant_field(firm), "") for firm in chosen}
     each = figures_of_each(chosen, span, plants)
     going = [figures for figures in each if figures.sendable]
     left = [*refused, *(row for figures in each for row in figures.without_a_mail)]
-    readers = [person for figures in going for person in figures.people]
+    readers = [item for figures in going for item in figures.addressees]
     form = ComparisonsForm(
         to_users={figures.to_a_user for figures in going},
         initial={
@@ -244,7 +242,7 @@ def new_comparisons(request: HttpRequest, *, site: PlatformAdminSite) -> HttpRes
             "each": [_shown(figures) for figures in each],
             "sendable": [_shown(figures) for figures in going],
             "left": left,
-            "mails": len(readers),
+            "mails": len(going),
             "back": _first_step(request),
             "kinds": kind_choices(request, everyone, OutreachKind.COMPARISON),
         },

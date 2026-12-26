@@ -340,3 +340,142 @@ def test_a_refused_acceptance_is_recorded_once_a_minute_with_its_workspace_and_i
     ]
     assert not Membership.objects.filter(user=guest).exists()
     assert GUEST not in security_log.text
+
+
+def _approve_plant(tenant: Tenant) -> None:
+    from pyracast.regions.models import Region, RegionStatus
+
+    Region.objects.create(
+        tenant=tenant,
+        name="GES",
+        latitude=39.6,
+        longitude=29.0,
+        timezone="Europe/Istanbul",
+        status=RegionStatus.APPROVED,
+        revision=1,
+        approved_revision=1,
+        approved_at=timezone.now(),
+    )
+
+
+def test_workspaces_without_an_approved_plant_share_hourly_and_daily_invitation_budgets(
+    security_log: pytest.LogCaptureFixture,
+) -> None:
+    from pyracast.accounts.authorization import Platform
+    from pyracast.accounts.invitations import invite_workspace_member
+
+    first, first_admin = workspace("unapproved-1")
+    second, second_admin = workspace("unapproved-2")
+    earlier_invitations(first, first_admin, [timedelta(minutes=10)] * 19)
+    security_log.clear()
+
+    # Two unapproved workspaces racing for the 20th hourly slot share it under lock.
+    third, third_admin = workspace("unapproved-3")
+    pairs = [
+        (second, second_admin, "race-1@example.com"),
+        (third, third_admin, "race-2@example.com"),
+    ]
+    start = Barrier(2)
+
+    def send(entry: tuple[Tenant, User, str]) -> int:
+        close_old_connections()
+        try:
+            start.wait(timeout=10)
+            return int(invite(entry[1], entry[0], entry[2]).status_code)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        statuses = sorted(pool.map(send, pairs))
+    assert statuses == [201, 429]
+
+    # First refusal emits the dedicated budget alarm immediately.
+    alarms = [
+        line for line in security_lines(security_log) if line["event"] == "mail_budget_reached"
+    ]
+    assert len(alarms) == 1
+    assert alarms[0]["scope"] == "unapproved_invitations"
+    assert alarms[0]["reason"] == "hourly"
+
+    # An approved workspace and the platform administrator are unaffected by the shared budget.
+    approved_tenant, approved_admin = workspace("approved-firm")
+    _approve_plant(approved_tenant)
+    assert invite(approved_admin, approved_tenant, "colleague@example.com").status_code == 201
+    operator = User.objects.create_superuser(username="platform-op", email="op@example.com")
+    invite_workspace_member(Platform(operator), first.pk, "new-member@example.com")
+
+    # Across earlier hours in the same day, the daily cap of 100 holds for unapproved workspaces.
+    WorkspaceInvitation.objects.update(created_at=timezone.now() - timedelta(hours=3))
+    fourth, fourth_admin = workspace("unapproved-4")
+    earlier_invitations(fourth, fourth_admin, [timedelta(hours=4)] * 80)
+    security_log.clear()
+    refused = invite(second_admin, second, "over-daily@example.com")
+    assert refused.status_code == 429
+    daily_alarms = [
+        line for line in security_lines(security_log) if line["event"] == "mail_budget_reached"
+    ]
+    assert len(daily_alarms) == 1
+    assert daily_alarms[0]["scope"] == "unapproved_invitations"
+    assert daily_alarms[0]["reason"] == "daily"
+    # Approved customer and platform admin remain unaffected at the daily ceiling too.
+    assert invite(approved_admin, approved_tenant, "colleague-2@example.com").status_code == 201
+    invite_workspace_member(Platform(operator), second.pk, "op-member@example.com")
+
+
+def test_unapproved_workspace_invitations_leave_mailbox_room_for_due_forecasts() -> None:
+    from django.core.mail import EmailMessage
+
+    from pyracast.mail.errors import MailFailure, NotSentError
+    from pyracast.notifications.jobs import process_notification
+    from tests.support.notification_transmission import BACKEND, OpeningBackend
+    from tests.support.notifications import SLOT, ready
+    from tests.support.outbox import deliver_mail
+
+    mailbox_day = 150
+
+    def limited(_message: EmailMessage) -> None:
+        if len(OpeningBackend.sent) >= mailbox_day:
+            raise NotSentError(code=MailFailure.RATE_LIMITED)
+
+    OpeningBackend.action, OpeningBackend.reply, OpeningBackend.sent = None, limited, []
+    try:
+        with override_settings(MAILERS={"default": {"BACKEND": BACKEND}}):
+            accepted = 0
+            for number in range(4):
+                tenant, admin = workspace(f"new-firm-{number}")
+                for guest in range(20):
+                    answer = invite(admin, tenant, f"p{number}-{guest}@example.com")
+                    accepted += answer.status_code == 201
+            assert accepted <= 20
+            deliver_mail()
+            delivery = ready()
+            assert process_notification(delivery.pk, SLOT)
+            delivery.refresh_from_db()
+            assert delivery.status == "sent"
+            assert len(OpeningBackend.sent) <= 21
+    finally:
+        OpeningBackend.reply = None
+
+
+def test_unapproved_workspace_invitations_never_block_an_approved_customer_or_platform_admin() -> (
+    None
+):
+    from pyracast.accounts.authorization import Platform
+    from pyracast.accounts.invitations import invite_workspace_member
+
+    colleague = "engineer@customer.example"
+    for name in ("unapproved-a", "unapproved-b"):
+        tenant, admin = workspace(name)
+        earlier_invitations(
+            tenant,
+            admin,
+            [timedelta(hours=10), timedelta(hours=6), timedelta(hours=3)],
+            email=colleague,
+        )
+    customer_tenant, customer_admin = workspace("approved-customer")
+    _approve_plant(customer_tenant)
+    assert invite(customer_admin, customer_tenant, colleague).status_code == 201
+
+    other_unapproved, _ = workspace("other-unapproved")
+    operator = User.objects.create_superuser(username="platform-op-2", email="op2@example.com")
+    invite_workspace_member(Platform(operator), other_unapproved.pk, colleague)
