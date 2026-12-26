@@ -235,3 +235,61 @@ def test_decimal_json_parser_raises_fixed_parse_error_with_chained_cause(
         "ValueError",
     ):
         assert leaked not in detail
+
+
+@pytest.mark.parametrize("name", ["JSONParser", "DecimalJSONParser"])
+def test_a_body_nested_beyond_the_stack_is_malformed(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from rest_framework.exceptions import ParseError
+
+    from pyracast.api import parsers
+
+    # How deep the decoder gets depends on the stack of the machine.
+    def too_deep(*_args: object, **_kwargs: object) -> None:
+        raise RecursionError
+
+    monkeypatch.setattr(json, "load", too_deep)
+
+    with pytest.raises(ParseError, match="Malformed JSON"):
+        getattr(parsers, name)().parse(BytesIO(b"[]"))
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("path", ["preview/", ""])
+def test_deeply_nested_json_bodies_return_400_without_server_error(
+    path: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    from django.test import Client
+
+    client = Client(raise_request_exception=False)
+    caplog.clear()
+    answer = client.post(
+        "/api/email-refusals/" + path,
+        b"[" * 100_000,
+        content_type="application/json",
+    )
+    assert answer.status_code == 400
+    assert answer.json()["code"] == "bad_request"
+    assert not [record for record in caplog.records if record.levelname == "ERROR"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_deeply_nested_json_body_on_decimal_route_returns_400(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.test import Client
+
+    from tests.support.plant_operations import make_plant
+
+    system, plant = make_plant(monkeypatch)
+    client = Client(raise_request_exception=False)
+    client.force_login(system.member)
+    answer = client.post(
+        f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}"
+        f"/plants/{plant.pk}/production/changes/",
+        b"[" * 100_000,
+        content_type="application/json",
+    )
+    assert answer.status_code == 400
+    assert answer.json()["code"] == "bad_request"

@@ -42,6 +42,7 @@ class Throttle(StrEnum):
     FORECAST = "forecast"
     DAYS = "days"
     PRODUCTION_IMPORT = "production_import"
+    REFUSED_ROWS = "refused_rows"
     SUBMISSION = "submission"
     PLANT_SEARCH = "plant_search"
     INVITATION = "invitation"
@@ -160,7 +161,9 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
     PLANT + "production/imports/<int:job_id>/cancel/": {
         "POST": Policy(Access.ADMIN, Throttle.PRODUCTION_IMPORT)
     },
-    PLANT + "production/imports/<int:job_id>/refused.xlsx": {"GET": ADMIN},
+    PLANT + "production/imports/<int:job_id>/refused.xlsx": {
+        "GET": Policy(Access.ADMIN, Throttle.REFUSED_ROWS)
+    },
     PLANT + "regime/": {"POST": ADMIN},
 }
 

@@ -230,7 +230,9 @@ def test_a_plant_without_a_day_gets_none_from_an_offer(operator: User, firm: Fir
 
 
 def test_a_typed_offer_moves_the_day_of_the_plant_it_means(operator: User, firm: Firm) -> None:
-    named_day(Plant.objects.get(), operator, date(2027, 1, 12))
+    plant = Plant.objects.select_related("region").get()
+    set_review_status(plant.region, RegionStatus.APPROVED, now=NOON)
+    named_day(plant, operator, date(2027, 1, 12))
     sent_offer(operator, typed_firm(operator, firm.name.upper()), **LATER)
     assert open_day() == date(2027, 2, 1)
 
@@ -239,9 +241,11 @@ def test_a_typed_offer_moves_the_day_of_the_plant_it_means(operator: User, firm:
 def test_no_draft_from_before_the_trial_bills_its_days(
     operator: User, firm: Firm, typed: bool
 ) -> None:
+    plant = Plant.objects.select_related("region").get()
+    set_review_status(plant.region, RegionStatus.APPROVED, now=NOON)
     receiver = typed_firm(operator, firm.name.upper()) if typed else firm
     draft = write_offer(operator, receiver)
-    named_day(Plant.objects.get(), operator, date(2027, 1, 12), told=False)
+    named_day(plant, operator, date(2027, 1, 12), told=False)
 
     with pytest.raises(DomainError, match="not on 1 January 2027"):
         plan(operator, draft, NOON)
@@ -553,8 +557,12 @@ def test_a_yes_that_fits_two_plants_asks_whose_last_day_falls_away(
 ) -> None:
     offer = sent_offer(operator, typed_firm(operator, firm.name.upper()))
     twin = Tenant.objects.create(name=firm.name)
-    plants = [Plant.objects.get(), plant_of(Firm(twin.name, twin.pk), latitude=38.1)]
+    plants = [
+        Plant.objects.select_related("region").get(),
+        plant_of(Firm(twin.name, twin.pk), latitude=38.1),
+    ]
     for plant in plants:
+        set_review_status(plant.region, RegionStatus.APPROVED, now=NOON)
         named_day(plant, operator, date(2027, 1, 12))
 
     answer(operator, offer.mail, OfferAnswer.ACCEPTED, TODAY)
