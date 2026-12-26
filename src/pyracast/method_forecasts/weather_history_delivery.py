@@ -17,7 +17,7 @@ from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import LAST_REQUEST_START, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
-from pyracast.hosted_weather.capacity import item_spec, lock_service
+from pyracast.hosted_weather.capacity import item_spec
 from pyracast.hosted_weather.coordination import expire_weather_claim
 from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import (
@@ -289,11 +289,7 @@ def _refuse_access(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
     with _leased_feed(lease, now) as locked:
         if locked is None:
             return
-        feed, _ = locked
-        lock_service(feed.mode)
-        sampled = now()
-        if not owns(feed, lease.token, WeatherFeedStatus.COLLECTING, sampled):
-            return
+        feed, sampled = locked
         if lease.extension:
             _release_extension(feed)
             return
