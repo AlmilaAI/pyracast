@@ -48,10 +48,6 @@ TOPIC_ROWS = (
     (r"15 dakika|uzlaştırma dönemi|geçici madde 40", ("balancing.quarterHour",)),
 )
 PDF_NOTE = "Primary text is a Resmî Gazete PDF (scanned or custom font); open the link to read."
-DIV_RE = re.compile(
-    r'<div[^>]+class="([^"]*(?:html-title|html-subtitle|fihrist-item)[^"]*)"[^>]*>(.*?)</div>',
-    re.I | re.S,
-)
 FetchFn = Callable[[str], tuple[bytes, dict[str, str]]]
 RunGhFn = Callable[[list[str]], str]
 
@@ -155,13 +151,15 @@ def parse_fihrist(body: str, day: date) -> tuple[bool, list[int], list[tuple[str
     if expected not in unesc[:15000]:
         return False, muks, []
     sec, sub, items = "", "", []
-    for cls, inner in DIV_RE.findall(body):
+    for part in body.split("<div")[1:]:
+        attributes, _, rest = part.partition(">")
+        inner = rest.partition("</div>")[0]
         txt = plain_text(inner, limit=1000)
-        if "html-title" in cls:
+        if "html-title" in attributes:
             sec, sub = txt, ""
-        elif "html-subtitle" in cls:
+        elif "html-subtitle" in attributes:
             sub = txt
-        elif href := re.search(r'href="([^"]+)"', inner, re.I):
+        elif "fihrist-item" in attributes and (href := re.search(r'href="([^"]+)"', inner, re.I)):
             url = urllib.parse.urljoin(GAZETTE, html.unescape(href.group(1)))
             items.append((sec, sub, re.sub(r"^[\s–-]+", "", txt).strip(), url))
     return True, muks, items
