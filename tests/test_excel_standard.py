@@ -32,6 +32,7 @@ from pyracast.plants.plant_export import (
 )
 from pyracast.plants.plant_export_workbook import plant_export_workbook
 from pyracast.plants.refused_rows_workbook import refused_rows_workbook
+from tests.support.comparison_result import synthetic_result
 from tests.support.domain import NOW
 from tests.support.excel_standard import (
     MAX_CELL_CHARS,
@@ -42,8 +43,7 @@ from tests.support.excel_standard import (
     run_sdk_validator,
 )
 from tests.support.figures import month
-from tests.test_comparison_workbook import _synthetic_result
-from tests.test_notification_workbook import _report
+from tests.support.forecast_report import forecast_report
 
 BROWSER_FIXTURES_DIR = ROOT / "tests" / "fixtures" / "browser_exports"
 
@@ -85,7 +85,7 @@ def _build_server_comparison() -> bytes:
         curtailed=False,
         scored=True,
     )
-    result = _synthetic_result(
+    result = synthetic_result(
         day=date(2026, 8, 6),
         timezone_name="Europe/Istanbul",
         plant_name="Doğu",
@@ -107,7 +107,7 @@ def _build_server_refused_rows() -> bytes:
 
 def _build_server_mail() -> bytes:
     with translation.override("tr"):
-        return build_workbook(_report())
+        return build_workbook(forecast_report())
 
 
 def _build_server_offer_table() -> bytes:

@@ -14,65 +14,19 @@ from openpyxl.worksheet.worksheet import Worksheet
 from pyracast.notifications.presentation import ForecastReport, ReportDay, ReportInterval
 from pyracast.notifications.workbook import build_workbook
 from pyracast.plants.display_units import display_units_for
+from tests.support.forecast_report import (
+    TODAY,
+    TOMORROW,
+    forecast_report,
+    report_day,
+    report_interval,
+)
 
 ZONE = ZoneInfo("Europe/Berlin")
 
 
-def _interval(hour: int, energy: float | None, outage: float | None = None) -> ReportInterval:
-    start = datetime(2026, 10, 26, hour, tzinfo=UTC)
-    return ReportInterval(
-        start=start,
-        end=start + timedelta(hours=1),
-        energy=energy,
-        outage_energy=outage,
-        complete=energy is not None,
-        outage_complete=outage is not None,
-    )
-
-
-def _day(
-    day: date,
-    total: float | None = 12.5,
-    *,
-    coverage: float = 1.0,
-    outage_total: float | None = None,
-    outage: bool = False,
-    status: str | None = None,
-    intervals: tuple[ReportInterval, ...] = (),
-) -> ReportDay:
-    return ReportDay(
-        day=day,
-        slot_at=datetime(2026, 10, 26, 13, 2, tzinfo=UTC),
-        total=total,
-        partial=0.0,
-        coverage=coverage,
-        outage_total=outage_total,
-        outage_partial=0.0,
-        outage_coverage=1.0 if outage_total is not None else 0.0,
-        has_outage=outage,
-        intervals=intervals,
-        outage_status=status,
-    )
-
-
-TODAY, TOMORROW, DAY_THREE = date(2026, 10, 26), date(2026, 10, 27), date(2026, 10, 28)
+DAY_THREE = date(2026, 10, 28)
 INK, TINT, WHITE, NOTE = "09383A", "DDEBEA", "FFFFFF", "F1F5F9"
-
-
-def _report(*days: ReportDay, stale: bool = False) -> ForecastReport:
-    return ForecastReport(
-        tenant_id=3,
-        region_id=9,
-        workspace_name="Delta",
-        show_plant_id=False,
-        plant_name="=unsafe\x01",
-        timezone="Europe/Berlin",
-        prepared_at=datetime(2026, 10, 26, 13, 5, tzinfo=UTC),
-        days=days
-        or (_day(TODAY, intervals=(_interval(10, 0.5), _interval(11, None))), _day(TOMORROW)),
-        display_units=display_units_for(None, None),
-        stale=stale,
-    )
 
 
 def _book(report: ForecastReport, language: str = "en") -> Workbook:
@@ -90,7 +44,7 @@ def _texts(book: Workbook) -> str:
 
 
 def _hours(*hours: int, outage: float | None = None) -> tuple[ReportInterval, ...]:
-    return tuple(_interval(hour, 1.0, outage) for hour in hours)
+    return tuple(report_interval(hour, 1.0, outage) for hour in hours)
 
 
 def _shown(sheet: Worksheet, row: int, column: int) -> Cell | MergedCell:
@@ -167,7 +121,7 @@ def test_one_sheet_shows_the_daily_totals_and_under_them_a_block_per_day(
     top: list[str],
     columns: list[str],
 ) -> None:
-    book = _book(_report(), language)
+    book = _book(forecast_report(), language)
     sheet = cast(Worksheet, book.active)
     day_format = "dd.mm.yyyy" if language == "tr" else "dd mmm yyyy"
     assert book.sheetnames == [name]
@@ -229,14 +183,14 @@ def test_one_sheet_shows_the_daily_totals_and_under_them_a_block_per_day(
 
 
 def test_a_calculated_full_outage_adds_the_figure_without_it_and_says_so() -> None:
-    affected = _day(
+    affected = report_day(
         TOMORROW,
         outage_total=4.25,
         outage=True,
         status="estimated",
-        intervals=(_interval(10, 2.0, 1.0), _interval(11, 3.0, None)),
+        intervals=(report_interval(10, 2.0, 1.0), report_interval(11, 3.0, None)),
     )
-    sheet = _sheet(_report(_day(TODAY), affected))
+    sheet = _sheet(forecast_report(report_day(TODAY), affected))
     daily_columns = [sheet.cell(6, column).value for column in (1, 3, 4)]
     assert daily_columns == [
         "Date",
@@ -269,9 +223,9 @@ def test_a_calculated_full_outage_adds_the_figure_without_it_and_says_so() -> No
 
 @pytest.mark.parametrize("language", ["en", "tr"])
 def test_each_day_without_a_total_or_with_an_excluded_outage_has_one_note(language: str) -> None:
-    excluded = _day(TODAY, outage=True, status="unknown_impact", outage_total=3.0)
-    incomplete = _day(TOMORROW, None, coverage=0.5)
-    sheet = _sheet(_report(excluded, incomplete, stale=True), language)
+    excluded = report_day(TODAY, outage=True, status="unknown_impact", outage_total=3.0)
+    incomplete = report_day(TOMORROW, None, coverage=0.5)
+    sheet = _sheet(forecast_report(excluded, incomplete, stale=True), language)
     notes = {
         "en": [
             "The forecast could not be updated. Last update: 26 Oct 2026, 14:02",
@@ -294,8 +248,8 @@ def test_each_day_without_a_total_or_with_an_excluded_outage_has_one_note(langua
     assert sheet["D6"].value is None
     assert sheet["C7"].value is None
     assert sheet["C8"].value == 12.5
-    missing = _day(TOMORROW, None, coverage=0.0)
-    sheet = _sheet(_report(_day(TODAY), missing), language)
+    missing = report_day(TOMORROW, None, coverage=0.0)
+    sheet = _sheet(forecast_report(report_day(TODAY), missing), language)
     assert sheet["A9"].value == (
         "Tue 27 Oct 2026: no forecast data."
         if language == "en"
@@ -305,8 +259,12 @@ def test_each_day_without_a_total_or_with_an_excluded_outage_has_one_note(langua
 
 
 def test_the_sheet_reads_at_a_glance_without_grid_filter_or_frozen_rows() -> None:
-    partial = replace(_interval(11, 0.75), complete=False)
-    sheet = _sheet(_report(_day(TODAY, intervals=(_interval(10, 0.5), partial)), _day(TOMORROW)))
+    partial = replace(report_interval(11, 0.75), complete=False)
+    sheet = _sheet(
+        forecast_report(
+            report_day(TODAY, intervals=(report_interval(10, 0.5), partial)), report_day(TOMORROW)
+        )
+    )
     assert sheet.max_row == 18
     assert sheet.max_column == 3
     assert sheet.freeze_panes is None
@@ -351,7 +309,7 @@ def _clock_change_rows(day: date, first_hour: int) -> tuple[ReportInterval, ...]
     start = datetime.combine(day, datetime.min.time(), UTC) + timedelta(hours=first_hour)
     return tuple(
         replace(
-            _interval(10, 1.0),
+            report_interval(10, 1.0),
             start=start + timedelta(hours=hour),
             end=start + timedelta(hours=hour + 1),
         )
@@ -360,9 +318,9 @@ def _clock_change_rows(day: date, first_hour: int) -> tuple[ReportInterval, ...]
 
 
 def test_a_clock_change_day_shows_each_times_utc_offset_inside_the_time_cells() -> None:
-    report = _report(
-        _day(date(2026, 10, 25), intervals=_clock_change_rows(date(2026, 10, 25), 0)),
-        _day(TODAY, intervals=_hours(10)),
+    report = forecast_report(
+        report_day(date(2026, 10, 25), intervals=_clock_change_rows(date(2026, 10, 25), 0)),
+        report_day(TODAY, intervals=_hours(10)),
     )
     sheet = _sheet(report, "tr")
     # Tomorrow (TODAY, 26 Oct) comes first at row 14; 25 Oct (clock change) follows at rows 18-19.
@@ -379,7 +337,7 @@ def test_a_clock_change_day_shows_each_times_utc_offset_inside_the_time_cells() 
     assert sheet.row_dimensions[18].height == 40
     assert sheet.max_column == 3
     assert _widths(sheet) == [11, 11, 20]
-    assert _sheet(_report()).max_column == 3
+    assert _sheet(forecast_report()).max_column == 3
 
 
 @pytest.mark.parametrize(
@@ -389,8 +347,8 @@ def test_a_clock_change_day_shows_each_times_utc_offset_inside_the_time_cells() 
 def test_a_clock_change_day_shows_the_offset_even_when_only_daylight_rows_are_exported(
     day: date, offset: str
 ) -> None:
-    report = _report(
-        _day(day, intervals=_clock_change_rows(day, 10)), _day(day + timedelta(days=1))
+    report = forecast_report(
+        report_day(day, intervals=_clock_change_rows(day, 10)), report_day(day + timedelta(days=1))
     )
     sheet = _sheet(report)
     formats = [sheet.cell(row, 1).number_format for row in (17, 18)]
@@ -398,7 +356,7 @@ def test_a_clock_change_day_shows_the_offset_even_when_only_daylight_rows_are_ex
 
 
 def _title_height(name: str, workspace: str = "Delta") -> float:
-    sheet = _sheet(replace(_report(), plant_name=name, workspace_name=workspace))
+    sheet = _sheet(replace(forecast_report(), plant_name=name, workspace_name=workspace))
     height = sheet.row_dimensions[1].height
     assert isinstance(height, (int, float))
     return height
@@ -415,7 +373,7 @@ def _title_height(name: str, workspace: str = "Delta") -> float:
     ids=["one long line", "twenty short lines", "an empty line", "leading newlines"],
 )
 def test_a_long_plant_name_wraps_in_a_row_tall_enough_to_show_it(name: str, lines: int) -> None:
-    sheet = _sheet(replace(_report(), plant_name=name))
+    sheet = _sheet(replace(forecast_report(), plant_name=name))
     assert sheet["A1"].value == " ".join(name.split()) + " · Delta"
     assert sheet["A1"].alignment.wrap_text
     assert "A1:C1" in _merged(sheet)
@@ -483,8 +441,8 @@ def test_a_body_row_is_measured_by_the_text_written_to_its_cell() -> None:
 
 
 def test_turkish_subtitle_and_missing_data_note_rows_stay_one_line_high() -> None:
-    missing = _day(date(2026, 5, 10), None, coverage=0.0)
-    sheet = _sheet(_report(_day(date(2026, 5, 9)), missing), "tr")
+    missing = report_day(date(2026, 5, 10), None, coverage=0.0)
+    sheet = _sheet(forecast_report(report_day(date(2026, 5, 9)), missing), "tr")
     assert sheet["A2"].value == "Üretim tahmini"
     assert sheet["A9"].value == "10 May\u0131s 2026 Pazar: tahmin verisi yok."
     assert sheet.row_dimensions[2].height == sheet.row_dimensions[9].height == 25
@@ -503,13 +461,13 @@ def test_a_very_long_name_of_wide_letters_stops_at_the_tallest_row() -> None:
 
 
 def test_workbook_cells_round_to_display_decimals_and_a_missing_value_is_never_zero() -> None:
-    precise = _day(TODAY, 1234567.891234, intervals=(_interval(10, 1234.5678912),))
-    sheet = _sheet(_report(precise, _day(TOMORROW, None, coverage=0)))
+    precise = report_day(TODAY, 1234567.891234, intervals=(report_interval(10, 1234.5678912),))
+    sheet = _sheet(forecast_report(precise, report_day(TOMORROW, None, coverage=0)))
     assert sheet["C7"].value is None
     assert sheet["C8"].value == 1234567.89
     assert sheet["C18"].value == 1234.568
     assert sheet["C18"].number_format == "#,##0.000"
-    words = _texts(_book(_report(precise)))
+    words = _texts(_book(forecast_report(precise)))
     for word in ("Source", "Estimated", "Partial", "Coverage", "Updated", "Normal operation"):
         assert word not in words
 
@@ -517,20 +475,20 @@ def test_workbook_cells_round_to_display_decimals_and_a_missing_value_is_never_z
 @pytest.mark.parametrize(
     "days",
     [
-        (_day(TODAY, intervals=_hours(10)), _day(TOMORROW, intervals=_hours(10))),
+        (report_day(TODAY, intervals=_hours(10)), report_day(TOMORROW, intervals=_hours(10))),
         (
-            _day(TODAY, intervals=_hours(10)),
-            _day(TOMORROW, outage_total=4.25, outage=True, intervals=_hours(10, outage=0.5)),
+            report_day(TODAY, intervals=_hours(10)),
+            report_day(TOMORROW, outage_total=4.25, outage=True, intervals=_hours(10, outage=0.5)),
         ),
         (
-            _day(date(2026, 10, 25), intervals=_clock_change_rows(date(2026, 10, 25), 0)),
-            _day(TODAY, intervals=_hours(10)),
+            report_day(date(2026, 10, 25), intervals=_clock_change_rows(date(2026, 10, 25), 0)),
+            report_day(TODAY, intervals=_hours(10)),
         ),
     ],
     ids=["plain", "with the outage column", "with a clock change"],
 )
 def test_the_sheet_is_42_characters_wide_in_every_variant(days: tuple[ReportDay, ...]) -> None:
-    sheet = _sheet(_report(*days))
+    sheet = _sheet(forecast_report(*days))
     assert sum(_widths(sheet)) == 42
     assert len(_widths(sheet)) == sheet.max_column
     assert sheet.auto_filter.ref is None
@@ -539,12 +497,12 @@ def test_the_sheet_is_42_characters_wide_in_every_variant(days: tuple[ReportDay,
 
 
 def test_each_day_has_its_dated_heading_and_header_and_the_days_alternate_fills() -> None:
-    second = (_interval(10, 1.0), _interval(11, None))
+    second = (report_interval(10, 1.0), report_interval(11, None))
     sheet = _sheet(
-        _report(
-            _day(TODAY, intervals=_hours(10, 11)),
-            _day(TOMORROW, intervals=second),
-            _day(DAY_THREE, intervals=_hours(10, 11)),
+        forecast_report(
+            report_day(TODAY, intervals=_hours(10, 11)),
+            report_day(TOMORROW, intervals=second),
+            report_day(DAY_THREE, intervals=_hours(10, 11)),
         )
     )
     for heading, day in ((13, DAY_THREE), (18, TOMORROW), (23, TODAY)):
@@ -574,7 +532,7 @@ def test_each_day_has_its_dated_heading_and_header_and_the_days_alternate_fills(
 
 
 def test_a_single_day_has_one_block() -> None:
-    sheet = _sheet(_report(_day(TODAY, intervals=_hours(9, 10, 11))))
+    sheet = _sheet(forecast_report(report_day(TODAY, intervals=_hours(9, 10, 11))))
     headings = [
         row
         for row in range(1, sheet.max_row + 1)
@@ -593,8 +551,8 @@ def test_a_single_day_has_one_block() -> None:
 
 
 def test_the_report_title_keeps_literal_names_and_shows_plant_id_only_on_duplicates() -> None:
-    day = _day(date(2026, 10, 26))
-    report = _report(day, replace(day, day=date(2026, 10, 27)))
+    day = report_day(date(2026, 10, 26))
+    report = forecast_report(day, replace(day, day=date(2026, 10, 27)))
     assert report.tenant_id > 0
     for show_id, expected_plant in ((False, "=1+1 Çam"), (True, f"=1+1 Çam (#{report.region_id})")):
         source = replace(
@@ -640,7 +598,7 @@ def test_dst_quarter_intervals_render_92_and_100_rows_with_utc_offsets(
         for index in range(quarters)
     )
     assert rows[-1].end == end
-    sheet = _sheet(_report(_day(day, total=quarters * 0.25, intervals=rows)))
+    sheet = _sheet(forecast_report(report_day(day, total=quarters * 0.25, intervals=rows)))
     heading = next(
         row for row in range(1, sheet.max_row + 1) if sheet.cell(row, 1).value == "Hourly values"
     )
@@ -659,24 +617,24 @@ def test_dst_quarter_intervals_render_92_and_100_rows_with_utc_offsets(
 @pytest.mark.parametrize("invalid", [30, True])
 def test_build_workbook_rejects_unsupported_resolution_minutes(invalid: int) -> None:
     with pytest.raises(ValueError, match="15 or 60"):
-        build_workbook(replace(_report(), resolution_minutes=invalid))
+        build_workbook(replace(forecast_report(), resolution_minutes=invalid))
 
 
 def test_workbook_rounds_energy_cells_to_display_policy_and_keeps_incomplete_cells_blank() -> None:
     from pyracast.plants.models import LicenceKind
 
     unlicensed_800 = display_units_for(0.8, LicenceKind.UNLICENSED)
-    day_800 = _day(
+    day_800 = report_day(
         TODAY,
         total=0.0008,
         intervals=(
-            _interval(10, 3.6470474999999998),
-            _interval(11, 0.0004),
-            _interval(12, 0.0004),
-            _interval(13, 0.001),
+            report_interval(10, 3.6470474999999998),
+            report_interval(11, 0.0004),
+            report_interval(12, 0.0004),
+            report_interval(13, 0.001),
         ),
     )
-    sheet_800 = _sheet(replace(_report(day_800), display_units=unlicensed_800))
+    sheet_800 = _sheet(replace(forecast_report(day_800), display_units=unlicensed_800))
     assert sheet_800["C7"].value == 1.0
     assert sheet_800["C7"].number_format == "#,##0"
     assert sheet_800["C13"].value == 3647.0
@@ -685,14 +643,14 @@ def test_workbook_rounds_energy_cells_to_display_policy_and_keeps_incomplete_cel
     assert sheet_800["C15"].value == 0.0
     assert sheet_800["C16"].value == 1.0
 
-    licensed_day = _day(
+    licensed_day = report_day(
         TODAY,
         total=1234567.891234,
         outage_total=1234560.004,
         outage=True,
         status="estimated",
         intervals=(
-            _interval(10, 1234.5678912, outage=1000.1234),
+            report_interval(10, 1234.5678912, outage=1000.1234),
             ReportInterval(
                 start=datetime(2026, 10, 26, 11, tzinfo=UTC),
                 end=datetime(2026, 10, 26, 12, tzinfo=UTC),
@@ -703,7 +661,7 @@ def test_workbook_rounds_energy_cells_to_display_policy_and_keeps_incomplete_cel
             ),
         ),
     )
-    sheet_licensed = _sheet(_report(licensed_day))
+    sheet_licensed = _sheet(forecast_report(licensed_day))
     assert sheet_licensed["C7"].value == 1234560.0
     assert sheet_licensed["D7"].value == 1234567.89
     assert sheet_licensed["C14"].value == 1000.123

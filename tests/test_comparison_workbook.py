@@ -25,7 +25,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedules import official_schedule_hours, production_plant_code
 from pyracast.plants.comparison_workbook import comparison_workbook
-from pyracast.plants.display_units import DisplayUnits, display_units_for
+from pyracast.plants.display_units import display_units_for
 from pyracast.plants.models import (
     LicenceKind,
     MeasurementBasis,
@@ -33,9 +33,10 @@ from pyracast.plants.models import (
     RegimeOrigin,
     SellerKind,
 )
-from pyracast.plants.performance import ComparedDay, ComparedInterval, ComparisonResult
+from pyracast.plants.performance import ComparedInterval, ComparisonResult
 from pyracast.plants.regime import InitialRegime, declare_initial_regime
 from pyracast.regions.models import Region
+from tests.support.comparison_result import synthetic_result
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.method_issues import FACTS, enrol_capacity
@@ -66,82 +67,6 @@ PRIVATE_MARKERS = (
     "dispatch-sheet-1",
     *(str(i) * 64 for i in (1, 2, 4, 5)),
 )
-
-
-def _synthetic_result(
-    *,
-    day: date,
-    timezone_name: str,
-    plant_name: str = "Hill",
-    interval_minutes: int = 60,
-    hours: tuple[ComparedInterval, ...],
-    forecast_slot_at: datetime | None,
-    units: DisplayUnits | None = None,
-) -> ComparisonResult:
-    display = units or display_units_for(20.0, "licensed")
-    scored = [h for h in hours if h.scored and h.forecast_error_mwh is not None]
-    fc_total = (
-        sum(
-            (abs(h.forecast_error_mwh) for h in scored if h.forecast_error_mwh is not None),
-            Decimal(0),
-        )
-        if scored
-        else None
-    )
-    fc_avg = (fc_total / Decimal(len(scored))) if fc_total is not None else None
-    compared_day = ComparedDay(
-        date=day,
-        reason=None,
-        forecast_slot_at=forecast_slot_at,
-        forecast_updated_at=None,
-        forecast_calculated_afterwards=False,
-        assumed_state=None,
-        provisional_production="none",
-        production_sources=frozenset(),
-        provisional_record_days=None,
-        plan_state="none",
-        daylight_intervals=len(hours),
-        compared_intervals=len(scored),
-        forecast_error_total_mwh=fc_total,
-        forecast_error_average_mwh=fc_avg,
-        forecast_error_share=None,
-        plan_error_total_mwh=None,
-        plan_error_average_mwh=None,
-        lower_error=None,
-        plan_matches_forecast=None,
-        hours=hours,
-    )
-    return ComparisonResult(
-        tenant_id=1,
-        workspace_name="Delta",
-        region_id=11,
-        plant_id=11,
-        plant_name=plant_name,
-        configuration_id=1,
-        timezone=timezone_name,
-        start_date=day,
-        end_date=day,
-        first_forecast_date=day,
-        first_daily_forecast_date=day,
-        evaluated_at=NOW,
-        forecast_times=(),
-        forecast_time=None,
-        comparison_interval_minutes=interval_minutes,
-        requested_days=1,
-        compared_days=1 if scored else 0,
-        daylight_intervals=len(hours),
-        compared_intervals=len(scored),
-        plan_state="none",
-        all_provisional=False,
-        forecast_error_total_mwh=fc_total,
-        forecast_error_average_mwh=fc_avg,
-        forecast_error_share=None,
-        plan_error_total_mwh=None,
-        plan_error_average_mwh=None,
-        lower_error=None,
-        display_units=display,
-        days=(compared_day,),
-    )
 
 
 def _rows(sheet: Worksheet) -> list[tuple[Any, ...]]:
@@ -224,7 +149,7 @@ def test_summary_names_each_error_and_the_forecast_time_only_when_chosen(
         curtailed=False,
         scored=True,
     )
-    single_day = _synthetic_result(
+    single_day = synthetic_result(
         day=start.date(),
         timezone_name="Europe/Istanbul",
         interval_minutes=interval_minutes,
@@ -453,7 +378,7 @@ def test_unlicensed_kwh_workbook_scales_full_precision_decimal_cells() -> None:
     day = NOW.date()
     start = datetime.combine(day, time(10), tzinfo=UTC)
     units = display_units_for(0.5086, "unlicensed")
-    result = _synthetic_result(
+    result = synthetic_result(
         day=day,
         timezone_name="UTC",
         units=units,
@@ -806,7 +731,7 @@ def test_workbook_displays_offsets_at_clock_changes_with_native_dates(
     offsets: tuple[tuple[str | None, str | None], ...],
 ) -> None:
     starts = [first_start + index * HOUR for index in range(3)]
-    result = _synthetic_result(
+    result = synthetic_result(
         day=day,
         timezone_name="Europe/Berlin",
         plant_name="Berlin",
@@ -864,7 +789,7 @@ def test_workbook_displays_offsets_at_clock_changes_with_native_dates(
 def test_workbook_preserves_the_offset_as_iso_text_at_a_historical_clock_change() -> None:
     day = date(1883, 11, 18)
     start = datetime(1883, 11, 18, 16, 59, tzinfo=UTC)
-    result = _synthetic_result(
+    result = synthetic_result(
         day=day,
         timezone_name="America/New_York",
         plant_name="New York",
@@ -1207,7 +1132,7 @@ def test_quarter_plant_workbook_uses_15_minutes_without_plan_and_hours_with_plan
         (date(2026, 10, 25), datetime(2026, 10, 25, 0, 45, tzinfo=UTC)),
     ):
         step = timedelta(minutes=15)
-        result = _synthetic_result(
+        result = synthetic_result(
             day=dst_day,
             timezone_name="Europe/Berlin",
             plant_name="Berlin",
