@@ -66,6 +66,7 @@
       {% elif collection.status == "manual" %}<p>{% translate "Verified market unit in use" %}</p>
       {% elif collection.status == "unavailable" %}<p>{% translate "EPİAŞ verification is currently unavailable." %}</p>
       {% elif collection.status == "pending" %}<p>{% translate "Verifying the EPİAŞ connection." %}</p>
+      {% elif collection.status == "unmatched" %}<p>{% translate "No matching market unit yet. We check again daily." %}</p>
       {% elif collection.status == "historical" %}<p>{% translate "Collection is available for previously verified dates." %}</p>
       {% endif %}
       {% if coverage %}

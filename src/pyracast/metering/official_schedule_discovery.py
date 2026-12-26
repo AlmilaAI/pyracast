@@ -45,6 +45,7 @@ DISCOVERY_ACTOR = "discover_first_kgup"
 DISCOVERY_BATCH = 12
 DISCOVERY_RETRY = timedelta(hours=1)
 DISCOVERY_RETURN = timedelta(days=1)
+UNMATCHED = "epias_schedule_discovery_unmatched"
 logger = logging.getLogger(__name__)
 
 
@@ -88,7 +89,10 @@ def enqueue_discovery(now: datetime) -> None:
     revoked = OfficialScheduleMapping.objects.filter(removed_under(OuterRef("pk")))
     returning = Q(
         status=EpiasJobStatus.FAILED,
-        last_error=OfficialScheduleDiscoveryError.PROVIDER_FAILURE,
+        last_error__in=(
+            OfficialScheduleDiscoveryError.PROVIDER_FAILURE,
+            OfficialScheduleDiscoveryError.UNMATCHED,
+        ),
         available_at__lte=now,
     )
     restartable = ScheduleDiscoveryJob.objects.filter(
@@ -114,7 +118,10 @@ def enqueue_discovery(now: datetime) -> None:
         available_at=Case(When(rate_limited, then=F("available_at")), default=Value(now)),
         dispatched_at=None,
         attempts=Case(When(rate_limited, then=F("attempts")), default=Value(0)),
-        last_error="",
+        last_error=Case(
+            When(last_error=OfficialScheduleDiscoveryError.UNMATCHED, then=F("last_error")),
+            default=Value(""),
+        ),
     )
     ScheduleDiscoveryJob.objects.bulk_create(
         [
@@ -187,7 +194,12 @@ def _claim_private(job_id: int, now: datetime, token: UUID) -> DiscoveryLease | 
         job.save()
         mark_market_served(DISCOVERY_ACTOR, job_id, 2, now)
         return DiscoveryLease(
-            job.pk, revision.pk, revision.connection_id, revision.revision, token, job.attempts > 1
+            job.pk,
+            revision.pk,
+            revision.connection_id,
+            revision.revision,
+            token,
+            job.attempts > 1 or job.last_error == OfficialScheduleDiscoveryError.UNMATCHED,
         )
     return None
 
@@ -243,8 +255,13 @@ def _finish_private(
         return False
     reason = OfficialScheduleDiscoveryError.PROVIDER_FAILURE
     if isinstance(error, EpiasError):
+        if str(error) == UNMATCHED:
+            job.available_at = now + DISCOVERY_RETURN
+            job.dispatched_at = None
+            job.attempts = 0
+            _save_outcome(job, EpiasJobStatus.PENDING, OfficialScheduleDiscoveryError.UNMATCHED)
+            return False
         identities = {
-            "epias_schedule_discovery_unmatched": OfficialScheduleDiscoveryError.UNMATCHED,
             "epias_schedule_discovery_ambiguous": OfficialScheduleDiscoveryError.AMBIGUOUS,
             "epias_schedule_unit_scope_overlap": OfficialScheduleDiscoveryError.AMBIGUOUS,
             "epias_schedule_plan_link_revoked": OfficialScheduleDiscoveryError.REVOKED,
@@ -310,7 +327,8 @@ def run_official_schedule_discovery(
             )
     except Exception as failed:
         error = failed
-        log_failure(logger, "official_schedule_discovery_failed", failed, job=job_id)
+        if not isinstance(failed, EpiasError) or str(failed) != UNMATCHED:
+            log_failure(logger, "official_schedule_discovery_failed", failed, job=job_id)
     return _finish(lease, clock.now(), verified=verified, error=error)
 
 

@@ -21,10 +21,9 @@
 ## The shared market account
 - One account serializes workspace requests. Missing/invalid credentials, 429 (Retry-After or
   default, ≥1 cycle) and 503 Retry-After pause it; revocation keeps pauses.
-- **Refusals:** only what EPİAŞ states about the thing asked for is final, such as a plant absent from a
-  filled list. Everything else but a changed response is asked again within the job's window: refused
-  readings, empty lists, answers declaring errors; a refused sign-in after 15 minutes, doubling
-  to two hours. A failed plan-link search returns daily.
+- **Refusals:** a stated absence answers the current request. Refused readings, empty lists and
+  answers declaring errors are tried again within the job's window unless the response changed.
+  A refused sign-in is tried again after 15 minutes, doubling to two hours.
 - Morning-due work (plans, yesterday's readings) goes first
   (`src/pyracast/metering/market_priority.py`); plan rechecks beat history.
 
@@ -60,6 +59,9 @@
   `market_response_changed` until resolved or one day passes.
 
 ## Production plans
+- A missing market-unit match is checked again daily, without an alert or a console review step.
+  Searches stopped by a provider failure also return daily. They share the day's catalogues and yield
+  to morning collection. Ambiguous identities require review.
 - Plant/unit EICs keep links across renumbering and reconnection while every intervening local
   revision holds them, regardless of timestamps. Dated manual links win and check dated catalogues
   on save/read; misses pass, ambiguity/failure blocks, contradictions block save or mask covered
