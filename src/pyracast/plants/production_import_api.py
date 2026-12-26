@@ -14,8 +14,8 @@ from pyracast.accounts.authorization import authorize
 from pyracast.accounts.models import WorkspaceRole
 from pyracast.api.serializers import InputSerializer
 from pyracast.plants.api import ScopedView, WorkbookNegotiation
-from pyracast.plants.comparison_workbook import XLSX_MIME
 from pyracast.plants.display_units import plant_display_units
+from pyracast.plants.excel import XLSX_MIME
 from pyracast.plants.models import (
     OPEN_IMPORT_STATUSES,
     MeasurementBasis,

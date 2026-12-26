@@ -85,7 +85,7 @@ from pyracast.orchestration.kinds import register_actors
 from pyracast.orchestration.waiting_steps import CHECK_KEY, WaitingStep, waiting_steps
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values as CapacityValues
-from pyracast.plants.comparison_workbook import XLSX_MIME
+from pyracast.plants.excel import XLSX_MIME
 from pyracast.plants.measurements import meter_hours_by_source
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -199,7 +199,7 @@ class Sent:
 
 
 def _workbook(response: _MonkeyPatchedWSGIResponse) -> object:
-    sheets = load_workbook(BytesIO(response.content), read_only=True)
+    sheets = load_workbook(BytesIO(response.getvalue()), read_only=True)
     return {
         "type": response["Content-Type"],
         "file": response["Content-Disposition"],

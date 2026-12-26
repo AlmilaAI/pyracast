@@ -629,6 +629,9 @@ PRIVATE_KEYS = {
 COMPARISON_EXPORT_ROUTE = (
     "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/performance/export/"
 )
+PLANT_EXPORT_ROUTE = (
+    "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/export/"
+)
 
 
 def _name_tokens(text: str) -> str:
@@ -862,7 +865,7 @@ def _route_queries(route: str) -> Iterator[dict[str, str]]:
         yield {}
 
 
-def _workbook_strings(content: bytes, disposition: str) -> set[str]:
+def _workbook_strings(content: bytes, disposition: str, *, expected_sheets: int = 2) -> set[str]:
     header = Message()
     header["Content-Disposition"] = disposition
     filename = header.get_filename()
@@ -870,13 +873,21 @@ def _workbook_strings(content: bytes, disposition: str) -> set[str]:
     strings = {filename}
     workbook = load_workbook(BytesIO(content))
     try:
-        assert len(workbook.worksheets) == 2
-        daily, hourly = workbook.worksheets
-        assert daily.title in ("Days", "Günler")
-        assert hourly.title in ("Hours", "Saatler", "15 minutes", "15 dakika")
+        assert len(workbook.worksheets) == expected_sheets
+        if expected_sheets == 2:
+            daily, hourly = workbook.worksheets
+            assert daily.title in ("Days", "Günler")
+            assert hourly.title in ("Hours", "Saatler", "15 minutes", "15 dakika")
+            assert daily.max_row > 1
+            assert hourly.max_row > 1
+        else:
+            intervals, daily, outages, plant = workbook.worksheets
+            assert intervals.title in ("Hours", "Saatler", "15 minutes", "15 dakika")
+            assert daily.title in ("Daily", "Günlük")
+            assert outages.title in ("Outages", "Kesintiler")
+            assert plant.title in ("Plant", "Santral")
+            assert plant.max_row > 1
         strings.add(str(workbook.properties.title))
-        assert daily.max_row > 1
-        assert hourly.max_row > 1
         assert all(
             cell.comment is None
             for sheet in workbook.worksheets
@@ -974,7 +985,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "job_id": job_id,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 25
+    assert len(routes) == 26
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:
@@ -993,10 +1004,11 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                     assert "formula_cell" not in cells
                     content = "\n".join([sheet.title, *cells])
                     keys, strings = set(cells), {content}
-                elif route == COMPARISON_EXPORT_ROUTE:
+                elif route in {COMPARISON_EXPORT_ROUTE, PLANT_EXPORT_ROUTE}:
                     strings = _workbook_strings(
-                        response.content,
+                        response.getvalue(),
                         response.headers["Content-Disposition"],
+                        expected_sheets=4 if route == PLANT_EXPORT_ROUTE else 2,
                     )
                     content, keys = "\n".join(strings), strings
                 else:

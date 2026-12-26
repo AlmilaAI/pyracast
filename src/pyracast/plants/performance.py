@@ -3,8 +3,6 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from itertools import pairwise
-from math import isfinite
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -19,12 +17,14 @@ from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.compared_hours import (
     actual_interval_decimal,
-    aggregate_decimal_intervals,
-    as_decimal,
     curtailed_hours,
     rounded_mwh,
 )
-from pyracast.plants.comparison_figure import Figure, comparison_figure
+from pyracast.plants.comparison_figure import (
+    Figure,
+    comparison_figure,
+    parse_figure_intervals,
+)
 from pyracast.plants.day_reason import DayReason
 from pyracast.plants.display_units import DisplayUnits, plant_display_units_and_configuration
 from pyracast.plants.forecast_selection import (
@@ -76,7 +76,7 @@ from pyracast.plants.production import (
 )
 from pyracast.plants.regime import with_latest_regime
 from pyracast.regions.models import Region
-from pyracast.stored_data import CALCULATION_FAULTS, log_fault, stored_data
+from pyracast.stored_data import log_fault, stored_data
 
 # Meter data usually arrives two days late.
 DEFAULT_WINDOW_DAYS = 7
@@ -741,50 +741,6 @@ def _judged_at(day: PastDay, forecast_time: time, zone: ZoneInfo) -> PastDay:
     )
 
 
-def _parse_figure_intervals(
-    plant_id: int,
-    day: date,
-    figure: Figure | None,
-    *,
-    target_minutes: int,
-) -> dict[IntervalKey, Decimal | None]:
-    if figure is None or not figure.intervals:
-        return {}
-    source_minutes = figure.resolution_minutes or DEFAULT_FORECAST_INTERVAL_MINUTES
-    expected = timedelta(minutes=source_minutes)
-    entries: list[tuple[datetime, datetime, Decimal | None]] = []
-    try:
-        for interval in figure.intervals:
-            start = datetime.fromisoformat(interval["start"]).astimezone(UTC)
-            end = datetime.fromisoformat(interval["end"]).astimezone(UTC)
-            if end - start != expected:
-                continue
-            raw_energy = interval.get("energy_mwh")
-            if raw_energy is None:
-                energy: Decimal | None = None
-            elif (
-                isinstance(raw_energy, int | float)
-                and not isinstance(raw_energy, bool)
-                and isfinite(raw_energy)
-                and raw_energy >= 0
-            ):
-                energy = as_decimal(raw_energy)
-            else:
-                raise ValueError("Compared forecast energy must be finite and nonnegative.")
-            entries.append((start, end, energy))
-        entries.sort(key=lambda entry: entry[0])
-        for (_, previous_end, _), (start, _, _) in pairwise(entries):
-            if start < previous_end:
-                raise ValueError("Compared forecast intervals overlap.")
-        parsed = {(start, end): energy for start, end, energy in entries}
-        if source_minutes == 15 and target_minutes == DEFAULT_FORECAST_INTERVAL_MINUTES:
-            return aggregate_decimal_intervals(parsed, 15, DEFAULT_FORECAST_INTERVAL_MINUTES)
-        return parsed
-    except CALCULATION_FAULTS as error:
-        log_fault("plant", plant_id, day, "performance", error)
-        return {}
-
-
 def _is_by_quarter(day: ComparedDay, figure: Figure | None) -> bool:
     return (
         figure is not None
@@ -807,7 +763,7 @@ def _build_compared_day(
     units: DisplayUnits,
 ) -> ComparedDay:
     production = day.production
-    forecast_map = _parse_figure_intervals(
+    forecast_map = parse_figure_intervals(
         plant_id, production.date, figure, target_minutes=resolution_minutes
     )
     windows = tuple(

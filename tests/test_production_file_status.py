@@ -7,7 +7,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from openpyxl import load_workbook
 
-from pyracast.plants.comparison_workbook import XLSX_MIME
+from pyracast.plants.excel import XLSX_MIME
 from pyracast.plants.models import PlantEvent, ProductionImportJob, ProductionObservation
 from pyracast.plants.production_import_runtime import claim_import, deliver_production_import
 from tests.support.domain import NOW

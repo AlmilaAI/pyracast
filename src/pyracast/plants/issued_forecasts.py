@@ -13,6 +13,7 @@ from django.db.models import (
     Exists,
     F,
     JSONField,
+    Max,
     Min,
     OuterRef,
     Q,
@@ -111,6 +112,23 @@ def issue_at_current_basis() -> Q:
         plant__current_configuration__isnull=False,
         configuration__measurement_basis=F("plant__current_configuration__measurement_basis"),
     )
+
+
+def issued_date_bounds(plant_id: int, known_by: datetime) -> tuple[date, date] | None:
+    """First and last target dates of customer-visible issued forecasts at the current basis."""
+    bounds = (
+        MethodIssue.objects.customer_visible()
+        .filter(
+            issue_at_current_basis(),
+            plant_id=plant_id,
+            status=MethodIssueStatus.ISSUED,
+            mode="paid",
+            issued_at__lte=known_by,
+        )
+        .aggregate(first=Min("target_date"), last=Max("target_date"))
+    )
+    first, last = bounds["first"], bounds["last"]
+    return (first, last) if first is not None and last is not None else None
 
 
 def _eligible_issues(

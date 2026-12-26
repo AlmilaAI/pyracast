@@ -15,7 +15,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from pyracast.outreach.departure import local
 from pyracast.outreach.figures import Hour, LeftOut, Origin, Period
 from pyracast.outreach.statement import coverage_text, span_name
-from pyracast.plants.comparison_workbook import HEADER_FILL, HEADER_FONT
+from pyracast.plants.excel import HEADER_FILL, HEADER_FONT
 from pyracast.plants.report_identity import safe_text, slug_part
 
 type Cell = str | Decimal | int | datetime | None

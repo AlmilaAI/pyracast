@@ -17,7 +17,7 @@ from pyracast.change_requests.models import ChangeRequest
 from pyracast.incidents.models import PlantIncident
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.capacity import Values
-from pyracast.plants.comparison_workbook import XLSX_MIME
+from pyracast.plants.excel import XLSX_MIME
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
@@ -53,7 +53,7 @@ def answer(client: Client, path: str, headers: dict[str, str] | None = None) -> 
     if response["Content-Type"].startswith("text/csv"):
         return b"".join(response).decode("utf-8-sig")
     if response["Content-Type"] == XLSX_MIME:
-        return workbook(response.content)
+        return workbook(response.getvalue())
     return response.json()
 
 
