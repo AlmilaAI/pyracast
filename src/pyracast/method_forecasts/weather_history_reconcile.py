@@ -397,16 +397,30 @@ def _search_earlier_days(now: datetime, is_quiet: QuietCheck) -> None:
     _earlier_days_searches.defer(EARLIER_DAYS_SEARCH, now)
 
 
-def _service_state(now: datetime) -> tuple[bool, bool]:
-    """Whether a rate limit has passed and whether a stop waits to pass, in one statement."""
+def _service_state(now: datetime) -> tuple[bool, bool, bool]:
+    """Whether a rate limit passed, stale satellite charges remain, or a stop waits."""
+    cutoff = now.timestamp() - 86400
     rows = WeatherService.objects.annotate(stopped=passing_stop_exists()).values_list(
-        "rate_limited_until", "stopped"
+        "rate_limited_until", "free_satellite_charges", "stopped"
     )
     services = list(rows)
     return (
-        any(until is not None and until <= now for until, _ in services),
-        any(stopped for _, stopped in services),
+        any(until is not None and until <= now for until, _, _ in services),
+        any(any(entry["at"] <= cutoff for entry in charges) for _, charges, _ in services),
+        any(stopped for _, _, stopped in services),
     )
+
+
+def _prune_free_satellite_charges(now: datetime) -> None:
+    cutoff = now.timestamp() - 86400
+    with transaction.atomic():
+        free = WeatherService.objects.select_for_update().filter(mode=Mode.FREE).first()
+        if free is None:
+            return
+        kept = [entry for entry in free.free_satellite_charges if entry["at"] > cutoff]
+        if len(kept) != len(free.free_satellite_charges):
+            free.free_satellite_charges = kept
+            free.save(update_fields=["free_satellite_charges"])
 
 
 def reconcile_weather_feeds(
@@ -415,11 +429,13 @@ def reconcile_weather_feeds(
     admission: CycleAdmission | None = None,
 ) -> None:
     sampled = max(now, timezone.now())
-    limit_passed, stop_waits = _service_state(sampled)
+    limit_passed, stale_charges, stop_waits = _service_state(sampled)
     if limit_passed:
         WeatherService.objects.filter(rate_limited_until__lte=sampled).update(
             rate_limited_until=None
         )
+    if stale_charges:
+        _prune_free_satellite_charges(sampled)
     is_quiet = quiet_for_planning if admission is None else admission.quiet_for_planning
     if not is_quiet(sampled):
         return

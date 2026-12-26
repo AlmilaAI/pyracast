@@ -49,7 +49,7 @@ the machine restarts the VM. Releases never apply Terraform: apply a change unde
 
 ### 2. Add secrets
 
-On a workstation with native Python 3.15.2, uv and a signed-in Google Cloud CLI, `deploy/host_secrets.py`
+On a workstation with native Python 3.15.2 and uv and a signed-in Google Cloud CLI, `deploy/host_secrets.py`
 writes secret files into `secrets/` without printing values; `PYRACAST_OPENMETEO_API_KEY` is optional
 (needed only with the paid road on). For Gmail, enable the Gmail API (**Internal** audience, only `gmail.send`
 scope) to avoid seven-day refresh tokens of an External app in testing

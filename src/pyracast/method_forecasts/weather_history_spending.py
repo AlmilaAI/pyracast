@@ -17,12 +17,13 @@ from pyracast.hosted_weather.models import (
     WeatherUsage,
 )
 from pyracast.hosted_weather.plan import HistoryItem
-from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, open_road, primary_road
+from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, open_road, primary_road, roads_in_use
 from pyracast.openmeteo.access import Mode, Road, configured_access
 from pyracast.openmeteo.client import Endpoint, OpenMeteoError
 
 # Final admission under the allowance lock sets the charge month; the guard allows for clock skew.
 MONTH_END_GUARD = timedelta(seconds=60)
+STORE_HISTORY_DAYS = timedelta(days=80)
 
 
 def month_start(now: datetime) -> date:
@@ -53,6 +54,11 @@ def allowance_used(now: datetime) -> int:
 class BackgroundAllowance:
     endpoints: frozenset[Endpoint]
     refused: frozenset[tuple[Decimal, Decimal, str, str]]
+    store_since: datetime | None = None
+
+    @property
+    def open(self) -> bool:
+        return bool(self.endpoints or self.store_since)
 
     def unrestricted(self, feed: WeatherFeed) -> bool:
         return len(self.endpoints) == 2 and not any(
@@ -67,14 +73,21 @@ class BackgroundAllowance:
         return tuple(
             item
             for item in items
-            if item_spec(item.kind).endpoint in self.endpoints
-            and (
-                feed.latitude,
-                feed.longitude,
-                item.model,
-                contract_sha256(feed.mode, item.model, item.kind),
+            if (
+                item_spec(item.kind).endpoint in self.endpoints
+                and (
+                    feed.latitude,
+                    feed.longitude,
+                    item.model,
+                    contract_sha256(feed.mode, item.model, item.kind),
+                )
+                not in self.refused
             )
-            not in self.refused
+            or (
+                self.store_since is not None
+                and item.kind == "single_run"
+                and item.window.start >= self.store_since
+            )
         )
 
 
@@ -95,18 +108,41 @@ def background_allowance(
     else:
         service = WeatherService.objects.select_related("active_terms").get(mode=access.road)
     endpoints = set()
+    blocked = False
     for kind in ("single_run", "fixed_24h"):
         spec = item_spec(kind)
         decision = admission(service, access, spec, Usage.ENTRY, now)
         if isinstance(decision, Admission):
             endpoints.add(spec.endpoint)
         elif decision not in ("monthly_limit", "insufficient_capacity", "request_refused"):
-            return denied
-    refused = frozenset(
-        (lat, lon, model, digest)
-        for lat, lon, model, digest in WeatherIncident.objects.filter(
-            service=service, status="open", kind=IncidentKind.POINT
-        ).values_list("point_latitude", "point_longitude", "model", "contract_sha256")
-        if lat is not None and lon is not None
+            blocked = True
+            endpoints.clear()
+            break
+    store_since: datetime | None = None
+    if (
+        access.road == Road.FREE
+        and Endpoint.SINGLE_RUNS not in endpoints
+        and Road.STORE in roads_in_use(Mode.PAID)
+    ):
+        store_service = WeatherService.objects.select_related("active_terms").get(mode=Road.STORE)
+        if isinstance(
+            admission(
+                store_service, access.by(Road.STORE), item_spec("single_run"), Usage.ENTRY, now
+            ),
+            Admission,
+        ):
+            store_since = now - STORE_HISTORY_DAYS
+    if blocked and store_since is None:
+        return denied
+    refused = (
+        frozenset(
+            (lat, lon, model, digest)
+            for lat, lon, model, digest in WeatherIncident.objects.filter(
+                service=service, status="open", kind=IncidentKind.POINT
+            ).values_list("point_latitude", "point_longitude", "model", "contract_sha256")
+            if lat is not None and lon is not None
+        )
+        if endpoints
+        else frozenset()
     )
-    return BackgroundAllowance(frozenset(endpoints), refused)
+    return BackgroundAllowance(frozenset(endpoints), refused, store_since)

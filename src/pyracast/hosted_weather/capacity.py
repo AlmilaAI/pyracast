@@ -67,12 +67,20 @@ def weather_credential_condition(service: WeatherService, access: Access | None 
         return ""
     if service.admission_paused:
         return "admission_paused"
-    if service.mode == Mode.PAID and service.credential_fingerprint:
+    if service.mode == Mode.PAID:
         try:
             current = access or configured_access()
         except OpenMeteoError:
-            return "stale_credential_generation"
-        if not current.key or service.credential_fingerprint not in fingerprints(current):
+            return (
+                "stale_credential_generation"
+                if service.credential_fingerprint
+                else "invalid_api_key"
+            )
+        if current.mode == Mode.PAID and not current.key:
+            return "paid_mode_required"
+        if service.credential_fingerprint and (
+            not current.key or service.credential_fingerprint not in fingerprints(current)
+        ):
             return "stale_credential_generation"
     return ""
 
@@ -120,12 +128,17 @@ def estimated_weight(terms: WeatherTerms, spec: ExchangeSpec) -> Decimal:
     bound = Decimal(rules.get(spec.kind.value, "1"))
     if terms.verified and bound == 0 and spec.kind == ExchangeKind.METADATA:
         return ZERO
+    # The free host charges combined satellite variables as one unit; the paid service multiplies by
+    # models.
+    combined = terms.free_per_day is not None
     variables = max(
         Decimal(1),
-        Decimal(spec.variable_count * spec.model_count) / int(rules.get("base_variables", 10)),
+        Decimal(spec.variable_count * (spec.model_count if combined else 1))
+        / int(rules.get("base_variables", 10)),
     )
     hours = max(Decimal(1), Decimal(spec.hour_count) / int(rules.get("base_hours", 336)))
-    return max(bound, variables * hours * spec.location_count).quantize(
+    models = 1 if combined else spec.model_count
+    return max(bound, variables * hours * spec.location_count * models).quantize(
         Decimal("0.0001"), rounding=ROUND_CEILING
     )
 
@@ -299,10 +312,9 @@ def free_window_usage(
     service: WeatherService, terms: WeatherTerms, now: datetime
 ) -> tuple[tuple[str, Decimal, int | None], ...]:
     rows = WeatherReceipt.objects.filter(service=service, billed_weight__gt=0)
-    # The settled receipts of satellite requests keep no times for the windows below.
-    satellites = WeatherUsage.objects.filter(
-        service=service, utc_date=now.astimezone(UTC).date(), usage_class__in=SATELLITE_USAGES
-    ).aggregate(total=Sum("billed_weight", default=0))["total"]
+    # Armed/settled satellite calls keep no receipt timestamps; their rolling weights live on the
+    # service row so minute, hour and day windows hold for their full span without site data.
+    charges = service.free_satellite_charges
     windows: list[tuple[str, Decimal, int | None]] = []
     for name, seconds, limit in (
         ("minute", 60, terms.free_per_minute),
@@ -310,13 +322,11 @@ def free_window_usage(
         ("day", 86400, terms.free_per_day),
     ):
         since = now - timedelta(seconds=seconds)
-        day = seconds == 86400
-        counted = rows.filter(site_scoped=False) if day else rows
-        used = counted.filter(Q(armed_at__gte=since) | Q(status="reserved")).aggregate(
-            total=Sum("billed_weight", default=0)
-        )["total"]
-        if day:
-            used += satellites
+        used = rows.filter(
+            Q(site_scoped=False, armed_at__gte=since) | Q(status="reserved")
+        ).aggregate(total=Sum("billed_weight", default=0))["total"]
+        cutoff = since.timestamp()
+        used += sum((Decimal(str(entry["w"])) for entry in charges if entry["at"] >= cutoff), ZERO)
         windows.append((name, used, limit))
     return tuple(windows)
 

@@ -103,7 +103,7 @@ def test_a_refused_diagnostic_only_stops_diagnostics_on_that_endpoint(
 
 def test_a_satellite_rate_limit_ends_at_the_provider_deadline(morning: Morning) -> None:
     morning_version(morning)
-    morning.now = REFERENCE + TICK - 30 * SECOND
+    morning.now = REFERENCE + TICK - 60 * SECOND
     access = configured_access()
     spec = ExchangeSpec(
         access.mode, Endpoint.SATELLITE, ExchangeKind.SATELLITE, "/v1/archive", 1, 24
@@ -111,7 +111,7 @@ def test_a_satellite_rate_limit_ends_at_the_provider_deadline(morning: Morning) 
     meter = DatabaseExchangeMeter(access, Usage.SATELLITE, timezone.now)
     handle = meter.prepare(spec, morning.now)
     handle.before_send()
-    handle.finish(ExchangeOutcome(429, retry_after_seconds=30), morning.now)
+    handle.finish(ExchangeOutcome(429, retry_after_seconds=60), morning.now)
     receipt = WeatherReceipt.objects.get()
     assert all(getattr(receipt, field) is None for field in RECEIPT_TIMES)
     morning.now = REFERENCE

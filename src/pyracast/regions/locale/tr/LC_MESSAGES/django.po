@@ -519,6 +519,9 @@ msgstr "Ekle"
 msgid "Add PYRACAST_OPENMETEO_API_KEY before switching the paid road on."
 msgstr "Ücretli yolu açmadan önce PYRACAST_OPENMETEO_API_KEY ekleyin."
 
+msgid "Add PYRACAST_OPENMETEO_API_KEY or switch the paid road off."
+msgstr "PYRACAST_OPENMETEO_API_KEY ekleyin ya da ücretli yolu kapatın."
+
 msgid "Add a passkey"
 msgstr "Geçiş anahtarı ekle"
 
@@ -4148,6 +4151,11 @@ msgstr "Son 3 ayda veya en uzun dönemde önde değildik."
 msgid "Overview"
 msgstr "Genel bakış"
 
+msgid "PYRACAST_OPENMETEO_API_KEY is invalid. Fix the key before restarting."
+msgstr ""
+"PYRACAST_OPENMETEO_API_KEY geçersiz. Yeniden başlatmadan önce anahtarı "
+"düzeltin."
+
 msgid "Page"
 msgstr "Sayfa"
 
@@ -6240,6 +6248,15 @@ msgstr ""
 
 msgid "The pages did not match."
 msgstr "Sayfalar eşleşmedi."
+
+msgid ""
+"The paid weather road is on, but PYRACAST_OPENMETEO_API_KEY is missing. "
+"Requests use the free roads until the key is added or the paid road is "
+"switched off."
+msgstr ""
+"Ücretli hava yolu açık ancak PYRACAST_OPENMETEO_API_KEY eksik. Anahtar "
+"eklenene ya da ücretli yol kapatılana kadar istekler ücretsiz yolları "
+"kullanır."
 
 #, python-format
 msgid "The paid year ends on %(day)s: write the next offer"

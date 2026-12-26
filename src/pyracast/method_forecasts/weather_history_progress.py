@@ -33,7 +33,7 @@ from pyracast.hosted_weather.roads import (
     primary_road,
     weather_refusal,
 )
-from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.access import Mode, Road
 from pyracast.plants.approval import Declarations
 from pyracast.plants.models import Plant
 from pyracast.regions.models import RegionLocationChangeRequest
@@ -101,11 +101,16 @@ def weather_counts(conditions: dict[str, Q], now: datetime) -> dict[str, int]:
         for name, condition in conditions.items()
     }
     closings = closed_by_itself(OuterRef("pk"), now).order_by().values("service")
-    service = WeatherService.objects.annotate(
-        open_incidents=Count("weatherincident", filter=Q(weatherincident__status="open")),
-        closings=Coalesce(Subquery(closings.annotate(n=Count("pk")).values("n")), 0),
-        **counts,
-    ).get(mode=primary_road(Mode.PAID))
+    services = {
+        row.mode: row
+        for row in WeatherService.objects.filter(mode__in=(Road.PAID, Road.FREE)).annotate(
+            open_incidents=Count("weatherincident", filter=Q(weatherincident__status="open")),
+            closings=Coalesce(Subquery(closings.annotate(n=Count("pk")).values("n")), 0),
+            **counts,
+        )
+    }
+    paid = services[Road.PAID]
+    service = paid if paid.in_use else services[Road.FREE]
     result = {name: int(getattr(service, name)) for name in conditions}
     condition = weather_credential_condition(service)
     result["weather_history_stopped"] = (

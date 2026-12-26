@@ -286,7 +286,7 @@ def ready_production_imports(now: datetime) -> QuerySet[ProductionImportJob]:
 
 
 def weather_allowed(now: datetime) -> bool:
-    return bool(background_allowance(now).endpoints)
+    return background_allowance(now).open
 
 
 def due_background_epias_jobs(now: datetime) -> QuerySet[MeterRequirement]:

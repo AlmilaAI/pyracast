@@ -472,6 +472,7 @@ def set_paid_weather_in_use(
 
 
 class AccountStep(StrEnum):
+    MISSING_PAID_KEY = "missing_paid_key"
     FINISH_KEY_CHANGE = "finish_key_change"
     RESTORE_ACCESS = "restore_access"
     RESOLVE_INCIDENT = "resolve_incident"
@@ -480,6 +481,8 @@ class AccountStep(StrEnum):
 def _next_step(
     condition: str, incidents: Sequence[WeatherIncident], *, active_mode: Road
 ) -> AccountStep | None:
+    if condition == "paid_mode_required":
+        return AccountStep.MISSING_PAID_KEY
     if condition:
         return AccountStep.FINISH_KEY_CHANGE
     if configured_facts_mode() == Mode.FREE:

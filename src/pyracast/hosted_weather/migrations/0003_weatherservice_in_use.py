@@ -19,4 +19,9 @@ class Migration(migrations.Migration):
             name="in_use_changed_at",
             field=models.DateTimeField(null=True),
         ),
+        migrations.AddField(
+            model_name="weatherservice",
+            name="free_satellite_charges",
+            field=models.JSONField(db_default=models.Value([]), default=list),
+        ),
     ]

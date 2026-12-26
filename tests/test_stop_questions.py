@@ -765,7 +765,7 @@ def test_light_is_stored_with_its_source_and_paid_for_as_one_request(site: Stand
     assert (row.request["path"], row.fetched_at) == ("/v1/archive", timezone.now())
     receipt = WeatherReceipt.objects.get()
     assert (receipt.status, receipt.purpose) == ("settled", "outage_scan")
-    assert receipt.estimated_weight == 1
+    assert receipt.estimated_weight == 3
 
 
 def test_a_day_already_held_is_not_replaced_by_the_answer_for_its_neighbours(

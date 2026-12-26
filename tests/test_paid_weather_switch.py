@@ -1,6 +1,7 @@
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -13,6 +14,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Platform
 from pyracast.hosted_weather.capacity import (
     admission,
+    free_window_usage,
     history_guard,
     item_spec,
     lock_service,
@@ -20,17 +22,23 @@ from pyracast.hosted_weather.capacity import (
 )
 from pyracast.hosted_weather.incidents import observe_exchange
 from pyracast.hosted_weather.models import (
+    AttemptBuyer,
+    AttemptOutcome,
     AttemptStatus,
     HostedRun,
+    HostedRunRecheck,
     Usage,
+    WeatherArchiveFloor,
     WeatherFeed,
     WeatherIncident,
     WeatherPointSpend,
+    WeatherPurchaseAttempt,
     WeatherReceipt,
     WeatherService,
     WeatherTerms,
     WeatherUsage,
 )
+from pyracast.hosted_weather.rechecks import _faulty_gap
 from pyracast.hosted_weather.roads import (
     HISTORY_ENDPOINT,
     next_open_road,
@@ -40,7 +48,7 @@ from pyracast.hosted_weather.roads import (
 )
 from pyracast.method_forecasts import access_probe
 from pyracast.method_forecasts.access_probe import deliver_access_probe, dispatch_access_probe
-from pyracast.method_forecasts.background_admission import Resource, free_places
+from pyracast.method_forecasts.background_admission import Resource, free_places, weather_allowed
 from pyracast.method_forecasts.fetching import Fetches
 from pyracast.method_forecasts.management.commands.rehearse_weather_feeds import rehearsal
 from pyracast.method_forecasts.weather_accounts import set_paid_weather_in_use
@@ -49,27 +57,45 @@ from pyracast.method_forecasts.weather_extension_budget import (
     history_remaining_room,
 )
 from pyracast.method_forecasts.weather_extension_preview import initial_requests
-from pyracast.method_forecasts.weather_history_operations import set_weather_history_limits
+from pyracast.method_forecasts.weather_history_operations import (
+    record_weather_archive_floor,
+    set_weather_history_limits,
+)
 from pyracast.method_forecasts.weather_history_progress import (
     history_budget,
     weather_counts,
     weather_history_progress,
 )
+from pyracast.method_forecasts.weather_history_reconcile import reconcile_weather_feeds
+from pyracast.method_forecasts.weather_history_spending import background_allowance
 from pyracast.method_forecasts.weather_requests import fetch_outage_light
 from pyracast.openmeteo.access import Mode, Road, access_for, configured_access
 from pyracast.openmeteo.client import (
+    Endpoint,
+    ExchangeKind,
     ExchangeOutcome,
+    OpenMeteoError,
     open_client,
 )
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.satellite import SatelliteRequest
-from pyracast.openmeteo.series import Model
+from pyracast.openmeteo.series import (
+    Missing,
+    Model,
+    ModelSeries,
+    Point,
+    Variable,
+)
 from pyracast.plants.approval import declarations
+from pyracast.plants.models import PlantMethodFacts
+from pyracast.weather_centres import collection
 from pyracast.weather_centres.models import CentreRun
-from pyracast.weather_centres.reading import paid_clouds
-from pyracast.weather_centres.runs import Source, cloud_run
+from pyracast.weather_centres.reading import paid_clouds, weathernext
+from pyracast.weather_centres.runs import Source, cloud_run, weathernext_runs
 from tests.support.admin_setup import form_fields
 from tests.support.api import expired_admin, verified_admin
+from tests.support.concurrency import behind_open_transaction
+from tests.support.method_issues import open_point_feed
 from tests.support.morning import (
     DAY,
     HOUR,
@@ -85,15 +111,20 @@ from tests.support.openmeteo import DEMO_KEY
 from tests.support.satellite import satellite_provider, steady
 from tests.support.weather_accounts import deny_access
 from tests.support.weather_centres import deliver as deliver_centre
+from tests.support.weather_centres import paid_cloud_answer
 from tests.support.weather_loads import (
+    ANNUAL_FLOOR,
     AS_OF,
     ENTRY_START,
+    MIDNIGHT_MODELS,
+    SECOND,
     WeatherKey,
     WeatherScenario,
     midnight,
     missing_keys,
     new_load,
     weather_answer,
+    weather_feed,
 )
 from tests.support.weather_loads import weather as weather
 from tests.support.weathernext import FREE_HOST as WEATHERNEXT_FREE_HOST
@@ -103,20 +134,19 @@ from tests.support.weathernext import (
     note_of,
 )
 from tests.support.weathernext import serve as serve_weathernext
-from tests.test_weather_centre_history import DAY as CLOUD_DAY
-from tests.test_weather_centre_history import NOW as CLOUD_NOW
-from tests.test_weather_centre_history import (
-    A,
-    B,
-    Store,
-    _paid_answer,
-)
-from tests.test_weather_centre_history import approve as approve_cloud_point
-from tests.test_weather_centre_history import store as store
-from tests.test_weathernext_collection import DAWN, DAWN_RUN
 
 pytestmark = pytest.mark.django_db(transaction=True)
 SETTINGS = reverse("admin:workspace_settings")
+CLOUD_DAY = date(2026, 12, 1)
+CLOUD_NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
+A, B = (39.0, 41.0), (41.0, 39.0)
+DAWN_RUN = weathernext_runs(date(2026, 12, 26))[0]
+DAWN = datetime(2026, 12, 25, 4, 10, tzinfo=UTC)
+
+
+class _MissingCentreStore:
+    def __call__(self, *_args: object, **_kwargs: object) -> Any:
+        raise OpenMeteoError(NOT_READY, retryable=True)
 
 
 def _switch_paid(in_use: bool, *, user: Any | None = None) -> None:
@@ -461,6 +491,10 @@ def test_free_road_guards_bind_slots_monthly_limit_turns_and_alarms(
     assert weather_credential_condition(paid) == ""
     WeatherService.objects.filter(mode="paid").update(in_use=True)
     paid.refresh_from_db()
+    assert weather_credential_condition(paid) == "paid_mode_required"
+    missing_page = scenario.client.get(SETTINGS, headers={"Accept-Language": "en"}).content.decode()
+    assert "Add PYRACAST_OPENMETEO_API_KEY or switch the paid road off." in missing_page
+    assert "PYRACAST_OPENMETEO_API_KEY is missing." in missing_page
     assert (
         admission(
             paid,
@@ -474,6 +508,9 @@ def test_free_road_guards_bind_slots_monthly_limit_turns_and_alarms(
     WeatherService.objects.filter(mode="free").update(in_use=False)
     assert next_open_road(Mode.PAID, Road.PAID, HISTORY_ENDPOINT, AS_OF) is None
     settings.PYRACAST_OPENMETEO_API_KEY = "bad key"
+    assert weather_credential_condition(paid) == "invalid_api_key"
+    invalid_page = scenario.client.get(SETTINGS, headers={"Accept-Language": "en"}).content.decode()
+    assert "PYRACAST_OPENMETEO_API_KEY is invalid." in invalid_page
     assert weather_refusal(Mode.PAID) == "invalid_api_key"
     WeatherService.objects.update(in_use=False)
     assert weather_refusal(Mode.PAID) == "road_not_in_use"
@@ -484,11 +521,11 @@ def test_free_road_guards_bind_slots_monthly_limit_turns_and_alarms(
 
 def test_429_on_paid_road_falls_back_to_free_for_history_satellite_clouds_and_weathernext(
     weather: WeatherScenario,
-    store: Store,
     monkeypatch: pytest.MonkeyPatch,
     settings: Any,
 ) -> None:
     scenario = weather
+    monkeypatch.setattr(collection, "read_apart", _MissingCentreStore())
     # 1. History 429 on paid -> free serves next turn with 0 failures.
     missing = {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))}
     load = new_load(scenario, missing_keys(scenario, missing))
@@ -528,15 +565,14 @@ def test_429_on_paid_road_falls_back_to_free_for_history_satellite_clouds_and_we
     assert sat_hosts == ["customer-satellite-api.open-meteo.com", "satellite-api.open-meteo.com"]
     assert {v for hours in light.ghi_wm2.values() for v in hours} == {400}
     sat_receipts = list(WeatherReceipt.objects.filter(usage_class=Usage.SATELLITE).order_by("pk"))
-    assert [r.estimated_weight for r in sat_receipts] == [Decimal(1), Decimal(1)]
+    assert [r.estimated_weight for r in sat_receipts] == [Decimal(3), Decimal(1)]
 
     # 3. Clouds (>94d) 429 on paid -> free host serves without apikey.
     WeatherService.objects.filter(mode="paid").update(rate_limited_until=None)
     monkeypatch.setattr(timezone, "now", lambda: CLOUD_NOW)
-    approve_cloud_point(A)
-    approve_cloud_point(B)
+    open_point_feed(*A, "Europe/Istanbul", CLOUD_NOW)
+    open_point_feed(*B, "Europe/Istanbul", CLOUD_NOW)
     run = cloud_run(CLOUD_DAY - timedelta(days=1))
-    store.gaps[run] = NOT_READY
     cloud_hosts: list[tuple[str, bool]] = []
 
     def clouds_429(request: httpx.Request) -> httpx.Response:
@@ -551,7 +587,7 @@ def test_429_on_paid_road_falls_back_to_free_for_history_satellite_clouds_and_we
                 strict=True,
             )
         ]
-        return _paid_answer(run, asked)
+        return paid_cloud_answer(run, asked)
 
     monkeypatch.setattr(
         paid_clouds,
@@ -570,9 +606,6 @@ def test_429_on_paid_road_falls_back_to_free_for_history_satellite_clouds_and_we
     WeatherService.objects.filter(mode="paid").update(rate_limited_until=None)
     monkeypatch.setattr(timezone, "now", lambda: DAWN)
     WeatherFeed.objects.all().delete()
-    store.gaps[DAWN_RUN] = NOT_READY
-    from tests.support.method_issues import open_point_feed
-
     open_point_feed(39.05, 35.05, "Europe/Istanbul", DAWN)
     wn = serve_weathernext(monkeypatch, WeatherNextService([note_of(DAWN_RUN)]))
     original_call = wn.__call__
@@ -582,8 +615,6 @@ def test_429_on_paid_road_falls_back_to_free_for_history_satellite_clouds_and_we
             wn.requests.append(request)
             return httpx.Response(429, headers={"Retry-After": "120"})
         return original_call(request)
-
-    from pyracast.weather_centres.reading import weathernext
 
     monkeypatch.setattr(
         weathernext,
@@ -605,12 +636,39 @@ def test_extension_429_on_paid_road_releases_without_failure_so_free_serves(
     weather: WeatherScenario,
 ) -> None:
     scenario = weather
-    from tests.test_weather_extensions import _facts, _ready, _verified
-
     plant = scenario.plant()
-    feed = _ready(plant)
-    _facts(scenario, plant)
-    _verified(scenario)
+    feed = weather_feed(
+        plant,
+        recent_entry_complete_at=AS_OF,
+        entry_complete_at=AS_OF,
+        next_work_at=AS_OF + DAY,
+    )
+    PlantMethodFacts.objects.create(
+        plant=plant,
+        revision=PlantMethodFacts.objects.filter(plant=plant).count() + 1,
+        altitude_m=1000,
+        latitude=plant.region.latitude,
+        longitude=plant.region.longitude,
+        history_from=ANNUAL_FLOOR - 2 * DAY,
+        recorded_at=AS_OF,
+        actor=scenario.admin,
+        reason="Verified earlier records",
+    )
+    for model in MIDNIGHT_MODELS:
+        floor, _ = WeatherArchiveFloor.objects.get_or_create(
+            mode="paid", model=model, kind="fixed_24h"
+        )
+        record_weather_archive_floor(
+            Platform(scenario.admin),
+            "paid",
+            model,
+            "fixed_24h",
+            date(2025, 1, 1),
+            "archive_audit",
+            "verified-archive",
+            expected_revision=floor.revision,
+            now=AS_OF,
+        )
     scenario.reconcile()
 
     def paid_429_else_ok(request: httpx.Request) -> httpx.Response:
@@ -700,3 +758,380 @@ def test_history_turn_stays_on_paid_when_free_hits_monthly_limit(
     weather.answer = weather_answer
     weather.slice(load.pk)
     assert [req.url.host.startswith("customer-") for _, req in weather.requests] == [True, True]
+
+
+def test_free_satellite_charges_count_for_full_rolling_windows_and_prune_after_24h(
+    weather: WeatherScenario,
+) -> None:
+    _switch_paid(False, user=weather.admin)
+    start = datetime(2026, 11, 10, 23, 59, 30, tzinfo=UTC)
+    weather.clock.now = start
+    sat_provider = satellite_provider(steady(400, 400))
+
+    def reported_two(request: httpx.Request) -> httpx.Response:
+        response = sat_provider.handler(request)
+        assert isinstance(response, httpx.Response)
+        response.headers["X-RateLimit-Cost"] = "2"
+        return response
+
+    day_start = datetime(2026, 11, 9, 0, 0, tzinfo=UTC)
+    fetch_outage_light(
+        SatelliteRequest(39.0, 35.0, day_start, day_start + DAY),
+        configured_access(),
+        now=lambda: weather.clock.now,
+        usage=Usage.SATELLITE,
+        transport=httpx.MockTransport(reported_two),
+    )
+    free = WeatherService.objects.select_related("active_terms").get(mode="free")
+    assert free.active_terms is not None
+    # Across UTC midnight (40s later): still counts in minute, hour and day windows.
+    at_40s = start + timedelta(seconds=40)
+    assert dict(
+        (name, used) for name, used, _ in free_window_usage(free, free.active_terms, at_40s)
+    ) == {"minute": Decimal(2), "hour": Decimal(2), "day": Decimal(2)}
+    # After 61s: leaves minute window, stays in hour and day.
+    at_61s = start + timedelta(seconds=61)
+    assert dict(
+        (name, used) for name, used, _ in free_window_usage(free, free.active_terms, at_61s)
+    ) == {"minute": Decimal(0), "hour": Decimal(2), "day": Decimal(2)}
+    # After 61m: leaves hour window, stays in day.
+    at_61m = start + timedelta(minutes=61)
+    assert dict(
+        (name, used) for name, used, _ in free_window_usage(free, free.active_terms, at_61m)
+    ) == {"minute": Decimal(0), "hour": Decimal(0), "day": Decimal(2)}
+    # After 24h + 1s: reconcile prunes stale charges leaving zero timestamps in DB.
+    after_day = start + DAY + SECOND
+    weather.clock.now = after_day
+    reconcile_weather_feeds(after_day)
+    free.refresh_from_db()
+    assert free.free_satellite_charges == []
+
+
+def _fake_store_series(item: Any, point: Point, *, hole_offset: int | None = None) -> ModelSeries:
+    from dataclasses import replace
+
+    from pyracast.hosted_weather import fetching as hw_fetching
+
+    series = hw_fetching.fetch_history_item(
+        item,
+        configured_access().by(Road.FREE),
+        point,
+        now=lambda: AS_OF,
+        transport=httpx.MockTransport(weather_answer),
+    )
+    if hole_offset is None:
+        return series
+    hours = list(series.hours)
+    target = hours[hole_offset]
+    hours[hole_offset] = replace(
+        target, values={**target.values, Variable.SHORTWAVE_RADIATION: None}
+    )
+    return replace(
+        series,
+        hours=tuple(hours),
+        missing=(*series.missing, Missing(Variable.SHORTWAVE_RADIATION, target.start)),
+    )
+
+
+def test_partial_store_run_with_daylight_hole_falls_back_to_free_host(
+    weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.hosted_weather import fetching as hw_fetching
+
+    key = WeatherKey(Model.ICON_GLOBAL, midnight(AS_OF.date() - 2 * DAY))
+    load = new_load(weather, missing_keys(weather, {key}))
+    _switch_paid(False, user=weather.admin)
+    store_calls = 0
+
+    def partial_store(item: Any, access: Any, point: Point, **kwargs: Any) -> ModelSeries:
+        nonlocal store_calls
+        if access.road == Road.STORE:
+            store_calls += 1
+            if kwargs.get("before_send"):
+                kwargs["before_send"]()
+            return _fake_store_series(item, point, hole_offset=10)
+        return hw_fetching.fetch_history_item(item, access, point, **kwargs)
+
+    from pyracast.method_forecasts import weather_history_delivery
+
+    monkeypatch.setattr(weather_history_delivery, "fetch_history_item", partial_store)
+    weather.slice(load.pk)
+    assert store_calls == 1
+    assert len(weather.requests) == 1
+    assert not weather.requests[0][1].url.host.startswith("customer-")
+    stored = HostedRun.objects.get(model=Model.ICON_GLOBAL, first_hour=key.first_hour)
+    assert stored.ghi[10] is not None
+
+
+def test_refused_cloud_request_never_becomes_permanent_gap_and_retries_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = CLOUD_NOW
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr(collection, "read_apart", _MissingCentreStore())
+    open_point_feed(*A, "Europe/Istanbul", now)
+    run = cloud_run(CLOUD_DAY - timedelta(days=1))
+
+    monkeypatch.setattr(
+        paid_clouds,
+        "open_client",
+        lambda _, **hooks: open_client(
+            httpx.MockTransport(lambda _: httpx.Response(429, headers={"Retry-After": "120"})),
+            **hooks,
+        ),
+    )
+    deliver_centre(run)
+    # Refused on both paid and free: must NOT record a permanent Gap.MISSING.
+    assert not CentreRun.objects.filter(source=Source.CLOUD_LAYERS).exists()
+
+    # After cooldown expires, retry succeeds cleanly without purpose collision.
+    now = CLOUD_NOW + timedelta(minutes=5)
+    monkeypatch.setattr(
+        paid_clouds,
+        "open_client",
+        lambda _, **hooks: open_client(
+            httpx.MockTransport(lambda _: paid_cloud_answer(run, [A])), **hooks
+        ),
+    )
+    deliver_centre(run)
+    assert CentreRun.objects.filter(source=Source.CLOUD_LAYERS, gap="").count() == 1
+
+
+def test_weathernext_note_failure_after_light_does_not_rebuy_and_fallback_respects_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: DAWN)
+    monkeypatch.setattr(collection, "read_apart", _MissingCentreStore())
+    open_point_feed(39.05, 35.05, "Europe/Istanbul", DAWN)
+    wn = serve_weathernext(monkeypatch, WeatherNextService([note_of(DAWN_RUN)]))
+    original_call = wn.__call__
+    paid_notes = 0
+
+    def second_note_429(request: httpx.Request) -> httpx.Response:
+        nonlocal paid_notes
+        if request.url.host == WEATHERNEXT_PAID_HOST and request.url.path.endswith("/meta.json"):
+            paid_notes += 1
+            if paid_notes == 2:
+                wn.requests.append(request)
+                return httpx.Response(429, headers={"Retry-After": "120"})
+        return original_call(request)
+
+    monkeypatch.setattr(
+        weathernext,
+        "open_client",
+        lambda _, **hooks: open_client(httpx.MockTransport(second_note_429), **hooks),
+    )
+    deliver_centre(DAWN_RUN)
+    # Paid cooldown is recorded, and free host was NEVER asked to buy light a second time.
+    assert WeatherService.objects.get(mode="paid").rate_limited_until == DAWN + timedelta(
+        seconds=120
+    )
+    assert all(r.url.host == WEATHERNEXT_PAID_HOST for r in wn.requests)
+    assert WeatherReceipt.objects.filter(exchange_kind=ExchangeKind.ENSEMBLE).count() == 1
+
+    # With 5 prior ENSEMBLE receipts, a 6th failing on paid must NOT trigger a 7th on free.
+    WeatherService.objects.filter(mode="paid").update(rate_limited_until=None)
+    paid = WeatherService.objects.select_related("active_terms").get(mode="paid")
+    assert paid.active_terms is not None
+    purpose = f"weathernext:{DAWN_RUN.job}"
+    for _ in range(collection.PAID_WEATHERNEXT_READ_LIMIT - 2):
+        WeatherReceipt.objects.create(
+            token=uuid4(),
+            service=paid,
+            terms=paid.active_terms,
+            credential_generation=paid.credential_generation,
+            utc_date=DAWN.date(),
+            usage_class=Usage.ENTRY,
+            purpose=purpose,
+            endpoint=Endpoint.ENSEMBLE,
+            exchange_kind=ExchangeKind.ENSEMBLE,
+            status=AttemptStatus.SETTLED,
+            possible_transmission=True,
+            processing_released=True,
+            outcome="provider_request_failed",
+        )
+    wn.requests.clear()
+
+    def light_429(request: httpx.Request) -> httpx.Response:
+        if request.url.host == WEATHERNEXT_PAID_HOST and not request.url.path.endswith(
+            "/meta.json"
+        ):
+            wn.requests.append(request)
+            return httpx.Response(429, headers={"Retry-After": "120"})
+        return original_call(request)
+
+    monkeypatch.setattr(
+        weathernext,
+        "open_client",
+        lambda _, **hooks: open_client(httpx.MockTransport(light_429), **hooks),
+    )
+    deliver_centre(DAWN_RUN)
+    assert (
+        WeatherReceipt.objects.filter(
+            purpose=purpose, exchange_kind=ExchangeKind.ENSEMBLE, possible_transmission=True
+        ).count()
+        == collection.PAID_WEATHERNEXT_READ_LIMIT
+    )
+    assert all(r.url.host == WEATHERNEXT_PAID_HOST for r in wn.requests)
+
+
+def test_retry_after_zero_enforces_one_minute_cooldown_floor() -> None:
+    now = AS_OF
+    for mode in ("paid", "free"):
+        service = WeatherService.objects.select_related("active_terms").get(mode=mode)
+        assert service.active_terms is not None
+        receipt = WeatherReceipt.objects.create(
+            token=uuid4(),
+            service=service,
+            terms=service.active_terms,
+            credential_generation=service.credential_generation,
+            utc_date=now.date(),
+            usage_class=Usage.MORNING,
+            purpose="diagnostic",
+            endpoint=Endpoint.SINGLE_RUNS,
+            exchange_kind=ExchangeKind.SINGLE_RUNS,
+            status=AttemptStatus.SETTLED,
+            possible_transmission=True,
+            processing_released=True,
+        )
+        observe_exchange(service, receipt, ExchangeOutcome(429, retry_after_seconds=0), now, None)
+        service.refresh_from_db()
+        assert service.rate_limited_until == now + timedelta(seconds=60)
+
+
+def test_store_reads_run_while_free_road_is_in_cooldown_or_out_of_units(
+    weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.method_forecasts import weather_history_delivery
+
+    key = WeatherKey(Model.ICON_GLOBAL, midnight(AS_OF.date() - 2 * DAY))
+    load = new_load(weather, missing_keys(weather, {key}))
+    _switch_paid(False, user=weather.admin)
+    # Put free road in cooldown.
+    WeatherService.objects.filter(mode="free").update(rate_limited_until=AS_OF + HOUR)
+    assert background_allowance(AS_OF).open
+    assert weather_allowed(AS_OF)
+    assert weather.publish()
+
+    # Store miss while free is in cooldown defers cleanly without touching free or counting
+    # failures.
+    weather.deliver(load.pk)
+    load.refresh_from_db()
+    assert not weather.requests
+    assert (load.status, load.failures) == ("active", 0)
+    assert load.next_attempt_at == AS_OF + timedelta(minutes=5)
+
+    # Store hit while free is in cooldown stores the run without touching free.
+    load.next_attempt_at = None
+    load.next_work_at = AS_OF
+    load.save(update_fields=("next_attempt_at", "next_work_at"))
+
+    def good_store(item: Any, access: Any, point: Point, **kwargs: Any) -> ModelSeries:
+        assert access.road == Road.STORE
+        if kwargs.get("before_send"):
+            kwargs["before_send"]()
+        return _fake_store_series(item, point)
+
+    monkeypatch.setattr(weather_history_delivery, "fetch_history_item", good_store)
+    weather.slice(load.pk)
+    assert not weather.requests
+    assert HostedRun.objects.filter(model=Model.ICON_GLOBAL, first_hour=key.first_hour).exists()
+
+
+def test_morning_with_paid_off_never_locks_paid_service_row(morning: Morning) -> None:
+    morning_version(morning)
+    _switch_paid(False)
+    morning.transport(morning_answer)
+    behind_open_transaction(
+        lambda: list(WeatherService.objects.select_for_update().filter(mode="paid")),
+        lambda: morning.cycle(WINDOW[0] + TICK),
+        expect_waiter="returns",
+    )
+    assert morning.received
+    assert all(not r.url.host.startswith("customer-") for r in morning.received)
+
+
+def test_store_miss_does_not_count_toward_faulty_gap() -> None:
+    store = WeatherService.objects.select_related("active_terms").get(mode="store")
+    free = WeatherService.objects.select_related("active_terms").get(mode="free")
+    assert store.active_terms is not None
+    assert free.active_terms is not None
+    item = HostedRunRecheck.objects.create(
+        latitude=Decimal("39.00"),
+        longitude=Decimal("35.00"),
+        mode="paid",
+        model=Model.ICON_GLOBAL,
+        kind="single_run",
+        first_hour=midnight(AS_OF.date() - DAY),
+        contract_sha256="a" * 64,
+        recorded_at=AS_OF,
+    )
+    store_attempt = WeatherPurchaseAttempt.objects.create(
+        token=uuid4(),
+        item=item,
+        generation=1,
+        buyer=AttemptBuyer.HISTORY,
+        purpose="initial",
+        target_version=1,
+        debit_month=AS_OF.date().replace(day=1),
+        opportunity_at=AS_OF,
+        reserved_at=AS_OF - timedelta(minutes=3),
+        armed_at=AS_OF - timedelta(minutes=3),
+        status=AttemptStatus.SETTLED,
+        outcome=AttemptOutcome.MALFORMED_RESPONSE,
+        settled_at=AS_OF - timedelta(minutes=2),
+        claim_expires_at=AS_OF,
+    )
+    WeatherReceipt.objects.create(
+        token=store_attempt.token,
+        service=store,
+        terms=store.active_terms,
+        credential_generation=store.credential_generation,
+        attempt=store_attempt,
+        utc_date=AS_OF.date(),
+        usage_class=Usage.ENTRY,
+        purpose="initial",
+        endpoint=Endpoint.SINGLE_RUNS,
+        exchange_kind=ExchangeKind.SINGLE_RUNS,
+        status=AttemptStatus.SETTLED,
+        possible_transmission=True,
+        processing_released=True,
+        outcome="invalid_provider_schema",
+    )
+    free_attempt = WeatherPurchaseAttempt.objects.create(
+        token=uuid4(),
+        item=item,
+        generation=2,
+        buyer=AttemptBuyer.HISTORY,
+        purpose="initial",
+        target_version=1,
+        debit_month=AS_OF.date().replace(day=1),
+        opportunity_at=AS_OF,
+        reserved_at=AS_OF - timedelta(minutes=2),
+        armed_at=AS_OF - timedelta(minutes=2),
+        status=AttemptStatus.SETTLED,
+        outcome=AttemptOutcome.MALFORMED_RESPONSE,
+        settled_at=AS_OF - timedelta(minutes=1),
+        claim_expires_at=AS_OF,
+    )
+    WeatherReceipt.objects.create(
+        token=free_attempt.token,
+        service=free,
+        terms=free.active_terms,
+        credential_generation=free.credential_generation,
+        attempt=free_attempt,
+        utc_date=AS_OF.date(),
+        usage_class=Usage.ENTRY,
+        purpose="initial",
+        endpoint=Endpoint.SINGLE_RUNS,
+        exchange_kind=ExchangeKind.SINGLE_RUNS,
+        status=AttemptStatus.SETTLED,
+        possible_transmission=True,
+        processing_released=True,
+        outcome="invalid_provider_schema",
+    )
+    # Without the store miss counted, free_attempt is the 1st failure (gap = FAULTY_ITEM_GAPS[0]),
+    # not the 2nd (FAULTY_ITEM_GAPS[1]).
+    from pyracast.hosted_weather.rechecks import FAULTY_ITEM_GAPS
+
+    assert _faulty_gap(free_attempt) == FAULTY_ITEM_GAPS[0]

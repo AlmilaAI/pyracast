@@ -30,6 +30,10 @@
 {% endif %}
 {% if account.condition == 'admission_paused' %}
   <p class="callout callout--warn">{% translate "Weather requests are paused for credential rotation." %}</p>
+{% elif account.condition == 'paid_mode_required' %}
+  <p class="callout callout--warn">{% translate "The paid weather road is on, but PYRACAST_OPENMETEO_API_KEY is missing. Requests use the free roads until the key is added or the paid road is switched off." %}</p>
+{% elif account.condition == 'invalid_api_key' %}
+  <p class="callout callout--warn">{% translate "PYRACAST_OPENMETEO_API_KEY is invalid. Fix the key before restarting." %}</p>
 {% elif account.condition %}
   <p class="callout callout--warn">{% blocktranslate with gen=account.credential_generation %}Deployed weather credential does not match attested generation #{{ gen }}. Paid requests are blocked until attested.{% endblocktranslate %}</p>
 {% endif %}

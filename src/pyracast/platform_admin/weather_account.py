@@ -51,6 +51,9 @@ PROOFS = {
     "endpoint_fixed": gettext_lazy("Request contract or endpoint fixed"),
 }
 STEPS = {
+    AccountStep.MISSING_PAID_KEY: gettext_lazy(
+        "Add PYRACAST_OPENMETEO_API_KEY or switch the paid road off."
+    ),
     AccountStep.FINISH_KEY_CHANGE: gettext_lazy("Finish the change of the weather key."),
     AccountStep.RESTORE_ACCESS: gettext_lazy(
         "Check the payment or the key. The paid access returns by itself once the service "

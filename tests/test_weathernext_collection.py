@@ -708,8 +708,13 @@ def test_a_refusal_of_this_address_leaves_the_road_of_the_morning_open(
         ("free", code, refusal.status_code),
     ]
     assert not WeatherIncident.objects.exists()
-    assert not _paused()
-    assert _ask_the_forecast_address(httpx.Response(200, json={"open": True})) == {"open": True}
+    if refusal.status_code == 429:
+        assert _paused()
+        with pytest.raises(OpenMeteoError, match="rate_limited"):
+            _ask_the_forecast_address(httpx.Response(200, json={"open": True}))
+    else:
+        assert not _paused()
+        assert _ask_the_forecast_address(httpx.Response(200, json={"open": True})) == {"open": True}
 
 
 @pytest.mark.parametrize(("refusal", "code"), REFUSALS)

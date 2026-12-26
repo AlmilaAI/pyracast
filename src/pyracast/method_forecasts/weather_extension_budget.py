@@ -102,11 +102,7 @@ def history_remaining_room(service: WeatherService, now: datetime) -> int:
 
 def extension_turn_available(now: datetime, *, admission: CycleAdmission | None = None) -> bool:
     live = live_priority if admission is None else admission.live_priority
-    if (
-        in_month_end_guard(now)
-        or live(now, market=False)
-        or not background_allowance(now).endpoints
-    ):
+    if in_month_end_guard(now) or live(now, market=False) or not background_allowance(now).open:
         return False
     limits = WeatherHistorySettings.objects.get(pk=1)
     ordinary = ordinary_commitments(None, now, limits)
