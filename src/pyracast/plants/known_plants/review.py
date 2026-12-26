@@ -4,7 +4,7 @@ import math
 import re
 import unicodedata
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from typing import Literal
@@ -33,19 +33,27 @@ from pyracast.plants.registration_rules import (
 from pyracast.regions.models import Region
 
 type FactStatus = Literal["agrees", "differs", "missing_in_record"]
-type RecordVerdict = Literal["agrees", "differs"]
+type RecordVerdict = Literal["agrees", "differs", "incomplete"]
+type EpiasCardState = Literal[
+    "", "automatic", "awaiting_customer", "checking", "needs_check", "not_connected"
+]
 
 # ~2 ha/MWp utility solar footprint; 0.15 * sqrt(MWp) covers center-to-corner on elongated sites.
 MIN_SITE_RADIUS_KM = 0.25
 SITE_RADIUS_FACTOR_KM = 0.15
 POWER_TOL = 1e-4
 _COMBINING = re.compile(r"[\u0300-\u036f]")
+_STORAGE_NAME = re.compile(r"\b(?:dges|depolamali)\b")
 _EQUIPMENT = {equipment_presence(c): c.value for c in SiteEquipmentChoice}
 
 
 def _folded(text: str) -> str:
     stripped = _COMBINING.sub("", unicodedata.normalize("NFKD", text))
     return " ".join(stripped.casefold().replace("\u0131", "i").split())
+
+
+def _name_implies_storage(name: str | None) -> bool:
+    return bool(name and _STORAGE_NAME.search(_folded(name)))
 
 
 def _distance_km(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -57,11 +65,12 @@ def _distance_km(a: tuple[float, float], b: tuple[float, float]) -> float:
     return 2 * 6371.0088 * math.asin(math.sqrt(min(1.0, h)))
 
 
-def site_radius_km(
-    dc_mw: float | None, permitted_mw: float | None, fallback_dc_mw: float | None = None
-) -> float:
-    power = dc_mw or (permitted_mw * 1.3 if permitted_mw else None) or fallback_dc_mw or 1.0
-    return max(MIN_SITE_RADIUS_KM, SITE_RADIUS_FACTOR_KM * math.sqrt(max(power, 0.0)))
+def site_radius_km(dc_mw: float | None, permitted_mw: float | None) -> float:
+    """Allowed site radius derived strictly from the public record's own power."""
+    power = dc_mw or (permitted_mw * 1.3 if permitted_mw else None)
+    if not power or power <= 0:
+        return MIN_SITE_RADIUS_KM
+    return max(MIN_SITE_RADIUS_KM, SITE_RADIUS_FACTOR_KM * math.sqrt(power))
 
 
 def _card(placement: str) -> str:
@@ -152,9 +161,12 @@ class PublicRecordComparison:
     verdict: RecordVerdict
     facts: tuple[ComparedFact, ...]
     sources: tuple[str, ...]
+    check_yourself: tuple[str, ...] = ()
     other_workspaces: int = 0
     inverter_capacity_mw: float | None = None
     province: str | None = None
+    epias_card_state: EpiasCardState = ""
+    pending_replacement: dict[str, str] | None = None
     fingerprint: str = ""
 
     @property
@@ -167,7 +179,12 @@ class PublicRecordComparison:
             "eic": self.eic,
             "verdict": self.verdict,
             "compared": {f.key: f.audit_entry() for f in self.facts},
+            "check_yourself": list(self.check_yourself),
+            "inverter_capacity_mw": self.inverter_capacity_mw,
+            "province": self.province,
             "other_workspaces": self.other_workspaces,
+            "epias_card_state": self.epias_card_state,
+            "pending_replacement": self.pending_replacement,
         }
 
 
@@ -202,8 +219,22 @@ def _check_dc_power(k: KnownPlantFacts, s: _Submitted) -> ComparedFact:
 
 
 def _check_permitted_power(k: KnownPlantFacts, s: _Submitted) -> ComparedFact:
-    entry = s.row.export_limit_mw if s.row else None
-    ok = len(s.capacity_rows) == 1 and _close(entry, k.permitted_power_mw)
+    export = s.row.export_limit_mw if s.row and len(s.capacity_rows) == 1 else None
+    licence = s.regime.licence_power_mwe if s.regime and len(s.regime_rows) == 1 else None
+    multi_licence = len(s.regime_rows) > 1 and any(
+        r.licence_power_mwe is not None for r in s.regime_rows
+    )
+    if licence is not None and export is not None and not _close(licence, export):
+        entry: object = {"licence_power_mwe": licence, "export_limit_mw": export}
+    else:
+        entry = licence if licence is not None else export
+    ok = (
+        len(s.capacity_rows) == 1
+        and not multi_licence
+        and (export is not None or licence is not None)
+        and (export is None or _close(export, k.permitted_power_mw))
+        and (licence is None or _close(licence, k.permitted_power_mw))
+    )
     return ComparedFact(
         "permitted_power_mw", _status(k.permitted_power_mw is None, ok), k.permitted_power_mw, entry
     )
@@ -216,12 +247,7 @@ def _check_place(k: KnownPlantFacts, s: _Submitted) -> ComparedFact:
     dist = round(
         _distance_km((s.region.latitude, s.region.longitude), (k.latitude, k.longitude)), 3
     )
-    radius = round(
-        site_radius_km(
-            k.dc_capacity_mw, k.permitted_power_mw, s.row.dc_capacity_mw if s.row else None
-        ),
-        3,
-    )
+    radius = round(site_radius_km(k.dc_capacity_mw, k.permitted_power_mw), 3)
     return ComparedFact(
         "place",
         _status(False, dist <= radius),
@@ -321,6 +347,16 @@ FACT_CHECKS: tuple[Callable[[KnownPlantFacts, _Submitted], ComparedFact], ...] =
 )
 
 
+def _check_yourself_keys(
+    known: KnownPlantFacts, facts: tuple[ComparedFact, ...]
+) -> tuple[str, ...]:
+    by_key = {f.key: f.status for f in facts}
+    keys = [k for k in ("place", "permitted_power_mw") if by_key.get(k) == "missing_in_record"]
+    if by_key.get("site_equipment") == "missing_in_record" and _name_implies_storage(known.name):
+        keys.append("site_equipment")
+    return tuple(keys)
+
+
 def compare_public_record(
     region: Region,
     plant: Plant,
@@ -332,6 +368,9 @@ def compare_public_record(
     verified_eic: bool,
     registered_name: str = "",
     other_workspaces: int = 0,
+    review_round: int = 0,
+    epias_card_state: EpiasCardState = "",
+    pending_replacement: dict[str, str] | None = None,
 ) -> PublicRecordComparison | None:
     normalized = normalize_eic(eic)
     catalog = load_known_plants()
@@ -351,27 +390,33 @@ def compare_public_record(
         registered_name,
     )
     facts = tuple(check(known, sub) for check in FACT_CHECKS)
-    verdict: RecordVerdict = "differs" if any(f.status == "differs" for f in facts) else "agrees"
+    check_yourself = _check_yourself_keys(known, facts)
+    verdict: RecordVerdict = (
+        "differs"
+        if any(f.status == "differs" for f in facts)
+        else ("incomplete" if check_yourself else "agrees")
+    )
+    result = PublicRecordComparison(
+        as_of=catalog.as_of,
+        eic=known.eic,
+        verdict=verdict,
+        facts=facts,
+        sources=known.sources,
+        check_yourself=check_yourself,
+        other_workspaces=other_workspaces,
+        inverter_capacity_mw=sub.row.inverter_capacity_mw if sub.row else None,
+        province=known.province,
+        epias_card_state=epias_card_state,
+        pending_replacement=pending_replacement,
+    )
     digest_input = {
-        "as_of": catalog.as_of.isoformat(),
-        "eic": known.eic,
-        "verdict": verdict,
-        "compared": {f.key: f.audit_entry() for f in facts},
+        **result.audit_details(),
         "sources": list(known.sources),
+        "review_round": review_round,
     }
     fingerprint = hashlib.sha256(
         json.dumps(
             digest_input, cls=DjangoJSONEncoder, sort_keys=True, separators=(",", ":")
         ).encode()
     ).hexdigest()
-    return PublicRecordComparison(
-        as_of=catalog.as_of,
-        eic=known.eic,
-        verdict=verdict,
-        facts=facts,
-        sources=known.sources,
-        other_workspaces=other_workspaces,
-        inverter_capacity_mw=sub.row.inverter_capacity_mw if sub.row else None,
-        province=known.province,
-        fingerprint=fingerprint,
-    )
+    return replace(result, fingerprint=fingerprint)

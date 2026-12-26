@@ -4,6 +4,8 @@
     <h2 id="verdict-title" class="record-verdict-heading">
       {% if public_record.verdict == "agrees" %}
         <span class="badge badge--record-agrees">{% translate "Agrees with the public record" %}</span>
+      {% elif public_record.verdict == "incomplete" %}
+        <span class="badge badge--record-incomplete">{% translate "Record incomplete" %}</span>
       {% else %}
         <span class="badge badge--record-differs">{% blocktranslate count counter=public_record.differences|length %}Differs from the public record ({{ counter }}){% plural %}Differs from the public record ({{ counter }}){% endblocktranslate %}</span>
       {% endif %}
@@ -11,7 +13,11 @@
     <span class="row-meta">{% blocktranslate with day=public_record.as_of|date:"j M Y" %}Record: {{ day }}{% endblocktranslate %}</span>
   </div>
 
-  {% if public_record.verdict == "agrees" %}
+  {% if public_record.check_yourself_labels %}
+    <p class="record-check-line">{% blocktranslate with facts=public_record.check_yourself_labels|join:", " %}Not on record, check yourself: {{ facts }}.{% endblocktranslate %}</p>
+  {% endif %}
+
+  {% if public_record.verdict == "agrees" or public_record.verdict == "incomplete" %}
     <dl class="facts record-compact">
       {% for fact in public_record.compact_facts %}
         <div{% if fact.wide %} class="facts-wide"{% endif %}>
@@ -51,15 +57,16 @@
     {% if weather_approval %}
       <p class="row-meta" id="weather-approval-estimate">{% translate "Approving starts weather data and forecasts." %}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</p>
     {% endif %}
-    {% if production.approval_market_code %}
-      <p class="row-meta">{% translate "Production data comes automatically from EPİAŞ." %}</p>
-    {% elif production.eic %}
-      <p class="row-meta">{{ production.state }}</p>
-    {% endif %}
+    <p class="row-meta">{{ public_record.epias_line }}</p>
+    {% with pending=production.pending_replacement %}
+      {% if pending %}
+        <p class="row-meta">{% translate "Pending replacement (not part of this approval)" %} · {{ pending.code }} · {{ pending.state }}{% if pending.registered_name and pending.registered_name not in pending.state %} · {{ pending.registered_name }}{% endif %}</p>
+      {% endif %}
+    {% endwith %}
     <form method="post" class="form-actions">
       {% csrf_token %}
       {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}
-      <button type="submit" name="action" value="approve" class="btn btn--primary"{% if not can_approve %} disabled{% endif %}{% if approval_descriptions %} aria-describedby="{{ approval_descriptions }}"{% endif %}>{% translate "Approve" %}</button>
+      <button type="submit" name="action" value="approve" class="btn btn--primary"{% if not can_approve %} disabled{% endif %}{% if approval_descriptions %} aria-describedby="{{ approval_descriptions }}"{% endif %}>{% if public_record.verdict == "differs" %}{% translate "Approve despite the differences" %}{% else %}{% translate "Approve" %}{% endif %}</button>
     </form>
     {% if approval_refusal %}<p class="row-meta" id="approve-hint">{{ approval_refusal }}</p>{% endif %}
     {% if region.status == "pending" %}
@@ -70,6 +77,8 @@
           {% csrf_token %}
           <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
           <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
+          <input type="hidden" name="declaration" value="{{ action_form.declaration.value|default:'' }}">
+          <input type="hidden" name="public_record" value="{{ action_form.public_record.value|default:'' }}">
           <input type="hidden" name="{{ review_form.action.html_name }}" value="reject">
           <label class="field" for="reject-reason">{% translate "Reason shown to the customer" %}</label>
           <textarea id="reject-reason" name="{{ review_form.decision_reason.html_name }}" required rows="3" maxlength="500"></textarea>

@@ -73,6 +73,10 @@ _PUBLIC_RECORD_FACT_KEYS = frozenset(
     }
 )
 _PUBLIC_RECORD_STATUSES = frozenset({"agrees", "differs", "missing_in_record"})
+_PUBLIC_RECORD_VERDICTS = frozenset({"agrees", "differs", "incomplete"})
+_EPIAS_CARD_STATES = frozenset(
+    {"", "automatic", "awaiting_customer", "checking", "needs_check", "not_connected"}
+)
 
 
 def _valid_iso_date(value: object) -> bool:
@@ -95,16 +99,48 @@ def _valid_compared_fact(key: str, item: object) -> bool:
     )
 
 
+def _valid_optional_positive(value: object) -> bool:
+    return value is None or (
+        isinstance(value, int | float) and not isinstance(value, bool) and value > 0
+    )
+
+
+def _valid_pending_replacement(value: object) -> bool:
+    return value is None or (
+        isinstance(value, dict)
+        and value.keys() == {"code", "registered_name", "state"}
+        and all(isinstance(v, str) for v in value.values())
+    )
+
+
 def _public_record_audit(value: object) -> bool:
     return (
         isinstance(value, dict)
-        and value.keys() == {"as_of", "eic", "verdict", "compared", "other_workspaces"}
+        and value.keys()
+        == {
+            "as_of",
+            "eic",
+            "verdict",
+            "compared",
+            "check_yourself",
+            "inverter_capacity_mw",
+            "province",
+            "other_workspaces",
+            "epias_card_state",
+            "pending_replacement",
+        }
         and _valid_iso_date(value["as_of"])
         and isinstance(value["eic"], str)
         and re.fullmatch(EIC_PATTERN, value["eic"]) is not None
-        and value["verdict"] in ("agrees", "differs")
+        and value["verdict"] in _PUBLIC_RECORD_VERDICTS
+        and isinstance(value["check_yourself"], list)
+        and all(k in _PUBLIC_RECORD_FACT_KEYS for k in value["check_yourself"])
+        and _valid_optional_positive(value["inverter_capacity_mw"])
+        and (value["province"] is None or isinstance(value["province"], str))
         and type(value["other_workspaces"]) is int
         and value["other_workspaces"] >= 0
+        and value["epias_card_state"] in _EPIAS_CARD_STATES
+        and _valid_pending_replacement(value["pending_replacement"])
         and isinstance(value["compared"], dict)
         and value["compared"].keys() == _PUBLIC_RECORD_FACT_KEYS
         and all(_valid_compared_fact(k, item) for k, item in value["compared"].items())

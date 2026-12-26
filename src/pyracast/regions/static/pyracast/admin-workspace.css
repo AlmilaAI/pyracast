@@ -1579,6 +1579,14 @@ a.stat:hover {
     background: currentColor;
     transform: rotate(45deg);
 }
+.badge--record-incomplete {
+    border-color: var(--line);
+    background: var(--surface);
+    color: var(--ink);
+}
+.badge--record-incomplete::before {
+    background: transparent;
+}
 .badge--record-no_record {
     color: var(--muted);
 }
@@ -1596,8 +1604,15 @@ a.stat:hover {
 .record-verdict-panel--agrees {
     border-color: var(--success-line);
 }
+.record-verdict-panel--incomplete {
+    border-color: var(--line);
+}
 .record-verdict-panel--differs {
     border-color: var(--amber-220);
+}
+.record-check-line {
+    margin-bottom: 14px;
+    font-weight: 600;
 }
 .record-verdict-head {
     margin-bottom: 14px;

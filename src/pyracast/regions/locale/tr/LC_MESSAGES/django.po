@@ -789,6 +789,9 @@ msgstr ""
 msgid "Approve"
 msgstr "Onayla"
 
+msgid "Approve despite the differences"
+msgstr "Farklara rağmen onayla"
+
 msgid "Approve location change"
 msgstr "Konum değişikliğini onayla"
 
@@ -1793,6 +1796,11 @@ msgstr ""
 "santralin değerleri güncellenmedi. Sunucuda piyasa yanıtı denetimini "
 "çalıştırın ve santralin kapasitesini kontrol edin."
 
+msgid ""
+"EPİAŞ code check is still running; Pyracast will update this once EPİAŞ "
+"answers."
+msgstr "EPİAŞ kod kontrolü sürüyor; EPİAŞ yanıtlayınca Pyracast günceller."
+
 msgid "EPİAŞ connection"
 msgstr "EPİAŞ bağlantısı"
 
@@ -2166,6 +2174,9 @@ msgstr "Açık boşluk — geri çekilen veri tekrarlandı"
 
 msgid "Explicit gap — unavailable"
 msgstr "Açık boşluk — veri yok"
+
+msgid "Export limit"
+msgstr "İhracat sınırı"
 
 msgid "Export limit is not known."
 msgstr "Şebekeye veriş sınırı bilinmiyor."
@@ -3377,6 +3388,13 @@ msgstr "Sıradaki: %(day)s · %(clock)s"
 msgid "No"
 msgstr "Hayır"
 
+msgid ""
+"No EPİAŞ connection yet; production data starts once you connect the code or"
+" the customer uploads files."
+msgstr ""
+"Henüz EPİAŞ bağlantısı yok; kodu bağladığınızda veya müşteri dosya "
+"yüklediğinde üretim verisi gelir."
+
 msgid "No active EPİAŞ connection."
 msgstr "Etkin EPİAŞ bağlantısı yok."
 
@@ -3745,6 +3763,9 @@ msgstr "Aralık düzenine uymuyor"
 msgid "Not on record"
 msgstr "Kayıtta olmayan"
 
+msgid "Not on record, check yourself: %(facts)s."
+msgstr "Kayıtta yok, kendiniz bakın: %(facts)s."
+
 msgctxt "invoice"
 msgid "Not paid yet"
 msgstr "Henüz ödenmedi"
@@ -3963,6 +3984,9 @@ msgstr "Açık ama yalnızca bize geliyor"
 
 msgid "On-site equipment"
 msgstr "Sahadaki ekipman"
+
+msgid "On-site equipment (storage)"
+msgstr "Sahadaki ekipman (depolama)"
 
 #, python-format
 msgid "On: %(plants)s. Next email: %(next)s. To: %(people)s."
@@ -4594,6 +4618,20 @@ msgstr "Üretim verisi bağlantısı"
 msgid "Production data is missing on %(gap)s of %(days)s days."
 msgstr "%(days)s günün %(gap)s gününde üretim verisi eksik."
 
+msgid ""
+"Production data will not start automatically: check the EPİAŞ code in the "
+"details below (%(state)s)."
+msgstr ""
+"Üretim verisi kendiliğinden başlamaz: EPİAŞ kodunu aşağıdaki ayrıntılardan "
+"kontrol etmeniz gerekiyor (%(state)s)."
+
+msgid ""
+"Production data will not start automatically: the customer still needs to "
+"confirm the matched EPİAŞ plant."
+msgstr ""
+"Üretim verisi kendiliğinden başlamaz: müşterinin eşleşen EPİAŞ santralini "
+"onaylaması gerekiyor."
+
 msgid "Production file details updated"
 msgstr "Üretim dosyası bilgileri güncellendi"
 
@@ -4854,6 +4892,9 @@ msgstr "Alıcılar güncellendi."
 
 msgid "Reconnection pending"
 msgstr "Yeniden bağlantı bekleniyor"
+
+msgid "Record incomplete"
+msgstr "Kayıt eksik"
 
 msgid "Record opening balance statement"
 msgstr "Açılış bakiyesi beyanını kaydet"

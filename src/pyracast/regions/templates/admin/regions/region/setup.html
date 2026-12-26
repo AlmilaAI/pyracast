@@ -439,6 +439,8 @@
             {% csrf_token %}
             <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
             <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
+            <input type="hidden" name="declaration" value="{{ action_form.declaration.value|default:'' }}">
+            <input type="hidden" name="public_record" value="{{ action_form.public_record.value|default:'' }}">
             <input type="hidden" name="{{ review_form.action.html_name }}" value="reject">
             <label class="field" for="reject-reason">{% translate "Reason shown to the customer" %}</label>
             <textarea id="reject-reason" name="{{ review_form.decision_reason.html_name }}" required rows="3" maxlength="500"></textarea>

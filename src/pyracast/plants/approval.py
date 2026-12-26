@@ -23,7 +23,11 @@ from pyracast.accounts.models import Tenant, WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.metering.official_subscriptions import reconcile_subscriptions
 from pyracast.plants.capacity import details, plant_capacity, with_latest_capacity
-from pyracast.plants.known_plants.review import PublicRecordComparison, compare_public_record
+from pyracast.plants.known_plants.review import (
+    EpiasCardState,
+    PublicRecordComparison,
+    compare_public_record,
+)
 from pyracast.plants.models import (
     CONFIGURATION_PARAMETERS,
     Plant,
@@ -44,7 +48,14 @@ from pyracast.regions.models import (
     RegionLocationChangeRequest,
     RegionStatus,
 )
-from pyracast.regions.review import SETUP_CHANGED, require_seen_status, set_review_status
+from pyracast.regions.review import (
+    DECISION_UNAVAILABLE,
+    SETUP_CHANGED,
+    TRANSITIONS,
+    require_seen_status,
+    review_round_of,
+    set_review_status,
+)
 
 DECLARED_FIELDS = frozenset(CONFIGURATION_PARAMETERS)
 UNDECLARED_FIELDS = frozenset(
@@ -145,7 +156,12 @@ def _regime_fingerprint(plant: Plant) -> list[dict[str, object]] | None:
     return [regime_details(row) for row in loaded[1]]
 
 
-def fingerprint_of(rows: Declarations, *, market_code: ReviewedMarketCode | None = None) -> str:
+def fingerprint_of(
+    rows: Declarations,
+    *,
+    market_code: ReviewedMarketCode | None = None,
+    review_round: int | None = None,
+) -> str:
     """Hashes the values, not the rows holding them: equal values are an equal declaration."""
     values = [
         [
@@ -163,14 +179,21 @@ def fingerprint_of(rows: Declarations, *, market_code: ReviewedMarketCode | None
         ]
         for plant, record in rows
     ]
-    evidence = (values, market_code.audit_details() if market_code else None)
+    market = market_code.audit_details() if market_code else None
+    evidence: tuple[object, ...] = (
+        (values, market) if review_round is None else (values, market, review_round)
+    )
     return hashlib.sha256(json.dumps(evidence, cls=DjangoJSONEncoder).encode()).hexdigest()
 
 
 def declaration_fingerprint(
     region_id: int, *, market_code: ReviewedMarketCode | None = None
 ) -> str:
-    return fingerprint_of(declarations(region_id), market_code=market_code)
+    return fingerprint_of(
+        declarations(region_id),
+        market_code=market_code,
+        review_round=review_round_of(region_id),
+    )
 
 
 def _require_seen(region: Region, seen: ReviewSnapshot | None) -> None:
@@ -223,6 +246,9 @@ def public_record_from_records(
     market_code: ReviewedMarketCode | None,
     eic: str = "",
     other_workspaces: int = 0,
+    review_round: int = 0,
+    epias_card_state: EpiasCardState = "",
+    pending_replacement: dict[str, str] | None = None,
 ) -> PublicRecordComparison | None:
     if not records:
         return None
@@ -242,6 +268,9 @@ def public_record_from_records(
         verified_eic=market_code is not None,
         registered_name=market_code.registered_name if market_code is not None else "",
         other_workspaces=other_workspaces,
+        review_round=review_round,
+        epias_card_state=epias_card_state,
+        pending_replacement=pending_replacement,
     )
 
 
@@ -254,6 +283,8 @@ def approve_region(
     verified_market_code: ReviewedMarketCode | Literal[False] | None,
     review_eic: str = "",
     other_workspaces: int = 0,
+    epias_card_state: EpiasCardState = "",
+    pending_replacement: dict[str, str] | None = None,
     on_approved: ApprovalHook,
     on_before_approve: Callable[[Declarations], None] | None = None,
 ) -> bool:
@@ -272,13 +303,16 @@ def approve_region(
             return False
         if seen is not None:
             require_seen_status(region, seen.status)
+        if (region.status, RegionStatus.APPROVED) not in TRANSITIONS:
+            raise ConflictError(ErrorCode.CONFLICT, DECISION_UNAVAILABLE)
         locked_plants = list(
             Plant.objects.select_for_update(no_key=True).filter(region=region).order_by("pk")
         )
         plant_id = locked_plants[0].pk if locked_plants else None
         records = declarations(region.pk)
+        review_round = review_round_of(region.pk)
         if seen is not None and seen.declaration != fingerprint_of(
-            records, market_code=market_code
+            records, market_code=market_code, review_round=review_round
         ):
             raise ConflictError(ErrorCode.CONFLICT, DECLARATION_CHANGED)
         public_record = public_record_from_records(
@@ -287,6 +321,9 @@ def approve_region(
             market_code=market_code,
             eic=review_eic,
             other_workspaces=other_workspaces,
+            review_round=review_round,
+            epias_card_state=epias_card_state,
+            pending_replacement=pending_replacement,
         )
         current_record = public_record.fingerprint if public_record is not None else ""
         if (
@@ -397,7 +434,11 @@ def decide_review(
     *,
     reason: str,
     seen: ReviewSnapshot | None = None,
-    public_record: PublicRecordComparison | None = None,
+    verified_market_code: ReviewedMarketCode | None = None,
+    review_eic: str = "",
+    other_workspaces: int = 0,
+    epias_card_state: EpiasCardState = "",
+    pending_replacement: dict[str, str] | None = None,
 ) -> bool:
     require_platform_admin(actor)
     if decision not in ReviewDecision.values:
@@ -405,13 +446,39 @@ def decide_review(
     reason = review_reason(reason)
     target, action = DECISIONS[ReviewDecision(decision)]
     with transaction.atomic():
-        region = Region.objects.active().select_for_update().get(pk=region_id)
+        region = lock_approval_region(region_id)
         if region.status == target:
             return False
         _require_seen(region, seen)
+        if (region.status, target) not in TRANSITIONS:
+            raise ConflictError(ErrorCode.CONFLICT, DECISION_UNAVAILABLE)
         audit_details: dict[str, object] = {"reason": reason}
-        if action == AuditAction.REGION_REJECTED and public_record is not None:
-            audit_details["public_record"] = public_record.audit_details()
+        if action == AuditAction.REGION_REJECTED:
+            list(Plant.objects.select_for_update(no_key=True).filter(region=region).order_by("pk"))
+            records = declarations(region.pk)
+            review_round = review_round_of(region.pk)
+            public_record = public_record_from_records(
+                region,
+                records,
+                market_code=verified_market_code,
+                eic=review_eic,
+                other_workspaces=other_workspaces,
+                review_round=review_round,
+                epias_card_state=epias_card_state,
+                pending_replacement=pending_replacement,
+            )
+            if seen is not None:
+                if seen.declaration is not None and seen.declaration != fingerprint_of(
+                    records, market_code=verified_market_code, review_round=review_round
+                ):
+                    raise ConflictError(ErrorCode.CONFLICT, DECLARATION_CHANGED)
+                current_record = public_record.fingerprint if public_record is not None else ""
+                if (seen.public_record is not None and seen.public_record != current_record) or (
+                    public_record is not None and seen.public_record is None
+                ):
+                    raise ConflictError(ErrorCode.CONFLICT, PUBLIC_RECORD_CHANGED)
+            if public_record is not None:
+                audit_details["public_record"] = public_record.audit_details()
         _review_decision(actor, region, target, action, audit_details)
     return True
 

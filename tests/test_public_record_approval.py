@@ -14,21 +14,30 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import OutboundMail
+from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.directory_models import DirectoryScope
 from pyracast.metering.directory_reconcile import reconcile_pending_proposals
-from pyracast.metering.models import EpiasConnection
+from pyracast.metering.models import EpiasConnection, PlantCodeProposal
+from pyracast.metering.plant_codes import propose_code
 from pyracast.notifications.models import ReminderSchedule
-from pyracast.plants.approval import PUBLIC_RECORD_CHANGED
+from pyracast.plants.approval import PUBLIC_RECORD_CHANGED, decide_review, resubmit_region
 from pyracast.plants.capacity import CapacityArray, plant_capacity
 from pyracast.plants.known_plants import KnownPlantCatalog, load_known_plants
 from pyracast.plants.known_plants.review import (
+    MIN_SITE_RADIUS_KM,
     _entry_mounting,
     compare_public_record,
     site_radius_km,
 )
-from pyracast.plants.models import ArrayPlacement, MountKind, Plant, PlantConfiguration
-from pyracast.plants.regime import plant_regime
+from pyracast.plants.models import (
+    ArrayPlacement,
+    MountKind,
+    Plant,
+    PlantConfiguration,
+)
+from pyracast.plants.regime import CorrectRegime, plant_regime, save_regime
 from pyracast.platform_admin.plant_review import _fmt_fact_value, _fmt_licence, _fmt_mount
 from pyracast.regions.audit import _public_record_audit
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
@@ -597,13 +606,13 @@ def test_reject_records_single_audit_entry_with_what_was_compared() -> None:
     system = make_system(label="reject-pr")
     region, _ = _register_short_way(system, _hamal_payload(dc_capacity_mw=25.0))
     client, _ = verified_admin()
+    plant_url = reverse("admin:workspace_plant", args=(region.pk,))
+    reject_fields = form_fields(client.get(plant_url).content, "reject")
     decision_url = reverse("admin:workspace_decision", args=(region.pk,))
     resp = client.post(
         decision_url,
         {
-            "expected_revision": region.revision,
-            "expected_status": region.status,
-            "action": "reject",
+            **reject_fields,
             "decision_reason": "DC power does not match the licence.",
         },
     )
@@ -649,7 +658,7 @@ def test_next_waiting_plant_link_appears_after_approval_when_another_plant_waits
     assert reverse("admin:workspace_plant", args=(second_region.pk,)) in html
 
 
-def test_sparse_public_record_agrees_shows_inverter_and_lists_unrecorded_facts() -> None:
+def test_sparse_public_record_is_incomplete_names_missing_first_and_shows_inverter() -> None:
     system = make_system(label="sparse-pr")
     region, _ = _register_short_way(
         system,
@@ -673,15 +682,224 @@ def test_sparse_public_record_agrees_shows_inverter_and_lists_unrecorded_facts()
         },
     )
     client, _ = verified_admin()
+    queue_html = unescape(client.get(reverse("admin:workspace_plants")).content.decode())
+    assert "badge--record-incomplete" in queue_html
+    assert "Record incomplete" in queue_html
     html = unescape(
         client.get(reverse("admin:workspace_plant", args=(region.pk,))).content.decode()
     )
-    assert "Agrees with the public record" in html
-    assert "Not on record:" in html
-    assert "Location" in html
-    assert "Mounting" in html
-    assert "Inverter capacity (MW AC)" in html
+    assert "badge--record-incomplete" in html
+    assert "Record incomplete" in html
+    assert "Agrees with the public record" not in html
+    assert "Not on record, check yourself: Location, Licence power." in html
+    assert html.index("Not on record, check yourself:") < html.index("Inverter capacity (MW AC)")
     assert "5 MW AC" in html
+
+
+def test_storage_in_record_name_marks_record_incomplete_and_names_storage() -> None:
+    system = make_system(label="dges-pr")
+    region, _ = _register_short_way(
+        system,
+        {
+            "name": "Ho\u015fhaber DGES",
+            "latitude": 39.8908,
+            "longitude": 43.9573,
+            "mount_card": "ground_fixed",
+            "direction": "south",
+            "licence_choice": "licensed",
+            "seller": "aggregator",
+            "eic": "40W0000050140240",
+            "eic_registered_name": "HO\u015eHABER DGES",
+            "scheme": "yekdem",
+            "scheme_ends_on": "2036-12-31",
+            "dc_capacity_mw": 132.01,
+            "permitted_power_mw": 95.0,
+            "production_start": "2026-02-07",
+            "site_equipment": "none",
+        },
+    )
+    client, _ = verified_admin()
+    html = unescape(
+        client.get(reverse("admin:workspace_plant", args=(region.pk,))).content.decode()
+    )
+    assert "badge--record-incomplete" in html
+    assert "Record incomplete" in html
+    assert "Agrees with the public record" not in html
+    assert "Not on record, check yourself: On-site equipment (storage)." in html
+    assert "Not on record: Mounting." in html
+
+
+def test_site_radius_ignores_firm_typed_power_when_record_has_no_power(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system(label="radius-pr")
+    region, plant = _register_short_way(
+        system, _hamal_payload(dc_capacity_mw=10_000.0, latitude=39.1388)
+    )
+    catalog = load_known_plants()
+    hamal = replace(catalog.by_eic[HAMAL_EIC], dc_capacity_mw=None, permitted_power_mw=None)
+    patched = KnownPlantCatalog(
+        as_of=catalog.as_of,
+        by_eic=MappingProxyType({**catalog.by_eic, HAMAL_EIC: hamal}),
+    )
+    monkeypatch.setattr("pyracast.plants.known_plants.review.load_known_plants", lambda: patched)
+    assert site_radius_km(None, None) == MIN_SITE_RADIUS_KM
+    cap = plant_capacity(plant)
+    reg = plant_regime(plant)
+    assert cap is not None
+    assert reg is not None
+    comp = compare_public_record(
+        region, plant, plant.submission, cap[1], reg[1], eic=HAMAL_EIC, verified_eic=True
+    )
+    assert comp is not None
+    place = next(f for f in comp.facts if f.key == "place")
+    assert place.status == "differs"
+    assert place.extra is not None
+    assert place.extra["radius_km"] == MIN_SITE_RADIUS_KM
+    assert comp.verdict == "differs"
+
+
+def test_licence_power_mwe_is_compared_against_record_not_only_export_limit() -> None:
+    system = make_system(label="lic-power-pr")
+    region, plant = _register_short_way(system, _hamal_payload(permitted_power_mw=9.0))
+    loaded_reg = plant_regime(plant)
+    assert loaded_reg is not None
+    rev, rows = loaded_reg
+    row = rows[0]
+    save_regime(
+        Member(system.member),
+        system.tenant.pk,
+        region.pk,
+        plant.pk,
+        rev,
+        CorrectRegime(replace(row, licence_power_mwe=6.0)),
+    )
+    cap = plant_capacity(plant)
+    reg = plant_regime(plant)
+    assert cap is not None
+    assert reg is not None
+    comp = compare_public_record(
+        region, plant, plant.submission, cap[1], reg[1], eic=HAMAL_EIC, verified_eic=True
+    )
+    assert comp is not None
+    perm = next(f for f in comp.facts if f.key == "permitted_power_mw")
+    assert perm.status == "differs"
+    assert comp.verdict == "differs"
+
+
+def test_unaccepted_epias_proposal_and_pending_switch_in_card() -> None:
+    system = make_system(label="unaccepted-epias")
+    payload = _hamal_payload()
+    payload.pop("eic_registered_name")
+    region, plant = _register_short_way(system, payload)
+    client, operator = verified_admin()
+    url = reverse("admin:workspace_plant", args=(region.pk,))
+    html = unescape(client.get(url).content.decode())
+    assert "Production data comes automatically from EP\u0130A\u015e." not in html
+    assert "customer still needs to confirm" in html
+
+    # Live connection + waiting replacement proposal for another code must show on the card.
+    EpiasConnection.objects.create(
+        plant=plant,
+        eic=HAMAL_EIC,
+        provider_plant_id=90000,
+        settlement_plant_id=90000,
+        name="HAMAL GES",
+        connected_by=operator,
+    )
+    PlantCodeProposal.objects.filter(plant=plant).delete()
+    propose_code(
+        Member(system.member),
+        system.tenant.pk,
+        region.pk,
+        plant.pk,
+        VIRANSEHIR_EIC,
+        expected_version=workspace_code_state(plant).version,
+    )
+    html2 = unescape(client.get(url).content.decode())
+    assert "Production data comes automatically from EP\u0130A\u015e." in html2
+    assert "Pending replacement (not part of this approval)" in html2
+    assert VIRANSEHIR_EIC in html2
+
+
+def test_differs_approve_button_warns_despite_differences_in_en_and_tr() -> None:
+    system = make_system(label="diff-btn")
+    region, _ = _register_short_way(system, _hamal_payload(dc_capacity_mw=25.0))
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(region.pk,))
+    en_html = unescape(client.get(url, headers={"Accept-Language": "en"}).content.decode())
+    assert "Approve despite the differences" in en_html
+    tr_html = unescape(client.get(url, headers={"Accept-Language": "tr"}).content.decode())
+    assert "Farklara ra\u011fmen onayla" in tr_html
+
+
+def test_digest_blocks_stale_approval_on_other_workspace_or_new_round_and_blocks_stale_reject() -> (
+    None
+):
+    # 1. Another workspace takes the same EIC after tab opened -> approval refused.
+    s1 = make_system(label="stale-ws-1")
+    r1, _ = _register_short_way(s1, _hamal_payload())
+    client, admin = verified_admin()
+    url1 = reverse("admin:workspace_plant", args=(r1.pk,))
+    fields1 = form_fields(client.get(url1).content, "approve")
+    s2 = make_system(label="stale-ws-2")
+    _register_short_way(s2, _hamal_payload(), seed_directory=False)
+    resp1 = client.post(url1, {**fields1, "action": "approve"})
+    assert resp1.status_code == 400
+    assert Region.objects.get(pk=r1.pk).status == RegionStatus.PENDING
+
+    # 2. Rejected by B and resubmitted unchanged by firm -> A's old tab approval refused.
+    s3 = make_system(label="stale-round")
+    r3, _ = _register_short_way(s3, _hamal_payload(), seed_directory=False)
+    url3 = reverse("admin:workspace_plant", args=(r3.pk,))
+    fields3 = form_fields(client.get(url3).content, "approve")
+    decide_review(admin, r3.pk, "reject", reason="Need recheck.")
+    resubmit_region(Member(s3.member), s3.tenant.pk, r3.pk, expected_revision=r3.revision)
+    resp3 = client.post(url3, {**fields3, "action": "approve"})
+    assert resp3.status_code == 400
+    assert Region.objects.get(pk=r3.pk).status == RegionStatus.PENDING
+
+    # 3. Firm changes licence power after tab opened -> A's old tab rejection refused.
+    s4 = make_system(label="stale-reject")
+    r4, p4 = _register_short_way(s4, _hamal_payload(dc_capacity_mw=10.9), seed_directory=False)
+    url4 = reverse("admin:workspace_plant", args=(r4.pk,))
+    reject_fields = form_fields(client.get(url4).content, "reject")
+    loaded_reg = plant_regime(p4)
+    assert loaded_reg is not None
+    rev, rows = loaded_reg
+    save_regime(
+        Member(s4.member),
+        s4.tenant.pk,
+        r4.pk,
+        p4.pk,
+        rev,
+        CorrectRegime(replace(rows[0], licence_power_mwe=6.0)),
+    )
+    decision_url = reverse("admin:workspace_decision", args=(r4.pk,))
+    rej_resp = client.post(
+        decision_url,
+        {**reject_fields, "decision_reason": "Wrong capacity."},
+    )
+    assert rej_resp.status_code == 302
+    assert Region.objects.get(pk=r4.pk).status == RegionStatus.PENDING
+    assert not AuditEvent.objects.filter(region=r4, action=AuditAction.REGION_REJECTED).exists()
+
+
+def test_approval_event_records_inverter_capacity_and_card_facts() -> None:
+    system = make_system(label="audit-inv")
+    region, _ = _register_short_way(system, _hamal_payload(inverter_capacity_mw=10.0))
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_plant", args=(region.pk,))
+    fields = form_fields(client.get(url).content, "approve")
+    resp = client.post(url, {**fields, "action": "approve"})
+    assert resp.status_code == 302
+    event = AuditEvent.objects.get(region=region, action=AuditAction.REGION_APPROVED)
+    pr = event.details["public_record"]
+    assert pr["inverter_capacity_mw"] == 10.0
+    assert pr["province"] == "Sivas"
+    assert pr["check_yourself"] == []
+    assert pr["epias_card_state"] == "automatic"
+    assert pr["pending_replacement"] is None
 
 
 def test_mounting_and_formatting_edge_cases_and_audit_validator() -> None:

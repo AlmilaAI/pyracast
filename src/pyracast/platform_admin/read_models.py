@@ -667,6 +667,8 @@ def _pending_record_verdicts(
             result[region_id] = ("no_record", _("No record"), other_ws)
         elif comparison.verdict == "agrees":
             result[region_id] = ("agrees", _("Agrees with record"), other_ws)
+        elif comparison.verdict == "incomplete":
+            result[region_id] = ("incomplete", _("Record incomplete"), other_ws)
         else:
             count = len(comparison.differences)
             result[region_id] = (

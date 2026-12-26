@@ -232,6 +232,8 @@ class ReviewDecisionForm(forms.Form):
     weather_preview_token = forms.CharField(required=False, widget=forms.HiddenInput)
     expected_revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     expected_status = forms.ChoiceField(choices=RegionStatus.choices, widget=forms.HiddenInput)
+    declaration = forms.CharField(max_length=64, required=False, widget=forms.HiddenInput)
+    public_record = forms.CharField(max_length=64, required=False, widget=forms.HiddenInput)
     location_change_id = forms.IntegerField(min_value=1, required=False, widget=forms.HiddenInput)
     action = forms.ChoiceField(
         choices=tuple(
@@ -254,9 +256,13 @@ class ReviewDecisionForm(forms.Form):
     )
 
     def seen(self) -> ReviewSnapshot:
+        declaration = self.cleaned_data["declaration"] or None
+        public_record = self.cleaned_data["public_record"] if "public_record" in self.data else None
         return ReviewSnapshot(
             status=self.cleaned_data["expected_status"],
             revision=self.cleaned_data["expected_revision"],
+            declaration=declaration,
+            public_record=public_record,
         )
 
 

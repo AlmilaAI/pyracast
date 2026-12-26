@@ -35,15 +35,15 @@ console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/pyrac
   correction keeps the proposal and confirmation. After approval the dispatcher connects while confirmed
   evidence still matches; an existing connection continues until a switch succeeds.
 - One snapshot supplies the review page, declarations, market identity and public-record comparison
-  (`src/pyracast/plants/known_plants/review.py`). Approval rechecks all three under lock; any change
-  (including a renewed public record) refuses approval and displays the current evidence. Approval and
-  rejection record market identity and what was compared against the public record in one audit entry.
+  (`src/pyracast/plants/known_plants/review.py`). Approval and rejection recheck the full card digest under
+  lock (including other-workspace count and review round); any change refuses the decision and displays
+  current evidence. Both record market identity and what the card showed (inverter power included) in one
+  audit entry.
 - Waiting lists and the overview queue show each pending plant's public-record verdict (`Agrees with
-  record`, `Differs (N)` or `No record`). When a public record exists, the review page opens with that
-  verdict—compact figures when every recorded fact agrees (listing any unrecorded facts as `Not on record`)
-  or only differing items beside the record—and one primary `Approve` (`Onayla`) button, with full details
-  collapsed below. Approval never silently replaces the firm's figures. Without a record, the full review
-  page opens as before. After approval, a link opens the next waiting plant when one waits.
+  record`, `Record incomplete`, `Differs (N)` or `No record`). Records missing location, licence power or
+  storage when named `DGES`/`Depolamalı` read `Record incomplete` and list those facts first to check;
+  `Differs` rewords the press to `Approve despite the differences`. Full details stay collapsed below;
+  approval never silently replaces the firm's figures. After approval, a link opens the next waiting plant.
 - A live connection takes precedence; approval leaves open EIC proposals untouched.
 - A licence-and-sales declaration needs documentary evidence, a live market connection or (for first
   approval) an unrestricted local match even before confirmation; pending reconnection alone is
