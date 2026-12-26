@@ -14,7 +14,9 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import recipient_limit
 from pyracast.notifications.preparation import ProductionDays, prepare_delivery
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.notifications.stops import forecast_stop_url
 from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
+from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, configured, prepare_without_wait, ready
 
@@ -87,6 +89,9 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
         "The workspace administrators choose the send time, the updates and the recipients.\n"
         f"{settings.PYRACAST_PUBLIC_ORIGIN}/app/w/{region.tenant_id}/plants/{region.pk}/settings/"
         "?view=reminders"
+        "\n\nYou receive this email because Tenant added your address."
+        f"\nPrivacy notice: {settings.PYRACAST_PUBLIC_ORIGIN}/privacy/"
+        f"\nStop these emails: {forecast_stop_url(delivery)}"
     )
 
     def failing(name: str, context: dict[str, object]) -> str:
@@ -112,6 +117,7 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
             "format": "plain",
             "subject": "Site: no forecast for Wed 11 Nov · Tenant",
             "body": notice,
+            "stop_footer": True,
         }
         delivered = jobs.process_notification(delivery.pk, delivery.available_at)
         assert delivered
@@ -121,6 +127,7 @@ def test_a_broken_html_template_still_sends_the_same_frozen_plain_notice_on_retr
     assert [(message.subject, message.body) for message in messages] == [
         ("Site: no forecast for Wed 11 Nov · Tenant", notice)
     ] * 2
+    assert all(message.body.count(forecast_stop_url(delivery)) == 1 for message in messages)
     assert not any(getattr(message, "alternatives", None) for message in messages)
 
 
@@ -548,6 +555,7 @@ def test_open_loss_refresh_write_failure_before_sql_keeps_frozen_forecast(
     ],
 )
 def test_first_preparation_open_loss_failure_sends_ordinary_forecast_and_logs(
+    fixed_stop_token: None,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     failure_target: str,

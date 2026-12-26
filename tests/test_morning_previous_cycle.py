@@ -20,6 +20,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.openmeteo.client import OpenMeteoError
 from tests.support import morning as morning_support
 from tests.support.hosted_weather import recorded_history
+from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.morning import (
     AFTER,
     CATCH_UP,
@@ -79,6 +80,7 @@ def previous_record(morning: Morning) -> RunRecord:
 
 
 def test_last_window_uses_evening_icon_once_and_catch_up_preserves_the_sent_email(
+    fixed_stop_token: None,
     morning: Morning,
 ) -> None:
     setup_morning(morning)

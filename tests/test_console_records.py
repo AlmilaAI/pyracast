@@ -11,12 +11,19 @@ from django.utils import formats, timezone, translation
 from django.utils.html import escape
 
 from pyracast.accounts.authorization import Member
-from pyracast.accounts.models import SupportChange, SupportRead, UserLanguagePreference
+from pyracast.accounts.models import (
+    SupportChange,
+    SupportRead,
+    TermsAcceptance,
+    UserLanguagePreference,
+)
+from pyracast.accounts.terms import TERMS_VERSION
 from pyracast.api.permissions import ROUTE_POLICIES, TENANT, Access, resource_of
 from pyracast.incidents.models import StopDecision
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.notifications.stops import forecast_stop_url
 from pyracast.plants.models import (
     ForecastUpdateRefusalReason,
     IssueVersionReason,
@@ -43,7 +50,7 @@ from tests.support.support_visits import (
     support_headers,
     switch_editing,
 )
-from tests.support.workspace_screens import workspace_screens
+from tests.support.workspace_screens import client_for, workspace_screens
 
 pytestmark = pytest.mark.django_db(transaction=True)
 DOTLESS_I = "\N{LATIN SMALL LETTER DOTLESS I}"
@@ -597,9 +604,11 @@ VISIT_ACTIVITY = (
         "Tahmin aral\u0131ğ\u0131 kaydedildi",
     ),
 )
-NON_RECORDING_POSTS = {
+MEMBER_ONLY_POSTS = {
     ("POST", "terms"),
     ("POST", "regions/reminders/resume"),
+}
+NON_RECORDING_POSTS = {
     ("POST", "sites/location-check"),
     ("POST", "sites/preview"),
     ("POST", "regions/reminders/preview"),
@@ -617,9 +626,11 @@ def test_every_recorded_operation_has_its_own_console_words(language: str) -> No
         if route.startswith(TENANT) and policy.access in {Access.MEMBER, Access.ADMIN}
     }
     policy_pairs.add(("GET", "tenants"))
-    assert policy_pairs >= NON_RECORDING_POSTS
+    assert not (MEMBER_ONLY_POSTS & NON_RECORDING_POSTS)
+    excluded = MEMBER_ONLY_POSTS | NON_RECORDING_POSTS
+    assert policy_pairs >= excluded
     expected_pairs = {(method, resource) for method, resource, _, _ in VISIT_ACTIVITY}
-    assert expected_pairs == policy_pairs - NON_RECORDING_POSTS
+    assert expected_pairs == policy_pairs - excluded
     assert len(VISIT_ACTIVITY) == len(expected_pairs)
 
     client, visit = operator_in_visit(make_system().tenant)
@@ -722,6 +733,40 @@ def test_successful_checks_and_previews_do_not_record_a_change(
         response = client.post(path, payload, content_type="application/json", headers=headers)
         assert response.status_code == expected_status, response.content
         assert not SupportChange.objects.filter(visit=visit).exists()
+    delivery = NotificationDelivery.objects.get(schedule__region_id=screens.plant.region_id)
+    _, _, stop_token = forecast_stop_url(delivery).partition("#token=")
+    preview = client.post(
+        "/api/forecast-email/stop/preview/",
+        {"token": stop_token},
+        content_type="application/json",
+        headers=headers,
+    )
+    assert preview.status_code == 200
+    delivery.schedule.refresh_from_db()
+    assert delivery.schedule.stopped_recipients == []
+    assert not SupportChange.objects.filter(visit=visit).exists()
+
     observation.refresh_from_db()
     assert observation.is_current
     assert not observation.is_reverted
+
+
+def test_terms_acceptance_changes_the_members_record_outside_a_visit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    screens = workspace_screens(monkeypatch)
+    visitor, visit = operator_in_visit(screens.tenant)
+    editing_on(visitor, visit)
+    path = screens.base + "terms/"
+    payload = {"version": str(TERMS_VERSION)}
+    refused = visitor.post(
+        path, payload, content_type="application/json", headers=support_headers(visitor, visit)
+    )
+    assert refused.status_code == 403
+    assert not TermsAcceptance.objects.filter(account=screens.admin, version=TERMS_VERSION).exists()
+
+    admin = client_for(screens.admin)
+    assert admin.post(path, payload, content_type="application/json").status_code == 204
+    acceptance = TermsAcceptance.objects.get(account=screens.admin, version=TERMS_VERSION)
+    assert acceptance.way == "notice"
+    assert not SupportChange.objects.filter(visit=visit).exists()

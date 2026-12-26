@@ -17,6 +17,7 @@ from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.models import MethodIssue
+from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.method_email import stable_workbook as stable_workbook
 from tests.support.method_issues import fake_version
 from tests.support.morning import MINUTE, REFERENCE, TICK, Morning
@@ -87,7 +88,9 @@ def sent_message(when: datetime, region_id: int) -> tuple[dict[str, Any], int]:
 
 
 @pytest.mark.django_db(transaction=True, reset_sequences=True)
-def test_morning_issues_and_the_email_match_the_record(morning: Morning) -> None:
+def test_morning_issues_and_the_email_match_the_record(
+    morning: Morning, fixed_stop_token: None
+) -> None:
     morning.hold_previous()
     fake_version(morning.monkeypatch)
     morning.cycle(REFERENCE + TICK, deliver=False)
@@ -241,7 +244,7 @@ def _crossing_result(settings: LazySettings, order: str) -> dict[str, Any]:
 
 
 def test_partial_crossing_preserves_every_private_issue_and_mail_byte(
-    settings: LazySettings, stable_workbook: None
+    settings: LazySettings, stable_workbook: None, fixed_stop_token: None
 ) -> None:
     alone = _crossing_result(settings, "alone")
     for order in ("a-first", "b-first", "together"):
