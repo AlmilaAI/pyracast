@@ -1,0 +1,27 @@
+extends: substitution
+message: "Makine kalıbı '%s' kullanmayın -> %s"
+level: error
+ignorecase: true
+swap:
+  günümüzde: "Doğrudan santralin sorununu ve rakamını yazın"
+  sonuç olarak: "Bu girişi silin; kararı veya sonraki adımı doğrudan yazın"
+  unutmayın ki: "Bu kalıbı silin; kuralı doğrudan yazın"
+  önemli bir rol oynar: "Somut etkiyi TL, MWh veya süre olarak yazın"
+  önemli bir rol oynamaktadır: "Somut etkiyi TL, MWh veya süre olarak yazın"
+  büyük önem taşır: "Somut etkiyi TL, MWh veya süre olarak yazın"
+  büyük önem taşımaktadır: "Somut etkiyi TL, MWh veya süre olarak yazın"
+  kritik bir öneme sahip: "Neden önemli olduğunu tek rakamla yazın"
+  kapsamlı: "Neyi içerdiğini somut sayın veya bu sıfatı silin"
+  bilindiği üzere: "Bu girişi silin; olguyu doğrudan yazın"
+  şüphesiz: "Bu zarfı silin; ölçüm veya dayanak gösterin"
+  dikkat çekici: "Bu sıfatı silin; farkı rakamla gösterin"
+  son derece: "Bu pekiştirmeyi silin; gerçek değeri yazın"
+  öte yandan: "İki cümleyi bağlaçsız ayırın veya doğrudan karşılaştırın"
+  bu makalede: "Kendi metninden söz etmeyin; doğrudan yanıtla başlayın"
+  bu yazıda: "Kendi metninden söz etmeyin; doğrudan yanıtla başlayın"
+  kalması durumunda: "Fiil kullanın: 'kalırsa'"
+  olması durumunda: "Fiil kullanın: 'olursa'"
+  bulunması durumunda: "Fiil kullanın: 'bulunursa'"
+  aşması durumunda: "Fiil kullanın: 'aşarsa'"
+  yapılması halinde: "Fiil kullanın: 'yapılırsa'"
+  çıkması halinde: "Fiil kullanın: 'çıkarsa'"
