@@ -489,6 +489,23 @@ def test_next_sync_recovers_the_current_release(
     assert "last_error" not in state
 
 
+def test_the_next_sync_clears_what_a_killed_run_left_behind(
+    installed_root: Path, fake_server: FakeServer
+) -> None:
+    staging = installed_root / "releases/.staging-2-4711"
+    staging.mkdir()
+    (staging / "bundle.json").write_text("{", encoding="utf-8")
+    archive = installed_root / ".tmp/content-2-4711.tar.gz"
+    archive.parent.mkdir(exist_ok=True)
+    archive.write_bytes(b"half")
+
+    assert content_sync.sync(installed_root, fake_server.base_url) == 0
+
+    assert not staging.exists()
+    assert not archive.exists()
+    assert os.readlink(installed_root / "current") == "releases/1"
+
+
 @pytest.mark.parametrize(
     ("args", "status", "message"),
     [

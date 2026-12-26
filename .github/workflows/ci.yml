@@ -255,6 +255,10 @@ jobs:
         id: systemd
         if: *after-checkout
         run: systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer
+      - name: Install a content package through the shipped unit
+        id: content_unit
+        if: *after-checkout
+        run: sudo CI=true bash deploy/test-content-sync.sh
       - id: terraform
         if: *after-checkout
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -287,6 +291,7 @@ jobs:
           OUTCOME_release_recovery: ${{ steps.release_recovery.outcome }}
           OUTCOME_boot: ${{ steps.boot.outcome }}
           OUTCOME_systemd: ${{ steps.systemd.outcome }}
+          OUTCOME_content_unit: ${{ steps.content_unit.outcome }}
           OUTCOME_terraform: ${{ steps.terraform.outcome }}
           OUTCOME_terraform_fmt: ${{ steps.terraform_fmt.outcome }}
           OUTCOME_terraform_init: ${{ steps.terraform_init.outcome }}
@@ -294,6 +299,7 @@ jobs:
           PREREQUISITES: >-
             {"checkout": [], "actionlint": ["checkout"], "shellcheck": ["checkout"],
             "release_recovery": ["checkout"], "boot": ["checkout"], "systemd": ["checkout"],
+            "content_unit": ["checkout"],
             "terraform": ["checkout"], "terraform_fmt": ["terraform"],
             "terraform_init": ["terraform"], "terraform_validate": ["terraform_init"]}
         run: &report-step-outcomes |
