@@ -59,9 +59,9 @@
   `market_response_changed` until resolved or one day passes.
 
 ## Production plans
-- A missing market-unit match is checked again daily, without an alert or a console review step.
-  Searches stopped by a provider failure also return daily. They share the day's catalogues and yield
-  to morning collection. Ambiguous identities require review.
+- A missing market-unit match is checked again daily in spare market capacity, without an alert
+  or a console review step. Searches share the day's catalogues. Searches stopped by a provider
+  failure also return daily. Ambiguous identities require review.
 - Plant/unit EICs keep links across renumbering and reconnection while every intervening local
   revision holds them, regardless of timestamps. Dated manual links win and check dated catalogues
   on save/read; misses pass, ambiguity/failure blocks, contradictions block save or mask covered

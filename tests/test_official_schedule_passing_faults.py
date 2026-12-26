@@ -17,8 +17,13 @@ from pyracast.epias import (
     EpiasScheduleUnit,
 )
 from pyracast.metering import official_schedules
+from pyracast.metering.directory_models import DirectoryRefresh, DirectoryScope
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.market_priority import DISCOVERY, PLAN
+from pyracast.metering.market_directory import (
+    request_directory_refresh,
+    run_market_directory_refresh,
+)
+from pyracast.metering.market_priority import DIRECTORY, DISCOVERY, PLAN
 from pyracast.metering.models import (
     OfficialScheduleJob,
     OfficialScheduleMapping,
@@ -41,7 +46,7 @@ from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
 from pyracast.plants.models import Plant
 from tests.support.api import verified_admin
 from tests.support.domain import NOW, System
-from tests.support.metering import connect
+from tests.support.metering import FixtureClient, connect
 from tests.support.official_schedule import automatic_mapping
 from tests.support.official_schedule_jobs import (
     MIDNIGHT,
@@ -271,7 +276,7 @@ def test_a_failed_link_search_returns_after_a_day(
     assert search(NOW + DAY) == ("succeeded", "")
 
 
-def test_unmatched_plants_share_a_daily_search_after_due_plans(
+def test_unmatched_plants_share_a_daily_search_after_plans_and_directory_refresh(
     planted: tuple[System, Plant],
     provider: OnceEmpty,
     monkeypatch: pytest.MonkeyPatch,
@@ -312,12 +317,20 @@ def test_unmatched_plants_share_a_daily_search_after_due_plans(
     daily = OfficialScheduleJob.objects.create(
         mapping=mapping, target_date=TODAY + DAY, available_at=next_day, retry_until=next_day + DAY
     )
+    request_directory_refresh((DirectoryScope.REALTIME,), next_day)
+    directory = DirectoryRefresh.objects.get(scope=DirectoryScope.REALTIME)
+    monkeypatch.setattr(provider, "list_plants", FixtureClient().list_plants)
     provider.retrieved_at = next_day
     enqueue_discovery(next_day)
     assert reserve(next_day) == (PLAN, daily.pk)
     assert not run_official_schedule_discovery(jobs[0].pk, now=next_day)
     assert provider.calls == []
     assert run_official_schedule_job(daily.pk, now=next_day)
+    provider.calls.clear()
+    assert reserve(next_day) == (DIRECTORY, directory.pk)
+    assert not run_official_schedule_discovery(jobs[0].pk, now=next_day)
+    assert provider.calls == []
+    assert run_market_directory_refresh(directory.pk, now=next_day, client=provider)
     provider.calls.clear()
     for job in jobs:
         assert reserve(next_day) == (DISCOVERY, job.pk)

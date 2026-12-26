@@ -25,6 +25,7 @@ from pyracast.metering.market_admission import (
     request_scope,
 )
 from pyracast.metering.market_priority import (
+    DISCOVERY_PRIORITY,
     ExtraLiveDue,
     due,
     mark_market_served,
@@ -192,7 +193,7 @@ def _claim_private(job_id: int, now: datetime, token: UUID) -> DiscoveryLease | 
         take(job, EpiasJobStatus.RUNNING, now, ACTORS[DISCOVERY_ACTOR].lease)
         job.lease_token = token
         job.save()
-        mark_market_served(DISCOVERY_ACTOR, job_id, 2, now)
+        mark_market_served(DISCOVERY_ACTOR, job_id, DISCOVERY_PRIORITY, now)
         return DiscoveryLease(
             job.pk,
             revision.pk,
@@ -347,10 +348,14 @@ def actionable_discovery_jobs(now: datetime) -> QuerySet[ScheduleDiscoveryJob]:
         Q(connection_revision__isnull=True) | verified_by(OuterRef("connection_revision_id")),
         plant_id=OuterRef("connection_revision__connection__plant_id"),
     )
-    return due_discoveries(now).filter(
-        ~Exists(covered),
-        connection_revision__in=_revisions(),
-        connection_revision__connection__plant__region__tenant__is_internal=False,
+    return (
+        due_discoveries(now)
+        .exclude(last_error=OfficialScheduleDiscoveryError.UNMATCHED)
+        .filter(
+            ~Exists(covered),
+            connection_revision__in=_revisions(),
+            connection_revision__connection__plant__region__tenant__is_internal=False,
+        )
     )
 
 

@@ -405,7 +405,7 @@ def deliver_official_schedule(job_id: int, *, extra_live_due: ExtraLiveDue | Non
 def due_official_collections(now: datetime) -> QuerySet[OfficialScheduleJob]:
     discoveries_due = ScheduleDiscoveryJob.objects.filter(
         due(now), connection_revision__connection__plant__region__tenant__is_internal=False
-    )
+    ).exclude(last_error=OfficialScheduleDiscoveryError.UNMATCHED)
     return OfficialScheduleJob.objects.filter(
         due(now),
         delivery_days_open(now),
