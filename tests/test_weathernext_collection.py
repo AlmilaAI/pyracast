@@ -377,7 +377,7 @@ def test_numbers_of_the_evening_under_the_name_of_dawn_are_asked_again(
     service.light = {"39.05": OTHER_LIGHT}
     deliver(DAWN_RUN)
 
-    assert CentreRun.objects.get(starts_at=DAWN_RUN.starts_at).gap == ""
+    assert CentreRun.objects.get(starts_at=DAWN_RUN.starts_at, gap="").road == "paid"
 
 
 @pytest.mark.parametrize("change", ["a point more", "a point less"])
@@ -399,7 +399,7 @@ def test_numbers_of_the_evening_are_known_by_the_points_that_both_runs_hold(
 
     service.light["39.05"] = OTHER_LIGHT
     deliver(DAWN_RUN)
-    assert CentreRun.objects.get(starts_at=DAWN_RUN.starts_at).gap == ""
+    assert CentreRun.objects.filter(gap="").get(starts_at=DAWN_RUN.starts_at).gap == ""
 
 
 @pytest.mark.parametrize("damage", [{"content": b"damaged"}, {"layout": {"points": None}}])
@@ -414,7 +414,9 @@ def test_a_damaged_run_of_the_evening_does_not_keep_that_of_dawn_out(
 
     deliver(DAWN_RUN)
 
-    assert values(CentreRun.objects.get(starts_at=DAWN_RUN.starts_at)) == [list(OTHER_LIGHT)]
+    assert values(CentreRun.objects.filter(gap="").get(starts_at=DAWN_RUN.starts_at)) == [
+        list(OTHER_LIGHT)
+    ]
     assert "centre_run_not_compared" in pyracast_logs.text
 
 
@@ -454,8 +456,8 @@ def test_runs_are_wanted_from_their_usual_hour_and_past_starts_with_dawn() -> No
     past, _ = weathernext_runs(DAY - timedelta(days=1))
     assert wanted(_on_the_25th("01:09")) == [EVENING_RUN, past]
     assert wanted(_on_the_25th("01:10")) == [DAWN_RUN, EVENING_RUN, past]
-    assert wanted(_on_the_25th("07:09")) == [DAWN_RUN, EVENING_RUN, past]
-    assert wanted(_on_the_25th("07:10")) == [BID_RUN, DAWN_RUN, EVENING_RUN, past]
+    assert wanted(_on_the_25th("07:09")) == [DAWN_RUN, past]
+    assert wanted(_on_the_25th("07:10")) == [BID_RUN, DAWN_RUN, past]
 
 
 @pytest.mark.parametrize("wrong", [None, -1, 1501, 1601, "40"])
@@ -555,7 +557,13 @@ def test_a_refusal_of_this_address_leaves_the_road_of_the_morning_open(
     deliver(DAWN_RUN)
 
     assert not CentreRun.objects.exists()
-    assert pyracast_logs.text.count("centre_run_not_read") == 1
+    assert (
+        sum(
+            "centre_run_not_read" in line and "road=paid" in line
+            for line in pyracast_logs.text.splitlines()
+        )
+        == 1
+    )
     assert f"code={code}" in pyracast_logs.text
     receipt = WeatherReceipt.objects.get()
     assert (receipt.outcome, receipt.http_status) == (code, refusal.status_code)
@@ -622,3 +630,27 @@ def test_nothing_is_asked_without_a_key(
 
     assert service.requests == []
     assert not CentreRun.objects.exists()
+
+
+def test_live_points_outside_the_box_use_the_paid_road(
+    service: WeatherNextService, files: Files
+) -> None:
+    open_point_feed(35.2, 33.3, "Europe/Istanbul", DAWN)
+    files.there = True
+    deliver(DAWN_RUN)
+    assert CentreRun.objects.get(road="google").layout["points"] == [[39.05, 35.05]]
+    assert CentreRun.objects.get(road="paid").layout["points"] == [[35.2, 33.3]]
+    [request] = [item for item in service.requests if item.url.path == "/v1/ensemble"]
+    assert request.url.params["latitude"] == "35.2"
+
+
+def test_a_replaced_bid_run_is_kept_as_a_gap(
+    files: Files, service: WeatherNextService, at: Callable[[datetime], None]
+) -> None:
+    now = _on_the_25th("08:40")
+    at(now)
+    service.notes = [note_of(Run(Source.WEATHERNEXT, BID_RUN.starts_at + timedelta(hours=6)))]
+    deliver(BID_RUN)
+    assert CentreRun.objects.get().gap == "missing"
+    deliver(BID_RUN)
+    assert files.asked == [BID_RUN]

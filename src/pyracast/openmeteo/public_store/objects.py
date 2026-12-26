@@ -80,6 +80,7 @@ class _Part:
     body: bytes
     size: int
     version: str
+    generation: datetime | None
 
 
 class StoreObjects:
@@ -98,7 +99,6 @@ class StoreObjects:
         )
         self._started = monotonic()
         self._changes: set[datetime | None] = set()
-        self._generations: set[datetime | None] = set()
         # The first part read of each object, which fixes its size and version.
         self._held: dict[str, _Part] = {}
         self._requests = 0
@@ -112,11 +112,8 @@ class StoreObjects:
             changes = {change for change in self._changes if change}
             return max(changes) if changes and None not in self._changes else None
 
-    @property
-    def newest_generation(self) -> datetime | None:
-        with self._counting:
-            generations = {generation for generation in self._generations if generation is not None}
-            return max(generations) if generations and None not in self._generations else None
+    def generation(self, path: str) -> datetime | None:
+        return self._held[path].generation
 
     def document(self, path: str) -> object:
         try:
@@ -224,7 +221,6 @@ class StoreObjects:
         with self._counting:
             self.bytes += len(body)
             self._changes.add(changed)
-            self._generations.add(_generation_at(response))
         place = re.fullmatch(
             r"bytes ([0-9]+)-[0-9]+/([0-9]+)", response.headers.get("Content-Range", "")
         )
@@ -232,7 +228,7 @@ class StoreObjects:
         # Only a strong tag, which is quoted and has no prefix, can hold the next reads to one file.
         if place is None or not served.startswith('"'):
             raise unreadable()
-        return _Part(int(place[1]), body, int(place[2]), served)
+        return _Part(int(place[1]), body, int(place[2]), served, _generation_at(response))
 
 
 def _changed_at(response: httpx.Response) -> datetime | None:

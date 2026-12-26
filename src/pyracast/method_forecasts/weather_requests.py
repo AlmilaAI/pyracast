@@ -78,7 +78,7 @@ class DatabaseExchangeMeter:
             raise OpenMeteoError("live_priority", retryable=True)
         if self.usage == Usage.SATELLITE_BACKFILL and morning_forecast_active(now, LEASE):
             raise OpenMeteoError("live_priority", retryable=True)
-        if self.request_points is not None and update_windows(now, PROVIDER_REQUEST):
+        if self.usage == Usage.ENTRY and update_windows(now, PROVIDER_REQUEST):
             raise OpenMeteoError("live_priority", retryable=True)
         decision = self.admit(service, spec, now)
         if isinstance(decision, str):
@@ -114,7 +114,7 @@ class PendingExchange:
                     receipt.usage_class == Usage.SATELLITE_BACKFILL
                     and morning_forecast_active(now, LEASE)
                 )
-                or (self.meter.request_points is not None and update_windows(now, PROVIDER_REQUEST))
+                or (receipt.usage_class == Usage.ENTRY and update_windows(now, PROVIDER_REQUEST))
             ):
                 result = "live_priority"
             final = self.meter.clock()
@@ -184,7 +184,9 @@ def centre_run_meter(
 ) -> DatabaseExchangeMeter:
     # Low priority would yield to the morning's work, which can last through the only hours in
     # which a run is there.
-    return DatabaseExchangeMeter(access, Usage.MORNING, timezone.now, purpose, points)
+    return DatabaseExchangeMeter(
+        access, Usage.ENTRY if points is not None else Usage.MORNING, timezone.now, purpose, points
+    )
 
 
 def diagnostic_meter(access: Access, clock: Callable[[], datetime]) -> DatabaseExchangeMeter:

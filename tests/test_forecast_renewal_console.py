@@ -577,3 +577,14 @@ def test_the_span_of_a_press_stays_within_one_request(
     renew_all(client)
     request = RetrospectiveRequest.objects.get()
     assert (request.first_day, request.last_day) == (DAYS[2], DAYS[4])
+
+
+def test_missing_centre_history_releases_a_point_after_two_days(
+    monkeypatch: pytest.MonkeyPatch, client: Client
+) -> None:
+    _, plant, facts = retrospective_plant(monkeypatch)
+    complete = NOW - timedelta(days=2)
+    weather_feed(plant, entry_complete_at=complete, recent_entry_complete_at=complete)
+    stored(facts, DAYS[0])
+    assert "Weather data for this location is still arriving" not in plant_page(client, plant)
+    assert "Renew the forecasts of all plants" in operations(client)

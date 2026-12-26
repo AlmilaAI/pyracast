@@ -34,6 +34,11 @@ CELL = PLAIN[39.4, 33.8]
 FAILED, UNREADABLE = "provider_request_failed", "invalid_provider_schema"
 
 
+@pytest.fixture(autouse=True)
+def clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(weathernext_files, "_now", lambda _: last_use(RUN) - timedelta(hours=1))
+
+
 @pytest.fixture
 def files(monkeypatch: pytest.MonkeyPatch) -> WeatherNextFiles:
     # Several parts of an object, as of the real ones.
@@ -56,16 +61,21 @@ def test_publication_is_the_latest_file_generation(files: WeatherNextFiles) -> N
     newest = last_use(RUN) - timedelta(hours=2, microseconds=876)
     files.generations = dict.fromkeys(files.objects, int(newest.timestamp() * 1_000_000) - 999)
     files.generations[files.hour(13)] += 999
+    meta = next(path for path in files.objects if path.endswith("/zarr.json"))
+    files.generations[meta] = int(last_use(RUN).timestamp() * 1_000_000) + 1
     assert _read().published_at == newest
 
 
-def test_a_late_box_is_refused_after_one_header_and_no_bulk_data(files: WeatherNextFiles) -> None:
-    files.generations[files.hour(1)] = int(last_use(RUN).timestamp() * 1_000_000) + 1
+def test_a_late_box_is_refused_after_one_header_and_no_bulk_data(
+    files: WeatherNextFiles, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(weathernext_files, "_now", lambda _: datetime(2026, 12, 27, tzinfo=UTC))
+    files.generations[files.hour(1)] = int(
+        datetime(2026, 12, 26, 1, tzinfo=UTC).timestamp() * 1_000_000
+    )
     with pytest.raises(OpenMeteoError, match="weathernext_written_late"):
         roads.read_run(RUN, Road.GOOGLE, [], seconds=60)
-    assert [
-        (request.url.path.lstrip("/"), request.headers["Range"]) for request in files.requests
-    ] == [
+    assert [(req.url.path.lstrip("/"), req.headers["Range"]) for req in files.requests] == [
         (files.hour(1), "bytes=0-63"),
     ]
 
@@ -79,8 +89,6 @@ def test_every_point_has_the_cell_and_whole_watts_of_the_paid_service(
         for number, cell in enumerate(cells.values())
     }
     files = serve(monkeypatch, WeatherNextFiles(RUN, light))
-    answered_at: list[datetime] = []
-    files.before_answer = lambda _: answered_at.append(datetime.now(UTC))
 
     content = _read(*cells)
 
@@ -92,7 +100,7 @@ def test_every_point_has_the_cell_and_whole_watts_of_the_paid_service(
     assert content.per_unit == 1
     # The store does not say when it wrote, so the run counts from the end of its reading.
     assert content.published_at is not None
-    assert answered_at[-1] <= content.published_at <= datetime.now(UTC)
+    assert content.published_at == last_use(RUN) - timedelta(hours=1)
     assert content.layout == {
         "points": [list(point) for point in cells],
         "hours_end_utc": list(range(1, 25)),
@@ -172,13 +180,13 @@ def test_an_hour_replaced_between_two_reads_is_refused(files: WeatherNextFiles) 
         {"attributes": NOTE["attributes"] | {"add_offset": 10.0}},
     ],
 )
-def test_a_changed_note_is_refused_before_any_hour_is_asked(
+def test_a_changed_note_is_refused_after_the_first_header(
     files: WeatherNextFiles, change: dict[str, object]
 ) -> None:
     files.write_note(NOTE | change)
 
     assert _failure() == UNREADABLE
-    assert len(files.requests) == 1
+    assert len(files.requests) == 2
 
 
 def test_hours_counted_from_another_start_are_refused(files: WeatherNextFiles) -> None:
@@ -217,3 +225,19 @@ def test_light_in_the_night_tells_of_another_place_or_hour(files: WeatherNextFil
 
     files.replace(files.hour(20), globe({CELL: 40.0}))
     assert _failure() == UNREADABLE
+
+
+def test_an_archived_box_without_generation_stops_before_other_files(
+    files: WeatherNextFiles, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(weathernext_files, "_now", lambda _: last_use(RUN) + timedelta(hours=1))
+    with pytest.raises(OpenMeteoError, match="invalid_provider_schema"):
+        roads.read_run(RUN, Road.GOOGLE, [], seconds=60)
+    assert len(files.requests) == 1
+
+
+@pytest.mark.parametrize("generation", [1, 1797990000000, 1900000000000000])
+def test_implausible_generations_are_refused(files: WeatherNextFiles, generation: int) -> None:
+    files.generations[files.hour(1)] = generation
+    with pytest.raises(OpenMeteoError, match="invalid_provider_schema"):
+        _read()

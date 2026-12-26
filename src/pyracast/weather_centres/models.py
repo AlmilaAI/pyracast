@@ -15,7 +15,7 @@ class CentreRun(models.Model):
         choices=[(source.value, source.name) for source in Source]
     )
     starts_at = models.DateTimeField()
-    part = models.PositiveIntegerField(default=0)
+    part = models.PositiveIntegerField(default=0, db_default=0)
     # The UTC day whose forecast the run is read for.
     day = models.DateField()
     gap = models.CharField(max_length=10, choices=Gap, blank=True, default="")

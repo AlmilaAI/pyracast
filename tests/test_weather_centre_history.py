@@ -1,5 +1,6 @@
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
@@ -7,12 +8,24 @@ import httpx
 import numpy as np
 import pytest
 from django.conf import LazySettings
+from django.db import connection
 from django.utils import timezone
 
 from pyracast.forecast_method.contract import Site
-from pyracast.hosted_weather.models import WeatherReceipt
+from pyracast.hosted_weather.capacity import capacity
+from pyracast.hosted_weather.models import Usage, WeatherReceipt, WeatherService, WeatherUsage
 from pyracast.method_forecasts.centre_weather import RecordedRuns, pins_of, read_source, sources_of
-from pyracast.openmeteo.client import OpenMeteoError, open_client
+from pyracast.method_forecasts.weather_requests import centre_run_meter
+from pyracast.openmeteo.access import Mode, configured_access
+from pyracast.openmeteo.client import (
+    Endpoint,
+    ExchangeKind,
+    ExchangeMeter,
+    ExchangeOutcome,
+    ExchangeSpec,
+    OpenMeteoError,
+    open_client,
+)
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.weather_centres import collection, point_history
 from pyracast.weather_centres.models import CentreRun, WeatherNextBox
@@ -32,9 +45,11 @@ from pyracast.weather_centres.runs import (
     weathernext_runs,
 )
 from pyracast.weather_centres.values import packed
-from tests.support.centre_weather import keep
+from tests.support.centre_weather import keep, stored_run
 from tests.support.method_issues import open_point_feed
+from tests.support.retrospective import retrospective_plant
 from tests.support.weather_centres import deliver
+from tests.support.weather_loads import weather_feed
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -182,9 +197,16 @@ def test_a_weather_point_halfway_between_cells_uses_the_float32_grid(store: Stor
 def test_a_pinned_point_keeps_its_evening_values_after_a_dawn_part_arrives(store: Store) -> None:
     approve(A)
     site = Site(*A, 0)
-    [evening] = keep(site, EVENING)
+    evening = stored_run(site, EVENING, 0.75)
+    evening.published_at = last_look(DAY) + timedelta(hours=1)
+    evening.save()
     CentreRun.objects.create(
-        source=Source.WEATHERNEXT, starts_at=DAWN.starts_at, day=DAY, gap="missing", read_at=NOW
+        source=Source.WEATHERNEXT,
+        starts_at=DAWN.starts_at,
+        day=DAY,
+        gap="missing",
+        read_at=NOW,
+        layout={"points": [B]},
     )
     before = read_source(Source.WEATHERNEXT, site, DAY, DAY, known_at=NOW)
     assert before.runs == [evening]
@@ -309,7 +331,7 @@ def test_paid_clouds_batch_ordered_points_and_recovery_never_pays_for_them_twice
     assert receipt is not None
     assert (receipt.estimated_weight, receipt.usage_class, receipt.possible_transmission) == (
         Decimal("2"),
-        "morning",
+        "history_entry",
         True,
     )
     row = CentreRun.objects.get(part=0)
@@ -364,3 +386,253 @@ def test_paid_clouds_keep_gaps_for_invalid_or_incomplete_answers(
     gap = CentreRun.objects.exclude(gap="").get()
     assert gap.layout["points"] == ([list(A)] if damage == "missing" else [list(A), list(B)])
     assert CentreRun.objects.filter(gap="").exists() == (damage == "missing")
+
+
+def test_archive_keeps_a_run_finished_late_on_its_own_day(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(A)
+    original = box_of(DAWN)
+
+    monkeypatch.setattr(
+        collection,
+        "read_apart",
+        lambda *_args, **_kwargs: replace(
+            original, published_at=last_look(DAY) + timedelta(hours=3)
+        ),
+    )
+    deliver(DAWN)
+    reading = read_source(Source.WEATHERNEXT, Site(*A, 0), DAY, DAY, known_at=NOW)
+    assert reading.runs[0].starts_at == DAWN.starts_at
+    history = read_source(
+        Source.WEATHERNEXT, Site(*A, 0), DAY, DAY + timedelta(days=1), known_at=NOW
+    )
+    assert not history.runs
+
+
+def test_archive_does_not_ask_for_weather_next_before_the_first_day(store: Store) -> None:
+    approve(A)
+    deliver(weathernext_runs(date(2026, 8, 28))[0])
+    assert not store.asked
+
+
+def test_unavailable_cloud_run_applies_to_later_points(
+    store: Store, settings: LazySettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings.PYRACAST_OPENMETEO_API_KEY = "test-cloud-history"
+    approve(A)
+    run = cloud_run(DAY - timedelta(days=1))
+    store.gaps[run] = NOT_READY
+    calls: list[tuple[object, ...]] = []
+
+    def absent(*args: object) -> None:
+        calls.append(args)
+        raise OpenMeteoError("provider_run_unavailable", retryable=False)
+
+    monkeypatch.setattr(collection, "read_paid_clouds", absent)
+    deliver(run)
+    approve(B)
+    deliver(run)
+    assert len(calls) == 1
+    assert CentreRun.objects.get().gap == "missing"
+
+
+def test_legacy_in_time_rows_keep_teaching_when_a_new_point_is_cut(store: Store) -> None:
+    legacy_points = [(37.80, 34.46), (36.90, 34.74)]
+    legacy = []
+    for part, point in enumerate(legacy_points):
+        approve(point)
+        row = (
+            keep(Site(*point, 0), EVENING)[0]
+            if not part
+            else stored_run(Site(*point, 0), EVENING, 0.75)
+        )
+        if part:
+            row.part = part
+            row.save()
+        legacy.append(row)
+    approve(B)
+    deliver(DAWN)
+    for point, row in zip(legacy_points, legacy, strict=True):
+        reading = read_source(
+            Source.WEATHERNEXT, Site(*point, 0), DAY, DAY + timedelta(days=1), known_at=NOW
+        )
+        assert reading.runs == [row]
+    assert read_source(Source.WEATHERNEXT, Site(*B, 0), DAY, DAY, known_at=NOW).runs
+
+
+def test_missing_paid_key_is_logged_instead_of_escaping(
+    store: Store, settings: LazySettings, pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    settings.DEBUG = False
+    settings.PYRACAST_OPENMETEO_API_KEY = ""
+    approve(A)
+    run = cloud_run(DAY - timedelta(days=1))
+    store.gaps[run] = NOT_READY
+    deliver(run)
+    assert "code=paid_mode_required" in pyracast_logs.text
+
+
+def test_an_archive_turn_keeps_more_than_one_run(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(A)
+    previous = cloud_run(DAY - timedelta(days=1))
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter(()))
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 2)
+    collection.deliver_centre_run(CLOUDS.job, paid_meter=centre_run_meter)
+    assert store.asked[previous] == 1
+
+
+def test_a_legacy_insert_without_part_still_creates_part_zero() -> None:
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO weather_centres_centrerun
+                (source, starts_at, day, gap, road, read_at, seconds,
+                 downloaded_bytes, layout, sha256)
+            VALUES (%s, %s, %s, 'missing', '', %s, 0, 0, '{}', '')
+            RETURNING part
+            """,
+            [Source.WEATHERNEXT, DAWN.starts_at, DAY, NOW],
+        )
+        assert cursor.fetchone() == (0,)
+
+
+def test_a_missing_archive_can_still_arrive_after_the_last_look(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(A)
+    now = last_look(DAY) + timedelta(hours=1)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    store.gaps[DAWN] = NOT_READY
+    deliver(DAWN)
+    assert not CentreRun.objects.exists()
+
+    now += timedelta(hours=3)
+    store.gaps.clear()
+    deliver(DAWN)
+    assert CentreRun.objects.get().road == "google"
+
+
+def test_a_global_gap_from_an_earlier_release_is_not_asked_again(store: Store) -> None:
+    approve(A)
+    CentreRun.objects.create(
+        source=Source.WEATHERNEXT, starts_at=DAWN.starts_at, day=DAY, gap="missing", read_at=NOW
+    )
+    deliver(DAWN)
+    deliver(EVENING)
+    assert store.asked == {EVENING: 1}
+
+
+def test_stopped_points_are_not_asked_for(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, plant, _ = retrospective_plant(monkeypatch)
+    weather_feed(plant, status="stopped")
+    approve(A)
+    deliver(CLOUDS)
+    assert CentreRun.objects.get().layout["points"] == [list(A)]
+
+
+def test_archive_clouds_cannot_spend_the_morning_reserve(
+    store: Store, settings: LazySettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings.PYRACAST_OPENMETEO_API_KEY = "test-cloud-history"
+    service = WeatherService.objects.get(mode="paid")
+    assert service.active_terms is not None
+    guard = capacity(service, service.active_terms, NOW).guard
+    WeatherUsage.objects.create(
+        service=service,
+        utc_date=NOW.date(),
+        usage_class=Usage.ENTRY,
+        calls=guard,
+        billed_weight=guard,
+    )
+    approve(A)
+    run = cloud_run(DAY - timedelta(days=1))
+    store.gaps[run] = NOT_READY
+    paid_requests: list[httpx.Request] = []
+
+    def exchange(request: httpx.Request) -> httpx.Response:
+        paid_requests.append(request)
+        return _paid_answer(run, [A])
+
+    monkeypatch.setattr(
+        paid_clouds, "open_client", lambda _, **kw: open_client(httpx.MockTransport(exchange), **kw)
+    )
+    deliver(run)
+
+    assert not paid_requests
+    assert not WeatherReceipt.objects.exists()
+    spec = ExchangeSpec(Mode.PAID, Endpoint.ENSEMBLE, ExchangeKind.ENSEMBLE, "/v1/ensemble", 1, 24)
+    charge = centre_run_meter(configured_access()).prepare(spec, NOW)
+    charge.before_send()
+    charge.finish(ExchangeOutcome(status_code=200), NOW)
+    assert WeatherReceipt.objects.get().usage_class == Usage.MORNING
+
+
+@pytest.mark.parametrize("live_due", [False, True])
+def test_history_turn_yields_to_a_live_run_or_its_time_limit(
+    store: Store, monkeypatch: pytest.MonkeyPatch, live_due: bool
+) -> None:
+    approve(A)
+    elapsed = [0.0]
+    live = morning_run(DAY + timedelta(days=1))
+    monkeypatch.setattr(collection, "monotonic", lambda: elapsed[0])
+    monkeypatch.setattr(
+        collection,
+        "_wanted",
+        lambda *_: iter((live,)) if live_due and store.asked else iter(()),
+    )
+
+    def first(*args: object, **kwargs: float) -> ReadRun:
+        elapsed[0] = 1 if live_due else 101
+        assert args[0] == CLOUDS
+        return store(CLOUDS, Road.AWS, [A], seconds=kwargs["seconds"])
+
+    monkeypatch.setattr(collection, "read_apart", first)
+    collection.deliver_centre_run(CLOUDS.job, paid_meter=centre_run_meter)
+    assert store.asked == {CLOUDS: 1}
+
+
+def test_a_settled_absence_stays_global_after_a_worker_crash(
+    store: Store, settings: LazySettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings.PYRACAST_OPENMETEO_API_KEY = "test-cloud-history"
+    run = cloud_run(DAY - timedelta(days=1))
+    store.gaps[run] = NOT_READY
+    approve(A)
+
+    def interrupted(
+        run: Run, points: object, access: object, meter: ExchangeMeter, now: Callable[[], datetime]
+    ) -> None:
+        spec = ExchangeSpec(
+            Mode.PAID, Endpoint.SINGLE_RUNS, ExchangeKind.SINGLE_RUNS, "/v1/forecast", 3, 72
+        )
+        exchange = meter.prepare(spec, now())
+        exchange.before_send()
+        exchange.finish(
+            ExchangeOutcome(status_code=400, error_code="provider_run_unavailable"), now()
+        )
+        raise SystemExit
+
+    monkeypatch.setattr(collection, "read_paid_clouds", interrupted)
+    with pytest.raises(SystemExit):
+        deliver(run)
+    approve(B)
+    deliver(run)
+    assert CentreRun.objects.get().layout == {}
+    deliver(run)
+    assert WeatherReceipt.objects.count() == 1
+
+
+def test_an_already_dispatched_archive_run_gets_its_turn(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approve(A)
+    live = morning_run(DAY + timedelta(days=1))
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter((live,)))
+
+    collection.deliver_centre_run(CLOUDS.job, paid_meter=centre_run_meter)
+
+    assert store.asked == {CLOUDS: 1}

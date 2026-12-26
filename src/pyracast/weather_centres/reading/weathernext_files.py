@@ -19,7 +19,7 @@ from pyracast.openmeteo.public_store.hours import rounded
 from pyracast.openmeteo.public_store.objects import StoreObjects, unreadable
 
 from ..runs import HOUR, Run, last_use
-from .content import Content, axis
+from .content import Content
 
 HOURS = 24
 _LEADS, _ROWS, _COLUMNS = 360, 1801, 3600
@@ -55,6 +55,7 @@ _CLEAR_OF_THE_HORIZON_DEGREES = 10
 # The model leaves one or two W/m² in the night.
 _MOST_NIGHT_LIGHT = 10
 WRITTEN_LATE = "weathernext_written_late"
+_now = datetime.now
 
 
 def _check_note(objects: StoreObjects, folder: str) -> None:
@@ -119,9 +120,15 @@ def box_cell(latitude: float, longitude: float) -> tuple[int, int] | None:
     return None
 
 
-def _reject_late(run: Run, published: datetime | None) -> None:
-    if published is not None and published > last_use(run):
+def _publication(run: Run, written: datetime | None, now: datetime) -> datetime | None:
+    if written is None:
+        if now >= last_use(run):
+            raise unreadable()
+    elif not run.starts_at <= written <= now:
+        raise unreadable()
+    elif written > datetime.combine(run.day, time(), UTC):
         raise OpenMeteoError(WRITTEN_LATE, retryable=False)
+    return written
 
 
 def _follows_the_sun(
@@ -145,45 +152,37 @@ def read_weathernext_files(
     # The first array ends an hour after the run's start.
     ends = range(1, HOURS + 1)
     paths = [f"{folder}/{_FIELD}/c/{run.hours_to(end) - 1}/0/0" for end in ends]
-    if points:
-        _check_note(objects, folder)
-    size = _packed_bytes(objects, paths[0], _ROWS * _COLUMNS * _VALUE_BYTES)
-    _reject_late(run, objects.newest_generation)
-    if not points:
-        _check_note(objects, folder)
-    # The hours are written in no order, so each is asked for before the first is read.
-    sizes = [
-        size,
-        *(_packed_bytes(objects, path, _ROWS * _COLUMNS * _VALUE_BYTES) for path in paths[1:]),
-    ]
-    published = objects.newest_generation
-    _reject_late(run, published)
+    size = _ROWS * _COLUMNS * _VALUE_BYTES
+    sizes, written = [], []
+    for hour, path in enumerate(paths):
+        sizes.append(_packed_bytes(objects, path, size))
+        written.append(_publication(run, objects.generation(path), _now(UTC)))
+        if hour == 0:
+            _check_note(objects, folder)
+    published = (
+        max(value for value in written if value is not None) if None not in written else None
+    )
+
     layout: dict[str, object] = {"hours_end_utc": list(ends)}
-    if not points:
-        points = [
-            (round(row / 10 - 90, 1), column / 10)
-            for row in range(_FIRST_ROW, _LAST_ROW + 1)
-            for column in range(_FIRST_COLUMN, _LAST_COLUMN + 1)
-        ]
-        layout.update(
-            latitudes=axis(35.8, 0.1, BOX_SHAPE[1]),
-            longitudes=axis(25.6, 0.1, BOX_SHAPE[2]),
-        )
-    else:
-        layout["points"] = [list(point) for point in points]
-    rows, columns = np.array([_cell(*point) for point in points]).T
+    places = points or ((35.8, 25.6), (39.0, 35.0), (42.3, 45.0))
+    rows, columns = np.array([_cell(*point) for point in places]).T
     count = (int(rows.max()) + 1) * _COLUMNS * _VALUE_BYTES
-    light = np.empty((len(points), HOURS), np.float32)
+    light = np.empty((len(places), HOURS), np.float32)
+    box = np.empty(BOX_SHAPE, np.float32) if not points else None
     for hour, (path, size) in enumerate(zip(paths, sizes, strict=True)):
         globe = np.frombuffer(_front(objects, path, size, count), "<f4").reshape(-1, _COLUMNS)
         light[:, hour] = globe[rows, columns] / np.float32(HOUR.total_seconds())
-    if not _follows_the_sun(light, run, points):
+        if box is not None:
+            box[hour] = globe[
+                _FIRST_ROW : _LAST_ROW + 1, _FIRST_COLUMN : _LAST_COLUMN + 1
+            ] / np.float32(HOUR.total_seconds())
+    if not _follows_the_sun(light, run, places):
         raise unreadable()
-    if "points" not in layout:
-        light = light.T.reshape(BOX_SHAPE)
+    if points:
+        layout["points"] = [list(point) for point in points]
     return Content(
-        rounded(light, 1),
+        rounded(light if box is None else box, 1),
         layout,
-        published or datetime.now(UTC),
+        published or _now(UTC),
         per_unit=1,
     )

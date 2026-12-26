@@ -1882,7 +1882,7 @@
   ["weather_centres_centrerun", "gap", "5", "character varying(10)", "0", "true", "", "", "", "pg_catalog.default", "", "x", ""],
   ["weather_centres_centrerun", "id", "1", "bigint", "0", "true", "", "d", "", "", "", "p", ""],
   ["weather_centres_centrerun", "layout", "12", "jsonb", "0", "true", "", "", "", "", "", "x", ""],
-  ["weather_centres_centrerun", "part", "15", "integer", "0", "true", "", "", "", "", "", "p", ""],
+  ["weather_centres_centrerun", "part", "15", "integer", "0", "true", "0", "", "", "", "", "p", ""],
   ["weather_centres_centrerun", "published_at", "7", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
   ["weather_centres_centrerun", "read_at", "9", "timestamp with time zone", "0", "true", "", "", "", "", "", "p", ""],
   ["weather_centres_centrerun", "road", "6", "character varying(6)", "0", "true", "", "", "", "pg_catalog.default", "", "x", ""],

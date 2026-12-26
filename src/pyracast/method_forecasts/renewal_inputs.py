@@ -1,7 +1,7 @@
 """The stored weather and forecasts that decide which past days can be renewed."""
 
 from collections.abc import Collection, Mapping
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from django.db.models import Q
@@ -22,22 +22,21 @@ def weather_points(now: datetime, *, point: Point | None = None) -> dict[Point, 
     if point is not None:
         feeds = feeds.filter(latitude=point[0], longitude=point[1])
     entered = {
-        (latitude, longitude): complete is not None
+        (latitude, longitude): complete
         for latitude, longitude, complete in feeds.values_list(
             "latitude", "longitude", "entry_complete_at"
         )
     }
-    missing = missing_history_points(
-        now,
-        {
-            (float(latitude), float(longitude))
-            for (latitude, longitude), ready in entered.items()
-            if ready
-        },
-    )
+    waiting = {
+        (float(latitude), float(longitude))
+        for (latitude, longitude), complete in entered.items()
+        if complete is not None and now < complete + timedelta(days=2)
+    }
+    missing = missing_history_points(now, waiting)
     return {
-        (latitude, longitude): ready and (float(latitude), float(longitude)) not in missing
-        for (latitude, longitude), ready in entered.items()
+        (latitude, longitude): complete is not None
+        and (float(latitude), float(longitude)) not in missing
+        for (latitude, longitude), complete in entered.items()
     }
 
 
