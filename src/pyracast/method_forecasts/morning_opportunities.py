@@ -26,7 +26,7 @@ from pyracast.hosted_weather.models import (
 from pyracast.hosted_weather.models import (
     MorningOpportunityStatus as Status,
 )
-from pyracast.hosted_weather.roads import open_road
+from pyracast.hosted_weather.roads import open_road, roads_in_use
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
 from pyracast.openmeteo.access import ROADS, Access, Mode, Road
 from pyracast.openmeteo.access import configured_access as configured_access
@@ -162,16 +162,19 @@ def _restore_misses(
 
 
 def _road_at(mode: Mode, cutoff: datetime) -> Road:
-    """The road that was open at the cutoff; the first one when a refusal closed them all."""
+    """The road that was open at the cutoff; the first one in use when a refusal closed them all."""
+    roads = roads_in_use(mode)
     refused = set(
         WeatherIncident.objects.filter(
             Q(resolved_at__isnull=True) | Q(resolved_at__gt=cutoff),
-            service__mode__in=ROADS[mode],
+            service__mode__in=roads,
             kind__in=ACCESS_CODES,
             opened_at__lte=cutoff,
         ).values_list("service__mode", flat=True)
     )
-    return next((road for road in ROADS[mode] if road not in refused), ROADS[mode][0])
+    return next(
+        (road for road in roads if road not in refused), roads[0] if roads else ROADS[mode][0]
+    )
 
 
 def _feedback_at(row: MorningOpportunity, point: Point, cutoff: datetime, *, clamped: bool) -> None:
@@ -191,7 +194,7 @@ def _feedback_at(row: MorningOpportunity, point: Point, cutoff: datetime, *, cla
             until=Max("retry_after_until")
         )["until"]
     else:
-        road = open_road(mode, Endpoint.SINGLE_RUNS)
+        road = open_road(mode, Endpoint.SINGLE_RUNS, cutoff)
         service = WeatherService.objects.get(mode=road)
         row.blocked_until = (
             service.rate_limited_until

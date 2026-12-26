@@ -13,6 +13,7 @@ from pyracast.hosted_weather.models import (
     WeatherHistoryStop,
     WeatherPointSpend,
     WeatherPurchaseAttempt,
+    WeatherReceipt,
 )
 from pyracast.hosted_weather.rechecks import (
     ABSENCE,
@@ -22,7 +23,9 @@ from pyracast.hosted_weather.rechecks import (
     grace_end,
     next_history_trial_at,
 )
+from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, next_open_road
 from pyracast.hosted_weather.withdrawals import coverage_without
+from pyracast.openmeteo.access import Mode, Road
 
 from .weather_history_state import PENDING_FIELDS, clear_pending, point_fields
 
@@ -113,6 +116,17 @@ _EXTENSION_FIELDS = (
 )
 
 
+def another_history_road_open(
+    feed: WeatherFeed, attempt: WeatherPurchaseAttempt, now: datetime
+) -> bool:
+    road = (
+        WeatherReceipt.objects.filter(attempt=attempt)
+        .values_list("service__mode", flat=True)
+        .first()
+    )
+    return bool(road and next_open_road(Mode(feed.mode), Road(road), HISTORY_ENDPOINT, now))
+
+
 def _extension_response(
     feed: WeatherFeed, spend: WeatherPointSpend, attempt: WeatherPurchaseAttempt, recheck: bool
 ) -> DeliveryOutcome:
@@ -122,6 +136,8 @@ def _extension_response(
         return DeliveryOutcome.NEUTRAL
     if result == AttemptOutcome.UNSUPPORTED_REQUEST:
         stop_extension(spend, WeatherHistoryStop.REQUEST_REFUSED, now)
+    elif result == AttemptOutcome.RATE_LIMITED and another_history_road_open(feed, attempt, now):
+        return DeliveryOutcome.NEUTRAL
     elif result in UNANSWERED:
         fail_extension(spend, unanswered_reason(result), now, attempt.retry_after_until)
     elif result == AttemptOutcome.STORED_USABLE or (

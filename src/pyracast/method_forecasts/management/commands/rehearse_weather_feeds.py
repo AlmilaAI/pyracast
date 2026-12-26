@@ -24,7 +24,9 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import DAY, HistoryItem, candidate_days
 from pyracast.hosted_weather.points import coordinate_decimal_sql
+from pyracast.hosted_weather.roads import primary_road
 from pyracast.local_time import local_day_bounds
+from pyracast.openmeteo.access import Mode
 from pyracast.operator_commands import operator
 from pyracast.plants.capacity import current_capacity, history_start
 from pyracast.plants.measurements import select_plant_meter
@@ -160,19 +162,21 @@ def rehearsal(now: datetime) -> dict[str, object]:
         )
     if total > budget.remaining:
         stops.append("monthly allowance")
-    service = WeatherService.objects.select_related("active_terms").get(mode="paid")
+    service = WeatherService.objects.select_related("active_terms").get(
+        mode=primary_road(Mode.PAID)
+    )
     terms = service.active_terms
     incidents = list(
-        WeatherIncident.objects.filter(status="open")
+        WeatherIncident.objects.filter(status="open", service__in_use=True)
         .order_by("pk")
         .values("id", "service__mode", "kind", "scope", "scope_key", "generation", "opened_at")
     )
     if incidents:
         stops.append("open weather incidents")
-    if not terms or terms.monthly_allowance is None:
+    if not terms or (terms.monthly_allowance is None and terms.free_per_day is None):
         stops.append("missing monthly allowance")
     room = capacity(service, terms, now) if terms else None
-    if room and room.operations <= 0:
+    if room and terms and terms.monthly_allowance is not None and room.operations <= 0:
         stops.append("no operational capacity")
     ambiguous = WeatherUsage.objects.filter(
         service=service, utc_date__range=(now.date() - timedelta(days=31), now.date())

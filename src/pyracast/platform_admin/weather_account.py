@@ -19,6 +19,7 @@ from pyracast.method_forecasts.weather_accounts import (
     AccountStep,
     record_weather_opening_balance,
     resolve_weather_incident,
+    set_paid_weather_in_use,
     set_weather_unverified_exposure,
     update_weather_terms,
     weather_account,
@@ -56,6 +57,14 @@ STEPS = {
         "accepts the same key."
     ),
     AccountStep.RESOLVE_INCIDENT: gettext_lazy("Resolve the open incident below."),
+}
+FREE_RESTORE = gettext_lazy(
+    "Check the free host access. It returns by itself once the service accepts a request again."
+)
+WINDOWS = {
+    "minute": gettext_lazy("Last minute"),
+    "hour": gettext_lazy("Last hour"),
+    "day": gettext_lazy("Last 24 hours"),
 }
 CHOICES = {
     "quota_exceeded": ("quota_renewal", "capacity_available"),
@@ -169,7 +178,13 @@ class Resolution(forms.Form):
     )
 
 
+class PaidRoadSwitch(forms.Form):
+    expected_revision = forms.IntegerField(widget=forms.HiddenInput)
+    in_use = forms.BooleanField(required=False, widget=forms.HiddenInput)
+
+
 ACTIONS: dict[str, tuple[type[forms.Form], Callable[..., bool | None]]] = {
+    "set_paid_weather_road": (PaidRoadSwitch, set_paid_weather_in_use),
     "save_weather_terms": (Terms, update_weather_terms),
     "save_weather_opening": (Opening, record_weather_opening_balance),
     "save_weather_unverified_exposure": (Exposure, set_weather_unverified_exposure),
@@ -192,12 +207,18 @@ def save_account(request: HttpRequest, action: str) -> HttpResponse:
                     "review current incidents."
                 )
             else:
-                text = (
-                    _("Weather incident #%(generation)s resolved.")
-                    % {"generation": form.cleaned_data["expected_generation"]}
-                    if action == "resolve_weather_incident"
-                    else _("Weather account updated.")
-                )
+                if action == "resolve_weather_incident":
+                    text = _("Weather incident #%(generation)s resolved.") % {
+                        "generation": form.cleaned_data["expected_generation"]
+                    }
+                elif action == "set_paid_weather_road":
+                    text = (
+                        _("Paid weather road switched on.")
+                        if form.cleaned_data["in_use"]
+                        else _("Paid weather road switched off.")
+                    )
+                else:
+                    text = _("Weather account updated.")
                 messages.success(request, text, extra_tags=HISTORY_ANCHOR)
                 return redirect(reverse("admin:workspace_settings", fragment=HISTORY_ANCHOR))
     else:
@@ -210,40 +231,53 @@ def panel(now: datetime) -> dict[str, Any]:
     data: dict[str, Any] = weather_account(now)
     terms = data["terms"]
     revision = {"expected_revision": data["revision"]}
-    data["forms"] = [
-        (
-            "save_weather_terms",
-            _("Update verified provider terms"),
-            _("Save verified terms"),
-            Terms(
-                auto_id="terms_%s",
-                initial={
-                    "expected_version": terms.version,
-                    "monthly_allowance": terms.monthly_allowance,
-                    "reset_day": terms.reset_day,
-                    "reset_hour_utc": terms.reset_hour_utc,
-                    "max_processing_slots": terms.max_processing_slots,
-                    "max_pending_queue": terms.max_pending_queue,
-                    "weight_rules": {"base_variables": 10, "base_hours": 336, **terms.weight_rules},
-                },
+    data["switch_form"] = PaidRoadSwitch(
+        auto_id="paid_road_%s",
+        initial=revision | {"in_use": not data["paid_in_use"]},
+    )
+    data["free_windows"] = [row | {"label": WINDOWS[row["window"]]} for row in data["free_windows"]]
+    data["forms"] = (
+        [
+            (
+                "save_weather_terms",
+                _("Update verified provider terms"),
+                _("Save verified terms"),
+                Terms(
+                    auto_id="terms_%s",
+                    initial={
+                        "expected_version": terms.version,
+                        "monthly_allowance": terms.monthly_allowance,
+                        "reset_day": terms.reset_day,
+                        "reset_hour_utc": terms.reset_hour_utc,
+                        "max_processing_slots": terms.max_processing_slots,
+                        "max_pending_queue": terms.max_pending_queue,
+                        "weight_rules": {
+                            "base_variables": 10,
+                            "base_hours": 336,
+                            **terms.weight_rules,
+                        },
+                    },
+                ),
             ),
-        ),
-        (
-            "save_weather_opening",
-            _("Record opening balance statement"),
-            _("Save opening balance"),
-            Opening(auto_id="opening_%s", initial=revision),
-        ),
-        (
-            "save_weather_unverified_exposure",
-            _("Unverified prior exposure buffer (weight)"),
-            _("Save unverified buffer"),
-            Exposure(
-                auto_id="exposure_%s",
-                initial=revision | {"unverified_opening_weight": data["buffer"]},
+            (
+                "save_weather_opening",
+                _("Record opening balance statement"),
+                _("Save opening balance"),
+                Opening(auto_id="opening_%s", initial=revision),
             ),
-        ),
-    ]
+            (
+                "save_weather_unverified_exposure",
+                _("Unverified prior exposure buffer (weight)"),
+                _("Save unverified buffer"),
+                Exposure(
+                    auto_id="exposure_%s",
+                    initial=revision | {"unverified_opening_weight": data["buffer"]},
+                ),
+            ),
+        ]
+        if data["paid_in_use"]
+        else []
+    )
     resolutions = []
     for incident in data["incidents"]:
         form = Resolution(
@@ -258,5 +292,10 @@ def panel(now: datetime) -> dict[str, Any]:
             del form.fields["remedy_note"]
         resolutions.append((incident, KINDS[incident.kind], form))
     data["resolutions"] = resolutions
-    data["to_do"] = STEPS.get(data["next_step"], "")
+    step = data["next_step"]
+    data["to_do"] = (
+        FREE_RESTORE
+        if step == AccountStep.RESTORE_ACCESS and not data["paid_in_use"]
+        else STEPS.get(step, "")
+    )
     return data

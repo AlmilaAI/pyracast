@@ -635,11 +635,15 @@ def test_pages_outside_docs_have_no_word_ceiling() -> None:
         assert _size_problem(document, page) is None
 
 
-def test_deployment_sets_the_required_weather_key_before_checking_secrets() -> None:
+def test_deployment_documents_the_optional_weather_key_before_checking_secrets() -> None:
     deployment = (ROOT / "docs/DEPLOYMENT.md").read_text(encoding="utf-8")
     setup = deployment.split("### 2. Add secrets\n", 1)[1].split("### ", 1)[0]
     command = "uv run --locked python deploy/host_secrets.py"
-    assert f"{command} create\n{command} set PYRACAST_OPENMETEO_API_KEY\n{command} check" in setup
+    assert (
+        f"{command} create\n"
+        f"# Optional (paid road): {command} set PYRACAST_OPENMETEO_API_KEY\n"
+        f"{command} check" in setup
+    )
 
 
 def test_every_named_top_directory_is_a_repository_directory() -> None:

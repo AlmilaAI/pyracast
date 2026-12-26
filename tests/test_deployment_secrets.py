@@ -84,12 +84,11 @@ def test_runtime_rejects_missing_credentials() -> None:
         runtime_files({"PGUSER": "runtime"})
 
 
-def test_runtime_preparation_refuses_a_secret_without_the_paid_weather_key() -> None:
+def test_runtime_preparation_allows_a_secret_without_the_paid_weather_key() -> None:
     runtime = dict(RUNTIME_SECRET)
     del runtime["PYRACAST_OPENMETEO_API_KEY"]
 
-    with pytest.raises(ValueError, match="missing required"):
-        runtime_files(runtime)
+    assert "PYRACAST_OPENMETEO_API_KEY" not in runtime_files(runtime)["runtime.env"]
 
 
 def test_migration_secret_cannot_override_application_configuration(tmp_path: Path) -> None:

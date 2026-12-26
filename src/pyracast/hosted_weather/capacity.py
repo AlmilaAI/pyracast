@@ -44,7 +44,11 @@ ACCESS_CODES = {
     IncidentKind.DENIAL: "provider_access_denied",
     IncidentKind.QUOTA: "provider_quota_exceeded",
 }
-CREDENTIAL_ERRORS = ("admission_paused", "stale_credential_generation")
+CREDENTIAL_ERRORS = (
+    "admission_paused",
+    "stale_credential_generation",
+    "paid_mode_required",
+)
 # The service without a key counts by network address, which other programs may share.
 FREE_ROAD_SHARE = Decimal("0.8")
 logger = logging.getLogger(__name__)
@@ -59,6 +63,8 @@ def fingerprints(access: Access) -> list[str]:
 
 
 def weather_credential_condition(service: WeatherService, access: Access | None = None) -> str:
+    if not service.in_use:
+        return ""
     if service.admission_paused:
         return "admission_paused"
     if service.mode == Mode.PAID and service.credential_fingerprint:
@@ -66,7 +72,7 @@ def weather_credential_condition(service: WeatherService, access: Access | None 
             current = access or configured_access()
         except OpenMeteoError:
             return "stale_credential_generation"
-        if service.credential_fingerprint not in fingerprints(current):
+        if not current.key or service.credential_fingerprint not in fingerprints(current):
             return "stale_credential_generation"
     return ""
 
@@ -78,7 +84,13 @@ def lock_service(mode: str, access: Access | None = None) -> WeatherService:
         .select_related("active_terms")
         .get(mode=mode)
     )
-    if access and mode == Mode.PAID and not service.admission_paused:
+    if (
+        access
+        and mode == Mode.PAID
+        and service.in_use
+        and access.key
+        and not service.admission_paused
+    ):
         keys = fingerprints(access)
         if service.credential_fingerprint and service.credential_fingerprint not in keys:
             logger.warning(
@@ -108,9 +120,12 @@ def estimated_weight(terms: WeatherTerms, spec: ExchangeSpec) -> Decimal:
     bound = Decimal(rules.get(spec.kind.value, "1"))
     if terms.verified and bound == 0 and spec.kind == ExchangeKind.METADATA:
         return ZERO
-    variables = max(Decimal(1), Decimal(spec.variable_count) / int(rules.get("base_variables", 10)))
+    variables = max(
+        Decimal(1),
+        Decimal(spec.variable_count * spec.model_count) / int(rules.get("base_variables", 10)),
+    )
     hours = max(Decimal(1), Decimal(spec.hour_count) / int(rules.get("base_hours", 336)))
-    return max(bound, variables * hours * spec.model_count * spec.location_count).quantize(
+    return max(bound, variables * hours * spec.location_count).quantize(
         Decimal("0.0001"), rounding=ROUND_CEILING
     )
 
@@ -132,9 +147,13 @@ def active_period(service: WeatherService, at: datetime) -> WeatherPeriod | None
 
 
 def history_guard(terms: WeatherTerms) -> int:
-    return monthly_history_limit(
-        int((terms.monthly_allowance or ZERO) * (1 - terms.operations_reserve_fraction)),
-    )
+    if terms.monthly_allowance is not None:
+        monthly = terms.monthly_allowance
+    elif terms.free_per_day is not None:
+        monthly = terms.free_per_day * FREE_ROAD_SHARE * 31
+    else:
+        monthly = ZERO
+    return monthly_history_limit(int(monthly * (1 - terms.operations_reserve_fraction)))
 
 
 @dataclass(frozen=True)
@@ -276,18 +295,19 @@ def _free_share(access: Access, terms: WeatherTerms, usage: str) -> Decimal:
     return FREE_ROAD_SHARE * (1 - reserve)
 
 
-def _free_room(
-    service: WeatherService, terms: WeatherTerms, now: datetime, delta: Decimal, share: Decimal
-) -> bool:
+def free_window_usage(
+    service: WeatherService, terms: WeatherTerms, now: datetime
+) -> tuple[tuple[str, Decimal, int | None], ...]:
     rows = WeatherReceipt.objects.filter(service=service, billed_weight__gt=0)
     # The settled receipts of satellite requests keep no times for the windows below.
     satellites = WeatherUsage.objects.filter(
         service=service, utc_date=now.astimezone(UTC).date(), usage_class__in=SATELLITE_USAGES
     ).aggregate(total=Sum("billed_weight", default=0))["total"]
-    for seconds, limit in (
-        (60, terms.free_per_minute),
-        (3600, terms.free_per_hour),
-        (86400, terms.free_per_day),
+    windows: list[tuple[str, Decimal, int | None]] = []
+    for name, seconds, limit in (
+        ("minute", 60, terms.free_per_minute),
+        ("hour", 3600, terms.free_per_hour),
+        ("day", 86400, terms.free_per_day),
     ):
         since = now - timedelta(seconds=seconds)
         day = seconds == 86400
@@ -297,6 +317,14 @@ def _free_room(
         )["total"]
         if day:
             used += satellites
+        windows.append((name, used, limit))
+    return tuple(windows)
+
+
+def _free_room(
+    service: WeatherService, terms: WeatherTerms, now: datetime, delta: Decimal, share: Decimal
+) -> bool:
+    for _name, used, limit in free_window_usage(service, terms, now):
         if limit is None or used + delta > limit * share:
             return False
     return True
@@ -320,6 +348,10 @@ def admission(
     item_key: str = "",
     passing: Collection[int] = (),
 ) -> Admission | str:
+    if not service.in_use:
+        return "road_not_in_use"
+    if service.mode == Mode.PAID and not access.key:
+        return "paid_mode_required"
     if reason := account_refusal(service, access, passing):
         return reason
     if service.rate_limited_until and service.rate_limited_until > now:
@@ -351,6 +383,13 @@ def admission(
     if service.mode == Mode.FREE:
         if not _free_room(service, terms, now, delta, _free_share(access, terms, usage)):
             return "rate_limited"
+        if usage in HISTORY and access.mode == Mode.PAID:
+            room = capacity(service, terms, now)
+            if (
+                room.history_weight + delta > room.guard
+                or room.history_calls + int(own is None) > room.guard
+            ):
+                return "monthly_limit"
     elif service.mode == Mode.PAID:
         room = capacity(service, terms, now)
         period = room.period

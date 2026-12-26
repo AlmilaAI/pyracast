@@ -22,8 +22,9 @@ from pyracast.background.failures import Deferrals, queue_full
 from pyracast.db import limited_transaction
 from pyracast.epias import TIMEZONE
 from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus, WeatherReceipt
-from pyracast.openmeteo.access import Access, Mode, configured_access
-from pyracast.openmeteo.client import ExchangeKind, ExchangeMeter, OpenMeteoError
+from pyracast.hosted_weather.roads import ask_open_road
+from pyracast.openmeteo.access import OPEN_FILES, Access, Mode, configured_access
+from pyracast.openmeteo.client import Endpoint, ExchangeKind, ExchangeMeter, OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.stored_data import DamagedStoredDataError, decoding
 from pyracast.update_clock import update_windows
@@ -524,8 +525,11 @@ def _read_clouds(
 def _sent_cloud_gap(run: Run, purpose: str, error: str = "") -> CentreRun | None:
     sent = (
         WeatherReceipt.objects.filter(
-            purpose=purpose, possible_transmission=True, request_points__isnull=False
+            purpose__in=(purpose, f"{purpose}:paid", f"{purpose}:free"),
+            possible_transmission=True,
+            request_points__isnull=False,
         )
+        .order_by("-pk")
         .values_list("request_points", "outcome")
         .first()
     )
@@ -542,8 +546,18 @@ def _buy_clouds(run: Run, points: Points, purpose: str, paid_meter: PaidMeter) -
         access = configured_access()
         if access.mode != Mode.PAID:
             raise OpenMeteoError("paid_mode_required", retryable=False)
-        answer = read_paid_clouds(
-            run, points, access, paid_meter(access, purpose=purpose, points=points), timezone.now
+        answer = ask_open_road(
+            access,
+            Endpoint.SINGLE_RUNS,
+            lambda by_road: read_paid_clouds(
+                run,
+                points,
+                by_road,
+                paid_meter(by_road, purpose=f"{purpose}:{by_road.road}", points=points),
+                timezone.now,
+            ),
+            now=timezone.now,
+            exclude=OPEN_FILES,
         )
     except OpenMeteoError as error:
         _log_not_read(run, Road.PAID, error)
@@ -632,8 +646,13 @@ def _from_the_paid_service(run: Run, points: Points, paid_meter: PaidMeter) -> l
     ):
         return []
     access = configured_access()
-    answer = read_weathernext(
-        run, points, access, paid_meter(access, purpose=purpose), timezone.now
+    answer = ask_open_road(
+        access,
+        Endpoint.ENSEMBLE,
+        lambda by_road: read_weathernext(
+            run, points, by_road, paid_meter(by_road, purpose=purpose), timezone.now
+        ),
+        now=timezone.now,
     )
     row = _row(run, Road.PAID, answer)
     if run == bid_run(run.day) and len(row.layout["points"]) + row.layout.get(

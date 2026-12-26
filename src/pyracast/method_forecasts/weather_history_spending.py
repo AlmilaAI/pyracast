@@ -17,7 +17,7 @@ from pyracast.hosted_weather.models import (
     WeatherUsage,
 )
 from pyracast.hosted_weather.plan import HistoryItem
-from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, open_road
+from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, open_road, primary_road
 from pyracast.openmeteo.access import Mode, Road, configured_access
 from pyracast.openmeteo.client import Endpoint, OpenMeteoError
 
@@ -41,7 +41,7 @@ def in_month_end_guard(now: datetime) -> bool:
 
 def allowance_used(now: datetime) -> int:
     value = WeatherUsage.objects.filter(
-        service__mode="paid",
+        service__mode=primary_road(Mode.PAID),
         usage_class__in=HISTORY,
         utc_date__gte=month_start(now),
         utc_date__lt=next_month_start(now).date(),
@@ -88,7 +88,7 @@ def background_allowance(
         return denied
     if access.mode != Mode.PAID:
         return denied
-    access = access.by(road or open_road(Mode.PAID, HISTORY_ENDPOINT))
+    access = access.by(road or open_road(Mode.PAID, HISTORY_ENDPOINT, now))
     if locked:
         service = lock_service(access.road)
         now = timezone.now()

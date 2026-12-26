@@ -15,8 +15,10 @@ from django.utils.translation import gettext as _
 from pyracast.accounts.authorization import Platform, WorkspaceAccess
 from pyracast.hosted_weather.capacity import (
     ACCESS_CODES,
+    FREE_ROAD_SHARE,
     capacity,
     fingerprints,
+    free_window_usage,
     lock_service,
     reset_after,
     weather_credential_condition,
@@ -39,8 +41,9 @@ from pyracast.hosted_weather.models import (
     WeatherTerms,
     WeatherUsage,
 )
+from pyracast.hosted_weather.roads import primary_road
 from pyracast.openmeteo.access import Access, Mode, Road, configured_access
-from pyracast.openmeteo.client import ExchangeKind
+from pyracast.openmeteo.client import ExchangeKind, OpenMeteoError
 
 from .morning_weather import morning_weather
 from .operator import configured_facts_mode
@@ -436,31 +439,71 @@ def change_weather_credential(access: WorkspaceAccess, action: str, deployment_r
     )
 
 
+def _has_paid_key() -> bool:
+    try:
+        return bool(configured_access().key)
+    except OpenMeteoError:
+        return False
+
+
+@transaction.atomic
+def set_paid_weather_in_use(
+    access: WorkspaceAccess, *, expected_revision: int, in_use: bool
+) -> None:
+    actor = _locked_platform(access)
+    service = lock_service("paid")
+    if service.revision != expected_revision:
+        raise ValidationError(_("The settings changed. Reload this page before saving."))
+    if in_use and not _has_paid_key():
+        raise ValidationError(
+            _("Add PYRACAST_OPENMETEO_API_KEY before switching the paid road on.")
+        )
+    if service.in_use == in_use:
+        return
+    service.in_use = in_use
+    service.in_use_changed_at = timezone.now()
+    _audit(
+        actor,
+        service,
+        "Paid weather road switched on." if in_use else "Paid weather road switched off.",
+        "in_use",
+        "in_use_changed_at",
+    )
+
+
 class AccountStep(StrEnum):
     FINISH_KEY_CHANGE = "finish_key_change"
     RESTORE_ACCESS = "restore_access"
     RESOLVE_INCIDENT = "resolve_incident"
 
 
-def _next_step(condition: str, incidents: Sequence[WeatherIncident]) -> AccountStep | None:
+def _next_step(
+    condition: str, incidents: Sequence[WeatherIncident], *, active_mode: Road
+) -> AccountStep | None:
     if condition:
         return AccountStep.FINISH_KEY_CHANGE
     if configured_facts_mode() == Mode.FREE:
         # Refused access is asked for again only with a key.
         return AccountStep.RESOLVE_INCIDENT if incidents else None
-    paid = [incident for incident in incidents if incident.service.mode == Road.PAID]
-    refusals = [incident for incident in paid if incident.kind in ACCESS_CODES]
+    active = [incident for incident in incidents if incident.service.mode == active_mode]
+    refusals = [incident for incident in active if incident.kind in ACCESS_CODES]
     # A refusal of an earlier key never closes by itself, so only a person can open the access.
     if refusals and all(
         incident.credential_generation == incident.service.credential_generation
         for incident in refusals
     ):
         return AccountStep.RESTORE_ACCESS
-    return AccountStep.RESOLVE_INCIDENT if paid else None
+    return AccountStep.RESOLVE_INCIDENT if active else None
 
 
 def weather_account(now: datetime) -> dict[str, object]:
-    service = WeatherService.objects.select_related("active_terms").get(mode="paid")
+    paid = WeatherService.objects.select_related("active_terms").get(mode="paid")
+    active_mode = primary_road(Mode.PAID)
+    service = (
+        paid
+        if active_mode == Road.PAID
+        else WeatherService.objects.select_related("active_terms").get(mode=active_mode)
+    )
     terms = service.active_terms
     if terms is None:
         raise ValidationError(_("Check the weather account terms."))
@@ -497,18 +540,43 @@ def weather_account(now: datetime) -> dict[str, object]:
         totals["diagnostics"] = [count, amount]
         totals["history"] = [period.non_ops_calls - count, period.non_ops_weight - amount]
     condition = weather_credential_condition(service)
-    incidents = list(
+    open_incidents = (
         WeatherIncident.objects.filter(status="open").select_related("service").order_by("pk")
+    )
+    if not paid.in_use:
+        open_incidents = open_incidents.filter(service=service)
+    incidents = list(open_incidents)
+    free_windows = (
+        [
+            {
+                "window": name,
+                "used": used,
+                "ops_limit": int(limit * FREE_ROAD_SHARE) if limit is not None else 0,
+                "history_limit": int(
+                    limit * FREE_ROAD_SHARE * (1 - terms.operations_reserve_fraction)
+                )
+                if limit is not None
+                else 0,
+            }
+            for name, used, limit in free_window_usage(service, terms, now)
+        ]
+        if not paid.in_use
+        else []
     )
     return dict(
         terms=terms,
-        revision=service.revision,
+        revision=paid.revision,
+        paid_in_use=paid.in_use,
+        paid_in_use_since=paid.in_use_changed_at,
+        has_paid_key=_has_paid_key(),
+        free_windows=free_windows,
+        slots=terms.max_processing_slots,
         period=period,
         rolling=room.rolling,
         credential_generation=service.credential_generation,
         deployment=service.credential_deployment_ref,
         condition=condition,
-        next_step=_next_step(condition, incidents),
+        next_step=_next_step(condition, incidents, active_mode=active_mode),
         morning=morning_weather(now),
         known=room.known_ops + room.known_other,
         buffer=service.unverified_opening_weight,

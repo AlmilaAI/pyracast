@@ -3,12 +3,13 @@
 [Irradiance units and missingness](../IRRADIANCE.md) apply to every run.
 
 ## Access and requests
-- Production requires `PYRACAST_OPENMETEO_API_KEY`. While the paid service does not serve, the
-  next road in `ROADS` (`src/pyracast/openmeteo/access.py`) is asked: for a morning's runs the stored
-  [ICON run](weather-centres.md) and the provider's public store, then, as for all else, the free hosts
-  without the key. Any road can be first, so each look asks all of them for a missing run. Mode and
-  contract stay paid; the run keeps the host and the receipt the road. Paid readers exclude debug's free
-  runs. Scrub keys from logs and reject echoes.
+- `PYRACAST_OPENMETEO_API_KEY` is optional in production. Settings switches the paid road on or off
+  (key needed to switch on); an unused road is closed without incidents, alarms, probes or limits.
+  When paid is off, refused or rate-limited (429), the next open road in `ROADS`
+  (`src/pyracast/openmeteo/access.py`) serves: morning runs try stored
+  [ICON](weather-centres.md) and the public store, then (as for satellite light and history) free
+  hosts without a key. Production runs keep stored mode `paid`, host and receipt road; debug's free
+  runs stay excluded. Scrub keys from logs and reject echoes.
 - A process with its own time and memory limits reads the store (`src/pyracast/openmeteo/public_store`),
   since damaged bytes can crash the decoder. A run it lacks is not ready, never absent.
 - Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.
@@ -46,7 +47,7 @@
   `MorningOpportunity` seals committed evidence before the next boundary; late answers wait.
 - Terms and opening balances set billing periods; until verified, count trailing 31 days plus
   today and the exposure buffer in Settings (clearing it pauses discretionary spending).
-  History also obeys lifetime entry and monthly repair guards, on the paid road the UTC monthly one.
+  History also obeys entry, repair, and the active road's UTC monthly guard and slot limit (2 paid, 1 free).
 - Equal eligible answers confirm freshness without new versions or availability changes. Competing late named replies must
   keep known values and grid provenance while adding usable daylight hours; other conflicts stay unselected.
 

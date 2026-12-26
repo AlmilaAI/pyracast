@@ -182,7 +182,6 @@ RUNTIME_REQUIRED = frozenset(
         "PGUSER",
         "PGPASSWORD",
         "RABBITMQ_DEFAULT_PASS",
-        "PYRACAST_OPENMETEO_API_KEY",
     }
 )
 MIGRATION_KEYS = frozenset({"PGUSER", "PGPASSWORD"})

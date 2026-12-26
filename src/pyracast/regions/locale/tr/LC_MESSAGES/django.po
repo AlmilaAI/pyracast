@@ -252,6 +252,13 @@ msgstr ""
 msgid "%(hours)s %(minutes)s"
 msgstr "%(hours)s %(minutes)s"
 
+#, python-format
+msgid ""
+"%(label)s: %(used)s used · limits %(ops)s operations / %(history)s history"
+msgstr ""
+"%(label)s: %(used)s kullanıldı · sınırlar %(ops)s işletim / %(history)s "
+"geçmiş"
+
 msgid "%(lead)s MWh less error"
 msgstr "%(lead)s MWh daha az hata"
 
@@ -508,6 +515,9 @@ msgstr "Etkin santraller"
 
 msgid "Add"
 msgstr "Ekle"
+
+msgid "Add PYRACAST_OPENMETEO_API_KEY before switching the paid road on."
+msgstr "Ücretli yolu açmadan önce PYRACAST_OPENMETEO_API_KEY ekleyin."
 
 msgid "Add a passkey"
 msgstr "Geçiş anahtarı ekle"
@@ -981,6 +991,9 @@ msgid ""
 msgstr ""
 "Bu birime abone olan etkin bir santral eşlemesi varken toplama durdurulamaz."
 
+msgid "Cannot switch on without PYRACAST_OPENMETEO_API_KEY."
+msgstr "PYRACAST_OPENMETEO_API_KEY olmadan açılamaz."
+
 msgid "Capacity"
 msgstr "Kurulu güç"
 
@@ -1069,6 +1082,13 @@ msgstr ""
 msgid "Check the dispatcher process and its last successful run: %(phases)s."
 msgstr ""
 "Zamanlayıcı servisini ve son başarılı çalışmasını kontrol edin: %(phases)s."
+
+msgid ""
+"Check the free host access. It returns by itself once the service accepts a "
+"request again."
+msgstr ""
+"Ücretsiz sunucu erişimini kontrol edin. Hizmet yeniden istek kabul ettiğinde"
+" erişim kendiliğinden açılır."
 
 msgid "Check the highlighted values and try again."
 msgstr "İşaretli değerleri kontrol edip tekrar deneyin."
@@ -2350,6 +2370,9 @@ msgstr "Öncelikli"
 msgid "Free account"
 msgstr "Ücretsiz hesap"
 
+msgid "Free host usage and limits"
+msgstr "Ücretsiz sunucu kullanımı ve sınırları"
+
 msgid "From"
 msgstr "Başlangıç"
 
@@ -2771,6 +2794,9 @@ msgstr "E-posta türü"
 msgid "Language"
 msgstr "Dil"
 
+msgid "Last 24 hours"
+msgstr "Son 24 saat"
+
 msgid "Last 3 months"
 msgstr "Son 3 ay"
 
@@ -2806,6 +2832,12 @@ msgstr "Son tahmin e-postası: %(day)s"
 #, python-format
 msgid "Last forecast email: %(day)s."
 msgstr "Son tahmin e-postası: %(day)s."
+
+msgid "Last hour"
+msgstr "Son saat"
+
+msgid "Last minute"
+msgstr "Son dakika"
 
 msgid "Last month"
 msgstr "Geçen ay"
@@ -4134,6 +4166,18 @@ msgstr "Ücretli ve ücretsiz hava verisi erişimi reddedildi"
 
 msgid "Paid on"
 msgstr "Ödendiği gün"
+
+msgid "Paid weather road switched off."
+msgstr "Ücretli hava verisi yolu kapatıldı."
+
+msgid "Paid weather road switched on."
+msgstr "Ücretli hava verisi yolu açıldı."
+
+msgid "Paid weather road: off."
+msgstr "Ücretli hava verisi yolu: kapalı."
+
+msgid "Paid weather road: on."
+msgstr "Ücretli hava verisi yolu: açık."
 
 msgid "Panel arrays"
 msgstr "Panel dizileri"
@@ -5501,6 +5545,10 @@ msgstr "Oturum açan kullanıcı:"
 msgid "Signed out"
 msgstr "Oturum kapatıldı"
 
+#, python-format
+msgid "Since %(when)s."
+msgstr "%(when)s tarihinden beri."
+
 msgid "Single domain"
 msgstr "Tek alan"
 
@@ -5724,6 +5772,12 @@ msgstr ""
 
 msgid "Switch connection"
 msgstr "Bağlantıyı değiştir"
+
+msgid "Switch paid road off"
+msgstr "Ücretli yolu kapat"
+
+msgid "Switch paid road on"
+msgstr "Ücretli yolu aç"
 
 msgid "Take the last day away"
 msgstr "Son günü kaldır"
@@ -7425,6 +7479,16 @@ msgstr "Hava durumu kaynağı sustu"
 
 msgid "Weather sources"
 msgstr "Hava durumu kaynakları"
+
+msgid ""
+"Weather uses the German weather service, the public store and the free host;"
+" the paid account is not asked."
+msgstr ""
+"Hava verisi Alman meteoroloji hizmetini, açık depoyu ve ücretsiz sunucuyu "
+"kullanır; ücretli hesaba sorulmaz."
+
+msgid "Weather uses the paid service first, with the free roads behind it."
+msgstr "Hava verisi önce ücretli hizmeti, ardından ücretsiz yolları kullanır."
 
 msgid "What a change does"
 msgstr "Değişikliğin etkisi"

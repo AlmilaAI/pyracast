@@ -49,18 +49,17 @@ the machine restarts the VM. Releases never apply Terraform: apply a change unde
 
 ### 2. Add secrets
 
-On a workstation with native Python 3.15.2 and uv and a signed-in Google Cloud CLI, `deploy/host_secrets.py`
-writes the secret files into the ignored `secrets/` directory and never prints a value; production requires
-the Open-Meteo key. For Gmail, enable the Gmail API and use an **Internal** audience with only the
-`gmail.send` scope: it needs the OAuth project inside the sender's Workspace organization and avoids the
-seven-day refresh tokens of an External app in testing
+On a workstation with native Python 3.15.2, uv and a signed-in Google Cloud CLI, `deploy/host_secrets.py`
+writes secret files into `secrets/` without printing values; `PYRACAST_OPENMETEO_API_KEY` is optional
+(needed only with the paid road on). For Gmail, enable the Gmail API (**Internal** audience, only `gmail.send`
+scope) to avoid seven-day refresh tokens of an External app in testing
 ([Google](https://developers.google.com/identity/protocols/oauth2#expiration)). Save a **Desktop app** client
 as `secrets/gmail-client.json`; the Gmail helper (skip it for SMTP) stores the token once its check mail is
 accepted. Upload only once every earlier command succeeded.
 
 ```bash
 uv run --locked python deploy/host_secrets.py create
-uv run --locked python deploy/host_secrets.py set PYRACAST_OPENMETEO_API_KEY
+# Optional (paid road): uv run --locked python deploy/host_secrets.py set PYRACAST_OPENMETEO_API_KEY
 uv run --locked python deploy/host_secrets.py check
 uv run --locked python deploy/authorize_gmail.py --sender SENDER
 uv run --locked python deploy/host_secrets.py check

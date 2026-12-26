@@ -11,6 +11,8 @@ from pyracast.hosted_weather.models import (
     WeatherService,
 )
 from pyracast.hosted_weather.plan import forward_boundary, forward_published_items
+from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, open_road
+from pyracast.openmeteo.access import Mode
 
 from .background_admission import CycleAdmission
 from .retrospective_throttle import live_priority
@@ -89,17 +91,13 @@ def ordinary_commitments(
 
 def history_remaining_room(service: WeatherService, now: datetime) -> int:
     terms = service.active_terms
-    if not terms or terms.monthly_allowance is None:
+    if not terms or (terms.monthly_allowance is None and terms.free_per_day is None):
         return 0
     room = capacity(service, terms, now)
-    return max(
-        0,
-        min(
-            room.guard - room.history_calls,
-            int(room.guard - room.history_weight),
-            int(room.other),
-        ),
-    )
+    limit = min(room.guard - room.history_calls, int(room.guard - room.history_weight))
+    if terms.monthly_allowance is not None:
+        limit = min(limit, int(room.other))
+    return max(0, limit)
 
 
 def extension_turn_available(now: datetime, *, admission: CycleAdmission | None = None) -> bool:
@@ -112,5 +110,7 @@ def extension_turn_available(now: datetime, *, admission: CycleAdmission | None 
         return False
     limits = WeatherHistorySettings.objects.get(pk=1)
     ordinary = ordinary_commitments(None, now, limits)
-    service = WeatherService.objects.select_related("active_terms").get(mode="paid")
+    service = WeatherService.objects.select_related("active_terms").get(
+        mode=open_road(Mode.PAID, HISTORY_ENDPOINT, now)
+    )
     return not ordinary.ready and history_remaining_room(service, now) > ordinary.total

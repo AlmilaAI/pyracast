@@ -95,7 +95,7 @@ def observe_exchange(
 ) -> None:
     # Nothing waits for this address. The morning's own requests meet a refusal of the account; here
     # it could only close the road that brings the morning's weather.
-    if receipt.endpoint == Endpoint.ENSEMBLE:
+    if not service.in_use or receipt.endpoint == Endpoint.ENSEMBLE:
         return
     if receipt.reported_cost_status == "exceeded_estimate":
         _open(service, receipt, IncidentKind.PRICE, now, observed=receipt.reported_weight)

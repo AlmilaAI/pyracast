@@ -27,7 +27,12 @@ from pyracast.hosted_weather.models import (
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.rechecks import set_aside_items
-from pyracast.hosted_weather.roads import weather_refusal
+from pyracast.hosted_weather.roads import (
+    HISTORY_ENDPOINT,
+    open_road,
+    primary_road,
+    weather_refusal,
+)
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.approval import Declarations
 from pyracast.plants.models import Plant
@@ -81,7 +86,9 @@ def history_budget(now: datetime) -> WeatherHistoryBudget:
         DEFAULT_HISTORY_POINT_REPAIR_CALLS,
         DEFAULT_HISTORY_MONTHLY_CALLS,
     )
-    service = WeatherService.objects.select_related("active_terms").get(mode="paid")
+    service = WeatherService.objects.select_related("active_terms").get(
+        mode=primary_road(Mode.PAID)
+    )
     guard = min(month, history_guard(service.active_terms)) if service.active_terms else 0
     return WeatherHistoryBudget(entry, repair, guard, allowance_used(now), next_month_start(now))
 
@@ -98,7 +105,7 @@ def weather_counts(conditions: dict[str, Q], now: datetime) -> dict[str, int]:
         open_incidents=Count("weatherincident", filter=Q(weatherincident__status="open")),
         closings=Coalesce(Subquery(closings.annotate(n=Count("pk")).values("n")), 0),
         **counts,
-    ).get(mode="paid")
+    ).get(mode=primary_road(Mode.PAID))
     result = {name: int(getattr(service, name)) for name in conditions}
     condition = weather_credential_condition(service)
     result["weather_history_stopped"] = (
@@ -107,8 +114,8 @@ def weather_counts(conditions: dict[str, Q], now: datetime) -> dict[str, int]:
         + int(service.closings >= RETURNING_REFUSALS)
         + int(bool(condition))
     )
-    paid_closed = service.open_incidents or condition
-    result["weather_without_access"] = int(bool(paid_closed and weather_refusal(Mode.PAID)))
+    closed = service.open_incidents or condition
+    result["weather_without_access"] = int(bool(closed and weather_refusal(Mode.PAID)))
     return result
 
 
@@ -217,7 +224,7 @@ def weather_history_progress(plant: Plant | None, now: datetime) -> WeatherHisto
         feed is None or feed.status == WeatherFeedStatus.STOPPED
     ):
         return WeatherHistoryProgress("not_needed")
-    service = WeatherService.objects.get(mode="paid")
+    service = WeatherService.objects.get(mode=open_road(Mode.PAID, HISTORY_ENDPOINT, now))
     quote = quote_weather_history(plant, now, first_floor=feed.entry_first_day if feed else None)
 
     def progress(

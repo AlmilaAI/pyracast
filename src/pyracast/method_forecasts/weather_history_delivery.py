@@ -45,6 +45,7 @@ from .weather_feed_planning import delivery_items, refresh_progress
 from .weather_feeds import active_feeds, point_fields
 from .weather_history_attempts import (
     UNANSWERED,
+    another_history_road_open,
     fail_extension,
     failed_attempt,
     pending_attempt,
@@ -333,6 +334,7 @@ def _apply_response(
                     AttemptOutcome.AUTHENTICATION_FAILED,
                     AttemptOutcome.UNKNOWN_DENIAL,
                     AttemptOutcome.QUOTA_EXCEEDED,
+                    AttemptOutcome.RATE_LIMITED,
                 )
             ):
                 _release_extension(feed)
@@ -348,6 +350,9 @@ def _apply_response(
             AttemptOutcome.AUTHENTICATION_FAILED,
             AttemptOutcome.UNKNOWN_DENIAL,
             AttemptOutcome.QUOTA_EXCEEDED,
+        ) or (
+            attempt.outcome == AttemptOutcome.RATE_LIMITED
+            and another_history_road_open(feed, attempt, sampled)
         ):
             _complete(feed, sampled, status=WeatherFeedStatus.ACTIVE)
             return None
@@ -491,9 +496,9 @@ def _work(lease: DeliveryLease, now: datetime) -> tuple[Road, tuple[HistoryItem,
     """After a request without an answer the open roads that have room take turns."""
     mode = Mode(lease.feed.mode)
     items = _items(lease, now)
-    first = open_road(mode, HISTORY_ENDPOINT)
+    first = open_road(mode, HISTORY_ENDPOINT, now)
     failures = lease.extension_failures if lease.extension else lease.feed.failures
-    if failures % 2 and (other := next_open_road(mode, first, HISTORY_ENDPOINT)):
+    if failures % 2 and (other := next_open_road(mode, first, HISTORY_ENDPOINT, now)):
         eligible = background_allowance(now, road=other).eligible(lease.feed, items)
         if eligible:
             return other, eligible

@@ -9,6 +9,7 @@ from pyracast.background.clock import Clock
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.background.lease import claimable, holding
 from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus, WeatherService
+from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, open_road
 from pyracast.metering.collection_models import MeterRequirement, RequirementState
 from pyracast.metering.jobs import ProjectionPriority
 from pyracast.metering.market_priority import ExtraLiveDue, due_requirements
@@ -200,10 +201,10 @@ def _in_flight(now: datetime, kind: BackgroundKind) -> QuerySet[Any]:
     return RetrospectiveUnit.objects.filter(holding(UnitStatus.RUNNING, now) | recently_dispatched)
 
 
-def _places(resource: Resource) -> int:
+def _places(resource: Resource, now: datetime) -> int:
     if resource == Resource.WEATHER:
         slots = (
-            WeatherService.objects.filter(mode=Mode.PAID)
+            WeatherService.objects.filter(mode=open_road(Mode.PAID, HISTORY_ENDPOINT, now))
             .values_list("active_terms__max_processing_slots", flat=True)
             .first()
         )
@@ -220,7 +221,7 @@ def free_places(
     if exclude is not None:
         kind, identifier = exclude
         active[kind] = active[kind].exclude(pk=identifier)
-    places = _places(resource)
+    places = _places(resource, now)
     probes = [rows.order_by().values(hit=Value(1))[:places] for rows in active.values()]
     return places - min(places, len(probes[0].union(*probes[1:], all=True)))
 

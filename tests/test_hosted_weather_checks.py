@@ -15,9 +15,9 @@ def no_provider_socket(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(
     ("debug", "key", "has_error"),
-    [(False, "", True), (True, "", False), (False, DEMO_KEY, False), (False, "bad key", True)],
+    [(False, "", False), (True, "", False), (False, DEMO_KEY, False), (False, "bad key", True)],
 )
-def test_deploy_checks_require_a_valid_paid_key_in_production(
+def test_deploy_checks_refuse_only_a_malformed_paid_key(
     debug: bool, key: str, has_error: bool
 ) -> None:
     with override_settings(DEBUG=debug, PYRACAST_OPENMETEO_API_KEY=key):

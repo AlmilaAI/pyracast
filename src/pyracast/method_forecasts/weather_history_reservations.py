@@ -33,7 +33,8 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.rechecks import next_history_trial_at
-from pyracast.openmeteo.access import Road, configured_access
+from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, open_road
+from pyracast.openmeteo.access import Mode, Road, configured_access
 from pyracast.openmeteo.client import RequestNotSentError
 from pyracast.openmeteo.series import Point
 from pyracast.update_clock import in_update_window
@@ -162,7 +163,9 @@ def _extension_limit(
     if ordinary.ready:
         return ReservationDecision.PAUSE
     extra = 0 if reserved else 1
-    service = WeatherService.objects.select_related("active_terms").get(mode=feed.mode)
+    service = WeatherService.objects.select_related("active_terms").get(
+        mode=open_road(Mode(feed.mode), HISTORY_ENDPOINT, now)
+    )
     if history_remaining_room(service, now) < ordinary.total + extra:
         return ReservationDecision.EXTENSION_MONTH_LIMIT
     if (

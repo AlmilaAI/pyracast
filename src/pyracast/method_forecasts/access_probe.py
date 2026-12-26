@@ -27,8 +27,9 @@ from pyracast.hosted_weather.models import (
     WeatherService,
 )
 from pyracast.hosted_weather.points import rounded_point
+from pyracast.hosted_weather.roads import roads_in_use
 from pyracast.hosted_weather.selection import admissible_runs
-from pyracast.openmeteo.access import ROADS, Access, Mode, Road, configured_access
+from pyracast.openmeteo.access import Access, Mode, Road, configured_access
 from pyracast.openmeteo.client import (
     HOSTS,
     Endpoint,
@@ -189,7 +190,7 @@ class ProbeMeter(DatabaseExchangeMeter):
 
 
 def dispatch_access_probe(actor: Actor[[int], None], *, now: datetime) -> int:
-    roads = ROADS[Mode.PAID]
+    roads = roads_in_use(Mode.PAID)
     needed = _probes_needed(*roads)
     return sum(_dispatch(actor, road, needed[road], now) for road in roads if road in needed)
 
@@ -217,6 +218,8 @@ def deliver_access_probe(service_id: int) -> None:
     """Ask for what the service is known to have, so that only a refusal can come of it; the
     answer is dropped."""
     service = WeatherService.objects.get(pk=service_id)
+    if not service.in_use:
+        return
     probe = _probes_needed(service.mode).get(service.mode)
     if probe is None:
         return
@@ -226,7 +229,7 @@ def deliver_access_probe(service_id: int) -> None:
         return
     try:
         access = configured_access()
-        if access.mode != Mode.PAID:
+        if access.mode != Mode.PAID or (service.mode == Road.PAID and not access.key):
             return
         access = access.by(Road(service.mode))
         meter = ProbeMeter(access, probe.usage, timezone.now, purpose=ACCESS_PROBE, probe=probe)
