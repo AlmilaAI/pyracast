@@ -568,10 +568,9 @@ def test_today_is_kept_once_when_another_collector_was_faster(
 ) -> None:
     at(_on_the_25th("01:20"))
     files.there = True
-    read = collection.read_apart
 
     def after_another(run: Run, road: Road, points: Any, **options: Any) -> Any:
-        answer = read(run, road, points, **options)
+        answer = files(run, road, points, **options)
         if day := options.get("day"):
             row = collection._row(run, road, answer, day=day)
             row.part, row.seconds, row.read_at = 0, 0, timezone.now()
