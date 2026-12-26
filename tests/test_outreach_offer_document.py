@@ -86,6 +86,11 @@ def test_the_pdf_and_the_mail_say_the_same() -> None:
         assert "deniz@posta.example adresine" in text
         assert "“2026-13 sayılı teklifi ve hizmet koşullarını kabul ediyoruz”" in text  # noqa: RUF001 -- Turkish copy.
     assert "yıllık bedel olan 84.000 TL’yi aşmaz" in second  # noqa: RUF001 -- Turkish copy.
+    assert "iadeler sınırın dışındadır" in second  # noqa: RUF001 -- Turkish copy.
+    assert "yardımcılarımızın kastı, ağır kusuru" in second  # noqa: RUF001 -- Turkish copy.
+    assert "kusurları dâhil" not in second  # noqa: RUF001 -- Turkish copy.
+    assert "hiçbir santral ile kişi tanınamayacak biçimde" in second  # noqa: RUF001 -- Turkish copy.
+    assert "çelişki varsa bu teklif geçerlidir" in second
     assert "sayfasındadır.\n\nSaygılarımla,\n" in mail.text  # noqa: RUF001 -- Turkish copy.
     assert "Deniz Örnek" in first
     assert "Örnek Mah. No: 1" in first
