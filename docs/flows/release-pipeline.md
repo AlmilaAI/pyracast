@@ -55,9 +55,8 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   forward retry continues there. It must never end its own transaction (no `COMMIT` or `ROLLBACK` in
   `RunSQL`) and writes only through the migration's connection, or its ledger row is no longer part of its
   commit. A non-atomic migration must be written to repeat; a guard test names each one.
-- `migrate` refuses a ledger naming a project migration no longer on disk; recover with
-  [DEPLOYMENT.md](../DEPLOYMENT.md#database-reset-and-restore). It replaces a ledger from before the history
-  restarted if ledger and schema are exactly the expected ones; `--plan` asks that before maintenance.
+- `migrate` refuses unknown project migrations in the ledger, including during `--plan` before
+  maintenance. See [DEPLOYMENT.md](../DEPLOYMENT.md#database-reset-and-restore) for recovery.
 - Only the owner role runs DDL and writes the ledger. Neither role may create at database level, so an
   extension goes into `deploy/bootstrap.sql`, which runs on every release and must stay idempotent.
 - What a model change regenerates: [ARCHITECTURE.md](../ARCHITECTURE.md#database).

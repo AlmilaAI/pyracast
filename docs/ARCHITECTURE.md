@@ -89,8 +89,8 @@ plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-
 
 ## Database
 
-- Django migrations alone own the schema. Their history starts at one `0001_initial` per app and is
-  forward-only from there: a fix is a new migration, and an applied one never changes.
+- Django migrations alone own the schema. Migrations are forward-only. Apply fixes in new migrations
+  and leave applied migrations unchanged.
 - A migration that must refuse stored rows opens with `pyracast.db.Precondition`: `migrate --plan` asks it too,
   so a release stops before maintenance.
 - The database enforces what must never break; objects a model cannot declare are listed in

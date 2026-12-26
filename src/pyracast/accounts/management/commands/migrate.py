@@ -11,16 +11,12 @@ from django.db import DatabaseError, connections
 from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.backends.postgresql.base import DatabaseWrapper
 from django.db.migrations.executor import MigrationExecutor
-from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.migration import Migration
 from django.db.migrations.recorder import MigrationRecorder
 from django.db.migrations.state import ProjectState
 
-from pyracast.accounts.management.commands._replaced_history import (
-    adopt_new_history,
-    holds_replaced_history,
-)
 from pyracast.db import Precondition
+from pyracast.migration_history import HISTORY
 
 if TYPE_CHECKING:
     from django.db.migrations.executor import _ProgressCallbackT as ProgressCallback
@@ -102,23 +98,22 @@ def migration_session(
             raise
 
 
-def refuse_replaced_history(connection: BaseDatabaseWrapper) -> None:
+def check_migration_ledger(connection: BaseDatabaseWrapper) -> None:
     project = {
         config.label for config in apps.get_app_configs() if config.name.startswith("pyracast.")
     }
-    on_disk = MigrationLoader(None, ignore_no_migrations=True).disk_migrations
-    # Django skips ledger rows without a file, so a database built from replaced migration
-    # files would pass as migrated and meet code written for a different schema.
-    replaced = sorted(
+    known = set(HISTORY)
+    # Django skips applied migrations without a matching file.
+    unknown = sorted(
         f"{app}.{name}"
         for app, name in MigrationRecorder(connection).applied_migrations()
-        if app in project and (app, name) not in on_disk
+        if app in project and (app, name) not in known
     )
-    if replaced:
+    if unknown:
         raise CommandError(
-            "The migration ledger names Pyracast migrations that are not on disk: "
-            f"{', '.join(replaced)}. The database predates the current migration baseline; "
-            "reset it with deploy/reset_database.py or restore a backup taken after the reset."
+            "The migration ledger names unknown Pyracast migrations: "
+            f"{', '.join(unknown)}. See docs/DEPLOYMENT.md to restore a compatible backup "
+            "or reset the database with deploy/reset_database.py."
         )
 
 
@@ -239,21 +234,7 @@ class Command(DjangoMigrateCommand):
                 idle_in_transaction_timeout=options["idle_in_transaction_timeout_seconds"],
             ),
         ):
-            if holds_replaced_history(connection):
-                if options["check_unapplied"]:
-                    raise CommandError(
-                        "This database holds the replaced migrations; migrate adopts the new ones."
-                    )
-                if options["app_label"] or options["fake"] or options["fake_initial"]:
-                    raise CommandError(
-                        "This database holds the replaced migrations. Nothing was changed; run "
-                        "migrate without an app and without --fake to adopt the new ones."
-                    )
-                adopt_new_history(connection, write=not options["plan"])
-                if options["plan"]:
-                    self.stdout.write("Planned: replace the migration history by the new one.")
-                    return None
-            refuse_replaced_history(connection)
+            check_migration_ledger(connection)
             with ledgered_executor():
                 result = super().handle(*args, **options)
             if options["plan"]:

@@ -10,18 +10,13 @@ from tests.support.shared_databases import drop_database, server_session
 
 
 @contextmanager
-def disposable_database(label: str, *, template: str = "template1") -> Iterator[str]:
-    """The alias of a database of its own, a copy of `template`."""
+def disposable_database(label: str) -> Iterator[str]:
     base = connections.databases["default"]
     source = str(connections["default"].settings_dict["NAME"]).removeprefix("test_")
     name = f"{source[:24]}_{label}_{uuid.uuid4().hex[:10]}"
     alias = f"disposable_{uuid.uuid4().hex[:12]}"
     with server_session() as admin:
-        admin.execute(
-            sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
-                sql.Identifier(name), sql.Identifier(template)
-            )
-        )
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
     try:
         options = dict(cast(dict[str, object], base.get("OPTIONS", {})))
         connections.databases[alias] = {**base, "NAME": name, "OPTIONS": options}
