@@ -46,10 +46,10 @@
   stacked on earlier ones.
 - A queue group reuses its pull request's run on the same tree, green at its first attempt and at most 12
   hours old: it only builds and checks the release images, tests the shipped web and runs Sonar. A push of
-  `main` reuses the queue run ([release-pipeline.md](release-pipeline.md)). What runs in full: every ready
-  pull request run, a manual dispatch, a queue group on a tree no run tested (`main` moved, or a group of
-  several pull requests) and any doubtful proof, whose reason the first job logs. A change to the pipeline is
-  judged by its own jobs like any other, so its review is the guard against a weakened gate.
+  `main` reuses the queue run ([release-pipeline.md](release-pipeline.md)). Every ready pull request run, a
+  manual dispatch, an untested tree (`main` moved, or several pull requests grouped) and any doubtful proof
+  run in full; the first job logs why. A pipeline change is judged by its own jobs, so only review guards the
+  gate.
 - A failed or cancelled queue run drops that entry and rebuilds those behind it. Re-enqueue only after its
   PR run passes and Sonar re-scans its head (the queue scan replaced the PR's).
 - CI runs `main` once at a time: a landing waits for the run in progress and replaces the waiting one. A

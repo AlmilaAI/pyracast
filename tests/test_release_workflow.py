@@ -1478,7 +1478,7 @@ def builder_setups(job: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def test_only_a_queue_runs_support_images_import_the_cache_of_main_into_a_release() -> None:
+def test_only_a_queue_runs_gateway_imports_the_cache_of_main_into_a_release() -> None:
     job = ci_jobs()["image_build"]
     build = image_build()
     scope = "type=gha,scope={0}-linux-amd64"
@@ -1487,7 +1487,7 @@ def test_only_a_queue_runs_support_images_import_the_cache_of_main_into_a_releas
     assert [setup.get("cache-binary") for setup in builder_setups(job)] == [False]
     assert build["cache-from"] == (
         "${{ (env.RELEASE_BUILD != 'true' || (github.event_name == 'merge_group' && "
-        """contains(fromJSON('["gateway","postgres","rabbitmq"]'), matrix.image))) && """
+        """matrix.image == 'gateway')) && """
         f"format('{scope},timeout=2m', matrix.image) || '' }}}}"
     )
     assert build["cache-to"] == (
