@@ -2391,3 +2391,61 @@ def test_reminder_recipients_stay_within_the_offer_and_its_roles(
     )
     with pytest.raises(DomainError, match="recipients of its offer"):
         plan(operator, rem_sub, week_later)
+
+
+@override_settings(**CONNECTED)
+def test_adding_an_already_chosen_contact_keeps_its_role(operator: User) -> None:
+    firm, admin = firm_with_team("Örnek Enerji")
+    add_contact(operator, firm, "bcc@firma.example", name="Gizli")
+    plant = _plant_for(_tenant_of(firm))
+    schedule = ReminderSchedule.objects.create(region=plant.region, effective_from=NOON)
+    forecast_addr = "plan@firma.example"
+    ReminderRecipient.objects.create(
+        schedule=schedule, address=forecast_addr, key=recipient_key(forecast_addr)
+    )
+    by_addr = _by_address(firm)
+    admin_key = by_addr[admin.email].key
+    bcc_key = by_addr["bcc@firma.example"].key
+    forecast_key = by_addr[forecast_addr].key
+
+    console = _console(operator)
+    company = f"0:firm:{firm.tenant_id}"
+    # Re-adding an already-selected Bcc contact preserves its Bcc role.
+    added = console.post(
+        _url("email_people"),
+        {
+            "company": company,
+            "action": "add:0",
+            "add_address-0": "bcc@firma.example",
+            "pick-0": [admin_key, bcc_key, forecast_key],
+            f"role-0-{admin_key}": "to",
+            f"role-0-{bcc_key}": "bcc",
+            f"role-0-{forecast_key}": "bcc",
+        },
+        follow=True,
+    )
+    (group,) = added.context["groups"]
+    by_key = {opt.person.key: opt for opt in group.all_options}
+    assert (by_key[bcc_key].checked, by_key[bcc_key].role) == (True, "bcc")
+
+    # Promoting a selected Bcc forecast recipient to a contact also preserves Bcc.
+    promoted = console.post(
+        _url("email_people"),
+        {
+            "company": company,
+            "action": "add:0",
+            "add_address-0": forecast_addr,
+            "pick-0": [admin_key, bcc_key, forecast_key],
+            f"role-0-{admin_key}": "to",
+            f"role-0-{bcc_key}": "bcc",
+            f"role-0-{forecast_key}": "bcc",
+        },
+        follow=True,
+    )
+    (group,) = promoted.context["groups"]
+    by_email = {opt.person.address: opt for opt in group.all_options}
+    assert (by_email[forecast_addr].checked, by_email[forecast_addr].role) == (True, "bcc")
+    assert (by_email["bcc@firma.example"].checked, by_email["bcc@firma.example"].role) == (
+        True,
+        "bcc",
+    )

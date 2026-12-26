@@ -605,12 +605,21 @@ def _save_inline_contact(
     roles: dict[str, RecipientRole],
 ) -> ContactForm | None:
     if form.is_valid():
+        chosen = next(
+            (
+                person
+                for person in offered(firm).everyone
+                if person.address == form.cleaned_data["address"] and person.key in roles
+            ),
+            None,
+        )
         try:
             contact = operations.add_contact(_platform(request), firm, form.entry())
         except DomainError as refusal:
             form.add_error(refusal.field, refusal.messages)
         else:
-            roles[f"contact-{contact.pk}"] = RecipientRole.TO
+            role = roles.pop(chosen.key) if chosen is not None else RecipientRole.TO
+            roles[f"contact-{contact.pk}"] = role
             messages.success(
                 request, _("%(name)s added.") % {"name": contact.name or contact.address}
             )
