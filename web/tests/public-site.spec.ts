@@ -121,9 +121,9 @@ for (const entry of pages) {
             await expect(page.locator("h1")).toHaveCount(1);
             await expect(page.locator("h1")).toBeVisible();
             const html = await response!.text();
-            expect(html).not.toMatch(/solcast/i);
-            if (entry.path === "/" || entry.path === "/tr/") {
-                expect(html).not.toMatch(/ep[iİı]a[şs]|open[\s-]?meteo/i);
+            expect(html).not.toMatch(/solcast|open[\s-]?meteo/i);
+            if (!entry.path.endsWith("/terms/")) {
+                expect(html).not.toMatch(/ep[iİı]a[şs]/i);
             }
             const missingTargets = await page.evaluate(() =>
                 [...document.querySelectorAll<HTMLAnchorElement>("a[href]")]
@@ -530,10 +530,14 @@ test("the privacy notice names every period of the retention table in both langu
         tr: { days: "gün", expiry: "süresi dolduğunda" },
     } as const;
     for (const language of ["en", "tr"] as const) {
-        const section = legalCopy(language, "privacy").sections.find(
-            ({ id }) => id === "retention",
-        );
-        const text = section!.paragraphs!.join(" ");
+        const privacy = legalCopy(language, "privacy");
+        const text = privacy.sections
+            .filter(({ id }) => id === "purposes" || id === "retention")
+            .flatMap((section) => [
+                ...(section.paragraphs ?? []),
+                ...(section.table?.rows.flat() ?? []),
+            ])
+            .join(" ");
         for (const { rows, days } of periods) {
             if (days === 0)
                 expect(text, `${language} ${rows}`).toContain(
@@ -575,10 +579,14 @@ test("the legal pages keep app names, avoid legalese and placeholders, and revea
     for (const kind of kinds) {
         const english = JSON.stringify(legalCopy("en", kind));
         expect(english, kind).not.toMatch(/\{[a-zA-Z]+\}/);
-        expect(english, kind).not.toMatch(/two-factor|sign-ins|solcast/i);
+        expect(english, kind).not.toMatch(
+            /two-factor|sign-ins|solcast|open[\s-]?meteo|europe-west|plantDraft\.v\d/i,
+        );
         const turkish = JSON.stringify(legalCopy("tr", kind));
         expect(turkish, kind).not.toMatch(/\{[a-zA-Z]+\}/);
-        expect(turkish, kind).not.toMatch(/\bişbu\b|solcast/i);
+        expect(turkish, kind).not.toMatch(
+            /\bişbu\b|solcast|open[\s-]?meteo|europe-west|plantDraft\.v\d/i,
+        );
     }
     for (const [language, catalogue] of [
         ["en", enCore],

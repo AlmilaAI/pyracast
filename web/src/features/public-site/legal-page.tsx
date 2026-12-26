@@ -34,7 +34,13 @@ function LegalTableView({ table }: { table: LegalTable }) {
                                     >
                                         {table.columns[cellIndex]}
                                     </span>
-                                    <span className={styles.cellValue}>
+                                    <span
+                                        className={
+                                            table.smallColumn === cellIndex
+                                                ? styles.cellSmall
+                                                : styles.cellValue
+                                        }
+                                    >
                                         <ContactText text={cell} />
                                     </span>
                                 </td>
@@ -52,6 +58,7 @@ function LegalText({
     bullets,
     facts,
     table,
+    note,
     links,
 }: LegalContent["sections"][number]) {
     return (
@@ -83,6 +90,11 @@ function LegalText({
                 </dl>
             )}
             {table && <LegalTableView table={table} />}
+            {note && (
+                <p>
+                    <ContactText text={note} />
+                </p>
+            )}
             {links?.map((link) => {
                 const external = /^https?:\/\//i.test(link.href);
                 return (

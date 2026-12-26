@@ -24,6 +24,7 @@ export type LegalTable = {
     caption?: string;
     columns: string[];
     rows: string[][];
+    smallColumn?: number;
 };
 
 type LegalFact = {
@@ -39,6 +40,7 @@ type LegalSection = {
     bullets?: string[];
     facts?: LegalFact[];
     table?: LegalTable;
+    note?: string;
     links?: { label: string; href: string }[];
 };
 
@@ -157,6 +159,9 @@ export function legalCopy(
                                     }
                                   : {}),
                               columns: section.table.columns,
+                              ...(section.table.smallColumn !== undefined
+                                  ? { smallColumn: section.table.smallColumn }
+                                  : {}),
                               rows: section.table.rows.map((row) =>
                                   row.map((cell) =>
                                       withOperator(cell, operator),
@@ -164,6 +169,9 @@ export function legalCopy(
                               ),
                           },
                       }
+                    : {}),
+                ...(section.note
+                    ? { note: withOperator(section.note, operator) }
                     : {}),
                 ...(section.links ? { links: section.links } : {}),
             };

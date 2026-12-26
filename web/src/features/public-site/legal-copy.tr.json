@@ -1,22 +1,21 @@
 {
     "terms": {
         "title": "Kullanım koşulları",
-        "intro": "Pyracast'i kullanırken geçerli kurallar, tahminlerin sınırları ve tarafların sorumlulukları.",
+        "intro": "Pyracast'i kullanırken geçerli kurallar, tahminlerin sınırları ve sorumluluklar.",
         "updated": "2026-12-26",
         "summaryTitle": "Kısaca",
         "summary": [
-            "Hesap açmak veya deneme yapmak ücretli sözleşme başlatmaz. Ücretli dönem yazılı teklifinizin onayıyla başlar. Çelişkide teklif geçerlidir.",
-            "Tahmin bir öngörüdür. KGÜP, piyasa kararları ve bunların dengesizlik ya da sapma bedelleri santralinize aittir.",
-            "Santral verileriniz sizindir. Hizmet bitince kayıtlarınızı 30 gün içinde alabilirsiniz, sonra canlı kopyaları sileriz.",
-            "Koşulları yalnızca ileriye dönük ve 30 gün önceden haber vererek değiştiririz. Aleyhinize bir değişiklik onayınız olmadan geçerli olmaz."
+            "Deneme ücretsiz ve taahhütsüzdür. Ücretli dönem yazılı teklifinizin onayıyla başlar ve çelişkide teklif geçerlidir.",
+            "Tahmin bir öngörüdür. KGÜP, piyasa kararları ve sapma bedelleri santralinize aittir.",
+            "Santral verileriniz sizindir. Hizmet bitince 30 gün içinde alabilir, ardından canlı kopyaların silinmesini bekleyebilirsiniz."
         ],
         "sections": [
             {
                 "id": "service",
                 "title": "Hizmet ve kimlik",
                 "paragraphs": [
-                    "Pyracast'i {name} işletir ({address}, {country}). Hizmetle veya bu koşullarla ilgili her konuda {email} adresine yazabilirsiniz.",
-                    "Pyracast güneş santralleriniz için saatlik veya çeyrek saatlik üretim tahmini hazırlar. Tahmini ölçülen üretimle karşılaştırır, olası duruşları bildirir ve her sabah tahmin e-postası gönderir. Veri işleme sayfası bu koşulların parçasıdır."
+                    "Pyracast'i {name} işletir ({address}, {country}). Hizmetle veya bu koşullarla ilgili sorular için {email} adresine yazabilirsiniz.",
+                    "Güneş santralleriniz için saatlik veya çeyrek saatlik üretim tahmini hazırlar, ölçülen üretimle karşılaştırır, olası duruşları bildirir ve her sabah tahmin e-postası göndeririz. Veri işleme sayfası bu koşulların parçasıdır."
                 ],
                 "links": [
                     {
@@ -33,8 +32,8 @@
                 "id": "trial-and-offer",
                 "title": "Deneme ve ücretli teklif",
                 "paragraphs": [
-                    "Hesap açarken şirketiniz adına bu koşulları kabul edersiniz. Kabul sürümünü, saatini, hesabı ve yöntemi kaydederiz. Gizlilik sayfası yalnızca bilgilendirmedir, onay gerektirmez.",
-                    "Sözleşme olmadan deneme yapabilirsiniz. Hesap açmak veya deneme tahminleri almak ücretli abonelik başlatmaz. Ücretsiz kullanımı iki taraf da istediği zaman bitirebilir. Planlı bir durdurma yapılacaksa en az 7 gün önceden haber veririz.",
+                    "Hesap açarken şirketiniz adına bu koşulları kabul edersiniz. Kabul sürümünü, saatini, hesabı ve yöntemi kaydederiz. Gizlilik sayfası yalnızca bilgilendirmedir.",
+                    "Sözleşme olmadan deneme yapabilirsiniz. Ücretsiz kullanımı iki taraf da istediği zaman bitirebilir. Planlı bir durdurma yapılacaksa en az 7 gün önceden haber veririz.",
                     "Ücretli hizmet ancak şirketinizi temsile yetkili kişinin yazılı teklifimizi e-postayla onaylamasıyla başlar. Teklif ile bu tarihli koşullar birlikte geçerlidir. İkisinin de düzenlediği konularda teklif üstündür."
                 ]
             },
@@ -42,52 +41,52 @@
                 "id": "accounts",
                 "title": "Çalışma alanları, yönetici ve şirket değişikliği",
                 "paragraphs": [
-                    "Her çalışma alanının tek bir yöneticisi olur. Üyeleri, yetkileri ve tahmin e-postası alıcılarını bu yönetici belirler. Giriş yöntemlerinizi koruyun ve izinsiz erişim şüphesini hemen bildirin.",
-                    "Yöneticiniz şirketten ayrılırsa şirket yetkinizi doğrulayan bir e-postayla {email} adresine yazın. Santral kayıtlarına dokunmadan yeni yöneticiyi atarız. Çıkarılan bir üyenin geçmişte eklediği ortak kayıtlar silinmez.",
-                    "Şirketiniz satılır veya birleşirse yeni yetki belgeleriyle {email} adresine yazın. Doğrulama sonrası çalışma alanını devralan şirkete aktarırız. Ücretli sözleşmeyi yazılı onayınız olmadan ilgisiz bir şirkete devretmeyiz.",
-                    "Yöneticiniz hesabı olmayan çalışma arkadaşlarını da tahmin e-postalarına ekleyebilir. Her tahmin e-postası adresi kimin eklediğini yazar, gizlilik sayfasına bağlantı verir ve hesap açmadan tek tıkla gönderimi durdurma bağlantısı taşır. Biri gönderimi durdurduğunda yöneticiniz bilgilendirilir."
+                    "Her çalışma alanının tek bir yöneticisi olur. Üyeleri, yetkileri ve tahmin e-postası alıcılarını bu yönetici belirler. Giriş bilgilerinizi koruyun ve izinsiz erişim şüphesini hemen bildirin.",
+                    "Yöneticiniz şirketten ayrılırsa yetki belgesiyle {email} adresine yazın. Santral kayıtlarına dokunmadan yeni yöneticiyi atarız. Çıkarılan üyenin eklediği ortak kayıtlar kalır.",
+                    "Şirketiniz satılır veya birleşirse yeni yetki belgeleriyle {email} adresine yazın, çalışma alanını devralan şirkete aktaralım. Ücretli sözleşmeyi yazılı onayınız olmadan ilgisiz bir şirkete devretmeyiz.",
+                    "Yöneticiniz hesabı olmayan çalışma arkadaşlarını da tahmin e-postalarına ekleyebilir. Her e-posta adresi kimin eklediğini yazar, gizlilik sayfasına bağlantı verir ve hesap açmadan tek tıkla durdurma bağlantısı taşır. Durdurulunca yöneticiye haber gider."
                 ]
             },
             {
                 "id": "plants",
                 "title": "Santral yetkisi ve aynı santralde iki şirket",
                 "paragraphs": [
-                    "Yalnızca yetkili olduğunuz santrallerin bilgilerini, üretim dosyalarını ve alıcı adreslerini girin. Lisanslı santrallerde kamuya açık EPİAŞ kayıtlarını okuruz. Lisanssız santrallerde yüklediğiniz dosyanın doğruluğu ve yetkisi size aittir.",
-                    "Aynı santral için yetkili iki ayrı şirket, örneğin santral sahibi ile toplayıcı firma, ayrı çalışma alanları açabilir. Çalışma alanları tamamen ayrı tutulur. Hiçbir şirket diğerinin verilerini, ayarlarını veya kullanıcılarını göremez."
+                    "Yalnızca yetkili olduğunuz santrallerin bilgilerini, üretim dosyalarını ve alıcı adreslerini girin. Lisanslı santrallerde kamuya açık EPİAŞ kayıtlarını okuruz. Lisanssız santrallerde yüklediğiniz dosyanın doğruluğu size aittir.",
+                    "Aynı santral için yetkili iki ayrı şirket, örneğin santral sahibi ile toplayıcı firma, ayrı çalışma alanları açabilir. Çalışma alanları birbirinden tamamen ayrılır, kimse diğerinin verilerini veya kullanıcılarını görmez."
                 ]
             },
             {
                 "id": "forecasts",
                 "title": "Tahminler, dış kaynaklar ve yöntem değişiklikleri",
                 "paragraphs": [
-                    "Tahminler ve duruş uyarıları model çıktısıdır. Üretim, gelir veya tam saatinde e-posta teslimi garantisi vermez. Hatalı çıkan veya e-postası geciken bir tahmin sözleşmeye aykırılık sayılmaz. Planınızı vermeden önce web uygulamasındaki son yayını, birimleri, saatleri ve duruşları kontrol edin.",
-                    "KGÜP, gün öncesi teklifleri, piyasa işlemleri ve santral işletme kararları size aittir. Sizin adınıza bildirim veya işlem yapmayız. Tahminleri şebeke veya santral güvenlik kumandası olarak otomatik sistemlere bağlayamazsınız.",
-                    "Tahminler EPİAŞ ve dış hava merkezlerinin verilerine dayanır. EPİAŞ veya hava verisi eksik kaldığında ya da kesildiğinde eldeki girdilerle devam eder, mümkün olduğunda eksik saatleri işaretleriz. Kontrolümüz dışındaki dış kesintilerden sorumlu değiliz.",
-                    "Tahmin yöntemimizi zamanla güncelleyebiliriz. Güncel sürümün sabah yayımlanan canlı tahminleri sabit kalır, duruş veya kapasite değişikliği yeni bir revizyon ekler. Eksik ya da eski sürümle üretilmiş geçmiş günler karşılaştırmanın adil kalması için yeniden hesaplanabilir."
+                    "Tahminler ve duruş uyarıları üretim, gelir veya tam saatinde e-posta teslimi garantisi vermez. Hatalı çıkan veya e-postası geciken bir tahmin sözleşmeye aykırılık sayılmaz. Planınızı vermeden önce web uygulamasındaki son yayını, birimleri, saatleri ve duruşları kontrol edin.",
+                    "Sizin adınıza bildirim veya piyasa işlemi yapmayız. Tahminleri şebeke veya santral güvenlik kumandasına otomatik bağlayamazsınız.",
+                    "EPİAŞ veya dış hava verisi eksik kaldığında ya da kesildiğinde eldeki girdilerle devam eder, mümkün olduğunda eksik saatleri işaretleriz. Kontrolümüz dışındaki bu kesintilerden sorumlu değiliz.",
+                    "Tahmin yöntemimizi zamanla güncelleyebiliriz. Güncel sürümün sabah yayımlanan canlı tahminleri sabit kalır, duruş veya kapasite değişikliği yeni bir revizyon ekler. Eksik ya da eski sürümle üretilmiş geçmiş günler adil karşılaştırma için yeniden hesaplanabilir."
                 ]
             },
             {
                 "id": "rights",
                 "title": "Veri sahipliği, paylaşım ve kısıtlama",
                 "paragraphs": [
-                    "Santral verileriniz sizindir. Bu verileri size hizmet vermek için ve hiçbir santral ile kişi tanınamayacak biçimde yöntemimizi geliştirmek için kullanırız.",
-                    "Yazılım, arayüz ve tahmin yöntemi bize aittir. Tahminleri kendi santraliniz için kullanabilir ve bu santralde çalıştığınız iş ortaklarıyla (toplayıcınız veya bakım ekibiniz gibi) paylaşabilirsiniz. Tahminleri satamaz, kamuya yayımlayamaz veya rakip bir tahmin hizmeti kurmak için kullanamazsınız.",
-                    "Erişim kontrollerini aşmaya çalışma, kimlik bilgilerini kötüye kullanma veya hizmeti aksatma olursa yalnızca riski durduracak ölçüde erişimi kısıtlarız. Nedenini size yazarız. Hata olduğunu düşünüyorsanız {email} adresinden itiraz edebilirsiniz."
+                    "Santral verilerinizi size hizmet vermek için ve hiçbir santral ile kişi tanınamayacak biçimde yöntemimizi geliştirmek için kullanırız.",
+                    "Yazılım ve tahmin yöntemi bize aittir. Tahminleri kendi santraliniz için kullanabilir ve bu santralde çalıştığınız iş ortaklarıyla (toplayıcınız veya bakım ekibiniz gibi) paylaşabilirsiniz. Tahminleri satamaz, kamuya yayımlayamaz veya rakip bir hizmet kurmak için kullanamazsınız.",
+                    "Erişim kontrollerini aşma, kimlik bilgilerini kötüye kullanma veya hizmeti aksatma olursa yalnızca riski durduracak ölçüde erişimi kısıtlar, nedenini size yazarız. İtiraz için {email} adresine yazabilirsiniz."
                 ]
             },
             {
                 "id": "fees",
                 "title": "Ücretler ve ödenmeyen fatura",
                 "paragraphs": [
-                    "Site üzerinden kartla ödeme almıyoruz. Ücretli hizmetler teklifinizdeki bedel üzerinden fatura edilir ve fatura tarihinden itibaren 30 gün içinde ödenir. Gecikmede Türk Ticaret Kanunu m. 1530/7 uyarınca ilan edilen oran işler.",
-                    "Fatura vadesinde ödenmezse e-postayla uyarı göndeririz. Uyarıdan 7 gün sonra ödeme hâlâ gelmemişse tahmin gönderimini ve yeni tahmin erişimini geçici olarak durdurabiliriz. Bu sırada geçmiş verilerinizi dışa aktarma hakkınız açık kalır."
+                    "Sitede kartla ödeme almıyoruz. Ücretli hizmetler teklifinizdeki bedel üzerinden fatura edilir ve 30 gün içinde ödenir. Gecikmede Türk Ticaret Kanunu m. 1530/7 uyarınca ilan edilen oran işler.",
+                    "Vadesi geçen faturada e-postayla uyarı göndeririz. Uyarıdan 7 gün sonra ödeme hâlâ gelmezse tahmin gönderimini ve yeni tahmin erişimini geçici olarak durdurabiliriz. Geçmiş verilerinizi dışa aktarma hakkınız açık kalır."
                 ]
             },
             {
                 "id": "liability",
                 "title": "Sorumluluk sınırı",
                 "paragraphs": [
-                    "Tahminin gerçek üretimden sapmasından doğan dengesizlik bedelleri, KGÜP sapma bedelleri ve gelir kayıpları santralinize aittir.",
+                    "Tahminin tutmamasından doğan dengesizlik, KGÜP sapma bedeli ve gelir kayıpları santralinize aittir.",
                     "Hafif kusurumuzdan doğan bir hizmet hatasında toplam sorumluluğumuz yürürlükteki ücretli dönemin KDV hariç bedeliyle sınırlıdır. Ücretsiz denemede bu sınır 10.000 TL'dir (AB ve AEA şirketleri için 500 EUR). Kesinti iadeleri bu sınırın dışındadır.",
                     "Bizim veya hizmeti yürütürken yardım aldığımız kişilerin kastı, ağır kusuru, can ve beden bütünlüğüne verilen zararlar ile kanunun koruduğu haklar hiçbir şekilde sınırlandırılmaz."
                 ]
@@ -96,24 +95,24 @@
                 "id": "ending",
                 "title": "Sona erme, verilerinizi alma ve silme",
                 "paragraphs": [
-                    "Ücretsiz kullanımı iki taraf da istediği zaman bitirebilir. Ücretli sözleşmenin süresi ve fesih kuralları teklifinizde yazar. Hizmet bitince tahmin e-postaları ve gelecek günlerin tahminleri kapanır.",
-                    "Bitişten sonra 30 gün boyunca geçmiş üretim, tahmin ve duruş kayıtlarınızı uygulamadan Excel olarak indirebilir veya bütün kayıtlarınız için {email} adresine yazabilirsiniz. Ardından kanunen saklamamız gereken kayıtlar (10 yıl saklanan teklifler ve ticari yazışmalar gibi) dışındaki canlı verilerinizi sileriz."
+                    "Ücretsiz kullanımı iki taraf da istediği zaman bitirebilir, ücretli sözleşmede teklifiniz geçerlidir. Hizmet bitince tahmin e-postaları ve gelecek günlerin tahminleri kapanır.",
+                    "Bitişten sonra 30 gün boyunca geçmiş kayıtlarınızı uygulamadan Excel olarak indirebilir veya bütün kayıtlarınız için {email} adresine yazabilirsiniz. Ardından kanunen saklanan belgeler (10 yıl saklanan teklifler ve ticari yazışmalar gibi) dışındaki canlı verilerinizi sileriz."
                 ]
             },
             {
                 "id": "incidents-and-authorities",
                 "title": "Güvenlik olayı ve resmî makam talepleri",
                 "paragraphs": [
-                    "Verilerinize yetkisiz erişildiğini veya bir güvenlik olayı yaşandığını görürsek gecikmeden şirketinize haber veririz. Etkilenen kayıtları ve aldığımız önlemleri paylaşır, kanun gerektiriyorsa yetkili makamlara süresi içinde bildiririz.",
-                    "Bir mahkeme veya resmî makam verilerinizi isterse hukuki dayanağını kontrol ederiz. Yalnızca istenen asgari bilgiyi paylaşır, kanun yasaklamıyorsa size önceden haber veririz."
+                    "Verilerinize yetkisiz erişildiğini görürsek gecikmeden şirketinize haber verir, etkilenen kayıtları ve aldığımız önlemleri paylaşır, gerekirse yetkili makamlara süresi içinde bildiririz.",
+                    "Bir mahkeme veya resmî makam verilerinizi isterse hukuki dayanağını kontrol eder, yalnızca istenen asgari bilgiyi paylaşır ve kanun yasaklamıyorsa size önceden haber veririz."
                 ]
             },
             {
                 "id": "changes",
                 "title": "Değişiklikler ve yeni özellikler",
                 "paragraphs": [
-                    "Bu koşulları yalnızca ileriye dönük olarak değiştiririz. Yürürlüğe girmeden en az 30 gün önce e-postayla ve uygulamada duyururuz. Mevcut bir sözleşmede aleyhinize olan değişiklikler yalnızca kabul ederseniz geçerli olur (TBK m. 24). Kabul etmezseniz değişiklik başlamadan hizmeti bitirebilirsiniz.",
-                    "İleride yeni özellikler eklediğimizde (inverter portal bağlantısı, kartla ödeme, asistan veya program arayüzü gibi) o özelliğin kendi koşulları özelliği açtığınız anda görünür."
+                    "Bu koşulları yalnızca ileriye dönük değiştirir, en az 30 gün önce e-postayla ve uygulamada duyururuz. Mevcut sözleşmede aleyhinize olan değişiklikler yalnızca kabul ederseniz geçerli olur (TBK m. 24). Kabul etmezseniz değişiklik başlamadan hizmeti bitirebilirsiniz.",
+                    "İleride yeni özellikler eklediğimizde (inverter portal bağlantısı, kartla ödeme, asistan veya program arayüzü gibi) o özelliğin koşulları özelliği açtığınız anda görünür."
                 ]
             },
             {
@@ -121,8 +120,8 @@
                 "title": "Ülkelere göre kurallar",
                 "paragraphs": [
                     "Türkiye: Türk hukuku uygulanır ve yetkili mahkemeyi kanun belirler. Teklif ve yazışmalarda Türkçe metin esas alınır.",
-                    "AB ve AEA: Şirketiniz Avrupa Birliği veya Avrupa Ekonomik Alanı'ndaysa, Türk hukukunun yanında zorunlu AB ve AEA kuralları (GDPR ve AB Veri Yasası'nın geçiş, ücretsiz dışa aktarma ve haksız şart korumaları) geçerlidir. Denemedeki hafif kusur sınırı 500 EUR'dur. Basit ihmalde temel borçların ihlalinde sorumluluk öngörülebilir tipik zararla sınırlıdır.",
-                    "Yeni bir ülke: İleride Türkiye ile AB ve AEA dışında bir ülkede hizmet vermeye başlarsak, o ülkenin ek kurallarını başlamadan önce burada yayımlarız."
+                    "AB ve AEA: Şirketiniz AB veya AEA'daysa, Türk hukukunun yanında zorunlu AB kuralları (GDPR ve AB Veri Yasası'nın geçiş, ücretsiz dışa aktarma ve haksız şart korumaları) geçerlidir. Basit ihmalde yalnızca sözleşmenin temel borçlarının ihlalinden, öngörülebilir tipik zarar tutarında ve en fazla dönem bedeline (denemede 500 EUR) kadar sorumlu oluruz.",
+                    "Yeni bir ülke: Türkiye ile AB ve AEA dışında bir ülkede hizmet vermeye başlarsak, o ülkenin ek kurallarını başlamadan önce burada yayımlarız."
                 ]
             }
         ]
@@ -134,8 +133,7 @@
         "summaryTitle": "Kısaca",
         "summary": [
             "Hesap güvenliği, faturalama, teklifler ve destek için veri sorumlusu biziz. Çalışma alanındaki üyeler, dosyalar ve alıcı listeleri için şirketinizin veri işleyeniyiz.",
-            "Reklam veya davranış takibi çerezi kullanmıyoruz. Cihazda çevrimdışı kopya yalnızca yüklü uygulamada kendiliğinden açıktır, tarayıcıda siz açmadıkça kapalıdır.",
-            "Canlı veriler Belçika'daki Google Cloud sunucusunda tutulur. Trafik, e-posta, giriş ve hava verisi için aşağıdaki sağlayıcıları kullanırız.",
+            "Reklam veya davranış takibi çerezi kullanmıyoruz. Çevrimdışı cihaz kopyası yalnızca yüklü uygulamada kendiliğinden açıktır, tarayıcıda siz açmadıkça kapalıdır.",
             "Verilerinizle ilgili her talep için {email} adresine yazabilirsiniz. En geç 30 gün içinde yanıtlarız."
         ],
         "sections": [
@@ -143,8 +141,8 @@
                 "id": "roles",
                 "title": "Veri sorumlusu ve roller",
                 "paragraphs": [
-                    "Hesap açma, kimlik doğrulama, güvenlik günlükleri, destek ziyaretleri, ticari teklifler, faturalama ve doğrudan şirket iletişimi için veri sorumlusu: {name} ({address}, {country}, iletişim: {email}).",
-                    "Çalışma alanına kimlerin katılacağına, tahmin e-postalarını kimin alacağına ve hangi dosyaların yükleneceğine şirketiniz karar verir. Bu verileri şirketinizin talimatıyla veri işleyen olarak işleriz. Ayrıntılar veri işleme sayfasındadır."
+                    "Hesap açma, giriş güvenliği, güvenlik günlükleri, destek ziyaretleri, teklifler, faturalama ve doğrudan şirket iletişimi için veri sorumlusu: {name} ({address}, {country}, iletişim: {email}).",
+                    "Çalışma alanına kimlerin katılacağına, tahmin e-postalarını kimin alacağına ve hangi dosyaların yükleneceğine şirketiniz karar verir. Bu verileri şirketinizin talimatıyla veri işleyen olarak işleriz."
                 ],
                 "links": [
                     {
@@ -157,8 +155,7 @@
                 "id": "purposes",
                 "title": "Hangi verileri neden ve ne kadar süre işliyoruz?",
                 "paragraphs": [
-                    "Kişisel verileri formlar, Google veya Microsoft girişi, yöneticinizin eklediği kayıtlar, yüklenen dosyalar ve otomatik güvenlik kayıtlarıyla elektronik ortamda toplarız. Üretim dosyalarına veya notlara gereksiz kişisel veri eklemeyin.",
-                    "Santral üretim verilerini yöntemimizi geliştirmek için yalnızca hiçbir santralin ve hiçbir kişinin tanınamayacağı toplu biçimde kullanırız."
+                    "Verileri formlar, Google veya Microsoft girişi, yöneticinizin eklediği kayıtlar, yüklenen dosyalar ve otomatik güvenlik kayıtlarıyla elektronik ortamda toplarız. Üretim dosyalarına gereksiz kişisel veri eklemeyin. Yöntem geliştirmede yalnızca hiçbir santralin ve kişinin tanınamayacağı toplu üretim verisi kullanılır."
                 ],
                 "table": {
                     "caption": "İşleme amaçları, veri türleri, hukuki sebepler ve saklama süreleri",
@@ -170,40 +167,40 @@
                     ],
                     "rows": [
                         [
-                            "Hesap açma ve giriş",
-                            "E-posta, varsa Google/Microsoft adı ve kimliği, şifre özeti, geçiş anahtarı ve iki adımlı doğrulama verisi, dil tercihi, koşul kabul kaydı",
-                            "Sözleşmenin kurulması ve ifası, güvenlik için meşru menfaat (KVKK m. 5/2-c, f · GDPR m. 6/1-b, f)",
-                            "Hesap silinene kadar. Yarım kalan doğrulanmamış kayıtlar 7 gün sonra silinir. Açık oturumlar 30 gün hareketsizlikte veya en geç 90 günde biter."
+                            "Hesap ve giriş",
+                            "E-posta, varsa Google/Microsoft adı ve kimliği, şifre özeti, geçiş anahtarı, iki adımlı doğrulama, dil tercihi, koşul kabul kaydı",
+                            "Sözleşmenin ifası, güvenlik meşru menfaati (KVKK m. 5/2-c, f · GDPR m. 6/1-b, f)",
+                            "Hesap silinene kadar. Doğrulanmamış kayıtlar 7 gün. Açık oturumlar süresi dolduğunda (30 gün hareketsizlik / en fazla 90 gün)."
                         ],
                         [
-                            "Çalışma alanı ve santral işletimi",
-                            "Üyelik rolleri, davet e-postaları, santral bilgileri, koordinatlar, EPİAŞ kodu, üretim dosyaları, duruşlar, değişiklik notları",
+                            "Çalışma alanı ve santral",
+                            "Üyelik rolleri, davetler, santral bilgileri, koordinatlar, piyasa kodu, üretim dosyaları, duruşlar, notlar",
                             "Şirketinizin talimatı (veri işleyen) ve sözleşmenin ifası",
-                            "Santral aktifken. Silinen santraller 30 gün çöp kutusunda bekler. Dosya içeriği aktarım bitince veya süresi dolunca (1–30 gün) silinir. Kapanan davetler 90 gün, uydu ışınım verileri 150 gün sonra silinir."
+                            "Santral aktifken. Silinen santraller 30 gün çöp kutusunda. Dosya içeriği aktarım bitince/süresi dolunca (1–30 gün) silinir. Kapanan davetler 90 gün, uydu ışınım verileri 150 gün."
                         ],
                         [
-                            "Tahmin e-postaları (hesabı olmayan alıcılar dâhil)",
-                            "Alıcı e-posta adresi, gönderim rolü, teslim zamanı, e-posta metni",
-                            "Şirketinizin talimatı ve görev gereği rapor iletiminde şirketinizin meşru menfaati (KVKK m. 5/2-f · GDPR m. 6/1-f)",
-                            "Alıcı listeden çıkarılana veya durdurana kadar. Eski gönderimlerin e-posta metni ve alıcı adresleri 90 gün sonra silinir."
+                            "Tahmin e-postaları",
+                            "Alıcı adresi (hesabı olmayanlar dâhil), gönderim rolü, teslim zamanı, e-posta metni",
+                            "Şirketinizin talimatı ve görev gereği rapor iletiminde meşru menfaat (KVKK m. 5/2-f · GDPR m. 6/1-f)",
+                            "Alıcı çıkarılana veya durdurana kadar. Eski gönderimlerin metni ve alıcı adresleri 90 gün sonra silinir."
                         ],
                         [
                             "Hizmet bildirimleri ve destek",
-                            "Hesap ve santral uyarı e-postaları, 30 dakikalık destek ziyareti kaydı (neden, zaman, yapılan işlem)",
+                            "Hesap ve santral bildirimleri, 30 dakikalık destek ziyareti kaydı",
                             "Sözleşmenin ifası ve denetim güvenliği (KVKK m. 5/2-c, f · GDPR m. 6/1-b, f)",
-                            "Tamamlanan bildirim e-postaları 7 gün sonra silinir (son bekleyen iş özeti yenisi gelene kadar kalır). Destek ziyareti kayıtları denetim için kalıcı saklanır."
+                            "Tamamlanan bildirim e-postaları 7 gün (son bekleyen iş özeti yenisi gelene kadar). Destek ziyaretleri kalıcı."
                         ],
                         [
-                            "Güvenlik ve kötüye kullanımı önleme",
-                            "IP adresi, tarayıcı bilgisi, cihaz oturum listesi, hız sınırı önbelleği, güvenlik günlüklerinde anahtarlı e-posta özeti",
+                            "Güvenlik",
+                            "IP adresi, tarayıcı bilgisi, cihaz oturumları, hız sınırı önbelleği, anahtarlı e-posta özeti",
                             "Hizmet güvenliği meşru menfaati ve hukuki yükümlülük (KVKK m. 5/2-ç, f · GDPR m. 6/1-c, f)",
-                            "Giriş önbelleği en fazla 24 saat, sistem günlükleri 30 gün, güvenlik günlükleri en fazla 365 gün, veritabanı yedekleri 7 gün."
+                            "Giriş önbelleği 24 saat, sistem günlükleri 30 gün, güvenlik günlükleri en fazla 365 gün."
                         ],
                         [
-                            "Ticari teklifler, fatura ve tanıtım iletişimi",
-                            "Şirket yetkilisi adı, iş e-postası, teklif PDF'i, kabul kaydı, fatura bilgisi, ret kaydı",
-                            "Sözleşme, ticari belge saklama yükümlülüğü ve meşru menfaat (TTK m. 82, 6563 m. 11/3, KVKK m. 5/2-c, ç, e, f · GDPR m. 6/1-b, c, f)",
-                            "Gönderilen teklif, PDF ve ticari yazışmalar 10 yıl. İletişim ret listesi tekrar yazmamak için kalıcı saklanır."
+                            "Teklifler, fatura ve tanıtım",
+                            "Yetkili adı, iş e-postası, teklif PDF'i, kabul ve fatura kaydı, ret kaydı",
+                            "Sözleşme, ticari saklama yükümlülüğü ve meşru menfaat (TTK m. 82, 6563 m. 11/3, KVKK m. 5/2-c, ç, e, f · GDPR m. 6/1-b, c, f)",
+                            "Gönderilen teklif ve ticari yazışmalar 10 yıl. İletişim ret listesi tekrar yazmamak için kalıcı."
                         ]
                     ]
                 }
@@ -212,16 +209,16 @@
                 "id": "non-account-recipients",
                 "title": "Hesabı olmayan e-posta alıcıları",
                 "paragraphs": [
-                    "Çalışma alanı yöneticisi, Pyracast hesabı açmadan iş adresinizi bir santralin tahmin e-postalarına ekleyebilir. Bu durumda adresinizin kaynağı şirketinizin yöneticisidir.",
-                    "Gelen her tahmin e-postasında adresinizi kimin eklediği yazar, bu gizlilik sayfasına bağlantı bulunur ve hesap açmadan tek tıkla e-postaları durdurabileceğiniz bir bağlantı yer alır. Gönderimi durdurduğunuzda çalışma alanı yöneticisine haber verilir. Eski gönderimlerdeki alıcı adresleri e-posta metniyle birlikte 90 gün sonra silinir."
+                    "Yöneticiniz, Pyracast hesabı açmadan iş adresinizi tahmin e-postalarına ekleyebilir. Adresinizin kaynağı şirketinizin yöneticisidir.",
+                    "Her tahmin e-postası adresinizi kimin eklediğini yazar, bu sayfaya bağlantı verir ve hesap açmadan tek tıkla gönderimi durdurma bağlantısı taşır. Durdurduğunuzda yöneticiye haber verilir."
                 ]
             },
             {
                 "id": "sign-in",
                 "title": "Google ve Microsoft ile giriş",
                 "paragraphs": [
-                    "İsterseniz Google veya Microsoft hesabınızla giriş yapabilirsiniz. Kimliğinizi doğrulamak için yalnızca sağlayıcı kimliğini ve e-posta adresinizi (varsa adınızı) alırız. Erişim veya yenileme belirteci saklamayız ve posta kutunuza erişmeyiz.",
-                    "Hesabınızda şifre veya başka bir bağlı hesap varsa bağlantıyı kaldırabilirsiniz. Bunun için Hesap → Bağlı hesaplar bölümünü kullanın. Bağlantıyı kaldırmak çalışma alanı kayıtlarınızı silmez."
+                    "Google veya Microsoft ile giriş yaparsanız yalnızca sağlayıcı kimliğini ve e-posta adresinizi (varsa adınızı) alırız. Erişim veya yenileme belirteci saklamayız, posta kutunuza erişmeyiz.",
+                    "Hesabınızda şifre veya başka bir bağlı hesap varsa bağlantıyı kaldırabilirsiniz. Bunun için Hesap → Bağlı hesaplar bölümünü kullanın. Bağlantıyı kaldırmak çalışma alanı kayıtlarını silmez."
                 ],
                 "links": [
                     {
@@ -234,60 +231,41 @@
                 "id": "providers",
                 "title": "Hizmet sağlayıcılar ve yurt dışına aktarım",
                 "paragraphs": [
-                    "Çalışma alanı kayıtlarını yalnızca yetkili üyeler rolüne göre görür. Destek gerektiğinde işletmeci, süresi 30 dakikayla sınırlı ve kayıt altına alınan bir destek ziyaretiyle erişir. Aşağıdaki sağlayıcılar yalnızca görevleri için gereken verileri alır."
+                    "Çalışma alanı kayıtlarını yalnızca yetkili üyeler görür. Destek gerektiğinde işletmeci 30 dakikalık kayıtlı destek ziyaretiyle erişir. Kişisel veri alan dış sağlayıcılar aşağıdadır."
                 ],
                 "table": {
-                    "caption": "Kullandığımız dış sağlayıcılar, aldıkları veriler ve bulundukları ülkeler",
+                    "caption": "Kişisel veri alan hizmet sağlayıcılar",
                     "columns": ["Sağlayıcı", "Aldığı veri", "Ülke"],
                     "rows": [
                         [
                             "Google Cloud",
-                            "Canlı veritabanı, 7 günlük yedekler, 30 günlük sistem günlükleri ve 365 günlük güvenlik günlükleri",
-                            "Belçika (AB, europe-west1). Erişilebilirlik yoklamaları Avrupa, ABD ve Asya-Pasifik'ten yapılır."
+                            "Canlı veritabanı, yedekler, sistem ve güvenlik günlükleri",
+                            "Belçika"
                         ],
                         [
                             "Cloudflare",
-                            "Tüm internet trafiği, ziyaretçi IP adresi, istek başlıkları ve ülke kodu (CF-IPCountry)",
-                            "ABD (küresel uç sunucu ağı)"
+                            "İnternet trafiği, ziyaretçi IP adresi, istek başlıkları ve ülke kodu",
+                            "ABD"
                         ],
                         [
                             "Google Workspace (Gmail) veya ayarlı SMTP",
-                            "E-posta alıcı adresleri, konu, ileti metni, Excel ve PDF ekleri ile gönderilen kopyalar",
-                            "ABD / küresel"
+                            "Alıcı adresleri, konu, e-posta metni, Excel ve PDF ekleri",
+                            "ABD"
                         ],
                         [
                             "Google ve Microsoft (isteğe bağlı giriş)",
-                            "Giriş yönlendirmesi. Sağlayıcı kimliği ve e-posta adresini döner, belirteç saklanmaz.",
-                            "ABD / küresel"
-                        ],
-                        [
-                            "Open-Meteo",
-                            "0,01° yuvarlanmış santral koordinatları, tarih ve hava değişkenleri (santral adı ve kişisel veri yok)",
-                            "İsviçre / AB"
-                        ],
-                        [
-                            "Açık hava merkezleri (ECMWF, UK Met Office, DWD, WeatherNext)",
-                            "Yalnızca geniş ızgara alanı veya yuvarlanmış ızgara hücresi okunur (santral adı ve kişisel veri yok)",
-                            "AB (Almanya), Birleşik Krallık, ABD"
-                        ],
-                        [
-                            "EPİAŞ",
-                            "Kamuya açık üretim ve KGÜP verisi okumak için santral EIC kodu ve tarih (kişisel veri yok)",
-                            "Türkiye"
-                        ],
-                        [
-                            "Let's Encrypt",
-                            "TLS sertifikası için alan adı ve işletmeci teknik adresi (müşteri verisi yok)",
+                            "Giriş yönlendirmesi (sağlayıcı kimliği ve e-posta döner, belirteç saklanmaz)",
                             "ABD"
                         ]
                     ]
-                }
+                },
+                "note": "Hava tahmin kaynakları, piyasa veri kaynakları ve sertifika servisleri kişisel veri almaz. Yalnızca yuvarlanmış santral koordinatları veya santralin piyasa kodu ile tarih iletilir, hiçbir kişi ya da santral adı gönderilmez."
             },
             {
                 "id": "transfers",
-                "title": "Yurt dışı aktarımın dayanağı hakkında",
+                "title": "Yurt dışı aktarımın dayanağı",
                 "paragraphs": [
-                    "Yukarıdaki sağlayıcıların çoğu Türkiye dışındadır. Türkiye'den yapılan aktarımlar için şu an imzalanmış bir standart sözleşme ya da yeterlilik kararı bulunduğunu iddia etmiyoruz. Herhangi bir sağlayıcıya aktarımın güncel hukuki dayanağını veya sözleşme sürecini öğrenmek için {email} adresine yazabilirsiniz.",
+                    "Bu sağlayıcılar Türkiye dışındadır ve Kişisel Verileri Koruma Kurulu'nun hiçbir ülke için yeterlilik kararı bulunmamaktadır. Güncel aktarım dayanağı ve sözleşmelerin durumu için {email} adresine yazabilirsiniz.",
                     "Kanun gereği mahkeme veya resmî makam veri istediğinde yalnızca yasal sınır içindeki asgari kayıtları paylaşırız."
                 ]
             },
@@ -295,86 +273,67 @@
                 "id": "storage",
                 "title": "Çerezler ve tarayıcı deposu",
                 "paragraphs": [
-                    "Reklam, pazarlama veya davranış analizi çerezi kullanmıyoruz. Bu yüzden çerez onay penceresi göstermiyoruz. Tarayıcı deposunu yalnızca güvenli oturum, dil seçimi ve istediğinizde çevrimdışı okuma için kullanırız.",
-                    "Son değerleri bu cihazda sakla (internetsiz açılır) özelliği, yalnızca cihazınıza yüklediğiniz uygulamada kendiliğinden açıktır. Normal tarayıcıda kapalı başlar ve yalnızca hesap ayarlarından siz açarsanız çalışır. Açıkken o tarayıcıyı açabilen herkes giriş yapmadan en fazla sekiz santralin son tahmin ve üretim değerlerini görebilir. Ortak bilgisayarlarda açmayın."
+                    "Reklam veya analiz çerezi kullanmadığımız için çerez onay penceresi göstermiyoruz.",
+                    "Son değerleri bu cihazda sakla (internetsiz açılır) ayarı yalnızca yüklü uygulamada kendiliğinden açıktır, normal tarayıcıda siz açmadıkça kapalıdır. Açıkken o tarayıcıyı açabilen herkes giriş yapmadan en fazla sekiz santralin son değerlerini görebilir. Ortak cihazda açmayın."
                 ],
                 "table": {
                     "caption": "Tarayıcınızda tutulan kayıtlar",
-                    "columns": ["Tarayıcı deposu", "Amaç", "Süre"],
+                    "smallColumn": 1,
+                    "columns": ["Ne için", "Kayıt", "Süre"],
                     "rows": [
                         [
-                            "__Host-pyracast-sessionid (çerez)",
-                            "Güvenli oturum kimliği (HttpOnly, Secure, Lax)",
-                            "Giriş yoksa tarayıcı kapanınca. Giriş varsa 30 gün hareketsizlik veya en fazla 90 gün."
+                            "Oturum, form güvenliği ve sekmeleri eşleme",
+                            "__Host-pyracast-sessionid, __Host-pyracast-csrftoken, pyracast.sessionTag, pyracast.sessionRevision, pyracast.shownOwner",
+                            "Oturum 30 gün hareketsizlik / en fazla 90 gün (giriş yoksa tarayıcı kapanınca). CSRF 1 yıl. Sekme kaydı sekme kapanana kadar."
+                        ],
+                        ["Dil tercihi", "pyracast_language", "365 gün"],
+                        [
+                            "Giriş dönüşü, davet ve tek seferlik uyarılar",
+                            "pyracast.providerReturn, pyracast.workspaceInvitation, pyracast.passwordChanged, pyracast.arrival",
+                            "Adım bitince veya sekme kapanınca"
                         ],
                         [
-                            "__Host-pyracast-csrftoken (çerez)",
-                            "Formları sahte isteklere karşı korur",
-                            "1 yıl"
+                            "Son çalışma alanı ve kapatılan uyarı",
+                            "pyracast.workspace, pyracast.dismissedImport.*",
+                            "Tarayıcı verisi silinene kadar"
                         ],
                         [
-                            "pyracast_language (çerez)",
-                            "Seçtiğiniz arayüz dilini (TR/EN) hatırlar",
-                            "365 gün"
-                        ],
-                        [
-                            "pyracast.sessionTag, pyracast.sessionRevision, pyracast.shownOwner (localStorage / sessionStorage)",
-                            "Açık sekmeler arasında giriş ve çıkış durumunu eşler",
-                            "Tarayıcı verisi silinene veya sekme kapanana kadar"
-                        ],
-                        [
-                            "pyracast.providerReturn, pyracast.workspaceInvitation, pyracast.passwordChanged, pyracast.arrival (sessionStorage)",
-                            "Giriş dönüş yolu, davet bağlantısı ve tek seferlik ekran uyarıları",
-                            "Adım tamamlanınca veya sekme kapanınca silinir"
-                        ],
-                        [
-                            "pyracast.workspace, pyracast.dismissedImport.* (localStorage)",
-                            "Son açılan çalışma alanını ve kapatılan içe aktarma uyarısını hatırlar",
-                            "Tarayıcı verileri silinene kadar"
-                        ],
-                        [
-                            "pyracast.plantDraft.v1.* (localStorage)",
-                            "Yarım kalan santral ekleme taslağı (çevrimdışı kopya kapalıysa yazılmaz)",
-                            "Gönderim, çıkış veya ayarı kapatınca silinir"
-                        ],
-                        [
-                            "pyracast-saved (IndexedDB) ve pyracast.savedChange (localStorage)",
-                            "Çevrimdışı görünüm için en fazla 8 santralin son 10 tahmin ve 30 üretim günü (yalnızca yüklü uygulamada veya siz açtığınızda)",
-                            "Giriş yapılmazsa 90 gün. Çıkışta, ayarı kapatınca, başka biri girince veya tarayıcı verisi silinince temizlenir (kapalı notu cihazda kalır)."
+                            "Çevrimdışı kopya (en fazla 8 santral) ve yarım santral taslağı",
+                            "pyracast-saved (IndexedDB), pyracast.savedChange, pyracast.plantDraft.*",
+                            "Yalnızca cihazda saklama açıkken tutulur. Giriş yoksa 90 gün. Çıkışta, ayarı kapatınca, başka biri girince veya gönderimde silinir (kapalı notu cihazda kalır)."
                         ]
                     ]
                 }
             },
             {
                 "id": "retention",
-                "title": "Saklama, silme ve hesap anonimleştirme",
+                "title": "Yedekler ve hesap silme",
                 "paragraphs": [
-                    "Otomatik temizlik sürelerimiz şöyledir. Açık oturumlar süresi dolduğunda silinir. Tamamlanmamış hesap kayıtları 7 gün sonra silinir. Tamamlanan giden hizmet e-postaları 7 gün sonra silinir (son bekleyen iş bildirimi yenisi gelene kadar kalır). Kapanan davetler 90 gün sonra silinir. Tahmin e-postalarının metni ve eski gönderimlerdeki alıcı adresleri 90 gün sonra silinir. Santral konumuna ait uydu ışınım verileri 150 gün sonra silinir. Güvenlik kayıtları en fazla 365 gün saklanır. Silinen santraller 30 gün boyunca geri yüklenebilir, veritabanı yedekleri 7 gün sonra kendiliğinden silinir. Gönderilen ticari teklifler ve yazışmalar kanun gereği 10 yıl saklanır.",
-                    "Hesabınızın silinmesi veya anonimleştirilmesi için {email} adresine yazabilirsiniz. Tek çalışma alanı yöneticisiyseniz önce yeni yönetici atanır. Anonimleştirme giriş bilgilerinizi, adınızı, e-posta adreslerinizi, iki adımlı doğrulama ve bağlı hesaplarınızı, açık oturumlarınızı, üyeliklerinizi, tercihlerinizi, davetlerinizi ve giden hizmet e-postalarınızı kaldırır. Paylaşılan santral kayıtları ve denetim geçmişi yalnızca anonim hesap kimliğine bağlı kalır. Gönderilmiş teklifler, iletişim ret kaydı, destek ziyareti kayıtları ve en fazla 365 gün tutulan (okunabilir e-posta içermeyen) güvenlik günlükleri anonimleştirmeyle silinmez."
+                    "Saatlik veritabanı yedekleri 7 gün sonra kendiliğinden silinir. Canlı sistemden silinen kayıtlar yedeklerin süresi dolana kadar yedeklerde kalır.",
+                    "Hesabınızın silinmesi için {email} adresine yazın. Tek çalışma alanı yöneticisiyseniz önce yeni yönetici atanır. Hesap silinince kişisel bilgileriniz kaldırılır. Paylaşılan santral kayıtları ve denetim geçmişi yalnızca anonim bir hesap kimliğine bağlı kalır. Kanun gereği 10 yıl saklanan gönderilmiş teklifler, tekrar yazmamak için tutulan iletişim ret kaydı, destek ziyareti kayıtları ve okunabilir e-posta içermeyen güvenlik günlükleri (en fazla 365 gün) bu işlemle silinmez."
                 ]
             },
             {
                 "id": "automated",
                 "title": "Otomatik işlemler",
                 "paragraphs": [
-                    "Sistem günlük tahmin e-postalarını otomatik gönderir. Gündüz üretimin sıfıra düştüğü bildirilmemiş tam duruşları tespit edip üretim dönünce eğitimden ayırır. Hatalı saatli veya tutarsız üretim dosyalarını reddeder ve çok fazla hatalı giriş denemesinde 24 saate kadar geçici kilit uygular. Bu işlemler hakkında bilgi almak veya itiraz etmek için {email} adresine yazabilirsiniz."
+                    "Sistem günlük tahmin e-postalarını otomatik gönderir, bildirilmemiş gündüz tam duruşlarını tespit eder ve hatalı üretim dosyalarını reddeder. Çok sayıda hatalı şifre denemesinde 24 saate kadar geçici giriş kilidi uygular ve bu işlemlere {email} adresinden itiraz edebilirsiniz."
                 ]
             },
             {
                 "id": "rights",
                 "title": "Haklarınız ve başvuru",
                 "paragraphs": [
-                    "KVKK m. 11 uyarınca kişisel verilerinizin işlenip işlenmediğini öğrenebilir, bilgi isteyebilir, işlenme amacını ve amaca uygun kullanılıp kullanılmadığını sorabilirsiniz. Yurt içinde veya yurt dışında aktarıldığı kişileri öğrenebilir, eksik ya da yanlış verilerin düzeltilmesini ve şartları varsa silinmesini veya yok edilmesini isteyebilirsiniz. Bu işlemlerin aktarılan kişilere bildirilmesini, yalnızca otomatik analizle aleyhinize çıkan sonuca itirazı ve hukuka aykırı işlemeden doğan zararın giderilmesini talep edebilirsiniz.",
-                    "Başvurularınızı kayıtlı e-posta adresinizden {email} adresine veya iletişim sayfasındaki kanallardan iletin. En geç 30 gün içinde ücretsiz yanıtlarız. Ticari tanıtım e-postalarını her iletideki bağlantıdan ücretsiz durdurabilirsiniz, en geç 3 iş günü içinde gönderimi keseriz.",
-                    "Uygulamalarımız değiştikçe bu sayfayı günceller ve yeni tarihi üstte gösteririz."
+                    "KVKK m. 11 uyarınca verilerinizin işlenip işlenmediğini, amacını ve aktarıldığı kişileri öğrenebilir, bilgi, düzeltme, silme veya yok etme isteyebilir, yapılan işlemin alıcılara bildirilmesini, otomatik analize itirazı ve zararın giderilmesini talep edebilirsiniz.",
+                    "Başvurunuzu kayıtlı e-postanızdan {email} adresine veya iletişim sayfasındaki kanallardan iletin, en geç 30 gün içinde ücretsiz yanıtlarız. Tanıtım e-postalarını her iletideki bağlantıdan durdurabilirsiniz, en geç 3 iş günü içinde gönderimi keseriz."
                 ]
             },
             {
                 "id": "regions",
                 "title": "Ülkelere göre farklar",
                 "paragraphs": [
-                    "Türkiye: Başvurunuzu KVKK m. 13 ve ilgili tebliğ uyarınca Türkçe iletebilirsiniz. Yanıtımızı yetersiz bulursanız veya 30 gün içinde yanıt alamazsanız, yanıtı öğrendiğiniz tarihten itibaren 30 gün ve her hâlde başvuru tarihinden itibaren 60 gün içinde Kişisel Verileri Koruma Kurulu'na şikâyette bulunabilirsiniz (KVKK m. 14). Veri ihlali durumunda Kurula 72 saat içinde, siber güvenlik olaylarında Siber Güvenlik Başkanlığı'na gecikmeden bildirim yapılır.",
-                    "AB ve AEA: Avrupa Birliği veya Avrupa Ekonomik Alanı'ndaysanız GDPR m. 15–22 uyarınca erişim, düzeltme, silme, işlemeyi kısıtlama, veri taşınabilirliği ve meşru menfaate dayalı işlemeye itiraz haklarınız vardır. Başvuruları bir ay içinde yanıtlarız. Bulunduğunuz ülkedeki veri koruma makamına şikâyet hakkınız saklıdır (GDPR m. 77). Şu an atanmış bir AB temsilcimiz yok, doğrudan {email} üzerinden bize ulaşabilirsiniz."
+                    "Türkiye: Başvurunuzu KVKK m. 13 uyarınca Türkçe iletebilirsiniz. Yanıtımızı yetersiz bulursanız veya 30 gün içinde yanıt alamazsanız, yanıtı öğrendiğiniz tarihten itibaren 30 gün ve her hâlde başvuru tarihinden itibaren 60 gün içinde Kişisel Verileri Koruma Kurulu'na şikâyette bulunabilirsiniz (KVKK m. 14). Veri ihlalinde Kurula 72 saat içinde, siber olayda Siber Güvenlik Başkanlığı'na gecikmeden bildirim yapılır.",
+                    "AB ve AEA: GDPR m. 15–22 uyarınca erişim, düzeltme, silme, kısıtlama, taşınabilirlik ve itiraz haklarınız vardır, bir ay içinde yanıtlarız. Ülkenizdeki veri koruma makamına şikâyet hakkınız saklıdır (GDPR m. 77). Atanmış bir AB temsilcimiz yok, doğrudan {email} adresinden ulaşabilirsiniz."
                 ]
             }
         ]
@@ -386,16 +345,15 @@
         "summaryTitle": "Kısaca",
         "summary": [
             "Çalışma alanındaki üyeler, tahmin alıcıları ve yüklenen dosyalardaki kişisel veriler için veri sorumlusu şirketiniz, veri işleyen biziz.",
-            "Bu verileri yalnızca şirketinizin talimatıyla hizmet sunmak için işleriz. Kendi reklamımız veya başka müşteriler için kullanmayız.",
-            "Bir veri ihlali tespit edersek şirketinize gecikmeden haber verir, ilgili kişi başvurularında destek oluruz.",
-            "Hizmet bitince verilerinizi 30 gün içinde alabilirsiniz, ardından canlı kopyaları sileriz."
+            "Bu verileri yalnızca şirketinizin talimatıyla hizmeti sunmak için işleriz, kendi reklamımız veya başka müşteriler için kullanmayız.",
+            "Bir veri ihlali olursa gecikmeden haber veririz. Hizmet bitince verilerinizi 30 gün içinde alabilir, ardından canlı kopyaların silinmesini bekleyebilirsiniz."
         ],
         "sections": [
             {
                 "id": "scope",
                 "title": "Kapsam ve roller",
                 "paragraphs": [
-                    "Bu kurallar, çalışma alanınızda şirketinizin belirlediği kişisel verileri (üye iş e-postaları, hesabı olmayan tahmin alıcıları, davetler ve yüklenen dosyalardaki ya da notlardaki adlar) sizin adınıza işlediğimizde geçerlidir.",
+                    "Bu kurallar, çalışma alanınızda şirketinizin belirlediği kişisel verileri (üye iş e-postaları, hesabı olmayan tahmin alıcıları, davetler ve dosyalardaki ya da notlardaki adlar) sizin adınıza işlediğimizde geçerlidir.",
                     "Bu veriler için veri sorumlusu şirketiniz, veri işleyen {name} (Pyracast) olarak hareket eder. Şirketiniz, eklediği alıcıları ve yüklediği kayıtları hukuka uygun topladığını ve gerektiğinde çalışanlarını bilgilendirdiğini doğrular. Dosyalara veya notlara özel nitelikli kişisel veri (örneğin sağlık bilgisi) eklemeyin."
                 ]
             },
@@ -403,8 +361,8 @@
                 "id": "instructions",
                 "title": "Talimatlar ve gizlilik",
                 "paragraphs": [
-                    "Kişisel verileri yalnızca şirketinizin uygulamadaki ayarları, yüklemeleri ve yazılı talimatlarıyla hizmeti sunmak için işleriz. Kanun aksini emrediyorsa, yasaklanmadığı sürece size önceden haber veririz.",
-                    "Verilere erişen personelimiz gizlilik yükümlülüğü altındadır. Destek ziyaretleri 30 dakikayla sınırlıdır, gerekçeyle açılır ve her okuma ile değişiklik kaydedilir. Değişiklik yapılan alanlarda \"Pyracast destek ekibi\" notu görünür."
+                    "Kişisel verileri yalnızca şirketinizin uygulamadaki ayarları, yüklemeleri ve yazılı talimatlarıyla hizmeti sunmak için işleriz. Kanun aksini emrediyorsa yasaklanmadığı sürece size önceden haber veririz.",
+                    "Çalışma alanınıza destek gerektiğinde yalnızca işletmeci, 30 dakikayla sınırlı ve gerekçesi kayıtlı bir destek ziyaretiyle gizlilik yükümlülüğü altında erişir. Hangi kayıtların açıldığı ve yapılan değişiklikler kaydedilir, değişiklik yapılan alanlarda \"Pyracast destek ekibi\" notu görünür."
                 ]
             },
             {
@@ -412,15 +370,15 @@
                 "title": "Güvenlik ve veri ihlali",
                 "paragraphs": [
                     "Çalışma alanları birbirinden ayrılır. Şifreler özetlenerek, iki adımlı doğrulama anahtarları şifrelenerek saklanır. Trafik TLS ile korunur, saatlik yedekler alınır ve güvenlik olayları kaydedilir.",
-                    "Şirketiniz adına işlediğimiz kişisel verilere yetkisiz erişildiğini tespit edersek gecikmeden (en geç 48 saat içinde bildirmeyi hedefleyerek) şirketinize haber veririz. Olayın kapsamını, etkilenen kayıtları ve aldığımız önlemleri paylaşırız."
+                    "Şirketiniz adına işlediğimiz kişisel verilere yetkisiz erişildiğini tespit edersek gecikmeden şirketinize haber verir, olayın kapsamını, etkilenen kayıtları ve aldığımız önlemleri paylaşırız."
                 ]
             },
             {
                 "id": "subprocessors",
                 "title": "Alt işleyenler",
                 "paragraphs": [
-                    "Hizmeti sunmak için gizlilik sayfasındaki sağlayıcılar tablosunda yer alan alt işleyenleri (barındırma için Google Cloud, trafik güvenliği için Cloudflare ve e-posta için Google Workspace) kullanırız. Her alt işleyen yalnızca görevi için gereken veriyi alır.",
-                    "Yeni bir alt işleyen eklemeden veya mevcut birini değiştirmeden en az 30 gün önce e-postayla ve uygulamada haber veririz. Haklı gerekçeyle itiraz ederseniz ve çözüm bulamazsak, değişiklik başlamadan hizmeti bitirebilirsiniz."
+                    "Hizmeti sunmak için gizlilik sayfasındaki sağlayıcılar tablosunda yer alan alt işleyenleri (Google Cloud, Cloudflare ve Google Workspace) kullanırız. Her alt işleyen yalnızca görevi için gereken veriyi alır.",
+                    "Yeni bir alt işleyen eklemeden veya mevcut birini değiştirmeden en az 30 gün önce e-postayla ve uygulamada haber veririz. Haklı gerekçeyle itiraz ederseniz ve çözüm bulamazsak değişiklik başlamadan hizmeti bitirebilirsiniz."
                 ],
                 "links": [
                     {
@@ -441,15 +399,15 @@
                 "id": "return-and-deletion",
                 "title": "İade ve silme",
                 "paragraphs": [
-                    "Hizmet bitince verilerinizi 30 gün boyunca uygulamadan indirebilir veya bütün kayıtlarınız için {email} adresine yazabilirsiniz. Süre sonunda canlı sistemdeki kişisel verileri siler veya anonimleştiririz. Yedeklerdeki kopyalar 7 gün içinde kendiliğinden silinir. Kanun gereği saklanan belgeler ayrı tutulur."
+                    "Hizmet bitince verilerinizi 30 gün boyunca uygulamadan indirebilir veya bütün kayıtlarınız için {email} adresine yazabilirsiniz. Ardından canlı sistemdeki kişisel verileri siler veya anonimleştiririz. Yedekler 7 gün içinde kendiliğinden silinir, kanun gereği saklanan belgeler ayrı tutulur."
                 ]
             },
             {
                 "id": "regions",
                 "title": "Ülkelere göre farklar",
                 "paragraphs": [
-                    "Türkiye: Bu sayfa KVKK m. 12 kapsamındaki veri güvenliği ve veri işleyen yükümlülüklerini düzenler. Yurt dışı aktarımlar için şu an imzalanmış bir Kurul standart sözleşmesi olduğunu iddia etmiyoruz. Güncel aktarım dayanağı veya sözleşme süreci için {email} adresine yazabilirsiniz.",
-                    "AB ve AEA: Şirketiniz AB veya AEA'daysa bu sayfa GDPR m. 28 kapsamındaki veri işleme sözleşmesi görevini görür. Türkiye için AB yeterlilik kararı bulunmadığından, AB standart sözleşme maddelerinin (2021/914) ayrıca imzalanması gerektiğinde {email} adresinden isteyebilirsiniz."
+                    "Türkiye: Bu sayfa KVKK m. 12 kapsamındaki veri işleyen yükümlülüklerini düzenler. Alt işleyenler Türkiye dışındadır ve Kurul'un hiçbir ülke için yeterlilik kararı bulunmamaktadır. Güncel aktarım dayanağı ve sözleşmelerin durumu için {email} adresine yazabilirsiniz.",
+                    "AB ve AEA: Şirketiniz AB veya AEA'daysa bu sayfa GDPR m. 28 kapsamındaki veri işleme sözleşmesidir. Türkiye için AB yeterlilik kararı bulunmadığından, AB standart sözleşme maddelerinin (2021/914) ayrıca imzalanması gerektiğinde {email} adresinden isteyebilirsiniz."
                 ]
             }
         ]
@@ -506,15 +464,15 @@
                     },
                     {
                         "label": "Yer sağlayıcı (barındırma)",
-                        "value": "Google Cloud (europe-west1, Belçika, AB). Trafik güvenliği Cloudflare üzerinden sağlanır."
+                        "value": "Google Cloud, Belçika (trafik güvenliği: Cloudflare)"
                     }
                 ]
             },
             {
                 "id": "requests",
-                "title": "Bize nasıl ulaşabilirsiniz?",
+                "title": "Başvurular",
                 "paragraphs": [
-                    "Destek, santral kurulumu, hesap silme, KVKK veya GDPR başvuruları, yönetici devri ya da yasal bildirimler için {email} adresine yazın. Gizlilik başvurularını en geç 30 gün içinde yanıtlarız."
+                    "Teknik destek, hesap silme, KVKK veya GDPR başvuruları, yönetici devri ve yasal bildirimler için {email} adresine yazın. Gizlilik başvurularını en geç 30 gün içinde yanıtlarız."
                 ],
                 "links": [
                     {
