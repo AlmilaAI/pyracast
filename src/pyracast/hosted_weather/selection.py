@@ -17,7 +17,7 @@ from pyracast.forecast_method.weather_selection import (
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import REQUIRED_VARIABLES, Model, ModelSeries, Point
 
-from .completeness import can_complete
+from .completeness import LEADING_GAP, can_complete
 from .contracts import CONTRACT_VERSION, STORED_COLUMNS, VALUE_ARRAYS, contract_sha256
 from .models import HostedRun, HostedRunRecheck, WeatherPurchaseAttempt
 from .plan import KINDS, HistoryItem
@@ -339,4 +339,17 @@ def usable_response(point: Point, series: ModelSeries) -> bool:
     return any(
         hour.start in daylight and all(hour.values[name] is not None for name in REQUIRED_VARIABLES)
         for hour in series.hours
+    )
+
+
+def complete_store_response(point: Point, item: HistoryItem, series: ModelSeries) -> bool:
+    """Whether an open-file run has every expected daylight hour; holes fall through to the host."""
+    if not metadata_valid(series.cell.latitude, series.cell.longitude, series.cell.elevation_m):
+        return False
+    site = Site(point.latitude, point.longitude, series.cell.elevation_m)
+    daylight = daylight_starts(site, tuple(hour.start for hour in series.hours))
+    first = item.window.start + LEADING_GAP[item.model]
+    expected = [hour for hour in series.hours if hour.start in daylight and hour.start >= first]
+    return bool(expected) and all(
+        all(hour.values[name] is not None for name in REQUIRED_VARIABLES) for hour in expected
     )

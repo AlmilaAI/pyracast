@@ -4,6 +4,7 @@ from uuid import UUID
 from django.db import transaction
 from django.utils import timezone
 
+from pyracast.openmeteo.access import OPEN_FILES
 from pyracast.openmeteo.client import ExchangeOutcome, OpenMeteoError, RefusalReasonClass
 from pyracast.openmeteo.series import ModelSeries
 
@@ -111,12 +112,14 @@ def settle_acquisition_attempt(
             attempt.received_at = record.received_at
             if usable is not None or attempt.item.cause == RecheckCause.WITHDRAWN_REPAIR:
                 observe(attempt, now, usable=usable, fetched_at=record.fetched_at)
-    if attempt.buyer == AttemptBuyer.HISTORY:
+    store_miss = receipt.service.mode in OPEN_FILES and not attempt.stored_run_id
+    if attempt.buyer == AttemptBuyer.HISTORY and not store_miss:
         defer_faulty_item(attempt, now)
     settle_receipt(receipt, result, now, item=attempt.item)
     attempt.status = AttemptStatus.SETTLED
     attempt.settled_at = now
     attempt.save()
     release_claim(attempt)
-    record_extension_result(attempt, now)
+    if not store_miss:
+        record_extension_result(attempt, now)
     return attempt

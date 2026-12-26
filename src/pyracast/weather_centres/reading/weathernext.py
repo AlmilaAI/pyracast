@@ -53,7 +53,16 @@ def read_weathernext(
         service = EnsembleMean(client, access, now, meter, first_seen_at + LAST_REQUEST_START)
         note = _checked(service.note(), run, first_seen_at)
         light = service.light(points, run.day)
-        _checked(service.note(), run, first_seen_at)
+        try:
+            _checked(service.note(), run, first_seen_at)
+        except OpenMeteoError as error:
+            # Light was already bought on this road; do not fall back and buy it again.
+            raise OpenMeteoError(
+                "provider_note_unverified",
+                retryable=error.retryable,
+                status_code=error.status_code,
+                retry_after_seconds=error.retry_after_seconds,
+            ) from error
     whole = {
         point: hours
         for point, hours in zip(points, light, strict=True)

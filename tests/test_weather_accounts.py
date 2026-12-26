@@ -60,7 +60,7 @@ def test_all_physical_attempts_metered_once_and_joined_free(weather: WeatherScen
     assert not weather.requests
     weather.deliver(message.args[0])
     assert len(weather.requests) == 20
-    assert "History and preparation: 20 calls" in weather.client.get(SETTINGS).content.decode()
+    assert "History and preparation: 20 requests" in weather.client.get(SETTINGS).content.decode()
 
 
 def test_fractional_missing_invalid_and_high_reported_weights_and_live_terms_edit(
@@ -222,7 +222,12 @@ def test_health_keys_preserved_and_alarms_derived_from_incidents_at_zero_plants(
 
 
 def test_console_settings_roles_csrf_step_up_and_en_tr_390_1280(weather: WeatherScenario) -> None:
-    for lang, title in (("en", "Weather account"), ("tr", "Hava verisi hesab\u0131")):
+    for lang, title in (
+        ("en", "Paid weather service"),
+        ("tr", "Ücretli hava servisi"),
+        ("en", "Usage details"),
+        ("tr", "Kullan\u0131m ayr\u0131nt\u0131lar\u0131"),
+    ):
         page = weather.client.get(SETTINGS, headers={"Accept-Language": lang}).content.decode()
         assert title in page
         assert "save_weather_terms" in page
@@ -267,6 +272,6 @@ def test_a_satellite_quota_refusal_counts_as_operations_and_raises_the_alarm(
     assert alarm_count("weather_history_stopped", timezone.now()) == 1
     assert f"plant={plant.pk}" not in caplog.text
     assert (
-        "Operations (mornings and scans): 1"
+        "Mornings and scans: 1 request"
         in verified_admin()[0].get(SETTINGS, headers={"Accept-Language": "en"}).content.decode()
     )

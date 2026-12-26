@@ -535,6 +535,7 @@ def test_due_rechecks_are_paced_while_tripped_and_data_clears_the_alarm(
     assert _alarm(weather) == 0
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize("status", [429, 503])
 @pytest.mark.parametrize("tripped", [False, True], ids=["normal", "trial"])
 def test_weather_faults_preserve_their_longer_retry_and_scope(

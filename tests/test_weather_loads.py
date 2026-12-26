@@ -1241,6 +1241,7 @@ def test_weather_retry_after_503_delays_only_its_load(weather: WeatherScenario) 
     assert load.next_attempt_at > weather.clock.now
 
 
+@pytest.mark.usefixtures("paid_road_only")
 def test_weather_429_holds_existing_and_new_loads_until_retry_after(
     weather: WeatherScenario,
 ) -> None:
@@ -1333,8 +1334,8 @@ def test_weather_refused_access_holds_new_loads_until_an_authorized_retry(
 
 @pytest.mark.parametrize(
     ("debug", "key"),
-    [(True, ""), (False, ""), (True, "bad key")],
-    ids=["free-mode", "paid-key-required", "invalid-key"],
+    [(True, ""), (True, "bad key"), (False, "bad key")],
+    ids=["free-mode", "invalid-key-debug", "invalid-key-prod"],
 )
 def test_weather_local_access_failure_holds_paid_history_without_spending(
     weather: WeatherScenario, debug: bool, key: str
@@ -1749,6 +1750,7 @@ def test_weather_skips_finish_only_after_the_item_is_resolved(
     assert _allowance(AS_OF) == 0
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize("mode", ["503", "unhinted-429", "delivery-failed"])
 def test_weather_feed_retries_add_boundary_jitter(
     weather: WeatherScenario,
@@ -2910,6 +2912,7 @@ def test_another_acquisition_can_fill_missing_weather_while_history_is_queued_or
     assert HostedRun.objects.filter(model=first.model, first_hour=first.first_hour).count() == 1
 
 
+@pytest.mark.usefixtures("paid_road_only")
 @pytest.mark.parametrize("change", ["pause", "suspend", "delete"])
 def test_delayed_weather_message_observes_the_committed_load_state(
     weather: WeatherScenario, change: str

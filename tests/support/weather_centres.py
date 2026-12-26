@@ -2,10 +2,10 @@ import gzip
 import json
 import sys
 from base64 import b64decode
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from itertools import chain
 from pathlib import Path
@@ -57,6 +57,27 @@ _TOKEN_ADDRESS = roads.TOKEN_ADDRESS.removeprefix("https://")
 def deliver(run: Run) -> None:
     """As the job does (`orchestration/kinds.py`)."""
     collection.deliver_centre_run(run.job, paid_meter=centre_run_meter, batch=False)
+
+
+def paid_cloud_answer(run: Run, points: Sequence[tuple[float, float]]) -> httpx.Response:
+    stamps = [
+        (run.starts_at + timedelta(hours=hour)).strftime("%Y-%m-%dT%H:%M") for hour in range(72)
+    ]
+    variables = ("cloud_cover_low", "cloud_cover_mid", "cloud_cover_high")
+    answers = [
+        {
+            "latitude": latitude,
+            "longitude": longitude,
+            "utc_offset_seconds": 0,
+            "hourly_units": {"time": "iso8601", **dict.fromkeys(variables, "%")},
+            "hourly": {
+                "time": stamps,
+                **{name: [hour % 100 for hour in range(72)] for name in variables},
+            },
+        }
+        for latitude, longitude in points
+    ]
+    return httpx.Response(200, json=answers if len(answers) > 1 else answers[0])
 
 
 class CentreStores:

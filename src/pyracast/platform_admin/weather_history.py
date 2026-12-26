@@ -31,6 +31,7 @@ from pyracast.weather_centres.reads import source_states
 from pyracast.weather_centres.runs import Source
 
 HISTORY_ANCHOR = "weather-history"
+PAID_WEATHER_ANCHOR = "paid-weather"
 STOP_REASONS = {
     "provider_authentication_failed": gettext_lazy("Weather credential rejected"),
     "provider_quota_exceeded": gettext_lazy("Weather account quota reached"),
@@ -68,10 +69,14 @@ PREPARATION_TONES = {
 
 
 def weather_history_notices(request: HttpRequest) -> dict[str, list[Message]]:
+    all_messages = list(get_messages(request))
     return {
         "weather_history_notices": [
-            message for message in get_messages(request) if message.extra_tags == HISTORY_ANCHOR
-        ]
+            message for message in all_messages if message.extra_tags == HISTORY_ANCHOR
+        ],
+        "paid_weather_notices": [
+            message for message in all_messages if message.extra_tags == PAID_WEATHER_ANCHOR
+        ],
     }
 
 

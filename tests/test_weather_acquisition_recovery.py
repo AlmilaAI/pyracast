@@ -1,4 +1,3 @@
-from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -6,7 +5,7 @@ from typing import Any
 
 import httpx
 import pytest
-from django.db import IntegrityError, OperationalError, connection, transaction
+from django.db import IntegrityError, OperationalError, transaction
 
 from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import Member
@@ -707,33 +706,33 @@ def test_expired_storage_failure_cannot_stop_or_requeue_the_load(
     assert charged(load) == history_calls() == len(weather.requests) == 1
 
 
-@pytest.mark.parametrize("expiry", ["access", "hold_lock"])
 def test_expired_local_access_failure_cannot_block_other_buyers(
-    weather: WeatherScenario, expiry: str
+    weather: WeatherScenario,
 ) -> None:
+    from uuid import uuid4
+
+    from pyracast.hosted_weather.models import WeatherFeed
     from pyracast.method_forecasts import weather_history_delivery as delivery
     from pyracast.openmeteo.access import Access
 
     plant, _ = _one_missing_run(weather)
     weather.reconcile()
     load = weather.feeds(plant).get()
+    other_token = uuid4()
+    other_expiry = weather.clock.now + 2 * LEASE
 
     def missing_access() -> Access:
-        if expiry == "access":
-            weather.clock.advance(LEASE)
-        return access_for("", production=True)
-
-    def expire_on_lock(execute: Callable[..., object], sql: str, *args: object) -> object:
-        result = execute(sql, *args)
-        if expiry == "hold_lock" and "FOR UPDATE" in sql and WeatherService._meta.db_table in sql:
-            weather.clock.advance(LEASE)
-        return result
+        weather.clock.advance(LEASE)
+        WeatherFeed.objects.filter(pk=load.pk).update(
+            lease_token=other_token,
+            lease_expires_at=other_expiry,
+        )
+        return access_for("bad key", production=True)
 
     weather.monkeypatch.setattr(delivery, "configured_access", missing_access)
-    with connection.execute_wrapper(expire_on_lock):
-        weather.deliver(load.pk)
+    weather.deliver(load.pk)
     load.refresh_from_db()
-    assert load.lease_expires_at == weather.clock.now
+    assert (load.lease_token, load.lease_expires_at) == (other_token, other_expiry)
     assert (load.status, charged(load), load.failures) == ("collecting", 0, 0)
     assert not refused()
     assert not weather.requests

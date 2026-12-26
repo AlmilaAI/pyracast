@@ -38,7 +38,8 @@ test("weather history controls fit both languages and show mobile action results
         {
             preparation: "Preparation",
             history: "Weather history",
-            account: "Weather account",
+            paidService: "Paid weather service",
+            usage: "Usage details",
             terms: "Update verified provider terms",
             opening: "Record opening balance statement",
             stopped: "Stopped: The weather service is not responding",
@@ -63,16 +64,17 @@ test("weather history controls fit both languages and show mobile action results
         {
             preparation: "Hazırlık",
             history: "Hava geçmişi",
-            account: "Hava verisi hesabı",
+            paidService: "Ücretli hava servisi",
+            usage: "Kullanım ayrıntıları",
             terms: "Doğrulanmış sağlayıcı koşullarını güncelle",
             opening: "Açılış bakiyesi beyanını kaydet",
             stopped: "Durdu: Hava servisi yanıt vermiyor",
             retry: "Noktayı yeniden dene",
             manage: "Ayarlarda yönet",
-            repair: "Nokta başına aylık onarım çağrı sınırı",
+            repair: "Nokta başına aylık onarım istek sınırı",
             detail: /tanesi hazır$/,
-            load: "Nokta başına başlangıç çağrı sınırı",
-            month: "Aylık çağrı sınırı",
+            load: "Nokta başına başlangıç istek sınırı",
+            month: "Aylık istek sınırı",
             rechecks: [
                 "2 kayıt yeniden kontrol edilmeyi bekliyor",
                 "20 kayıt yeniden kontrol edilmeyi bekliyor",
@@ -137,10 +139,13 @@ test("weather history controls fit both languages and show mobile action results
             );
             await expect(
                 page.getByRole("heading", {
-                    name: labels.account,
+                    name: labels.paidService,
                     exact: true,
                 }),
             ).toBeVisible();
+            await expectPageFits(page, width);
+            const usageToggle = page.getByText(labels.usage, { exact: true });
+            await usageToggle.click();
             for (const title of [labels.terms, labels.opening]) {
                 const toggle = page.getByText(title, { exact: true });
                 await toggle.click();
@@ -159,6 +164,7 @@ test("weather history controls fit both languages and show mobile action results
                 expect(input.y).toBeGreaterThanOrEqual(label.y + label.height);
             }
             await expectPageFits(page, width);
+            await usageToggle.click();
         }
 
         await page.setViewportSize({ width: 390, height: 900 });
@@ -221,6 +227,7 @@ test("weather history controls fit both languages and show mobile action results
     );
 
     await page.goto("/admin/settings/#weather-history");
+    await page.getByText("Usage details", { exact: true }).click();
     await page
         .getByRole("spinbutton", { name: /^Initial call limit per point:?$/ })
         .fill("1");

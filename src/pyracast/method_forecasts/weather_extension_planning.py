@@ -25,6 +25,7 @@ from pyracast.hosted_weather.plan import (
     interval_plan,
     ordinary_start,
 )
+from pyracast.hosted_weather.roads import primary_road
 from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
@@ -237,7 +238,9 @@ def refresh_extension_progress(feed: WeatherFeed, now: datetime) -> None:
         if has_repair and used + ordinary.local_repairs >= settings.calls_per_point_repair_month
         else None
     )
-    service = WeatherService.objects.select_related("active_terms").get(mode=feed.mode)
+    service = WeatherService.objects.select_related("active_terms").get(
+        mode=primary_road(Mode(feed.mode))
+    )
     spend.extension_monthly_blocked_month = (
         month if plan.work and history_remaining_room(service, now) <= ordinary.total else None
     )

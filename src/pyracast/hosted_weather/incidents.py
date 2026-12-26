@@ -12,6 +12,8 @@ from .models import HostedRunRecheck, IncidentKind, WeatherIncident, WeatherRece
 REQUEST_ACCEPTED = "request_accepted"
 # A refusal that keeps coming back is open for seconds only, so its closings raise the alarm.
 RETURNING_REFUSALS = 3
+# The weather host counts requests by the minute.
+SHORTEST_PAUSE_SECONDS = 60
 
 
 def closed_by_itself(
@@ -93,17 +95,24 @@ def observe_exchange(
     now: datetime,
     item: HostedRunRecheck | None,
 ) -> None:
+    if not service.in_use:
+        return
+    if (
+        receipt.reported_cost_status == "exceeded_estimate"
+        and receipt.endpoint != Endpoint.ENSEMBLE
+    ):
+        _open(service, receipt, IncidentKind.PRICE, now, observed=receipt.reported_weight)
+    if result.status_code == 429:
+        pause = max(SHORTEST_PAUSE_SECONDS, rate_limit_retry_after(result.retry_after_seconds))
+        until = now + timedelta(seconds=pause)
+        service.rate_limited_until = max(service.rate_limited_until or until, until)
+        service.save(update_fields=["rate_limited_until"])
+        return
     # Nothing waits for this address. The morning's own requests meet a refusal of the account; here
     # it could only close the road that brings the morning's weather.
     if receipt.endpoint == Endpoint.ENSEMBLE:
         return
-    if receipt.reported_cost_status == "exceeded_estimate":
-        _open(service, receipt, IncidentKind.PRICE, now, observed=receipt.reported_weight)
-    if result.status_code == 429:
-        until = now + timedelta(seconds=rate_limit_retry_after(result.retry_after_seconds))
-        service.rate_limited_until = max(service.rate_limited_until or until, until)
-        service.save(update_fields=["rate_limited_until"])
-    elif result.error_code == "provider_refused":
+    if result.error_code == "provider_refused":
         _open(
             service, receipt, IncidentKind.POINT if item else IncidentKind.ENDPOINT, now, item=item
         )

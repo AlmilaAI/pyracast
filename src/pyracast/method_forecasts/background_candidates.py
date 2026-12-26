@@ -89,7 +89,7 @@ UNAPPROVED_FILE_PATIENCE = timedelta(hours=1)
 def _affordable(
     allowance: BackgroundAllowance, feed: WeatherFeed, now: datetime, *, extension: bool = False
 ) -> bool:
-    if not allowance.endpoints:
+    if not allowance.open:
         return False
     # A feed's cached tier does not identify its next endpoint.
     items = extension_delivery_items(feed, now) if extension else delivery_items(feed, now)
@@ -104,7 +104,7 @@ def _weather_candidates(now: datetime) -> Iterator[Candidate]:
         "pk",
     )
     probe = list(rows[:MAX_RESERVATION_PROBES])
-    if not probe or not (allowance := background_allowance(now)).endpoints:
+    if not probe or not (allowance := background_allowance(now)).open:
         return
     selected = (
         probe
@@ -150,7 +150,7 @@ def _extension_candidates(now: datetime, admission: CycleAdmission | None) -> It
     if (
         not probe
         or not extension_turn_available(now, admission=admission)
-        or not (allowance := background_allowance(now)).endpoints
+        or not (allowance := background_allowance(now)).open
     ):
         return
     selected = (

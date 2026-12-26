@@ -42,11 +42,15 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.hosted_weather.roads import may_bring
-from pyracast.hosted_weather.selection import HeldItem, evaluate_held_weather, usable_response
+from pyracast.hosted_weather.roads import may_bring, roads_in_use
+from pyracast.hosted_weather.selection import (
+    HeldItem,
+    complete_store_response,
+    evaluate_held_weather,
+)
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
 from pyracast.hosted_weather.store import publish_availability
-from pyracast.openmeteo.access import OPEN_FILES, ROADS, Access, Mode, Road
+from pyracast.openmeteo.access import OPEN_FILES, Access, Mode, Road
 from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
 from pyracast.openmeteo.fetch import fetch_from_files, fetch_run
 from pyracast.openmeteo.public_store.child import NOT_READY
@@ -252,9 +256,11 @@ class Fetches:
     outcomes: dict[str, str] = field(default_factory=dict)
     roads: list[Road] = field(init=False)
     road: Access = field(init=False)
+    _road_count: int = field(init=False)
 
     def __post_init__(self) -> None:
-        self.roads = [*ROADS[self.access.mode]]
+        self.roads = [*roads_in_use(self.access.mode)]
+        self._road_count = len(self.roads)
         self.road = self.access
 
     def _buyable(self, held: HeldItem) -> bool:
@@ -486,7 +492,9 @@ class Fetches:
         key = f"{item.model.value}/{run.isoformat()}"
         try:
             response = self._fetch(item, before_send)
-            if self.road.road in OPEN_FILES and not usable_response(self.point, response):
+            if self.road.road in OPEN_FILES and not complete_store_response(
+                self.point, item, response
+            ):
                 raise OpenMeteoError(NOT_READY, retryable=True)
         except RequestNotSentError:
             if veto is None:
@@ -518,7 +526,10 @@ class Fetches:
     def _purchase(
         self, item: HistoryItem, days: tuple[date, ...], *, join: bool
     ) -> Observation | None:
-        *others, last = (road for road in self.roads if may_bring(road, item))
+        candidates = [road for road in self.roads if may_bring(road, item)]
+        if not candidates:
+            return Observation(RunOutcome.BLOCKED)
+        *others, last = candidates
         requested = False
         missed = RunOutcome.TRANSIENT
         for road in others:
@@ -536,7 +547,7 @@ class Fetches:
         result = self._purchase_by_road(last, item, days, join=join or requested)
         if result is None:
             return None
-        several = len(ROADS[self.access.mode]) > 1
+        several = self._road_count > 1
         if several and result.another_road and not result.lacks_run:
             self.outcomes.pop("access", None)
             result = replace(result, fault=missed, until=None)

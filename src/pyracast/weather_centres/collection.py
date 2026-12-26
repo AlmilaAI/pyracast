@@ -13,6 +13,7 @@ from time import monotonic
 from typing import Protocol
 
 from django.db import IntegrityError, close_old_connections, connection, transaction
+from django.db.models import Q
 from django.utils import timezone
 from dramatiq import Actor
 from psycopg.errors import UniqueViolation
@@ -21,9 +22,15 @@ from pyracast.background.deadlines import PROVIDER_REQUEST
 from pyracast.background.failures import Deferrals, queue_full
 from pyracast.db import limited_transaction
 from pyracast.epias import TIMEZONE
-from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus, WeatherReceipt
-from pyracast.openmeteo.access import Access, Mode, configured_access
-from pyracast.openmeteo.client import ExchangeKind, ExchangeMeter, OpenMeteoError
+from pyracast.hosted_weather.models import (
+    AttemptStatus,
+    WeatherFeed,
+    WeatherFeedStatus,
+    WeatherReceipt,
+)
+from pyracast.hosted_weather.roads import ROAD_CLOSED, ask_open_road
+from pyracast.openmeteo.access import OPEN_FILES, Access, Mode, configured_access
+from pyracast.openmeteo.client import Endpoint, ExchangeKind, ExchangeMeter, OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.stored_data import DamagedStoredDataError, decoding
 from pyracast.update_clock import update_windows
@@ -98,6 +105,15 @@ QUERY_LIMIT = timedelta(seconds=1)
 # Advisory lock "PYWC": one reading at a time, held by the connection of the worker that reads.
 _READING_LOCK = 0x50595743
 _FAILURES = {NOT_READY: Gap.MISSING, "invalid_provider_schema": Gap.UNREADABLE}
+_RETRYABLE_CLOUD_OUTCOMES = (
+    *ROAD_CLOSED,
+    "provider_request_failed",
+    "processing_busy",
+    "reset_pending",
+    "insufficient_capacity",
+    "monthly_limit",
+    "no_safe_capacity_bound",
+)
 
 type Points = list[WeatherPoint]
 
@@ -524,8 +540,12 @@ def _read_clouds(
 def _sent_cloud_gap(run: Run, purpose: str, error: str = "") -> CentreRun | None:
     sent = (
         WeatherReceipt.objects.filter(
-            purpose=purpose, possible_transmission=True, request_points__isnull=False
+            Q(purpose=purpose) | Q(purpose__startswith=f"{purpose}:"),
+            possible_transmission=True,
+            request_points__isnull=False,
         )
+        .exclude(status=AttemptStatus.SETTLED, outcome__in=_RETRYABLE_CLOUD_OUTCOMES)
+        .order_by("-pk")
         .values_list("request_points", "outcome")
         .first()
     )
@@ -537,16 +557,36 @@ def _sent_cloud_gap(run: Run, purpose: str, error: str = "") -> CentreRun | None
     return _gap(run, _FAILURES.get(error or outcome, Gap.MISSING), list(point_pairs(points or [])))
 
 
+def _cloud_purpose(purpose: str, road: str) -> str:
+    prefix = f"{purpose}:{road[0]}"
+    prior = WeatherReceipt.objects.filter(
+        purpose__startswith=prefix, possible_transmission=True, request_points__isnull=False
+    ).count()
+    return f"{prefix}{prior}"
+
+
 def _buy_clouds(run: Run, points: Points, purpose: str, paid_meter: PaidMeter) -> list[CentreRun]:
     try:
         access = configured_access()
         if access.mode != Mode.PAID:
             raise OpenMeteoError("paid_mode_required", retryable=False)
-        answer = read_paid_clouds(
-            run, points, access, paid_meter(access, purpose=purpose, points=points), timezone.now
+        answer = ask_open_road(
+            access,
+            Endpoint.SINGLE_RUNS,
+            lambda by_road: read_paid_clouds(
+                run,
+                points,
+                by_road,
+                paid_meter(by_road, purpose=_cloud_purpose(purpose, by_road.road), points=points),
+                timezone.now,
+            ),
+            now=timezone.now,
+            exclude=OPEN_FILES,
         )
     except OpenMeteoError as error:
         _log_not_read(run, Road.PAID, error)
+        if error.code in _RETRYABLE_CLOUD_OUTCOMES:
+            return []
         if error.code == "provider_run_unavailable":
             return [_gap(run, Gap.MISSING)]
         if gap := _sent_cloud_gap(run, purpose, error.code):
@@ -623,18 +663,29 @@ def _read_weathernext(
 
 def _from_the_paid_service(run: Run, points: Points, paid_meter: PaidMeter) -> list[CentreRun]:
     purpose = f"weathernext:{run.job}"
-    # The paid servers switch to the named run at different times.
-    if (
-        WeatherReceipt.objects.filter(
-            purpose=purpose, exchange_kind=ExchangeKind.ENSEMBLE, possible_transmission=True
-        ).count()
-        >= PAID_WEATHERNEXT_READ_LIMIT
-    ):
-        return []
+
+    def _ask(by_road: Access) -> ReadRun | None:
+        # The paid servers switch to the named run at different times.
+        if (
+            WeatherReceipt.objects.filter(
+                purpose=purpose, exchange_kind=ExchangeKind.ENSEMBLE, possible_transmission=True
+            ).count()
+            >= PAID_WEATHERNEXT_READ_LIMIT
+        ):
+            return None
+        return read_weathernext(
+            run, points, by_road, paid_meter(by_road, purpose=purpose), timezone.now
+        )
+
     access = configured_access()
-    answer = read_weathernext(
-        run, points, access, paid_meter(access, purpose=purpose), timezone.now
+    answer = ask_open_road(
+        access,
+        Endpoint.ENSEMBLE,
+        _ask,
+        now=timezone.now,
     )
+    if answer is None:
+        return []
     row = _row(run, Road.PAID, answer)
     if run == bid_run(run.day) and len(row.layout["points"]) + row.layout.get(
         "refused_points", 0

@@ -31,7 +31,7 @@ from pyracast.hosted_weather.models import (
     WeatherPointRepairAllowance,
     WeatherPointSpend,
 )
-from pyracast.hosted_weather.roads import weather_refusal
+from pyracast.hosted_weather.roads import primary_road, weather_refusal
 from pyracast.openmeteo.access import Mode
 
 from .weather_feeds import active_feeds, current_point_feeds, point_fields
@@ -158,9 +158,9 @@ def set_weather_history_limits(
             or calls_per_month > expected[2]
         ):
             _unlock_capped_work(timezone.now(), *current, expected)
-        service = lock_service("paid")
-        if service.active_terms and service.active_terms.monthly_allowance is not None:
-            _validate_limit("calls_per_month", calls_per_month, history_guard(service.active_terms))
+        service = lock_service(primary_road(Mode.PAID))
+        if service.active_terms and (limit := history_guard(service.active_terms)):
+            _validate_limit("calls_per_month", calls_per_month, limit)
         settings, _created = WeatherHistorySettings.objects.select_for_update().get_or_create(pk=1)
         previous = (
             settings.calls_per_point_entry,
