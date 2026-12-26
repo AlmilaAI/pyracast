@@ -1012,7 +1012,9 @@ def test_quarter_workbook_and_days_handle_europe_berlin_dst_transitions(
 def test_same_report_always_renders_identical_bytes() -> None:
     report = forecast_report()
     with translation.override("tr"):
-        assert build_workbook(report) == build_workbook(report)
+        first = build_workbook(report)
+        second = build_workbook(report)
+    assert second == first
 
 
 def test_details_to_check_appears_as_a_note_row() -> None:
