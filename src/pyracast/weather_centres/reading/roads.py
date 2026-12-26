@@ -6,7 +6,6 @@ from functools import partial
 from time import sleep
 
 import httpx
-import numpy as np
 
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
@@ -22,9 +21,10 @@ from pyracast.outbound import TIMEOUT
 
 from ..runs import Road, Run, Source
 from .cloud_layers import read_cloud_layers
-from .content import LEAST_LIGHT, MOST_LIGHT, Content
+from .content import Content
 from .ensemble import read_ensemble
 from .icon import read_icon
+from .light import screen
 from .met_office import read_met_office
 from .weathernext_files import PART_BYTES, read_weathernext_files
 
@@ -108,7 +108,6 @@ def read_run(
                     content = read_cloud_layers(objects, run, points)
         except ObjectMissingError:
             raise OpenMeteoError(NOT_READY, retryable=True) from None
-    values = content.values
-    if content.published_at is None or not ((values >= LEAST_LIGHT) & (values <= MOST_LIGHT)).all():
+    if content.published_at is None:
         raise unreadable()
-    return replace(content, values=np.maximum(values, 0)), objects.bytes
+    return screen(run, content), objects.bytes

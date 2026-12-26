@@ -11,6 +11,7 @@ from .accounting import lock_receipt, settle_receipt
 from .answers import admit_answer
 from .coordination import Clock, lock_attempt, release_claim
 from .extension_evidence import record_extension_result
+from .light import check_light
 from .models import (
     AttemptBuyer,
     AttemptOutcome,
@@ -102,6 +103,7 @@ def settle_acquisition_attempt(
         record = response.requests[-1]
         result = ExchangeOutcome(200, record.reported_cost, record.reported_cost_invalid)
         try:
+            check_light(response)
             usable = admit_answer(attempt, response, sample)
         except SeriesMismatchError:
             attempt.outcome = AttemptOutcome.MALFORMED_RESPONSE

@@ -64,6 +64,12 @@ def _short_column(request: httpx.Request, column: str) -> httpx.Response:
     return httpx.Response(200, json=payload)
 
 
+def _wrong_light(request: httpx.Request) -> httpx.Response:
+    payload = weather_answer(request).json()
+    payload["hourly"]["shortwave_radiation"][10] = 360_000
+    return httpx.Response(200, json=payload)
+
+
 @pytest.mark.parametrize(
     "bad",
     [
@@ -72,6 +78,7 @@ def _short_column(request: httpx.Request, column: str) -> httpx.Response:
             lambda request: _short_column(request, "direct_normal_irradiance"), id="short-column"
         ),
         pytest.param(lambda request: _short_column(request, "time"), id="short-time-axis"),
+        pytest.param(_wrong_light, id="wrong-light"),
     ],
 )
 def test_a_span_that_stays_unreadable_is_set_aside_while_the_history_goes_on(
@@ -232,16 +239,27 @@ def test_a_span_that_the_point_no_longer_needs_leaves_the_list(
     assert "Set aside after bad answers" not in set_aside.settings()
 
 
-def test_a_service_that_answers_nothing_readable_stops_the_feed(weather: WeatherScenario) -> None:
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(lambda _: httpx.Response(200, text="<html>Maintenance</html>"), id="html"),
+        pytest.param(_wrong_light, id="wrong-light"),
+    ],
+)
+def test_a_service_that_answers_nothing_readable_stops_the_feed(
+    weather: WeatherScenario, answer: Callable[[httpx.Request], httpx.Response]
+) -> None:
     keys = {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START + n * DAY)) for n in range(12)}
     load = new_load(weather, missing_keys(weather, keys))
-    weather.answer = lambda _: httpx.Response(200, text="<html>Maintenance</html>")
+    weather.answer = answer
+    began = weather.clock.now
     for _ in range(6):
         weather.slice(load.pk)
         load.refresh_from_db()
         weather.clock.now = load.next_attempt_at or weather.clock.now
     assert (load.status, load.stop_reason) == ("stopped", "unreadable_response")
     assert len(weather.requests) == 6
+    assert all(at < began + 24 * HOUR for at, _ in weather.requests)
 
     page = settings_page(weather)
     assert "The response could not be read · Stopped: The response could not be read" in page
