@@ -566,7 +566,14 @@ def _issue_offer(
         ),
     }
     if found := offers.obstacle(mail, planned_at):
-        raise DomainError(ErrorCode.INVALID_REQUEST, messages[found], status=409)
+        reason, detail = found
+        text = (
+            _("This plant is now named %(name)s. Change the offer and save it again.")
+            % {"name": detail}
+            if reason == HeldBack.PLANT_GONE and detail
+            else messages[reason]
+        )
+        raise DomainError(ErrorCode.INVALID_REQUEST, text, status=409)
     if mail.kind == OutreachKind.OFFER:
         offers.issue(mail.offer, offers.istanbul_day(now), seller_of(sender))
 

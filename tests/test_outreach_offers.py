@@ -43,6 +43,7 @@ from pyracast.outreach.people import Firm, regions_mailing_their_firm, team
 from pyracast.outreach.refusals import refuse_by_link
 from pyracast.plants.models import LicenceKind, Plant
 from pyracast.plants.plan_source import PLAN_GATE_DEADLINE
+from pyracast.platform_admin.outreach import MailRow
 from pyracast.regions.models import Region
 from tests.support.concurrency import behind_open_transaction
 from tests.support.offers import (
@@ -1204,3 +1205,40 @@ def test_an_acceptance_naming_another_offer_is_refused(operator: User, firm: Fir
         )
     second.refresh_from_db()
     assert second.state == OfferState.ACCEPTED
+
+
+def test_a_renamed_registered_plant_holds_the_offer_before_and_after_planning(
+    operator: User, firm: Firm, mailbox: type[Mailbox]
+) -> None:
+    plant = Plant.objects.get()
+    # Renamed before planning: planning is refused with a plain reason naming the new name.
+    sub_before = write_offer(operator, firm)
+    Plant.objects.filter(pk=plant.pk).update(name="Yeni Ad GES")
+    with pytest.raises(DomainError, match="Yeni Ad GES"):
+        plan(operator, sub_before, NOON)
+
+    # Saving the offer again picks up the new name and lets it be planned.
+    plant.refresh_from_db()
+    offer_operations.rewrite_offer(Platform(operator), sub_before, terms_for(firm, plant=plant))
+    (planned,) = plan(operator, sub_before, NOON)
+    number_before = Offer.objects.get(mail=planned).number
+
+    # Renamed during the five-minute wait: the worker holds it back with a plain reason.
+    Plant.objects.filter(pk=plant.pk).update(name="Son Ad GES")
+    queue.send_outreach_mail(planned.pk, LEAVES)
+    planned.refresh_from_db()
+    assert held(planned) == ("draft", HeldBack.PLANT_GONE)
+    assert planned.held_back_detail == "Son Ad GES"
+    assert Offer.objects.get(mail=planned).number != number_before
+    assert not mailbox.sent
+    assert "Son Ad GES" in MailRow(planned, LEAVES).reason
+
+    # Saving the held draft again clears the held-back status and sends with the new name.
+    plant.refresh_from_db()
+    offer_operations.rewrite_offer(Platform(operator), sub_before, terms_for(firm, plant=plant))
+    planned.refresh_from_db()
+    assert (planned.held_back, planned.held_back_detail) == ("", "")
+    (replanned,) = plan(operator, sub_before, LEAVES)
+    queue.send_outreach_mail(replanned.pk, LEAVES + timedelta(minutes=5))
+    assert held(replanned) == ("sent", "")
+    assert "Son Ad GES" in mailbox.sent[-1].subject

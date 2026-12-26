@@ -141,6 +141,8 @@ def _rewrite(mail: OutreachMail, terms: OfferTerms) -> None:
         )
     offer = Offer.objects.select_for_update().get(mail=mail)
     _fill(offer, mail, terms)
+    mail.held_back = ""
+    mail.held_back_detail = ""
     mail.revision += 1
     mail.save()
     offer.save()

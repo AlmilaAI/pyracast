@@ -234,6 +234,10 @@ class MailRow:
     def reason(self) -> str:
         if not self.mail.held_back:
             return ""
+        if self.mail.held_back == HeldBack.PLANT_GONE and self.mail.held_back_detail:
+            return _(
+                "Not sent: the plant is now named %(name)s. Change the offer and save it again."
+            ) % {"name": self.mail.held_back_detail}
         base = str(HELD_BACK[self.mail.held_back])
         if self.mail.held_back_detail:
             return f"{base} ({self.mail.held_back_detail})"

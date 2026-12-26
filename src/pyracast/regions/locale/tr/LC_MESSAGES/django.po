@@ -3698,6 +3698,12 @@ msgstr "Gitmedi: posta kutusu bağlı değil ya da değişti."
 msgid "Not sent: the offer's last day has passed."
 msgstr "Gitmedi: teklifin süresi doldu."
 
+#, python-format
+msgid ""
+"Not sent: the plant is now named %(name)s. Change the offer and save it "
+"again."
+msgstr "Gitmedi: santralin adı artık %(name)s. Teklifi açıp yeniden kaydedin."
+
 msgid "Not sent: the plant no longer belongs to this company."
 msgstr "Gitmedi: santral artık bu firmanın değil."
 
@@ -6822,6 +6828,10 @@ msgstr "Bu santral EPİAŞ'a bağlı değil."
 
 msgid "This plant is not one of the company's."
 msgstr "Bu santral firmanın santrallerinden biri değil."
+
+#, python-format
+msgid "This plant is now named %(name)s. Change the offer and save it again."
+msgstr "Bu santralin adı artık %(name)s. Teklifi açıp yeniden kaydedin."
 
 msgid ""
 "This plant is on trial: the paid period must start after the offer's last "

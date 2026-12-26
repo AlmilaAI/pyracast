@@ -33,7 +33,7 @@ from pyracast.outreach.offer_document import Seller
 from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.people import Addressee, own_addresses, recipients_of
 from pyracast.outreach.refusals import mail_outcome
-from pyracast.outreach.wording import name_key
+from pyracast.outreach.wording import name_key, one_line
 from pyracast.plants.models import Plant
 from pyracast.regions.models import AuditAction, AuditEvent, Region, active_region
 
@@ -102,21 +102,27 @@ def refuse_foreign_reminder_recipients(
             raise DomainError(ErrorCode.INVALID_REQUEST, str(REMINDER_RECIPIENTS_ERROR))
 
 
-def obstacle(mail: OutreachMail, now: datetime) -> HeldBack | None:
+def obstacle(mail: OutreachMail, now: datetime) -> tuple[HeldBack, str] | None:
     offer = offer_of(mail)
     if offer is None:
         return None
     if offer.last_day < istanbul_day(now):
-        return HeldBack.OFFER_EXPIRED
+        return HeldBack.OFFER_EXPIRED, ""
     if not _plant_is_the_firms(offer, mail):
-        return HeldBack.PLANT_GONE
+        return HeldBack.PLANT_GONE, ""
+    if (
+        mail.kind == OutreachKind.OFFER
+        and offer.plant is not None
+        and (current := one_line(offer.plant.name)) != offer.plant_name
+    ):
+        return HeldBack.PLANT_GONE, current
     # An acceptance must reach the mailbox that the PDF names, also as an answer to the reminder.
     if offer.issued_on is not None and offer.seller_mailbox != mailbox.address():
-        return HeldBack.NOT_CONNECTED
+        return HeldBack.NOT_CONNECTED, ""
     if mail.kind == OutreachKind.REMINDER and (
         offer.state != OfferState.OPEN or mail_outcome(offer.mail)
     ):
-        return HeldBack.OFFER_ANSWERED
+        return HeldBack.OFFER_ANSWERED, ""
     return None
 
 
