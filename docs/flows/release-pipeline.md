@@ -4,12 +4,13 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 `deploy/install-release.sh`. Landing itself:
 [developer-quality-gate.md](developer-quality-gate.md#landing-a-pull-request).
 
-- The merge queue run builds the images of the exact commit that becomes `main`: `backend` and `web` without a
-  shared cache, `gateway`, `postgres` and `rabbitmq` from `main`'s build cache. Release deploys those archives
-  by digest, after scanning them again and before any cloud credential exists
+- The merge queue run makes and scans the images of the exact commit that becomes `main`, without any image
+  cache. Release verifies those archives before any cloud credential exists and deploys them by digest
   ([dependency-and-code-scanning.md](dependency-and-code-scanning.md)).
-- Only a full run of `main` writes that cache. After a change to one of those three folders or an eviction,
-  their queue builds are slow until CI is dispatched on `main`.
+- `gateway`, `postgres` and `rabbitmq` are the images production runs: a release that installed leaves them
+  for 14 days as `support-image-<name>-<git tree of its folder>`, and CI takes them from the newest of the last
+  20 successful Release runs on `main` that has them (`.github/scripts/support_image.cjs`). A changed folder, or
+  none left, is built; the job log says which.
 - Release deploys a commit of `main` that passed `CI result`, with its own images and migrations, also after
   `main` moved on. Production never goes back: a commit ends green when a deployed one, or a newer one waiting
   as `deploy` begins, contains it. A deployed commit goes out again only by a dispatch. `admit` compares again
