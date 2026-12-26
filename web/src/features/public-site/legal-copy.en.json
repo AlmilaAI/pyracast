@@ -5,9 +5,9 @@
         "updated": "2026-12-26",
         "summaryTitle": "In short",
         "summary": [
-            "Free trials carry no commitment. Paid service begins only when an authorized person accepts a written offer, and the offer wins where both speak.",
-            "A forecast is an estimate. Daily generation plans, trading decisions and deviation costs stay with your plant.",
-            "Your plant data belong to your company. When service ends you have 30 days to take them along before we delete live copies."
+            "Free trials carry no commitment. Paid service starts only when an authorized person accepts a written offer, and the offer wins where both speak.",
+            "A forecast is an estimate. Daily plans, trading decisions and deviation costs stay with your plant.",
+            "Your plant data belong to your company. When service ends you have 30 days to take a complete copy before we delete live copies."
         ],
         "sections": [
             {
@@ -33,15 +33,15 @@
                 "title": "Free trial and paid offers",
                 "paragraphs": [
                     "By creating an account you accept these terms for your company. We record the version, time, account and method of acceptance. The privacy notice is informational only.",
-                    "You can try the service without a contract. Either side may end free use at any time. If we schedule a stop, we give at least 7 days' notice.",
-                    "Paid service starts only when a person authorized for your company accepts our written offer by email. The offer and these dated terms apply together. Where both speak, the offer wins."
+                    "You can try the service without a contract. Either side may end free use at any time. For a planned stop we give at least 7 days' notice.",
+                    "Paid service starts only when an authorized representative accepts our written offer by email. The offer and these dated terms apply together, and the offer wins where both speak."
                 ]
             },
             {
                 "id": "accounts",
                 "title": "Workspaces, administrators and company changes",
                 "paragraphs": [
-                    "Each workspace has one administrator who manages members, permissions and forecast email recipients. Protect your sign-in methods and report suspected unauthorized access promptly.",
+                    "Each workspace has one administrator who manages members, permissions and forecast recipients. Protect your sign-in methods and report suspected unauthorized access promptly.",
                     "If your administrator leaves the firm, write to {email} with proof of authority. We will assign the new administrator without touching plant records. Removing a member keeps shared records intact.",
                     "If your company is sold or merges, write to {email} with proof of new ownership or authority so we can transfer workspace control. We do not assign a paid contract to an unrelated company without your written consent.",
                     "Your administrator may add colleagues without an account to forecast emails. Every forecast email names who added the address, links to our privacy notice and carries a one-click stop link that works without an account. Stopping notifies the administrator."
@@ -52,16 +52,16 @@
                 "title": "Plant authority and two firms on the same plant",
                 "paragraphs": [
                     "Enter only plant details, production files and recipient addresses you are authorized to use. For licensed plants we read public EPİAŞ feeds. For unlicensed plants you are responsible for the accuracy of your uploads.",
-                    "Two authorized companies, such as an owner and an aggregator, may run separate workspaces for the same plant. Workspaces stay strictly isolated, and neither company sees the other's data or users."
+                    "Two authorized companies, such as an owner and an aggregator, may run separate workspaces for the same plant. Workspaces stay isolated, and neither company sees the other's data or users."
                 ]
             },
             {
                 "id": "forecasts",
                 "title": "Forecasts, external sources and method updates",
                 "paragraphs": [
-                    "Forecasts and outage alerts carry no guarantee of output, revenue or on-time email delivery. A wrong or late forecast is not a breach. Check the latest figures, units, timestamps and outages in the web app before filing your plan.",
+                    "Forecasts and outage alerts carry no guarantee of output, revenue or on-time email delivery. A wrong or late forecast alone is not a breach. Check the latest figures, units, timestamps and outages in the web app before filing your plan.",
                     "We do not file plans or trade for you. You may not connect forecasts to automated grid or plant safety controls.",
-                    "If EPİAŞ or external weather data are missing or stop, we continue with available inputs and flag missing hours where we can. We are not liable for outside source outages.",
+                    "If EPİAŞ or external weather data are missing or stop, we continue with available inputs and flag missing hours where we can. We are not liable for these external feed interruptions beyond our control.",
                     "We update our forecasting method over time. Live morning forecasts of the current version stay fixed, while outage or capacity edits add a new revision. Missing or older-version past days may be recalculated so comparisons stay fair."
                 ]
             },
@@ -70,7 +70,7 @@
                 "title": "Data ownership, sharing and restrictions",
                 "paragraphs": [
                     "We use your plant data to deliver your service and to improve our method only so that no plant and no person can be recognised.",
-                    "Our software and forecasting method remain ours. You may use forecasts for your plant and share them with partners working on that plant (such as an aggregator or maintenance team). You may not resell them, publish them or build a competing service from them.",
+                    "Our software and forecasting method remain ours. You may use forecasts for your plant and share them with partners working on that plant. You may not resell them, publish them or build a competing service from them.",
                     "If credentials are misused, access controls are bypassed or the service is disrupted, we may restrict access only as needed to stop the risk and tell you why. Write to {email} to appeal."
                 ]
             },
@@ -78,16 +78,16 @@
                 "id": "fees",
                 "title": "Fees and unpaid invoices",
                 "paragraphs": [
-                    "We do not take card payments on the site. Paid offers are invoiced separately and due within 30 days. Late payments carry statutory commercial interest under Turkish Commercial Code Art. 1530(7).",
-                    "If an invoice goes unpaid, we send an email reminder. If payment has still not arrived 7 days later, we may pause forecast emails and new forecast access until paid, while keeping your right to export past data open."
+                    "We do not take card payments on the site. Paid offers are invoiced separately and due within 30 days. On default, we apply the rate published by the Turkish central bank under Turkish Commercial Code Art. 1530(7).",
+                    "If an invoice goes unpaid, we send an email reminder. Seven days after you receive it, we may pause new forecasts until paid. Your past records stay open."
                 ]
             },
             {
                 "id": "liability",
                 "title": "Liability",
                 "paragraphs": [
-                    "Imbalance charges, plan-deviation costs and lost revenue arising because a forecast missed actual output stay with your plant.",
-                    "For damage caused by a service error of ours through slight negligence, our total liability is capped at the net fee of the running paid period. During a free trial the cap is 10,000 TL (500 EUR for EU and EEA companies). Outage refunds stand outside this cap.",
+                    "A forecast miss alone is not a breach. Imbalance charges, plan-deviation costs and lost revenue from it stay with your plant.",
+                    "Losses from faulty service follow this section. For slight negligence our total liability is capped at the net fee of the running paid period. During a free trial the cap is 10,000 TL (500 EUR for EU and EEA companies). Outage refunds stand outside this cap.",
                     "Nothing limits liability for intent, gross negligence, death or personal injury, or what the law protects, including by people who help us perform the service."
                 ]
             },
@@ -95,15 +95,15 @@
                 "id": "ending",
                 "title": "Ending, taking your data along and deletion",
                 "paragraphs": [
-                    "Either side may end free use at any time, and paid terms follow your offer. When service ends, forecast emails and future forecast days stop.",
-                    "For 30 days after the end, you can download past records as Excel from the app or write to {email} for a full copy. After 30 days we delete live data, except records kept by law (such as offers and commercial correspondence kept for 10 years)."
+                    "Either side may end free use at any time, and paid terms follow your offer. When service ends, forecast emails and future days stop.",
+                    "Within 30 days after the end, you can download Excel files from the app or request a complete copy by email at {email}. Then we delete live data, except records kept by law (such as offers and commercial correspondence kept for 10 years)."
                 ]
             },
             {
                 "id": "incidents-and-authorities",
                 "title": "Security incidents and authority requests",
                 "paragraphs": [
-                    "If we detect unauthorized access to your data, we tell your company without delay, explaining what was affected and what we did, and notify authorities within legal deadlines where required.",
+                    "When we learn of a data breach or security incident, we notify your company without delay with affected records and steps taken. Where we act as controller, we notify the Board within 72 hours, affected people as soon as possible, and detected vulnerabilities or cyber incidents to the Cybersecurity Presidency without delay.",
                     "If a court or public authority legally demands data, we check the legal basis, share only the minimum required and notify you beforehand unless the law forbids it."
                 ]
             },
@@ -111,8 +111,8 @@
                 "id": "changes",
                 "title": "Changes and new features",
                 "paragraphs": [
-                    "We change these terms only for the future with at least 30 days' email and in-app notice. A change to your disadvantage binds an existing agreement only if you accept it (Turkish Code of Obligations Art. 24). Otherwise you may end the service before it takes effect.",
-                    "When we add new features later (such as inverter portal connections, card payments, an assistant or an API), their own conditions appear when you switch them on."
+                    "We change these terms only for the future with at least 30 days' email and in-app notice. An unaccepted change does not apply (Turkish Code of Obligations Art. 24). If service ends for this reason, we refund the remaining period.",
+                    "When we add new features later (such as inverter portals, card payments, an assistant or an API), their conditions appear when you switch them on."
                 ]
             },
             {
@@ -120,7 +120,7 @@
                 "title": "Country rules",
                 "paragraphs": [
                     "Türkiye: Turkish law applies and statutory Turkish courts have jurisdiction. For domestic offers and notices, the Turkish text governs.",
-                    "EU and EEA: If your company is in the EU or EEA, mandatory EU rules (GDPR and EU Data Act switching, free export and unfair-terms protections) apply alongside Turkish law. For simple negligence we are liable only for breaching essential duties needed to make the service work, limited to typical foreseeable damage up to the running period fee (500 EUR in a free trial).",
+                    "EU and EEA: If your company is in the EU or EEA, mandatory EU rules (GDPR and EU Data Act unfair-terms protections) apply alongside Turkish law. For switches covered by the EU Data Act, we assist with the switch and provide at least 30 days of data access after it. For simple negligence we are liable only for breaching essential duties, limited to typical foreseeable damage up to the running period fee (500 EUR in a free trial).",
                     "A new country: If we later serve plants outside Türkiye and the EU/EEA, we will publish any local rules here before starting there."
                 ]
             }
@@ -132,8 +132,8 @@
         "updated": "2026-12-26",
         "summaryTitle": "In short",
         "summary": [
-            "We act as data controller for account security, billing, offers and support, and as data processor for members, files and recipient lists in your workspace.",
-            "We use no advertising or behavioral analytics cookies. Offline device storage is on by itself only in the installed app and stays off in a browser unless you turn it on.",
+            "We act as data controller for account security, offers, billing and support, and as data processor for members, files and recipient lists in your workspace.",
+            "We use no advertising or analytics cookies. Offline device storage is on by itself only in the installed app and stays off in a browser unless you turn it on.",
             "Write to {email} for any privacy request. We respond within 30 days."
         ],
         "sections": [
@@ -141,7 +141,7 @@
                 "id": "roles",
                 "title": "Who we are and our roles",
                 "paragraphs": [
-                    "For account creation, sign-in security, audit logs, support visits, offers, billing and direct outreach, the data controller is {name} ({address}, {country}, contact: {email}).",
+                    "For account creation, sign-in security, audit logs, support visits, offers, billing and first contact with companies, the data controller is {name} ({address}, {country}, contact: {email}).",
                     "Your company decides who joins its workspace, who receives forecast emails and which files are uploaded. We handle those data on your company's instructions as a processor."
                 ],
                 "links": [
@@ -155,7 +155,7 @@
                 "id": "purposes",
                 "title": "What data we process, why and for how long",
                 "paragraphs": [
-                    "We collect data electronically through forms, Google or Microsoft sign-in, entries added by your administrator, uploaded files and automatic security logs. Do not include unnecessary personal details in meter files. Method improvement uses only aggregated production figures where no plant and no person can be recognised."
+                    "We collect data electronically through forms, Google or Microsoft sign-in, entries added by your administrator, uploaded files and automatic security logs. An email address is required for an account. Do not include unnecessary personal details in meter files. Method improvement uses only aggregated production figures where no plant and no person can be recognised."
                 ],
                 "table": {
                     "caption": "Processing purposes, data, legal bases and retention",
@@ -164,38 +164,44 @@
                         [
                             "Account and sign-in",
                             "Email, optional Google/Microsoft name and ID, password hash, passkey, two-step verification, language choice, terms acceptance",
-                            "Contract performance, legitimate interest in security (KVKK Art. 5(2)(c), (f) · GDPR Art. 6(1)(b), (f))",
+                            "Legitimate interest in safe operation (contract if the person is the party, KVKK Art. 5(2)(c), (f) · GDPR Art. 6(1)(b), (f))",
                             "Until erasure. Unverified sign-ups 7 days. Active sessions removed when they expire (30 days idle / 90 days max)."
                         ],
                         [
                             "Workspace and plant",
                             "Member roles, invitations, plant specs, coordinates, market code, meter files, outages, notes",
-                            "Company instructions (processor) and contract performance",
-                            "While active. Deleted plants 30 days in recycle bin. Uploaded file bytes clear on finish/expiry (1–30 days). Closed invitations 90 days, satellite light 150 days."
+                            "Your company sets the legal basis and informs you. We act for it.",
+                            "While active. Deleted plants 30 days. Uploaded file bytes clear on finish/expiry (1-30 days). Closed invitations 90 days, satellite light 150 days."
                         ],
                         [
                             "Forecast emails",
                             "Recipient address (including non-account recipients), role, send times, email text",
-                            "Company instructions and legitimate interest to deliver work reports (KVKK Art. 5(2)(f) · GDPR Art. 6(1)(f))",
+                            "Your company sets the legal basis and informs you. We act for it.",
                             "Until removed or stopped. Old delivery email text and recipient addresses deleted after 90 days."
                         ],
                         [
                             "Service notices and support",
                             "Account and plant notices, 30-minute support visit logs",
-                            "Contract performance and audit security (KVKK Art. 5(2)(c), (f) · GDPR Art. 6(1)(b), (f))",
-                            "Finished service emails 7 days (last waiting-tasks notice stays until replaced). Support visits kept permanently."
+                            "Legitimate interest in safe operation (contract if the person is the party, KVKK Art. 5(2)(c), (f) · GDPR Art. 6(1)(b), (f))",
+                            "Finished notices 7 days (last waiting-tasks notice stays until replaced). Support visits deleted 2 years after they end."
                         ],
                         [
                             "Security",
                             "IP address, user agent, device sessions, rate-limit cache, keyed email hash",
-                            "Legitimate interest in security and legal duty (KVKK Art. 5(2)(ç), (f) · GDPR Art. 6(1)(c), (f))",
+                            "Legitimate interest in safe operation and Turkish legal duty (KVKK Art. 5(2)(ç), (f) · GDPR Art. 6(1)(f))",
                             "Auth cache 24 hours, container logs 30 days, security logs up to 365 days."
                         ],
                         [
-                            "Offers, billing and outreach",
-                            "Contact name, work email, offer PDF, acceptance and invoice details, refusal record",
-                            "Contract, commercial record duty and legitimate interest (TTK Art. 82, Law 6563 Art. 11(3), KVKK Art. 5(2)(c), (ç), (e), (f) · GDPR Art. 6(1)(b), (c), (f))",
-                            "Sent offers and commercial correspondence 10 years. Refusal register permanent so we do not write again."
+                            "Offers and invoices",
+                            "Contact name, work email, offer PDF, acceptance and invoice details",
+                            "Legitimate interest, contract and record duty (TTK Art. 82, Law 6563 Art. 11(3), KVKK Art. 5(2)(c), (ç), (e), (f) · GDPR Art. 6(1)(b), (f))",
+                            "Sent offers and commercial correspondence 10 years."
+                        ],
+                        [
+                            "First contact with companies",
+                            "Work address from public company pages, public registers or your inquiry, plus source and refusal record",
+                            "Legitimate interest in B2B outreach and İYS check (KVKK Art. 5(2)(f), Law 6563 Art. 6 · GDPR Art. 6(1)(f)). Stop via the email link.",
+                            "Sent messages 10 years. Refusal record permanent so we do not write again."
                         ]
                     ]
                 }
@@ -204,7 +210,7 @@
                 "id": "non-account-recipients",
                 "title": "Forecast email recipients without an account",
                 "paragraphs": [
-                    "Your workspace administrator can add your work address to forecast emails without creating an account. Your company's administrator is the source of your address.",
+                    "Your workspace administrator can add your work address to forecast emails without an account. Your company is the source, sets the legal basis and informs you.",
                     "Every forecast email names who added you, links to this page and carries a one-click stop link that works without an account. Stopping notifies the administrator."
                 ]
             },
@@ -226,30 +232,39 @@
                 "id": "providers",
                 "title": "Providers and transfers abroad",
                 "paragraphs": [
-                    "Only authorized workspace members see shared records. For support, the operator accesses a workspace only inside a logged 30-minute visit. The providers below receive personal data."
+                    "Only authorized workspace members see shared records. Support accesses a workspace only in a logged 30-minute visit. The providers below receive personal data."
                 ],
                 "table": {
                     "caption": "Service providers receiving personal data",
-                    "columns": ["Provider", "What they receive", "Country"],
+                    "columns": [
+                        "Provider",
+                        "Transfer purpose",
+                        "What they receive",
+                        "Country"
+                    ],
                     "rows": [
                         [
                             "Google Cloud",
+                            "Hosting and backups",
                             "Live database, backups, container and security logs",
                             "Belgium"
                         ],
                         [
                             "Cloudflare",
-                            "Web traffic, visitor IP addresses, headers and country code",
+                            "Traffic routing and security",
+                            "Web traffic, IP addresses, headers, country code",
                             "United States"
                         ],
                         [
                             "Google Workspace (Gmail) or configured SMTP",
-                            "Recipient addresses, subjects, message bodies, Excel and PDF attachments",
+                            "Forecast and service email delivery",
+                            "Recipient address, subject, message body, Excel and PDF attachments",
                             "United States"
                         ],
                         [
                             "Google and Microsoft (optional sign-in)",
-                            "Sign-in redirect (returns provider ID and email, no tokens stored)",
+                            "Sign-in authentication",
+                            "Sign-in redirect (ID and email returned, no tokens)",
                             "United States"
                         ]
                     ]
@@ -269,7 +284,7 @@
                 "title": "Cookies and browser storage",
                 "paragraphs": [
                     "We use no advertising or analytics cookies, so we show no cookie banner.",
-                    "Keep the latest figures on this device (open offline) is on by itself only in the installed app and stays off in a regular browser unless you switch it on. When on, anyone opening that browser can read up to eight plants' latest figures without signing in. Do not turn it on on a shared device."
+                    "Keep the latest figures on this device (open offline) is on by itself only in the installed app and stays off in a browser unless you turn it on. When on, anyone using that browser can read up to 8 plants' latest figures without signing in. Leave it off on shared devices."
                 ],
                 "table": {
                     "caption": "Items stored in your browser",
@@ -295,7 +310,7 @@
                         [
                             "Offline copy (up to 8 plants) and unfinished plant draft",
                             "pyracast-saved (IndexedDB), pyracast.savedChange, pyracast.plantDraft.*",
-                            "Kept only while on-device storage is on. 90 days without sign-in. Cleared on sign-out, turning off, another user signing in or submit (an off marker stays on device)."
+                            "Only while offline storage is on (90 days without sign-in). Cleared on sign-out, turning off, user switch or submit (an off marker stays)."
                         ]
                     ]
                 }
@@ -305,7 +320,7 @@
                 "title": "Backups and account erasure",
                 "paragraphs": [
                     "Hourly database backups expire after 7 days. Data deleted from the live system stay in backups until those expire.",
-                    "To erase your account, write to {email}. If you are a workspace's sole administrator, a new administrator must be assigned first. Erasure removes your personal details, while shared plant records and the audit trail remain linked only to an anonymized account ID. Sent offers kept 10 years by law, refusal records kept so we do not write again, support visit logs and security logs without readable emails (up to 365 days) stay."
+                    "To erase your account, write to {email}. Sole workspace administrators must assign a replacement first. Erasure removes your personal details. Shared plant records and audit trails stay under an anonymized ID. Sent offers (10 years), refusal records, support logs (2 years) and security logs without readable emails (up to 365 days) stay."
                 ]
             },
             {
@@ -319,7 +334,7 @@
                 "id": "rights",
                 "title": "Your rights and requests",
                 "paragraphs": [
-                    "You may ask whether we process your personal data, learn the purposes and recipients, request access, correction or deletion, ask that recipients be notified, object to adverse automated decisions and seek remedies for unlawful processing.",
+                    "You may ask if we process your data, learn the purposes and proper use, learn recipients, request access, correction, deletion and recipient notice, object to adverse solely automated results and seek remedies for unlawful processing.",
                     "Send requests from your registered email to {email} or via our contact page, and we answer free of charge within 30 days. Outreach emails carry a stop link, and we stop within 3 business days."
                 ]
             },
@@ -327,8 +342,8 @@
                 "id": "regions",
                 "title": "Country differences",
                 "paragraphs": [
-                    "Türkiye: Under KVKK Arts. 11 and 13, submit requests in Turkish for an answer within 30 days. You may complain to the Personal Data Protection Board within 30 days of learning the reply and within 60 days of your request (KVKK Art. 14). Qualifying breaches are notified to the Board within 72 hours, and cyber incidents to the Cybersecurity Presidency without delay.",
-                    "EU and EEA: Under GDPR Arts. 15–22, you have rights of access, rectification, erasure, restriction, portability and objection, answered within one month, plus complaint to your supervisory authority (GDPR Art. 77). We have no appointed EU representative. Contact {email} directly."
+                    "Türkiye: Under KVKK Art. 13, submit requests in Turkish for a 30-day reply. If refused or answered insufficiently, complain to the Board within 30 days of learning the reply, or within 60 days of applying if unanswered (KVKK Art. 14). As controller, when we learn of a breach we notify the Board within 72 hours and affected people as soon as possible, and report vulnerabilities or cyber incidents to the Cybersecurity Presidency without delay.",
+                    "EU and EEA: Under GDPR Arts. 15-22, you have rights of access, rectification, erasure, restriction, portability and objection, answered within one month, plus complaint to your supervisory authority (GDPR Art. 77). Before processing under EU law begins, we complete the agreements it needs. We have no appointed EU representative. Contact {email} directly."
                 ]
             }
         ]
@@ -341,7 +356,7 @@
         "summary": [
             "Your company is the data controller and we are the data processor for workspace members, forecast email recipients and personal data in uploaded files.",
             "We process those data only on your instructions to run the service, never for our own marketing or for other customers.",
-            "If a breach affects your workspace we notify you without delay, and when service ends you have 30 days to export before we delete live copies."
+            "When we learn of a breach we notify you without delay, and when service ends we return or delete your records as you choose."
         ],
         "sections": [
             {
@@ -349,15 +364,15 @@
                 "title": "Scope and roles",
                 "paragraphs": [
                     "These terms apply whenever we process personal data chosen by your company in your workspace (member work addresses, non-account forecast recipients, invitations and names in files or notes).",
-                    "Your company is the data controller and {name} (Pyracast) is the data processor. Your company confirms it has a lawful basis for added recipients and uploaded files and informs its people where required. Do not include special-category data (such as health details)."
+                    "Your company is the data controller and {name} (Pyracast) is the data processor. Your company decides the legal basis for added recipients and uploaded files and informs its people where required. Do not include special-category data (such as health details)."
                 ]
             },
             {
                 "id": "instructions",
                 "title": "Instructions and confidentiality",
                 "paragraphs": [
-                    "We process workspace personal data only on your company's instructions (app settings, uploads and written requests) to run the service. If a law requires otherwise, we tell you beforehand unless legally barred.",
-                    "For support, only the operator accesses your workspace inside a logged 30-minute visit with a recorded reason under confidentiality. Which records were opened and what changed are logged, and edited areas show Pyracast support."
+                    "We process workspace personal data only on your company's instructions (app settings, uploads and written requests) to run the service. If an instruction looks unlawful, we warn you. If a law requires otherwise, we tell you beforehand unless legally barred.",
+                    "For support, only the operator accesses your workspace inside a logged 30-minute visit with a recorded reason under confidentiality. Which records were opened and what changed are logged (kept 2 years), and edited areas show Pyracast support."
                 ]
             },
             {
@@ -365,15 +380,15 @@
                 "title": "Security and breach notice",
                 "paragraphs": [
                     "Workspaces are isolated from one another. Passwords are hashed, two-step verification keys are encrypted, traffic runs over TLS, hourly backups are taken and security events are logged.",
-                    "If we detect a personal data breach affecting workspace data, we notify your company without delay, describing what happened, which records were affected and what we did."
+                    "When we learn of a personal data breach affecting workspace data, we notify your company without delay, stating what happened, which records were affected and what we did."
                 ]
             },
             {
                 "id": "subprocessors",
                 "title": "Sub-processors",
                 "paragraphs": [
-                    "We use the sub-processors in the privacy notice's providers table (Google Cloud, Cloudflare and Google Workspace). Each receives only the data needed for its task.",
-                    "We give at least 30 days' email and in-app notice before adding or replacing a sub-processor. If you object on reasonable grounds and we cannot resolve it, you may end the service before the change takes effect."
+                    "We use the sub-processors in the privacy notice's providers table (Google Cloud, Cloudflare and Google Workspace). Each receives only the data needed for its task under equivalent data-protection duties.",
+                    "We give at least 30 days' email and in-app notice before adding or replacing a sub-processor. If you object on reasonable grounds and we cannot resolve it, you may end the service before the change takes effect and we refund the remaining period."
                 ],
                 "links": [
                     {
@@ -387,14 +402,14 @@
                 "title": "Requests, audits and authority demands",
                 "paragraphs": [
                     "If an employee or non-account recipient sends a privacy request directly to us about your workspace, we forward it to your company and give reasonable technical help.",
-                    "We answer reasonable written questions about our security measures. If a court or authority legally demands workspace data, we check the legal basis, share only the minimum required and notify you beforehand unless the law forbids it."
+                    "On written request, we confirm our security measures and provide the information needed to check them. If a court or authority legally demands workspace data, we check the legal basis, share only the minimum required and notify you beforehand unless the law forbids it."
                 ]
             },
             {
                 "id": "return-and-deletion",
                 "title": "Return and deletion",
                 "paragraphs": [
-                    "When service ends, you have 30 days to download records from the app or write to {email} for a full copy. Then we delete or anonymize live workspace personal data. Backups expire within 7 days, and records required by law stay separate."
+                    "When service ends, we return or delete your records as you choose. You may request a complete copy by email at {email} within 30 days. Then we delete or anonymize live workspace personal data. Backups expire within 7 days, and records required by law stay separate."
                 ]
             },
             {
@@ -402,7 +417,7 @@
                 "title": "Country differences",
                 "paragraphs": [
                     "Türkiye: This page sets out processor duties under KVKK Art. 12. Sub-processors are outside Türkiye, and the Turkish Board has issued no adequacy decision for any country. For the current transfer basis and contract status, write to {email}.",
-                    "EU and EEA: For companies in the EU or EEA, this page serves as the data processing agreement under GDPR Art. 28. Because Türkiye has no EU adequacy decision, write to {email} if your company needs the EU Standard Contractual Clauses (2021/914) signed separately."
+                    "EU and EEA: Before processing under EU law begins, we complete the data-processing and transfer agreements it needs."
                 ]
             }
         ]

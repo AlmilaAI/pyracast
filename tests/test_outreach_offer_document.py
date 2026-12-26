@@ -91,6 +91,10 @@ def test_the_pdf_and_the_mail_say_the_same() -> None:
     assert "kusurları dâhil" not in second  # noqa: RUF001 -- Turkish copy.
     assert "hiçbir santral ile kişi tanınamayacak biçimde" in second  # noqa: RUF001 -- Turkish copy.
     assert "çelişki varsa bu teklif geçerlidir" in second
+    assert "Temerrütte TCMB’nin TTK m. 1530/7 uyarınca ilan ettiği oran işler." in second  # noqa: RUF001 -- Turkish copy.
+    assert "Uyarının ulaşmasından 7 gün sonra yeni tahminleri durdurabiliriz" in second  # noqa: RUF001 -- Turkish copy.
+    assert "geçmiş kayıtlar açık kalır" in second  # noqa: RUF001 -- Turkish copy.
+    assert "diğer yasal haklarınız saklıdır" in second  # noqa: RUF001 -- Turkish copy.
     assert "sayfasındadır.\n\nSaygılarımla,\n" in mail.text  # noqa: RUF001 -- Turkish copy.
     assert "Deniz Örnek" in first
     assert "Örnek Mah. No: 1" in first

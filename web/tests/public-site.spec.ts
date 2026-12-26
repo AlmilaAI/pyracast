@@ -526,8 +526,8 @@ test("the privacy notice names every period of the retention table in both langu
     const periods = retentionPeriods();
     expect(periods.length).toBeGreaterThan(0);
     const wording = {
-        en: { days: "days", expiry: "when they expire" },
-        tr: { days: "gün", expiry: "süresi dolduğunda" },
+        en: { days: "days", years: "years", expiry: "when they expire" },
+        tr: { days: "gün", years: "yıl", expiry: "süresi dolduğunda" },
     } as const;
     for (const language of ["en", "tr"] as const) {
         const privacy = legalCopy(language, "privacy");
@@ -542,6 +542,12 @@ test("the privacy notice names every period of the retention table in both langu
             if (days === 0)
                 expect(text, `${language} ${rows}`).toContain(
                     wording[language].expiry,
+                );
+            else if (days % 365 === 0)
+                expect(text, `${language} ${rows}`).toMatch(
+                    new RegExp(
+                        `(?<!\\d)(?:${days} ${wording[language].days}|${days / 365} ${wording[language].years})`,
+                    ),
                 );
             else
                 expect(text, `${language} ${rows}`).toMatch(
