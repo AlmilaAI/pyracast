@@ -3,13 +3,13 @@
 [Irradiance units and missingness](../IRRADIANCE.md) apply to every run.
 
 ## Access and requests
-- `PYRACAST_OPENMETEO_API_KEY` is optional in production. Settings switches the paid road on or off
-  (key needed to switch on); an unused road is closed without incidents, alarms, probes or limits.
-  When paid is off, refused or rate-limited (429), the next open road in `ROADS`
-  (`src/pyracast/openmeteo/access.py`) serves: morning runs try stored
-  [ICON](weather-centres.md) and the public store, then (as for satellite light and history) free
-  hosts without a key. Production runs keep stored mode `paid`, host and receipt road; debug's free
-  runs stay excluded. Scrub keys from logs and reject echoes.
+- `PYRACAST_OPENMETEO_API_KEY` is optional in production. Settings switches the paid road (key
+  needed for on); an unused road closes without incidents, alarms, probes or limits. When paid is
+  off, refused or rate-limited (429), the next open road in `ROADS`
+  (`src/pyracast/openmeteo/access.py`) serves: morning tries stored [ICON](weather-centres.md) and
+  the store; history reads recent named runs (~80 days) from the store first, falling to the free
+  host without delay or alarm; all else uses free hosts. Production runs keep mode `paid`, host and
+  receipt road; debug's free runs stay excluded. Scrub keys and reject echoes.
 - A process with its own time and memory limits reads the store (`src/pyracast/openmeteo/public_store`),
   since damaged bytes can crash the decoder. A run it lacks is not ready, never absent.
 - Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.

@@ -34,7 +34,7 @@ from pyracast.hosted_weather.models import (
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.rechecks import next_history_trial_at
 from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, open_road
-from pyracast.openmeteo.access import Mode, Road, configured_access
+from pyracast.openmeteo.access import OPEN_FILES, Mode, Road, configured_access
 from pyracast.openmeteo.client import RequestNotSentError
 from pyracast.openmeteo.series import Point
 from pyracast.update_clock import in_update_window
@@ -243,16 +243,17 @@ def _reserve(
     decision = admission(service, access, spec, usage, sampled, item_key=point_key(receipt))
     if isinstance(decision, str):
         return ReservationDecision.PAUSE
-    if purchase.bucket == ChargeBucket.ENTRY:
-        if spend.entry_calls >= settings.calls_per_point_entry:
-            return ReservationDecision.ENTRY_LIMIT
-        spend.entry_calls += 1
-        spend.save(update_fields=("entry_calls",))
-    if purchase.bucket == ChargeBucket.REPAIR:
-        if repair.calls >= settings.calls_per_point_repair_month:
-            return ReservationDecision.REPAIR_LIMIT
-        repair.calls += 1
-        repair.save(update_fields=("calls",))
+    if road not in OPEN_FILES:
+        if purchase.bucket == ChargeBucket.ENTRY:
+            if spend.entry_calls >= settings.calls_per_point_entry:
+                return ReservationDecision.ENTRY_LIMIT
+            spend.entry_calls += 1
+            spend.save(update_fields=("entry_calls",))
+        if purchase.bucket == ChargeBucket.REPAIR:
+            if repair.calls >= settings.calls_per_point_repair_month:
+                return ReservationDecision.REPAIR_LIMIT
+            repair.calls += 1
+            repair.save(update_fields=("calls",))
     recheck = purchase.bucket == ChargeBucket.REPAIR
     previous_trial = spend.extension_next_trial_at if extension else feed.next_trial_at
     trial = previous_trial is not None
@@ -272,7 +273,13 @@ def _reserve(
         month=month,
     )
     reserve_receipt(
-        service, decision, spec, usage, sampled, attempt=attempt, bucket=purchase.bucket
+        service,
+        decision,
+        spec,
+        usage,
+        sampled,
+        attempt=attempt,
+        bucket="" if road in OPEN_FILES else purchase.bucket,
     )
     feed.pending_attempt_token = attempt.token
     feed.pending_attempt_trial = trial

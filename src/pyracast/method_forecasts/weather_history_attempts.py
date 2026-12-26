@@ -181,6 +181,7 @@ def reconcile_pending_feed_attempt(
     *,
     spend: WeatherPointSpend | None = None,
     nowait: bool = False,
+    store_miss: bool = False,
 ) -> DeliveryOutcome:
     if attempt.token != feed.pending_attempt_token or attempt.status in ACTIVE_CLAIMS:
         return DeliveryOutcome.NEUTRAL
@@ -190,7 +191,7 @@ def reconcile_pending_feed_attempt(
         extension = spend or WeatherPointSpend.objects.select_for_update(nowait=nowait).get(
             **point_fields(feed)
         )
-    if attempt.status in UNSENT:
+    if attempt.status in UNSENT or store_miss:
         if feed.pending_attempt_trial:
             if extension:
                 extension.extension_next_trial_at = feed.pending_attempt_prev_trial_at

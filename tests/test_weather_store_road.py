@@ -44,7 +44,6 @@ from tests.support.morning import (
 )
 from tests.support.morning import morning as morning
 from tests.support.openmeteo import empty_run
-from tests.support.weather_accounts import key_refusal
 from tests.support.weather_acquisitions import purchase
 from tests.support.weather_loads import (
     ENTRY_START,
@@ -327,28 +326,225 @@ def test_every_road_down_leaves_the_morning_to_its_next_check(morning: Morning) 
     assert [road for road, _ in asked(morning)] == ["paid", *["store"] * len(Model)]
 
 
-def test_past_days_never_take_the_store(
+def _store_payload(model: Model, point: Point, run: Any, hours: int) -> dict[str, Any]:
+    from pyracast.openmeteo.series import VARIABLES
+
+    request = httpx.Request(
+        "GET",
+        "https://single-runs-api.open-meteo.com/v1/forecast",
+        params={
+            "latitude": str(point.latitude),
+            "longitude": str(point.longitude),
+            "models": model.value,
+            "hourly": ",".join(VARIABLES),
+            "run": f"{run:%Y-%m-%dT%H:%M}",
+            "forecast_hours": str(hours),
+        },
+    )
+    payload: dict[str, Any] = weather_answer(request).json()
+    return payload
+
+
+def test_recent_history_named_runs_read_from_store_before_free_host(
     scenario: WeatherScenario, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def read(*_: object) -> object:
-        raise AssertionError("the store was asked")
+    from pyracast.hosted_weather.models import WeatherPointSpend
+
+    keys = {
+        WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START)),
+        WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START + DAY)),
+    }
+    load = new_load(scenario, missing_keys(scenario, keys))
+    WeatherService.objects.filter(mode="paid").update(in_use=False)
+    reads: list[tuple[Model, Any]] = []
+
+    def read(model: Model, point: Point, run: Any, hours: int, _seconds: float) -> dict[str, Any]:
+        reads.append((model, run))
+        return _store_payload(model, point, run, hours)
 
     monkeypatch.setattr(fetch, "read_run_apart", read)
+    scenario.slice(load.pk)
+
+    assert len(reads) == 2
+    assert scenario.requests == []
+    assert WeatherUsage.objects.filter(service__mode="free").count() == 0
+    assert WeatherReceipt.objects.filter(service__mode="store", billed_weight=0).count() == 2
+    assert WeatherPointSpend.objects.get().entry_calls == 0
+    assert (
+        HostedRun.objects.filter(
+            model=Model.ICON_GLOBAL,
+            first_hour__in=(midnight(ENTRY_START), midnight(ENTRY_START + DAY)),
+            mode="paid",
+        ).count()
+        == 2
+    )
+
+
+@pytest.mark.parametrize("miss", ["not_ready", "transient", "unusable"])
+def test_missing_or_unusable_store_run_falls_to_free_host_without_delay_or_alarm(
+    scenario: WeatherScenario, monkeypatch: pytest.MonkeyPatch, miss: str
+) -> None:
+    from pyracast.hosted_weather.models import WeatherPointSpend
+    from pyracast.openmeteo.public_store.child import NOT_READY
+
     load = new_load(
         scenario, missing_keys(scenario, {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))})
     )
-    scenario.answer = lambda request: (
-        key_refusal(401) if request.url.host.startswith("customer-") else weather_answer(request)
+    WeatherService.objects.filter(mode="paid").update(in_use=False)
+    store_asks = 0
+
+    def read(model: Model, point: Point, run: Any, hours: int, _seconds: float) -> dict[str, Any]:
+        nonlocal store_asks
+        store_asks += 1
+        if miss == "not_ready":
+            raise OpenMeteoError(NOT_READY, retryable=True)
+        if miss == "transient":
+            raise OpenMeteoError("provider_request_failed", retryable=True)
+        payload = _store_payload(model, point, run, hours)
+        payload["hourly"] = {
+            k: [None] * len(v) if k != "time" else v for k, v in payload["hourly"].items()
+        }
+        return payload
+
+    monkeypatch.setattr(fetch, "read_run_apart", read)
+    scenario.answer = weather_answer
+    scenario.slice(load.pk)
+    load.refresh_from_db()
+
+    assert store_asks == 1
+    assert len(scenario.requests) == 1
+    assert not scenario.requests[0][1].url.host.startswith("customer-")
+    assert (load.status, load.failures, load.next_attempt_at) == ("active", 0, None)
+    assert WeatherPointSpend.objects.get().entry_calls == 1
+    assert not WeatherIncident.objects.exists()
+    assert HostedRun.objects.filter(
+        model=Model.ICON_GLOBAL, first_hour=midnight(ENTRY_START), mode="paid"
+    ).exists()
+
+
+def test_old_runs_fixed_leads_and_paid_road_skip_the_store(
+    scenario: WeatherScenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from uuid import uuid4
+
+    from pyracast.method_forecasts.weather_history_delivery import (
+        STORE_HISTORY_DAYS,
+        DeliveryLease,
+        _may_read_store,
+    )
+
+    def fail(*_: object, **__: object) -> object:
+        raise AssertionError("the store was asked")
+
+    monkeypatch.setattr(fetch, "read_run_apart", fail)
+    load = new_load(
+        scenario, missing_keys(scenario, {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))})
+    )
+    # Paid road on does not ask the store.
+    scenario.answer = weather_answer
+    scenario.slice(load.pk)
+    assert [req.url.host.startswith("customer-") for _, req in scenario.requests] == [True]
+
+    # Older than retention or fixed_24h never asks the store even on the free road.
+    lease = DeliveryLease(load, load.lease_token or uuid4(), False)
+    free = configured_access().by(Road.FREE)
+    now = scenario.clock.now
+    old_start = (now - STORE_HISTORY_DAYS - DAY).replace(minute=0, second=0, microsecond=0)
+    old_item = HistoryItem(
+        Model.ICON_GLOBAL, "single_run", old_start, HourWindow(old_start, old_start + 3 * DAY)
+    )
+    fixed_item = HistoryItem(
+        Model.ICON_GLOBAL,
+        "fixed_24h",
+        None,
+        HourWindow(midnight(ENTRY_START), midnight(ENTRY_START) + DAY),
+    )
+    assert not _may_read_store(lease, free, old_item, now)
+    assert not _may_read_store(lease, free, fixed_item, now)
+
+
+def test_store_first_history_handles_reservation_pause_lost_and_unsent(
+    scenario: WeatherScenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.hosted_weather.models import WeatherFeed
+    from pyracast.method_forecasts import weather_history_delivery as delivery
+    from pyracast.method_forecasts.weather_history_reservations import (
+        ReservationDecision,
+        arm_history,
+        reserve_weather_call,
+    )
+    from pyracast.openmeteo.public_store.child import NOT_READY
+
+    load = new_load(
+        scenario, missing_keys(scenario, {WeatherKey(Model.ICON_GLOBAL, midnight(ENTRY_START))})
+    )
+    WeatherService.objects.filter(mode="paid").update(in_use=False)
+
+    # 1. RequestNotSentError during store arm refunds cleanly without asking free.
+    monkeypatch.setattr(
+        delivery,
+        "arm_history",
+        lambda fid, tok, item, res, now, _within: arm_history(
+            fid, tok, item, res, now, lambda: False
+        ),
     )
     scenario.slice(load.pk)
-    scenario.clock.advance(HOUR)
-    scenario.reconcile()
-    scenario.slice(load.pk)
+    assert scenario.requests == []
+    load.refresh_from_db()
+    assert load.status == "active"
+    monkeypatch.setattr(delivery, "arm_history", arm_history)
 
-    assert [request.url.host.startswith("customer-") for _, request in scenario.requests] == [
-        True,
-        False,
-    ]
+    # 2. LOST reservation on store returns immediately without asking free.
+    monkeypatch.setattr(delivery, "reserve_weather_call", lambda *a, **kw: ReservationDecision.LOST)
+    scenario.slice(load.pk)
+    assert scenario.requests == []
+    # 3. PAUSE reservation on store falls back (then PAUSE breaks out cleanly).
+    WeatherFeed.objects.filter(pk=load.pk).update(
+        status="active", lease_token=None, lease_expires_at=None, dispatched_at=None
+    )
+    monkeypatch.setattr(
+        delivery, "reserve_weather_call", lambda *a, **kw: ReservationDecision.PAUSE
+    )
+    scenario.slice(load.pk)
+    assert scenario.requests == []
+    monkeypatch.setattr(delivery, "reserve_weather_call", reserve_weather_call)
+
+    # 4. Lease lost during store miss stops cleanly without calling free.
+    from uuid import uuid4
+
+    def lose_during_miss(*_a: object) -> object:
+        WeatherFeed.objects.filter(pk=load.pk).update(lease_token=uuid4())
+        raise OpenMeteoError(NOT_READY, retryable=True)
+
+    monkeypatch.setattr(fetch, "read_run_apart", lose_during_miss)
+    scenario.slice(load.pk)
+    assert scenario.requests == []
+
+    # 5. Trial finishes right after store hit (_apply_response returns None -> stops slice).
+    WeatherFeed.objects.filter(pk=load.pk).update(
+        status="active",
+        lease_token=None,
+        lease_expires_at=None,
+        dispatched_at=None,
+        pending_attempt_token=None,
+        pending_attempt_bucket="",
+        pending_attempt_trial=False,
+        pending_attempt_recheck=False,
+        pending_attempt_is_extension=False,
+        pending_attempt_prev_trial_at=None,
+        no_data_count=20,
+        next_trial_at=scenario.clock.now,
+    )
+    monkeypatch.setattr(
+        fetch,
+        "read_run_apart",
+        lambda model, point, run, hours, _s: _store_payload(model, point, run, hours),
+    )
+    scenario.slice(load.pk)
+    assert scenario.requests == []
+    assert HostedRun.objects.filter(
+        model=Model.ICON_GLOBAL, first_hour=midnight(ENTRY_START), mode="paid"
+    ).exists()
 
 
 @pytest.mark.parametrize("damage", [{"hourly": {}}, {"latitude": None}])

@@ -3,8 +3,9 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
+from typing import Literal
 from uuid import UUID
 
 from django.db import IntegrityError, transaction
@@ -31,10 +32,17 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.rechecks import DeliveryOutcome
-from pyracast.hosted_weather.roads import HISTORY_ENDPOINT, next_open_road, open_road
+from pyracast.hosted_weather.roads import (
+    HISTORY_ENDPOINT,
+    next_open_road,
+    open_road,
+    roads_in_use,
+)
+from pyracast.hosted_weather.selection import usable_response
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
 from pyracast.openmeteo.access import Access, Mode, Road, configured_access
 from pyracast.openmeteo.client import OpenMeteoError, RequestNotSentError
+from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import ModelSeries, Point
 from pyracast.update_clock import in_update_window
 
@@ -57,6 +65,7 @@ from .weather_history_attempts import (
 from .weather_history_reservations import (
     BusyItem,
     ReservationDecision,
+    ReservedCall,
     arm_history,
     reserve_weather_call,
 )
@@ -391,6 +400,70 @@ def _finish_slice(lease: DeliveryLease, now: Callable[[], datetime], *, answered
             _finish_feed(lease, locked[0], now, answered=answered)
 
 
+STORE_HISTORY_DAYS = timedelta(days=80)
+
+
+def _may_read_store(lease: DeliveryLease, access: Access, item: HistoryItem, now: datetime) -> bool:
+    return (
+        access.road == Road.FREE
+        and item.kind == "single_run"
+        and item.window.start >= now - STORE_HISTORY_DAYS
+        and Road.STORE in roads_in_use(Mode(lease.feed.mode))
+    )
+
+
+def _read_from_store(
+    lease: DeliveryLease,
+    access: Access,
+    item: HistoryItem,
+    point: Point,
+    now: Callable[[], datetime],
+    monotonic: Callable[[], float],
+    deadline: float,
+    previous: DeliveryOutcome,
+) -> Literal["fallback", "lost", "pause"] | DeliveryOutcome:
+    reservation = reserve_weather_call(
+        lease.feed.pk,
+        lease.token,
+        item,
+        now=now,
+        road=Road.STORE,
+        extension=lease.extension,
+        within_actor_time=lambda: monotonic() < deadline,
+    )
+    if not isinstance(reservation, ReservedCall):
+        return "lost" if reservation == ReservationDecision.LOST else "fallback"
+    before_send = partial(
+        arm_history,
+        lease.feed.pk,
+        lease.token,
+        item,
+        reservation,
+        now,
+        lambda: monotonic() < deadline,
+    )
+    response: ModelSeries | OpenMeteoError
+    try:
+        response = fetch_history_item(
+            item, access.by(Road.STORE), point, now=now, before_send=before_send
+        )
+        if not usable_response(point, response):
+            raise OpenMeteoError(NOT_READY, retryable=True)
+    except RequestNotSentError:
+        return "pause"
+    except OpenMeteoError as error:
+        response = error
+    attempt = settle_acquisition_attempt(reservation.token, response, clock=now)
+    if attempt.stored_run_id:
+        accepted = _apply_response(lease, now, item, attempt, previous)
+        return "lost" if accepted is None else accepted
+    with _leased_feed(lease, now) as locked:
+        if locked is None:
+            return "lost"
+        reconcile_pending_feed_attempt(locked[0], attempt, store_miss=True)
+    return "fallback"
+
+
 def _run_slice(
     lease: DeliveryLease,
     access: Access,
@@ -411,6 +484,17 @@ def _run_slice(
             continue
         if calls >= SLICE_CALLS:
             break
+        if _may_read_store(lease, access, item, now()):
+            stored = _read_from_store(lease, access, item, point, now, monotonic, deadline, outcome)
+            if stored == "lost":
+                return
+            if stored == "pause":
+                break
+            if isinstance(stored, DeliveryOutcome):
+                calls += 1
+                if outcome is not DeliveryOutcome.NEW_VERSION_STORED:
+                    outcome = stored
+                continue
         if (delay := next_start - monotonic()) > 0:
             sleep(delay)
         reservation = reserve_weather_call(
