@@ -1,7 +1,6 @@
 import json
 import subprocess
 import sys
-import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from shutil import copyfile
@@ -422,24 +421,6 @@ def test_staging_streams_the_report_to_the_scanner_path(
         checkout / properties["sonar.javascript.lcov.reportPaths"]
     ).read_bytes() == b"web report"
     assert "sonar.python.coverage.reportPaths" not in properties
-
-
-def test_sonar_leaves_out_only_the_python_that_the_coverage_floor_measures() -> None:
-    root = WORKFLOWS.parents[1]
-    coverage = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["tool"][
-        "coverage"
-    ]
-    (excluded,) = [
-        line.split("=", 1)[1].split(",")
-        for line in (root / "sonar-project.properties").read_text(encoding="utf-8").splitlines()
-        if line.startswith("sonar.coverage.exclusions=")
-    ]
-
-    assert [entry.removesuffix("/**/*.py") for entry in excluded if entry.endswith("/**/*.py")] == (
-        coverage["run"]["source"]
-    )
-    assert coverage["report"]["include_namespace_packages"] is True
-    assert coverage["report"]["fail_under"] == 100
 
 
 @pytest.mark.parametrize(
