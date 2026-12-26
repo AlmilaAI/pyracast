@@ -95,7 +95,7 @@ def test_comparison_export_is_identical_across_roles_and_omits_costs(
 ) -> None:
     viewer = _workbook_sheets(viewer_client, priced_plan, comparison_query)
     administrator = _workbook_sheets(priced_plan.client, priced_plan, comparison_query)
-    assert list(administrator) == ["Days", "Hours"]
+    assert list(administrator) == ["Days", "Hours", "About"]
     assert viewer == administrator
     for rows in administrator.values():
         assert all(

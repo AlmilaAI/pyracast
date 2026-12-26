@@ -874,12 +874,14 @@ def _workbook_strings(content: bytes, disposition: str, *, expected_sheets: int 
     workbook = load_workbook(BytesIO(content))
     try:
         assert len(workbook.worksheets) == expected_sheets
-        if expected_sheets == 2:
-            daily, hourly = workbook.worksheets
+        if expected_sheets == 3:
+            daily, hourly, about = workbook.worksheets
             assert daily.title in ("Days", "Günler")
             assert hourly.title in ("Hours", "Saatler", "15 minutes", "15 dakika")
+            assert about.title in ("About", "Bilgi")
             assert daily.max_row > 1
             assert hourly.max_row > 1
+            assert about.max_row > 1
         else:
             intervals, daily, outages, plant = workbook.worksheets
             assert intervals.title in ("Hours", "Saatler", "15 minutes", "15 dakika")
@@ -1008,7 +1010,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                     strings = _workbook_strings(
                         response.getvalue(),
                         response.headers["Content-Disposition"],
-                        expected_sheets=4 if route == PLANT_EXPORT_ROUTE else 2,
+                        expected_sheets=4 if route == PLANT_EXPORT_ROUTE else 3,
                     )
                     content, keys = "\n".join(strings), strings
                 else:

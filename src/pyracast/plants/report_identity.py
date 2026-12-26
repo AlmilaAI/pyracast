@@ -1,10 +1,14 @@
 import re
 import unicodedata
 from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 from django.utils.translation import gettext as _
 
 _SUBJECT_NAME_LIMIT = 28
+_MARKET_TIMEZONE = "Europe/Istanbul"
+_YEAR_PROBES = (datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 7, 1, tzinfo=UTC))
 _UNSAFE = re.compile(
     r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff\ufffe\uffff]"
 )
@@ -23,15 +27,6 @@ def truncate_label(value: str, limit: int) -> str:
     return value if len(value) <= limit else value[: limit - 1].rstrip() + "…"
 
 
-def named_with_id(
-    name: str, resource_id: int, *, fallback: str, max_chars: int | None = None
-) -> str:
-    label = clean_label(name, fallback=fallback)
-    if max_chars is not None:
-        label = truncate_label(label, max_chars)
-    return f"{label} (#{resource_id})"
-
-
 @dataclass(frozen=True)
 class ReportIdentity:
     tenant_id: int
@@ -41,11 +36,11 @@ class ReportIdentity:
 
     @property
     def plant_label(self) -> str:
-        return named_with_id(self.plant_name, self.region_id, fallback=_("Plant"))
+        return clean_label(self.plant_name, fallback=_("Plant"))
 
     @property
     def workspace_label(self) -> str:
-        return named_with_id(self.workspace_name, self.tenant_id, fallback=_("Workspace"))
+        return clean_label(self.workspace_name, fallback=_("Workspace"))
 
 
 def mail_plant_name(name: str, *, short: bool = False) -> str:
@@ -67,26 +62,49 @@ class MailIdentity(ReportIdentity):
 
 
 def workbook_heading(identity: ReportIdentity, suffix: str = "") -> str:
-    if isinstance(identity, MailIdentity):
-        if not suffix:
-            return f"{identity.mail_plant()} · {identity.mail_workspace()}"
-        id_tag = f" (#{identity.region_id})" if identity.show_plant_id else ""
-        room = (160 - len(suffix) - len(f"{id_tag} · ")) // 2
-        plant = truncate_label(clean_label(identity.plant_name, fallback=_("Plant")), room) + id_tag
-        workspace = truncate_label(
-            clean_label(identity.workspace_name, fallback=_("Workspace")), room
-        )
-        return f"{plant} · {workspace}{suffix}"
+    id_tag = (
+        f" (#{identity.region_id})"
+        if isinstance(identity, MailIdentity) and identity.show_plant_id
+        else ""
+    )
     if not suffix:
-        return f"{identity.plant_label} · {identity.workspace_label}"
-    room = (160 - len(suffix) - len(f" (#{identity.region_id}) ·  (#{identity.tenant_id})")) // 2
-    plant = named_with_id(
-        identity.plant_name, identity.region_id, fallback=_("Plant"), max_chars=room
-    )
-    workspace = named_with_id(
-        identity.workspace_name, identity.tenant_id, fallback=_("Workspace"), max_chars=room
-    )
+        return f"{identity.plant_label}{id_tag} · {identity.workspace_label}"
+    room = (160 - len(suffix) - len(f"{id_tag} · ")) // 2
+    plant = truncate_label(identity.plant_label, room) + id_tag
+    workspace = truncate_label(identity.workspace_label, room)
     return f"{plant} · {workspace}{suffix}"
+
+
+def _zone_offset_label(zone: ZoneInfo, at: datetime) -> str:
+    local = at.astimezone(zone)
+    total_minutes = round((local.replace(tzinfo=UTC) - local.astimezone(UTC)).total_seconds() / 60)
+    if total_minutes == 0:
+        return "UTC"
+    sign = "-" if total_minutes < 0 else "+"
+    hours, minutes = divmod(abs(total_minutes), 60)
+    return f"UTC{sign}{hours}:{minutes:02d}" if minutes else f"UTC{sign}{hours}"
+
+
+def time_zone_label(
+    tz_name: str, *, start_date: date | None = None, end_date: date | None = None
+) -> str:
+    if tz_name == _MARKET_TIMEZONE:
+        return _("Türkiye time (UTC+3)")
+    zone = ZoneInfo(tz_name)
+    labels: list[str] = []
+    if start_date is not None and end_date is not None:
+        for offset_days in range((end_date - start_date).days + 1):
+            current = start_date + timedelta(days=offset_days)
+            for wall in (time(0, 0), time(23, 59)):
+                label = _zone_offset_label(zone, datetime.combine(current, wall, tzinfo=zone))
+                if label not in labels:
+                    labels.append(label)
+    else:
+        for probe in _YEAR_PROBES:
+            label = _zone_offset_label(zone, probe)
+            if label not in labels:
+                labels.append(label)
+    return " / ".join(labels)
 
 
 def slug_part(value: str, *, fallback: str) -> str:

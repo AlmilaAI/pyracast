@@ -17,10 +17,10 @@ from pyracast.change_requests.models import ChangeRequest
 from pyracast.incidents.models import PlantIncident
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.capacity import Values
-from pyracast.plants.excel import XLSX_MIME
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.regions.operations import submit_region
+from pyracast.xlsx import XLSX_MIME
 from tests.support.approvals import approve_region
 from tests.support.domain import NOW, plant_today
 from tests.support.support_visits import editing_on, operator_in_visit, reads, support_headers

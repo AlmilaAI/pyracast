@@ -38,6 +38,7 @@ from pyracast.metering.plant_codes import (
 )
 from pyracast.metering.status import connection_reading_days
 from pyracast.plants.approval import ReviewedMarketCode
+from pyracast.plants.known_plants.review import EpiasCardState
 from pyracast.plants.models import Plant, PlantEvent, PlantEventAction, ProductionObservation
 from pyracast.plants.observations import manual_observation_scope
 from pyracast.plants.operations import configuration_is_current
@@ -92,6 +93,53 @@ class ProductionReview:
     connection: EpiasConnection | None = None
     approval_market_code: ReviewedMarketCode | None = None
     pending_replacement: PendingReplacementSummary | None = None
+    card_state: EpiasCardState = "not_connected"
+    pending_replacement_data: dict[str, str] | None = None
+
+
+def card_epias_state(
+    code_state: PlantCodeState, market_code: ReviewedMarketCode | None
+) -> tuple[str, EpiasCardState, dict[str, str] | None]:
+    live = code_state.connection
+    proposal = code_state.proposal
+    pending: dict[str, str] | None = None
+    if (
+        isinstance(live, LiveConnection)
+        and live.state == "connected"
+        and not isinstance(proposal, NoProposal)
+        and proposal.code != live.code
+    ):
+        pending = {
+            "code": proposal.code,
+            "registered_name": getattr(proposal, "registered_name", ""),
+            "state": proposal.state,
+        }
+    eic = (
+        market_code.code
+        if market_code is not None
+        else (
+            live.code
+            if isinstance(live, LiveConnection) and live.state == "connected"
+            else (
+                proposal.code
+                if not isinstance(proposal, NoProposal)
+                else (live.code if isinstance(live, LiveConnection) else "")
+            )
+        )
+    )
+    if market_code is not None and (
+        market_code.kind == "connection" or market_code.proposal_state == "accepted"
+    ):
+        state: EpiasCardState = "automatic"
+    elif market_code is not None and market_code.proposal_state == "found":
+        state = "awaiting_customer"
+    elif isinstance(proposal, CheckingProposal):
+        state = "checking"
+    elif isinstance(proposal, (NotFoundProposal, NeedsReviewProposal)):
+        state = "needs_check"
+    else:
+        state = "not_connected"
+    return eic, state, pending
 
 
 def _imported_days(plant: Plant) -> list[date]:
@@ -595,10 +643,14 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
         recovery = () if hold.pending_reactivation else _resolution_options(code_state, hold)
     if not approved:
         recovery = tuple(choice for choice in recovery if choice.action == "epias_retry")
+    market_code = reviewed_market_code_from_review(plant, reviewed)
+    _eic, card_state, pending_data = card_epias_state(code_state, market_code)
     return replace(
         review,
         version=code_state.version,
-        approval_market_code=reviewed_market_code_from_review(plant, reviewed),
+        approval_market_code=market_code,
+        card_state=card_state,
+        pending_replacement_data=pending_data,
         recovery=recovery,
         imported=_imported_text(_imported_days(plant)),
         contradiction=hold,

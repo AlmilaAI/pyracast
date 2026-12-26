@@ -77,7 +77,7 @@ def _interval_statuses(read: SeriesReads) -> dict[int, object]:
     try:
         header, *rows = book["Saatler"].iter_rows(values_only=True)
         status = header.index("Durum")
-        return {row[0].hour: row[status] for row in rows if isinstance(row[0], datetime)}
+        return {row[1].hour: row[status] for row in rows if isinstance(row[1], datetime)}
     finally:
         book.close()
 

@@ -3,10 +3,11 @@ import socket
 from datetime import date, datetime, timedelta
 from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from zipfile import ZipFile, ZipInfo
 
 import pytest
+import xlsxwriter.workbook
 from django.conf import LazySettings
 from django.db import transaction
 from openpyxl.writer import excel
@@ -223,14 +224,20 @@ class WorkbookZip(ZipFile):
 @pytest.fixture
 def stable_workbook(monkeypatch: pytest.MonkeyPatch) -> None:
     write_data = excel.ExcelWriter.write_data
+    set_properties = xlsxwriter.workbook.Workbook.set_properties
 
     def write(writer: excel.ExcelWriter) -> None:
         writer.workbook.properties.created = datetime(2026, 11, 10, 7)
         writer.workbook.properties.modified = datetime(2026, 11, 10, 7)
         write_data(writer)
 
+    def write_properties(workbook: Any, properties: dict[str, Any]) -> None:
+        set_properties(workbook, {**properties, "created": datetime(2026, 11, 10, 7)})
+
     monkeypatch.setattr(excel, "ZipFile", WorkbookZip)
     monkeypatch.setattr(excel.ExcelWriter, "write_data", write)
+    monkeypatch.setattr(xlsxwriter.workbook, "ZipFile", WorkbookZip)
+    monkeypatch.setattr(xlsxwriter.workbook.Workbook, "set_properties", write_properties)
 
 
 def prepared_message(delivery_id: int, now: datetime = SLOT) -> bytes:

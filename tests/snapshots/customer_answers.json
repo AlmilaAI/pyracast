@@ -1128,14 +1128,6 @@
             "Hours",
             [
               [
-                "Forecast (MWh): past days show the morning-before forecast; today and later show the latest forecast.",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
                 "Date",
                 "Start",
                 "End",
@@ -1281,8 +1273,16 @@
             "Plant",
             [
               [
+                "Detail",
+                "Value",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
                 "Workspace",
-                "Tenant (#1)",
+                "Tenant",
                 null,
                 null,
                 null,
@@ -1290,15 +1290,23 @@
               ],
               [
                 "Plant",
-                "Plant (#1)",
+                "Plant",
                 null,
                 null,
                 null,
                 null
               ],
               [
-                "Period",
-                "2026-11-09\u20132026-11-09",
+                "First day",
+                "2026-11-09 00:00:00",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Last day",
+                "2026-11-09 00:00:00",
                 null,
                 null,
                 null,
@@ -1330,7 +1338,7 @@
               ],
               [
                 "Time zone",
-                "Europe/Istanbul",
+                "T\u00fcrkiye time (UTC+3)",
                 null,
                 null,
                 null,
@@ -1363,6 +1371,14 @@
               [
                 "EIC",
                 "EP\u0130A\u015e \u00b7 40W000000000001A",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Forecast",
+                "Past days show the morning-before forecast; today and later show the latest forecast.",
                 null,
                 null,
                 null,
@@ -1598,114 +1614,6 @@
             "Days",
             [
               [
-                "Workspace",
-                "Tenant (#1)",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Plant",
-                "Plant (#1)",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Period",
-                "2026-11-08\u20132026-11-08",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Time zone",
-                "Europe/Istanbul",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Coverage",
-                "0 days \u00b7 0 of 11 hours",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Pyracast hourly error, total (MWh)",
-                null,
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Pyracast hourly error, average (MWh)",
-                null,
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Production in compared hours (MWh)",
-                null,
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Error",
-                "Absolute difference from production in every hour",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Not counted",
-                "11 hours (missing data 11)",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Prepared on",
-                "9 November 2026",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
                 "Date",
                 "Forecast time",
                 "Compared hours",
@@ -1729,6 +1637,7 @@
             "Hours",
             [
               [
+                "Date",
                 "Start",
                 "End",
                 "Actual (MWh)",
@@ -1737,6 +1646,63 @@
                 "Status",
                 "Provisional",
                 "Forecast time"
+              ]
+            ]
+          ],
+          [
+            "About",
+            [
+              [
+                "Detail",
+                "Value"
+              ],
+              [
+                "Workspace",
+                "Tenant"
+              ],
+              [
+                "Plant",
+                "Plant"
+              ],
+              [
+                "First day",
+                "2026-11-08 00:00:00"
+              ],
+              [
+                "Last day",
+                "2026-11-08 00:00:00"
+              ],
+              [
+                "Time zone",
+                "T\u00fcrkiye time (UTC+3)"
+              ],
+              [
+                "Coverage",
+                "0 days \u00b7 0 of 11 hours"
+              ],
+              [
+                "Pyracast hourly error, total (MWh)",
+                null
+              ],
+              [
+                "Pyracast hourly error, average (MWh)",
+                null
+              ],
+              [
+                "Production in compared hours (MWh)",
+                null
+              ],
+              [
+                "Error",
+                "Absolute difference from production in every hour"
+              ],
+              [
+                "Not counted",
+                "11 hours (missing data 11)"
+              ],
+              [
+                "Prepared on",
+                "2026-11-09 00:00:00"
               ]
             ]
           ]
@@ -3953,14 +3919,6 @@
             "Hours",
             [
               [
-                "Forecast (MWh): past days show the morning-before forecast; today and later show the latest forecast.",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
                 "Date",
                 "Start",
                 "End",
@@ -4106,8 +4064,16 @@
             "Plant",
             [
               [
+                "Detail",
+                "Value",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
                 "Workspace",
-                "Tenant (#1)",
+                "Tenant",
                 null,
                 null,
                 null,
@@ -4115,15 +4081,23 @@
               ],
               [
                 "Plant",
-                "Plant (#1)",
+                "Plant",
                 null,
                 null,
                 null,
                 null
               ],
               [
-                "Period",
-                "2026-11-09\u20132026-11-09",
+                "First day",
+                "2026-11-09 00:00:00",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Last day",
+                "2026-11-09 00:00:00",
                 null,
                 null,
                 null,
@@ -4155,7 +4129,7 @@
               ],
               [
                 "Time zone",
-                "Europe/Istanbul",
+                "T\u00fcrkiye time (UTC+3)",
                 null,
                 null,
                 null,
@@ -4188,6 +4162,14 @@
               [
                 "EIC",
                 "EP\u0130A\u015e \u00b7 40W000000000001A",
+                null,
+                null,
+                null,
+                null
+              ],
+              [
+                "Forecast",
+                "Past days show the morning-before forecast; today and later show the latest forecast.",
                 null,
                 null,
                 null,
@@ -4423,114 +4405,6 @@
             "Days",
             [
               [
-                "Workspace",
-                "Tenant (#1)",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Plant",
-                "Plant (#1)",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Period",
-                "2026-11-08\u20132026-11-08",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Time zone",
-                "Europe/Istanbul",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Coverage",
-                "0 days \u00b7 0 of 11 hours",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Pyracast hourly error, total (MWh)",
-                null,
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Pyracast hourly error, average (MWh)",
-                null,
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Production in compared hours (MWh)",
-                null,
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Error",
-                "Absolute difference from production in every hour",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Not counted",
-                "11 hours (missing data 11)",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                "Prepared on",
-                "9 November 2026",
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null
-              ],
-              [
                 "Date",
                 "Forecast time",
                 "Compared hours",
@@ -4554,6 +4428,7 @@
             "Hours",
             [
               [
+                "Date",
                 "Start",
                 "End",
                 "Actual (MWh)",
@@ -4562,6 +4437,63 @@
                 "Status",
                 "Provisional",
                 "Forecast time"
+              ]
+            ]
+          ],
+          [
+            "About",
+            [
+              [
+                "Detail",
+                "Value"
+              ],
+              [
+                "Workspace",
+                "Tenant"
+              ],
+              [
+                "Plant",
+                "Plant"
+              ],
+              [
+                "First day",
+                "2026-11-08 00:00:00"
+              ],
+              [
+                "Last day",
+                "2026-11-08 00:00:00"
+              ],
+              [
+                "Time zone",
+                "T\u00fcrkiye time (UTC+3)"
+              ],
+              [
+                "Coverage",
+                "0 days \u00b7 0 of 11 hours"
+              ],
+              [
+                "Pyracast hourly error, total (MWh)",
+                null
+              ],
+              [
+                "Pyracast hourly error, average (MWh)",
+                null
+              ],
+              [
+                "Production in compared hours (MWh)",
+                null
+              ],
+              [
+                "Error",
+                "Absolute difference from production in every hour"
+              ],
+              [
+                "Not counted",
+                "11 hours (missing data 11)"
+              ],
+              [
+                "Prepared on",
+                "2026-11-09 00:00:00"
               ]
             ]
           ]

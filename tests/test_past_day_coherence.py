@@ -329,7 +329,7 @@ def test_exhausted_target_leaves_the_settled_day_after_five_attempts(
             workbook_values = [
                 Decimal(str(val)) / unit_scale
                 for row in hours_sheet.iter_rows(min_row=2, values_only=True)
-                if isinstance(val := row[3], int | float | Decimal)
+                if isinstance(val := row[4], int | float | Decimal)
             ]
         finally:
             workbook.close()

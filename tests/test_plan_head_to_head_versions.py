@@ -242,7 +242,7 @@ def test_changed_version_committed_before_1530_wins_head_to_head_in_api_and_work
     assert export.status_code == 200
     wb = load_workbook(BytesIO(export.content))
     try:
-        assert wb.sheetnames == ["Days", "Hours"]
+        assert wb.sheetnames == ["Days", "Hours", "About"]
         days_sheet = wb["Days"]
         days_rows = list(days_sheet.iter_rows(values_only=True))
         header_idx = next(idx for idx, row in enumerate(days_rows) if row and row[0] == "Date")
@@ -743,14 +743,14 @@ def test_fixed_forecast_time_before_and_after_1530_in_api_and_workbook(
     assert export.status_code == 200
     wb = load_workbook(BytesIO(export.content))
     try:
-        assert wb.sheetnames == ["Days", "Hours"]
-        days_values = [
+        assert wb.sheetnames == ["Days", "Hours", "About"]
+        about_values = [
             cell
-            for row in wb["Days"].iter_rows(values_only=True)
+            for row in wb["About"].iter_rows(values_only=True)
             for cell in row
             if cell is not None
         ]
-        assert "After 15:30" in days_values
+        assert "After 15:30" in about_values
         hours_values = [
             cell
             for row in wb["Hours"].iter_rows(values_only=True)

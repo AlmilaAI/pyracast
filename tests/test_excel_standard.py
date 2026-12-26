@@ -210,7 +210,7 @@ SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
     "server:comparison": (
         "src/pyracast/plants/comparison_workbook.py",
         _build_server_comparison,
-        Profile(header_sheets=frozenset({1}), repeat_header_sheets=frozenset({1})),
+        Profile(allow_filter=True),
     ),
     "server:plant_export": (
         "src/pyracast/plants/plant_export_workbook.py",
@@ -234,7 +234,7 @@ SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
     "server:offer_table": (
         "src/pyracast/outreach/comparison_table.py",
         _build_server_offer_table,
-        Profile(header_sheets=frozenset({1}), repeat_header_sheets=frozenset({1})),
+        Profile(allow_filter=True),
     ),
     "server:mail_probe": (
         "src/pyracast/accounts/management/commands/check_mail.py",
@@ -248,20 +248,10 @@ SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
     ),
 }
 
-# Known faults in today's openpyxl server builders; step 3 and step 4 empty this table.
+# Known faults in the remaining openpyxl mail builders; step 4 empties this table.
 KNOWN_SERVER_FAULTS: dict[str, frozenset[str]] = {
-    "server:comparison": frozenset(
-        {"sdk", "fonts", "header_style", "number_formats", "no_table_or_filter", "print_setup"}
-    ),
-    "server:plant_export": frozenset(
-        {"sdk", "fonts", "header_style", "number_formats", "print_setup"}
-    ),
-    "server:refused_rows": frozenset({"sdk", "fonts", "header_style", "print_setup"}),
     "server:mail": frozenset(
         {"sdk", "fonts", "text_cells_are_text", "number_formats", "print_setup"}
-    ),
-    "server:offer_table": frozenset(
-        {"sdk", "fonts", "header_style", "number_formats", "no_table_or_filter", "print_setup"}
     ),
     "server:mail_probe": frozenset({"sdk", "fonts"}),
 }
@@ -288,14 +278,14 @@ def test_every_browser_fixture_and_server_writer_is_registered_in_the_gate() -> 
     assert {p.name for p in BROWSER_FIXTURES_DIR.glob("*.xlsx")} == {
         name for names in BROWSER_SAMPLES.values() for name in names
     }
-    writer_pattern = re.compile(r"\bWorkbook\(|\bnew_workbook\(|import xlsxwriter\b")
-    shared_writer = "src/pyracast/plants/excel.py"
+    writer_pattern = re.compile(r"\bWorkbook\(|import xlsxwriter\b")
     found = {
-        p.relative_to(ROOT).as_posix()
+        rel
         for p in (ROOT / "src" / "pyracast").rglob("*.py")
-        if writer_pattern.search(p.read_text(encoding="utf-8"))
+        if not (rel := p.relative_to(ROOT).as_posix()).startswith("src/pyracast/xlsx/")
+        and writer_pattern.search(p.read_text(encoding="utf-8"))
     }
-    assert found - {shared_writer} == {module for module, _, _ in SERVER_BUILDERS.values()}
+    assert found == {module for module, _, _ in SERVER_BUILDERS.values()}
 
 
 def test_every_workbook_passes_the_sdk_validator_and_standard_rules(
@@ -364,7 +354,21 @@ BROKEN_CASES: list[tuple[str, str, str, Patch, str]] = [
         (r'formatCode="dd mmm yyyy"', 'formatCode="[$-tr-TR]dd mmm yyyy"'),
         "locale tag",
     ),
+    (
+        "date_once_per_row",
+        FORECAST,
+        STYLES,
+        (r'formatCode="hh:mm"', 'formatCode="dd mmm yyyy hh:mm"'),
+        "repeats the date",
+    ),
     ("column_widths", FORECAST, SHEET1, (r'width="[\d.]+"', 'width="5"'), "outside"),
+    (
+        "column_widths",
+        FORECAST,
+        SHEET1,
+        (r'width="[\d.]+"', 'width="8"'),
+        "narrower than shown value",
+    ),
     ("no_table_or_filter", FORECAST, "xl/tables/table1.xml", b"<table/>", "table part"),
     (
         "print_setup",

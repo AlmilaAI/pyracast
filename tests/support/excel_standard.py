@@ -33,6 +33,8 @@ ALLOWED_CUSTOM_FORMATS = (
     re.compile(r"^#,##0(?:\.0{1,5})?$"),
 )
 ALLOWED_BUILTIN_NUMFMTS = frozenset({0, 3, 4, 49})
+BUILTIN_FORMAT_CODES: dict[int, str] = {0: "General", 3: "#,##0", 4: "#,##0.00", 49: "@"}
+NUMBER_FORMAT_RE = re.compile(r"^#,##0(?:\.(0+))?$")
 MIN_WIDTH, MAX_WIDTH = 8.0, 40.0
 HEADER_FILL_RGB = "FF09383A"
 HEADER_WHITE_RGBS = frozenset({"FFFFFFFF", "FFFFFF"})
@@ -141,10 +143,10 @@ def _check_header(
     pane = root.find(f".//{SS}sheetViews/{SS}sheetView/{SS}pane")
     if pane is None or pane.attrib.get("state") != "frozen" or pane.attrib.get("ySplit") != "1":
         out.append(f"{name}: row 1 is not frozen")
-    if (row1 := root.find(f".//{SS}sheetData/{SS}row[@r='1']")) is None:
+    if (row_el := root.find(f".//{SS}sheetData/{SS}row[@r='1']")) is None:
         out.append(f"{name}: missing row 1 header")
         return
-    for cell in row1.findall(f"{SS}c"):
+    for cell in row_el.findall(f"{SS}c"):
         ref, xf = cell.attrib.get("r", "?"), xfs[int(cell.attrib.get("s", "0"))]
         font, fill, align = (
             fonts[int(xf.attrib.get("fontId", "0"))],
@@ -165,6 +167,45 @@ def _check_header(
             out.append(f"{name}!{ref}: header not wrapped")
 
 
+def _shown_width(
+    cell_type: str,
+    raw_value: str | None,
+    fmt: str,
+    *,
+    wrapped: bool,
+) -> float:
+    if raw_value is None or raw_value == "":
+        return 0.0
+    if cell_type == "n":
+        if "dd mmm yyyy" in fmt or "hh:mm" in fmt:
+            needed = 0
+            if "dd mmm yyyy" in fmt:
+                needed += 12  # Worst-case localized month such as "28 Sept 2026".
+            if "hh:mm" in fmt:
+                needed += (1 if needed else 0) + 5
+            if "UTC" in fmt:
+                needed += 12  # " (UTC+03:00)"
+            return float(min(needed, MAX_WIDTH))
+        if (match := NUMBER_FORMAT_RE.fullmatch(fmt)) is not None:
+            try:
+                value = float(raw_value)
+            except ValueError:
+                return 0.0
+            if not math.isfinite(value):
+                return 0.0
+            decimals = len(match.group(1)) if match.group(1) else 0
+            return float(min(len(f"{value:,.{decimals}f}"), MAX_WIDTH))
+        return float(min(len(raw_value.strip()), MAX_WIDTH))
+    if wrapped:
+        longest = max(
+            (len(word) for line in raw_value.splitlines() for word in line.split()),
+            default=0,
+        )
+    else:
+        longest = max((len(line) for line in raw_value.splitlines()), default=0)
+    return float(min(longest, MAX_WIDTH))
+
+
 def _check_cells(
     name: str,
     root: ET.Element,
@@ -173,38 +214,63 @@ def _check_cells(
     xfs: list[ET.Element],
     used_xfs: set[int],
     add: defaultdict[str, list[str]],
-) -> set[int]:
+) -> tuple[set[int], dict[int, float]]:
     used_cols: set[int] = set()
-    for cell in root.iter(f"{SS}c"):
-        ref = cell.attrib.get("r", "?")
-        if "r" in cell.attrib:
-            used_cols.add(_col_index(ref))
-        if "s" in cell.attrib:
-            used_xfs.add(int(cell.attrib["s"]))
-        if cell.find(f"{SS}f") is not None:
-            add["text_cells_are_text"].append(f"{name}!{ref}: contains formula <f>")
-            continue
-        cell_type = cell.attrib.get("t", "n")
-        if cell_type == "n":
-            if (v := cell.find(f"{SS}v")) is not None and v.text is not None:
-                try:
-                    if not math.isfinite(float(v.text.strip())):
-                        add["no_nan_or_infinity"].append(f"{name}!{ref}: non-finite {v.text!r}")
-                except ValueError:
-                    add["no_nan_or_infinity"].append(f"{name}!{ref}: non-numeric {v.text!r}")
-            continue
-        text: str | None = None
-        if cell_type == "s" and (v := cell.find(f"{SS}v")) is not None and v.text is not None:
-            text = shared[int(v.text)]
-        elif cell_type == "inlineStr" and (inline := cell.find(f"{SS}is")) is not None:
-            text = "".join(t.text or "" for t in inline.iter(f"{SS}t"))
-            if len(text) > MAX_CELL_CHARS:
-                add["text_length"].append(f"{name}!{ref}: length {len(text)} > {MAX_CELL_CHARS}")
-        if text and text.startswith(FORMULA_PREFIXES):
-            fmt_id = int(xfs[int(cell.attrib.get("s", "0"))].attrib.get("numFmtId", "0"))
-            if ("@" if fmt_id == 49 else custom.get(fmt_id, "")) != "@":
-                add["text_cells_are_text"].append(f"{name}!{ref}: formula-like text lacks '@'")
-    return used_cols
+    required_widths: dict[int, float] = {}
+    for row_el in root.findall(f".//{SS}sheetData/{SS}row"):
+        row_day: int | None = None
+        for cell in row_el.findall(f"{SS}c"):
+            ref = cell.attrib.get("r", "?")
+            col_i = _col_index(ref) if "r" in cell.attrib else 0
+            if col_i:
+                used_cols.add(col_i)
+            xf_i = int(cell.attrib.get("s", "0"))
+            if "s" in cell.attrib:
+                used_xfs.add(xf_i)
+            if cell.find(f"{SS}f") is not None:
+                add["text_cells_are_text"].append(f"{name}!{ref}: contains formula <f>")
+                continue
+            xf = xfs[xf_i]
+            fmt_id = int(xf.attrib.get("numFmtId", "0"))
+            fmt = custom.get(fmt_id, BUILTIN_FORMAT_CODES.get(fmt_id, "General"))
+            align = xf.find(f"{SS}alignment")
+            wrapped = align is not None and align.attrib.get("wrapText") in {"1", "true"}
+            cell_type = cell.attrib.get("t", "n")
+            raw_value: str | None = None
+            if cell_type == "n":
+                if (v := cell.find(f"{SS}v")) is not None and v.text is not None:
+                    raw_value = v.text
+                    try:
+                        if not math.isfinite(float(v.text.strip())):
+                            add["no_nan_or_infinity"].append(f"{name}!{ref}: non-finite {v.text!r}")
+                        elif "yyyy" in fmt:
+                            shown_day = int(float(v.text))
+                            if "hh" not in fmt:
+                                row_day = shown_day
+                            elif row_day is not None and shown_day in {0, row_day}:
+                                add["date_once_per_row"].append(f"{name}!{ref}: repeats the date")
+                    except ValueError:
+                        add["no_nan_or_infinity"].append(f"{name}!{ref}: non-numeric {v.text!r}")
+            else:
+                if (
+                    cell_type == "s"
+                    and (v := cell.find(f"{SS}v")) is not None
+                    and v.text is not None
+                ):
+                    raw_value = shared[int(v.text)]
+                elif cell_type == "inlineStr" and (inline := cell.find(f"{SS}is")) is not None:
+                    raw_value = "".join(t.text or "" for t in inline.iter(f"{SS}t"))
+                    if len(raw_value) > MAX_CELL_CHARS:
+                        add["text_length"].append(
+                            f"{name}!{ref}: length {len(raw_value)} > {MAX_CELL_CHARS}"
+                        )
+                if raw_value and raw_value.startswith(FORMULA_PREFIXES) and fmt != "@":
+                    add["text_cells_are_text"].append(f"{name}!{ref}: formula-like text lacks '@'")
+            if col_i:
+                needed = _shown_width(cell_type, raw_value, fmt, wrapped=wrapped)
+                if needed > required_widths.get(col_i, 0.0):
+                    required_widths[col_i] = needed
+    return used_cols, required_widths
 
 
 def evaluate_own_rules(data: bytes, profile: Profile = Profile()) -> dict[str, list[str]]:
@@ -266,7 +332,9 @@ def evaluate_own_rules(data: bytes, profile: Profile = Profile()) -> dict[str, l
                         f"{name}: missing <selection pane={expected!r}>"
                     )
 
-            used_cols = _check_cells(name, root, shared, custom, xfs, used_xfs, add)
+            used_cols, required_widths = _check_cells(
+                name, root, shared, custom, xfs, used_xfs, add
+            )
             if profile.header_sheets is None or idx in profile.header_sheets:
                 _check_header(name, root, fonts, fills, xfs, add["header_style"])
             if root.find(f"{SS}tableParts") is not None:
@@ -280,17 +348,25 @@ def evaluate_own_rules(data: bytes, profile: Profile = Profile()) -> dict[str, l
                     for i in range(int(c.attrib["min"]), int(c.attrib["max"]) + 1)
                 }
                 for col_i in sorted(used_cols):
-                    if (w := widths.get(col_i)) is None or not (MIN_WIDTH <= w <= MAX_WIDTH):
+                    w = widths.get(col_i)
+                    if w is None or not (MIN_WIDTH <= w <= MAX_WIDTH):
                         add["column_widths"].append(
                             f"{name}: col {col_i} width {w} outside [{MIN_WIDTH}, {MAX_WIDTH}]"
+                        )
+                    elif w < required_widths.get(col_i, 0.0):
+                        add["column_widths"].append(
+                            f"{name}: col {col_i} width {w} narrower than shown value "
+                            f"({required_widths[col_i]:.0f})"
                         )
             if profile.check_print:
                 fit, setup = root.find(f"{SS}sheetPr/{SS}pageSetUpPr"), root.find(f"{SS}pageSetup")
                 if fit is None or fit.attrib.get("fitToPage") not in {"1", "true"}:
                     add["print_setup"].append(f"{name}: missing fitToPage=1")
-                if setup is None or any(
-                    setup.attrib.get(k) != v
-                    for k, v in (("paperSize", "9"), ("fitToWidth", "1"), ("fitToHeight", "0"))
+                if (
+                    setup is None
+                    or setup.attrib.get("paperSize") != "9"
+                    or setup.attrib.get("fitToWidth", "1") != "1"
+                    or setup.attrib.get("fitToHeight") != "0"
                 ):
                     add["print_setup"].append(f"{name}: invalid <pageSetup>")
                 if (
