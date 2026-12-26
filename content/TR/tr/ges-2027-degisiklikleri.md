@@ -51,7 +51,7 @@ next:
   href: "/tr/rehber/enerji-dengesizligi/"
 ---
 
-1 Ocak'ta tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeri güç değişimini {rule:dbp.reportWindow@2027-01-01} içinde yeni platformda açıklayacaksınız. Yılbaşından önce EKYS'de yetkili kullanıcınızı tanımlayın, toplayıcıdaysanız arıza bildirim akışını netleştirin. Dengeden sorumlu grupta sınır {rule:imbalance.groupLimit@2026-12-31} yerine {rule:imbalance.groupLimit@2027-01-01} oluyor. Dengesizlik formülü için de 31 Aralık'a kadar Resmî Gazete'yi izleyin.
+1 Ocak'ta tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} ve üzeri güç değişimini {rule:dbp.reportWindow@2027-01-01} içinde yeni platformda açıklayacaksınız. Yılbaşından önce EPİAŞ'ın kullanıcı yönetim sisteminde (EKYS) yetkili kullanıcınızı tanımlayın, toplayıcıdaysanız arıza bildirim akışını netleştirin. Dengeden sorumlu grupta sınır {rule:imbalance.groupLimit@2026-12-31} yerine {rule:imbalance.groupLimit@2027-01-01} oluyor. Dengesizlik formülü için de 31 Aralık'a kadar Resmî Gazete'yi izleyin.
 
 | Konu | 31 Aralık 2026'ya kadar | 1 Ocak 2027'den itibaren |
 | --- | --- | --- |
