@@ -1,0 +1,54 @@
+{% load i18n %}
+<section class="panel panel--narrow" id="paid-weather" tabindex="-1" aria-labelledby="paid-weather-title">
+  <div class="panel-head">
+    <h2 id="paid-weather-title">{% translate "Paid weather service" %}</h2>
+    {% if account.paid_in_use %}
+      <span class="badge badge--healthy">{% translate "On" context "paid weather" %}</span>
+    {% else %}
+      <span class="badge badge--not-configured">{% translate "Off" context "paid weather" %}</span>
+    {% endif %}
+  </div>
+  {% if paid_weather_notices %}<div class="notices">{% include "admin/workspace/notices.html" with notices=paid_weather_notices only %}</div>{% endif %}
+  {% if account.paid_in_use_since %}<p class="row-meta">{% blocktranslate with when=account.paid_in_use_since|date:"j M Y, H:i" %}Since {{ when }}.{% endblocktranslate %}</p>{% endif %}
+  {% if account.paid_in_use %}
+    <p>{% translate "Forecasts use the paid service first and fall back to the free sources if needed." %}</p>
+  {% else %}
+    <p>{% translate "Forecasts run on the free sources with no change to daily mail; the paid service is not asked." %}</p>
+  {% endif %}
+  {% if account.condition == 'admission_paused' %}
+    <p class="callout callout--warn">{% translate "Weather requests are paused for credential rotation." %}</p>
+  {% elif account.condition == 'paid_mode_required' %}
+    <p class="callout callout--warn">{% translate "The paid weather service is on, but its key is missing. Forecasts use the free sources until the key is added or the paid service is switched off." %}</p>
+  {% elif account.condition == 'invalid_api_key' %}
+    <p class="callout callout--warn">{% translate "The paid weather service key is invalid. Fix the key before restarting." %}</p>
+  {% elif account.condition %}
+    <p class="callout callout--warn">{% blocktranslate with gen=account.credential_generation %}Deployed weather credential does not match attested generation #{{ gen }}. Paid requests are blocked until attested.{% endblocktranslate %}</p>
+  {% endif %}
+  {% if account.paid_in_use %}
+    <details class="disclosure">
+      <summary>{% translate "Switch paid service off" %}</summary>
+      <form method="post" class="form">
+        {% csrf_token %}
+        {% for field in account.switch_form.hidden_fields %}{{ field }}{% endfor %}
+        <p>{% translate "Forecasts and history switch to the free sources right away; daily forecast emails continue unchanged and the paid account is not used." %}</p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn--quiet" name="action" value="set_paid_weather_road">{% translate "Confirm switching off" %}</button>
+        </div>
+      </form>
+    </details>
+  {% elif account.has_paid_key %}
+    <details class="disclosure">
+      <summary>{% translate "Switch paid service on" %}</summary>
+      <form method="post" class="form">
+        {% csrf_token %}
+        {% for field in account.switch_form.hidden_fields %}{{ field }}{% endfor %}
+        <p>{% translate "Forecasts and history use the paid service first, with the free sources as backup." %}</p>
+        <div class="form-actions">
+          <button type="submit" class="btn btn--primary" name="action" value="set_paid_weather_road">{% translate "Confirm switching on" %}</button>
+        </div>
+      </form>
+    </details>
+  {% else %}
+    <p class="row-meta">{% translate "No paid weather service key is configured. Once a key is added, you can switch it on here." %}</p>
+  {% endif %}
+</section>

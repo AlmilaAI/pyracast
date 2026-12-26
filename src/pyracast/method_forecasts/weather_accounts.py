@@ -456,7 +456,10 @@ def set_paid_weather_in_use(
         raise ValidationError(_("The settings changed. Reload this page before saving."))
     if in_use and not _has_paid_key():
         raise ValidationError(
-            _("Add PYRACAST_OPENMETEO_API_KEY before switching the paid road on.")
+            _(
+                "No paid weather service key is configured. Once a key is added, "
+                "you can switch it on here."
+            )
         )
     if service.in_use == in_use:
         return

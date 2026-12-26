@@ -25,7 +25,7 @@ from pyracast.method_forecasts.weather_accounts import (
     weather_account,
 )
 
-from .weather_history import HISTORY_ANCHOR
+from .weather_history import HISTORY_ANCHOR, PAID_WEATHER_ANCHOR
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
@@ -52,7 +52,7 @@ PROOFS = {
 }
 STEPS = {
     AccountStep.MISSING_PAID_KEY: gettext_lazy(
-        "Add PYRACAST_OPENMETEO_API_KEY or switch the paid road off."
+        "Add the paid weather service key or switch the paid service off."
     ),
     AccountStep.FINISH_KEY_CHANGE: gettext_lazy("Finish the change of the weather key."),
     AccountStep.RESTORE_ACCESS: gettext_lazy(
@@ -196,6 +196,7 @@ ACTIONS: dict[str, tuple[type[forms.Form], Callable[..., bool | None]]] = {
 
 
 def save_account(request: HttpRequest, action: str) -> HttpResponse:
+    anchor = PAID_WEATHER_ANCHOR if action == "set_paid_weather_road" else HISTORY_ANCHOR
     form_type, operation = ACTIONS[action]
     form = form_type(request.POST)
     if form.is_valid():
@@ -216,18 +217,18 @@ def save_account(request: HttpRequest, action: str) -> HttpResponse:
                     }
                 elif action == "set_paid_weather_road":
                     text = (
-                        _("Paid weather road switched on.")
+                        _("Paid weather service switched on.")
                         if form.cleaned_data["in_use"]
-                        else _("Paid weather road switched off.")
+                        else _("Paid weather service switched off.")
                     )
                 else:
                     text = _("Weather account updated.")
-                messages.success(request, text, extra_tags=HISTORY_ANCHOR)
-                return redirect(reverse("admin:workspace_settings", fragment=HISTORY_ANCHOR))
+                messages.success(request, text, extra_tags=anchor)
+                return redirect(reverse("admin:workspace_settings", fragment=anchor))
     else:
         notice = _("Check the weather account fields and try again.")
-    messages.error(request, notice, extra_tags=HISTORY_ANCHOR)
-    return redirect(reverse("admin:workspace_settings", fragment=HISTORY_ANCHOR))
+    messages.error(request, notice, extra_tags=anchor)
+    return redirect(reverse("admin:workspace_settings", fragment=anchor))
 
 
 def panel(now: datetime) -> dict[str, Any]:

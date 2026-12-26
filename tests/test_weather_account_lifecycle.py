@@ -415,8 +415,8 @@ def test_delayed_statement_includes_known_calls_and_later_adjustments(
     assert period.ambiguous_calls == period.ambiguous_weight == 0
     assert period.non_ops_weight == period.non_ops_reported_weight == Decimal("1.5")
     page = weather.client.get(SETTINGS, headers={"Accept-Language": "en"}).content.decode()
-    assert "Diagnostics: 1 calls · 1.5000 weight" in page
-    assert "History and preparation: 0 calls · 0 weight" in page
+    assert "Diagnostics: 1 request · 1.5000 weight" in page
+    assert "History and preparation: 0 requests · 0 weight" in page
 
 
 def test_a_run_note_costs_nothing_once_the_terms_say_so(weather: WeatherScenario) -> None:

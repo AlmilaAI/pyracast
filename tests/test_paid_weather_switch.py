@@ -251,8 +251,22 @@ def test_console_paid_road_switch_passkey_key_requirement_audit_and_free_view(
     scenario = weather
     settings.PYRACAST_OPENMETEO_API_KEY = DEMO_KEY
     page_on = scenario.client.get(SETTINGS, headers={"Accept-Language": "en"}).content.decode()
-    assert "Paid weather road: on." in page_on
+    assert page_on.index('id="paid-weather"') < page_on.index('id="weather-history"')
+    assert '<h2 id="paid-weather-title">Paid weather service</h2>' in page_on
+    assert '<span class="badge badge--healthy">On</span>' in page_on
+    assert "Switch paid service off" in page_on
+    assert "Confirm switching off" in page_on
+    assert "Usage details" in page_on
+    assert "PYRACAST_OPENMETEO_API_KEY" not in page_on
     assert "save_weather_terms" in page_on
+
+    page_on_tr = scenario.client.get(SETTINGS, headers={"Accept-Language": "tr"}).content.decode()
+    assert '<h2 id="paid-weather-title">Ücretli hava servisi</h2>' in page_on_tr
+    assert '<span class="badge badge--healthy">A\u00e7\u0131k</span>' in page_on_tr
+    assert "\u00dccretli servisi kapat" in page_on_tr
+    assert "Kapatmay\u0131 onayla" in page_on_tr
+    assert "Kullan\u0131m ayr\u0131nt\u0131lar\u0131" in page_on_tr
+    assert "PYRACAST_OPENMETEO_API_KEY" not in page_on_tr
 
     payload = form_fields(page_on.encode(), "set_paid_weather_road") | {
         "action": "set_paid_weather_road"
@@ -286,12 +300,29 @@ def test_console_paid_road_switch_passkey_key_requirement_audit_and_free_view(
     )
     settings.PYRACAST_OPENMETEO_API_KEY = ""
     page_off = scenario.client.get(SETTINGS, headers={"Accept-Language": "en"}).content.decode()
-    assert "Paid weather road: off." in page_off
+    assert '<span class="badge badge--not-configured">Off</span>' in page_off
     assert "Since " in page_off
-    assert "Free host usage and limits" in page_off
-    assert "480 operations / 384 history" in page_off
-    assert "Cannot switch on without PYRACAST_OPENMETEO_API_KEY." in page_off
+    assert "Free service limits" in page_off
+    assert "limit 480 mornings / 384 history" in page_off
+    assert (
+        "No paid weather service key is configured. Once a key is added, you can switch it on here."
+        in page_off
+    )
+    assert "PYRACAST_OPENMETEO_API_KEY" not in page_off
+    assert "Monthly history weight" not in page_off
     assert "save_weather_terms" not in page_off
+
+    page_off_tr = scenario.client.get(SETTINGS, headers={"Accept-Language": "tr"}).content.decode()
+    assert '<span class="badge badge--not-configured">Kapal\u0131</span>' in page_off_tr
+    assert (
+        "\u00dccretli hava servisi anahtar\u0131 tan\u0131ml\u0131 de\u011fil. "
+        "Anahtar eklenince buradan a\u00e7abilirsiniz." in page_off_tr
+    )
+    assert "PYRACAST_OPENMETEO_API_KEY" not in page_off_tr
+    assert "Kullan\u0131m ayr\u0131nt\u0131lar\u0131" in page_off_tr
+    assert "a\u011f\u0131rl\u0131k" not in page_off_tr
+    assert "\u00e7a\u011fr\u0131" not in page_off_tr
+    assert "i\u015fletim" not in page_off_tr
 
     # Cannot switch on without a key (neither directly nor via POST).
     no_key_post = scenario.client.post(
@@ -498,8 +529,9 @@ def test_free_road_guards_bind_slots_monthly_limit_turns_and_alarms(
     paid.refresh_from_db()
     assert weather_credential_condition(paid) == "paid_mode_required"
     missing_page = scenario.client.get(SETTINGS, headers={"Accept-Language": "en"}).content.decode()
-    assert "Add PYRACAST_OPENMETEO_API_KEY or switch the paid road off." in missing_page
-    assert "PYRACAST_OPENMETEO_API_KEY is missing." in missing_page
+    assert "Add the paid weather service key or switch the paid service off." in missing_page
+    assert "The paid weather service is on, but its key is missing." in missing_page
+    assert "PYRACAST_OPENMETEO_API_KEY" not in missing_page
     assert (
         admission(
             paid,
@@ -515,7 +547,8 @@ def test_free_road_guards_bind_slots_monthly_limit_turns_and_alarms(
     settings.PYRACAST_OPENMETEO_API_KEY = "bad key"
     assert weather_credential_condition(paid) == "invalid_api_key"
     invalid_page = scenario.client.get(SETTINGS, headers={"Accept-Language": "en"}).content.decode()
-    assert "PYRACAST_OPENMETEO_API_KEY is invalid." in invalid_page
+    assert "The paid weather service key is invalid." in invalid_page
+    assert "PYRACAST_OPENMETEO_API_KEY" not in invalid_page
     assert weather_refusal(Mode.PAID) == "invalid_api_key"
     WeatherService.objects.update(in_use=False)
     assert weather_refusal(Mode.PAID) == "road_not_in_use"
