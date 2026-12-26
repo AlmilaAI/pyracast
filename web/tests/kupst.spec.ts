@@ -1,0 +1,269 @@
+import { test, expect } from "@playwright/test";
+import calculator from "../src/features/public-site/kupst-calculator.tr.json";
+import guide from "../src/features/public-site/kupst-guide.tr.json";
+import { withFigures } from "../src/features/public-site/figures";
+import {
+    exampleHour,
+    kupstOfHour,
+    kupstRules,
+    plantKinds,
+    type Hour,
+    type PlantKind,
+} from "../src/features/public-site/kupst";
+import {
+    hourName,
+    readDay,
+    readHour,
+} from "../src/features/public-site/kupst-input";
+import {
+    marketRules,
+    ruleOn,
+    type MarketRuleId,
+} from "../src/lib/market-rules";
+import { marketPages } from "../src/lib/public-metadata";
+import { plantDay, shiftDay } from "../src/lib/format/time";
+
+const lastOf2026 = "2026-12-31";
+const firstOf2027 = "2027-01-01";
+
+function amount(
+    hour: Partial<Hour>,
+    kind: PlantKind = "licensed",
+    { manyFaults = false, day = firstOf2027 } = {},
+) {
+    return kupstOfHour(
+        { ...exampleHour, ...hour },
+        kupstRules(kind, manyFaults, day)!,
+    ).amount;
+}
+
+test("the charge is the deviation beyond the tolerance, at the highest price, by the plant's coefficient", () => {
+    // |8 − 10| − 0.08 × 10 = 1.2 MWh; max(750, 600, 400) = 750; × 0.05
+    expect(amount({})).toBe(45);
+    // 1.2 × 2,500 × 0.05
+    expect(amount({ dayAheadPrice: 2500 })).toBe(150);
+    expect(amount({ systemMarginalPrice: 3000 })).toBe(180);
+    expect(amount({}, "licensed", { manyFaults: true })).toBe(72);
+    // (2 − 0.5) × 750 × 0.10; (4 − 2) × 750 × 0.02; (4 − 2.5) × 750 × 0.01
+    expect(amount({}, "storage")).toBe(112.5);
+    expect(amount({ producedMwh: 6 }, "unlicensedTransmission")).toBe(30);
+    expect(amount({ producedMwh: 6 }, "unlicensedDistribution")).toBe(11.25);
+});
+
+test("producing more than the plan costs as much as producing less", () => {
+    expect(amount({ producedMwh: 12 })).toBe(amount({ producedMwh: 8 }));
+});
+
+test("an hour exactly at the tolerance is free, on both sides of the plan", () => {
+    for (const [planMwh, producedMwh] of [
+        [10, 10.8],
+        [10, 9.2],
+        [2.5, 2.7],
+        [0.3, 0.324],
+    ] as const)
+        expect(
+            amount({ planMwh, producedMwh }),
+            `${producedMwh} of ${planMwh}`,
+        ).toBe(0);
+    // 0.001 MWh beyond it, at the floor
+    expect(amount({ producedMwh: 9.199 })).toBe(0.0375);
+});
+
+test("the floor holds at a zero and at a negative price", () => {
+    for (const price of [0, -100])
+        expect(
+            amount({ dayAheadPrice: price, systemMarginalPrice: price }),
+        ).toBe(45);
+});
+
+test("an unplanned hour has no tolerance", () => {
+    expect(amount({ planMwh: 0, producedMwh: 1 })).toBe(37.5);
+    expect(amount({ planMwh: 0, producedMwh: -0.02 })).toBe(0.75);
+    expect(amount({ planMwh: 0, producedMwh: 0 })).toBe(0);
+});
+
+test("the first hour of 2027 takes the floor of the text in force from that day", () => {
+    const before = ruleOn("kupst.priceFloor", lastOf2026)!;
+    const after = ruleOn("kupst.priceFloor", firstOf2027)!;
+    expect(before.source.url).toContain("20241217");
+    expect(after.source.url).toContain("20250121");
+    expect(amount({}, "licensed", { day: lastOf2026 })).toBe(45);
+});
+
+test("the solar figures stay the same on 1 January 2027, as the guide says", () => {
+    for (const kind of plantKinds)
+        for (const manyFaults of [false, true]) {
+            const values = [lastOf2026, firstOf2027].map((day) =>
+                Object.values(kupstRules(kind, manyFaults, day)!).map(
+                    ({ value }) => value,
+                ),
+            );
+            expect(values[0], kind).toEqual(values[1]);
+        }
+});
+
+test("a day outside the rules has no calculation", () => {
+    for (const day of ["2026-10-31", "2028-01-01", "20270-01-01", ""])
+        expect(kupstRules("licensed", false, day), day).toBeUndefined();
+    expect(kupstRules("licensed", false, "2026-11-01")).toBeDefined();
+    expect(kupstRules("licensed", false, "2027-12-31")).toBeDefined();
+});
+
+test("every rule has a version that has not ended, and its versions follow each other", () => {
+    const today = plantDay("Europe/Istanbul");
+    for (const [id, versions] of Object.entries(marketRules)) {
+        const last = versions.at(-1)!;
+        expect(
+            !last.validUntil || last.validUntil >= today,
+            `${id} ended on ${last.validUntil}: read the new text and add it`,
+        ).toBe(true);
+        for (const [index, next] of versions.slice(1).entries())
+            expect(next.validFrom, id).toBe(
+                shiftDay(versions[index]!.validUntil!, 1),
+            );
+        for (const { source, also } of versions) {
+            for (const cited of [
+                source,
+                ...(also ?? []).map((entry) => entry.source),
+            ]) {
+                expect(cited.url, id).toMatch(
+                    /^https:\/\/www\.(?:resmigazete\.gov\.tr\/eskiler|epias\.com\.tr)\//,
+                );
+                expect(cited.readOn <= today, id).toBe(true);
+            }
+        }
+    }
+});
+
+const texts = (value: unknown): string[] =>
+    typeof value === "string"
+        ? [value]
+        : Object.values(value as object).flatMap(texts);
+const citation =
+    /\d+ sayılı|madde \d+(?:\/\d+)?(?: \([a-zçğıöşü]\)(?:(?:,| ve) \([a-zçğıöşü]\))*)?/gi;
+
+test("no text of a market page holds a figure of its own", () => {
+    for (const text of texts([guide, calculator, marketPages])) {
+        if (/^(?:\/tr\/\S+|\d{4}-\d{2}-\d{2})$/.test(text)) continue;
+        const words = text
+            .replaceAll(/\{\w+:[\w.]+\}/g, "")
+            .replaceAll(citation, "");
+        expect(words, text).not.toMatch(/\d|yüzde |[{}]/i);
+        expect(withFigures(text, firstOf2027), text).not.toMatch(/[{}]/);
+    }
+});
+
+test("a text that names an unknown rule, example or observation is refused", () => {
+    expect(() => withFigures("{rule:kupst.none}", firstOf2027)).toThrow(
+        "kupst.none",
+    );
+    expect(() => withFigures("{example:none}", firstOf2027)).toThrow("none");
+    expect(() => withFigures("{obs:none}", firstOf2027)).toThrow("none");
+});
+
+test("a text takes its figures from the rule of the day", () => {
+    const id: MarketRuleId = "kupst.coefficient.consumption";
+    expect(
+        withFigures(
+            `{rule:kupst.priceFloor}, {rule:${id}}, {from:${id}}, {before:balancing.quarterHour}, {rule:kupst.manyFaults}, {example:amount}, {example:amountWithoutFloor}, {example:intradayClose}, {example:lastPlanUpdate}, {example:deliveryHour}, {obs:noonFloorPeriod}, {obs:noonFloorDays}, {obs:noonFloorBelow}`,
+            lastOf2026,
+        ).replaceAll("\u00a0", " "),
+    ).toBe(
+        "750 TL/MWh, %1, 1 Ocak 2027, 31 Aralık 2027, 30, 45 TL, 36 TL, 13:00, 13:30, 14:00, 1 Ocak–21 Aralık 2026, 355, 132",
+    );
+});
+
+const typed = (values: string[]) => {
+    const [
+        planMwh = "",
+        producedMwh = "",
+        dayAheadPrice = "",
+        systemMarginalPrice = "",
+    ] = values;
+    return { planMwh, producedMwh, dayAheadPrice, systemMarginalPrice };
+};
+
+test("an hour is read in the ways a Turkish spreadsheet writes numbers", () => {
+    expect(
+        readHour(typed(["10,5", "0.8", "2.500,75", "−10"]), "licensed"),
+    ).toEqual({
+        hour: {
+            planMwh: 10.5,
+            producedMwh: 0.8,
+            dayAheadPrice: 2500.75,
+            systemMarginalPrice: -10,
+        },
+    });
+    expect(
+        readHour(typed(["", "x", "2.500", "1.234.567"]), "licensed"),
+    ).toEqual({
+        problems: {
+            planMwh: "missing",
+            producedMwh: "notANumber",
+            dayAheadPrice: "dotUnclear",
+        },
+    });
+});
+
+test("a number too large to calculate with is refused", () => {
+    const large = "9".repeat(309);
+    expect(readHour(typed(["1", "1", large, `-${large}`]), "licensed")).toEqual(
+        {
+            problems: {
+                dayAheadPrice: "notANumber",
+                systemMarginalPrice: "notANumber",
+            },
+        },
+    );
+});
+
+test("only a plant whose consumption is netted may have a negative hour", () => {
+    const night = typed(["-1", "-0,02", "0", "0"]);
+    expect(readHour(night, "licensed")).toEqual({
+        problems: { planMwh: "negativePlan" },
+    });
+    expect(readHour(night, "unlicensedTransmission")).toEqual({
+        problems: {
+            planMwh: "negativePlan",
+            producedMwh: "negativeProduction",
+        },
+    });
+});
+
+test("a pasted day is read row by row and a faulty row is named", () => {
+    const row = "10\t8\t600\t400";
+    expect(readDay(`Plan\tÜretim\tPTF\tSMF\r\n${row}\r\n`, "licensed")).toEqual(
+        { hours: [exampleHour] },
+    );
+    expect(readDay("10 8 600 400\n10;8;600;400", "licensed")).toEqual({
+        hours: [exampleHour, exampleHour],
+    });
+    expect(readDay(`${row}\n10\t8\t600`, "licensed")).toEqual({
+        problem: "fourColumns",
+        row: 2,
+    });
+    expect(readDay(`${row}\n10\t8\t\t400`, "licensed")).toEqual({
+        problem: "missing",
+        row: 2,
+    });
+    expect(readDay("Plan\tÜretim\tPTF\tSMF", "licensed")).toEqual({
+        problem: "missing",
+    });
+    expect(readDay("\t\t\t\n" + row, "licensed")).toEqual({
+        problem: "missing",
+        row: 1,
+    });
+    expect(readDay("a\tb\tc\td\n" + row, "licensed")).toEqual({
+        problem: "notANumber",
+        row: 1,
+    });
+    expect(readDay(Array(25).fill(row).join("\n"), "licensed")).toEqual({
+        problem: "tooManyRows",
+    });
+});
+
+test("the rows of a full day are named by their hour", () => {
+    expect(hourName(0, 24)).toBe("00:00–01:00");
+    expect(hourName(23, 24)).toBe("23:00–00:00");
+    expect(hourName(0, 5)).toBe("1. satır");
+});

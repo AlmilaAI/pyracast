@@ -6689,6 +6689,16 @@
                             }
                         }
                     },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
                     "default": {
                         "description": "API failure.",
                         "content": {

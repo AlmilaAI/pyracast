@@ -249,6 +249,7 @@ REST_FRAMEWORK = {
         "forecast": "60/min",
         "days": "120/hour",
         "production_import": "120/hour",
+        "refused_rows": "20/hour",
         "submission": "30/hour",
         "plant_search": "60/min",
         "invitation": "60/hour",
@@ -256,7 +257,7 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "pyracast.api.schema.AutoSchema",
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 50,
-    "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
+    "DEFAULT_PARSER_CLASSES": ["pyracast.api.parsers.JSONParser"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "EXCEPTION_HANDLER": "pyracast.api.errors.exception_handler",
 }

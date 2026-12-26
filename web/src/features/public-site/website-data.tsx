@@ -1,17 +1,15 @@
-import { headers } from "next/headers";
 import { languages } from "@/i18n/language";
 import { contactEmail, siteName, siteOrigin } from "@/lib/public-metadata";
+import { StructuredData } from "./structured-data";
 
 const siteUrl = `${siteOrigin}/`;
 const websiteId = `${siteOrigin}/#website`;
 const organizationId = `${siteOrigin}/#organization`;
 
-export async function WebsiteData() {
-    const nonce = (await headers()).get("x-nonce") ?? undefined;
+export function WebsiteData() {
     return (
-        <script type="application/ld+json" nonce={nonce}>
-            {JSON.stringify({
-                "@context": "https://schema.org",
+        <StructuredData
+            data={{
                 "@graph": [
                     {
                         "@type": "WebSite",
@@ -30,7 +28,7 @@ export async function WebsiteData() {
                         email: contactEmail,
                     },
                 ],
-            })}
-        </script>
+            }}
+        />
     );
 }

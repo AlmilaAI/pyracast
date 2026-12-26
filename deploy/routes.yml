@@ -87,18 +87,19 @@ http:
     maintenance-page:
       errors: {status: ["502"], statusRewrites: {"502": 503}, service: maintenance, query: /page}
     # The API limit, also of the console, is Django's DATA_UPLOAD_MAX_MEMORY_SIZE.
+    # Bodies above 64 KiB are buffered on /tmp so small requests stay in memory.
     production-import-body-limit:
       buffering:
         maxRequestBodyBytes: 8388608
-        memRequestBodyBytes: 1048576
+        memRequestBodyBytes: 65536
     api-body-limit:
       buffering:
         maxRequestBodyBytes: 2621440
-        memRequestBodyBytes: 1048576
+        memRequestBodyBytes: 65536
     page-body-limit:
       buffering:
         maxRequestBodyBytes: 1048576
-        memRequestBodyBytes: 1048576
+        memRequestBodyBytes: 65536
     compression:
       compress: {}
     # A release replaces api and web in about 6 seconds. A request that found neither waits for them; one

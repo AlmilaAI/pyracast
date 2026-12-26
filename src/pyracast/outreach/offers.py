@@ -4,7 +4,7 @@ leave. The worker uses these rules too, so nothing here draws a PDF."""
 from collections.abc import Iterator
 from datetime import date, datetime, timedelta
 
-from django.db.models import Q, QuerySet
+from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -31,7 +31,7 @@ from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.people import own_addresses, recipients_of
 from pyracast.outreach.wording import name_key
 from pyracast.plants.models import Plant
-from pyracast.regions.models import Region, active_region
+from pyracast.regions.models import AuditAction, AuditEvent, Region, active_region
 
 # What a mail says fills most of its row; a list of offers needs none of it.
 MAIL_BODY = ("mail__message", "mail__text", "mail__html")
@@ -127,10 +127,20 @@ def _concerns_registered(offer: Offer, plant: Plant) -> bool:
     )
 
 
+def _ever_approved() -> Q:
+    """Approved now, suspended after approval, or reopened for a location change."""
+    approved = AuditEvent.objects.filter(
+        region_id=OuterRef("region_id"), action=AuditAction.REGION_APPROVED
+    )
+    return Q(region__approved_revision__isnull=False) | Q(Exists(approved))
+
+
 def regions_of(offer: Offer) -> list[int]:
     if offer.plant is not None:
         return [offer.plant.region_id]
-    plants = Plant.objects.filter(active_region("region__")).select_related("region__tenant")
+    plants = Plant.objects.filter(active_region("region__"), _ever_approved()).select_related(
+        "region__tenant"
+    )
     return [
         plant.region_id
         for plant in plants

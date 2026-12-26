@@ -5,7 +5,7 @@ import { accessibilityViolations } from "./support/accessibility";
 import { languageCookieOf } from "./support/language-cookie";
 import { legalCopy } from "../src/features/public-site/legal-copy";
 import exampleMail from "../src/features/public-site/example-mail.json";
-import { publicMetadata } from "../src/lib/public-metadata";
+import { marketPages, publicMetadata } from "../src/lib/public-metadata";
 import enCore from "../messages/en/core.json";
 import trCore from "../messages/tr/core.json";
 
@@ -356,6 +356,10 @@ test("search discovery contains only public canonical pages", async ({
             loc: "https://pyracast.app/tr/terms/",
             lastmod: legalCopy("tr", "terms").updated,
         },
+        ...Object.values(marketPages).map(({ path, updated }) => ({
+            loc: `https://pyracast.app${path}`,
+            lastmod: updated,
+        })),
     ]);
     expect(xml).toContain('hreflang="tr"');
     expect(xml).toContain('hreflang="en"');
