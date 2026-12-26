@@ -26,10 +26,12 @@ test("December prices and a winter plan reproduce the two hourly settlements", (
         loss: 104.7099,
         charge: 199.495792,
     });
+    // The first hour of the fault is past its KGÜP gate.
     for (const {
+        hour,
         costs: { fault, revised },
     } of day.columns) {
-        expect(revised).toEqual({ ...fault, charge: 0 });
+        expect(revised).toEqual(hour === 11 ? fault : { ...fault, charge: 0 });
     }
     expect(at(12).fault.charge).toBeGreaterThan(0);
     expect(at(14).fault.charge).toBe(0);
@@ -94,7 +96,7 @@ test.describe("hour price on a phone", () => {
         expect(height).toBeGreaterThan(0);
         await section.getByRole("button", { name: "KGÜP’ü düşür" }).tap();
         await expect(sentence).toContainText(
-            "Dengesizlik 2.794 TL, KÜPST 0 TL",
+            "Dengesizlik 2.794 TL, KÜPST 157 TL",
         );
         expect((await bar.boundingBox())!.height).toBe(height);
         expect(

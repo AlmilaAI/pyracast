@@ -87,6 +87,8 @@ export function PriceExample({ day, href }: { day: PricedDay; href: string }) {
                                 {fault
                                     ? "11.00–14.00 arasında dört istasyondan biri durdu. Satış değişmedi."
                                     : "öğle saatlerinde bulutlar üretimi düşürdü."}{" "}
+                                {scenario === "revised" &&
+                                    "11.00 saati kilitliydi; sonraki saatlerin KGÜP’ü düşürüldü. "}
                                 Dengesizlik{" "}
                                 <strong>{lira.format(result.loss)} TL</strong>,
                                 KÜPST{" "}
@@ -102,8 +104,13 @@ export function PriceExample({ day, href }: { day: PricedDay; href: string }) {
                         options,
                         fault ? "fault" : scenario,
                     )}
-                    {fault && choices("Arıza sonrası plan", plans, scenario)}
-                    <div className="solar-price-legend">
+                    {fault && (
+                        <>
+                            <small aria-hidden="true">Arıza sonrası plan</small>
+                            {choices("Arıza sonrası plan", plans, scenario)}
+                        </>
+                    )}
+                    <div className="solar-price-legend" aria-hidden="true">
                         <span>Üretim</span>
                         <span>Satış</span>
                         <span>Fark (MWh)</span>
@@ -172,14 +179,14 @@ export function PriceExample({ day, href }: { day: PricedDay; href: string }) {
                     </div>
                 </div>
                 <div className="solar-price-note">
-                    <div className="solar-price-legend">
+                    <div className="solar-price-legend" aria-hidden="true">
                         <span>Dengesizlik farkı</span>
                         <span>KÜPST</span> Toplam (TL)
                     </div>
                     <p>
                         Konya’da 10 MW’lık örnek GES, denge grubu dışında kendi
                         adına satıyor. Tutarlar o günün EPİAŞ fiyatları ve
-                        kurallarıyla hesaplandı.
+                        kurallarıyla hesaplandı; tam TL’ye yuvarlandı.
                     </p>
                     <a href={href}>Kendi saatiniz için KÜPST hesaplayın ↗</a>
                 </div>

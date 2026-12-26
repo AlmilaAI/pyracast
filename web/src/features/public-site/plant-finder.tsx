@@ -152,7 +152,12 @@ export function PlantFinder({
                         !visible && !(open && directory.status === "failed")
                     }
                 >
-                    <div role="listbox" id={id + "s"} aria-label={label}>
+                    <div
+                        role="listbox"
+                        id={id + "s"}
+                        aria-label={label}
+                        tabIndex={-1}
+                    >
                         {visible &&
                             matches.map((plant, index) => (
                                 <button

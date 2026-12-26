@@ -24,7 +24,7 @@
         ["KGÜP", "Planlı tam duruşu girin. O saatlerin tahmini sıfıra iner."],
         [
             "Arıza",
-            "Tam duruşu girin. Tahmin duruş boyunca sıfıra iner. TEİAŞ kısıtı yoksa KGÜP’ü teslimattan 30 dakika öncesine kadar TPYS’de güncelleyebilirsiniz."
+            "Tam duruşu girin. Tahmin duruş boyunca sıfıra iner. TEİAŞ talimatı veya kısıtı yoksa KGÜP’ü teslimattan 30 dakika öncesine kadar TPYS’de güncelleyebilirsiniz."
         ],
         [
             "Duruş kontrolü",
@@ -36,7 +36,7 @@
         [
             "Lisanslı, kendi satıyor",
             "Santral adı veya EIC kodu. Üretim kayıtlarını ve varsa eşleşen ilk KGÜP’ü EPİAŞ’tan alırız.",
-            "KÜPST’yi siz ödersiniz. Denge grubunda değilseniz dengesizlik de size yazılır."
+            "Dengesizlik ve KÜPST santrale yazılır; denge grubunda yalnızca sınırlı bir kısmı grupta mahsuplaşır."
         ],
         [
             "Lisanslı, toplayıcıyla çalışıyor",
@@ -45,7 +45,7 @@
         ],
         [
             "Lisanssız",
-            "Saatlik üretimi Excel veya CSV olarak yükleyin. İlk tahmin için en az son üç haftayı, geçmiş günleri karşılaştırmak için üç ay veya daha fazlasını öneririz.",
+            "Saatlik üretimi Excel veya CSV olarak yükleyin: ilk tahmin için en az son üç hafta, geçmiş günleri karşılaştırmak için üç ay ve üzeri.",
             "Dağıtıma bağlıysanız sapma görevli tedarik şirketinin veya toplayıcının portföyünde hesaplanır. İletime bağlıysanız KGÜP’ü siz bildirirsiniz."
         ]
     ],

@@ -1,13 +1,18 @@
 import styles from "./home.module.css";
 import { clearDay as output } from "./example-day";
+const format = (n: number, tr: boolean) =>
+    n.toFixed(2).replace(".", tr ? "," : ".");
+
 function Tomorrow({ tr }: { tr: boolean }) {
-    const format = (n: number) => n.toFixed(2).replace(".", tr ? "," : ".");
     return (
         <>
             <div className="day-total">
                 <span>{tr ? "Yarın" : "Tomorrow"}</span>
                 <strong>
-                    {format(output.reduce((sum, n) => sum + n, 0))}{" "}
+                    {format(
+                        output.reduce((sum, n) => sum + n, 0),
+                        tr,
+                    )}{" "}
                     <small>MWh</small>
                 </strong>
             </div>
@@ -24,7 +29,7 @@ function Tomorrow({ tr }: { tr: boolean }) {
                             <th scope="row">
                                 {h}:00–{h + 1}:00
                             </th>
-                            <td>{format(output[h - 6]!)}</td>
+                            <td>{format(output[h - 6]!, tr)}</td>
                         </tr>
                     ))}
                 </tbody>
@@ -92,13 +97,7 @@ function Breakdown({ tr }: { tr: boolean }) {
             <div className="solar-revision">
                 <span>
                     {tr ? "Önceki tahmin" : "Previous forecast"}{" "}
-                    <strong>
-                        {output[10 - 6]!.toFixed(2).replace(
-                            ".",
-                            tr ? "," : ".",
-                        )}{" "}
-                        MWh
-                    </strong>
+                    <strong>{format(output[10 - 6]!, tr)} MWh</strong>
                 </span>
                 <span>
                     {tr ? "Yeni tahmin" : "Updated forecast"}{" "}

@@ -600,7 +600,7 @@
     border-left: 4px solid var(--amber);
     color: var(--ink);
 }
-.band .wrap {
+:global(.solar-price) + .band .wrap {
     border-top: 1px solid var(--teal-708);
     padding-top: var(--space-8);
 }

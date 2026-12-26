@@ -45,7 +45,8 @@ export function pricedDay(rules: MarketRuleBook) {
                 extra: cost(1),
                 cloud: cost(cloud[hour] ?? 0),
                 fault: cost(outage),
-                revised: cost(outage, true),
+                // The fault starts at 11.00, after that hour's KGÜP gate closed.
+                revised: cost(outage, hour > 11),
             },
         };
     });
