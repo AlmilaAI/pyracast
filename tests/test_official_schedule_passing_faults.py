@@ -3,6 +3,7 @@ from datetime import date, datetime, timedelta
 
 import httpx
 import pytest
+from django.urls import reverse
 from django.utils import timezone
 
 from pyracast.background.clock import Clock
@@ -16,6 +17,13 @@ from pyracast.epias import (
     EpiasScheduleUnit,
 )
 from pyracast.metering import official_schedules
+from pyracast.metering.directory_models import DirectoryRefresh, DirectoryScope
+from pyracast.metering.market_admission import reserve
+from pyracast.metering.market_directory import (
+    request_directory_refresh,
+    run_market_directory_refresh,
+)
+from pyracast.metering.market_priority import DIRECTORY, DISCOVERY, PLAN
 from pyracast.metering.models import (
     OfficialScheduleJob,
     OfficialScheduleMapping,
@@ -34,12 +42,15 @@ from pyracast.metering.official_schedule_scheduler import (
     enqueue_official_schedule_jobs,
     retry_missed_official_schedules,
 )
+from pyracast.orchestration.waiting_steps import WaitingStep, waiting_steps
 from pyracast.plants.models import Plant
+from tests.support.api import verified_admin
 from tests.support.domain import NOW, System
-from tests.support.metering import connect
+from tests.support.metering import FixtureClient, connect
 from tests.support.official_schedule import automatic_mapping
 from tests.support.official_schedule_jobs import (
     MIDNIGHT,
+    MOVED_UNIT,
     TODAY,
     UNIT,
     JobProvider,
@@ -47,6 +58,7 @@ from tests.support.official_schedule_jobs import (
     refused,
 )
 from tests.support.plant_operations import make_plant
+from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -240,7 +252,7 @@ def test_an_empty_unit_list_of_one_reader_never_answers_another(
     assert read(MIDNIGHT + timedelta(hours=2)) == 1
 
 
-def test_a_failed_link_search_returns_after_a_day_but_a_stated_absence_is_final(
+def test_a_failed_link_search_returns_after_a_day(
     planted: tuple[System, Plant], provider: OnceEmpty, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     system, plant = planted
@@ -261,10 +273,77 @@ def test_a_failed_link_search_returns_after_a_day_but_a_stated_absence_is_final(
     provider.calls.clear()
     assert search(NOW + DAY - timedelta(minutes=1)) == ("failed", "provider_failure")
     assert provider.calls == []
-    monkeypatch.setattr(provider, "pms_plants", lambda *_, **__: (EpiasPmsPlant(9, "40X"),))
-    assert search(NOW + DAY) == ("failed", "unmatched")
-    monkeypatch.undo()
+    assert search(NOW + DAY) == ("succeeded", "")
+
+
+def test_unmatched_plants_share_a_daily_search_after_plans_and_directory_refresh(
+    planted: tuple[System, Plant],
+    provider: OnceEmpty,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    system, plant = planted
+    other_system, other_plant = make_plant(monkeypatch, label="second")
+    connect(plant, system.admin)
+    connect(other_plant, other_system.admin)
+    provider.known_units = (MOVED_UNIT,)
+    mapping = manual_mapping(system, sibling_plant(system), MOVED_UNIT)
+    enqueue_discovery(NOW)
+    jobs = list(ScheduleDiscoveryJob.objects.order_by("pk"))
+    assert len(jobs) == 2
+    with caplog.at_level("ERROR", logger="pyracast.metering.official_schedule_discovery"):
+        for job in jobs:
+            assert not run_official_schedule_discovery(job.pk, now=NOW)
+            job.refresh_from_db()
+            assert job.last_error == "unmatched"
+    discovery_logged_error = "official_schedule_discovery_failed" in caplog.text
+
+    client, _ = verified_admin()
+    url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
+    page = client.get(url)
+    advanced = client.get(f"{url}?advanced=1")
+    steps = waiting_steps(NOW)
+
+    next_day = NOW + DAY
+    provider.known_units = (UNIT, MOVED_UNIT)
     provider.calls.clear()
-    enqueue_discovery(NOW + 30 * DAY)
-    job.refresh_from_db()
-    assert (job.status, provider.calls) == ("failed", [])
+    early = next_day - timedelta(minutes=1)
+    enqueue_discovery(early)
+    assert reserve(early) is None
+    assert not run_official_schedule_discovery(jobs[0].pk, now=early)
+    assert provider.calls == []
+
+    monkeypatch.setattr(timezone, "now", lambda: next_day)
+    daily = OfficialScheduleJob.objects.create(
+        mapping=mapping, target_date=TODAY + DAY, available_at=next_day, retry_until=next_day + DAY
+    )
+    request_directory_refresh((DirectoryScope.REALTIME,), next_day)
+    directory = DirectoryRefresh.objects.get(scope=DirectoryScope.REALTIME)
+    monkeypatch.setattr(provider, "list_plants", FixtureClient().list_plants)
+    provider.retrieved_at = next_day
+    enqueue_discovery(next_day)
+    assert reserve(next_day) == (PLAN, daily.pk)
+    assert not run_official_schedule_discovery(jobs[0].pk, now=next_day)
+    assert provider.calls == []
+    assert run_official_schedule_job(daily.pk, now=next_day)
+    provider.calls.clear()
+    assert reserve(next_day) == (DIRECTORY, directory.pk)
+    assert not run_official_schedule_discovery(jobs[0].pk, now=next_day)
+    assert provider.calls == []
+    assert run_market_directory_refresh(directory.pk, now=next_day, client=provider)
+    provider.calls.clear()
+    for job in jobs:
+        assert reserve(next_day) == (DISCOVERY, job.pk)
+        assert run_official_schedule_discovery(job.pk, now=next_day)
+    assert OfficialScheduleMapping.objects.filter(plant__in=(plant, other_plant)).count() == 2
+    assert provider.calls.count(("unit_check", TODAY + DAY)) == 1
+    assert provider.calls.count(("organization_list", TODAY + DAY)) == 1
+
+    assert not discovery_logged_error
+    message = b"No matching market unit yet. We check again daily."
+    assert page.status_code == advanced.status_code == 200
+    assert message in page.content
+    assert b"Review mapping" not in page.content
+    assert message in advanced.content
+    assert b"Failed" not in advanced.content
+    assert WaitingStep.PLAN_LINK_REVIEW not in steps.get(plant.region_id, ())

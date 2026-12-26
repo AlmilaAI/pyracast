@@ -3372,6 +3372,10 @@ msgstr "Artık gitmeyecek: %(company)s, %(people)s. %(reason)s"
 msgid "No market units verified yet."
 msgstr "Henüz bir piyasa birimi doğrulanmadı."
 
+msgid "No matching market unit yet. We check again daily."
+msgstr ""
+"Henüz eşleşen piyasa birimi bulunamadı. Her gün yeniden kontrol ediyoruz."
+
 msgid ""
 "No matching verifiable units were found for this organization and date."
 msgstr "Bu kuruluş ve tarih için eşleşen doğrulanabilir birim bulunamadı."

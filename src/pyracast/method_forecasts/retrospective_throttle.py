@@ -23,6 +23,7 @@ from pyracast.metering.models import (
     MarketAccount,
     MeterRequirement,
     OfficialRequest,
+    OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
 )
@@ -140,7 +141,12 @@ def live_work_open(
         _probe(discoveries.filter(holding(EpiasJobStatus.RUNNING, now)), _MARKET_HIT),
         _probe(OfficialRequest.objects.filter(holding(EpiasJobStatus.RUNNING, now)), _MARKET_HIT),
         _probe(plans.filter(not_paused, published, delivery_days_open(now)), _MARKET_HIT),
-        _probe(discoveries.filter(not_paused, published), _MARKET_HIT),
+        _probe(
+            discoveries.filter(not_paused, published).exclude(
+                last_error=OfficialScheduleDiscoveryError.UNMATCHED
+            ),
+            _MARKET_HIT,
+        ),
         _probe(
             OfficialRequest.objects.filter(
                 not_paused, provider_pause_ended(now), status="pending", available_at__lte=now

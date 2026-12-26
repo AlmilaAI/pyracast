@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from typing import Any
 
-from django.db.models import Case, Exists, F, Q, QuerySet, When
+from django.db.models import Case, Exists, F, Q, QuerySet, Value, When
 from django.db.models.functions import JSONObject, TruncDate
 
 from pyracast.accounts.fairness import advance_turn, band, rotation
@@ -24,6 +24,7 @@ from pyracast.metering.models import (
     MeterRequirement,
     MeterSubscription,
     OfficialRequest,
+    OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
     OfficialSubscription,
     ScheduleDiscoveryJob,
@@ -44,6 +45,8 @@ DIRECTORY = "refresh_market_directory"
 PRICE = "collect_market_price"
 type ExtraLiveDue = Callable[[datetime, datetime], bool]
 CONSOLE = "manual_plan"
+DISCOVERY_PRIORITY = 2
+UNMATCHED_DISCOVERY_PRIORITY = 7
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,15 +121,6 @@ def candidate_outranks(
 
 def market_scope(tier: int, internal: bool) -> str:
     return band(f"market:t{tier}", internal)
-
-
-def internal_job(kind: str, pk: int) -> bool:
-    return (
-        kind in PATHS
-        and JOBS[kind]
-        .filter(pk=pk, **{PATHS[kind] + "__region__tenant__is_internal": True})
-        .exists()
-    )
 
 
 def mark_market_served(kind: str, pk: int, tier: int, now: datetime) -> None:
@@ -314,6 +308,15 @@ def _first_price(now: datetime, skipped: list[int]) -> Candidate | None:
     )
 
 
+def _discovery_priority() -> Case:
+    return Case(
+        When(
+            last_error=OfficialScheduleDiscoveryError.UNMATCHED, then=UNMATCHED_DISCOVERY_PRIORITY
+        ),
+        default=Value(DISCOVERY_PRIORITY),
+    )
+
+
 def _candidate(
     rows: QuerySet[Any], kind: str, tier: int, internal: bool, now: datetime
 ) -> Candidate | None:
@@ -321,8 +324,9 @@ def _candidate(
     tenant = path + "__region__tenant"
     plant = path + "_id"
     turns = rotation(market_scope(tier, internal), tenant + "_id", plant)
+    priority = _discovery_priority() if kind == DISCOVERY else Value(tier)
     rows = rows.filter(**{tenant + "__is_internal": internal}).annotate(
-        **turns, rank=plant_rank(path)
+        **turns, rank=plant_rank(path), priority=priority
     )
     order = ["workspace_wrap", tenant + "_id", "plant_wrap", plant]
     field = "available_at"
@@ -340,11 +344,11 @@ def _candidate(
             "pk",
         )
     else:
-        rows = rows.order_by("rank", *order, field, "pk")
-    row = rows.values_list("pk", field, "rank", *order).first()
+        rows = rows.order_by("priority", "rank", *order, field, "pk")
+    row = rows.values_list("pk", field, "rank", "priority", *order).first()
     if row is None:
         return None
-    return Candidate(kind, row[0], tier, row[1], internal, tuple(row[3:]), row[2])
+    return Candidate(kind, row[0], row[3], row[1], internal, tuple(row[4:]), row[2])
 
 
 def _daily_publication(public: QuerySet[OfficialRequest], now: datetime) -> Candidate | None:
@@ -416,7 +420,14 @@ def candidate_for(kind: str, work_id: int, now: datetime) -> Candidate:
         return _meter_candidate(work_id, now)
     if kind == PRICE:
         return _price_candidate(MarketPriceFeed.objects.get(pk=work_id), now)
-    return Candidate(kind, work_id, 2 if kind == DISCOVERY else 3, now, internal_job(kind, work_id))
+    if kind == DISCOVERY:
+        priority, internal = ScheduleDiscoveryJob.objects.filter(pk=work_id).annotate(
+            priority=_discovery_priority()
+        ).values_list(
+            "priority", "connection_revision__connection__plant__region__tenant__is_internal"
+        ).first() or (DISCOVERY_PRIORITY, False)
+        return Candidate(kind, work_id, priority, now, internal)
+    return Candidate(kind, work_id, 3, now)
 
 
 def _past_readings_wait(now: datetime) -> bool:
@@ -428,11 +439,11 @@ def _leading_band(
     plans: QuerySet[OfficialScheduleJob],
     meters: QuerySet[MeterRequirement],
     public: QuerySet[OfficialRequest],
+    discoveries: QuerySet[ScheduleDiscoveryJob],
     price: Candidate | None,
     internal: bool,
     allowed: bool,
     skipped: dict[str, list[int]],
-    reserved: tuple[str, int] | None,
 ) -> Candidate | None:
     urgent = [
         job
@@ -450,16 +461,8 @@ def _leading_band(
         nightly := _first_meter(meters.filter(background=False), 1, "available_at")
     ):
         return nightly
-    discovery_reserved = reserved[1] if reserved and reserved[0] == DISCOVERY else None
-    if discovery := _candidate(
-        ScheduleDiscoveryJob.objects.filter(due(now, reserved_id=discovery_reserved)).exclude(
-            pk__in=skipped.get(DISCOVERY, [])
-        ),
-        DISCOVERY,
-        2,
-        internal,
-        now,
-    ):
+    discovery = _candidate(discoveries, DISCOVERY, DISCOVERY_PRIORITY, internal, now)
+    if discovery and discovery.priority == DISCOVERY_PRIORITY:
         return discovery
     if not internal and (
         catalogue := public.filter(purpose="catalogue").order_by("available_at", "pk").first()
@@ -491,7 +494,12 @@ def _leading_band(
         return history
     if allowed and not internal and (request := public.order_by("available_at", "pk").first()):
         return Candidate(PUBLICATION, request.pk, 4, request.available_at)
-    return _first_meter(meters, 5, "available_at") if allowed and not internal else None
+    if allowed and not internal:
+        if reading := _first_meter(meters, 5, "available_at"):
+            return reading
+        if price and not _past_readings_wait(now):
+            return price
+    return discovery
 
 
 def leading(
@@ -518,11 +526,16 @@ def leading(
     public = OfficialRequest.objects.filter(eligible(PUBLICATION), status="pending").exclude(
         pk__in=skipped.get(PUBLICATION, [])
     )
+    discoveries = ScheduleDiscoveryJob.objects.filter(eligible(DISCOVERY)).exclude(
+        pk__in=skipped.get(DISCOVERY, [])
+    )
     price = _first_price(now, skipped.get(PRICE, []))
     allowed = history_allowed(now, extra_live_due=extra_live_due)
-    ordinary = _leading_band(now, plans, meters, public, price, False, allowed, skipped, reserved)
+    if not allowed:
+        discoveries = discoveries.exclude(last_error=OfficialScheduleDiscoveryError.UNMATCHED)
+    ordinary = _leading_band(
+        now, plans, meters, public, discoveries, price, False, allowed, skipped
+    )
     if ordinary or not allowed:
         return ordinary
-    if price and not _past_readings_wait(now):
-        return price
-    return _leading_band(now, plans, meters, public, None, True, allowed, skipped, reserved)
+    return _leading_band(now, plans, meters, public, discoveries, None, True, allowed, skipped)
