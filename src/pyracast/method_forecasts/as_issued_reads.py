@@ -12,13 +12,7 @@ from pyracast.plants.compared_hours import curtailed_hours
 from pyracast.plants.comparison_figure import issued_hourly_forecast
 from pyracast.plants.false_zeros import false_zero_spans
 from pyracast.plants.intervals import Span, overlaps_any
-from pyracast.plants.issued_forecasts import (
-    _COMPARISON_FIGURE_FIELDS,
-    _eligible_issues,
-    _version_rows,
-    issue_at_current_location,
-    of_the_morning,
-)
+from pyracast.plants.issued_forecasts import LiveIssue, live_issues_with_versions
 from pyracast.plants.measurements import MeterHoursBySource, meter_hours_by_source
 from pyracast.plants.meter_outages import meter_outages
 from pyracast.plants.method_outlook import provisional_record_days
@@ -40,6 +34,7 @@ from .as_issued_scores import (
 from .models import MethodCheck, MethodSlotJob, SlotStatus
 
 HOUR = timedelta(hours=1)
+DECISIONS = (time(9), time(12, 30), time(15, 30))
 # Replay keeps the noon cutoff of the forecasts recorded for it.
 DAY_AHEAD_DECISION_TIME = time(12)
 DAY_AHEAD_DECISION_RULE = f"{DAY_AHEAD_DECISION_TIME:%H:%M} {MARKET_ZONE.key} on the day before"
@@ -133,10 +128,7 @@ def _false_zeros(
     }
 
 
-DECISIONS = (time(9), time(12, 30), time(15, 30))
-
-
-def _recorded_at(plant_id: int, issues: Sequence[MethodIssue]) -> dict[int, datetime]:
+def _first_shown_at(plant_id: int, issues: Sequence[MethodIssue]) -> dict[int, datetime]:
     # A morning check or successful bid job records the time of its write.
     references = {row.reference_at for row in issues}
     bids = {
@@ -170,80 +162,79 @@ def _recorded_at(plant_id: int, issues: Sequence[MethodIssue]) -> dict[int, date
     }
 
 
-def as_issued_report(plant: Plant, first: date, last: date, now: datetime) -> AsIssuedReport:
-    days = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
+@dataclass(frozen=True, slots=True)
+class SpanCandidates:
+    by_day: Mapping[date, Sequence[LiveIssue]]
+    shown_at: Mapping[int, datetime]
+    recalculated: frozenset[date]
+
+
+def _span_candidates(plant_id: int, first: date, last: date, now: datetime) -> SpanCandidates:
     last_limit = datetime.combine(last - timedelta(days=1), DECISIONS[-1], MARKET_ZONE)
-    candidates = list(
-        _eligible_issues(plant.pk, min(now, last_limit))
-        .filter(
-            issue_at_current_location(), target_date__range=(first, last), issued_at__lt=last_limit
-        )
-        .annotate(morning_issue=of_the_morning())
-        .only(*_COMPARISON_FIGURE_FIELDS, "reference_at")
-        .order_by("target_date", "-reference_at", "-slot_at", "-issued_at", "-pk")
+    issues = live_issues_with_versions(
+        plant_id, first, last, known_by=min(now, last_limit - datetime.resolution)
     )
-    available = _recorded_at(plant.pk, candidates)
-    versions = _version_rows(plant.pk, available.keys(), min(now, last_limit), whole=True)
-    by_day: defaultdict[date, list[MethodIssue]] = defaultdict(list)
-    for row in candidates:
-        by_day[row.target_date].append(row)
-    recalculated = set(
+    by_day: defaultdict[date, list[LiveIssue]] = defaultdict(list)
+    for row in issues:
+        by_day[row.issue.target_date].append(row)
+    recalculated = frozenset(
         MethodIssue.objects.filter(
-            plant_id=plant.pk,
+            plant_id=plant_id,
             origin=MethodIssueOrigin.RETROSPECTIVE,
             target_date__range=(first, last),
             issued_at__lte=now,
         ).values_list("target_date", flat=True)
     )
-    truth = span_truth(plant, first, last, now)
-    evidence = {day: day_evidence(truth, day, None, {}) for day in days}
-    morning: list[DecisionDay] = []
-    decisions = {}
-    for clock in DECISIONS:
-        is_morning = clock == DECISIONS[0]
-        scored = []
-        for day in days:
-            limit = datetime.combine(day - timedelta(days=1), clock, MARKET_ZONE)
+    return SpanCandidates(
+        by_day, _first_shown_at(plant_id, [row.issue for row in issues]), recalculated
+    )
 
-            if not is_morning:
-                limit -= datetime.resolution
-            limit = min(now, limit)
-            issue = next(
-                (
-                    row
-                    for row in by_day[day]
-                    if available[row.pk] <= limit
-                    and (not is_morning or getattr(row, "morning_issue", False))
-                ),
-                None,
-            )
-            if issue is None:
-                scored.append(
-                    DecisionDay(
-                        evidence[day],
-                        None,
-                        "recalculated" if day in recalculated else "no_live_forecast",
-                    )
-                )
-                continue
-            version = next(
-                (row for row in versions.get(issue.pk, ()) if row.committed_at <= limit), None
-            )
-            if is_morning and provisional_record_days(issue, version) is not None:
-                scored.append(DecisionDay(evidence[day], None, "provisional_forecast"))
-                continue
-            figure = issued_hourly_forecast(issue, context="day_ahead_accuracy", version=version)
-            scored.append(
-                DecisionDay(
-                    replace(
-                        evidence[day], issue=counted_issue(issue), forecast=by_hour_start(figure)
-                    ),
-                    available[issue.pk] if version is None else version.committed_at,
-                )
-            )
-        decisions[f"{clock:%H:%M}"] = score_decision(scored, None if is_morning else morning)
-        if is_morning:
-            morning = scored
+
+def _forecast_at_decision(
+    evidence: DayEvidence, span: SpanCandidates, clock: time, now: datetime
+) -> DecisionDay:
+    day = evidence.day
+    is_morning = clock == DECISIONS[0]
+    limit = datetime.combine(day - timedelta(days=1), clock, MARKET_ZONE)
+    if not is_morning:
+        limit -= datetime.resolution
+    limit = min(now, limit)
+    shown = next(
+        (
+            row
+            for row in span.by_day.get(day, ())
+            if span.shown_at[row.issue.pk] <= limit and (not is_morning or row.is_morning)
+        ),
+        None,
+    )
+    if shown is None:
+        return DecisionDay(
+            evidence, None, "recalculated" if day in span.recalculated else "no_live_forecast"
+        )
+    issue = shown.issue
+    version = next((row for row in shown.versions if row.committed_at <= limit), None)
+    if is_morning and provisional_record_days(issue, version) is not None:
+        return DecisionDay(evidence, None, "provisional_forecast")
+    figure = issued_hourly_forecast(issue, context="day_ahead_accuracy", version=version)
+    return DecisionDay(
+        replace(evidence, issue=counted_issue(issue), forecast=by_hour_start(figure)),
+        span.shown_at[issue.pk] if version is None else version.committed_at,
+    )
+
+
+def as_issued_report(plant: Plant, first: date, last: date, now: datetime) -> AsIssuedReport:
+    candidates = _span_candidates(plant.pk, first, last, now)
+    truth = span_truth(plant, first, last, now)
+    evidence = [
+        day_evidence(truth, first + timedelta(days=offset), None, {})
+        for offset in range((last - first).days + 1)
+    ]
+    morning_clock, *later_clocks = DECISIONS
+    morning = [_forecast_at_decision(day, candidates, morning_clock, now) for day in evidence]
+    decisions = {f"{morning_clock:%H:%M}": score_decision(morning)}
+    for clock in later_clocks:
+        scored = [_forecast_at_decision(day, candidates, clock, now) for day in evidence]
+        decisions[f"{clock:%H:%M}"] = score_decision(scored, morning)
     return AsIssuedReport(plant.pk, first, last, now, decisions)
 
 
