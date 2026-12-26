@@ -83,11 +83,12 @@ def matrix_uploads_behind(producer: dict[str, Any], keys: list[str]) -> None:
 
 def outputs_read_by_downloads() -> set[tuple[str, str]]:
     read: set[tuple[str, str]] = set()
-    for job in ci_jobs().values():
-        for download in downloads(job):
-            for reference in artifact_references(job, download):
-                if match := NEEDS_OUTPUT.fullmatch(reference):
-                    read.add((match["job"], match["key"]))
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for job in workflow(path.name)["jobs"].values():
+            for download in downloads(job):
+                for reference in artifact_references(job, download):
+                    if match := NEEDS_OUTPUT.fullmatch(reference):
+                        read.add((match["job"], match["key"]))
     return read
 
 

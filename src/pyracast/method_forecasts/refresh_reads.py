@@ -276,7 +276,7 @@ def refresh_plans(
     sources = sources_of(PRESENT_VERSION)
     bid_known = False
     stored = CentreRun.objects.filter(source__in=sources, day__in=days)
-    for run in stored.defer("content").order_by("starts_at"):
+    for run in stored.defer("content").order_by("starts_at", "-part"):
         held = run.published_at and run.published_at <= now and run.read_at <= now
         if run.source == Source.WEATHERNEXT and run.starts_at == bid_run(tomorrow).starts_at:
             bid_known = bool(run.gap or held)

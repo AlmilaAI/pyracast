@@ -103,6 +103,7 @@ EVENTS: Mapping[str, Event] = {
         "INFO", Silent("a success"), {"object": "daily/2026/11/21.dump"}
     ),
     "pyracast_backup_daily_copy_failed": Event("WARNING", "match", {"error": "HTTPError"}),
+    "pyracast_content_sync_unhealthy": Event("WARNING", "match", {"reason": "timer_inactive"}),
     "pyracast_rehearsal_passed": Event(
         "INFO",
         Silent("a success"),

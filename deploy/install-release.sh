@@ -382,6 +382,7 @@ if [[ $previous == "$release" ]]; then
 fi
 secrets="/run/pyracast/releases/${release##*/}"
 mkdir -p "$release"
+install -d -o root -g root -m 0755 /var/lib/pyracast/content
 cp -a "$bundle/deploy" "$release/"
 chown -R root:root "$release"
 chmod -R go-w "$release"

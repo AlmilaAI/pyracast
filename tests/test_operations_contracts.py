@@ -889,6 +889,8 @@ def test_release_ships_the_watchdog_backup_and_rehearsal_units_and_the_host_keep
     assert shipped == {
         "pyracast-backup.service",
         "pyracast-backup.timer",
+        "pyracast-content.service",
+        "pyracast-content.timer",
         "pyracast-rehearsal.service",
         "pyracast-rehearsal.timer",
         "pyracast-release-recovery.service",

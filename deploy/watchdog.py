@@ -241,6 +241,19 @@ def check_backup_age() -> None:
         )
 
 
+def check_content_sync(run: Run) -> None:
+    timer = run.command(
+        ["systemctl", "is-active", "pyracast-content.timer"], capture_output=True
+    ).stdout.strip()
+    if timer != "active":
+        report("pyracast_content_sync_unhealthy", "WARNING", reason="timer_inactive")
+        return
+    succeeded = recorded(host.CONTENT_STATE).get("last_succeeded")
+    mark = succeeded.get("mark") if isinstance(succeeded, dict) else None
+    if host.minimum_age(mark) > host.CONTENT_SYNC_MAX_AGE_SECONDS:
+        report("pyracast_content_sync_unhealthy", "WARNING", reason="stale_check")
+
+
 def record_release_block() -> None:
     backup.write_atomically(host.LAST_RELEASE_BLOCK, json.dumps({"mark": host.clock_mark()}))
 
@@ -797,6 +810,7 @@ def supervise(run: Run, release: Path) -> dict[str, object]:
         run.step("delivery_failures", lasting_failures.restart_count)
         return {"state": "blocked"}
     run.step("backup_age", check_backup_age)
+    run.step("content_sync", check_content_sync, run)
     run.step("rehearsal", check_rehearsal)
     run.step("reboot_required", check_reboot_required)
     unit = run.step("unit", unit_state, run)

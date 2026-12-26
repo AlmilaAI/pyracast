@@ -1,0 +1,10 @@
+[Unit]
+Description=Pyracast minute content package check
+
+[Timer]
+OnBootSec=15
+OnUnitInactiveSec=60
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

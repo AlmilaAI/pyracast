@@ -31,6 +31,7 @@ from pyracast.method_forecasts.as_issued_reads import as_issued_report
 from pyracast.plants.models import MeasurementBasis, Plant
 from tests.support.account_sessions import elsewhere
 from tests.support.domain import NOW, System
+from tests.support.meter_periods import meter_source
 from tests.support.official_schedule_jobs import MOVED_UNIT, TODAY, UNIT, JobProvider
 from tests.support.official_schedule_jobs import setup as setup
 from tests.support.plan_link import (
@@ -47,6 +48,7 @@ from tests.support.plan_link import UNIT as ORIGINAL
 from tests.support.plan_link import confirmed_world as confirmed_world
 from tests.support.plan_link import connected_world as connected_world
 from tests.support.plan_link import discovered_world as discovered_world
+from tests.support.provisional_measurements import acquisition
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -220,8 +222,8 @@ def test_comparison_workbook_and_as_issued_report_keep_plan_and_forecast_cutoffs
     read = series_reads
     day = local_day(-1)
     cutoff = market_time(day - timedelta(days=1), 12)
-    counted = read.issue(-1, slot_at=cutoff, issued_at=cutoff)
-    read.issue(-1, slot_at=cutoff + HOUR, issued_at=cutoff + HOUR)
+    read.issue(-1, slot_at=cutoff, issued_at=cutoff, power_mw=9)
+    read.issue(-1, slot_at=cutoff + HOUR, issued_at=cutoff + HOUR, power_mw=10)
     provider = JobProvider()
     provider.result = Decimal(2)
     mapping = configure_official_schedule(
@@ -256,14 +258,18 @@ def test_comparison_workbook_and_as_issued_report_keep_plan_and_forecast_cutoffs
     assert workbook.sheetnames == ["Days", "Hours"]
     assert "KGÜP (MWh)" in [str(c.value or "") for c in workbook["Hours"][1]]
     workbook.close()
+    source = meter_source(read.plant, read.system.member)
+    configuration = read.plant.current_configuration
+    assert configuration is not None
+    acquisition((configuration, source), "settlement_injection", day=day, values=["8"] * 24)
     with read_snapshot():
-        old = as_issued_report(read.plant, day, day, NOW).days[0]
-        current = as_issued_report(read.plant, day, day, NOW + HOUR).days[0]
-    assert old.issue is not None
-    assert old.issue.id == counted.pk
-    assert current.issue == old.issue
-    assert old.variants["settlement_all_hours"].plan_mwh is not None
-    assert current.variants["settlement_all_hours"].plan_mwh is None
+        old = as_issued_report(read.plant, day, day, NOW).decisions["12:30"]
+        current = as_issued_report(read.plant, day, day, NOW + HOUR).decisions["12:30"]
+    assert current.forecast == old.forecast
+    assert old.forecast.forecast is not None
+    assert old.forecast.forecast.mae_mwh == 1
+    assert old.kgup.hours == old.forecast.hours > 0
+    assert current.kgup.hours == 0
 
 
 def test_withheld_day_recheck_upgrade_and_newer_withheld_override(

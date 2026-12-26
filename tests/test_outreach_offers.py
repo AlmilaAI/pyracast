@@ -33,7 +33,6 @@ from pyracast.outreach.models import (
     OfferState,
     OutreachFile,
     OutreachMail,
-    OutreachOutcome,
     OutreachRecipient,
     OutreachStatus,
     SenderDetails,
@@ -553,7 +552,7 @@ def test_a_refusal_by_link_makes_the_open_answer_page_old(
             "Aradım",  # noqa: RUF001 -- Turkish copy.
         )
     offer.mail.refresh_from_db()
-    assert offer.mail.outcome == OutreachOutcome.NO_MORE_MAIL
+    assert offer_operations.answer_of(offer) == OfferAnswer.NO_MORE_MAIL
     # The second press changed nothing.
     assert offer.mail.revision == opened + 1
 

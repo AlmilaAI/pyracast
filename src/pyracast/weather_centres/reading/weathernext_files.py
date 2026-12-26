@@ -13,11 +13,12 @@ import numpy.typing as npt
 
 from pyracast.forecast_method.contract import Site
 from pyracast.forecast_method.sun import hour_mid_elevation
+from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.cells import WEST, nearest
 from pyracast.openmeteo.public_store.hours import rounded
 from pyracast.openmeteo.public_store.objects import StoreObjects, unreadable
 
-from ..runs import HOUR, Run
+from ..runs import HOUR, Run, last_use
 from .content import Content
 
 HOURS = 24
@@ -53,6 +54,8 @@ PART_BYTES = 18 * 1024 * 1024
 _CLEAR_OF_THE_HORIZON_DEGREES = 10
 # The model leaves one or two W/m² in the night.
 _MOST_NIGHT_LIGHT = 10
+WRITTEN_LATE = "weathernext_written_late"
+_now = datetime.now
 
 
 def _check_note(objects: StoreObjects, folder: str) -> None:
@@ -105,6 +108,29 @@ def _cell(latitude: float, longitude: float) -> tuple[int, int]:
     return row, column % _COLUMNS
 
 
+_FIRST_ROW, _FIRST_COLUMN = _cell(35.8, 25.6)
+_LAST_ROW, _LAST_COLUMN = _cell(42.3, 45.0)
+BOX_SHAPE = (HOURS, _LAST_ROW - _FIRST_ROW + 1, _LAST_COLUMN - _FIRST_COLUMN + 1)
+
+
+def box_cell(latitude: float, longitude: float) -> tuple[int, int] | None:
+    row, column = _cell(latitude, longitude)
+    if _FIRST_ROW <= row <= _LAST_ROW and _FIRST_COLUMN <= column <= _LAST_COLUMN:
+        return row - _FIRST_ROW, column - _FIRST_COLUMN
+    return None
+
+
+def _publication(run: Run, written: datetime | None, now: datetime) -> datetime | None:
+    if written is None:
+        if now >= last_use(run):
+            raise unreadable()
+    elif not run.starts_at <= written <= now:
+        raise unreadable()
+    elif written > datetime.combine(run.day, time(), UTC):
+        raise OpenMeteoError(WRITTEN_LATE, retryable=False)
+    return written
+
+
 def _follows_the_sun(
     light: npt.NDArray[np.float32], run: Run, points: Sequence[tuple[float, float]]
 ) -> bool:
@@ -126,21 +152,37 @@ def read_weathernext_files(
     # The first array ends an hour after the run's start.
     ends = range(1, HOURS + 1)
     paths = [f"{folder}/{_FIELD}/c/{run.hours_to(end) - 1}/0/0" for end in ends]
-    _check_note(objects, folder)
-    # The hours are written in no order, so each is asked for before the first is read.
-    sizes = [_packed_bytes(objects, path, _ROWS * _COLUMNS * _VALUE_BYTES) for path in paths]
-    rows, columns = np.array([_cell(*point) for point in points]).T
+    size = _ROWS * _COLUMNS * _VALUE_BYTES
+    sizes, written = [], []
+    for hour, path in enumerate(paths):
+        sizes.append(_packed_bytes(objects, path, size))
+        written.append(_publication(run, objects.generation(path), _now(UTC)))
+        if hour == 0:
+            _check_note(objects, folder)
+    published = (
+        max(value for value in written if value is not None) if None not in written else None
+    )
+
+    layout: dict[str, object] = {"hours_end_utc": list(ends)}
+    places = points or ((35.8, 25.6), (39.0, 35.0), (42.3, 45.0))
+    rows, columns = np.array([_cell(*point) for point in places]).T
     count = (int(rows.max()) + 1) * _COLUMNS * _VALUE_BYTES
-    light = np.empty((len(points), HOURS), np.float32)
+    light = np.empty((len(places), HOURS), np.float32)
+    box = np.empty(BOX_SHAPE, np.float32) if not points else None
     for hour, (path, size) in enumerate(zip(paths, sizes, strict=True)):
         globe = np.frombuffer(_front(objects, path, size, count), "<f4").reshape(-1, _COLUMNS)
         light[:, hour] = globe[rows, columns] / np.float32(HOUR.total_seconds())
-    if not _follows_the_sun(light, run, points):
+        if box is not None:
+            box[hour] = globe[
+                _FIRST_ROW : _LAST_ROW + 1, _FIRST_COLUMN : _LAST_COLUMN + 1
+            ] / np.float32(HOUR.total_seconds())
+    if not _follows_the_sun(light, run, places):
         raise unreadable()
+    if points:
+        layout["points"] = [list(point) for point in points]
     return Content(
-        rounded(light, 1),
-        {"points": [list(point) for point in points], "hours_end_utc": list(ends)},
-        # The store does not say when it wrote a file; by now the whole run was there.
-        datetime.now(UTC),
+        rounded(light if box is None else box, 1),
+        layout,
+        published or _now(UTC),
         per_unit=1,
     )

@@ -66,8 +66,11 @@ async function interceptScript(
 function scriptBodies(page: Page) {
     const bodies: Promise<string>[] = [];
     page.on("response", (response) => {
-        if (response.request().resourceType() === "script")
-            bodies.push(response.text());
+        if (response.request().resourceType() !== "script") return;
+        const body = response.text();
+        // A script that arrives after the last look must not fail the test when its page closes.
+        body.catch(() => {});
+        bodies.push(body);
     });
     return bodies;
 }
@@ -406,11 +409,7 @@ test("a Turkish visit loads only the Turkish catalogue", async ({
     ]);
     const account = await mockApi(page);
     await routeTurkishSession(page, account);
-    const scripts: Promise<string>[] = [];
-    page.on("response", (response) => {
-        if (response.request().resourceType() === "script")
-            scripts.push(response.text());
-    });
+    const scripts = scriptBodies(page);
     await page.goto("/app/");
     await expect(
         page.getByRole("heading", { name: "Santraller" }),

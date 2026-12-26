@@ -17,6 +17,8 @@ LAST_REHEARSAL = Path("/var/lib/pyracast/last-rehearsal.json")
 RESTART_BUDGET = Path("/var/lib/pyracast/restart-budget.json")
 LAST_RELEASE_BLOCK = Path("/var/lib/pyracast/last-release-block.json")
 DELIVERY_FAILURES = Path("/var/lib/pyracast/delivery-failures.json")
+CONTENT_ROOT = Path("/var/lib/pyracast/content")
+CONTENT_STATE = CONTENT_ROOT / "state.json"
 # The recovery helper's archives and session, on the data disk beside PostgreSQL.
 RECOVERY_STATE = Path("/var/lib/pyracast/reset")
 PRERELEASE_RECORD = "prerelease-backup.json"
@@ -27,6 +29,8 @@ LOCAL_HTTPS_PORT = 8443
 PUBLIC_HTTPS_PORT = 443
 # Covers the hourly timer, its 300 s randomized delay and the backup's 600 s lock wait.
 BACKUP_MAX_AGE_SECONDS = 90 * 60
+# Covers the minute content timer plus repeated transient network timeouts.
+CONTENT_SYNC_MAX_AGE_SECONDS = 10 * 60
 # The weekly timer, its 30-minute randomized delay and the rehearsal's one-hour deadline.
 REHEARSAL_MAX_AGE_SECONDS = 8 * 86400
 

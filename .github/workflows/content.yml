@@ -1,0 +1,167 @@
+name: Content
+
+on:
+  pull_request:
+    branches: [content]
+  push:
+    branches: [content]
+
+jobs:
+  validate:
+    name: Content check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      deployments: read
+    outputs:
+      package: ${{ steps.package.outputs.artifact-id }}
+      production-sha: ${{ steps.production.outputs.sha }}
+    steps:
+      - name: Find the commit running in production
+        id: production
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const newest = records => records.reduce((latest, record) => {
+              const later = Date.parse(record.created_at) - Date.parse(latest.created_at);
+              return later > 0 || (later === 0 && record.id > latest.id) ? record : latest;
+            });
+            const { data: deployments } = await github.rest.repos.listDeployments({
+              ...context.repo, environment: 'production', per_page: 20,
+            });
+            const ordered = [...deployments].sort((a, b) =>
+              Date.parse(b.created_at) - Date.parse(a.created_at) || b.id - a.id
+            );
+            for (const deployment of ordered) {
+              const { data: statuses } = await github.rest.repos.listDeploymentStatuses({
+                ...context.repo, deployment_id: deployment.id, per_page: 100,
+              });
+              if (statuses.length > 0 && newest(statuses).state === 'success') {
+                core.setOutput('sha', deployment.sha);
+                return;
+              }
+            }
+            if (deployments.length === 0) {
+              core.warning('No production deployment exists yet; validating against main.');
+              core.setOutput('sha', 'main');
+              return;
+            }
+            throw new Error('No succeeded production deployment found; refusing to guess validator version.');
+      - name: Check out the validator running in production
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.production.outputs.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Read the Node.js release of the web image
+        id: node_release
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          version=$(python3 deploy/pinned_image.py web/Dockerfile node --stage base --release)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Set up Node.js
+        id: node
+        if: ${{ !cancelled() && steps.node_release.outcome == 'success' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.node_release.outputs.version }}
+          package-manager-cache: false
+      - name: Check out incoming content into an isolated directory
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: incoming
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          persist-credentials: false
+      - name: Refuse changes outside content/ or hand-committed bundle.json
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -e incoming/content/bundle.json ]]; then
+            echo '::error::content/bundle.json is built automatically and must not be committed.'
+            exit 1
+          fi
+          if [[ $EVENT_NAME == pull_request ]]; then
+            bad=$(git -C incoming diff --name-only "$BASE_SHA"...HEAD | grep -v '^content/' || true)
+            if [[ -n $bad ]]; then
+              echo "::error::Pull requests to content may only change files under content/: $bad"
+              exit 1
+            fi
+          fi
+      - name: Install validator dependencies and stage compiled bundle
+        run: |
+          set -euo pipefail
+          npm --prefix web ci --ignore-scripts
+          stage="$RUNNER_TEMP/package"
+          mkdir -p "$stage"
+          npm --prefix web run check:content -- "$PWD/incoming/content" --out "$stage/bundle.json"
+          if [[ -d incoming/content/media ]]; then cp -R incoming/content/media "$stage/media"; fi
+          if [[ -f incoming/content/indexnow-key.txt ]]; then cp incoming/content/indexnow-key.txt "$stage/indexnow-key.txt"; fi
+      - name: Hand the compiled package to publish
+        id: package
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: content-package-${{ github.sha }}
+          path: ${{ runner.temp }}/package
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  publish:
+    name: Publish content package
+    needs: validate
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: content-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    env:
+      PACKAGE_ARTIFACT: ${{ needs.validate.outputs.package }}
+    steps:
+      - name: Check out publish helper from production
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.production-sha }}
+          path: tools
+          sparse-checkout: scripts/publish_content.py
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Check out content branch history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/content
+          path: history
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the artifact that validate uploaded
+        run: '[[ $PACKAGE_ARTIFACT =~ ^[0-9]+$ ]]'
+      - name: Download the compiled package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ env.PACKAGE_ARTIFACT }}
+          path: ${{ runner.temp }}/package
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          digest-mismatch: error
+      - name: Pack and publish checksummed content package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          python3 tools/scripts/publish_content.py \
+            --package "$RUNNER_TEMP/package" \
+            --history history \
+            --repo "$REPO" \
+            --commit "$COMMIT_SHA" \
+            --run-number "$RUN_NUMBER"

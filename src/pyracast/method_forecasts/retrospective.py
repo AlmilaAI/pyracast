@@ -17,7 +17,6 @@ from pyracast.db import violated_constraint
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_METER_DAYS
 from pyracast.hosted_weather.plan import SINGLE_RUNS_FROM
-from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.metering.subscriptions import expected_meter_delivery_days
@@ -64,12 +63,12 @@ from .models import (
     UnitOutcome,
     UnitStatus,
 )
+from .renewal_inputs import region_point, weather_points
 from .retrospective_freshness import Slot as Slot
 from .retrospective_freshness import SlotAssessment, SlotState, classify_slots
 from .runtime import lock_plant_for_forecast
 from .weather_authority import lock_weather_operator
 from .weather_history_eligibility import method_served_at_approved_location
-from .weather_history_state import active_feeds
 
 if TYPE_CHECKING:
     from django_stubs_ext import WithAnnotations
@@ -614,7 +613,7 @@ def missing_work(plant: Plant, now: datetime) -> PlannedWork | None:
     if latest_inputs(plant, now, automatic=True) != (facts, capacity):
         return None
     if not (days := _days_to_calculate(selection, selection.period)) or not _weather_is_in(
-        plant.region
+        plant.region, now
     ):
         return None
     missing = [item for item in days if item.state == SlotState.ABSENT]
@@ -710,16 +709,9 @@ def _days_to_renew(plant: Plant, days: list[SlotAssessment]) -> list[SlotAssessm
     ]
 
 
-def _weather_is_in(region: Region) -> bool:
-    return (
-        active_feeds()
-        .filter(
-            latitude=coordinate_decimal(region.latitude),
-            longitude=coordinate_decimal(region.longitude),
-            entry_complete_at__isnull=False,
-        )
-        .exists()
-    )
+def _weather_is_in(region: Region, now: datetime) -> bool:
+    point = region_point(region)
+    return weather_points(now, point=point).get(point, False)
 
 
 def _production_is_arriving(selection: Selection, newest: date) -> bool:
