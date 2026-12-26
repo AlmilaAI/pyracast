@@ -91,6 +91,7 @@ locals {
     watchdog_step     = { event = "pyracast_watchdog_step_failed", description = "One watchdog check could not run; the line names the step." }
     release_blocked   = { event = "pyracast_release_blocked", description = "A release keeps the site in maintenance and the host cannot recover it by itself, or has for more than 30 minutes.", label = "recovery", label_title = "State" }
     host              = { event = "pyracast_host_capacity", description = "The VM has less than 15 percent disk space or 10 percent available memory." }
+    reboot_required   = { event = "pyracast_reboot_required", description = "The host has needed a reboot for more than seven days; the line gives days.", rate_limit = "86400s" }
     certificate       = { event = "pyracast_certificate_expiring", description = "The origin certificate has less than a quarter of its lifetime left, so its renewal is failing." }
     secrets           = { event = "pyracast_secrets_failed", description = "The runtime secret helper could not prepare a release's environment files; the line names the category." }
     origin_pull       = { event = "pyracast_origin_pull_unenforced", description = "Origin pulls are required, but port 443 no longer refuses a handshake without the edge's certificate." }
@@ -314,6 +315,7 @@ resource "google_monitoring_alert_policy" "security" {
     authorization_refusals = { signal = "authorization_denied", threshold = 30, description = "Signed-in accounts were refused more than 30 times within ten minutes. Inspect the pyracast.security lines for the accounts, views and workspaces involved." }
     csrf_refusals          = { signal = "csrf_refused", threshold = 10, description = "Signed-in requests failed the CSRF check more than 10 times within ten minutes. Inspect the pyracast.security lines and the client addresses involved." }
     invitation_limits      = { signal = "invitation_limited", threshold = 10, description = "Invitation budgets refused more than 10 invitations within ten minutes. Inspect the pyracast.security lines for the senders and workspaces involved." }
+    mail_budgets           = { signal = "mail_budget_reached", threshold = 0, description = "A shared hourly or daily mail budget (sign-up codes or invitations from workspaces without an approved plant) was reached. Inspect the pyracast.security lines for scope, reason and workspace." }
     proxy_headers          = { signal = "invalid_proxy_headers", threshold = 0, description = "A request reached the API with proxy headers it does not trust. Inspect the gateway configuration and the peer address in the pyracast.security line." }
     admin_factor           = { signal = "admin_mfa_provisioned", threshold = 0, description = "An operator provisioned a platform administrator's second factor. Confirm the change was planned." }
     support_entries        = { signal = "support_entered", threshold = 0, description = "The platform administrator opened one or more customer workspaces. Confirm they were planned; the console's Support visits lists each visit and its reason." }

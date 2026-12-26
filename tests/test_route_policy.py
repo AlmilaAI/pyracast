@@ -58,10 +58,11 @@ TENANT = "api/tenants/<int:tenant_id>/"
 REGION = TENANT + "regions/<int:region_id>/"
 PLANT = REGION + "plants/<int:plant_id>/"
 PUBLIC, ACCOUNT, MEMBER, ADMIN, PERSONAL = "public", "account", "member", "admin", "personal"
-FORECAST, DAYS, IMPORT, SUBMISSION, PLANT_SEARCH, INVITATION = (
+FORECAST, DAYS, IMPORT, REFUSED_ROWS, SUBMISSION, PLANT_SEARCH, INVITATION = (
     "forecast",
     "days",
     "production_import",
+    "refused_rows",
     "submission",
     "plant_search",
     "invitation",
@@ -135,7 +136,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     PLANT + "production/imports/<int:job_id>/answers/": {"POST": (ADMIN, IMPORT)},
     PLANT + "production/imports/<int:job_id>/confirm/": {"POST": (ADMIN, IMPORT)},
     PLANT + "production/imports/<int:job_id>/cancel/": {"POST": (ADMIN, IMPORT)},
-    PLANT + "production/imports/<int:job_id>/refused.xlsx": {"GET": (ADMIN, None)},
+    PLANT + "production/imports/<int:job_id>/refused.xlsx": {"GET": (ADMIN, REFUSED_ROWS)},
     PLANT + "regime/": {"POST": (ADMIN, None)},
 }
 ROLES = ("anonymous", "outsider", "platform_admin", "viewer", "workspace_admin")

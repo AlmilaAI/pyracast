@@ -303,8 +303,13 @@ def test_each_alerted_event_has_its_own_policy_and_the_existing_keys_keep_their_
         'notification_rate_limit { period = lookup(each.value, "rate_limit", "3600s") }' in policy
     )
     rates = alert_rates()
+    expected_rates = {
+        "steps_waiting": "14400s",
+        "delivery": "14400s",
+        "reboot_required": "86400s",
+    }
     assert {key: rates.get(key, "3600s") for key in alerts} == {
-        key: "14400s" if key in ("steps_waiting", "delivery") else "3600s" for key in alerts
+        key: expected_rates.get(key, "3600s") for key in alerts
     }
     assert '"${each.value.event}: ${each.value.description} ' in policy
     assert "alert_policy_per_event" not in monitoring()
@@ -512,7 +517,11 @@ def test_steps_waiting_page_through_their_own_policy_at_most_every_four_hours(
         "steps_waiting"
     ]
     assert operations_alerts()["delivery"] == "pyracast_delivery_unhealthy"
-    assert alert_rates() == {"steps_waiting": "14400s", "delivery": "14400s"}
+    assert alert_rates() == {
+        "steps_waiting": "14400s",
+        "delivery": "14400s",
+        "reboot_required": "86400s",
+    }
     assert 'period = lookup(each.value, "rate_limit", "3600s")' in policy
 
 

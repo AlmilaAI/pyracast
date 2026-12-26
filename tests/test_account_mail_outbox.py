@@ -612,3 +612,213 @@ def test_a_code_claimed_after_its_expiry_is_skipped_and_erased(transport: type[T
     row.refresh_from_db()
     assert (row.status, row.last_error, row.sealed_code) == ("skipped", "expired", "")
     assert transport.sent == []
+
+
+def test_signup_codes_keep_within_their_shared_hourly_and_daily_budgets_and_raise_an_alarm(
+    transport: type[Transport],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    import logging
+
+    from pyracast.accounts.audit import logger as security_logger
+    from pyracast.accounts.mail_intents import enqueue_mail
+    from pyracast.accounts.models import OutboundMail, OutboundMailKind, OutboundMailStatus
+    from pyracast.notifications.outbox import send_outbound_mail
+    from tests.support.outbox import pending_mail_ids
+
+    monkeypatch.setattr(security_logger, "handlers", [caplog.handler])
+    monkeypatch.setattr(security_logger, "propagate", False)
+    caplog.set_level(logging.INFO, logger="pyracast.security")
+
+    now = timezone.now()
+    for index in range(64):
+        enqueue_mail(
+            OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,
+            f"signup-{index}@example.com",
+            language="en",
+            code="ABCD-1234",
+            now=now,
+            expires_at=now + timedelta(minutes=10),
+        )
+    ids = pending_mail_ids(now)
+    start = Barrier(4)
+
+    def work(share: list[int]) -> int:
+        close_old_connections()
+        try:
+            start.wait(timeout=10)
+            return sum(send_outbound_mail(mail_id, now) for mail_id in share)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(4) as pool:
+        sent = sum(pool.map(work, [ids[part::4] for part in range(4)]))
+
+    assert (sent, len(transport.sent)) == (60, 60)
+    skipped = OutboundMail.objects.filter(
+        kind=OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP, status=OutboundMailStatus.SKIPPED
+    )
+    assert skipped.count() == 4
+    assert set(skipped.values_list("last_error", flat=True)) == {"budget_exhausted"}
+    alarms = [
+        json.loads(record.message)
+        for record in caplog.records
+        if record.name == "pyracast.security"
+        and json.loads(record.message)["event"] == "mail_budget_reached"
+    ]
+    assert alarms
+    assert alarms[0]["scope"] == "signup_code"
+    assert alarms[0]["reason"] == "hourly"
+
+    # Existing account holder codes (reset, sign-in, address change) stay outside the signup cap.
+    existing = member()
+    assert request_reset(0, existing.email).status_code == 401
+    assert deliver_mail() == 1
+    assert transport.sent[-1].to == [existing.email]
+
+    # Across earlier hours in the same day, the daily ceiling of 300 holds too.
+    OutboundMail.objects.bulk_create(
+        OutboundMail(
+            kind=OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,
+            recipient=f"earlier-{index}@example.com",
+            language="en",
+            status=OutboundMailStatus.SENT,
+            created_at=now - timedelta(hours=3),
+            available_at=now - timedelta(hours=3),
+            expires_at=now - timedelta(hours=2),
+            transmit_started_at=now - timedelta(hours=3),
+            finished_at=now - timedelta(hours=3),
+        )
+        for index in range(240)
+    )
+    caplog.clear()
+    later = now + timedelta(hours=2)
+    enqueue_mail(
+        OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,
+        "daily-over@example.com",
+        language="en",
+        code="ABCD-1234",
+        now=later,
+        expires_at=later + timedelta(minutes=10),
+    )
+    assert deliver_mail(later) == 0
+    row = OutboundMail.objects.get(recipient="daily-over@example.com")
+    assert (row.status, row.last_error) == ("skipped", "budget_exhausted")
+    daily_alarms = [
+        json.loads(record.message)
+        for record in caplog.records
+        if record.name == "pyracast.security"
+        and json.loads(record.message)["event"] == "mail_budget_reached"
+    ]
+    assert daily_alarms == [
+        {
+            "client_ip": None,
+            "event": "mail_budget_reached",
+            "reason": "daily",
+            "scope": "signup_code",
+            "user_id": None,
+        }
+    ]
+
+
+def test_signup_and_resend_answer_alike_when_the_signup_code_budget_is_spent(
+    transport: type[Transport], clock: Clock
+) -> None:
+    from pyracast.accounts.models import OutboundMail, OutboundMailKind, OutboundMailStatus
+
+    now = timezone.now()
+    OutboundMail.objects.bulk_create(
+        OutboundMail(
+            kind=OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,
+            recipient=f"spent-{index}@example.com",
+            language="en",
+            status=OutboundMailStatus.SENT,
+            created_at=now - timedelta(minutes=10),
+            available_at=now - timedelta(minutes=10),
+            expires_at=now,
+            transmit_started_at=now - timedelta(minutes=10),
+            finished_at=now - timedelta(minutes=10),
+        )
+        for index in range(60)
+    )
+    taken = registered("taken@example.com")
+    fresh_client, known_client = visitor(0), visitor(1)
+    fresh_signup = signup(fresh_client, {"company_name": "Fresh Co", "email": "fresh@example.com"})
+    known_signup = signup(known_client, {"company_name": "Known Co", "email": taken.email})
+    assert (fresh_signup.status_code, fresh_signup.json()) == (
+        known_signup.status_code,
+        known_signup.json(),
+    )
+    assert fresh_signup.status_code == 401
+    deliver_mail()
+    assert OutboundMail.objects.get(recipient="fresh@example.com").status == "skipped"
+    assert [m.to for m in transport.sent] == [[taken.email]]
+
+    clock.advance(61)
+    fresh_resend, known_resend = resend_answers(fresh_client, known_client)
+    assert fresh_resend == known_resend
+    assert fresh_resend[0] == 200
+
+
+def test_one_network_address_shares_a_daily_limit_for_registration_and_resending_alike(
+    transport: type[Transport], clock: Clock
+) -> None:
+    from pyracast.accounts.models import OutboundMail
+
+    taken = registered("taken@example.com")
+    client = visitor(0)
+    # Mix registrations and resends from one IP across hours until the daily IP limit (30) is spent.
+    queued = 0
+    for hour, resends_each in ((0, (3, 3, 3, 3, 3)), (1, (3, 3, 1))):
+        if hour:
+            clock.advance(3601)
+        for index, resends in enumerate(resends_each):
+            first = visitor(0)
+            assert (
+                signup(
+                    first,
+                    {
+                        "company_name": f"Co {hour}-{index}",
+                        "email": f"u-{hour}-{index}@example.com",
+                    },
+                ).status_code
+                == 401
+            )
+            queued += 1
+            for _ in range(resends):
+                clock.advance(61)
+                assert submit(first, RESEND, {}).status_code == 200
+                queued += 1
+    assert queued == 30
+    assert OutboundMail.objects.count() == 30
+
+    # In the next hour (hourly signup limit clear), both unknown and known addresses answer alike
+    # and queue no further mail while the daily per-IP budget is spent.
+    clock.advance(3601)
+    fresh_client, known_client = visitor(0), visitor(0)
+    fresh_answer = signup(
+        fresh_client, {"company_name": "Fresh Co", "email": "fresh-over@example.com"}
+    )
+    known_answer = signup(known_client, {"company_name": "Known Co", "email": taken.email})
+    assert (fresh_answer.status_code, fresh_answer.json()) == (
+        known_answer.status_code,
+        known_answer.json(),
+    )
+    assert OutboundMail.objects.count() == 30
+
+    # A second network address can still register normally.
+    other = visitor(1)
+    assert (
+        signup(other, {"company_name": "Other Co", "email": "other@example.com"}).status_code == 401
+    )
+    assert OutboundMail.objects.filter(recipient="other@example.com").exists()
+
+    # After 24 hours, the first network address can register again.
+    clock.advance(24 * 3600)
+    assert (
+        signup(client, {"company_name": "Next Day", "email": "nextday@example.com"}).status_code
+        == 401
+    )
+    assert OutboundMail.objects.filter(recipient="nextday@example.com").exists()

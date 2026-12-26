@@ -85,6 +85,8 @@ services:
       TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_STORAGE: /data/acme.json
       TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_HTTPCHALLENGE_ENTRYPOINT: web
       ORIGIN_PULL: ${ORIGIN_PULL:-off}
+      # The 32 MiB /tmp tmpfs counts against mem_limit (128 MiB), leaving headroom above 64 + 32 MiB.
+      GOMEMLIMIT: 64MiB
     volumes:
       - ${GATEWAY_ROUTES:-./routes.yml}:/etc/traefik/dynamic/routes.yml:ro
       - ${ORIGIN_PULL_CA:-./origin-pull-off.pem}:/etc/traefik/origin-pull-ca.pem:ro

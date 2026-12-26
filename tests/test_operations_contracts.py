@@ -737,6 +737,29 @@ def test_each_router_admits_its_largest_body_and_the_smoke_probes_one_byte_over(
     assert probed == {(router, body_limit(router) + 1) for router in routers()}
 
 
+def test_the_gateway_buffers_bodies_on_disk_under_its_memory_limit() -> None:
+    gateway = compose_services()["gateway"]
+    mem_limit_mib = int(gateway["mem_limit"].removesuffix("m"))
+    gomemlimit = gateway["environment"]["GOMEMLIMIT"]
+    assert gomemlimit.endswith("MiB")
+    gomemlimit_mib = int(gomemlimit.removesuffix("MiB"))
+    tmpfs_sizes = [
+        int(match[1]) for mount in gateway["tmpfs"] if (match := re.search(r"size=(\d+)m\b", mount))
+    ]
+    assert len(tmpfs_sizes) == len(gateway["tmpfs"])
+    assert tmpfs_sizes
+    assert gomemlimit_mib + sum(tmpfs_sizes) < mem_limit_mib
+
+    buffering_limits = [
+        middleware(name)["buffering"]["memRequestBodyBytes"]
+        for router in routers().values()
+        for name in router["middlewares"]
+        if "buffering" in middleware(name)
+    ]
+    assert buffering_limits
+    assert all(0 < limit <= 65536 for limit in buffering_limits)
+
+
 def test_ci_job_names_apply_matrix_include_and_exclude() -> None:
     jobs = {
         "scientific": {

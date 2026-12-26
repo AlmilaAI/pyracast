@@ -107,6 +107,7 @@ class Host:
         self.last_release_block = root / "last-release-block.json"
         self.meminfo = root / "meminfo"
         self.meminfo.write_text("MemTotal: 100 kB\nMemAvailable: 50 kB\n")
+        self.reboot_required = root / "reboot-required"
         self.free = {"/": 50, "/var/lib/pyracast": 50}
         self.unit = "active"
         self.snapshots = [HEALTHY]
@@ -302,6 +303,7 @@ def watched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
     monkeypatch.setattr(host, "LAST_RELEASE_BLOCK", fake.last_release_block, raising=False)
     monkeypatch.setattr(watchdog, "DELIVERY_CHECKED", fake.delivery_checked)
     monkeypatch.setattr(watchdog, "MEMINFO", fake.meminfo)
+    monkeypatch.setattr(watchdog, "REBOOT_REQUIRED", fake.reboot_required)
     monkeypatch.setattr(watchdog, "report", fake.report)
     monkeypatch.setattr(subprocess, "run", fake.run)
     monkeypatch.setattr(
@@ -2533,3 +2535,29 @@ def test_an_unreadable_report_with_waiting_steps_reports_only_the_delivery_failu
     assert watched.details("pyracast_delivery_unhealthy") == [
         {"outcome": "unreadable", "exit_status": 1, "checks": "unreadable"}
     ]
+
+
+@pytest.mark.parametrize(
+    ("age", "expected"),
+    [
+        pytest.param(None, [], id="no-marker"),
+        pytest.param(6.9 * DAY, [], id="within-seven-days"),
+        pytest.param(7.5 * DAY, [("WARNING", {"days": 7.5})], id="over-seven-days"),
+    ],
+)
+def test_a_host_reboot_pending_for_over_seven_days_is_reported(
+    watched: Host, age: float | None, expected: list[tuple[str, dict[str, object]]]
+) -> None:
+    if age is not None:
+        watched.reboot_required.write_text("*** System restart required ***\n")
+        stamp = time.time() - age
+        os.utime(watched.reboot_required, (stamp, stamp))
+
+    assert watchdog.main() == 0
+    reported = [
+        (severity, details)
+        for event, severity, details in watched.events
+        if event == "pyracast_reboot_required"
+    ]
+    assert reported == expected
+    assert watched.heartbeat() == {"state": "ok"}

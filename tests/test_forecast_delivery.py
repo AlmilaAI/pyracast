@@ -31,12 +31,15 @@ from pyracast.outreach import forecast_delivery
 from pyracast.outreach.forecast_delivery import turn_off_tonight, turn_on_again
 from pyracast.outreach.models import Offer, OfferState, OutreachMail
 from pyracast.outreach.offer_operations import OfferAnswer
+from pyracast.outreach.offers import regions_of
 from pyracast.outreach.waiting import waiting, waiting_lines
 from pyracast.outreach.waiting_mail import tell_what_waits
 from pyracast.plants.models import MethodIssue, Plant
 from pyracast.plants.urls import urlpatterns as plant_routes
 from pyracast.regions.delivery import forecasts_off_since, last_shown_day
-from pyracast.regions.models import AuditAction, AuditEvent, Region
+from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
+from pyracast.regions.operations import approve_location_change, request_location_change
+from pyracast.regions.review import set_review_status
 from pyracast.trash import trash_region
 from tests.support.api import verified_admin
 from tests.support.concurrency import behind_open_transaction
@@ -415,6 +418,56 @@ def test_a_yes_that_fits_two_plants_turns_none_on_and_asks_which(plant: Morning)
     assert asked() == [other.system.region.pk]
     Plant.objects.filter(pk=plant.facts.plant_id).update(name="Göl GES")
     assert asked() == []
+
+
+def test_a_typed_offer_matches_only_plants_that_were_ever_approved(plant: Morning) -> None:
+    offer = offer_of(plant, typed=True)
+    stop(plant)
+    other_tenant = Tenant.objects.create(name=OFFER.legal_name)
+    pending_region = Region.objects.create(
+        tenant=other_tenant,
+        name="Pending",
+        latitude=38.0,
+        longitude=29.0,
+        timezone="Europe/Istanbul",
+    )
+    pending_plant = Plant.objects.create(region=pending_region, name=offer.plant_name)
+    plant.at(at("11:00", TOMORROW))
+
+    assert regions_of(offer) == [plant.system.region.pk]
+    answer(plant.system.admin, offer.mail, OfferAnswer.ACCEPTED, TOMORROW)
+
+    assert region_of(plant).delivery_ends_at is None
+    linked = sent_offer(pending_plant, plant.system.admin, SLOT, state=OfferState.OPEN)
+    assert regions_of(linked) == [pending_region.pk]
+
+
+@pytest.mark.parametrize("state", ["suspended", "moved"])
+def test_a_typed_offer_still_matches_a_suspended_or_moved_plant(plant: Morning, state: str) -> None:
+    offer = offer_of(plant, typed=True)
+    stop(plant)
+    region = region_of(plant)
+    if state == "suspended":
+        set_review_status(region, RegionStatus.SUSPENDED)
+    else:
+        move = request_location_change(
+            Member(plant.system.member),
+            region.pk,
+            plant.system.tenant.pk,
+            expected_revision=region.revision,
+            latitude=39.0,
+            longitude=35.0,
+        )
+        approve_location_change(plant.system.admin, move.pk, expected_revision=region.revision)
+        region.refresh_from_db()
+        assert region.status == RegionStatus.PENDING
+        assert region.approved_revision is None
+    plant.at(at("11:00", TOMORROW))
+
+    assert regions_of(offer) == [region.pk]
+    answer(plant.system.admin, offer.mail, OfferAnswer.ACCEPTED, TOMORROW)
+
+    assert region_of(plant).delivery_ends_at is None
 
 
 def test_the_yes_of_another_plant_or_of_a_period_that_is_over_brings_nothing_back(

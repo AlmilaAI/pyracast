@@ -70,6 +70,8 @@ UNREADABLE = "unreadable"
 STEPS_WAITING = "steps_waiting_for_platform_admin"
 DELIVERY_CHECKED = Path("/var/lib/pyracast/delivery-checked")
 MEMINFO = Path("/proc/meminfo")
+REBOOT_REQUIRED = Path("/var/run/reboot-required")
+REBOOT_REQUIRED_WARNING_SECONDS = 7 * 86400
 # Traefik renews at one third of the lifetime; below a quarter its renewal has failed for days.
 CERTIFICATE_WARNING_FRACTION = 0.25
 ORIGIN_PULL_WAIT_SECONDS = 5.0
@@ -282,6 +284,16 @@ def check_rehearsal() -> None:
     mark = status.get("mark") if status.get("status") in ("passed", "scheduled") else None
     if host.minimum_age(mark) > host.REHEARSAL_MAX_AGE_SECONDS:
         report("pyracast_rehearsal_unhealthy", "WARNING", state="overdue")
+
+
+def check_reboot_required() -> None:
+    try:
+        modified = REBOOT_REQUIRED.stat().st_mtime
+    except FileNotFoundError:
+        return
+    age = time.time() - modified
+    if age > REBOOT_REQUIRED_WARNING_SECONDS:
+        report("pyracast_reboot_required", "WARNING", days=round(age / 86400, 1))
 
 
 @dataclass(frozen=True)
@@ -786,6 +798,7 @@ def supervise(run: Run, release: Path) -> dict[str, object]:
         return {"state": "blocked"}
     run.step("backup_age", check_backup_age)
     run.step("rehearsal", check_rehearsal)
+    run.step("reboot_required", check_reboot_required)
     unit = run.step("unit", unit_state, run)
     if unit != "active":
         if unit in STOPPED_UNIT_STATES:

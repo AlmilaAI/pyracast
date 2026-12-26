@@ -162,6 +162,15 @@ class Region(models.Model):
         return self.name
 
 
+def approved_workspace_ids() -> models.QuerySet[Region, int]:
+    """Workspaces with an active plant approved at its current revision."""
+    return (
+        Region.objects.active()
+        .filter(approved_at_current_revision())
+        .values_list("tenant_id", flat=True)
+    )
+
+
 def purge_due() -> Expression:
     """When a trashed region's purge is due; null for a region in use. PostgreSQL's GREATEST
     ignores a null `purge_not_before`."""

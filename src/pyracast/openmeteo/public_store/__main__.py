@@ -1,8 +1,8 @@
 import json
-import resource
 import sys
 from datetime import datetime
 
+from pyracast.background.child import limit_child
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import CHILD_SECONDS
 from pyracast.openmeteo.public_store.named_run import read_named_run
@@ -12,12 +12,7 @@ from pyracast.openmeteo.series import Model, Point
 # A reading takes 0.3 GB of address space, of which 70 MB are in use.
 _ADDRESS_SPACE_BYTES = 512 * 1024 * 1024
 
-for kind, limit in (
-    (resource.RLIMIT_AS, _ADDRESS_SPACE_BYTES),
-    (resource.RLIMIT_CPU, CHILD_SECONDS),
-    (resource.RLIMIT_CORE, 0),
-):
-    resource.setrlimit(kind, (limit, limit))
+limit_child(address_space_bytes=_ADDRESS_SPACE_BYTES, cpu_seconds=CHILD_SECONDS)
 order = json.load(sys.stdin)
 try:
     with store_client() as client:

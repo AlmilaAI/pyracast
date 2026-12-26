@@ -1,9 +1,10 @@
 import hashlib
 import math
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from allauth.account.models import EmailAddress
 from django.conf import settings
@@ -62,6 +63,19 @@ RESEND = InvitationBudget("resend", timedelta(minutes=1), 1)
 SENDER_DAILY = InvitationBudget("sender", timedelta(days=1), 50)
 RECIPIENT_WORKSPACE_DAILY = InvitationBudget("recipient_workspace", timedelta(days=1), 3)
 RECIPIENT_DAILY = InvitationBudget("recipient", timedelta(days=1), 6)
+UNAPPROVED_HOURLY = InvitationBudget("unapproved_hourly", timedelta(hours=1), 20)
+UNAPPROVED_DAILY = InvitationBudget("unapproved_daily", timedelta(days=1), 100)
+
+type ApprovedWorkspaces = Callable[[], QuerySet[Any, int]]
+_approved_workspaces: list[ApprovedWorkspaces] = []
+
+
+def register_approved_workspaces(lookup: ApprovedWorkspaces) -> None:
+    _approved_workspaces[:] = [lookup]
+
+
+def _approved_workspace_ids() -> QuerySet[Any, int]:
+    return _approved_workspaces[0]()
 
 
 @dataclass(frozen=True)
@@ -163,9 +177,18 @@ def _seconds_until_free(
     return max(1, math.ceil((created_at + budget.window - now).total_seconds()))
 
 
-def _check_budgets(actor: User, tenant_id: int, email: str, now: datetime) -> None:
+def _check_budgets(
+    access: WorkspaceAccess, actor: User, tenant_id: int, email: str, now: datetime
+) -> None:
+    approved_ids = _approved_workspace_ids()
+    exempt = isinstance(access, Platform) or approved_ids.filter(tenant_id=tenant_id).exists()
+    lock_keys = (
+        *(("unapproved",) if not exempt else ()),
+        f"sender:{actor.pk}",
+        f"recipient:{email}",
+    )
     with connection.cursor() as cursor:
-        for key in (f"sender:{actor.pk}", f"recipient:{email}"):
+        for key in lock_keys:
             cursor.execute(
                 "SELECT pg_advisory_xact_lock(%s, hashtext(%s))", [INVITATION_LOCK_SPACE, key]
             )
@@ -174,7 +197,7 @@ def _check_budgets(actor: User, tenant_id: int, email: str, now: datetime) -> No
     from_workspace = to_address.filter(tenant_id=tenant_id)
     # An invitation whose mail failed or may not have arrived can be reissued at once; the longer
     # budgets still count it.
-    budgets = (
+    budgets: list[tuple[InvitationBudget, QuerySet[WorkspaceInvitation]]] = [
         (WORKSPACE_HOURLY, invitations.filter(tenant_id=tenant_id)),
         (
             RESEND,
@@ -187,8 +210,18 @@ def _check_budgets(actor: User, tenant_id: int, email: str, now: datetime) -> No
         ),
         (SENDER_DAILY, invitations.filter(created_by=actor)),
         (RECIPIENT_WORKSPACE_DAILY, from_workspace),
-        (RECIPIENT_DAILY, to_address),
-    )
+    ]
+    if not exempt:
+        unapproved = invitations.exclude(tenant_id__in=approved_ids).exclude(
+            created_by__in=platform_accounts()
+        )
+        budgets.extend(
+            (
+                (RECIPIENT_DAILY, unapproved.filter(email=email)),
+                (UNAPPROVED_HOURLY, unapproved),
+                (UNAPPROVED_DAILY, unapproved),
+            )
+        )
     waits = {
         budget.reason: wait
         for budget, rows in budgets
@@ -197,6 +230,14 @@ def _check_budgets(actor: User, tenant_id: int, email: str, now: datetime) -> No
     if not waits:
         return
     reason = max(waits, key=waits.__getitem__)
+    if UNAPPROVED_DAILY.reason in waits or UNAPPROVED_HOURLY.reason in waits:
+        record_security_event(
+            SecurityEvent.MAIL_BUDGET_REACHED,
+            user_id=actor.pk,
+            tenant_id=tenant_id,
+            scope="unapproved_invitations",
+            reason="daily" if UNAPPROVED_DAILY.reason in waits else "hourly",
+        )
     record_security_event(
         SecurityEvent.INVITATION_LIMITED,
         user_id=actor.pk,
@@ -230,7 +271,7 @@ def invite_workspace_member(
     if Membership.objects.filter(tenant_id=tenant_id, user__email__iexact=email).exists():
         raise DomainError(ErrorCode.INVITATION_MEMBER_EXISTS)
     now = timezone.now()
-    _check_budgets(actor, tenant_id, email, now)
+    _check_budgets(access, actor, tenant_id, email, now)
     replaced = Q(email=email) | Q(role=WorkspaceRole.ADMIN) if admin_role else Q(email=email)
     # Expired invitations are superseded too: one invitation per address stays open.
     WorkspaceInvitation.objects.filter(replaced, tenant_id=tenant_id).revoke(

@@ -1,10 +1,10 @@
-import sys
 from base64 import b64decode
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from pyracast.background.child import program
 from pyracast.openmeteo.public_store.child import answer_apart
 
 from ..runs import Road, Run, Source
@@ -14,8 +14,7 @@ MOST_SECONDS = 160.0
 MOST_ICON_SECONDS = 420.0
 # Loading the program comes on top of the time that it is given.
 _LOADING_SECONDS = 5
-# Isolated: neither the environment nor the working directory changes what it runs.
-PROGRAM = (sys.executable, "-I", "-m", __package__)
+PROGRAM = program(__package__)
 
 
 def most_seconds(source: Source) -> float:

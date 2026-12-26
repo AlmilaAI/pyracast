@@ -61,7 +61,7 @@ Per hour, on net injection A. B = KUDÜP corrected for operator instructions.
 | Unlicensed, transmission | 0.20 | 0.02 |
 | Unlicensed, distribution, pooled | 0.25 | 0.01 |
 
-A balance group does not reduce it.
+A balance group does not reduce it. The public pages take these figures from `web/src/lib/market-rules.ts`: change both.
 
 **Imbalance**, on the traded position:
 

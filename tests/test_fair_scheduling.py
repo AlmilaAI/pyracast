@@ -195,7 +195,7 @@ def test_duplicate_broker_publication_does_not_earn_extra_turns_or_skew_counters
     assert ServiceCursor.objects.get(workspace_id=system.tenant.pk).last_item_id == plant.pk
 
 
-def test_urgent_security_and_operational_mail_preempt_forecast_backlog_within_single_exchange(
+def test_waiting_account_codes_precede_forecasts_and_invitations_follow_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     delivery = ready()
@@ -215,17 +215,21 @@ def test_urgent_security_and_operational_mail_preempt_forecast_backlog_within_si
         now=SLOT,
         expires_at=SLOT + timedelta(minutes=5),
     )
-    runtime.dispatch_notifications(actor, OUTBOUND_MAIL.make_actor(broker), SLOT)
+    mail_actor = OUTBOUND_MAIL.make_actor(broker)
+    runtime.dispatch_notifications(actor, mail_actor, SLOT)
     names = [Message.decode(raw).actor_name for raw in broker.queues[actor.queue_name].queue]
-    assert names[50:53] == [OUTBOUND_MAIL.actor, OUTBOUND_MAIL.actor, REMINDER.actor]
-    for index, address in enumerate(["login@example.com", "guest@example.com"], 1):
-        runtime.deliver_notification(delivery.pk)
-        assert len(mail.outbox) == index
-        assert mail.outbox[-1].to == [address]
-        delivery.refresh_from_db()
-        assert (delivery.status, delivery.attempts) == ("pending", 0)
+    assert names[50:] == [REMINDER.actor, OUTBOUND_MAIL.actor]
     runtime.deliver_notification(delivery.pk)
-    assert len(mail.outbox) == 3
+    assert [message.recipients() for message in mail.outbox] == [
+        ["login@example.com"],
+        ["default@example.com"],
+    ]
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert runtime.publish_outbound_mail(mail_actor) == 1
+    invitation_mail = OutboundMail.objects.get(kind=OutboundMailKind.WORKSPACE_INVITATION)
+    runtime.deliver_outbound_mail(invitation_mail.pk)
+    assert mail.outbox[-1].to == ["guest@example.com"]
     broker.close()
 
 
@@ -324,4 +328,207 @@ def test_an_uncertain_urgent_exchange_never_starts_a_second_send(
     delivery.refresh_from_db()
     assert OutboundMail.objects.get().status == "uncertain"
     assert (delivery.status, delivery.attempts) == ("pending", 0)
+
+    enqueue_mail(
+        OutboundMailKind.LOGIN_CODE,
+        "login@example.com",
+        language="en",
+        code="654321",
+        now=SLOT,
+        expires_at=SLOT + timedelta(minutes=5),
+    )
+    enqueue_mail(
+        OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,
+        "signup@example.com",
+        language="en",
+        code="ABCD-1234",
+        now=SLOT,
+        expires_at=SLOT + timedelta(minutes=10),
+    )
+    signup = OutboundMail.objects.get(recipient="signup@example.com")
+    runtime.deliver_outbound_mail(signup.pk)
+    signup.refresh_from_db()
+    assert signup.status == "pending"
+
+
+def test_a_due_forecast_leaves_before_queued_signup_codes_and_invitations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.background.deadlines import PUBLISH_BATCH, QUEUE_DEPTH_LIMIT
+
+    delivery = ready()
+    monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: SLOT))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    assert REMINDER.priority < OUTBOUND_MAIL.priority
+    member = Membership.objects.get(role="admin")
+    invite_workspace_member(Member(member.user), member.tenant_id, "guest@example.com")
+    for index in range(10):
+        enqueue_mail(
+            OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,
+            f"person-{index}@example.com",
+            language="en",
+            code="ABCD-1234",
+            now=SLOT,
+            expires_at=SLOT + timedelta(minutes=10),
+        )
+    OutboundMail.objects.update(available_at=SLOT, expires_at=SLOT + timedelta(days=1))
+
+    # A queued invitation or sign-up code yields when a customer forecast is due.
+    invitation_mail = OutboundMail.objects.get(kind=OutboundMailKind.WORKSPACE_INVITATION)
+    signup_mail = OutboundMail.objects.filter(
+        kind=OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP
+    ).first()
+    assert signup_mail is not None
+    runtime.deliver_outbound_mail(invitation_mail.pk)
+    runtime.deliver_outbound_mail(signup_mail.pk)
+    assert not mail.outbox
+
+    # The due forecast leaves on the very first turn, ahead of every sign-up code and invitation.
+    runtime.deliver_notification(delivery.pk)
+    delivery.refresh_from_db()
+    assert delivery.status == "sent"
+    assert [message.recipients() for message in mail.outbox] == [["default@example.com"]]
+
+    # A waiting account-holder code goes first in a deferred outbound mail turn too.
+    enqueue_mail(
+        OutboundMailKind.LOGIN_CODE,
+        "holder@example.com",
+        language="en",
+        code="123456",
+        now=SLOT,
+        expires_at=SLOT + timedelta(minutes=5),
+    )
+    runtime.deliver_outbound_mail(signup_mail.pk)
+    assert [message.to for message in mail.outbox[-2:]] == [
+        ["holder@example.com"],
+        [signup_mail.recipient],
+    ]
+    runtime.deliver_outbound_mail(invitation_mail.pk)
+    assert len(mail.outbox) == 4
+
+    # Repeated publications of non-urgent mail stop below the queue ceiling so forecasts keep room.
+    broker = StubBroker()
+    try:
+        reminder_actor = REMINDER.make_actor(broker)
+        mail_actor = OUTBOUND_MAIL.make_actor(broker)
+        for index in range(PUBLISH_BATCH + 20):
+            enqueue_mail(
+                OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,
+                f"batch-{index}@example.com",
+                language="en",
+                code="ABCD-1234",
+                now=SLOT,
+                expires_at=SLOT + timedelta(hours=1),
+            )
+        for step in range(15):
+            runtime.publish_outbound_mail(mail_actor)
+            OutboundMail.objects.update(published_at=None)
+            assert broker.queues[reminder_actor.queue_name].qsize() < QUEUE_DEPTH_LIMIT, step
+        # With a new forecast due, the dispatcher still publishes it and holds back deferred mail.
+        from pyracast.notifications.models import NotificationDelivery
+
+        second = NotificationDelivery.objects.create(
+            schedule=delivery.schedule,
+            scheduled_for=SLOT + timedelta(days=1),
+            available_at=SLOT,
+            preparation_deadline=SLOT + timedelta(minutes=10),
+            region_revision=delivery.region_revision,
+        )
+        published = runtime.dispatch_notifications(reminder_actor, mail_actor, SLOT)
+        assert published == 1
+        tail = Message.decode(broker.queues[reminder_actor.queue_name].queue[-1])
+        assert (tail.actor_name, tail.args) == (REMINDER.actor, (second.pk,))
+    finally:
+        broker.close()
+
+
+def test_codes_that_keep_coming_never_hold_a_forecast_or_other_mail_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    delivery = ready()
+    monkeypatch.setattr(runtime, "datetime", SimpleNamespace(now=lambda _: SLOT))
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    for index in range(3):
+        enqueue_mail(
+            OutboundMailKind.LOGIN_CODE,
+            f"code-{index}@example.com",
+            language="en",
+            code="123456",
+            now=SLOT,
+            expires_at=SLOT + timedelta(minutes=5),
+        )
+    enqueue_mail(
+        OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,
+        "signup@example.com",
+        language="en",
+        code="ABCD-1234",
+        now=SLOT,
+        expires_at=SLOT + timedelta(minutes=10),
+    )
+
+    runtime.deliver_notification(delivery.pk)
+    runtime.deliver_outbound_mail(OutboundMail.objects.get(recipient="signup@example.com").pk)
+
+    assert [message.recipients() for message in mail.outbox] == [
+        ["code-0@example.com"],
+        ["default@example.com"],
+        ["code-1@example.com"],
+        ["signup@example.com"],
+    ]
+
+
+def test_a_code_that_expires_during_the_restore_check_is_never_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from datetime import UTC
+    from datetime import datetime as real_datetime
+    from threading import Event, Thread
+
+    from django.db import close_old_connections, connection, connections
+
+    now = real_datetime.now(UTC)
+    enqueue_mail(
+        OutboundMailKind.LOGIN_CODE,
+        "expiring@example.com",
+        language="en",
+        code="123456",
+        now=now - timedelta(seconds=1),
+        expires_at=now + timedelta(milliseconds=300),
+    )
+    code_mail = OutboundMail.objects.get(recipient="expiring@example.com")
+    locked, release = Event(), Event()
+
+    def hold_restore_table() -> None:
+        close_old_connections()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("BEGIN")
+                cursor.execute("LOCK TABLE orchestration_restorehold IN ACCESS EXCLUSIVE MODE")
+                locked.set()
+                release.wait(timeout=5)
+                cursor.execute("ROLLBACK")
+        finally:
+            connections.close_all()
+
+    holder = Thread(target=hold_restore_table)
+    holder.start()
+    assert locked.wait(timeout=5)
+
+    def release_after_expiry() -> None:
+        import time
+
+        time.sleep(0.5)
+        release.set()
+
+    releaser = Thread(target=release_after_expiry)
+    releaser.start()
+    try:
+        runtime.deliver_outbound_mail(code_mail.pk)
+    finally:
+        release.set()
+        holder.join(timeout=5)
+        releaser.join(timeout=5)
+
+    code_mail.refresh_from_db()
+    assert (code_mail.status, code_mail.last_error) == ("skipped", "expired")
     assert not mail.outbox
