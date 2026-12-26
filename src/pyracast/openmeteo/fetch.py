@@ -26,12 +26,9 @@ from .series import (
     HourWindow,
     Missing,
     Model,
-    ModelRun,
     ModelSeries,
     Point,
-    compare_runs,
     decode_forecast,
-    decode_metadata,
     stamp,
     validate_hour_count,
     validate_utc_hour,
@@ -39,29 +36,6 @@ from .series import (
 
 type _Weather = tuple[GridCell, tuple[HourValues, ...], tuple[Missing, ...]]
 type RunReader = Callable[[Model, Point, datetime, int], Mapping[str, object]]
-type _Observation = tuple[datetime | None, datetime | None]
-
-
-def fetch_newest(
-    access: Access,
-    model: Model,
-    point: Point,
-    window: HourWindow,
-    *,
-    now: Callable[[], datetime],
-    transport: httpx.BaseTransport | None = None,
-    meter: ExchangeMeter | None = None,
-) -> ModelSeries:
-    with open_client(transport, meter=meter) as client:
-        before, before_requests = _metadata(client, access, model, now, meter)
-        weather, record = _weather(
-            client, access, Endpoint.FORECAST, model, point, window, now, meter=meter
-        )
-        after, after_requests = _metadata(client, access, model, now, meter)
-    runs = tuple(compare_runs(domain, before[domain], after[domain]) for domain in model.domains)
-    return _series(
-        access, model, window, weather, (*before_requests, record, *after_requests), runs=runs
-    )
 
 
 def fetch_by_lead(
@@ -171,32 +145,6 @@ def fetch_from_files(
     return _series(access, model, window, weather, (record,), run=run)
 
 
-def _metadata(
-    client: httpx.Client,
-    access: Access,
-    model: Model,
-    now: Callable[[], datetime],
-    meter: ExchangeMeter | None,
-) -> tuple[dict[str, _Observation], tuple[RequestRecord, ...]]:
-    observations = {}
-    requests = []
-    for domain in model.domains:
-        path = f"/data/{domain}/static/meta.json"
-        payload, record = get_json(
-            client,
-            access,
-            Endpoint.FORECAST,
-            path,
-            (),
-            now,
-            meter=meter,
-            spec=ExchangeSpec(access.mode, Endpoint.FORECAST, ExchangeKind.METADATA, path, 0, 0),
-        )
-        observations[domain] = decode_metadata(payload)
-        requests.append(record)
-    return observations, tuple(requests)
-
-
 def weather_parameters(
     model: Model, point: Point, window: HourWindow, *, suffix: str, run: datetime | None
 ) -> tuple[datetime, tuple[tuple[str, str], ...]]:
@@ -264,11 +212,8 @@ def _series(
     weather: _Weather,
     requests: tuple[RequestRecord, ...],
     *,
-    runs: tuple[ModelRun, ...] | None = None,
     lead_days: int | None = None,
     run: datetime | None = None,
 ) -> ModelSeries:
     cell, hours, missing = weather
-    return ModelSeries(
-        model, access.mode, window, hours, cell, missing, requests, runs, lead_days, run
-    )
+    return ModelSeries(model, access.mode, window, hours, cell, missing, requests, lead_days, run)

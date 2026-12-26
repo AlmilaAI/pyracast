@@ -26,7 +26,6 @@ from pyracast.hosted_weather.models import (
 from pyracast.method_forecasts.weather_history_spending import background_allowance
 from pyracast.method_forecasts.weather_requests import (
     DatabaseExchangeMeter,
-    diagnostic_meter,
     fetch_outage_light,
 )
 from pyracast.openmeteo.access import configured_access
@@ -71,7 +70,7 @@ def test_a_refused_diagnostic_only_stops_diagnostics_on_that_endpoint(
     morning_version(morning)
     access = configured_access()
     spec = item_spec(kind)
-    meter = diagnostic_meter(access, timezone.now)
+    meter = DatabaseExchangeMeter(access, Usage.DIAGNOSTIC, timezone.now)
 
     def refused(request: httpx.Request) -> httpx.Response:
         morning.received.append(request)
@@ -198,7 +197,7 @@ def test_a_satellite_answer_that_the_key_is_unknown_refuses_the_credential(
 def test_a_failed_expiry_does_not_strand_later_receipts_or_reconciliation(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    meter = diagnostic_meter(configured_access(), timezone.now)
+    meter = DatabaseExchangeMeter(configured_access(), Usage.DIAGNOSTIC, timezone.now)
     first, second = (meter.prepare(item_spec("single_run"), AS_OF) for _ in range(2))
 
     def fail_first(token: UUID, clock: Callable[[], datetime]) -> None:

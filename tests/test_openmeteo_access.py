@@ -11,7 +11,7 @@ from deploy import host_contract, host_secrets
 from pyracast import settings as project_settings
 from pyracast.openmeteo.access import Mode, access_for, configured_access, paid_mode_problem
 from pyracast.openmeteo.client import HOSTS, Endpoint, OpenMeteoError
-from pyracast.openmeteo.fetch import fetch_newest
+from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model, Point
 from tests.support.openmeteo import (
     DEMO_KEY,
@@ -53,10 +53,11 @@ def test_configuration_selects_the_mode_and_hosts(
 def test_production_refuses_to_fetch_without_a_key(key: str) -> None:
     requests: list[httpx.Request] = []
     with pytest.raises(OpenMeteoError) as caught:
-        fetch_newest(
+        fetch_run(
             access_for(key, production=True),
             Model.ICON_GLOBAL,
             Point(39, 35),
+            FORECAST_START,
             HourWindow(FORECAST_START, FORECAST_END),
             now=clock,
             transport=recorder(requests),

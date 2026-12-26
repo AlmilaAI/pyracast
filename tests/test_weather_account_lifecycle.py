@@ -38,8 +38,8 @@ from pyracast.method_forecasts.weather_accounts import (
     update_weather_terms,
     weather_account,
 )
-from pyracast.method_forecasts.weather_requests import DatabaseExchangeMeter, diagnostic_meter
-from pyracast.openmeteo.access import Mode, access_for, configured_access
+from pyracast.method_forecasts.weather_requests import DatabaseExchangeMeter
+from pyracast.openmeteo.access import Mode, configured_access
 from pyracast.openmeteo.client import (
     Endpoint,
     ExchangeKind,
@@ -49,14 +49,11 @@ from pyracast.openmeteo.client import (
     get_json,
     open_client,
 )
-from pyracast.openmeteo.fetch import fetch_newest
-from pyracast.openmeteo.series import HourWindow, Model, Point
 from pyracast.orchestration.delivery_health import delivery_health
 from tests.support.concurrency import behind_held_statement
 from tests.support.delivery_health import alarm_count
 from tests.support.morning import REFERENCE, TICK, WINDOW, Morning, morning_version
 from tests.support.morning import morning as morning
-from tests.support.openmeteo import FORECAST_END, FORECAST_START, recorder
 from tests.support.weather_loads import AS_OF, DAY, HOUR, SECOND, WeatherScenario
 from tests.support.weather_loads import weather as weather
 
@@ -192,7 +189,7 @@ def test_limits_changed_after_reservation_cancel_and_refund_all_buckets(
 ) -> None:
     verify_terms(weather)
     opening(weather)
-    meter = diagnostic_meter(configured_access(), timezone.now)
+    meter = DatabaseExchangeMeter(configured_access(), Usage.DIAGNOSTIC, timezone.now)
     held = meter.prepare(DIAGNOSTIC, AS_OF)
     verify_terms(weather, forecast="2.5")
     with pytest.raises(OpenMeteoError, match="reservation_changed"):
@@ -215,7 +212,7 @@ def test_last_fraction_is_serialized_and_operations_keep_the_reserve(
 ) -> None:
     verify_terms(weather, "4.375", forecast="1.5")
     opening(weather)
-    meter = diagnostic_meter(configured_access(), timezone.now)
+    meter = DatabaseExchangeMeter(configured_access(), Usage.DIAGNOSTIC, timezone.now)
 
     def reserve() -> str:
         try:
@@ -246,7 +243,9 @@ def test_rate_limit_is_shared_and_a_service_delay_is_local(weather: WeatherScena
         pending.finish(outcome, AS_OF)
     assert account().rate_limited_until == AS_OF + 900 * SECOND
     with pytest.raises(OpenMeteoError, match="rate_limited"):
-        diagnostic_meter(configured_access(), timezone.now).prepare(DIAGNOSTIC, AS_OF)
+        DatabaseExchangeMeter(configured_access(), Usage.DIAGNOSTIC, timezone.now).prepare(
+            DIAGNOSTIC, AS_OF
+        )
     assert not WeatherIncident.objects.exists()
 
 
@@ -362,53 +361,6 @@ def test_guards_cover_offset_and_utc_month_end_even_under_verified_terms(
     assert not WeatherReceipt.objects.exists()
 
 
-@pytest.mark.parametrize("paid", [False, True])
-def test_diagnostics_charge_each_domain_on_both_sides_of_the_forecast(
-    weather: WeatherScenario, paid: bool
-) -> None:
-    requests: list[httpx.Request] = []
-    access = configured_access() if paid else access_for("", production=False)
-    if paid:
-        verify_terms(weather, metadata="0", forecast="1.7")
-        opening(weather)
-    meter = diagnostic_meter(access, timezone.now)
-    model = Model.GFS_GLOBAL
-    fetch_newest(
-        access,
-        model,
-        Point(39, 35),
-        HourWindow(FORECAST_START, FORECAST_END),
-        now=timezone.now,
-        transport=recorder(requests),
-        meter=meter,
-    )
-    assert len(requests) == 1 + 2 * len(model.domains)
-    assert WeatherReceipt.objects.filter(
-        service__mode=access.mode, status="settled"
-    ).count() == len(requests)
-    usage = WeatherUsage.objects.get()
-    assert usage.calls == len(requests)
-    assert usage.billed_weight == (Decimal("1.7") if paid else len(requests))
-    if not paid:
-        free = WeatherService.objects.get(mode=access.mode)
-        terms = free.active_terms
-        assert terms
-        with pytest.raises(IntegrityError), transaction.atomic():
-            WeatherTerms.objects.filter(pk=terms.pk).update(free_per_minute=len(requests))
-        terms.pk = None
-        terms.version += 1
-        terms.free_per_minute = len(requests)
-        terms.save(force_insert=True)
-        free.active_terms = terms
-        free.save(update_fields=["active_terms"])
-        spec = ExchangeSpec(
-            Mode.FREE, Endpoint.FORECAST, ExchangeKind.FORECAST, "/v1/forecast", 1, 24
-        )
-        with pytest.raises(OpenMeteoError, match="rate_limited"):
-            meter.prepare(spec, AS_OF)
-    assert weather.client.get(SETTINGS).status_code == 200
-
-
 def test_a_local_pause_preserves_the_next_scheduled_morning_check(morning: Morning) -> None:
     morning_version(morning)
     WeatherService.objects.filter(mode="paid").update(admission_paused=True)
@@ -425,7 +377,9 @@ def test_mixed_denials_keep_the_original_incident_scope_and_precision(
     weather: WeatherScenario, satellite_first: bool
 ) -> None:
     satellite = satellite_meter().prepare(SATELLITE, AS_OF)
-    diagnostic = diagnostic_meter(configured_access(), timezone.now).prepare(DIAGNOSTIC, AS_OF)
+    diagnostic = DatabaseExchangeMeter(configured_access(), Usage.DIAGNOSTIC, timezone.now).prepare(
+        DIAGNOSTIC, AS_OF
+    )
     satellite.before_send()
     diagnostic.before_send()
     first, second = (satellite, diagnostic) if satellite_first else (diagnostic, satellite)
@@ -443,7 +397,7 @@ def test_mixed_denials_keep_the_original_incident_scope_and_precision(
 def test_delayed_statement_includes_known_calls_and_later_adjustments(
     weather: WeatherScenario,
 ) -> None:
-    meter = diagnostic_meter(configured_access(), timezone.now)
+    meter = DatabaseExchangeMeter(configured_access(), Usage.DIAGNOSTIC, timezone.now)
     handle = meter.prepare(DIAGNOSTIC, AS_OF)
     handle.before_send()
     weather.clock.advance(HOUR)
@@ -465,7 +419,7 @@ def test_delayed_statement_includes_known_calls_and_later_adjustments(
 def test_non_operational_overrun_blocks_only_that_request_kind(
     weather: WeatherScenario, kind: str
 ) -> None:
-    meter = diagnostic_meter(configured_access(), timezone.now)
+    meter = DatabaseExchangeMeter(configured_access(), Usage.DIAGNOSTIC, timezone.now)
     forecast = DIAGNOSTIC
     metadata = ExchangeSpec(Mode.PAID, Endpoint.FORECAST, ExchangeKind.METADATA, "/meta", 0, 0)
     expensive, unrelated = (forecast, metadata) if kind == "forecast" else (metadata, forecast)
@@ -585,7 +539,7 @@ def test_invalid_pricing_and_duplicate_statements_leave_account_unchanged(
 def test_diagnostics_yield_at_reservation_and_arm_and_refund_expired_work(
     weather: WeatherScenario,
 ) -> None:
-    meter = diagnostic_meter(configured_access(), timezone.now)
+    meter = DatabaseExchangeMeter(configured_access(), Usage.DIAGNOSTIC, timezone.now)
     weather.clock.now = AS_OF.replace(hour=5, minute=29, second=59)
     pending = meter.prepare(DIAGNOSTIC, timezone.now())
     weather.clock.advance(SECOND)
@@ -714,7 +668,7 @@ def test_missing_request_shape_and_excess_cost_are_rejected_at_the_meter(
         return httpx.Response(200, json={}, headers={"X-RateLimit-Cost": "10001"})
 
     client_access = configured_access()
-    meter = diagnostic_meter(client_access, timezone.now)
+    meter = DatabaseExchangeMeter(client_access, Usage.DIAGNOSTIC, timezone.now)
     with open_client(httpx.MockTransport(answer), meter=meter) as client:
         with pytest.raises(ValueError, match="Missing exchange specification"):
             get_json(client, client_access, Endpoint.FORECAST, "/", (), timezone.now, meter=meter)

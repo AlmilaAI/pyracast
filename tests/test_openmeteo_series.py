@@ -1,54 +1,39 @@
 from datetime import UTC, datetime, timedelta, timezone
 
-import httpx
 import pytest
 
-from pyracast.openmeteo.access import Mode, access_for
-from pyracast.openmeteo.fetch import fetch_newest
 from pyracast.openmeteo.series import (
     VARIABLES,
     GridCell,
+    HourValues,
     HourWindow,
     Missing,
-    Model,
-    ModelSeries,
     Point,
     Variable,
+    decode_forecast,
 )
-from tests.support.openmeteo import body, clock, recorder, sample
+from tests.support.openmeteo import sample
 
 START = datetime(2026, 11, 30, tzinfo=UTC)
 
 
-def three_hours(answer: dict[str, object], requests: list[httpx.Request]) -> ModelSeries:
-    def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/v1/forecast":
-            return httpx.Response(200, json=answer)
-        return httpx.Response(200, content=body("meta-dwd_icon"))
-
-    return fetch_newest(
-        access_for("", production=False),
-        Model.ICON_GLOBAL,
-        Point(39, 35),
-        HourWindow(START, START + timedelta(hours=3)),
-        now=clock,
-        transport=recorder(requests, respond),
-    )
+def three_hours(
+    answer: dict[str, object],
+) -> tuple[GridCell, tuple[HourValues, ...], tuple[Missing, ...]]:
+    hour = timedelta(hours=1)
+    return decode_forecast(answer, HourWindow(START, START + 3 * hour), START + hour, "")
 
 
 def test_hour_starts_keep_the_preceding_hour_means_and_the_end_instants_together() -> None:
-    requests: list[httpx.Request] = []
-    result = three_hours(sample(), requests)
+    cell, hours, missing = three_hours(sample())
 
-    assert isinstance(result, ModelSeries)
-    assert result.mode == Mode.FREE
-    assert result.cell == GridCell(39.0, 35.0, 1147.0)
-    assert [(row.start.hour, row.end.hour) for row in result.hours] == [
+    assert cell == GridCell(39.0, 35.0, 1147.0)
+    assert [(row.start.hour, row.end.hour) for row in hours] == [
         (0, 1),
         (1, 2),
         (2, 3),
     ]
-    assert all(row.start.tzinfo == UTC and row.end.tzinfo == UTC for row in result.hours)
+    assert all(row.start.tzinfo == UTC and row.end.tzinfo == UTC for row in hours)
     assert [
         (
             row.values[Variable.SHORTWAVE_RADIATION],
@@ -56,11 +41,9 @@ def test_hour_starts_keep_the_preceding_hour_means_and_the_end_instants_together
             row.values[Variable.WIND_SPEED_10M],
             row.values[Variable.CLOUD_COVER],
         )
-        for row in result.hours
+        for row in hours
     ] == [(0, -8, 1.5, 100), (23, -6, 3, 75), (46, -4, 4.5, 50)]
-    assert not result.missing
-    assert requests[1].url.params["start_hour"] == "2026-11-30T01:00"
-    assert requests[1].url.params["end_hour"] == "2026-11-30T03:00"
+    assert not missing
 
 
 def test_variable_units_and_kinds_are_explicit() -> None:
@@ -83,23 +66,21 @@ def test_nulls_report_the_cell_and_preserve_the_hourly_series(variable: str) -> 
     answer = sample()
     answer["hourly"][variable][1] = None
 
-    result = three_hours(answer, [])
+    _, hours, missing = three_hours(answer)
 
-    assert result.missing == (Missing(Variable(variable), START + timedelta(hours=1)),)
-    assert isinstance(result, ModelSeries)
-    assert result.hours[1].values[Variable(variable)] is None
-    assert result.hours[0].values[Variable.SHORTWAVE_RADIATION] == 0
-    assert len(result.requests) == 3
+    assert missing == (Missing(Variable(variable), START + timedelta(hours=1)),)
+    assert hours[1].values[Variable(variable)] is None
+    assert hours[0].values[Variable.SHORTWAVE_RADIATION] == 0
 
 
 def test_forecast_preserves_cloud_cover_below_zero_and_above_one_hundred() -> None:
     answer = sample()
     answer["hourly"]["cloud_cover"][:2] = [-1, 101]
 
-    result = three_hours(answer, [])
+    _, hours, missing = three_hours(answer)
 
-    assert [row.values[Variable.CLOUD_COVER] for row in result.hours[:2]] == [-1.0, 101.0]
-    assert not result.missing
+    assert [row.values[Variable.CLOUD_COVER] for row in hours[:2]] == [-1.0, 101.0]
+    assert not missing
 
 
 def test_real_units_preserve_an_entirely_null_weather_series() -> None:
@@ -107,12 +88,10 @@ def test_real_units_preserve_an_entirely_null_weather_series() -> None:
     for variable in VARIABLES:
         answer["hourly"][variable.value] = [None] * len(answer["hourly"]["time"])
 
-    result = three_hours(answer, [])
+    _, hours, missing = three_hours(answer)
 
-    assert [row.values for row in result.hours] == [{variable: None for variable in VARIABLES}] * 3
-    assert set(result.missing) == {
-        Missing(variable, row.start) for row in result.hours for variable in VARIABLES
-    }
+    assert [row.values for row in hours] == [{variable: None for variable in VARIABLES}] * 3
+    assert set(missing) == {Missing(variable, row.start) for row in hours for variable in VARIABLES}
 
 
 def test_forecast_preserves_negative_night_irradiance() -> None:
@@ -120,11 +99,11 @@ def test_forecast_preserves_negative_night_irradiance() -> None:
     answer["hourly"]["shortwave_radiation"][0] = -0.5
     answer["hourly"]["diffuse_radiation"][0] = -111
 
-    result = three_hours(answer, [])
+    _, hours, missing = three_hours(answer)
 
-    assert result.hours[0].values[Variable.SHORTWAVE_RADIATION] == -0.5
-    assert result.hours[0].values[Variable.DIFFUSE_RADIATION] == -111.0
-    assert not result.missing
+    assert hours[0].values[Variable.SHORTWAVE_RADIATION] == -0.5
+    assert hours[0].values[Variable.DIFFUSE_RADIATION] == -111.0
+    assert not missing
 
 
 @pytest.mark.parametrize(

@@ -12,8 +12,6 @@ from tests.support.openmeteo import (
     DEMO_KEY,
     FETCHED_AT,
     FIXTURES,
-    FORECAST_END,
-    FORECAST_START,
     HISTORY_END,
     HISTORY_START,
     VARIABLE_NAMES,
@@ -56,11 +54,11 @@ def test_recordings_match_their_manifest_and_size_limit() -> None:
 
 
 @pytest.mark.parametrize("key", ["", DEMO_KEY])
-@pytest.mark.parametrize("kind", ["newest", "lead", "run"])
+@pytest.mark.parametrize("kind", ["lead", "run"])
 def test_each_endpoint_sends_the_exact_query_for_its_mode(key: str, kind: str) -> None:
     from pyracast.openmeteo.access import Mode, access_for
     from pyracast.openmeteo.client import Endpoint
-    from pyracast.openmeteo.fetch import fetch_by_lead, fetch_newest, fetch_run
+    from pyracast.openmeteo.fetch import fetch_by_lead, fetch_run
     from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point
 
     access = access_for(key, production=False)
@@ -79,27 +77,7 @@ def test_each_endpoint_sends_the_exact_query_for_its_mode(key: str, kind: str) -
         "hourly": ",".join(VARIABLE_NAMES),
     }
     history = HourWindow(HISTORY_START, HISTORY_END)
-    if kind == "newest":
-        result = fetch_newest(
-            access,
-            model,
-            point,
-            HourWindow(FORECAST_START, FORECAST_END),
-            now=clock,
-            transport=transport,
-        )
-        endpoint = Endpoint.FORECAST
-        forecast = requests[1]
-        expected.update(start_hour="2026-11-30T13:00", end_hour="2026-12-02T12:00")
-        assert [request.url.path for request in requests] == [
-            "/data/dwd_icon/static/meta.json",
-            "/v1/forecast",
-            "/data/dwd_icon/static/meta.json",
-        ]
-        for metadata in requests[::2]:
-            assert dict(metadata.url.params) == ({"apikey": key} if key else {})
-            assert metadata.url.host == forecast.url.host
-    elif kind == "lead":
+    if kind == "lead":
         result = fetch_by_lead(access, model, point, history, 1, now=clock, transport=transport)
         endpoint = Endpoint.PREVIOUS_RUNS
         (forecast,) = requests
@@ -118,7 +96,6 @@ def test_each_endpoint_sends_the_exact_query_for_its_mode(key: str, kind: str) -
 
     mode = Mode.PAID if key else Mode.FREE
     host = {
-        "newest": "api.open-meteo.com",
         "lead": "previous-runs-api.open-meteo.com",
         "run": "single-runs-api.open-meteo.com",
     }[kind]
@@ -153,29 +130,6 @@ def test_call_weights_reflect_the_provider_thresholds(
     from pyracast.openmeteo.client import call_weight
 
     assert call_weight(variables, hours) == expected
-
-
-def test_windows_over_the_call_limit_are_refused_before_any_request() -> None:
-    from pyracast.openmeteo.access import access_for
-    from pyracast.openmeteo.client import OpenMeteoError, call_weight
-    from pyracast.openmeteo.fetch import fetch_newest
-    from pyracast.openmeteo.series import HourWindow, Model, Point
-
-    requests: list[httpx.Request] = []
-    assert call_weight(10, 337) == 337 / 336
-    with pytest.raises(OpenMeteoError, match=r"^request_too_heavy$") as caught:
-        fetch_newest(
-            access_for("", production=False),
-            Model.ICON_GLOBAL,
-            Point(39, 35),
-            HourWindow(FORECAST_START, FORECAST_START + timedelta(hours=337)),
-            now=clock,
-            transport=recorder(requests),
-        )
-    assert caught.value.retryable is False
-    assert caught.value.status_code is None
-    assert caught.value.retry_after_seconds is None
-    assert not requests
 
 
 def test_client_has_no_scheduling_clock_or_application_dependencies() -> None:
