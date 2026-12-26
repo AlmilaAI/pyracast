@@ -31,7 +31,9 @@ from pyracast.metering.plant_codes import (
     workspace_code_state,
 )
 from pyracast.plants.api import ScopedView
-from pyracast.plants.models import Plant
+from pyracast.plants.known_plants import KnownPlantFacts
+from pyracast.plants.models import Plant, SchemeKind, SellerKind
+from pyracast.plants.registration_rules import MountCard, PanelDirection
 
 
 class NoPlantCodeConnectionOutput(serializers.Serializer[dict[str, Any]]):
@@ -218,18 +220,38 @@ class RegisteredPlantsQuery(InputSerializer):
         return name
 
 
+class KnownPlantFactsOutput(serializers.Serializer[KnownPlantFacts]):
+    name = serializers.CharField(allow_null=True, read_only=True)
+    province = serializers.CharField(allow_null=True, read_only=True)
+    latitude = serializers.FloatField(allow_null=True, read_only=True)
+    longitude = serializers.FloatField(allow_null=True, read_only=True)
+    mount_card = serializers.ChoiceField(choices=MountCard.choices, allow_null=True, read_only=True)
+    direction = serializers.ChoiceField(
+        choices=PanelDirection.choices, allow_null=True, read_only=True
+    )
+    dc_capacity_mw = serializers.FloatField(allow_null=True, read_only=True)
+    permitted_power_mw = serializers.FloatField(allow_null=True, read_only=True)
+    production_start = serializers.DateField(allow_null=True, read_only=True)
+    seller = serializers.ChoiceField(choices=SellerKind.choices, allow_null=True, read_only=True)
+    scheme = serializers.ChoiceField(choices=SchemeKind.choices, allow_null=True, read_only=True)
+    scheme_ends_on = serializers.DateField(allow_null=True, read_only=True)
+
+
 class RegisteredPlantOutput(serializers.Serializer[RegisteredPlant]):
     name = serializers.CharField(read_only=True)
     code = serializers.CharField(read_only=True)
+    known_facts = KnownPlantFactsOutput(allow_null=True, read_only=True)
 
 
 class RegisteredPlantsOutput(serializers.Serializer[RegisteredPlants]):
     plants = RegisteredPlantOutput(
         many=True,
         read_only=True,
-        help_text=f"The closest names first, at most {MOST_RESULTS}.",
+        help_text=f"The closest name or code matches first, at most {MOST_RESULTS}.",
     )
-    more = serializers.BooleanField(read_only=True, help_text="Further plants have this name too.")
+    more = serializers.BooleanField(
+        read_only=True, help_text="Further plants match this search too."
+    )
     list_held = serializers.BooleanField(read_only=True)
 
 

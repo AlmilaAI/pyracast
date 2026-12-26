@@ -306,6 +306,7 @@ def propose_code(
     expected_version: str = "",
     *,
     confirmed_as_registered: bool = False,
+    confirm_registered_name: str = "",
     from_creation: bool = False,
     field: str = "code",
 ) -> PlantCodeState:
@@ -364,11 +365,49 @@ def propose_code(
             )
             record_support_change(access)
             return _state_for(access, plant)
-        _record_proposal(
+        created = _record_proposal(
             plant, open_proposal, canonical, by, now, confirmed_as_registered=used_confirmation
         )
+        if from_creation and not is_platform and confirm_registered_name.strip():
+            _confirm_from_held_directory(
+                access, plant, connection, created, by, now, confirm_registered_name.strip()
+            )
         record_support_change(access)
         return _state_for(access, plant)
+
+
+def _confirm_from_held_directory(
+    access: WorkspaceAccess,
+    plant: Plant,
+    connection: EpiasConnection | None,
+    proposal: PlantCodeProposal,
+    by: ActedBy,
+    now: datetime,
+    shown_name: str,
+) -> None:
+    """Confirm a newly proposed EIC in the same transaction when the held list matches verbatim."""
+    heads = lock_directory_heads_for_share()
+    rt = heads.get(DirectoryScope.REALTIME)
+    if rt is None:
+        return
+    realtime = entries(rt, proposal.eic)
+    st = heads.get(DirectoryScope.SETTLEMENT)
+    settlement = entries(st, proposal.eic) if st is not None else ()
+    matches = DirectoryMatches(realtime, settlement)
+    match = matches.single_match()
+    if match is None or not match.name.strip() or match.name.strip() != shown_name:
+        return
+    proposal.realtime_edition = rt
+    proposal.settlement_edition = st
+    proposal.save(update_fields=("realtime_edition", "settlement_edition"))
+    record_proposal_result(plant, connection, proposal, matches, now)
+    state = _state_for(access, plant)
+    if not isinstance(state.proposal, FoundProposal):
+        return
+    _record_acceptance(
+        proposal, by, now, state.version, receipt_digest(state.version, state.proposal)
+    )
+    proposal.save(update_fields=ACCEPTANCE_FIELDS)
 
 
 def propose_restored_code(

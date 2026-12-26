@@ -1,0 +1,8 @@
+{
+  "as_of": "2026-12-26",
+  "plants": [
+    {"eic": "40W0000000123055", "name": "Hamal GES", "province": "Sivas", "latitude": 39.0938, "longitude": 37.3327, "mount_card": "ground_fixed", "direction": "south", "dc_capacity_mw": 10.9, "permitted_power_mw": 9.0, "production_start": "2018-08-01", "seller": "aggregator", "scheme": "yekdem", "scheme_ends_on": "2028-12-31", "sources": ["EPDK YEKDEM 2026", "ETKB", "EPİAŞ", "GEM"]},
+    {"eic": "40W0000000137661", "name": "Mardin GES", "province": "Mardin", "latitude": 37.2699, "longitude": 40.7519, "mount_card": "tracker", "dc_capacity_mw": 10.8, "permitted_power_mw": 8.974, "production_start": "2019-10-18", "seller": "self", "scheme": "yekdem", "scheme_ends_on": "2029-12-31", "sources": ["EPDK YEKDEM 2026", "ETKB", "EPİAŞ", "GEM"]},
+    {"eic": "40W0000050050039", "name": "G4-Viranşehir-8 GES", "province": "Şanlıurfa", "latitude": 37.3968, "longitude": 39.9351, "mount_card": "tracker", "dc_capacity_mw": 65.0, "permitted_power_mw": 50.0, "production_start": "2025-02-17", "seller": "self", "scheme": "yeka", "sources": ["ETKB", "EPİAŞ", "YEKA GES-4"]}
+  ]
+}

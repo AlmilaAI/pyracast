@@ -62,7 +62,7 @@ def test_a_plant_is_found_however_its_turkish_letters_are_typed(
     hold_directory([(registered, "S1", code(1)), ("Unrelated", "S2", code(2))])
     response = search(make_system(), typed)
     assert response.json() == {
-        "plants": [{"name": registered, "code": code(1)}],
+        "plants": [{"name": registered, "code": code(1), "known_facts": None}],
         "more": False,
         "list_held": True,
     }
@@ -123,7 +123,9 @@ def test_a_plant_whose_code_would_be_refused_is_left_out() -> None:
             ("Ova Good", "S", f" {good.lower()} "),
         ]
     )
-    assert search(make_system(), "ova").json()["plants"] == [{"name": "Ova Good", "code": good}]
+    assert search(make_system(), "ova").json()["plants"] == [
+        {"name": "Ova Good", "code": good, "known_facts": None}
+    ]
 
 
 @pytest.mark.parametrize("name", ["", "ov", "  ov  ", "o\u0308z", "\u0300\u0301\u0302", "o" * 101])
@@ -182,3 +184,35 @@ def test_searching_has_a_budget_of_its_own() -> None:
         sites = client.get(f"/api/tenants/{system.tenant.pk}/sites/")
     assert (throttled.status_code, throttled.json()["code"]) == (429, "throttled")
     assert sites.status_code == 200
+
+
+def test_a_plant_is_found_by_eic_code_and_returns_known_public_facts() -> None:
+    hamal_eic = "40W0000000123055"
+    other_eic = code(5)
+    hold_directory([("HAMAL GES", "HAMAL", hamal_eic), ("Other Solar", "OTH", other_eic)])
+    system = make_system()
+
+    for query in (
+        hamal_eic,
+        hamal_eic.lower(),
+        "40W0 0000 0012 3055",
+        "40W0000000123",
+        "123055",
+    ):
+        response = search(system, query)
+        assert response.status_code == 200, response.content
+        [hit] = response.json()["plants"]
+        assert hit["code"] == hamal_eic
+        assert hit["name"] == "HAMAL GES"
+        assert hit["known_facts"]["name"] == "Hamal GES"
+        assert hit["known_facts"]["province"] == "Sivas"
+        assert hit["known_facts"]["mount_card"] == "ground_fixed"
+        assert hit["known_facts"]["direction"] == "south"
+        assert hit["known_facts"]["dc_capacity_mw"] == 10.9
+        assert hit["known_facts"]["permitted_power_mw"] == 9.0
+        assert hit["known_facts"]["seller"] == "aggregator"
+        assert hit["known_facts"]["scheme"] == "yekdem"
+        assert hit["known_facts"]["scheme_ends_on"] == "2028-12-31"
+
+    other_hit = search(system, other_eic).json()["plants"][0]
+    assert other_hit == {"name": "Other Solar", "code": other_eic, "known_facts": None}
