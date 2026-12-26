@@ -396,6 +396,7 @@ jobs:
         if: &installed steps.transfer.outputs.installed == 'true'
         run: |
           images=$(python3 deploy/pin_release_images.py)
+          printf '%s\n' "$images" > "$RUNNER_TEMP/running-images"
           printf 'Released %s\n\n%s\n' "$RELEASE_SHA" "$images" >> "$GITHUB_STEP_SUMMARY"
       - name: Probe the public origin through the edge
         if: *installed
@@ -414,6 +415,48 @@ jobs:
             const { recordState } = require('./.github/scripts/deployment_record.cjs');
             const { DEPLOYMENT, DEPLOYMENT_URL, STATE } = process.env;
             await recordState({ github, context }, DEPLOYMENT, STATE, DEPLOYMENT_URL);
+      # The release is live and recorded: without these images the next CI run builds its own.
+      - name: Collect the support images that production runs
+        id: support
+        if: *installed
+        continue-on-error: true
+        timeout-minutes: 5
+        env:
+          REGISTRY_ACCESS_TOKEN: ${{ steps.google-auth.outputs.access_token }}
+        run: bash deploy/oci-images.sh keep "$RUNNER_TEMP/release-images" "$RELEASE_SHA" "$GCP_ARTIFACT_REPOSITORY" < "$RUNNER_TEMP/running-images"
+      - name: Leave the gateway image to the next CI runs
+        if: &collected steps.support.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.support.outputs.gateway }}
+          path: ${{ runner.temp }}/release-images/kept/gateway/
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+      - name: Leave the PostgreSQL image to the next CI runs
+        if: *collected
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.support.outputs.postgres }}
+          path: ${{ runner.temp }}/release-images/kept/postgres/
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+      - name: Leave the RabbitMQ image to the next CI runs
+        if: *collected
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.support.outputs.rabbitmq }}
+          path: ${{ runner.temp }}/release-images/kept/rabbitmq/
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
 
   cleanup:
     needs: [authorize, deploy]

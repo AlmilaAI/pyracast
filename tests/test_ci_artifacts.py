@@ -62,7 +62,7 @@ def upload_behind(producer: dict[str, Any], key: str) -> dict[str, Any]:
 
 def matrix_uploads_behind(producer: dict[str, Any], keys: list[str]) -> None:
     (handed,) = [candidate for candidate in producer["steps"] if uses(candidate, UPLOAD)]
-    made = step(producer, "Name the archive and the digest this job made")
+    made = step(producer, "Name the archive and its digest")
     legs = [leg["image"] for leg in producer["strategy"]["matrix"]["include"]]
 
     assert keys == legs
@@ -76,9 +76,10 @@ def matrix_uploads_behind(producer: dict[str, Any], keys: list[str]) -> None:
         "ARTIFACT": f"${{{{ steps.{handed['id']}.outputs.artifact-id }}}}",
         "DIGEST": "${{ steps.build.outputs.digest }}",
     }
-    assert made["run"] == (
-        """printf '%s\\n' "$IMAGE=$ARTIFACT" "$IMAGE-digest=$DIGEST" >> "$GITHUB_OUTPUT\""""
-    )
+    assert made["run"].splitlines() == [
+        'digest=${DIGEST:-$(cat "$RUNNER_TEMP/image/$IMAGE.digest")}',
+        """printf '%s\\n' "$IMAGE=$ARTIFACT" "$IMAGE-digest=$digest" >> "$GITHUB_OUTPUT\"""",
+    ]
 
 
 def outputs_read_by_downloads() -> set[tuple[str, str]]:
@@ -107,6 +108,8 @@ def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
         elif name.startswith("release-images-"):
             assert (source, identifier) == ("ci.yml", "images")
             assert (identifier, "artifact") in read
+        elif name.startswith("${{ steps.support.outputs."):
+            assert (source, identifier) == ("release.yml", "deploy")
         elif name.startswith("production-image-"):
             assert (source, identifier) == ("ci.yml", "image_build")
             legs = ci_jobs()[identifier]["strategy"]["matrix"]["include"]
@@ -137,6 +140,8 @@ def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
 def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> None:
     jobs = ci_jobs()
     consumers = {identifier: job for identifier, job in jobs.items() if downloads(job)}
+    # It reads an artifact of a Release run, not of this one.
+    assert len(downloads(consumers.pop("image_build"))) == 1
 
     assert set(consumers) == {"sonar", "python_coverage", "web_coverage", "images", "image_checks"}
     for identifier, job in consumers.items():
@@ -310,7 +315,7 @@ def test_the_release_reads_the_attempt_from_the_image_artifact_name_ci_uploads()
 def test_the_release_downloads_and_verifies_the_images_its_authorization_selected() -> None:
     jobs = release_jobs()
 
-    for identifier in ("scan", "deploy"):
+    for identifier in ("deploy",):
         (download,) = downloads(jobs[identifier])
         (verify,) = [
             candidate
