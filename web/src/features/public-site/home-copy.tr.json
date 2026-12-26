@@ -6,9 +6,9 @@
     "dataProcessing": "Veri işleme",
     "contact": "İletişim",
     "footer": "Güneş santralleri için saatlik üretim tahmini.",
-    "title": "Yarının saatlik üretim tahmini her sabah 09:00'da e-postanızda.",
-    "intro": "Güneş santraliniz için, Excel dosyasıyla. Gün öncesi teklifinizden ve KGÜP'ünüzden önce elinizde olur.",
-    "mailNote": "Örnek e-posta, santral gerçek değil. Sizinki de bu biçimde gelir.",
+    "title": "Yarının saatlik üretim tahmini, santraliniz için hazır.",
+    "intro": "Gün öncesi teklifinizi ve KGÜP'ünüzü hazırlarken uygulamada görürsünüz; dilerseniz Excel dosyasıyla e-postayla da alırsınız.",
+    "mailNote": "Örnek e-posta, santral gerçek değil.",
     "answersTitle": "Karar vermeden önce",
     "answers": [
         {
@@ -21,7 +21,7 @@
         },
         {
             "title": "Arıza veya duruş olursa?",
-            "text": "Devre dışı istasyonu veya planlı duruşu girersiniz, tahmin ona göre düşer. Yarının tahmini belirgin değişirse yeni e-posta gelir. Santral gündüz durmuş ve kimse kaydetmemişse size sorarız."
+            "text": "Devre dışı istasyonu veya planlı duruşu girersiniz, tahmin ona göre düşer. Tahmin değişirse uygulamada son hâlini görürsünüz. Santral gündüz durmuş ve kimse kaydetmemişse size sorarız."
         }
     ],
     "askTitle": "Önce kendi santralinizde görün.",

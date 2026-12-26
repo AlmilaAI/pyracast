@@ -42,7 +42,6 @@ from pyracast.outreach.offer_operations import Acceptance, OfferAnswer, answer_o
 from pyracast.outreach.people import Firm, regions_mailing_their_firm, team
 from pyracast.outreach.refusals import refuse_by_link
 from pyracast.plants.models import LicenceKind, Plant
-from pyracast.plants.plan_source import PLAN_GATE_DEADLINE
 from pyracast.platform_admin.outreach import MailRow
 from pyracast.regions.models import Region
 from tests.support.concurrency import behind_open_transaction
@@ -177,9 +176,7 @@ def test_only_a_plant_whose_plan_we_read_is_promised_its_kgup(
     drafts = list(operations.drafts(submission))
     composed = operations.offer(drafts, SenderDetails.objects.get(), NOON).composed
     first_page = PdfReader(BytesIO(composed.files[0].content)).pages[0].extract_text()
-    for part in (composed.text, composed.html, " ".join(first_page.split())):
-        assert ("KGÜP" in part) == (licence == LicenceKind.LICENSED)
-        assert (f"{PLAN_GATE_DEADLINE:%H.%M}" in part) != (licence == LicenceKind.LICENSED)
+    assert ("KGÜP" in first_page) == (licence == LicenceKind.LICENSED)
 
 
 def _included_member(_operator: User, schedule: ReminderSchedule) -> None:

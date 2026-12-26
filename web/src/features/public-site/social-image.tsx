@@ -35,8 +35,8 @@ export function createSocialImage(language: Language) {
                 </div>
                 <div style={{ color: colours.muted, fontSize: 28 }}>
                     {language === "tr"
-                        ? "Güneş santralinizin tahmini her sabah 09:00’da e-postanızda"
-                        : "For your solar plant, in your inbox at 09:00 every morning"}
+                        ? "Güneş santralleri için"
+                        : "For solar plants"}
                 </div>
             </div>
             <div style={{ color: colours.accent, fontSize: 24 }}>

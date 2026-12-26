@@ -6,9 +6,9 @@
     "dataProcessing": "Data processing",
     "contact": "Contact",
     "footer": "Hourly production forecasts for solar plants.",
-    "title": "Tomorrow's hourly production forecast, in your inbox at 09:00 every morning.",
-    "intro": "For your solar plant, with an Excel file. You have it before your day-ahead offer and your daily plan are due.",
-    "mailNote": "Example email of an invented plant. Yours has the same form.",
+    "title": "Tomorrow's hourly production forecast, ready for your plant.",
+    "intro": "You see it in the application while you prepare your day-ahead offer and your daily plan; if you like, you also get it by email with an Excel file.",
+    "mailNote": "Example email of an invented plant.",
     "answersTitle": "Before you decide",
     "answers": [
         {
@@ -21,7 +21,7 @@
         },
         {
             "title": "What if something fails or stops?",
-            "text": "You enter the station that is out or the planned stop, and the forecast goes down with it. If tomorrow's forecast changes noticeably, a new email follows. If the plant stood still in daylight and nobody recorded it, we ask you."
+            "text": "You enter the station that is out or the planned stop, and the forecast goes down with it. If the forecast changes, the application shows the newest one. If the plant stood still in daylight and nobody recorded it, we ask you."
         }
     ],
     "askTitle": "See it on your own plant first.",
