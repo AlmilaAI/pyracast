@@ -10749,12 +10749,7 @@
                         "type": "string",
                         "format": "date-time"
                     },
-                    "weather_from": {
-                        "type": "string",
-                        "format": "date-time",
-                        "nullable": true
-                    },
-                    "weather_through": {
+                    "weather_arrived_at": {
                         "type": "string",
                         "format": "date-time",
                         "nullable": true

@@ -45,7 +45,7 @@ from pyracast.method_forecasts.issue_basis import (
 )
 from pyracast.method_forecasts.outlook_readings import outlook_readings
 from pyracast.method_forecasts.readiness import plants_notices, with_readiness
-from pyracast.method_forecasts.refresh import day_refresh_state
+from pyracast.method_forecasts.refresh_status import day_refresh_state
 from pyracast.outreach.last_mail import last_mail_line
 from pyracast.plants import operations
 from pyracast.plants.capacity import CapacityConflictError, local_day

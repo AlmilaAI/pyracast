@@ -9,7 +9,7 @@ from operator import itemgetter
 from typing import Any
 
 from django.db import close_old_connections
-from django.db.models import Case, QuerySet, When
+from django.db.models import Case, Q, QuerySet, When
 from django.utils import timezone
 
 from pyracast.background.deadlines import PUBLISH_BATCH
@@ -31,7 +31,7 @@ from .forecast_update_runtime import deliver_forecast_update
 from .models import MethodSlotJob
 from .morning_opportunities import deliver_morning_opportunity
 from .morning_schedule import pending_morning_opportunity_ids
-from .refresh import bid_round_pending_plant_ids
+from .refresh_reads import bid_round_pending_plant_ids
 from .runtime import deliver_method_issue
 from .scheduler import pending_method_job_ids
 
@@ -58,10 +58,13 @@ def _waiting_update_ids(now: datetime) -> list[int]:
     """Those already sent count too: their messages stand behind every morning message."""
     waiting = ForecastUpdateState.objects.filter(
         eligible_update_plant("plant__"),
+        Q(
+            status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY),
+            available_at__lte=now,
+        )
+        | Q(status=ForecastUpdateStatus.RUNNING, lease_expires_at__lte=now),
         plant__region__tenant__is_internal=False,
         lane=ForecastUpdateLane.FORWARD,
-        status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY),
-        available_at__lte=now,
     )
     return list(
         waiting.order_by(
@@ -92,7 +95,10 @@ def waiting_turns(now: datetime) -> list[tuple[int, Delivery, int]]:
         (
             *_ranked(_run_check, pending_morning_opportunity_ids(now), checks, point_rank(checks)),
             *_ranked(
-                _run_forecast, pending_method_job_ids(now), MethodSlotJob.objects.all(), job_rank
+                _run_forecast,
+                pending_method_job_ids(now, pre_bid_plants),
+                MethodSlotJob.objects.all(),
+                job_rank,
             ),
             *_ranked(
                 _run_update,

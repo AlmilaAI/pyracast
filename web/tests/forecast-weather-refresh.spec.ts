@@ -8,9 +8,8 @@ import {
 
 const now = "2026-12-26T08:00:00Z";
 const forecastDay = "2026-12-27";
-const weatherFrom = "2026-12-25T12:00:00Z";
-const weatherThrough = "2026-12-26T00:00:00Z";
-const issuedAt = "2026-12-26T05:45:00Z";
+const weatherArrival = "2026-12-26T07:35:00Z";
+const issuedAt = "2026-12-26T07:38:00Z";
 
 async function openForecast(
     page: Page,
@@ -43,8 +42,7 @@ async function openForecast(
                 issue: {
                     slot_at: issuedAt,
                     issued_at: issuedAt,
-                    weather_from: weatherFrom,
-                    weather_through: weatherThrough,
+                    weather_arrived_at: weatherArrival,
                 },
                 forecast_basis: {
                     panel_capacity_mwp: 12,
@@ -105,7 +103,7 @@ async function openForecast(
     return page.locator("section.panel .day-totals");
 }
 
-test("shows weather model start range and production day in English and keeps weather time unchanged after outage update", async ({
+test("shows weather arrival and production day in English and keeps weather time unchanged after outage update", async ({
     page,
 }) => {
     const totals = await openForecast(page, {
@@ -113,7 +111,7 @@ test("shows weather model start range and production day in English and keeps we
         outageUpdatedAt: "2026-12-26T07:50:00Z",
     });
     const line = totals.getByText(
-        "Weather models 25 Dec, 15:00 – 03:00 · Production through 25 Dec",
+        "Weather data: 26 Dec 10:35 · Production through 25 Dec",
         { exact: true },
     );
     await expect(line).toBeVisible();
@@ -131,7 +129,7 @@ test("shows Turkish weather and production line while calculating and keeps figu
     });
     await expect(
         calcTotals.getByText(
-            "Hava modelleri 25 Ara, 15:00 – 03:00 başlangıçlı · Üretim 25 Aralık tarihine kadar",
+            "Hava verisi: 26 Ara 10:35 · Üretim verisi: 25 Ara'ya kadar",
             { exact: true },
         ),
     ).toBeVisible();

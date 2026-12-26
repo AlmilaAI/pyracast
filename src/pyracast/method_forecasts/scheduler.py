@@ -6,7 +6,7 @@ from functools import partial
 from typing import TypedDict
 from zoneinfo import ZoneInfo
 
-from django.db import close_old_connections
+from django.db import close_old_connections, transaction
 from django.db.models import Case, Count, Exists, OuterRef, Q, QuerySet, When
 from dramatiq import Actor
 
@@ -65,7 +65,9 @@ from .inputs import site_epoch_facts_queryset, valid_site_facts_queryset
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_schedule import pending_morning_opportunity_ids, schedule_morning_opportunities
 from .readiness import ever_issued_live_paid, issued_as_the_plant_is_now
-from .refresh import bid_round_pending_plant_ids, due_refreshes, refresh_paused
+from .refresh import refresh_paused
+from .refresh_reads import attempts, bid_round_pending_plant_ids, due_refreshes
+from .runtime import CheckAttempt
 from .slots import (
     WAITING,
     claimable_slots,
@@ -124,16 +126,31 @@ def _schedule_refreshes(now: datetime) -> None:
     if now < morning + ROUND_PROTECT_AFTER or now >= day_ends or refresh_paused(now):
         return
     due = due_refreshes(morning, now, exclude_plant_ids=DEFERRED.active(now))
-    isolate(
-        due,
-        lambda item: MethodSlotJob.objects.get_or_create(
-            plant_id=item[0], slot_at=item[1], defaults={"available_at": max(item[1], now)}
-        ),
-        logger=logger,
-        event="method_refresh_plant_failed",
-        name=lambda item: str(item[0]),
-        back_off=lambda item: DEFERRED.defer(item[0], now),
-    )
+    if not due:
+        return
+    with transaction.atomic():
+        locked = list(
+            Plant.objects.select_for_update(skip_locked=True)
+            .filter(pk__in=list(due))
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        attempts(due, morning)
+        MethodSlotJob.objects.bulk_create(
+            [
+                MethodSlotJob(
+                    plant_id=pk,
+                    slot_at=due[pk].slot,
+                    available_at=now,
+                    check_retry=CheckAttempt(
+                        due[pk].slot, now, now, (), (), due[pk].outcomes
+                    ).record(),
+                )
+                for pk in locked
+                if due[pk].ready(morning, now)
+            ],
+            ignore_conflicts=True,
+        )
 
 
 def _schedule_enrolled(now: datetime) -> None:
@@ -414,8 +431,9 @@ def _changed_region() -> Q:
     )
 
 
-def pending_method_job_ids(now: datetime) -> list[int]:
-    pre_bid_plants = bid_round_pending_plant_ids(morning_of(now), now)
+def pending_method_job_ids(now: datetime, pre_bid_plants: set[int] | None = None) -> list[int]:
+    if pre_bid_plants is None:
+        pre_bid_plants = bid_round_pending_plant_ids(morning_of(now), now)
     due = (
         claimable_slots(now, include_refresh=True)
         .filter(issuable() | _changed_region())

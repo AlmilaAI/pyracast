@@ -11,15 +11,14 @@ import numpy as np
 
 from pyracast.forecast_method.contract import FloatArray, Site
 from pyracast.hosted_weather.points import rounded_point
+from pyracast.openmeteo.series import Point
 from pyracast.shared_correction.centre_light import DAY_HOURS, CentreWeather, MetOfficeLight
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from pyracast.stored_data import decoding
 from pyracast.weather_centres.models import CentreRun
-from pyracast.weather_centres.reads import light_at, runs_by_day, values_at_point
+from pyracast.weather_centres.reads import MET_OFFICE_RING, light_at, runs_by_day, values_at_point
 from pyracast.weather_centres.runs import Source
 
-# Cells around the plant's own whose mean is its light: one cell of ten kilometres misses clouds.
-_MET_OFFICE_RING = 2
 _AT_ONCE = 20
 _SOURCES = (Source.ENSEMBLE, Source.MET_OFFICE, Source.CLOUD_LAYERS)
 
@@ -52,14 +51,6 @@ class RecordedRuns:
         return [run for run in self._runs if run.source == source]
 
 
-def _runs_for(
-    source: Source, first: date, day: date, known_at: datetime, *, include_bid: bool = False
-) -> list[CentreRun]:
-    """No forecast waits for a run. The clouds are read for the day itself."""
-    since = day if source == Source.CLOUD_LAYERS else first
-    return list(runs_by_day(source, since, day, known_at, include_bid=include_bid).values())
-
-
 def pins_of(readings: Iterable[SourceReading], day: date) -> dict[str, object]:
     """The runs that an issue for the day records."""
     held = sorted((run for reading in readings for run in reading.runs), key=lambda run: run.pk)
@@ -81,7 +72,7 @@ def pins_of(readings: Iterable[SourceReading], day: date) -> dict[str, object]:
 
 
 def _met_office_light(run: CentreRun, site: Site) -> MetOfficeLight:
-    total, direct = light_at(run, site.latitude, site.longitude, ring=_MET_OFFICE_RING)
+    total, direct = light_at(run, site.latitude, site.longitude, ring=MET_OFFICE_RING)
     return MetOfficeLight(total, direct, run.layout["light_is"] == "at_the_stamp")
 
 
@@ -145,7 +136,10 @@ def read_source(
     if recorded is not None and source in recorded.sources:
         runs = recorded.of(source)
     else:
-        runs = _runs_for(source, first, day, known_at, include_bid=include_bid)
+        since = day if source == Source.CLOUD_LAYERS else first
+        place = Point(site.latitude, site.longitude)
+        held = runs_by_day(source, since, day, known_at, include_bid=include_bid, place=place)
+        runs = list(held.values())
     return SourceReading(runs, site)
 
 

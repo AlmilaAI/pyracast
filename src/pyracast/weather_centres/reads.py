@@ -1,5 +1,6 @@
 """What the forecast reads of the stored runs."""
 
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -10,6 +11,7 @@ from django.db import DatabaseError
 from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet
 
 from pyracast.db import limited_transaction
+from pyracast.hosted_weather.points import rounded_point
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import HOUR, Model, Point, Variable, stamp
@@ -18,6 +20,9 @@ from .models import CentreRun
 from .runs import DAY, LAST_LOOK_BEFORE_DAY, Source, last_day_looked_for
 from .values import Values, unpacked
 
+logger = logging.getLogger(__name__)
+# One ten-kilometre cell can miss clouds over the plant.
+MET_OFFICE_RING = 2
 # The forecast can do without any one of them, so nothing else says that one fell silent. A source
 # that is no longer asked for has to leave the list.
 _LIGHT = (Source.ENSEMBLE, Source.MET_OFFICE, Source.WEATHERNEXT)
@@ -41,21 +46,27 @@ def runs_by_day(
     known_at: datetime,
     *,
     include_bid: bool = False,
+    place: Point | None = None,
 ) -> dict[date, CentreRun]:
-    """The newest run for each day that had come by then, without the days that have none and
-    without the values. The days before the last keep the run of their own morning, as the
+    """The newest available run for each day, checking the target point when supplied.
+    The days before the last keep the run of their own morning, as the
     corrections learnt them; WeatherNext's pre-bid run is only read for the target day when
     `include_bid` is set and never enters history."""
     base = CentreRun.objects if include_bid else _runs_of_the_morning()
     history = CAME_IN_TIME & ~_FOR_THE_BID if include_bid else CAME_IN_TIME
     held = base.filter(
         Q(day=last) | history,
+        (~Q(day=last) | Q(read_at__lte=known_at)) if place else Q(),
         source=source,
         day__range=(first, last),
         gap="",
         published_at__lte=known_at,
     )
-    return {run.day: run for run in held.defer("content").order_by("starts_at")}
+    return {
+        run.day: run
+        for run in held.defer("content").order_by("starts_at")
+        if place is None or (covers(run, place) and (run.day != last or _readable(run, place)))
+    }
 
 
 def newest_light_runs() -> QuerySet[CentreRun]:
@@ -115,6 +126,34 @@ def _nearest(along: Mapping[str, Any], degrees: float, *, ring: int = 0) -> slic
     if not ring <= index < along["count"] - ring:
         raise ValueError("The place lies outside the stored box.")
     return slice(index - ring, index + ring + 1)
+
+
+def covers(run: CentreRun, place: Point) -> bool:
+    try:
+        if run.source in (Source.WEATHERNEXT, Source.CLOUD_LAYERS):
+            point = rounded_point(place.latitude, place.longitude)
+            return [point.latitude, point.longitude] in run.layout["points"]
+        ring = MET_OFFICE_RING if run.source == Source.MET_OFFICE else 0
+        _nearest(run.layout["latitudes"], place.latitude, ring=ring)
+        _nearest(run.layout["longitudes"], place.longitude, ring=ring)
+    except ValueError:
+        return False
+    except LookupError, TypeError, ArithmeticError:
+        logger.warning("invalid_centre_layout run=%s", run.pk)
+        return False
+    return True
+
+
+def _readable(run: CentreRun, place: Point) -> bool:
+    if run.source not in (Source.WEATHERNEXT, Source.CLOUD_LAYERS):
+        return True
+    point = rounded_point(place.latitude, place.longitude)
+    try:
+        values = values_at_point(run, point.latitude, point.longitude)
+        return values is not None and bool(np.isfinite(values).all())
+    except LookupError, TypeError, ValueError, ArithmeticError:
+        logger.warning("invalid_centre_values run=%s", run.pk)
+        return False
 
 
 def light_at(run: CentreRun, latitude: float, longitude: float, *, ring: int = 0) -> Values:

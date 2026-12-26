@@ -131,29 +131,23 @@ export function ForecastSummary({
     const exportsWaiting = awaitingRefresh || (waitingForUpdate && !unlocked);
     const formatWhen = (at: string) =>
         format.updateTime(at, plant.timezone, today);
-    const weatherFrom = forecast.issue?.weather_from ?? null;
-    const weatherThrough = forecast.issue?.weather_through ?? weatherFrom;
+    const arrival = forecast.issue?.weather_arrived_at;
     const productionDay = forecast.forecast_basis?.latest_usable_production_day;
-    const weatherLine = weatherFrom
-        ? productionDay
+    const weather =
+        arrival &&
+        `${format.shortDay(plantDay(plant.timezone, 0, new Date(arrival)), today, "short")} ${format.clock(arrival, plant.timezone)}`;
+    const weatherLine =
+        weather &&
+        (productionDay
             ? t("weatherAndProduction", {
-                  weather: format.weatherRange(
-                      weatherFrom,
-                      weatherThrough,
-                      plant.timezone,
-                      today,
-                  ),
-                  day: format.shortDay(productionDay, today),
+                  weather,
+                  day: format.shortDay(productionDay, today, "short"),
+                  month:
+                      productionDay.slice(0, 4) === today.slice(0, 4)
+                          ? productionDay.slice(5, 7)
+                          : "year",
               })
-            : t("weatherModels", {
-                  weather: format.weatherRange(
-                      weatherFrom,
-                      weatherThrough,
-                      plant.timezone,
-                      today,
-                  ),
-              })
-        : null;
+            : t("weatherData", { weather }));
     const refreshState = !isPast ? (forecast.refresh_state ?? "none") : "none";
     const previousAt =
         version.time.kind !== "none"

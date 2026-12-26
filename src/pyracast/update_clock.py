@@ -134,11 +134,6 @@ def in_bid_closing_quiet(now: datetime, horizon: timedelta = timedelta()) -> boo
     )
 
 
-def refresh_slot_at(morning: datetime, arrived_at: datetime) -> datetime:
-    candidate = arrived_at.astimezone(UTC).replace(microsecond=0)
-    return max(candidate, morning + ROUND_PROTECT_AFTER)
-
-
 def is_refresh_slot(slot: datetime) -> bool:
     if slot < ONE_REFERENCE_FROM or is_morning(slot):
         return False

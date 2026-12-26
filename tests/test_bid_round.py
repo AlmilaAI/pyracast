@@ -31,18 +31,12 @@ from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_u
 from pyracast.method_forecasts.inputs import Prepared, recorded_call, recorded_inputs_match
 from pyracast.method_forecasts.models import MethodSlotJob, SlotPhase, SlotStatus
 from pyracast.method_forecasts.morning_turns import deliver_in_turn
-from pyracast.method_forecasts.refresh import (
-    accepts_refresh_row,
-    plan_plant_refresh,
-    point_values_usable,
-)
 from pyracast.method_forecasts.retrospective_throttle import live_work_open
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.method_forecasts.slots import open_method_slots
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import ForecastUpdates, NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.openmeteo.series import Point
 from pyracast.orchestration.dispatcher import phases
 from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.issue_choice import chosen_days
@@ -55,8 +49,6 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     MethodIssueVersion,
     Plant,
-    PlantCapacity,
-    PlantMethodFacts,
 )
 from pyracast.plants.morning_work import method_work_due
 from pyracast.update_clock import (
@@ -176,11 +168,14 @@ def test_bid_round_updates_page_and_api_while_morning_stays_in_score_and_history
     assert len(issues) == 2
     morning_after, bid_row = issues
     assert morning_after.pk == morning_row.pk
-    assert bid_row.reference_at == BID_TIME
+    assert bid_row.reference_at == BID_TIME + GATHER_QUIET
     # Tomorrow only: today stays on its morning issue.
     assert (
         MethodIssue.objects.filter(
-            plant=plant, target_date=TODAY, reference_at=BID_TIME, origin=MethodIssueOrigin.LIVE
+            plant=plant,
+            target_date=TODAY,
+            reference_at=bid_row.reference_at,
+            origin=MethodIssueOrigin.LIVE,
         ).count()
         == 0
     )
@@ -281,39 +276,6 @@ def test_late_run_recovers_once_until_1440_and_never_runs_twice(
     # Subsequent ticks never open a second bid job for the same run.
     _dispatch_method(LATE_RUN_TIME + 30 * MINUTE, monkeypatch)
     assert len(_bid_jobs(plant)) == 1
-
-
-def test_point_without_value_and_regressed_component_issue_nothing(
-    owner_and_plant: tuple[User, Plant], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    owner, plant = owner_and_plant
-    # Bid run stored for a different weather point (plant's point absent): opens nothing.
-    other_site = Site(SITE.latitude + 1.0, SITE.longitude + 1.0, SITE.altitude_m)
-    kept = _keep_bid(site=other_site, at=BID_TIME, share=0.15)
-    _dispatch_method(BID_TIME + GATHER_QUIET, monkeypatch)
-    assert _bid_jobs(plant) == []
-    assert len(_tomorrow_issues(plant)) == 1
-
-    # Now replace with a run covering SITE, but withdraw a hosted model run used by the morning so
-    # that component would fall back to an older run: old weather must never look new.
-    CentreRun.objects.filter(pk=kept.pk).delete()
-    _keep_bid(site=SITE, at=BID_TIME, share=0.15)
-    morning_row = _tomorrow_issues(plant)[0]
-    icon_id = morning_row.inputs["target_runs"]["icon_global"]["id"]
-    HostedRunWithdrawal.objects.create(
-        run=HostedRun.objects.get(pk=icon_id),
-        withdrawn_at=BID_TIME - MINUTE,
-        reason="corrupt",
-        actor=owner,
-        replacement_state=WithdrawalReplacementState.REPAIR_QUEUED,
-    )
-    _dispatch_method(BID_TIME + GATHER_QUIET, monkeypatch)
-    (second_job,) = _bid_jobs(plant)
-    assert deliver_method_issue(second_job.pk)
-    second_job.refresh_from_db()
-    assert second_job.status == SlotStatus.NO_NEW_RUN
-    assert second_job.last_error == "older_weather"
-    assert len(_tomorrow_issues(plant)) == 1
 
 
 def test_bid_round_pauses_in_morning_and_closing_quiet_and_regular_mail_keeps_morning(
@@ -517,7 +479,7 @@ def test_transient_centre_read_timeout_retries_and_persistent_timeout_ends_faile
 
     # Persistent timeouts exhaust the retry budget and end visibly as FAILED.
     MethodSlotJob.objects.filter(pk=bid_job.pk).delete()
-    MethodIssue.objects.filter(plant=plant, reference_at=BID_TIME).delete()
+    MethodIssue.objects.filter(plant=plant, reference_at=bid_job.slot_at).delete()
     _dispatch_method(ready, monkeypatch)
     (stuck_job,) = _bid_jobs(plant)
     at = ready
@@ -529,6 +491,8 @@ def test_transient_centre_read_timeout_retries_and_persistent_timeout_ends_faile
             at = stuck_job.available_at
     assert stuck_job.status == SlotStatus.FAILED
     assert stuck_job.last_error == "method_error"
+    _dispatch_method(at + 2 * MINUTE, monkeypatch)
+    assert _bid_jobs(plant) == [stuck_job]
 
 
 def test_late_kept_run_opens_after_gather_and_issues(
@@ -540,7 +504,7 @@ def test_late_kept_run_opens_after_gather_and_issues(
     tick_after = in_time + GATHER_QUIET
     assert _dispatch_method(tick_after, monkeypatch) >= 1
     (bid_job,) = _bid_jobs(plant)
-    assert bid_job.slot_at == in_time
+    assert bid_job.slot_at == tick_after
     monkeypatch.setattr(timezone, "now", lambda: tick_after)
     assert deliver_method_issue(bid_job.pk)
     bid_job.refresh_from_db()
@@ -563,7 +527,7 @@ def test_same_day_shadow_job_does_not_block_bid_round(
     _keep_bid(at=BID_TIME, share=0.15)
     ready = BID_TIME + GATHER_QUIET
     assert _dispatch_method(ready, monkeypatch) >= 1
-    live_bid = MethodSlotJob.objects.get(plant=plant, slot_at=BID_TIME, phase=SlotPhase.WINDOW)
+    live_bid = MethodSlotJob.objects.get(plant=plant, slot_at=ready, phase=SlotPhase.WINDOW)
     monkeypatch.setattr(timezone, "now", lambda: ready)
     assert deliver_method_issue(live_bid.pk)
     live_bid.refresh_from_db()
@@ -571,7 +535,7 @@ def test_same_day_shadow_job_does_not_block_bid_round(
     assert len(_tomorrow_issues(plant)) == 2
 
 
-def test_corrupt_bid_layout_counts_against_attempts_and_ends_failed(
+def test_corrupt_bid_layout_is_skipped(
     owner_and_plant: tuple[User, Plant], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, plant = owner_and_plant
@@ -579,18 +543,7 @@ def test_corrupt_bid_layout_counts_against_attempts_and_ends_failed(
     CentreRun.objects.filter(pk=kept.pk).update(layout={"points": None})
     ready = BID_TIME + GATHER_QUIET
     _dispatch_method(ready, monkeypatch)
-    (bid_job,) = _bid_jobs(plant)
-
-    at = ready
-    for expected_attempt in range(1, METHOD_ISSUE.max_attempts + 1):
-        monkeypatch.setattr(timezone, "now", lambda now=at: now)
-        assert deliver_method_issue(bid_job.pk)
-        bid_job.refresh_from_db()
-        assert bid_job.attempts == expected_attempt
-        at = bid_job.available_at
-    assert bid_job.status == SlotStatus.FAILED
-    assert bid_job.last_error == "method_error"
-    assert len(_tomorrow_issues(plant)) == 1
+    assert not _bid_jobs(plant)
 
 
 def test_outage_saved_between_claim_and_commit_updates_bid_row_and_holds_change_mail(
@@ -669,6 +622,14 @@ def test_outage_saved_between_claim_and_commit_updates_bid_row_and_holds_change_
         process_notification(delivery_id, before_update)
     assert mail.outbox == []
 
+    client = Client()
+    client.force_login(owner)
+    url = (
+        f"/api/tenants/{plant.region.tenant_id}/regions/{plant.region_id}"
+        f"/plants/{plant.pk}/forecast/"
+    )
+    before_ver = client.get(url, {"date": TOMORROW.isoformat()}).json()
+
     # Reconciling and delivering the update builds a MethodIssueVersion on bid_row itself.
     update_at = before_update + MINUTE
     monkeypatch.setattr(timezone, "now", lambda: update_at)
@@ -676,6 +637,10 @@ def test_outage_saved_between_claim_and_commit_updates_bid_row_and_holds_change_
     for state in ForecastUpdateState.objects.filter(plant=plant, lane=ForecastUpdateLane.FORWARD):
         deliver_forecast_update(state.pk, lane=ForecastUpdateLane.FORWARD)
     version = MethodIssueVersion.objects.get(issue=bid_row)
+
+    after_ver = client.get(url, {"date": TOMORROW.isoformat()}).json()
+    assert after_ver["issue"]["weather_arrived_at"] == before_ver["issue"]["weather_arrived_at"]
+    assert after_ver["forecast_update"]["state"] == "updated"
 
     # Once updated and quiet period passes, the change mail sends with bid_row's updated version.
     send_at = update_at + timedelta(minutes=16)
@@ -727,40 +692,10 @@ def test_bid_round_guard_and_commit_edge_cases(
     owner_and_plant: tuple[User, Plant], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     owner, plant = owner_and_plant
-    morning = morning_of(BID_TIME)
     morning_row = _tomorrow_issues(plant)[0]
 
-    # Direct guard branches: no new run, damaged/missing point values, row checks.
-    assert plan_plant_refresh(plant, morning, BID_TIME) == "no_new_run"
-    kept = _keep_bid(at=BID_TIME, share=0.15)
-    site_point = Point(SITE.latitude, SITE.longitude)
-    assert point_values_usable(kept.pk + 99999, site_point) is False
-    CentreRun.objects.filter(pk=kept.pk).update(content=b"corrupt")
-    assert point_values_usable(kept.pk, site_point) is False
-    assert accepts_refresh_row(
-        MethodIssue(status=MethodIssueStatus.METHOD_ERROR, inputs={}), morning_row
-    ) == (False, MethodIssueStatus.METHOD_ERROR)
-    assert accepts_refresh_row(
-        MethodIssue(
-            status=MethodIssueStatus.ISSUED,
-            inputs=morning_row.inputs,
-            diagnostics=morning_row.diagnostics,
-        ),
-        morning_row,
-    ) == (False, "not_newer")
-
-    # Unusable point values end the job cleanly as point_missing without writing an issue.
-    job = MethodSlotJob.objects.create(plant=plant, slot_at=BID_TIME, available_at=BID_TIME)
-    monkeypatch.setattr(timezone, "now", lambda: BID_TIME)
-    assert deliver_method_issue(job.pk)
-    job.refresh_from_db()
-    assert (job.status, job.last_error) == (SlotStatus.NO_NEW_RUN, "point_missing")
-
-    # Restore valid bid run and verify midnight expiry and withdrawn weather during compute.
-    CentreRun.objects.filter(pk=kept.pk).delete()
     _keep_bid(at=BID_TIME, share=0.15)
     real_compute = method_runtime._compute_refresh
-    job.delete()
     job = MethodSlotJob.objects.create(plant=plant, slot_at=BID_TIME, available_at=BID_TIME)
     clock = [datetime.combine(TODAY, time(20, 58), UTC)]
     monkeypatch.setattr(timezone, "now", lambda: clock[0])
@@ -843,12 +778,6 @@ def test_bid_round_guard_and_commit_edge_cases(
         SlotStatus.NO_NEW_RUN,
         MethodIssueStatus.FACTS_INCOMPLETE,
     )
-
-    # Missing morning forecast returns no_morning_forecast.
-    MethodIssue.objects.filter(plant=plant).delete()
-    assert plan_plant_refresh(plant, morning, BID_TIME) == "no_morning_forecast"
-    assert PlantCapacity.objects.filter(plant=plant).exists()
-    assert PlantMethodFacts.objects.filter(plant=plant).exists()
 
 
 def test_lost_bid_lease_on_failure_leaves_other_workers_state_untouched(

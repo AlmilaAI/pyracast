@@ -48,7 +48,6 @@ from pyracast.method_forecasts.readiness import (
     plants_forecast_reasons,
     with_readiness,
 )
-from pyracast.method_forecasts.refresh import refresh_health_summary
 from pyracast.method_forecasts.scheduler import (
     late_mornings,
     missing_tomorrow_reference,
@@ -1352,7 +1351,6 @@ def operations_context(issue: str = "", query: QueryDict | None = None) -> dict[
         "renewal": None if section else all_plants_panel(now),
         "health": health,
         "health_summary": summary,
-        "refreshes": refresh_health_summary(now),
         "internal_checks": [
             presented(key, count) for key, count in health.internal_counts.items() if count
         ],

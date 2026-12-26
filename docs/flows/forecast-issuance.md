@@ -31,18 +31,21 @@ per plant for today and the following two days.
   issues with the weather there is, ahead of the [email](forecast-email.md#the-daily-email); catch-up
   runs half-hourly from 09:25 to 11:55 with the capacity recorded by then, or the morning's once an outage
   was edited since; a later correction waits for the next morning.
-- All looks of a morning share one `reference_at`; later refreshes have their own. Each minute the
-  scheduler compares each plant's newest shown forecast of a coming day (tomorrow, and today or the
-  day after where a stored run or newer meter really covers them) with what is stored and usable now
-  (`src/pyracast/method_forecasts/refresh.py`). Newer arrivals gather for 90 seconds of quiet (at
-  most 3 minutes from the first) into one `MethodSlotJob` whose `slot_at` is the read time of the
-  newest unused input, pausing during 08:30–09:20 and 12:10–12:25 local and expiring at local
-  midnight. A candidate row is accepted (`accepts_refresh_row`) only when no weather component is
-  older than in the shown forecast and at least one weather component or the meter record moved
-  forward; refused rows end `no_new_run` without changing the page or looping. The same no-regression
-  rule guards the next morning (`today` also reads yesterday's pre-bid WeatherNext run). Outage
-  updates run ahead of every refresh, and WeatherNext's pre-bid round keeps priority ahead of other
-  refreshes until 15:10 local.
+- All looks of a morning share one `reference_at`. A refresh gets its own reference when
+  scheduled. Each minute `newer_for_day` compares the shown runs and eligible production with
+  the inputs now available for each morning forecast from today through the day after tomorrow.
+  The page shows the latest arrival among the target runs used and the last usable production day.
+  Outage and capacity corrections retain the weather of the forecast they revise.
+- Arrivals gather for 90 seconds of quiet, at most three minutes from the first. The pre-bid
+  round skips gathering if waiting would miss the last safe start. Refreshes stay clear of
+  08:30–09:20 and 12:10–12:25 local and expire at midnight. Outage updates come first, then
+  the pre-bid round until 15:10, then other refreshes.
+- The plant lock protects both opening a single job and checking each result against the current
+  forecast at publication. A refresh must advance weather or change usable production. No weather
+  source can regress, including at the next morning's look. Today can use yesterday's pre-bid
+  WeatherNext run. A terminal job keeps each failed or refused input digest in `check_retry.outcomes`,
+  including the plant's outage and capacity revisions. A refusal or exhausted retry applies only
+  to those inputs.
 - `of_the_morning` (`src/pyracast/plants/present_version.py`) scores each day, clears the
   missing-tomorrow alarm and sets correction weather (`morning_reference`); pages, downloads,
   copies and updated emails take the newest round.

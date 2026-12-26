@@ -127,6 +127,7 @@ class Prepared:
     recorded: Calculation | None = None
     # Whose readings came but teach the forecast nothing: those of an outage or a proven stop.
     unlearnt_hours: frozenset[datetime] = frozenset()
+    arrivals: dict[str, datetime] = field(default_factory=dict)
     _sources: dict[tuple[date, Source], SourceReading] = field(
         default_factory=dict, compare=False, repr=False
     )
@@ -139,6 +140,15 @@ class Prepared:
     def centre(self, day: date, version: str) -> CentreWeather:
         """What the version reads of the weather centres for the day."""
         return centre_weather({source: self._source(source, day) for source in sources_of(version)})
+
+    def weather_arrival(self, day: date, version: str | None) -> str | None:
+        latest = self.arrivals.get(day.isoformat())
+        if version:
+            for source in sources_of(version):
+                for run in self._source(source, day).runs:
+                    if run.day == day and (latest is None or run.read_at > latest):
+                        latest = run.read_at
+        return latest.isoformat() if latest else None
 
     def centre_pins(self, day: date, version: str) -> dict[str, object]:
         """The runs that it reads, known without their values."""
@@ -507,8 +517,10 @@ def prepare(
         day.isoformat(): {} for day in inputs.target_days
     }
     elevations: dict[str, dict[str, float]] = {day.isoformat(): {} for day in inputs.target_days}
+    arrivals: dict[str, datetime] = {}
     for run, row in chosen:
         name, day = run.member.value, run.day.isoformat()
+        arrivals[day] = max(arrivals.get(day, row.available_at), row.available_at)
         runs[day][name] = {
             "id": row.id,
             "sha256": row.sha256,
@@ -571,6 +583,7 @@ def prepare(
         centre_runs,
         recorded,
         frozenset(evidence.outage_hours | _starts(rows) - _starts(learnt)),
+        arrivals,
     )
 
 

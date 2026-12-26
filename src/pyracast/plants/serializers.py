@@ -866,8 +866,7 @@ class PerformanceQuery(InputSerializer):
 class IssueOutput(serializers.Serializer[Any]):
     slot_at = serializers.DateTimeField()
     issued_at = serializers.DateTimeField()
-    weather_from = serializers.DateTimeField(allow_null=True, required=False, default=None)
-    weather_through = serializers.DateTimeField(allow_null=True, required=False, default=None)
+    weather_arrived_at = serializers.DateTimeField(allow_null=True, required=False, default=None)
 
 
 class PerformanceHour(serializers.Serializer[dict[str, Any]]):

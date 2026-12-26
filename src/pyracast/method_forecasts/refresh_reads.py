@@ -1,0 +1,322 @@
+import logging
+from collections import defaultdict
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from hashlib import sha256
+from typing import Any
+
+from django.db import models as db
+from django.db.models import F, OuterRef, Q, QuerySet
+from django.db.models.aggregates import BitXor
+from django.db.models.functions import Greatest, JSONObject
+
+from pyracast.forecast_method.contract import Member, Site
+from pyracast.forecast_method.levels import METER_LAG_DAYS
+from pyracast.forecast_method.weather_selection import RunSummary, daylight_starts, hours_on
+from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
+from pyracast.hosted_weather.selection import admissible_runs, summaries, summary
+from pyracast.local_time import local_day_bounds
+from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.series import Point
+from pyracast.plants.issued_forecasts import issue_at_current_basis, issue_at_current_location
+from pyracast.plants.measurements import current_meter_publications, winning_meter_snapshots
+from pyracast.plants.models import (
+    MeasurementBasis,
+    MethodIssue,
+    MethodIssueOrigin,
+    MethodIssueStatus,
+    Plant,
+    PlantCapacity,
+    ProductionObservation,
+)
+from pyracast.plants.morning_work import SlotStatus, issuable_plant, morning_phase
+from pyracast.plants.present_version import PRESENT_VERSION
+from pyracast.stored_data import log_fault
+from pyracast.update_clock import bid_finish_end
+from pyracast.weather_centres.models import CentreRun
+from pyracast.weather_centres.reads import covers
+from pyracast.weather_centres.runs import Source, bid_run
+
+from .assemble import CoverageIndex, morning_day_over
+from .centre_weather import sources_of
+from .gate import target_candidates
+from .models import MethodSlotJob
+from .refresh import DAY, RefreshPlan, Run, newer_for_day
+
+_OPEN_STATUSES = (SlotStatus.PENDING, SlotStatus.RETRY, SlotStatus.RUNNING)
+
+
+@dataclass(frozen=True)
+class Shown:
+    history_from: date
+    inputs: dict[str, Any]
+
+
+def newest_shown_issues(
+    plant_ids: Collection[int], days: Collection[date], morning: datetime | None = None
+) -> dict[tuple[int, date], Shown]:
+    live = MethodIssue.objects.customer_visible().filter(
+        issue_at_current_location(),
+        issue_at_current_basis(),
+        origin=MethodIssueOrigin.LIVE,
+        status=MethodIssueStatus.ISSUED,
+        mode="paid",
+    )
+    rows = live.filter(plant_id__in=plant_ids, target_date__in=days)
+    if morning:
+        opened = live.filter(
+            reference_at=morning, plant_id=OuterRef("plant_id"), target_date=OuterRef("target_date")
+        )
+        rows = rows.filter(db.Exists(opened))
+    # The history pins can contain thousands of runs. Only targets take part in this comparison.
+    pins = JSONObject(
+        target_runs="inputs__target_runs",
+        centre_runs=JSONObject(target="inputs__centre_runs__target"),
+        daylight="inputs__daylight",
+        meter_state="inputs__meter_state",
+        meter_sha256="inputs__meter_sha256",
+    )
+    latest = rows.order_by(
+        "plant_id", "target_date", "-reference_at", "-slot_at", "-issued_at", "-pk"
+    ).distinct("plant_id", "target_date")
+    values = latest.values_list("plant_id", "target_date", "facts__history_from", pins)
+    return {(pk, day): Shown(first, inputs) for pk, day, first, inputs in values}
+
+
+def _hosted_coverage_by_point(
+    points: Collection[Point], candidate_hours: set[datetime], now: datetime
+) -> dict[Point, CoverageIndex]:
+    point_filter = Q()
+    for point in points:
+        point_filter |= Q(
+            latitude=coordinate_decimal(point.latitude),
+            longitude=coordinate_decimal(point.longitude),
+        )
+    rows = summaries(
+        admissible_runs(Mode.PAID, now).filter(
+            point_filter,
+            kind="single_run",
+            first_hour__in=candidate_hours,
+        )
+    )
+    grouped: dict[Point, list[RunSummary]] = defaultdict(list)
+    for row in rows:
+        try:
+            key = Point(float(row.latitude), float(row.longitude))
+            grouped[key].append(summary(row))
+        except ValueError, TypeError, ArithmeticError:
+            logger.warning("invalid_hosted_run run=%s", row.pk)
+    return {key: CoverageIndex(items) for key, items in grouped.items()}
+
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class Meter:
+    values: dict[str, int]
+    arrivals: dict[str, datetime]
+
+    def through(self, day: date) -> dict[str, int]:
+        return {k: v for k, v in self.values.items() if k <= day.isoformat()}
+
+
+def meter_states(
+    history: Mapping[int, date], today: date, now: datetime, basis: Mapping[int, str | None]
+) -> dict[int, Meter]:
+    result = {pk: Meter({}, {}) for pk in history}
+    if not result:
+        return result
+    # Qualified sites share Istanbul's day boundary. Today learns one day less than tomorrow.
+    start, end = local_day_bounds(today - DAY, "Europe/Istanbul")
+    scopes: dict[tuple[date, str | None], list[int]] = defaultdict(list)
+    for pk, first in history.items():
+        scopes[first, basis[pk]].append(pk)
+    scope = Q()
+    for (first, kind), ids in scopes.items():
+        begin = local_day_bounds(first, "Europe/Istanbul")[0]
+        scope |= Q(plant_id__in=ids, measurement_basis=kind, starts_at__gte=begin)
+    observations = ProductionObservation.objects.filter(
+        scope,
+        is_current=True,
+        is_reverted=False,
+        created_at__lte=now,
+        starts_at__lt=end,
+    )
+    # Seed each field with the last hash, avoiding a composite record per interval.
+    bigint = db.BigIntegerField()
+    signature = db.Func("quality", "code_run", function="hashtextextended", output_field=bigint)
+    for stamp in ("starts_at", "ends_at"):
+        signature = db.Func(
+            stamp, signature, function="timestamptz_hash_extended", output_field=bigint
+        )
+    signature = db.Func(
+        "energy_mwh", signature, function="hash_numeric_extended", output_field=bigint
+    )
+    groups = observations.values("plant_id", recent=Q(starts_at__gte=start)).annotate(
+        value=BitXor(signature), arrival=db.Max("created_at")
+    )
+    for group in groups:
+        meter = result[group["plant_id"]]
+        key = (today - DAY if group["recent"] else today - 2 * DAY).isoformat()
+        meter.values[key] = group["value"]
+        meter.arrivals[key] = group["arrival"]
+    net = [pk for pk in history if basis[pk] == MeasurementBasis.NET_EXPORT]
+    published = current_meter_publications(now).filter(
+        configuration__plant_id__in=net,
+        configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
+    )
+    winners = winning_meter_snapshots(published, min(history.values()), today - DAY)
+    snapshots = winners.values_list(
+        "configuration__plant_id",
+        "target_date",
+        "source_kind",
+        "content_sha256",
+        Greatest("available_at", "collected_at"),
+    )
+    for pk, day, kind, digest, arrival in snapshots:
+        if day >= history[pk]:
+            meter = result[pk]
+            key = day.isoformat()
+            meter.values[key] = meter.values.get(key, 0) ^ int(
+                sha256(f"{kind}:{digest}".encode()).hexdigest()[:16], 16
+            )
+            meter.arrivals[key] = max(meter.arrivals.get(key, arrival), arrival)
+    return result
+
+
+def jobs(morning: datetime) -> QuerySet[MethodSlotJob]:
+    return MethodSlotJob.objects.filter(
+        morning_phase(), slot_at__gt=morning, slot_at__lt=morning + DAY
+    )
+
+
+def attempts(plans: dict[int, RefreshPlan], morning: datetime) -> None:
+    rows = jobs(morning).filter(plant_id__in=list(plans))
+    for pk, status, record, slot in rows.values_list(
+        "plant_id", "status", "check_retry", "slot_at"
+    ):
+        # Preserve ordering across a clock step. The slot never decides freshness.
+        plans[pk].slot = max(plans[pk].slot, slot + timedelta(microseconds=1))
+        if status in _OPEN_STATUSES:
+            plans[pk].active = True
+        elif record:
+            for digest in record["outcomes"].values():
+                if isinstance(digest, str):
+                    plans[pk].tried[digest] = status
+
+
+def _weather(
+    plant: Plant,
+    day: date,
+    candidates: dict[Member, tuple[datetime, ...]],
+    shown: Shown,
+    runs: list[CentreRun],
+    coverage: CoverageIndex | None,
+) -> dict[str, Run]:
+    region = plant.region
+    point = Point(region.latitude, region.longitude)
+    weather = {
+        Source(r.source).name.lower(): Run(r.starts_at, r.pk, r.read_at)
+        for r in runs
+        if covers(r, point)
+    }
+    if coverage:
+        pinned = shown.inputs.get("daylight")
+        daylight = (
+            frozenset(map(datetime.fromisoformat, pinned))
+            if pinned is not None
+            else daylight_starts(
+                Site(point.latitude, point.longitude, 0.0), hours_on(day, region.timezone)
+            )
+        )
+        for member, cycles in candidates.items():
+            if best := next(coverage.complete(member, cycles, daylight), None):
+                weather[member.value] = Run(best.first_hour, best.id, best.available_at)
+    return weather
+
+
+def refresh_plans(
+    morning: datetime,
+    now: datetime,
+    ids: Collection[int] | None = None,
+    exclude: Collection[int] = (),
+) -> dict[int, RefreshPlan]:
+    plants = Plant.objects.filter(issuable_plant()).exclude(pk__in=exclude)
+    if ids is not None:
+        plants = plants.filter(pk__in=ids)
+    latest = PlantCapacity.objects.filter(plant_id=OuterRef("pk")).order_by("-revision")
+    sites = {
+        p.pk: p
+        for p in plants.select_related("region").annotate(
+            cap=db.Subquery(latest.values("pk")[:1]),
+            basis=F("current_configuration__measurement_basis"),
+        )
+        if not morning_day_over(morning, p.region.timezone, now)
+    }
+    today, tomorrow = morning.date(), morning.date() + DAY
+    days = (today, tomorrow, tomorrow + DAY)
+    shown = newest_shown_issues(list(sites), days, morning)
+    plans = {pk: RefreshPlan(now) for pk, _ in shown}
+    if not shown:
+        return plans
+    attempts(plans, morning)
+    history = {pk: r.history_from for (pk, _), r in shown.items()}
+    meters = meter_states(history, today, now, {pk: sites[pk].basis for pk in history})
+    points = {
+        pk: rounded_point(p.region.latitude, p.region.longitude)
+        for pk, p in sites.items()
+        if pk in plans
+    }
+    candidates = {d: {m: target_candidates(m, morning, d).ordered for m in Member} for d in days}
+    hours = {h for runs in candidates.values() for cycles in runs.values() for h in cycles}
+    hosted = _hosted_coverage_by_point(set(points.values()), hours, now)
+    centres: dict[date, list[CentreRun]] = defaultdict(list)
+    sources = sources_of(PRESENT_VERSION)
+    bid_known = False
+    stored = CentreRun.objects.filter(source__in=sources, day__in=days)
+    for run in stored.defer("content").order_by("starts_at"):
+        held = run.published_at and run.published_at <= now and run.read_at <= now
+        if run.source == Source.WEATHERNEXT and run.starts_at == bid_run(tomorrow).starts_at:
+            bid_known = bool(run.gap or held)
+        if not run.gap and held:
+            centres[run.day].append(run)
+    for (pk, day), row in shown.items():
+        p, point, plan, meter = sites[pk], points[pk], plans[pk], meters[pk]
+        try:
+            weather = _weather(p, day, candidates[day], row, centres[day], hosted.get(point))
+            plan.days[day] = newer_for_day(
+                day,
+                tomorrow,
+                row.inputs,
+                weather,
+                meter.through(day - METER_LAG_DAYS * DAY),
+                arrivals=meter.arrivals,
+                bid_known=bid_known,
+                revisions=(p.forecast_incident_revision_id or 0, p.cap or 0),
+            )
+        except (LookupError, AttributeError, TypeError, ValueError, ArithmeticError) as error:
+            log_fault("plant", pk, day, "refresh", error)
+    return plans
+
+
+def due_refreshes(
+    morning: datetime, now: datetime, *, exclude_plant_ids: Collection[int] = ()
+) -> dict[int, RefreshPlan]:
+    return {
+        pk: p
+        for pk, p in refresh_plans(morning, now, exclude=exclude_plant_ids).items()
+        if p.ready(morning, now)
+    }
+
+
+def bid_round_pending_plant_ids(morning: datetime, now: datetime) -> set[int]:
+    if now >= bid_finish_end(morning):
+        return set()
+    ids = list(jobs(morning).filter(status__in=_OPEN_STATUSES).values_list("plant_id", flat=True))
+    return {
+        pk
+        for pk, p in refresh_plans(morning, now, ids).items()
+        if any(c.bid for c in p.pending.values())
+    }

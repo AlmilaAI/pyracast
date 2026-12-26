@@ -19,6 +19,7 @@ from pyracast.background.failures import log_failure
 from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import METHOD_ISSUE
 from pyracast.forecast_method.contract import Member, PlantFacts
+from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal, MorningOpportunity
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
@@ -47,6 +48,7 @@ from pyracast.plants.morning_work import morning_phase
 from pyracast.provider_retry import next_retry_at
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.review import update_start
+from pyracast.stored_data import log_fault
 from pyracast.update_clock import (
     catch_up_checks,
     is_morning,
@@ -90,16 +92,8 @@ from .inputs import (
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_opportunities import OpportunityBusy, ensure_sealed_opportunity
 from .morning_schedule import morning_opportunity_open, opportunity
-from .refresh import (
-    DAY,
-    RefreshPlan,
-    accepts_refresh_row,
-    component_regressed,
-    newest_shown_issues,
-    plan_plant_refresh,
-    point_values_usable,
-    refresh_paused,
-)
+from .refresh import DAY, RefreshPlan, newer_for_day, recorded, refresh_paused
+from .refresh_reads import meter_states, newest_shown_issues, refresh_plans
 from .slots import WAITING, due_slot_jobs
 
 logger = logging.getLogger(__name__)
@@ -292,7 +286,8 @@ def _end(job: MethodSlotJob, status: SlotStatus, now: datetime, error: str = "")
     job.status = status
     job.last_error = error
     job.finished_at = now
-    job.check_retry = None
+    if not is_refresh_slot(job.slot_at):
+        job.check_retry = None
     release(job)
     job.save(
         update_fields=(
@@ -667,14 +662,55 @@ def _wake_forecast_updates_if_behind(
         )
 
 
+def _publish(
+    lease: Lease,
+    job: MethodSlotJob,
+    rows: list[MethodIssue],
+    now: datetime,
+    plan: RefreshPlan | None = None,
+) -> str:
+    """Recheck the visible issues while lease.current still holds the plant lock."""
+    current = newest_shown_issues([job.plant_id], [r.target_date for r in rows])
+    reason = ""
+    for row in rows.copy():
+        prior = current.get((job.plant_id, row.target_date))
+        if row.status != MethodIssueStatus.ISSUED or prior is None:
+            if plan:
+                rows.remove(row)
+                reason = row.status if prior else "no_morning_forecast"
+            continue
+        try:
+            change = newer_for_day(
+                row.target_date,
+                job.slot_at.date() + DAY,
+                prior.inputs,
+                recorded(row.inputs),
+                row.inputs["meter_state"],
+                calculated=row.inputs,
+            )
+            if change.reason == "older_weather" or (plan and change.reason):
+                rows.remove(row)
+                reason = change.reason
+            elif plan and job.check_retry and plan.days[row.target_date].sources <= change.sources:
+                # The shown row is the evidence of success. Remember only refusals, including
+                # a point the calculation skipped when it could still use a meter correction.
+                job.check_retry["outcomes"].pop(row.target_date.isoformat(), None)
+        except (LookupError, AttributeError, TypeError, ValueError) as error:
+            log_fault("plant", job.plant_id, row.target_date, "publish", error)
+            rows.remove(row)
+    if rows:
+        MethodIssue.objects.bulk_create(rows)
+        _wake_forecast_updates_if_behind(job, lease, rows, now)
+    return reason
+
+
 def _store(lease: Lease, rows: list[MethodIssue], attempt: CheckAttempt) -> None:
     if not rows:
         return
     with transaction.atomic():
         if current := lease.current(attempt):
             job, now = current
-            MethodIssue.objects.bulk_create(rows)
-            _wake_forecast_updates_if_behind(job, lease, rows, now)
+            _publish(lease, job, rows, now)
             job.check_retry = attempt.record()
             job.save(update_fields=("check_retry",))
             return
@@ -698,6 +734,13 @@ def _compute(
     if not days:
         return []
     _compute_start(elapsed)
+    pk = lease.job.plant_id
+    meter = meter_states(
+        {pk: lease.facts.history_from},
+        lease.job.slot_at.date(),
+        lease.job.slot_at,
+        {pk: check.site.measurement_basis},
+    )[pk]
     prepared = prepare(
         check.site,
         check.as_of,
@@ -715,17 +758,9 @@ def _compute(
     )
     if all(row.status == MethodIssueStatus.METHOD_ERROR for row in rows):
         raise ComputationError
-    prior_shown = newest_shown_issues((lease.job.plant_id,), days, lease.started_at)
     accepted: list[MethodIssue] = []
     for row in rows:
-        prior = prior_shown.get((lease.job.plant_id, row.target_date))
-        if (
-            row.status == MethodIssueStatus.ISSUED
-            and prior is not None
-            and prior.reference_at < row.reference_at
-            and component_regressed(row.inputs, prior.inputs)
-        ):
-            continue
+        row.inputs["meter_state"] = meter.through(row.target_date - METER_LAG_DAYS * DAY)
         if (
             (row.status == MethodIssueStatus.ISSUED or check.ends_window)
             and check.progress.accepts(row, check.catch_up)
@@ -779,8 +814,7 @@ def _finish(
         job, now = current
         now = max(now, lease.started_at, attempt.started_at)
         if rows:
-            MethodIssue.objects.bulk_create(rows)
-            _wake_forecast_updates_if_behind(job, lease, rows, now)
+            _publish(lease, job, rows, now)
         if not MethodCheck.objects.filter(job=job, check_at=lease.check_at).exists():
             committed = _committed_issues(job, lease.check_at, attempt.label(job.slot_at))
             MethodCheck.objects.create(
@@ -1188,30 +1222,24 @@ def _retry_refresh(lease: Lease, error: str) -> None:
                 _retry_check(job, next_retry_at(now, job.attempts), error)
 
 
+@dataclass
+class RefreshResult:
+    rows: list[MethodIssue]
+    weather_ids: tuple[int, ...]
+
+
 def _compute_refresh(
     lease: Lease,
     site: WeatherSite,
     plan: RefreshPlan,
     elapsed: Callable[[], float],
-) -> tuple[list[MethodIssue], tuple[int, ...], str]:
+) -> RefreshResult:
     region = lease.job.plant.region
-    computable: list[date] = []
-    point_missing = False
-    for day in plan.days:
-        if refusal(lease.configuration, lease.capacity, lease.facts, region, day) is not None:
-            continue
-        point_runs = plan.point_run_ids.get(day, ())
-        if (
-            point_runs
-            and day not in plan.other_newer
-            and not any(point_values_usable(run_id, site.point) for run_id in point_runs)
-        ):
-            point_missing = True
-            continue
-        computable.append(day)
-    if not computable:
-        return [], (), "point_missing" if point_missing else "no_new_run"
-
+    computable = [
+        d
+        for d in plan.pending
+        if refusal(lease.configuration, lease.capacity, lease.facts, region, d) is None
+    ]
     today = slot_day(lease.job.slot_at, region.timezone)
     groups = [
         group
@@ -1224,7 +1252,6 @@ def _compute_refresh(
     claim_now = lease.started_at
     accepted: list[MethodIssue] = []
     weather_ids: set[int] = set()
-    first_refusal = ""
     for group in groups:
         _compute_start(elapsed)
         prepared = prepare(site, claim_now, {}, target_days=group, meter_known_by=claim_now)
@@ -1248,25 +1275,26 @@ def _compute_refresh(
         ):
             raise ComputationError
         for row in rows:
-            ok, reason = accepts_refresh_row(row, plan.shown[row.target_date])
-            if ok:
-                accepted.append(row)
-            elif not first_refusal:
-                first_refusal = reason
-    return accepted, tuple(sorted(weather_ids)), first_refusal
+            row.inputs["meter_state"] = plan.days[row.target_date].meter
+        accepted.extend(rows)
+    return RefreshResult(accepted, tuple(sorted(weather_ids)))
 
 
 def _deliver_refresh(lease: Lease, elapsed: Callable[[], float]) -> None:
     morning = morning_reference(lease.job.slot_at)
     site = _site(lease.job, lease.facts, lease.capacity, Mode.PAID, lease.configuration)
-    rows: list[MethodIssue] = []
-    weather_ids: tuple[int, ...] = ()
     try:
-        plan = plan_plant_refresh(lease.job.plant, morning, lease.started_at, strict=True)
-        if isinstance(plan, str):
-            reason = plan
-        else:
-            rows, weather_ids, reason = _compute_refresh(lease, site, plan, elapsed)
+        pk = lease.job.plant_id
+        plan = refresh_plans(morning, lease.started_at, [pk]).get(pk, RefreshPlan(lease.started_at))
+        stamp = CheckAttempt(
+            lease.job.slot_at, lease.started_at, lease.started_at, (), (), plan.outcomes
+        )
+        if not MethodSlotJob.objects.filter(pk=lease.job.pk, lease_token=lease.token).update(
+            check_retry=stamp.record()
+        ):
+            return
+        result = _compute_refresh(lease, site, plan, elapsed)
+        rows = result.rows
     except (ComputeBudgetError, ComputationError, OperationalError, ValueError) as error:
         if isinstance(error, ValueError):
             log_failure(
@@ -1278,13 +1306,16 @@ def _deliver_refresh(lease: Lease, elapsed: Callable[[], float]) -> None:
         return
     try:
         with transaction.atomic():
-            if not (current := lease.current(weather_ids)):
+            if not (current := lease.current(result.weather_ids)):
                 return
             job, now = current
             job.attempts = max(0, job.attempts - 1)
+            reason = _publish(lease, job, rows, now, plan)
+            if reason == "not_newer" and any(
+                c.sources & {"weathernext", "cloud_layers"} for c in plan.pending.values()
+            ):
+                reason = "point_missing"
             if rows:
-                MethodIssue.objects.bulk_create(rows)
-                _wake_forecast_updates_if_behind(job, lease, rows, now)
                 _end(job, SlotStatus.SUCCEEDED, now)
             else:
                 _end(job, SlotStatus.NO_NEW_RUN, now, reason or "no_new_run")

@@ -2302,9 +2302,7 @@ export interface components {
             /** Format: date-time */
             issued_at: string;
             /** Format: date-time */
-            weather_from?: string | null;
-            /** Format: date-time */
-            weather_through?: string | null;
+            weather_arrived_at?: string | null;
         };
         /**
          * @description * `en` - English
