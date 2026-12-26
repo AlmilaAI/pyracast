@@ -130,6 +130,7 @@ def test_private_sunrise_gap_never_requests_a_shared_repair(weather: WeatherScen
         lease_deadline=lambda: timezone.now() + DAY,
         clock=timezone.now,
         wait=lambda _: None,
+        read_store=lambda *_: pytest.fail("A held run cannot open the store"),
     )
     (check,) = fetches._member(Member.ICON_GLOBAL, RUN, (SLOT.date(),))
     assert check.outcome == RunOutcome.HELD

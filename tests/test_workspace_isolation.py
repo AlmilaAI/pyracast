@@ -1930,8 +1930,13 @@ def _twin(
 def _attempts(a: Applicant, market: Market, history: str) -> dict[str, Any]:
     catalogue = "power-plant-list-by-organization-id"
     shared = [item for _, item in market.calls if item.endpoint == catalogue]
-    assert len(shared) == 1
-    assert shared[0].status == 200
+    assert all(item.status == 200 and item.period is not None for item in shared)
+    assert Counter(
+        datetime.fromisoformat(item.period[0]).date() for item in shared if item.period is not None
+    ) == {
+        MORNING.date(): 1,
+        MORNING.date() + timedelta(days=2): 1,
+    }
     calls = [
         item
         for plant, item in market.calls
@@ -3324,6 +3329,8 @@ def _plan_twins(cases: tuple[tuple[str, bool], ...]) -> dict[tuple[str, bool], d
             "hosted_weather_weatherreceipt": 6,
             "hosted_weather_weatherusage": 3,
         }
+        # The changed market catalogue is first available on a new catalogue day.
+        clock.advance(timedelta(days=1))
         results: dict[tuple[str, bool], dict[str, Any]] = {}
         for index, (order, purge) in enumerate(cases):
             fork = index + 1 < len(cases)

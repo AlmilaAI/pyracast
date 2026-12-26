@@ -15,6 +15,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.public_store.child import MAX_BATCH_POINTS
 from pyracast.openmeteo.series import Point
 from pyracast.update_clock import QUALIFIED_ZONES, catch_up_checks, morning_of, window_checks
 
@@ -192,6 +193,34 @@ def pending_morning_opportunity_ids(now: datetime) -> list[int]:
         .order_by(point_rank(MorningOpportunity.objects.all()), "available_at", "pk")
         .values_list("pk", flat=True)[:PUBLISH_BATCH]
     )
+
+
+def waiting_store_points(
+    reference: datetime, check: datetime, now: datetime, point: Point
+) -> tuple[Point, ...]:
+    profiles = _profiles(reference, check).filter(
+        latitude=OuterRef("latitude"),
+        longitude=OuterRef("longitude"),
+        timezone=OuterRef("timezone"),
+    )
+    rows = (
+        MorningOpportunity.objects.filter(
+            Exists(profiles),
+            mode=Mode.PAID,
+            feed_contract_sha256=feed_contract_sha256(Mode.PAID),
+            reference_at=reference,
+            check_at=check,
+            available_at__lte=now,
+            status=Status.PENDING,
+        )
+        .exclude(
+            latitude=coordinate_decimal(point.latitude),
+            longitude=coordinate_decimal(point.longitude),
+        )
+        .order_by("pk")
+        .values_list("latitude", "longitude")[: MAX_BATCH_POINTS - 1]
+    )
+    return tuple(Point(float(latitude), float(longitude)) for latitude, longitude in rows)
 
 
 def open_morning_opportunities(now: datetime, lookahead: datetime) -> QuerySet[MorningOpportunity]:
