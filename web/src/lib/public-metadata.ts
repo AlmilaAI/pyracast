@@ -81,9 +81,9 @@ export function publicRoute(
 const descriptions = {
     en: {
         home: {
-            title: "Solar generation forecasts",
+            title: "Day-ahead solar power forecasting",
             description:
-                "Tomorrow's hourly production forecast for your solar plant, in your inbox at 09:00 every morning, with an Excel file.",
+                "See your solar plant's production for tomorrow, hourly or every 15 minutes, download it in Excel, and compare past months with what you actually produced.",
         },
         privacy: {
             title: "Privacy notice",
@@ -108,9 +108,9 @@ const descriptions = {
     },
     tr: {
         home: {
-            title: "Güneş enerjisi üretim tahmini",
+            title: "Güneş santrali (GES) üretim tahmini",
             description:
-                "Güneş santralinizin yarınki saatlik üretim tahmini her sabah 09:00'da Excel dosyasıyla e-postanızda.",
+                "Güneş santralinizin yarınki üretimini saatlik veya 15 dakikalık görün, Excel olarak indirin. Geçmiş ayları gerçek üretiminizle yan yana karşılaştırın.",
         },
         privacy: {
             title: "Gizlilik ve aydınlatma",

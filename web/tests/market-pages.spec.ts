@@ -91,9 +91,13 @@ test("the Turkish front page leads to the market pages, the English one does not
         ["/", 0],
     ] as const) {
         await page.goto(home);
-        for (const { path, title } of pages)
+        for (const { path, title } of allGuides.slice(0, 3))
             await expect(
-                page.locator(`footer a[href="${path}"]`, { hasText: title }),
+                page.locator(`main a[href="${path}"]`, { hasText: title }),
+            ).toHaveCount(count);
+        for (const { path } of [guideIndex, calculator])
+            await expect(
+                page.locator(`header a[href="${path}"]:visible`),
             ).toHaveCount(count);
     }
 });

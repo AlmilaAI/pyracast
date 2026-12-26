@@ -1,3 +1,4 @@
+import { operatorDetails } from "./legal-copy";
 import { languages } from "@/i18n/language";
 import { contactEmail, siteName, siteOrigin } from "@/lib/public-metadata";
 import { StructuredData } from "./structured-data";
@@ -6,7 +7,7 @@ const siteUrl = `${siteOrigin}/`;
 const websiteId = `${siteOrigin}/#website`;
 const organizationId = `${siteOrigin}/#organization`;
 
-export function WebsiteData() {
+export function WebsiteData({ tr = false }: { tr?: boolean }) {
     return (
         <StructuredData
             data={{
@@ -26,6 +27,16 @@ export function WebsiteData() {
                         url: siteUrl,
                         logo: `${siteOrigin}/app/icons/any-512.png`,
                         email: contactEmail,
+                        description: tr
+                            ? "Pyracast güneş santralleri için saatlik veya 15 dakikalık üretim tahmini sunar."
+                            : "Pyracast provides hourly and quarter-hourly forecasts of solar plant output.",
+                        contactPoint: {
+                            "@type": "ContactPoint",
+                            contactType: "customer service",
+                            telephone: operatorDetails.phone,
+                            email: contactEmail,
+                            availableLanguage: languages,
+                        },
                     },
                 ],
             }}

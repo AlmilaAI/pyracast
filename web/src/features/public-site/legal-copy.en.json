@@ -298,6 +298,16 @@
                         ],
                         ["Language choice", "pyracast_language", "365 days"],
                         [
+                            "Plant selected on the home page",
+                            "pyracast.chosenPlant",
+                            "Until the selection is used or the tab closes"
+                        ],
+                        [
+                            "Show the sunrise animation once",
+                            "sunrise",
+                            "Until the tab closes"
+                        ],
+                        [
                             "Sign-in return, invitations and one-time notices",
                             "pyracast.providerReturn, pyracast.workspaceInvitation, pyracast.passwordChanged, pyracast.arrival",
                             "Cleared after the step or when the tab closes"

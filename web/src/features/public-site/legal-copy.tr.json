@@ -303,6 +303,16 @@
                         ],
                         ["Dil tercihi", "pyracast_language", "365 gün"],
                         [
+                            "Ana sayfada seçtiğiniz santral",
+                            "pyracast.chosenPlant",
+                            "Seçim kullanılana veya sekme kapanana kadar"
+                        ],
+                        [
+                            "Gün doğumu animasyonunu bir kez gösterme",
+                            "sunrise",
+                            "Sekme kapanana kadar"
+                        ],
+                        [
                             "Giriş dönüşü, davet ve tek seferlik uyarılar",
                             "pyracast.providerReturn, pyracast.workspaceInvitation, pyracast.passwordChanged, pyracast.arrival",
                             "Adım bitince veya sekme kapanınca"

@@ -5,31 +5,48 @@
     "terms": "Terms",
     "dataProcessing": "Data processing",
     "contact": "Contact",
-    "footer": "Hourly production forecasts for solar plants.",
-    "title": "Tomorrow's hourly production forecast, in your inbox at 09:00 every morning.",
-    "intro": "For your solar plant, with an Excel file. You have it before your day-ahead offer and your daily plan are due.",
-    "mailNote": "Example email of an invented plant. Yours has the same form.",
-    "answersTitle": "Before you decide",
-    "answers": [
-        {
-            "title": "How close is the forecast?",
-            "text": "We quote no general figure; every plant is different. We show you the past months of your own plant, hour by hour: our forecast, your production and, if you file one, your first daily plan side by side, bad days included. These forecasts are calculated afterwards, with the weather forecast published the day before."
-        },
-        {
-            "title": "What do you do to start?",
-            "text": "For a licensed plant, nothing: we read your production and your daily plan from public records. For an unlicensed plant, an Excel or CSV file with your hourly production and a few facts about the plant. The last three weeks are enough for a forecast; your past months need a file of more than three months."
-        },
-        {
-            "title": "What if something fails or stops?",
-            "text": "You enter the station that is out or the planned stop, and the forecast goes down with it. If tomorrow's forecast changes noticeably, a new email follows. If the plant stood still in daylight and nobody recorded it, we ask you."
-        }
-    ],
-    "askTitle": "See it on your own plant first.",
-    "askText": "Write us the name of your plant and we will show you its past months.",
-    "ask": "Write us your plant's name",
-    "askSubject": "The past months of my plant",
-    "askBody": "Name of the plant: \nLicensed or unlicensed: \n",
     "updated": "Last updated",
     "contents": "On this page",
-    "back": "Back to home"
+    "back": "Back to home",
+    "trial": "Start free trial",
+    "how": "How it works",
+    "title": "Your solar plant’s output tomorrow,",
+    "accent": "hour by hour.",
+    "intro": "Use hourly or 15-minute forecasts for your day-ahead bid and schedule. Today’s forecast updates with new weather data.",
+    "comparison": "Check against your plant’s history.",
+    "basis": "For days without a forecast, we reconstruct one using the weather forecast published the day before. You can see the misses too.",
+    "process": "From bid to delivery",
+    "steps": [
+        [
+            "Day-ahead bid",
+            "Open tomorrow’s forecast. Export the date range you choose to Excel."
+        ],
+        [
+            "Generation schedule",
+            "Enter planned downtime. Pyracast lowers the forecast for the affected hours."
+        ],
+        [
+            "Day of delivery",
+            "The forecast updates with new weather data. After the day ends, we ask about any unexplained daytime stop we detect."
+        ]
+    ],
+    "requirements": "What do you need to get started?",
+    "plants": [
+        [
+            "Licensed plant in Türkiye",
+            "Find your plant by name or EIC code. Once connected, we get generation records and schedules from EPİAŞ."
+        ],
+        [
+            "Unlicensed plant",
+            "Enter your plant details and upload hourly generation records as an Excel or CSV file."
+        ]
+    ],
+    "future": "Our goal is autonomous operation.",
+    "plans": [
+        "We plan to support intraday trading decisions first, then automate trading.",
+        "We plan to connect to inverters and SCADA systems to detect faults, raise alarms and respond to outages automatically.",
+        "We plan to bring generation and trading reports together in one place.",
+        "We plan to forecast output for wind farms too."
+    ],
+    "find": "Find your plant"
 }

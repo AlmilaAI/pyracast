@@ -59,7 +59,7 @@ export type LegalContent = RawLegalDocument & {
 };
 
 // Optional public disclosures (fullAddress, phone, taxNumber, mersis, kep) stay omitted until configured.
-const operatorDetails: {
+export const operatorDetails: {
     name: string;
     address: Record<Language, string>;
     country: string;

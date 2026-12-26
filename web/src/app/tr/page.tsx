@@ -7,7 +7,7 @@ export const metadata = publicMetadata("tr", "home");
 export default function Page() {
     return (
         <>
-            <WebsiteData />
+            <WebsiteData tr />
             <HomePage language="tr" />
         </>
     );
