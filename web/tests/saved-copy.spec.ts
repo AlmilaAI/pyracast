@@ -224,10 +224,21 @@ async function expectHeldFigures(page: Page) {
     expect(await readCopy(page)).toMatchObject({ plants: 1, days: 2 });
 }
 
+async function seedLater(page: Page, copy?: Parameters<typeof seedCopy>[1]) {
+    const other = await page.context().newPage();
+    try {
+        await seedCopy(other, copy);
+    } finally {
+        await other.close();
+    }
+    await expectHeldFigures(page);
+}
+
 // The clock pauses before the sign-in is submitted, so its answer is admitted at the returned instant.
 async function heldSignIn(page: Page, next: Account) {
     const writes = await countWrites(page);
     const account = await anonymousStart(page);
+    await seedLater(page);
     await markDocument(page);
     const reads = await outstandingSessionReads(page);
     const release = await holdCopy(page);
@@ -772,10 +783,10 @@ test("another user's copy whose clear is refused keeps a signed-in start from sh
 test("another person's sign-in over a copy whose clear is refused shows the saved-figures notice instead of their screens until a later try clears it", async ({
     page,
 }) => {
-    await seedCopy(page);
-    await expectHeldFigures(page);
+    await onBlankPage(page);
     const allowClears = await refuseClears(page);
     const account = await anonymousStart(page);
+    await seedLater(page);
     await markDocument(page);
     await submitSignIn(page, account, secondAccount);
     await expectUnchecked(page);
@@ -789,10 +800,10 @@ test("another person's sign-in over a copy whose clear is refused shows the save
 });
 
 async function refusedSignIn(page: Page) {
-    await seedCopy(page);
-    await expectHeldFigures(page);
+    await onBlankPage(page);
     const allowClears = await refuseClears(page);
     const account = await anonymousStart(page);
+    await seedLater(page);
     await submitSignIn(page, account, secondAccount);
     await expectUnchecked(page);
     await allowClears();
@@ -856,8 +867,6 @@ test("while the saved-figures notice is shown neither focus nor the idle check r
 test("another person's sign-in shows their screens only after the previous holder's figures are cleared", async ({
     page,
 }) => {
-    await seedCopy(page);
-    await expectHeldFigures(page);
     const { release } = await heldSignIn(page, secondAccount);
     expect(await observedTag(page)).toBe("");
     expect(await isMarked(page)).toBe(true);
@@ -870,8 +879,6 @@ test("another person's sign-in shows their screens only after the previous holde
 test("a sign-in whose clear waits two seconds from its answer is not shown, and the late work leaves the holder it then finds", async ({
     page,
 }) => {
-    await seedCopy(page);
-    await expectHeldFigures(page);
     const { release, admitted } = await heldSignIn(page, secondAccount);
     await page.clock.runFor(1_999);
     expect(await uncheckedNotice(page).count()).toBe(0);
@@ -899,11 +906,10 @@ test("a sign-in whose clear waits two seconds from its answer is not shown, and 
 test("a sign-in whose saved-figures code does not load within two seconds of its answer is not shown", async ({
     page,
 }) => {
-    await seedCopy(page);
-    await expectHeldFigures(page);
     const chunk = await watchStoreChunk(page, true);
     const account = await anonymousStart(page);
     expect(chunk.requested()).toBe(false);
+    await seedLater(page);
     await markDocument(page);
     const reads = await outstandingSessionReads(page);
     await pauseClock(page);
@@ -952,8 +958,6 @@ test("an adoption that reads the holder just before two seconds and still has it
 test("a language answer that brings a signed-in session is shown only after the copy is handed over", async ({
     page,
 }) => {
-    await seedCopy(page);
-    await expectHeldFigures(page);
     const writes = await countWrites(page);
     await signedIn(page, { current: null });
     let answer!: () => void;
@@ -965,6 +969,7 @@ test("a language answer that brings a signed-in session is shown only after the 
     const requested = page.waitForRequest("**/api/session/language/");
     await page.goto("/app/?language=tr");
     await requested;
+    await seedLater(page);
     await markDocument(page);
     const release = await holdCopy(page);
     await pauseClock(page);
@@ -984,8 +989,7 @@ test("a language answer that brings a signed-in session over another user's copy
     page,
 }) => {
     const holder = holderOf({ user: secondAccount.user.id, session: "tag-b" });
-    await seedCopy(page, { holder });
-    await expectHeldFigures(page);
+    await onBlankPage(page);
     await refuseClears(page);
     await signedIn(page, { current: null });
     let answer!: () => void;
@@ -997,6 +1001,7 @@ test("a language answer that brings a signed-in session over another user's copy
     const requested = page.waitForRequest("**/api/session/language/");
     await page.goto("/app/?language=tr");
     await requested;
+    await seedLater(page, { holder });
     await markDocument(page);
     answer();
     await expectUnchecked(page);
@@ -1037,8 +1042,6 @@ test("a language chosen on the screens is applied only after the copy is handed 
 test("a language answer whose hand-over another window's session change overtakes reads the session and shows it in the chosen language", async ({
     page,
 }) => {
-    await seedCopy(page);
-    await expectHeldFigures(page);
     const writes = await countWrites(page);
     const account = await signedIn(page, { current: null });
     let answer!: () => void;
@@ -1049,6 +1052,7 @@ test("a language answer whose hand-over another window's session change overtake
     const requested = page.waitForRequest("**/api/session/language/");
     await page.goto("/app/?language=tr");
     await requested;
+    await seedLater(page);
     const release = await holdCopy(page);
     const observer = await tagObserver(page);
     await pauseClock(page);
@@ -1203,8 +1207,6 @@ for (const [when, offset, kept] of [
     test(`a copy confirmed ${when} the answer arrived is judged at that arrival although its transaction runs a second later`, async ({
         page,
     }) => {
-        await seedCopy(page);
-        await expectHeldFigures(page);
         const { release, admitted } = await heldSignIn(page, firstAccount);
         await page.clock.runFor(1_000);
         const { refused } = await refuseReload(page);

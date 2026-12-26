@@ -40,15 +40,52 @@ export function clearUserPlantDrafts(
     }
 }
 
+type DraftSession = {
+    userId: number;
+    sessionTag: string;
+};
+
 export function clearAllPlantDrafts(
     storage: StorageLike | null = browserStorage(),
 ): void {
+    clearOtherPlantDrafts(null, storage);
+}
+
+function belongsToSession(raw: string | null, sessionTag: string): boolean {
+    if (raw === null) return false;
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        return (
+            typeof parsed === "object" &&
+            parsed !== null &&
+            !Array.isArray(parsed) &&
+            (parsed as Record<string, unknown>).version === 1 &&
+            (parsed as Record<string, unknown>).sessionTag === sessionTag
+        );
+    } catch {
+        return false;
+    }
+}
+
+export function clearOtherPlantDrafts(
+    present: DraftSession | null = null,
+    storage: StorageLike | null = browserStorage(),
+): void {
     if (!storage) return;
+    const ownPrefix = present?.sessionTag
+        ? `${DRAFT_PREFIX}${present.userId}.`
+        : null;
     try {
         for (const key of matchingKeys(storage, DRAFT_PREFIX)) {
-            storage.removeItem(key);
+            if (
+                !ownPrefix ||
+                !key.startsWith(ownPrefix) ||
+                !belongsToSession(storage.getItem(key), present!.sessionTag)
+            ) {
+                storage.removeItem(key);
+            }
         }
     } catch {
-        // Storage unavailable; degrade cleanly.
+        return;
     }
 }
