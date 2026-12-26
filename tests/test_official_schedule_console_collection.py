@@ -18,6 +18,7 @@ from pyracast.metering.models import (
     MarketAccount,
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
+    OfficialScheduleMapping,
     OfficialScheduleSnapshot,
     ScheduleDiscoveryJob,
 )
@@ -435,7 +436,7 @@ def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
         (OfficialScheduleDiscoveryError.UNMATCHED, True),
     ],
 )
-def test_retry_follows_the_mapping_for_the_missed_day_during_review(
+def test_retry_follows_the_mapping_for_the_missed_day(
     setup: tuple[System, Plant, JobProvider],
     reason: OfficialScheduleDiscoveryError,
     retryable: bool,
@@ -470,7 +471,7 @@ def test_retry_follows_the_mapping_for_the_missed_day_during_review(
     client, _ = verified_admin()
     url = reverse("admin:workspace_official_schedules", args=(system.region.pk,))
     page = client.get(url).content
-    assert b"Review mapping" in page
+    assert (b"Review mapping" in page) == (not retryable)
     assert (b"Plans not received" in page) == retryable
     retried = client.post(url, {"action": "retry"}, follow=True)
     assert retried.redirect_chain == [(url, 302)]
@@ -478,6 +479,22 @@ def test_retry_follows_the_mapping_for_the_missed_day_during_review(
     if retryable:
         assert b"1 day will be tried again." in retried.content
         assert (job.status, job.attempts, job.retry_until) == (EpiasJobStatus.PENDING, 0, None)
+        manual_url = f"{url}?advanced=1&mapping=manual"
+        assert f'href="{url}?advanced=1&amp;mapping=manual#catalog-title"'.encode() in page
+        assert b"Enter a unit manually" in page
+        assert b"Verify and save mapping" in client.get(manual_url).content
+        saved = client.post(
+            manual_url,
+            {
+                "action": "map",
+                "starts_on": TODAY.isoformat(),
+                "organization_id": UNIT.organization_id,
+                "uevcb_id": UNIT.uevcb_id,
+                "uevcb_eic": UNIT.uevcb_eic,
+            },
+        )
+        assert saved.status_code == 302
+        assert OfficialScheduleMapping.objects.filter(plant=plant, starts_on=TODAY).exists()
     else:
         assert b"No day is waiting to be tried again." in retried.content
         assert (job.status, job.attempts, job.retry_until) == (EpiasJobStatus.FAILED, 1, NOW)

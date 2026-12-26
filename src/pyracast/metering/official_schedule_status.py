@@ -62,6 +62,7 @@ type CollectionStatus = Literal[
     "stopped",
     "unavailable",
     "pending",
+    "unmatched",
     "historical",
     "disconnected",
 ]
@@ -219,7 +220,6 @@ def _collection_status(
     if source == OfficialScheduleSource.MANUAL:
         status = "manual"
     elif reason in (
-        OfficialScheduleDiscoveryError.UNMATCHED,
         OfficialScheduleDiscoveryError.AMBIGUOUS,
         OfficialScheduleDiscoveryError.MAPPING_CHANGED,
         OfficialScheduleDiscoveryError.REVOKED,
@@ -227,6 +227,8 @@ def _collection_status(
         status = "review"
     elif source == OfficialScheduleSource.EPIAS_PMS:
         status = "verified"
+    elif reason == OfficialScheduleDiscoveryError.UNMATCHED:
+        status = "unmatched"
     elif (
         discovery
         and discovery.status == EpiasJobStatus.FAILED
