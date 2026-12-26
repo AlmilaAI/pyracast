@@ -608,9 +608,11 @@ test("the legal pages keep app names, avoid legalese and placeholders, and revea
     const defaultContact = legalCopy("tr", "contact").sections.find(
         ({ id }) => id === "operator",
     );
-    expect(defaultContact!.facts!.map((fact) => fact.label)).not.toContain(
-        "Telefon",
-    );
+    expect(defaultContact!.facts).toContainEqual({
+        label: "Telefon",
+        value: "+90 545 849 78 09",
+        href: "tel:+905458497809",
+    });
     expect(defaultContact!.facts!.map((fact) => fact.label)).not.toContain(
         "Vergi numarası",
     );
@@ -625,7 +627,11 @@ test("the legal pages keep app names, avoid legalese and placeholders, and revea
                 label: "Adres",
                 value: "Örnek Mah. No: 5, Beşiktaş, İstanbul, Türkiye",
             },
-            { label: "Telefon", value: "+90 212 000 00 00" },
+            {
+                label: "Telefon",
+                value: "+90 212 000 00 00",
+                href: "tel:+902120000000",
+            },
             { label: "Vergi numarası", value: "1234567890" },
         ]),
     );

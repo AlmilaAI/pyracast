@@ -31,6 +31,7 @@ type LegalFact = {
     label: string;
     value: string;
     when?: OptionalOperatorField;
+    href?: string;
 };
 
 type LegalSection = {
@@ -73,6 +74,7 @@ const operatorDetails: {
     address: { en: "Istanbul", tr: "İstanbul" },
     country: "Türkiye",
     email: contactEmail,
+    phone: "+90 545 849 78 09",
 };
 
 const documents: Record<Language, Record<LegalKind, RawLegalDocument>> = {
@@ -133,10 +135,16 @@ export function legalCopy(
         sections: document.sections.map((section) => {
             const facts = section.facts
                 ?.filter((fact) => !fact.when || hasValue(operator[fact.when]))
-                .map((fact) => ({
-                    label: fact.label,
-                    value: withOperator(fact.value, operator),
-                }));
+                .map((fact) => {
+                    const value = withOperator(fact.value, operator);
+                    return {
+                        label: fact.label,
+                        value,
+                        ...(fact.when === "phone"
+                            ? { href: `tel:${value.replace(/\s/gu, "")}` }
+                            : {}),
+                    };
+                });
             return {
                 id: section.id,
                 title: section.title,

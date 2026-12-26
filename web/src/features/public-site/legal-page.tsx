@@ -83,7 +83,11 @@ function LegalText({
                         <div key={fact.label}>
                             <dt>{fact.label}</dt>
                             <dd>
-                                <ContactText text={fact.value} />
+                                {fact.href ? (
+                                    <a href={fact.href}>{fact.value}</a>
+                                ) : (
+                                    <ContactText text={fact.value} />
+                                )}
                             </dd>
                         </div>
                     ))}
