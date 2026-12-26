@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { useFormat } from "@/lib/format/use-format";
 import { useLabel } from "@/ui/vocabulary";
 import { decimalValue } from "./decimal";
-import { normalizeEic } from "./eic";
+import { normalizeEic } from "@/lib/eic";
 import { FoundPlantAssumptions } from "./found-plant-assumptions";
 import { ExchangeConsentNotice } from "./found-plant-consent";
 import { mapLinkUrl } from "./found-plant-draft";

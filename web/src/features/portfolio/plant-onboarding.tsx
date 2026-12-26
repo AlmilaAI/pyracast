@@ -55,7 +55,7 @@ import {
     unplacedFields,
     type WizardStep,
 } from "./onboarding-steps";
-import { normalizeEic } from "./eic";
+import { normalizeEic } from "@/lib/eic";
 import { PlantCodeEntry } from "./plant-code-entry";
 import { PlantFindStep, type RegisteredPlantHit } from "./plant-find-step";
 import {
@@ -148,6 +148,7 @@ const NO_EDITOR: ReviewEditor = { kind: "none" };
 
 type WizardProps = {
     tenant: number;
+    chosenEic?: string;
     onCreated: (site: Site) => void;
     onCancel: () => void;
     onOpen: (site: number) => void;
@@ -155,6 +156,7 @@ type WizardProps = {
 
 export function PlantOnboarding({
     tenant,
+    chosenEic,
     existing,
     onCreated,
     onCancel,
@@ -202,9 +204,11 @@ export function PlantOnboarding({
             ? readDraft(draftScope, { sessionTag, policy: draftPolicy })
             : null,
     );
+    const restoredDraft = chosenEic ? null : initialDraft;
+    const [searchEic, setSearchEic] = useState(chosenEic);
 
     const [draft, setDraft] = useState<RegistrationDraft>(
-        () => initialDraft ?? emptyDraft(existing),
+        () => restoredDraft ?? emptyDraft(existing),
     );
     const {
         answers,
@@ -224,7 +228,7 @@ export function PlantOnboarding({
             : steps.indexOf(currentStep);
     const [coordResetKey, setCoordResetKey] = useState(0);
     const [eicResetKey, setEicResetKey] = useState(0);
-    const [entered, setEntered] = useState(() => Boolean(initialDraft));
+    const [entered, setEntered] = useState(() => Boolean(restoredDraft));
     const [localErrors, setLocalErrors] = useState<StepErrors>({});
     const [focusRequest, setFocusRequest] = useState<{
         field?: string;
@@ -295,9 +299,9 @@ export function PlantOnboarding({
     }
 
     const draftCopy = useDraftCopy(draft, {
-        restored: initialDraft,
+        restored: restoredDraft,
         active: entered && status.kind !== "saving" && status.kind !== "saved",
-        scope: draftScope,
+        scope: chosenEic && initialDraft ? null : draftScope,
         sessionTag,
         policy: draftPolicy,
     });
@@ -671,6 +675,7 @@ export function PlantOnboarding({
     }
 
     function chooseRegisteredPlant(plant: RegisteredPlantHit) {
+        setSearchEic(undefined);
         clearErrors();
         setOffer({ kind: "none" });
         setPreviewResult(null);
@@ -1209,8 +1214,10 @@ export function PlantOnboarding({
                         {currentStep === "find" && (
                             <PlantFindStep
                                 tenant={tenant}
+                                initialEic={searchEic}
                                 onChoose={chooseRegisteredPlant}
                                 onManual={() => {
+                                    setSearchEic(undefined);
                                     setClearedDraft(null);
                                     clearErrors();
                                     setOffer({ kind: "none" });

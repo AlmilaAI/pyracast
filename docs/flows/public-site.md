@@ -7,6 +7,10 @@ The marketing, legal and market-law pages: `web/src/features/public-site`,
   the API.
 - The front page shows the morning email itself, rendered for an invented plant from the email's own template
   by `scripts/generate_example_mail.py`; a test fails while the stored one differs from the template.
+- After each renewal of `src/pyracast/plants/known_plants/known_plants.json`, run
+  `node --import ./web/content-tools/register.mjs web/content-tools/licensed-plants.ts` from the root to
+  refresh `web/src/features/public-site/licensed-plants.json` with the names, codes and provinces of
+  licensed solar plants with a recorded production start and an EPİAŞ code.
 - It offers one next step, an email to us: a plant we already follow has a workspace, and a new account would
   start a second one. It promises nothing in figures: closeness is shown on the reader's own plant.
 - Guides live as Markdoc files under `content/TR/tr/<slug>.md` with dated rules in `content/rules/TR/rules.json`

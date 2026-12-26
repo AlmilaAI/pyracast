@@ -10,7 +10,12 @@ import {
 import { contactEmail } from "@/lib/public-metadata";
 import type { components } from "@/lib/schema";
 import { Field, useFieldError } from "@/ui/form";
-import { checkEic, normalizeEic, outsideMarket, upperCaseAscii } from "./eic";
+import {
+    checkEic,
+    normalizeEic,
+    outsideMarket,
+    upperCaseAscii,
+} from "@/lib/eic";
 
 export type Configuration = components["schemas"]["PlantParametersOutput"];
 type Mounting = NonNullable<Configuration["mounting_type"]>;

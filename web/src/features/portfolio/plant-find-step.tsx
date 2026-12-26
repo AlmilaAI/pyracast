@@ -1,6 +1,6 @@
 "use client";
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useApiQuery } from "@/lib/api/query";
 import type { components } from "@/lib/schema";
 import { Field } from "@/ui/form";
@@ -13,16 +13,21 @@ const TYPING_PAUSE_MS = 300;
 
 export function PlantFindStep({
     tenant,
+    initialEic = "",
     onChoose,
     onManual,
 }: {
     tenant: number;
+    initialEic?: string;
     onChoose: (plant: RegisteredPlantHit) => void;
     onManual: () => void;
 }) {
     const t = useTranslations("PlantOnboarding");
-    const [typed, setTyped] = useState("");
-    const [wanted, setWanted] = useState("");
+    const [{ typed, fromChoice }, setSearch] = useState({
+        typed: initialEic,
+        fromChoice: Boolean(initialEic),
+    });
+    const [wanted, setWanted] = useState(initialEic);
     const query = typed.trim().normalize("NFC");
     const longEnough = query.length >= MINIMUM_LETTERS;
     const searching = longEnough && wanted === query;
@@ -39,6 +44,14 @@ export function PlantFindStep({
     );
 
     const plants = searching && !error ? (data?.plants ?? []) : [];
+    const exactMatches = fromChoice
+        ? plants.filter((plant) => plant.code === initialEic)
+        : [];
+    const exactMatch = exactMatches.length === 1 ? exactMatches[0] : undefined;
+    const chooseMatch = useEffectEvent(onChoose);
+    useEffect(() => {
+        if (exactMatch) chooseMatch(exactMatch);
+    }, [exactMatch]);
 
     function statusMessage(): string {
         if (!longEnough) return "";
@@ -65,7 +78,12 @@ export function PlantFindStep({
                     maxLength={100}
                     hint={t("findHint")}
                     value={typed}
-                    onChange={(event) => setTyped(event.currentTarget.value)}
+                    onChange={(event) =>
+                        setSearch({
+                            typed: event.currentTarget.value,
+                            fromChoice: false,
+                        })
+                    }
                     onKeyDown={(event) => {
                         if (event.key !== "Enter") return;
                         event.preventDefault();

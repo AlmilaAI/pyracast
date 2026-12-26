@@ -11,7 +11,7 @@ import { cadence, useApiQuery, useOwner, type Stored } from "@/lib/api/query";
 import { contactEmail } from "@/lib/public-metadata";
 import { focusFragmentTarget, revealElement } from "@/lib/on-demand";
 import type { components } from "@/lib/schema";
-import { normalizeEic } from "@/features/portfolio/eic";
+import { normalizeEic } from "@/lib/eic";
 import { PlantCodeEntry } from "@/features/portfolio/plant-code-entry";
 import {
     FieldErrors,

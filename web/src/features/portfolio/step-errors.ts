@@ -1,5 +1,5 @@
 import type { ThousandsDotIssue } from "@/lib/format/number";
-import { checkEic, normalizeEic, type EicRefusal } from "./eic";
+import { checkEic, normalizeEic, type EicRefusal } from "@/lib/eic";
 import { ambiguousPower, powerToMw, type WizardStep } from "./onboarding-steps";
 import type { DraftAnswers, PowerUnit } from "./registration-draft";
 import { coordinateValue } from "./site-location";

@@ -4,6 +4,8 @@ A workspace administrator adds a site (location plus plant); the platform admini
 console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/pyracast/platform_admin/`.
 
 ## Adding a site
+- A plant picked on the homepage opens its search in the same tab after signup and workspace setup, and
+  a single exact code match opens the review for the workspace administrator to complete.
 - A location is the workspace plus coordinates rounded half away from zero to six decimals; trashed plants
   do not hold it. A pending move blocks only another move there, not a new site. Points outside
   `src/pyracast/regions/zone_outlines/` are refused; the server derives the time zone.

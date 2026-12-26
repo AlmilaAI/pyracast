@@ -24,7 +24,7 @@ import {
     type ForecastReason,
 } from "@/features/plant/forecast-notice";
 import { decimalValue } from "./decimal";
-import { normalizeEic } from "./eic";
+import { normalizeEic } from "@/lib/eic";
 import {
     REGISTRATION_ANSWER_ROW_ORDER,
     REGISTRATION_ASSUMED_ROW_ORDER,

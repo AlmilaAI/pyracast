@@ -1,13 +1,16 @@
+import { SIGN_UP_PATH } from "../src/lib/chosen-plant";
 import { accessibilityViolations } from "./support/accessibility";
 import { expect, test, type Page } from "./support/test";
 import {
     accountWith,
+    firstAccount,
     licensed100MwUnits,
     mockApi,
     paged,
     plant,
     region,
     sessionIdentity,
+    tenantRow,
     unlicensed800KwUnits,
 } from "./support/workspace";
 
@@ -246,6 +249,148 @@ async function openOnboarding(
     ).toBeVisible();
     return { submitted };
 }
+
+async function continueWithRememberedPlant(page: Page) {
+    await page.goto("/");
+    await page.evaluate(
+        (eic) => sessionStorage.setItem("pyracast.chosenPlant", eic),
+        HAMAL_EIC,
+    );
+    await page.goto(SIGN_UP_PATH);
+}
+
+test("email signup opens review for the remembered plant in the new workspace", async ({
+    page,
+}) => {
+    const account = await mockApi(page, { anonymous: true, empty: true });
+    const tenants: ReturnType<typeof tenantRow>[] = [];
+    await page.route("**/api/auth/browser/v1/auth/signup", (route) => {
+        expect(route.request().postDataJSON()).toMatchObject({
+            company_name: "First Solar",
+        });
+        tenants.push(tenantRow({ id: 1, name: "First Solar", role: "admin" }));
+        return route.fulfill({
+            status: 401,
+            json: {
+                status: 401,
+                data: { flows: [{ id: "verify_email", is_pending: true }] },
+                meta: { is_authenticated: false },
+            },
+        });
+    });
+    await page.route("**/api/auth/browser/v1/auth/email/verify", (route) => {
+        expect(route.request().postDataJSON()).toEqual({ key: "123456" });
+        account.current = firstAccount;
+        return route.fulfill({
+            json: { status: 200, meta: { is_authenticated: true } },
+        });
+    });
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({ json: paged(tenants) }),
+    );
+    await page.route("**/api/tenants/1/registered-plants/?*", (route) => {
+        expect(new URL(route.request().url()).searchParams.get("name")).toBe(
+            HAMAL_EIC,
+        );
+        return route.fulfill({
+            json: { plants: [HAMAL_HIT], more: false, list_held: true },
+        });
+    });
+    await page.route("**/api/tenants/1/sites/preview/", (route) =>
+        route.fulfill({
+            json: previewResponse(
+                route.request().postDataJSON() as Record<string, unknown>,
+            ),
+        }),
+    );
+    const submitted: unknown[] = [];
+    await page.route("**/api/tenants/1/sites/", (route) => {
+        if (route.request().method() === "POST")
+            submitted.push(route.request().postDataJSON());
+        return route.fallback();
+    });
+
+    await continueWithRememberedPlant(page);
+    await expect(
+        page.getByRole("heading", { name: "Create account" }),
+    ).toBeVisible();
+    await page.getByLabel("Company name").fill("First Solar");
+    await page.getByLabel("Email", { exact: true }).fill("owner@example.test");
+    await page
+        .getByLabel("Password", { exact: true })
+        .fill("Test-only-cobalt-79!");
+    await page
+        .locator("form")
+        .getByRole("button", { name: "Create account" })
+        .click();
+    await page.getByLabel("Email code").fill("123456");
+    await page
+        .getByRole("button", { name: "Verify email", exact: true })
+        .click();
+    await expect(page).toHaveURL(/\/app\/w\/1\/$/);
+    await expect(
+        page.getByRole("heading", { name: "We found your plant" }),
+    ).toBeVisible();
+    await expect(
+        page.getByText(
+            `By sending this plant, you confirm ${HAMAL_EIC} (HAMAL GES)`,
+            { exact: false },
+        ),
+    ).toBeVisible();
+    expect(submitted).toEqual([]);
+    expect(
+        await page.evaluate(() =>
+            sessionStorage.getItem("pyracast.chosenPlant"),
+        ),
+    ).toBeNull();
+
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(
+        page.getByRole("heading", { name: "Which plant?" }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("searchbox", { name: "Plant name or EIC code" }),
+    ).toHaveValue("");
+});
+
+test("a viewer cannot open plant registration from a remembered plant", async ({
+    page,
+}) => {
+    await mockApi(page, { empty: true });
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow({ id: 1, name: "First Solar", role: "viewer" }),
+            ]),
+        }),
+    );
+    const searches: string[] = [];
+    await page.route("**/api/tenants/1/registered-plants/?*", (route) => {
+        searches.push(route.request().url());
+        return route.fulfill({
+            status: 403,
+            json: {},
+        });
+    });
+
+    await continueWithRememberedPlant(page);
+    await expect(page).toHaveURL(/\/app\/w\/1\/$/);
+    await expect(
+        page.getByRole("heading", { name: "Plants", exact: true }),
+    ).toBeVisible();
+    await expect
+        .poll(() =>
+            page.evaluate(() => sessionStorage.getItem("pyracast.chosenPlant")),
+        )
+        .toBeNull();
+    await expect(
+        page.getByRole("heading", { name: "Which plant?" }),
+    ).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Add plant" })).toHaveCount(
+        0,
+    );
+    expect(searches).toEqual([]);
+});
 
 for (const language of ["en", "tr"] as const) {
     const tr = language === "tr";
