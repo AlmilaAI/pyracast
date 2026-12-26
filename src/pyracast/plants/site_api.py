@@ -74,6 +74,7 @@ def propose_registration_eic(
             built.eic,
             version,
             confirmed_as_registered=confirmed_as_registered,
+            confirm_registered_name=built.eic_registered_name,
             from_creation=True,
             field="eic",
         )

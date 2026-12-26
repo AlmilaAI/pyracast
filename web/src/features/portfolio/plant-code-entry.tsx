@@ -103,8 +103,12 @@ export function PlantCodeEntry({
     tenant,
     initial = "",
     onValueChange,
+    onSelectRegistered,
     ...field
-}: { tenant: number } & ComponentProps<typeof EicField>) {
+}: {
+    tenant: number;
+    onSelectRegistered?: (plant: RegisteredPlant | null) => void;
+} & ComponentProps<typeof EicField>) {
     const t = useTranslations("PlantNameSearch");
     const [code, setCode] = useState(initial);
     const [choice, setChoice] = useState<{
@@ -119,6 +123,9 @@ export function PlantCodeEntry({
     function change(next: string) {
         setCode(next);
         onValueChange?.(next);
+        if (!choice || normalizeEic(next) !== choice.plant.code) {
+            onSelectRegistered?.(null);
+        }
     }
 
     return (
@@ -127,7 +134,9 @@ export function PlantCodeEntry({
                 tenant={tenant}
                 onChoose={(plant) => {
                     setChoice({ plant, count: (choice?.count ?? 0) + 1 });
-                    change(plant.code);
+                    setCode(plant.code);
+                    onValueChange?.(plant.code);
+                    onSelectRegistered?.(plant);
                 }}
             />
             {choice && normalizeEic(code) === choice.plant.code && (

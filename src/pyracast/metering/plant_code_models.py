@@ -146,6 +146,14 @@ class PlantCodeProposal(models.Model):
     )
     proposed_at = models.DateTimeField(null=True)
     origin = models.CharField(max_length=20, choices=ProposalOrigin, blank=True)
+    agreed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+    agreed_at = models.DateTimeField(null=True)
+    agreed_origin = models.CharField(
+        max_length=20, choices=ProposalOrigin, blank=True, default="", db_default=""
+    )
+    agreed_registered_name = models.CharField(max_length=300, blank=True, default="", db_default="")
     accepted_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
     )
@@ -222,6 +230,7 @@ class PlantCodeProposal(models.Model):
             ),
             choices_check("outcome", LookupOutcome),
             choices_check("origin", ProposalOrigin, blank=True),
+            choices_check("agreed_origin", ProposalOrigin, blank=True),
             choices_check("accepted_origin", ProposalOrigin, blank=True),
             choices_check("resolution", ProposalResolution, blank=True),
             models.CheckConstraint(
@@ -242,6 +251,21 @@ class PlantCodeProposal(models.Model):
                 condition=Q(proposed_by__isnull=True, proposed_at__isnull=True, origin="")
                 | (Q(proposed_by__isnull=False, proposed_at__isnull=False) & ~Q(origin="")),
                 name="plantcodeproposal_proposed_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    agreed_by__isnull=True,
+                    agreed_at__isnull=True,
+                    agreed_origin="",
+                    agreed_registered_name="",
+                )
+                | Q(
+                    agreed_by__isnull=False,
+                    agreed_at__isnull=False,
+                    agreed_origin__in=(ProposalOrigin.WORKSPACE, ProposalOrigin.SUPPORT_VISIT),
+                    agreed_registered_name__regex=r"\S",
+                ),
+                name="plantcodeproposal_agreed_chk",
             ),
             models.CheckConstraint(
                 condition=Q(

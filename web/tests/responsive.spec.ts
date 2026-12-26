@@ -458,6 +458,12 @@ for (const width of [320, 390, 768, 1440]) {
             fullPage: true,
         });
         await page.getByRole("button", { name: "Add plant" }).click();
+        await fits(page, "Which plant", audit);
+        await page
+            .getByRole("button", {
+                name: "My plant is not listed or has no licence",
+            })
+            .click();
         await fits(page, "Plant location", audit);
         await page.getByLabel("Plant name", { exact: true }).fill("Test plant");
         await page.getByLabel("Latitude").fill("37");

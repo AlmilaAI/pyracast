@@ -253,6 +253,15 @@ def _proposal_review(
         case NoProposal():
             return None
         case CheckingProposal():
+            if proposal.agreed_registered_name:
+                label = _(
+                    "Checking EIC · Agreed to %(name)s; "
+                    "nothing more is asked of the customer if it matches"
+                )
+                return ProductionReview(
+                    label % {"name": proposal.agreed_registered_name},
+                    eic=proposal.code,
+                )
             return ProductionReview(_("Checking EIC"), eic=proposal.code)
         case FoundProposal():
             return ProductionReview(
