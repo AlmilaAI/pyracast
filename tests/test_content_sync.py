@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import runpy
 import shutil
 import socket
@@ -157,6 +158,16 @@ def fake_server() -> Iterator[FakeServer]:
         yield server
     finally:
         server.close()
+
+
+def test_supported_schema_version_matches_web_blocks_module() -> None:
+    blocks = (ROOT / "web/src/lib/content/blocks.ts").read_text(encoding="utf-8")
+    min_match = re.search(r"export const MIN_SCHEMA_VERSION = (\d+)", blocks)
+    max_match = re.search(r"export const SCHEMA_VERSION = (\d+)", blocks)
+    assert min_match is not None
+    assert max_match is not None
+    assert int(min_match[1]) == content_sync.MIN_SCHEMA_VERSION
+    assert int(max_match[1]) == content_sync.SUPPORTED_SCHEMA_VERSION
 
 
 @pytest.fixture

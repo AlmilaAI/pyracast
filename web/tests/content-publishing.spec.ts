@@ -1,0 +1,376 @@
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+    cpSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    rmSync,
+    symlinkSync,
+    unlinkSync,
+    writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { test, expect } from "./support/test";
+import { MISSING_RULE_NOTICE } from "../src/lib/content/figures";
+import { writeContentBundle } from "../content-tools/package";
+import { defaultContentRoot } from "../src/lib/content/store";
+import { ingestServerSnapshot, runSnapshot } from "../testing/server-coverage";
+import { coverageRun } from "./support/server";
+
+const repoContentDir = defaultContentRoot();
+const checkDay = "2026-12-26";
+
+function makeTempReleaseRoot(): string {
+    const root = mkdtempSync(path.join(os.tmpdir(), "pyracast-content-"));
+    const v1 = path.join(root, "releases", "v1");
+    cpSync(repoContentDir, v1, { recursive: true });
+    expect(writeContentBundle(v1, checkDay).bundle).not.toBeNull();
+    symlinkSync("releases/v1", path.join(root, "current"));
+    return root;
+}
+
+async function withLiveServer(
+    root: string,
+    fn: (origin: string) => Promise<void>,
+) {
+    const snapshots = coverageRun() ? path.join(root, "coverage") : undefined;
+    const child = spawn(
+        process.execPath,
+        [
+            "node_modules/next/dist/bin/next",
+            "start",
+            "--hostname",
+            "127.0.0.1",
+            "--port",
+            "0",
+        ],
+        {
+            env: {
+                ...process.env,
+                PYRACAST_CONTENT_DIR: root,
+                NODE_ENV: "production",
+                ...(snapshots ? { NODE_V8_COVERAGE: snapshots } : {}),
+            },
+            stdio: ["ignore", "pipe", "pipe"],
+        },
+    );
+    let output = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+        output += chunk.toString();
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+        output += chunk.toString();
+    });
+    const exited = once(child, "close");
+    let origin: string | undefined;
+    try {
+        await expect
+            .poll(
+                async () => {
+                    if (child.exitCode !== null) throw new Error(output);
+                    origin = output.match(
+                        /Local:\s+(http:\/\/127\.0\.0\.1:\d+)/,
+                    )?.[1];
+                    if (!origin) return false;
+                    try {
+                        return (await fetch(origin + "/identity/microsoft.svg"))
+                            .ok;
+                    } catch {
+                        return false;
+                    }
+                },
+                { timeout: 15_000 },
+            )
+            .toBe(true);
+        await fn(origin!);
+    } finally {
+        try {
+            child.kill("SIGTERM");
+            await exited;
+            if (snapshots && child.pid && origin)
+                await ingestServerSnapshot(
+                    runSnapshot(snapshots, { pid: child.pid, threadId: 0 }),
+                );
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    }
+}
+
+const secondGuide = `---
+title: "Dengesizlik & plan notu"
+description: "Güneş santrallerinde kod değiştirmeden eklenen örnek rehber: taban fiyat, tolerans ve gün içi plan güncelleme süresi."
+market: TR
+language: tr
+published: "2026-12-24"
+updated: "2026-12-26"
+checked: "2026-12-26"
+sources:
+  - deviationDecision
+topic:
+  id: "plan"
+  title: "Üretim planı ve KÜPST"
+questions:
+  - question: "Plan notu nasıl işler?"
+    type: "Deneme rehberi"
+---
+
+Taban fiyat {rule:kupst.priceFloor} düzeyindedir ve lisanslı GES toleransı {rule:kupst.tolerance.licensed} olarak uygulanır.
+
+**Üretim planı**, *piyasa kapanmadan* [güncellenebilir](/tr/rehber/kupst-nedir/). [EPİAŞ](https://www.epias.com.tr/) veriyi yayımlar.
+
+{% image src="ornek.svg" alt="Saatlik üretim" caption="Ölçüm grafiği" /%}
+
+## Deneme hesabı {% #deneme-hesabi %}
+
+1. Planlanan üretimi girin.
+2. Ölçülen üretimi girin.
+
+- Piyasa fiyatını girin.
+
+| Santral | Tolerans |
+| --- | ---: |
+| Lisanslı | {rule:kupst.tolerance.licensed} |
+
+{% image src="ornek.svg" alt="Üretim planı çizimi" /%}
+
+{% chart name="kupst.floor" /%}
+
+{% calc kind="kupst" title="Deneme saati" plant="licensed" plan=10 actual=8 ptf=600 smf=400 /%}
+
+{% note text="GİP kapanışından sonraki {rule:plan.updateAfterIntradayGate} içinde son plan güncellenebilir." /%}
+
+{% source rule="kupst.priceFloor" /%}
+{% source doc="deviationDecision" article="madde 2" /%}
+`;
+
+test("a running site keeps the last good package during a failed publication", async () => {
+    const root = makeTempReleaseRoot();
+    const pointer = path.join(root, "current");
+    unlinkSync(pointer);
+    await withLiveServer(root, async (origin) => {
+        const feedPath = origin + "/tr/rehber/feed.xml";
+        const unavailable = await fetch(feedPath);
+        expect(unavailable.status).toBe(503);
+        expect(unavailable.headers.get("retry-after")).toBe("60");
+
+        const v1 = path.join(root, "releases/v1");
+        const guideFile = path.join(v1, "TR/tr/kupst-nedir.md");
+        const guide = readFileSync(guideFile, "utf8");
+        rmSync(guideFile);
+        expect(writeContentBundle(v1, checkDay).issues).toEqual([]);
+        symlinkSync("releases/v1", pointer);
+        const emptyFeed = await (await fetch(feedPath)).text();
+        expect(emptyFeed).toContain("<updated>2026-01-01T00:00:00Z</updated>");
+        expect(emptyFeed).not.toContain("<entry>");
+
+        const v2 = path.join(root, "releases/v2");
+        cpSync(v1, v2, { recursive: true });
+        writeFileSync(path.join(v2, "TR/tr/kupst-nedir.md"), guide);
+        expect(writeContentBundle(v2, checkDay).issues).toEqual([]);
+        unlinkSync(pointer);
+        symlinkSync("releases/v2", pointer);
+        const healthy = await (await fetch(feedPath)).text();
+        expect(healthy).toContain("<updated>2026-12-25T00:00:00Z</updated>");
+        expect(healthy).toContain("45,00");
+        expect(healthy).toContain("EPİAŞ nihai uzlaştırma");
+        expect(healthy).not.toMatch(/\{%|%\}|\{rule:/);
+        expect(await (await fetch(feedPath)).text()).toBe(healthy);
+
+        const bundleFile = path.join(v2, "bundle.json");
+        const bundle = JSON.parse(readFileSync(bundleFile, "utf8"));
+        writeFileSync(
+            bundleFile,
+            JSON.stringify({ ...bundle, withdrawn: [99] }),
+        );
+        expect(await (await fetch(feedPath)).text()).toBe(healthy);
+        writeFileSync(
+            bundleFile,
+            JSON.stringify({ ...bundle, schemaVersion: 99 }),
+        );
+        expect(await (await fetch(feedPath)).text()).toBe(healthy);
+        unlinkSync(pointer);
+        symlinkSync("releases/missing", pointer);
+        expect(await (await fetch(feedPath)).text()).toBe(healthy);
+        expect((await fetch(origin + "/content-media/ornek.svg")).status).toBe(
+            404,
+        );
+    });
+});
+
+test("feed works and unknown guide paths carry noindex", async ({
+    request,
+}) => {
+    const feedRes = await request.get("/tr/rehber/feed.xml");
+    expect(feedRes.status()).toBe(200);
+    expect(feedRes.headers()["content-type"]).toContain("application/atom+xml");
+    expect(await feedRes.text()).toContain(
+        "https://pyracast.app/tr/rehber/kupst-nedir/",
+    );
+    const missing = await request.get("/tr/rehber/olmayan-rehber/");
+    expect(missing.status()).toBe(404);
+    expect(missing.headers()["x-robots-tag"]).toBe("noindex, nofollow");
+});
+
+test("a second article serves live with list, feed, sitemap, noindex guard and rendered gate", async () => {
+    const root = makeTempReleaseRoot();
+    const v1 = path.join(root, "releases", "v1");
+    writeFileSync(path.join(v1, "TR", "tr", "deneme-rehberi.md"), secondGuide);
+    const media = path.join(v1, "media");
+    mkdirSync(media, { recursive: true });
+    writeFileSync(
+        path.join(media, "ornek.svg"),
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80"/></svg>',
+    );
+    expect(writeContentBundle(v1, checkDay).issues).toEqual([]);
+
+    await withLiveServer(root, async (origin) => {
+        const res = await fetch(`${origin}/tr/rehber/deneme-rehberi/`);
+        expect(res.headers.get("x-robots-tag")).toBeNull();
+        const html = await res.text();
+        expect(html).toContain("Dengesizlik &amp; plan notu");
+        expect(html).toContain("<strong>Üretim planı</strong>");
+        expect(html).toContain("<em>piyasa kapanmadan</em>");
+        expect(html).toContain(
+            'href="https://www.epias.com.tr/" rel="noopener noreferrer"',
+        );
+        expect(html).toContain('alt="Saatlik üretim"');
+        expect(html).toContain("<figcaption>Ölçüm grafiği</figcaption>");
+        expect(html).toContain('alt="Üretim planı çizimi"');
+        expect(html).toContain('<th scope="row">Lisanslı</th>');
+        expect(html).toContain('data-align="right"');
+        expect(html).toContain("<li>Planlanan üretimi girin.</li>");
+        expect(html).toContain("<li>Piyasa fiyatını girin.</li>");
+        expect(html).toContain("madde 2");
+        const image = await fetch(`${origin}/content-media/ornek.svg`);
+        expect(image.status).toBe(200);
+        expect(image.headers.get("content-type")).toContain("image/svg+xml");
+        expect(html).toContain("45,00");
+
+        expect(await (await fetch(`${origin}/tr/rehber/`)).text()).toContain(
+            "Plan notu nasıl işler?",
+        );
+        const feed = await (await fetch(`${origin}/tr/rehber/feed.xml`)).text();
+        expect(feed).toMatch(
+            /<entry>\s*<id>https:\/\/pyracast.app\/tr\/rehber\/deneme-rehberi\//,
+        );
+        expect(feed).toContain("Dengesizlik &amp; plan notu");
+        expect(feed).toContain("Saatlik üretim — Ölçüm grafiği");
+        expect(feed).toContain("Üretim planı çizimi");
+        expect(feed).toContain("Lisanslı — Tolerans: %8");
+        expect(feed).toContain("1. Planlanan üretimi girin.");
+        expect(feed).toContain("- Piyasa fiyatını girin.");
+        const sitemap = await (await fetch(`${origin}/sitemap.xml`)).text();
+        expect(sitemap).toContain(
+            "https://pyracast.app/tr/rehber/deneme-rehberi/",
+        );
+        expect(
+            sitemap
+                .split("<url>")
+                .find((b) =>
+                    b.includes("https://pyracast.app/tr/rehber/</loc>"),
+                ),
+        ).toContain("<lastmod>2026-12-26</lastmod>");
+
+        const missing = await fetch(`${origin}/tr/rehber/yok-boyle-yazi/`);
+        expect(missing.status).toBe(404);
+        expect(missing.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+
+        const { stdout } = await promisify(execFile)(process.execPath, [
+            "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+            "content-tools/cli.ts",
+            v1,
+            checkDay,
+            "--url",
+            origin,
+            "--skip-lighthouse",
+            "--json",
+        ]).catch((error: { stdout: string }) => error);
+        const { gate } = JSON.parse(stdout) as { gate: { code: string }[] };
+        // Vale and lychee are installed only where guides are published.
+        expect(
+            gate.filter(
+                ({ code }) =>
+                    !["vale-missing", "lychee-missing"].includes(code),
+            ),
+        ).toEqual([]);
+    });
+});
+
+test("expired rule renders marked notice, and a newer review reaches the guide, calculator and feed", async () => {
+    const root = makeTempReleaseRoot();
+    const v1 = path.join(root, "releases", "v1");
+    const rulesFile = path.join(v1, "rules", "TR", "rules.json");
+    const raw = JSON.parse(readFileSync(rulesFile, "utf8"));
+    const gazette =
+        "https://www.resmigazete.gov.tr/eskiler/2026/12/20261226-1.htm";
+    raw.rules["kupst.priceFloor"][0].underReview = {
+        since: "2026-12-26",
+        gazetteUrl: gazette,
+    };
+    raw.rules["kupst.coefficient.storage"][0].validUntil = "2026-12-24";
+    raw.rules["plan.intradayGateBeforeDelivery"][0].validUntil = "2026-12-24";
+    raw.rules["demo.expiredRate"] = [
+        {
+            value: 0.04,
+            unit: "ratio",
+            appliesTo: "Deneme",
+            validFrom: "2026-11-01",
+            validUntil: "2026-12-01",
+            source: "deviationDecision",
+            article: "madde 1",
+        },
+    ];
+    writeFileSync(rulesFile, `${JSON.stringify(raw, null, 4)}\n`);
+    writeFileSync(
+        path.join(v1, "TR", "tr", "sure-dolmus.md"),
+        `---\ntitle: "Eski oran {rule:demo.expiredRate}"\ndescription: "Süresi dolmuş kural testi {rule:demo.expiredRate}."\nmarket: TR\nlanguage: tr\npublished: "2026-11-01"\nupdated: "2026-11-01"\nchecked: "2026-11-01"\nsources:\n  - deviationDecision\nexamples:\n  hour: {kind: kupst, plant: storage, plan: 10, actual: 8, ptf: 600, smf: 400}\n---\n\nBu kural {rule:demo.expiredRate} olarak uygulanıyordu.\n\n## Örnek bölüm {% #ornek role="exercise" %}\n\nBu bölümde hesaplayıcı olmadan başlık görünmelidir.\n\n{% chart name="plan.window" /%}\n\n{% chart name="kupst.hour" /%}\n\n{% source rule="demo.expiredRate" /%}\n`,
+    );
+    const built = writeContentBundle(v1, "2026-11-15");
+    expect(built.bundle).not.toBeNull();
+
+    await withLiveServer(root, async (origin) => {
+        const feed = await (await fetch(`${origin}/tr/rehber/feed.xml`)).text();
+        expect(feed).toContain(
+            '<category term="under-review" label="İncelemede"/>',
+        );
+        expect(feed).toContain(
+            "Bu kural 26 Aralık 2026 değişti, metni yeniliyoruz.",
+        );
+        expect(feed).toContain("<updated>2026-12-26T00:00:00Z</updated>");
+        expect(feed).toContain(MISSING_RULE_NOTICE);
+
+        const expiredHtml = await (
+            await fetch(`${origin}/tr/rehber/sure-dolmus/`)
+        ).text();
+        expect(expiredHtml).toContain(MISSING_RULE_NOTICE);
+        expect(expiredHtml).toContain('data-rule-notice="missing"');
+        expect(expiredHtml).toContain("Örnek bölüm");
+        expect(expiredHtml).not.toContain("<summary>Dayanak</summary>");
+        expect(expiredHtml).toContain(
+            "Bu örnek için güncel mevzuat bekleniyor.",
+        );
+
+        const guideHtml = await (
+            await fetch(`${origin}/tr/rehber/kupst-nedir/`)
+        ).text();
+        expect(guideHtml).toContain(
+            "Bu kural 26 Aralık 2026 değişti, metni yeniliyoruz.",
+        );
+        expect(guideHtml).toContain(gazette);
+
+        const calcHtml = await (
+            await fetch(`${origin}/tr/hesapla/kupst/`)
+        ).text();
+        expect(
+            (
+                calcHtml.match(
+                    /Bu kural 26 Aralık 2026 değişti, metni yeniliyoruz\./g,
+                ) ?? []
+            ).length,
+        ).toBeGreaterThanOrEqual(2);
+    });
+});

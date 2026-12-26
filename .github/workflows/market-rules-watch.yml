@@ -31,6 +31,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: content
+          path: published
+          persist-credentials: false
+      - name: Take the published rules, not the copy that main tests with
+        run: rm -rf content && mv published/content content
       - name: Check watched public sources and register expiries
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

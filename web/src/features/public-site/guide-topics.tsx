@@ -54,7 +54,7 @@ export function GuideTopics({ topics }: { topics: Topic[] }) {
                     <h2>{title}</h2>
                     <ul>
                         {entries.map(({ type, href, question }) => (
-                            <li key={href}>
+                            <li key={`${href}:${question}`}>
                                 <a href={href}>
                                     <span>{type}</span>
                                     {question}

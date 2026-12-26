@@ -1,0 +1,252 @@
+{
+    "market": "TR",
+    "sources": {
+        "amendmentMarch2015": {
+            "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 28.03.2015, 29309)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2015/03/20150328-7.htm",
+            "readOn": "2026-12-26"
+        },
+        "epiasIntradayGate": {
+            "title": "EPİAŞ Gün İçi Piyasası duyurusu (1 Ekim 2018)",
+            "url": "https://www.epias.com.tr/tum-duyurular/piyasa-duyurulari/elektrik/gip/gun-ici-piyasasinda-fiziki-teslimattan-once-islem-yapilma-suresi-1-ekim-2018-pazartesi-gunu-saat-1500-itibariyle-60-dakikaya-dusurulecektir/",
+            "readOn": "2026-12-26"
+        },
+        "amendment2024": {
+            "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 17.12.2024, 32755)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241217-22.htm",
+            "readOn": "2026-12-25"
+        },
+        "amendment2025": {
+            "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 21.01.2025, 32789)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2025/01/20250121-3.htm",
+            "readOn": "2026-12-25"
+        },
+        "amendmentOctober2026": {
+            "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 19.10.2026, 33405)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-2.pdf",
+            "readOn": "2026-12-25"
+        },
+        "amendmentDecember2026": {
+            "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 05.12.2026, 33451)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261205-10.htm",
+            "readOn": "2026-12-25"
+        },
+        "deviationDecision": {
+            "title": "14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+            "readOn": "2026-12-25"
+        }
+    },
+    "rules": {
+        "kupst.priceFloor": [
+            {
+                "value": 750,
+                "unit": "TL/MWh",
+                "appliesTo": "KÜPST hesaplanan bütün birimler",
+                "validFrom": "2025-01-01",
+                "validUntil": "2026-12-31",
+                "source": "amendment2024",
+                "article": "madde 23 (Yönetmelik 110/3, formül 17a)"
+            },
+            {
+                "value": 750,
+                "unit": "TL/MWh",
+                "appliesTo": "KÜPST hesaplanan bütün birimler",
+                "validFrom": "2027-01-01",
+                "source": "amendment2025",
+                "article": "madde 13 (Yönetmelik 110/3, formül 17a)"
+            }
+        ],
+        "kupst.tolerance.licensed": [
+            {
+                "value": 0.08,
+                "unit": "ratio",
+                "appliesTo": "Güneş",
+                "validFrom": "2026-11-01",
+                "source": "deviationDecision",
+                "article": "madde 3/1 (b)"
+            }
+        ],
+        "kupst.tolerance.storage": [
+            {
+                "value": 0.05,
+                "unit": "ratio",
+                "appliesTo": "Depolamalı elektrik üretim tesisleri",
+                "validFrom": "2026-11-01",
+                "source": "deviationDecision",
+                "article": "madde 3/1 (c)"
+            }
+        ],
+        "kupst.tolerance.unlicensedTransmission": [
+            {
+                "value": 0.2,
+                "unit": "ratio",
+                "appliesTo": "İletim sisteminden bağlı lisanssız santraller",
+                "validFrom": "2026-11-01",
+                "source": "deviationDecision",
+                "article": "madde 3/1 (d)"
+            }
+        ],
+        "kupst.tolerance.unlicensedDistribution": [
+            {
+                "value": 0.25,
+                "unit": "ratio",
+                "appliesTo": "Dağıtım sisteminden bağlı lisanssız santraller",
+                "validFrom": "2026-11-01",
+                "source": "deviationDecision",
+                "article": "madde 3/1 (e)"
+            }
+        ],
+        "kupst.tolerance.consumptionOfCategories": [
+            {
+                "value": 0.75,
+                "unit": "ratio",
+                "appliesTo": "Yönetmeliğin 17/2 (a), (b), (c) ve (ç) bentleri kapsamındaki çekiş birimleri",
+                "validFrom": "2027-01-01",
+                "source": "deviationDecision",
+                "article": "madde 3/1 (g), geçici madde 1"
+            }
+        ],
+        "kupst.tolerance.otherConsumption": [
+            {
+                "value": 0.3,
+                "unit": "ratio",
+                "appliesTo": "Diğer tüketimlere ilişkin çekiş birimleri",
+                "validFrom": "2027-01-01",
+                "source": "deviationDecision",
+                "article": "madde 3/1 (ğ), geçici madde 1"
+            }
+        ],
+        "kupst.coefficient.licensed": [
+            {
+                "value": 0.05,
+                "unit": "ratio",
+                "appliesTo": "Yenilenebilir kaynaklı diğer üretim tesisleri, arıza adedi sınırın altında",
+                "validFrom": "2026-11-01",
+                "source": "deviationDecision",
+                "article": "madde 2/1 (f)"
+            }
+        ],
+        "kupst.coefficient.licensedManyFaults": [
+            {
+                "value": 0.08,
+                "unit": "ratio",
+                "appliesTo": "Yenilenebilir kaynaklı diğer üretim tesisleri, arıza adedi sınırda veya üstünde",
+                "validFrom": "2026-11-01",
+                "source": "deviationDecision",
+                "article": "madde 2/1 (f)"
+            }
+        ],
+        "kupst.manyFaults": [
+            {
+                "value": 30,
+                "unit": "count",
+                "appliesTo": "Yenilenebilir kaynaklı birim için bir fatura döneminde girilen arıza adedi",
+                "validFrom": "2026-11-01",
+                "source": "deviationDecision",
+                "article": "madde 2/1 (f)"
+            }
+        ],
+        "kupst.coefficient.storage": [
+            {
+                "value": 0.1,
+                "unit": "ratio",
+                "appliesTo": "Depolamalı elektrik üretim tesisleri",
+                "validFrom": "2026-11-01",
+                "source": "deviationDecision",
+                "article": "madde 2/1 (a)"
+            }
+        ],
+        "kupst.coefficient.unlicensedTransmission": [
+            {
+                "value": 0.02,
+                "unit": "ratio",
+                "appliesTo": "İletim sisteminden bağlı lisanssız santraller, santral bazlı",
+                "validFrom": "2026-11-01",
+                "source": "deviationDecision",
+                "article": "madde 2/1 (c)"
+            }
+        ],
+        "kupst.coefficient.unlicensedDistribution": [
+            {
+                "value": 0.01,
+                "unit": "ratio",
+                "appliesTo": "Dağıtım sisteminden bağlı lisanssız santraller, piyasa katılımcısı bazlı",
+                "validFrom": "2026-11-01",
+                "source": "deviationDecision",
+                "article": "madde 2/1 (ç)"
+            }
+        ],
+        "kupst.coefficient.aggregatorGroup": [
+            {
+                "value": 0.05,
+                "unit": "ratio",
+                "appliesTo": "Dengeleme birimi olmak üzere oluşturulan topluluklar",
+                "validFrom": "2026-11-01",
+                "source": "deviationDecision",
+                "article": "madde 2/1 (b)"
+            }
+        ],
+        "kupst.coefficient.consumption": [
+            {
+                "value": 0.01,
+                "unit": "ratio",
+                "appliesTo": "Tüketim kapsamındaki birimler",
+                "validFrom": "2027-01-01",
+                "source": "deviationDecision",
+                "article": "madde 2/1 (e), geçici madde 1"
+            }
+        ],
+        "plan.intradayGateBeforeDelivery": [
+            {
+                "value": 60,
+                "unit": "minutes",
+                "appliesTo": "Gün içi piyasası katılımcıları",
+                "validFrom": "2018-10-01",
+                "source": "epiasIntradayGate",
+                "article": "kapı kapanış süresi",
+                "also": [
+                    {
+                        "source": "amendmentMarch2015",
+                        "article": "madde 30 (Yönetmelik 66/A-1 (f))"
+                    }
+                ]
+            }
+        ],
+        "plan.updateAfterIntradayGate": [
+            {
+                "value": 30,
+                "unit": "minutes",
+                "appliesTo": "KGÜP bildiren bütün piyasa katılımcıları",
+                "validFrom": "2026-10-19",
+                "source": "amendmentOctober2026",
+                "article": "Yönetmelik 69/1"
+            }
+        ],
+        "balancing.quarterHour": [
+            {
+                "value": 15,
+                "unit": "minutes",
+                "appliesTo": "Dengeleme güç piyasasında uzlaştırma dönemi",
+                "validFrom": "2028-01-01",
+                "source": "amendmentDecember2026",
+                "article": "madde 5 (geçici madde 40)",
+                "also": [
+                    {
+                        "source": "amendment2025",
+                        "article": "madde 12 ve 19 (Yönetmelik 91/2 ve geçici madde 40)"
+                    }
+                ]
+            }
+        ]
+    },
+    "observations": {
+        "noonFloor": {
+            "from": "2026-01-01",
+            "until": "2026-12-21",
+            "hour": "12:00–13:00",
+            "days": 355,
+            "below": 132
+        }
+    }
+}

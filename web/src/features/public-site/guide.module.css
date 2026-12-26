@@ -139,6 +139,49 @@
 .compare > summary {
     font-size: 1rem;
 }
+.lead section > h2 {
+    font-size: 1.45rem;
+    letter-spacing: -0.035em;
+    margin-bottom: var(--space-3);
+}
+.lead header :is(p, li) a,
+.reading article :is(p, li, td, th) a {
+    color: var(--article-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.reading article :is(ul, ol),
+.lead header :is(ul, ol) {
+    margin-block: var(--space-4);
+    padding-left: var(--space-5);
+    color: var(--ink);
+}
+.reading article li + li,
+.lead header li + li {
+    margin-top: var(--space-2);
+}
+.media {
+    margin: var(--space-6) 0;
+}
+.media img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+}
+.media figcaption {
+    margin-top: var(--space-2);
+    font-size: 0.85rem;
+    color: var(--muted);
+}
+.ruleNotice {
+    display: inline-block;
+    padding: 0 var(--space-1-5);
+    border: 1px solid var(--amber-684);
+    border-radius: 4px;
+    background: var(--amber-65);
+    color: var(--forest);
+    font-weight: 550;
+}
 .note {
     border-left: 4px solid var(--amber);
     padding-left: var(--space-4);

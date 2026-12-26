@@ -1,34 +1,62 @@
-import { marketPages, publicPath } from "@/lib/public-metadata";
-import { SiteShell } from "./site-shell";
-import { GuideTopics, type Topic } from "./guide-topics";
+import type { GuideArticle } from "@/lib/content/blocks";
+import { articleLocalData, withFigures } from "@/lib/content/figures";
+import type { RuleData } from "@/lib/market-rules";
+import { marketPages } from "@/lib/public-metadata";
 import styles from "./guide-index.module.css";
+import { GuideTopics, type Topic } from "./guide-topics";
+import { SiteShell } from "./site-shell";
 
-const guide = publicPath("tr", "kupstGuide");
-const topics: Topic[] = [
-    {
-        id: "plan",
-        title: "Üretim planı ve KÜPST",
-        entries: [
-            {
-                question: "Planladığımdan az veya fazla üretirsem ne öderim?",
-                type: "KÜPST rehberi",
-                href: guide,
-            },
-            {
-                question: "Bir saatin veya günün KÜPST tutarı ne kadar?",
-                type: "Hesaplayıcı",
-                href: publicPath("tr", "kupstCalculator"),
-            },
-            {
-                question: "Planımı ne zamana kadar düzeltebilirim?",
-                type: "Gün içi piyasası",
-                href: `${guide}#hangi-plan`,
-            },
-        ],
-    },
-];
+function buildTopics(
+    articles: readonly GuideArticle[],
+    ruleData: RuleData,
+    day: string,
+): Topic[] {
+    const grouped = new Map<string, Topic>();
+    const add = (
+        id: string,
+        title: string,
+        entry: Topic["entries"][number],
+    ) => {
+        let topic = grouped.get(id);
+        if (!topic) {
+            topic = { id, title, entries: [] };
+            grouped.set(id, topic);
+        }
+        topic.entries.push(entry);
+    };
 
-export function GuideIndex({ groups = topics }: { groups?: Topic[] }) {
+    for (const { meta } of articles) {
+        const localData = articleLocalData(meta);
+        const resolve = (text: string) =>
+            withFigures(text, ruleData, day, localData);
+        const topic = meta.topic
+            ? { id: meta.topic.id, title: resolve(meta.topic.title) }
+            : { id: "rehberler", title: "Rehberler" };
+        const questions = meta.questions ?? [
+            { question: meta.title, type: "Rehber" },
+        ];
+        for (const q of questions) {
+            add(topic.id, topic.title, {
+                question: resolve(q.question),
+                type: resolve(q.type),
+                href:
+                    q.href ??
+                    (q.anchor ? `${meta.path}#${q.anchor}` : meta.path),
+            });
+        }
+    }
+    return [...grouped.values()];
+}
+
+export function GuideIndex({
+    articles,
+    ruleData,
+    day,
+}: {
+    articles: readonly GuideArticle[];
+    ruleData: RuleData;
+    day: string;
+}) {
     return (
         <SiteShell language="tr" page="guideIndex">
             <main id="main-content" tabIndex={-1} className={styles.index}>
@@ -60,7 +88,7 @@ export function GuideIndex({ groups = topics }: { groups?: Topic[] }) {
                         />
                     </svg>
                 </header>
-                <GuideTopics topics={groups} />
+                <GuideTopics topics={buildTopics(articles, ruleData, day)} />
             </main>
         </SiteShell>
     );

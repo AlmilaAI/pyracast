@@ -6,6 +6,7 @@
         "node": ">=26.13.0"
     },
     "scripts": {
+        "predev": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON content-tools/cli.ts --write",
         "dev": "next dev --hostname 127.0.0.1",
         "build": "next build",
         "start": "next start --hostname 127.0.0.1",
@@ -21,6 +22,10 @@
         "test:coverage": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON testing/run-coverage.mjs",
         "test:coverage-combine": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON testing/combine-parts.mjs",
         "budget": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON testing/check-bundle-budget.mjs",
+        "content:build": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON content-tools/cli.ts --write",
+        "check:content": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON content-tools/cli.ts",
+        "content:impact": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON content-tools/cli.ts --impact",
+        "test:content": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./content-tools/register.mjs --test --experimental-test-coverage --test-coverage-include-all --test-coverage-lines=95 --test-coverage-branches=88 --test-coverage-functions=98 --test-coverage-include='content-tools/**' --test-coverage-exclude='content-tools/*.test.ts' 'content-tools/*.test.ts'",
         "knip": "knip",
         "check:static": "uv run --no-config --locked --no-build --script ../scripts/check_web.py static",
         "check:coverage": "uv run --no-config --locked --no-build --script ../scripts/check_web.py test:coverage"
@@ -39,6 +44,7 @@
         "@eslint/css": "2.0.1",
         "@eslint/js": "10.0.1",
         "@formatjs/icu-messageformat-parser": "3.5.23",
+        "@markdoc/markdoc": "0.7.0",
         "@next/eslint-plugin-next": "16.5.3",
         "@playwright/test": "1.66.0",
         "@types/node": "26.6.12",
@@ -51,13 +57,17 @@
         "fflate": "0.8.4",
         "jsqr": "1.4.0",
         "knip": "6.52.0",
+        "lighthouse": "13.9.1",
         "monocart-coverage-reports": "3.3.2",
+        "okunur": "0.1.0",
         "openapi-typescript": "7.13.0",
         "pngjs": "7.0.0",
         "prettier": "3.10.3",
         "read-excel-file": "9.3.31",
         "typescript": "5.9.3",
-        "typescript-eslint": "8.76.0"
+        "typescript-eslint": "8.76.0",
+        "yaml": "2.9.1",
+        "zod": "4.6.7"
     },
     "overrides": {
         "minimatch@>=7.0.0 <11.0.1": "11.0.10"

@@ -1,4 +1,4 @@
-import type { Hour, PlantKind } from "./kupst";
+import type { Hour, PlantKind } from "@/lib/kupst";
 
 const hoursOfDay = 24;
 const fields = [

@@ -33,7 +33,7 @@ const restrict = (files, ...group) => ({
             {
                 patterns: [
                     {
-                        group,
+                        group: [...group, "**/content-tools/**"],
                         message:
                             "Imports point down: app, features, ui, lib; another feature only through its top-level modules.",
                     },
@@ -137,6 +137,23 @@ export default defineConfig([
             },
         },
         rules: generatedCode,
+    },
+    {
+        files: ["src/**/*.{ts,tsx}"],
+        rules: {
+            "no-restricted-imports": [
+                "error",
+                {
+                    patterns: [
+                        {
+                            group: ["**/content-tools/**"],
+                            message:
+                                "Publishing tools run outside the application.",
+                        },
+                    ],
+                },
+            ],
+        },
     },
     restrict(
         ["src/lib/**/*.{ts,tsx}", "src/i18n/**/*.{ts,tsx}"],

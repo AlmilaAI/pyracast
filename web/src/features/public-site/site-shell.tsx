@@ -1,4 +1,7 @@
 import type { ReactNode } from "react";
+import { articleLocalData, withFigures } from "@/lib/content/figures";
+import { tryRequestBundle } from "@/lib/content/request";
+import { plantDay } from "@/lib/format/time";
 import {
     marketPages,
     publicPath,
@@ -14,20 +17,61 @@ import styles from "./public-site.module.css";
 export function SiteShell({
     language,
     page = "home",
+    languageHref,
+    adaptiveSurface = false,
     children,
 }: {
     language: PublicLanguage;
-    page?: PublicPage;
+    page?: PublicPage | "guide";
+    languageHref?: string;
+    adaptiveSurface?: boolean;
     children: ReactNode;
 }) {
     const copy = homeCopy[language];
     const other = language === "en" ? "tr" : "en";
     const home = publicPath(language, "home");
-    const guides = Object.values(marketPages).filter(
-        (guide) => guide.language === language,
-    );
+    const bundle = language === "tr" ? tryRequestBundle() : null;
+    const day = bundle ? plantDay("Europe/Istanbul") : "";
+    const articles = bundle?.articles ?? [];
+    const guides =
+        language === "tr"
+            ? [
+                  {
+                      path: marketPages.guideIndex.path,
+                      title: marketPages.guideIndex.title,
+                  },
+                  ...articles.map(({ meta }) => ({
+                      path: meta.path,
+                      title: bundle
+                          ? withFigures(
+                                meta.title,
+                                bundle.ruleData,
+                                day,
+                                articleLocalData(meta),
+                            )
+                          : meta.title,
+                  })),
+                  {
+                      path: marketPages.kupstCalculator.path,
+                      title: marketPages.kupstCalculator.title,
+                  },
+              ]
+            : [];
+    const switchHref =
+        languageHref ??
+        `${publicPath(other, page === "guide" ? "home" : page)}?language=${other}`;
+    const isAdaptive =
+        adaptiveSurface ||
+        page === "guide" ||
+        page === "guideIndex" ||
+        page === "kupstCalculator";
+
     return (
-        <div className={styles.site} data-page={page}>
+        <div
+            className={styles.site}
+            data-page={page}
+            data-surface={isAdaptive ? "adaptive" : undefined}
+        >
             <a className={styles.skipLink} href="#main-content">
                 {copy.skip}
             </a>
@@ -39,7 +83,7 @@ export function SiteShell({
                     <div className={styles.headerActions}>
                         <LanguageLink
                             className={styles.language}
-                            href={`${publicPath(other, page)}?language=${other}`}
+                            href={switchHref}
                             language={other}
                         >
                             {other === "tr" ? "Türkçe" : "English"}

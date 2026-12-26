@@ -1,0 +1,292 @@
+import {
+    existsSync,
+    lstatSync,
+    readFileSync,
+    realpathSync,
+    statSync,
+} from "node:fs";
+import path from "node:path";
+import {
+    MIN_SCHEMA_VERSION,
+    SCHEMA_VERSION,
+    type Block,
+    type ContentBundle,
+    type GuideArticle,
+    type PlainSection,
+} from "@/lib/content/blocks";
+import {
+    articleLocalData,
+    decimal,
+    energy,
+    energyPrice,
+    findKupstExampleInput,
+    inlineToPlain,
+    MISSING_RULE_NOTICE,
+    money,
+    percent,
+    withFigures,
+    type LocalFigureData,
+} from "@/lib/content/figures";
+import { kupstExample, kupstOfHour, kupstRules, planWindow } from "@/lib/kupst";
+import type { KupstExampleData, RuleData } from "@/lib/market-rules";
+
+export function defaultContentRoot(): string {
+    if (process.env.PYRACAST_CONTENT_DIR)
+        return path.resolve(process.env.PYRACAST_CONTENT_DIR);
+    const local = path.resolve(process.cwd(), "../content");
+    return existsSync(local) ? local : path.resolve(process.cwd(), "content");
+}
+
+export function resolveReleaseDir(root: string): {
+    dir: string;
+    version: string;
+} {
+    const pointer = path.join(root, "current");
+    let hasPointer = false;
+    try {
+        lstatSync(pointer);
+        hasPointer = true;
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    const dir = realpathSync(hasPointer ? pointer : root);
+    return { dir, version: path.basename(dir) };
+}
+
+export function resolveCurrentDir(
+    root: string = defaultContentRoot(),
+): string | null {
+    try {
+        return resolveReleaseDir(root).dir;
+    } catch {
+        return null;
+    }
+}
+
+function isCompleteBundle(value: unknown): value is ContentBundle {
+    const b = value as Partial<ContentBundle> | null;
+    return Boolean(
+        b &&
+        typeof b.schemaVersion === "number" &&
+        b.schemaVersion >= MIN_SCHEMA_VERSION &&
+        b.schemaVersion <= SCHEMA_VERSION &&
+        typeof b.version === "string" &&
+        b.ruleData?.rules &&
+        b.ruleData?.sources &&
+        Array.isArray(b.articles) &&
+        (b.withdrawn === undefined ||
+            (Array.isArray(b.withdrawn) &&
+                b.withdrawn.every((item) => typeof item === "string"))),
+    );
+}
+
+let lastGood: {
+    root: string;
+    file: string;
+    stamp: string;
+    bundle: ContentBundle;
+} | null = null;
+
+export function readBundle(root: string = defaultContentRoot()): ContentBundle {
+    try {
+        const { dir, version } = resolveReleaseDir(root);
+        const file = path.join(dir, "bundle.json");
+        const st = statSync(file);
+        const stamp = `${st.mtimeMs}:${st.size}`;
+        if (
+            lastGood?.root === root &&
+            lastGood.file === file &&
+            lastGood.stamp === stamp
+        )
+            return lastGood.bundle;
+        const parsed: unknown = JSON.parse(readFileSync(file, "utf8"));
+        if (!isCompleteBundle(parsed))
+            throw new Error(
+                `Incompatible or incomplete content bundle at ${file}`,
+            );
+        const bundle: ContentBundle = { ...parsed, version };
+        lastGood = { root, file, stamp, bundle };
+        return bundle;
+    } catch (error) {
+        if (lastGood?.root === root) return lastGood.bundle;
+        throw error;
+    }
+}
+
+export function tryReadBundle(
+    root: string = defaultContentRoot(),
+): ContentBundle | null {
+    try {
+        return readBundle(root);
+    } catch {
+        return null;
+    }
+}
+
+export function latestGuideUpdate(
+    articles: readonly GuideArticle[],
+    fallback: string,
+): string {
+    return (
+        articles.reduce(
+            (latest, a) => (a.meta.updated > latest ? a.meta.updated : latest),
+            "",
+        ) || fallback
+    );
+}
+
+function chartToPlain(
+    name: "kupst.hour" | "kupst.floor" | "plan.window",
+    ruleData: RuleData,
+    day: string,
+    kupstInput?: KupstExampleData,
+): string {
+    if (name === "plan.window") {
+        const win = planWindow(ruleData.rules, day);
+        return win
+            ? `Saat ${win.deliveryAt} üretimi için GİP kapanışı ${win.closeAt}, son KGÜP güncellemesi ${win.deadlineAt} olur.`
+            : MISSING_RULE_NOTICE;
+    }
+    const computed = kupstExample(
+        ruleData.rules,
+        day,
+        kupstInput
+            ? {
+                  plant: kupstInput.plant,
+                  hour: {
+                      planMwh: kupstInput.plan,
+                      producedMwh: kupstInput.actual,
+                      dayAheadPrice: kupstInput.ptf,
+                      systemMarginalPrice: kupstInput.smf,
+                  },
+              }
+            : undefined,
+    );
+    if (!computed) return MISSING_RULE_NOTICE;
+    const { charge, withoutFloor, rules } = computed;
+    if (name === "kupst.hour") {
+        const range = `${decimal(charge.planMwh - charge.toleranceMwh)}–${energy(charge.planMwh + charge.toleranceMwh)}`;
+        return `Beklenen üretim ${energy(charge.planMwh)}. ${percent(rules.tolerance.value)} toleransla ${range} arasında KÜPST çıkmaz. ${energy(charge.producedMwh)} ürettiniz, sınırın altında kalan ${energy(charge.beyondToleranceMwh)} için ${money(charge.amount)} ödersiniz.`;
+    }
+    return `Taban fiyatı atlarsanız ${energyPrice(withoutFloor.price)} üzerinden ${money(withoutFloor.amount)} bulursunuz. ${energyPrice(charge.price)} taban fiyatla ${money(charge.amount)} ödersiniz. Aradaki fark ${money(charge.amount - withoutFloor.amount)}.`;
+}
+
+function blockToPlain(
+    block: Block,
+    ruleData: RuleData,
+    day: string,
+    local?: LocalFigureData,
+    kupstInput?: KupstExampleData,
+): string {
+    const text = (s: string) => withFigures(s, ruleData, day, local);
+    const inline = (runs: Parameters<typeof inlineToPlain>[0], href = true) =>
+        inlineToPlain(runs, ruleData, day, local, href);
+    switch (block.tag) {
+        case "text":
+            return inline(block.content);
+        case "note":
+            return text(block.text);
+        case "list":
+            return block.items
+                .map(
+                    (it, i) =>
+                        `${block.ordered ? `${i + 1}.` : "-"} ${inline(it)}`,
+                )
+                .join("\n");
+        case "image":
+            return block.caption
+                ? `${text(block.alt)} — ${text(block.caption)}`
+                : text(block.alt);
+        case "calc": {
+            const title = text(block.title);
+            const rules = kupstRules(
+                ruleData.rules,
+                block.inputs.plant,
+                false,
+                day,
+            );
+            if (!rules) return `${title}: ${MISSING_RULE_NOTICE}`;
+            const { plan, actual, ptf, smf } = block.inputs;
+            const { amount } = kupstOfHour(
+                {
+                    planMwh: plan,
+                    producedMwh: actual,
+                    dayAheadPrice: ptf,
+                    systemMarginalPrice: smf,
+                },
+                rules,
+            );
+            return `${title}: ${energy(plan)} plan, ${energy(actual)} üretim, sonuç ${money(amount)}.`;
+        }
+        case "table": {
+            const headers = block.headers.map((c) => inline(c, false));
+            return block.rows
+                .map((row) => {
+                    const [first = "", ...rest] = row.map((c) => inline(c));
+                    const details = rest
+                        .map((v, i) =>
+                            headers[i + 1] ? `${headers[i + 1]}: ${v}` : v,
+                        )
+                        .join("; ");
+                    return details ? `${first} — ${details}` : first;
+                })
+                .join("\n");
+        }
+        case "chart":
+            return chartToPlain(block.name, ruleData, day, kupstInput);
+        case "sources":
+            return "";
+    }
+}
+
+export function plainSectionsOf(
+    article: GuideArticle,
+    ruleData: RuleData,
+    day: string,
+): PlainSection[] {
+    const { path: url, market, language, updated, checked } = article.meta;
+    const local = articleLocalData(article.meta);
+    const kupstInput = findKupstExampleInput(article.meta, ruleData);
+    const resolve = (s: string) => withFigures(s, ruleData, day, local);
+    const base = {
+        articleTitle: resolve(article.meta.title),
+        market,
+        language,
+        updated,
+        checked,
+    };
+    const join = (blocks: Block[]) =>
+        blocks
+            .map((b) => blockToPlain(b, ruleData, day, local, kupstInput))
+            .filter(Boolean)
+            .join("\n\n");
+    const out: PlainSection[] = [
+        {
+            ...base,
+            id: "ozet",
+            url,
+            title: base.articleTitle,
+            text: join(article.answer),
+        },
+        ...[
+            ...(article.exercise ? [article.exercise] : []),
+            ...article.sections,
+        ].map((s) => ({
+            ...base,
+            id: s.id,
+            url: `${url}#${s.id}`,
+            title: resolve(s.title),
+            text: join(s.blocks),
+        })),
+    ];
+    const closingText = join(article.closing);
+    if (closingText)
+        out.push({
+            ...base,
+            id: "notlar",
+            url,
+            title: "Notlar",
+            text: closingText,
+        });
+    return out;
+}

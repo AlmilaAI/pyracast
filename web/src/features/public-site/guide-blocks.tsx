@@ -1,140 +1,325 @@
-import { ruleOnOrAfter, type MarketRule } from "@/lib/market-rules";
+import Image from "next/image";
+import { Fragment } from "react";
+import type { Block, Inline, SourceRef } from "@/lib/content/blocks";
+import {
+    inlineToPlain,
+    splitFigures,
+    withFigures,
+    type LocalFigureData,
+} from "@/lib/content/figures";
+import { kupstCalculatorReviews } from "@/lib/content/impact";
+import { kupstExample, planWindow } from "@/lib/kupst";
+import {
+    ruleOnOrAfter,
+    type Citation,
+    type KupstExampleData,
+    type RuleData,
+} from "@/lib/market-rules";
 import layout from "./guide.module.css";
-import { example, percent, planWindow, withFigures } from "./figures";
-import { plantKinds } from "./kupst";
+import { KupstBlock } from "./kupst-calculator";
 import { FloorFigure, HourFigure, PlanWindowFigure } from "./kupst-figures";
-import { KupstBlock, type KupstInputs } from "./kupst-calculator";
-import calculator from "./kupst-calculator.tr.json";
-import copy from "./kupst-guide.tr.json";
 import styles from "./market-page.module.css";
 import { RuleSource } from "./rule-source";
 
-type Reference = Pick<MarketRule, "source" | "article">;
+type RenderCtx = {
+    ruleData: RuleData;
+    day: string;
+    localData?: LocalFigureData;
+};
 
-function Sources({ references }: { references: Reference[] }) {
+function FigureText({ text, ctx }: { text: string; ctx: RenderCtx }) {
+    return splitFigures(text, ctx.ruleData, ctx.day, ctx.localData).map(
+        (seg, i) =>
+            seg.missing ? (
+                <span
+                    key={i}
+                    className={layout.ruleNotice}
+                    data-rule-notice="missing"
+                >
+                    {seg.text}
+                </span>
+            ) : (
+                <Fragment key={i}>{seg.text}</Fragment>
+            ),
+    );
+}
+
+function InlineRuns({
+    runs,
+    ctx,
+}: {
+    runs: readonly Inline[];
+    ctx: RenderCtx;
+}) {
+    return runs.map((run, i) => {
+        if (typeof run === "string")
+            return <FigureText key={i} text={run} ctx={ctx} />;
+        if ("strong" in run)
+            return (
+                <strong key={i}>
+                    <InlineRuns runs={run.strong} ctx={ctx} />
+                </strong>
+            );
+        if ("em" in run)
+            return (
+                <em key={i}>
+                    <InlineRuns runs={run.em} ctx={ctx} />
+                </em>
+            );
+        const external = /^https?:\/\//i.test(run.link.href);
+        return (
+            <a
+                key={i}
+                href={run.link.href}
+                rel={external ? "noopener noreferrer" : undefined}
+            >
+                <InlineRuns runs={run.link.children} ctx={ctx} />
+            </a>
+        );
+    });
+}
+
+function Sources({
+    refs,
+    ruleData,
+    day,
+}: {
+    refs: SourceRef[];
+    ruleData: RuleData;
+    day: string;
+}) {
+    const citations: Citation[] = [];
+    for (const ref of refs) {
+        if ("rule" in ref) {
+            const found = ruleOnOrAfter(ruleData.rules, ref.rule, day);
+            if (!found) continue;
+            if (found.also) citations.push(...found.also);
+            citations.push({
+                sourceId: found.sourceId,
+                source: found.source,
+                article: found.article,
+            });
+        } else {
+            const source = ruleData.sources[ref.doc];
+            if (source)
+                citations.push({
+                    sourceId: ref.doc,
+                    source,
+                    article: ref.article,
+                });
+        }
+    }
+    if (citations.length === 0) return null;
     return (
         <details className={styles.sources}>
-            <summary>{copy.sources}</summary>
-            {references.map((reference) => (
+            <summary>Dayanak</summary>
+            {citations.map((citation) => (
                 <RuleSource
-                    key={`${reference.source.url}#${reference.article}`}
-                    rule={reference}
+                    key={`${citation.source.url}#${citation.article}`}
+                    rule={citation}
                 />
             ))}
         </details>
     );
 }
 
-function RateTable({ day }: { day: string }) {
-    const rate = (id: Parameters<typeof ruleOnOrAfter>[0]) =>
-        percent(ruleOnOrAfter(id, day).value);
-    const rows = plantKinds.map((kind) => ({
-        name: calculator.kinds[kind].name,
-        tolerance: rate(`kupst.tolerance.${kind}`),
-        coefficient: rate(`kupst.coefficient.${kind}`),
-    }));
-    const manyFaults = {
-        name: withFigures(copy.table.manyFaults, day),
-        tolerance: rate("kupst.tolerance.licensed"),
-        coefficient: rate("kupst.coefficient.licensedManyFaults"),
-    };
-    const aggregatorGroup = {
-        name: copy.table.aggregatorGroup,
-        tolerance: copy.table.weighted,
-        coefficient: rate("kupst.coefficient.aggregatorGroup"),
-    };
+function MarkdownTable({
+    headers,
+    rows,
+    align,
+    ctx,
+}: {
+    headers: Inline[][];
+    rows: Inline[][][];
+    align?: ("left" | "center" | "right" | null)[];
+    ctx: RenderCtx;
+}) {
+    const labels = headers.map((cell) =>
+        inlineToPlain(cell, ctx.ruleData, ctx.day, ctx.localData, false),
+    );
     return (
-        <table aria-label={copy.sections.rates.title} className={styles.rates}>
+        <table className={styles.rates}>
             <thead>
                 <tr>
-                    <th scope="col">{copy.table.kind}</th>
-                    <th scope="col">{copy.table.tolerance}</th>
-                    <th scope="col">{copy.table.coefficient}</th>
+                    {headers.map((cell, c) => (
+                        <th
+                            key={c}
+                            scope="col"
+                            data-align={align?.[c] ?? undefined}
+                        >
+                            <InlineRuns runs={cell} ctx={ctx} />
+                        </th>
+                    ))}
                 </tr>
             </thead>
             <tbody>
-                {[...rows.toSpliced(1, 0, manyFaults), aggregatorGroup].map(
-                    (row) => (
-                        <tr key={row.name}>
-                            <th scope="row">{row.name}</th>
-                            <td>
-                                <span aria-hidden="true">
-                                    {copy.table.tolerance}
-                                </span>
-                                {row.tolerance}
-                            </td>
-                            <td>
-                                <span aria-hidden="true">
-                                    {copy.table.coefficient}
-                                </span>
-                                {row.coefficient}
-                            </td>
-                        </tr>
-                    ),
-                )}
+                {rows.map((row, r) => (
+                    <tr key={r}>
+                        {row.map((cell, c) =>
+                            c === 0 ? (
+                                <th key={c} scope="row">
+                                    <InlineRuns runs={cell} ctx={ctx} />
+                                </th>
+                            ) : (
+                                <td
+                                    key={c}
+                                    data-align={align?.[c] ?? undefined}
+                                >
+                                    {labels[c] && (
+                                        <span aria-hidden="true">
+                                            {labels[c]}
+                                        </span>
+                                    )}
+                                    <InlineRuns runs={cell} ctx={ctx} />
+                                </td>
+                            ),
+                        )}
+                    </tr>
+                ))}
             </tbody>
         </table>
     );
 }
 
-export type Block =
-    | { tag: "sources"; references: Reference[] }
-    | { tag: "link"; text: string; href: string }
-    | { tag: "text" | "note"; text: string }
-    | { tag: "chart"; name: "kupst.hour" | "kupst.floor" | "plan.window" }
-    | { tag: "table"; name: "kupst.rates" }
-    | { tag: "calc"; title: string; inputs: KupstInputs; folded?: boolean };
+const missingNotice = (key: number) => (
+    <p key={key} className={layout.note} data-rule-notice="missing">
+        Bu örnek için güncel mevzuat bekleniyor.
+    </p>
+);
 
-export function GuideBlocks({ blocks, day }: { blocks: Block[]; day: string }) {
-    const hour = example(day);
+export function GuideBlocks({
+    blocks,
+    ruleData,
+    day,
+    localData,
+    kupstInput,
+}: {
+    blocks: Block[];
+    ruleData: RuleData;
+    day: string;
+    localData?: LocalFigureData;
+    kupstInput?: KupstExampleData;
+}) {
+    const ctx: RenderCtx = { ruleData, day, localData };
     return blocks.map((block, index) => {
         switch (block.tag) {
             case "sources":
-                return <Sources key={index} references={block.references} />;
-            case "link":
                 return (
-                    <p key={index}>
-                        <a href={block.href}>{block.text}</a>
-                    </p>
+                    <Sources
+                        key={index}
+                        refs={block.refs}
+                        ruleData={ruleData}
+                        day={day}
+                    />
                 );
             case "text":
-                return <p key={index}>{withFigures(block.text, day)}</p>;
+                return (
+                    <p key={index}>
+                        <InlineRuns runs={block.content} ctx={ctx} />
+                    </p>
+                );
             case "note":
                 return (
                     <p key={index} className={layout.note}>
-                        {withFigures(block.text, day)}
+                        <FigureText text={block.text} ctx={ctx} />
                     </p>
                 );
+            case "list": {
+                const Tag = block.ordered ? "ol" : "ul";
+                return (
+                    <Tag key={index}>
+                        {block.items.map((item, idx) => (
+                            <li key={idx}>
+                                <InlineRuns runs={item} ctx={ctx} />
+                            </li>
+                        ))}
+                    </Tag>
+                );
+            }
             case "table":
-                return <RateTable key={index} day={day} />;
-            case "chart":
-                switch (block.name) {
-                    case "kupst.hour":
-                        return <HourFigure key={index} {...hour} />;
-                    case "kupst.floor":
-                        return <FloorFigure key={index} {...hour} />;
-                    case "plan.window":
-                        return (
-                            <PlanWindowFigure
-                                key={index}
-                                {...planWindow(day)}
-                            />
-                        );
+                return (
+                    <MarkdownTable
+                        key={index}
+                        headers={block.headers}
+                        rows={block.rows}
+                        align={block.align}
+                        ctx={ctx}
+                    />
+                );
+            case "image":
+                return (
+                    <figure key={index} className={layout.media}>
+                        <Image
+                            src={`/content-media/${block.src}`}
+                            alt={withFigures(
+                                block.alt,
+                                ruleData,
+                                day,
+                                localData,
+                            )}
+                            width={block.width}
+                            height={block.height}
+                            unoptimized
+                        />
+                        {block.caption && (
+                            <figcaption>
+                                <FigureText text={block.caption} ctx={ctx} />
+                            </figcaption>
+                        )}
+                    </figure>
+                );
+            case "chart": {
+                if (block.name === "plan.window") {
+                    const win = planWindow(ruleData.rules, day);
+                    return win ? (
+                        <PlanWindowFigure key={index} {...win} />
+                    ) : (
+                        missingNotice(index)
+                    );
                 }
-                break;
+                const hour = kupstExample(
+                    ruleData.rules,
+                    day,
+                    kupstInput
+                        ? {
+                              plant: kupstInput.plant,
+                              hour: {
+                                  planMwh: kupstInput.plan,
+                                  producedMwh: kupstInput.actual,
+                                  dayAheadPrice: kupstInput.ptf,
+                                  systemMarginalPrice: kupstInput.smf,
+                              },
+                          }
+                        : undefined,
+                );
+                if (!hour) return missingNotice(index);
+                return block.name === "kupst.hour" ? (
+                    <HourFigure key={index} {...hour} />
+                ) : (
+                    <FloorFigure key={index} {...hour} />
+                );
+            }
             case "calc": {
+                const title = withFigures(
+                    block.title,
+                    ruleData,
+                    day,
+                    localData,
+                );
                 const calc = (
                     <KupstBlock
                         key={index}
                         inputs={block.inputs}
+                        ruleData={ruleData}
                         day={day}
-                        title={block.title}
+                        title={title}
                         folded={block.folded}
+                        reviews={kupstCalculatorReviews(ruleData)}
                     />
                 );
                 return block.folded ? (
                     <details key={index} className={layout.compare}>
-                        <summary>{block.title}</summary>
+                        <summary>{title}</summary>
                         {calc}
                     </details>
                 ) : (

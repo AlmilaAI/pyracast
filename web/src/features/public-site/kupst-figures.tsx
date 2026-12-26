@@ -3,15 +3,14 @@ import {
     decimal,
     energy,
     energyPrice,
-    type example,
     money,
     percent,
-    type planWindow,
-} from "./figures";
+} from "@/lib/content/figures";
+import type { KupstExampleResult, PlanWindowResult } from "@/lib/kupst";
 import styles from "./kupst-figures.module.css";
 
-type Example = ReturnType<typeof example>;
-type PlanWindow = ReturnType<typeof planWindow>;
+type Example = KupstExampleResult;
+type PlanWindow = PlanWindowResult;
 
 function Hatching({ id }: { id: string }) {
     return (

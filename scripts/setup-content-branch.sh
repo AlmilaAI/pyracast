@@ -65,7 +65,7 @@ JSON
 if ! gh release view content-live --repo "$repo" >/dev/null 2>&1; then
   pkg="$stage/pkg"
   mkdir -p "$pkg"
-  node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$root/web/src/lib/content/cli.mjs" "$root/content" --out "$pkg/bundle.json"
+  node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$root/web/content-tools/cli.ts" "$root/content" --out "$pkg/bundle.json"
   if [[ -d "$root/content/media" ]]; then cp -R "$root/content/media" "$pkg/media"; fi
   if [[ -f "$root/content/indexnow-key.txt" ]]; then cp "$root/content/indexnow-key.txt" "$pkg/indexnow-key.txt"; fi
   tarball="$stage/content-1.tar.gz"
