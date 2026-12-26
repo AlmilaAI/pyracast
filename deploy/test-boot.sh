@@ -111,10 +111,11 @@ SH
 chmod 755 /stub-bin/*
 export PATH=/stub-bin:$PATH
 
+restart_conf=/etc/needrestart/conf.d/pyracast.conf
 new_host() {
   rm -rf /state /etc/pyracast /etc/docker /etc/systemd/system /etc/apt/keyrings \
     /etc/apt/sources.list.d/docker.sources /usr/local/sbin/pyracast-network-guard \
-    /var/lib/pyracast /opt/pyracast
+    /var/lib/pyracast /opt/pyracast "$restart_conf"
   mkdir -p /state/packages /etc/systemd/system /etc/apt/sources.list.d
   printf 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID=24.04\n' >/etc/os-release
   printf 'LABEL=cloudimg-rootfs / ext4 discard,errors=remount-ro 0 1\n' >/etc/fstab
@@ -147,7 +148,7 @@ inodes() {
     /usr/local/sbin/pyracast-network-guard /etc/fstab /var/lib/pyracast/release.lock
 }
 release_inodes() {
-  stat -c '%n %i %a' "${release_units[@]}" /var/lib/pyracast/rehearsal.lock \
+  stat -c '%n %i %a' "${release_units[@]}" "$restart_conf" /var/lib/pyracast/rehearsal.lock \
     /var/lib/pyracast/last-rehearsal.json
 }
 timers_enabled() {
@@ -186,10 +187,28 @@ echo 'Boot regression passed: first boot'
 
 mkdir -p /opt/pyracast/current/deploy
 touch /opt/pyracast/current/deploy/compose.yaml
-cp -R /source/install-units.sh /source/systemd /opt/pyracast/current/deploy/
+cp -R /source/install-units.sh /source/systemd /source/needrestart-pyracast.conf /opt/pyracast/current/deploy/
 boot
 [[ $status == 0 ]]
 for unit in /source/systemd/*; do cmp "$unit" "/etc/systemd/system/${unit##*/}"; done
+cmp /source/needrestart-pyracast.conf "$restart_conf"
+[[ $(stat -c '%u:%g:%a' "$restart_conf") == 0:0:644 ]]
+if command -v perl >/dev/null; then
+  services=(/source/systemd/*.service)
+  perl -Mstrict -Mwarnings - "$restart_conf" "${services[@]##*/}" pyracast.service \
+    pyracast-release-0123456789abcdef0123456789abcdef01234567-1-1-1.service <<'PERL'
+our %nrconf = (override_rc => {});
+my ($path, @services) = @ARGV;
+defined(do $path) or die "Could not load $path: $@ $!\n";
+my $overrides = $nrconf{override_rc};
+for my $service (@services) {
+    die "$service has no restart exemption\n"
+        unless grep { $service =~ /$_/ && $overrides->{$_} == 0 } keys %$overrides;
+}
+die "docker.service matches the Pyracast override\n"
+    if grep { 'docker.service' =~ /$_/ } keys %$overrides;
+PERL
+fi
 [[ $(grep -c '^systemctl daemon-reload$' /calls) == 1 ]]
 timers_enabled
 absent 'systemctl restart'
@@ -231,6 +250,16 @@ absent daemon-reload
 absent 'systemctl restart'
 absent 'systemctl stop'
 echo 'Boot regression passed: changed host configuration'
+
+rm "$restart_conf"
+boot
+[[ $status == 0 ]]
+cmp /source/needrestart-pyracast.conf "$restart_conf"
+rm /opt/pyracast/current/deploy/needrestart-pyracast.conf
+boot
+[[ $status == 0 && ! -e $restart_conf ]]
+absent daemon-reload
+echo 'Boot regression passed: missing and retired needrestart configuration'
 
 installed_host
 render "$host_json"

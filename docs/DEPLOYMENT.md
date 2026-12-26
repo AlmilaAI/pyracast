@@ -102,10 +102,11 @@ and release the file as a runtime change.
 - `/health/ready/` proves only the API and PostgreSQL; for background work run
   `pyracast check_delivery_health`.
 - Before restarting Docker, rebooting or stopping the VM, run `sudo systemctl stop pyracast` and wait.
-- While `/var/lib/pyracast/release-blocked` exists, `pyracast.service` refuses to start, also after a reboot;
-  delete it only where "A release that fails during maintenance" says so.
-- Releases, the hourly backup, the watchdog's restarts, the reset tool, the host's release recovery and the
-  stop of `pyracast.service` share `/var/lib/pyracast/release.lock`.
+- `/var/lib/pyracast/release-blocked` blocks `pyracast.service` starts across reboots; remove it only as
+  directed under "A release that fails during maintenance".
+- Releases, hourly backups, watchdog restarts, database resets, release recovery and stopping
+  `pyracast.service` share `/var/lib/pyracast/release.lock`.
+- `needrestart` skips Pyracast jobs, which load updated libraries on their next start.
 - The application containers are `dispatcher`, `worker`, `background`, `notifications`, `api` and `web`;
   stop them by hand in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
 - To redeploy `main`, run **Actions → CI → Run workflow → main**, which rebuilds its images. If a landing
