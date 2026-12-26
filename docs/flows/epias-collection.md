@@ -6,8 +6,8 @@
 - Plants sharing codes retain separate connections, approval, consent, restrictions and history.
 - One shared directory per source serves workspaces: positives last six hours from retrieval;
   absence needs retrieval since request; misses share five-minute rechecks; new codes check
-  settlement; incomplete replies decide nothing;
-  blank codes and names are accepted.
+  settlement. Incomplete replies decide nothing, including directories with fewer than half
+  the active edition's keyed plants. Blank codes and names are accepted.
 - Activation needs approval and fresh matches each 30s cycle (Settings polls), rechecking identity
   and consent under both edition locks; unverifiable receipts need reconfirmation
   ([plant-onboarding-and-approval](plant-onboarding-and-approval.md),
@@ -23,8 +23,8 @@
   default, ≥1 cycle) and 503 Retry-After pause it; revocation keeps pauses.
 - **Refusals:** only what EPİAŞ states about the thing asked for is final, such as a plant absent from a
   filled list. Everything else but a changed response is asked again within the job's window: refused
-  readings, empty lists; a refused sign-in after 15 minutes, doubling to two hours. A failed plan-link
-  search returns daily.
+  readings, empty lists, answers declaring errors; a refused sign-in after 15 minutes, doubling
+  to two hours. A failed plan-link search returns daily.
 - Morning-due work (plans, yesterday's readings) goes first
   (`src/pyracast/metering/market_priority.py`); plan rechecks beat history.
 
@@ -54,8 +54,9 @@
   settlement IDs hold settlement pending [operator verification](platform-console.md) of both IDs;
   real-time changes trigger private review.
 - Editions keep negative hours; within 0.5% of the ceiling they read as zero, larger ones as missing.
-- Schema failures store no edition and open shared incidents; values over 10x ceiling
-  (`src/pyracast/metering/plausibility.py`) fail only that projection. Both raise
+- Schema failures, including a different plant ID under either spelling, store no edition and open
+  shared incidents; values over 10x ceiling (`src/pyracast/metering/plausibility.py`) fail only that
+  projection. Both raise
   `market_response_changed` until resolved or one day passes.
 
 ## Production plans

@@ -314,6 +314,9 @@ def _finish(claim: Claim, clock: Clock, result: Download | Exception) -> bool:
         return False
     if isinstance(result, Download):
         head, _ = DirectoryHead.objects.select_for_update().get_or_create(scope=claim.scope)
+        previous = head.current_edition
+        if previous is not None and 2 * result.keyed_count < previous.content.keyed_entry_count:
+            result = EpiasError(EpiasJobError.PARTIAL_DATA)
     refresh = (
         DirectoryRefresh.objects.select_for_update()
         .filter(
@@ -338,6 +341,7 @@ def _finish(claim: Claim, clock: Clock, result: Download | Exception) -> bool:
         refresh.status = DirectoryRefreshStatus.SUCCEEDED
         refresh.last_error = refresh.last_call = refresh.last_call_status = ""
     else:
+        log_failure(logger, "market_directory_refresh_failed", result, scope=claim.scope)
         _refused(refresh, result, now)
     refresh.lease_token = refresh.lease_expires_at = None
     refresh.save()
@@ -392,7 +396,6 @@ def run_market_directory_refresh(
                 acquired_at,
             )
     except Exception as error:
-        log_failure(logger, "market_directory_refresh_failed", error, scope=claim.scope)
         _finish(claim, clock, error)
         if not isinstance(error, EpiasError):
             raise

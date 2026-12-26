@@ -124,6 +124,15 @@ def test_settlement_rejects_invalid_hour_identity_and_energy(changes: dict[str, 
         settlement_hour(changes)
 
 
+@pytest.mark.parametrize("usual_id", [{}, {"powerplantId": SETTLEMENT.id}])
+def test_settlement_checks_the_other_plant_id_spelling(usual_id: dict[str, object]) -> None:
+    with pytest.raises(EpiasError, match="invalid_epias_plant"):
+        settlement_hour(usual_id | {"powerPlantId": SETTLEMENT.id + 1})
+    reading = settlement_hour(usual_id | {"powerPlantId": SETTLEMENT.id})
+    assert reading.echoed_identifier == SETTLEMENT.id
+    assert settlement_hour({"powerPlantId": None}).echoed_identifier is None
+
+
 def test_settlement_keeps_a_negative_hour_as_the_market_gave_it() -> None:
     assert settlement_hour({"total": -0.003}).total == Decimal("-0.003")
 

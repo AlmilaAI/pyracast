@@ -336,6 +336,39 @@ def test_a_held_empty_reread_preserves_the_last_complete_check_without_inventing
     assert not MeterIncident.objects.exists()
 
 
+@pytest.mark.parametrize("errors", [{"errors": ["unavailable"]}, {"error": "unavailable"}])
+def test_zero_hours_with_provider_errors_retry_and_keep_the_earlier_readings(
+    monkeypatch: pytest.MonkeyPatch, errors: dict[str, object]
+) -> None:
+    install_store(monkeypatch)
+    first = pending()
+    zero_hours = [row | {"total": 0} for row in items(TARGET, 24)]
+    respond(
+        monkeypatch,
+        httpx.Response(200, json={"items": items(TARGET, 24)}),
+        httpx.Response(200, json={"items": zero_hours, **errors}),
+        httpx.Response(200, json={"items": zero_hours, "errors": [], "error": None}),
+    )
+    acquire(first)
+    assert first.status == "completed"
+    assert first.receipt is not None
+    assert first.receipt.edition is not None
+
+    reread = check_of(first.period, NEXT_NIGHT)
+    acquire(reread, NEXT_NIGHT)
+
+    assert reread.status == "pending"
+    assert reread.available_at > NEXT_NIGHT
+    assert reread.receipt is not None
+    assert reread.receipt.edition is None
+    assert reread.receipt.error_code == "epias_request_failed"
+    assert reread.period.latest_receipt_id == first.receipt_id
+
+    acquire(reread, reread.available_at)
+    assert reread.status == "completed"
+    assert reread.period.latest_receipt_id == reread.receipt_id != first.receipt_id
+
+
 def test_only_one_claim_wins_and_a_late_answer_cannot_release_its_successor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

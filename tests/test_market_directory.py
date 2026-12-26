@@ -242,6 +242,45 @@ def test_incomplete_directories_never_decide_absence(
     assert workspace_code_state(proposal.plant).proposal.state == "checking"
 
 
+@pytest.mark.parametrize("scope_name", ["realtime", "settlement"])
+def test_a_directory_with_under_half_the_keyed_plants_retries(
+    market: Market, scope_name: str
+) -> None:
+    from pyracast.metering.directory_models import (
+        DirectoryContent,
+        DirectoryHead,
+        DirectoryRefresh,
+        DirectoryScope,
+    )
+    from pyracast.metering.market_directory import request_directory_refresh
+
+    scope = DirectoryScope(scope_name)
+    plants = [row(71, CODE), row(72, SECOND), row(73, THIRD), row(74, "40W0000000000030")]
+    answer = plants
+    market.answer = lambda: httpx.Response(200, json={"items": answer})
+    request_directory_refresh([scope], market.now)
+    market.cycle(1)
+    first = DirectoryRefresh.objects.get(scope=scope)
+    assert first.status == "succeeded"
+
+    market.now += LIFETIME
+    answer = [plants[0], row(72, None), row(73, None), row(74, None)]
+    request_directory_refresh([scope], market.now)
+    market.cycle(1)
+    refresh = DirectoryRefresh.objects.exclude(pk=first.pk).get(scope=scope)
+    assert (refresh.status, refresh.last_error) == ("pending", "partial_data")
+    assert refresh.available_at >= market.now + RECHECK
+    assert DirectoryHead.objects.get(scope=scope).current_edition_id == first.published_edition_id
+    assert DirectoryContent.objects.filter(scope=scope).count() == 1
+
+    market.now = refresh.available_at
+    answer = plants[:2]
+    market.cycle(1)
+    refresh.refresh_from_db()
+    assert (refresh.status, refresh.attempts) == ("succeeded", 2)
+    assert DirectoryHead.objects.get(scope=scope).current_edition_id == refresh.published_edition_id
+
+
 @pytest.mark.parametrize("lost", [False, True])
 def test_two_workspaces_share_one_download_even_if_the_first_leaves(
     market: Market, lost: bool
@@ -1089,7 +1128,8 @@ def test_withdrawn_manual_choice_is_rechecked_once_per_change(market: Market, ab
 
     system, plant = market.site("manual")
     attach(market.patch, plant, system.admin, NOW, Meter(71, 91, CODE))
-    market.realtime.append(row(73, CODE))
+    other = row(74, THIRD)
+    market.realtime.extend([row(73, CODE), other])
     assert connect_epias(
         plant.pk,
         access=Platform(system.admin),
@@ -1110,7 +1150,7 @@ def test_withdrawn_manual_choice_is_rechecked_once_per_change(market: Market, ab
     market.now += LIFETIME
     market.realtime[1] = row(72, SECOND, "Unrelated")
     if absent:
-        market.realtime = [market.realtime[1]]
+        market.realtime = [market.realtime[1], other]
     request_directory_refresh([DirectoryScope.REALTIME], market.now)
     market.cycle(1)
     reconcile_market_directory(market.now)

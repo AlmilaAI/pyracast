@@ -265,6 +265,16 @@ def test_duplicate_or_overlapping_intervals_are_rejected() -> None:
     assert fetch(response_for([row(powerPlantId=3154)])).readings[0].total == Decimal(0)
 
 
+@pytest.mark.parametrize("usual_id", [{}, {"powerPlantId": PLANT.id}])
+def test_realtime_checks_the_other_plant_id_spelling(usual_id: dict[str, int]) -> None:
+    with pytest.raises(EpiasError, match="invalid_epias_plant"):
+        fetch(response_for([row(**usual_id, powerplantId=PLANT.id + 1)]))
+    reading = fetch(response_for([row(**usual_id, powerplantId=PLANT.id)])).readings[0]
+    assert reading.echoed_identifier == PLANT.id
+    unnamed = fetch(response_for([row(powerplantId=None)])).readings[0]
+    assert unnamed.echoed_identifier is None
+
+
 def fetch_text(text: str) -> EpiasDay:
     def handler(request: httpx.Request) -> httpx.Response:
         if str(request.url) == AUTH_URL:
