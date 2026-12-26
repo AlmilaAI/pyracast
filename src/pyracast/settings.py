@@ -225,7 +225,7 @@ ACCOUNT_RATE_LIMITS = {
     "signup": "5/h/ip",
     "reset_password": "5/h/ip,3/h/key",
     "reset_password_from_key": "10/h/ip",
-    "confirm_email": "1/1m/key,6/h/key",
+    "confirm_email": "1/1m/key,6/h/key,30/d/ip",
     "change_password": f"{PASSWORD_CHANGE_MAX_ATTEMPTS}/{PASSWORD_CHANGE_WINDOW_MINUTES}m/user",
     "request_email_change": "3/10m/user,10/d/user,20/h/ip",
     "manage_sessions": "30/m/user",
