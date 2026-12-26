@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Container, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -14,7 +14,6 @@ type Series = Literal["forecast", "meter", "plan"]
 type Meter = Literal["settlement", "provisional"]
 type PlanSource = Literal["epias_first_kgup"]
 type LeftOutReason = Literal["outage", "curtailed", "false_zero"]
-type LeftOutCounts = Mapping[str, Mapping[LeftOutReason, int]]
 
 _TENTH = Decimal("0.1")
 _LEFT_OUT_NAMES: dict[LeftOutReason, str] = {
@@ -134,32 +133,6 @@ class VariantSummary:
     paired: Sample
     days_without_meter: int
     days_without_hours: int
-
-
-def count_left_out(evidence: Sequence[tuple[MeteredHours, Container[datetime]]]) -> LeftOutCounts:
-    """The hours with a reading and a forecast that each variant leaves out, by their reason; a
-    variant that leaves none out is absent."""
-    counts = {
-        variant.key: Counter(
-            reason
-            for item, forecast_hours in evidence
-            for hour in item.scored_hours
-            if hour in forecast_hours
-            and hour in item.meter(variant)
-            and (reason := item.left_out_as(hour, variant)) is not None
-        )
-        for variant in VARIANTS
-    }
-    return {key: dict(reasons) for key, reasons in counts.items() if reasons}
-
-
-def left_out_lines(counts: LeftOutCounts, variant: Variant) -> list[str]:
-    if (reasons := counts.get(variant.key)) is None:
-        return []
-    named = ", ".join(
-        f"{reasons[reason]} {name}" for reason, name in _LEFT_OUT_NAMES.items() if reason in reasons
-    )
-    return [f"Hours left out: {named}"]
 
 
 def energy_over(hours: Sequence[datetime], values: Mapping[datetime, float]) -> float | None:

@@ -38,6 +38,7 @@ from tests.support.series_reads import (
     official_mapping,
 )
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+from tests.support.updated_forecast_mail import on_record_days
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -429,6 +430,30 @@ def test_accuracy_uses_the_forecast_available_at_each_decision(
         assert result["refresh"]["hours"] == 2
         assert result["refresh"]["forecast"]["mae_mwh"] == mae
         assert result["refresh"]["reference"]["mae_mwh"] == 2.0
+
+
+def test_a_morning_on_a_short_record_is_missing_because_no_mail_carried_it(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    arguments = example(read)
+    on_record_days(example_issue(read, time(8, 50), 8, 12), 5)
+
+    decisions = json.loads(accuracy(*arguments, "--json"))["decisions"]
+    assert decisions["09:00"]["missing_days"] == {local_day(-1).isoformat(): "provisional_forecast"}
+    assert decisions["12:30"]["missing_days"] == {}
+
+
+def test_a_plant_without_a_published_plan_is_scored_alone(series_reads: SeriesReads) -> None:
+    read = series_reads
+    source = meter_connection(read)
+    meters(source, -1)
+    counted(read, -1)
+    day = local_day(-1)
+
+    text = accuracy(*span_arguments(read, day, day))
+    assert "09:00 · " in text
+    assert text.count("First KGÜP · no paired hours") == 3
 
 
 def test_recalculated_days_are_missing_at_every_decision(series_reads: SeriesReads) -> None:
