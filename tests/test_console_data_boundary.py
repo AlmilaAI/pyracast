@@ -208,6 +208,7 @@ POST_ONLY = {
     "workspace_email_invoice_payment",
     "workspace_email_invoice_cancellation",
     "workspace_email_reminder",
+    "workspace_email_refusal_withdraw",
     "workspace_email_register",
     "workspace_email_table",
     "workspace_market_collection_stop",

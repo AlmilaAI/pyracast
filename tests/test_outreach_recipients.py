@@ -1831,7 +1831,7 @@ def test_smtp_rejected_address_is_named_to_the_operator(
 ) -> None:
     import smtplib
 
-    from tests.test_smtp_mail import SMTP
+    from tests.support.smtp import SMTP
 
     _at(monkeypatch, NOON)
     operator = platform_operator()
