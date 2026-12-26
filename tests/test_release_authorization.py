@@ -1726,7 +1726,9 @@ def unfinished(
     sha: str, deploy: str | None = "pending", expected: str | None = "success"
 ) -> dict[str, Any]:
     step = {"name": release_authorization.DEPLOY_EXPECTED_STEP, "conclusion": expected}
-    jobs = [{"name": "authorize", "status": "completed", "conclusion": "success", "steps": [step]}]
+    jobs: list[dict[str, Any]] = [
+        {"name": "authorize", "status": "completed", "conclusion": "success", "steps": [step]}
+    ]
     if deploy is not None:
         jobs.append({"name": "deploy", "status": deploy, "conclusion": None})
     return {"name": f"Release of CI run 71 attempt 1 at {sha}", "jobs": jobs}
