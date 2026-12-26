@@ -429,6 +429,7 @@
                 "unit": "TL/MWh",
                 "appliesTo": "Dengesizlik düşük fiyat eşiği (V)",
                 "validFrom": "2026-11-01",
+                "validUntil": "2026-12-31",
                 "source": "imbalanceThresholdDecision",
                 "article": "karar metni",
                 "also": [
@@ -445,6 +446,7 @@
                 "unit": "TL/MWh",
                 "appliesTo": "Düşük fiyat eşiği altındaki pozitif dengesizlik borç tabanı (B)",
                 "validFrom": "2026-01-01",
+                "validUntil": "2026-12-31",
                 "source": "amendmentDecember2025",
                 "article": "madde 17 (Yönetmelik 110/1-2)"
             }
@@ -455,6 +457,7 @@
                 "unit": "ratio",
                 "appliesTo": "Azami fiyat limitinde negatif dengesizlik artış adımı",
                 "validFrom": "2026-01-01",
+                "validUntil": "2026-12-31",
                 "source": "amendmentDecember2025",
                 "article": "madde 17 (Yönetmelik 110/1, formül 17)"
             }
@@ -543,7 +546,7 @@
                 "appliesTo": "DBP'de tesis bazında güç değişimi eşiği",
                 "validFrom": "2027-01-01",
                 "source": "dbpMinimumDataDecision",
-                "article": "ek liste, sıra 1–3 ve 8"
+                "article": "madde 3–6 ve ek liste, sıra 1–3 ve 8"
             }
         ],
         "dbp.portfolioThreshold": [
@@ -553,19 +556,10 @@
                 "appliesTo": "DBP'de toplayıcı portföyü bazında güç değişimi eşiği",
                 "validFrom": "2027-01-01",
                 "source": "dbpMinimumDataDecision",
-                "article": "ek liste, sıra 1–3 ve 8"
+                "article": "madde 3–6 ve ek liste, sıra 1–3 ve 8"
             }
         ],
         "dbp.fine.disclosure": [
-            {
-                "value": 2509800,
-                "unit": "TL",
-                "appliesTo": "Dâhilî bilgi açıklama ihlali ve gerçek kişi suistimal üst sınırı",
-                "validFrom": "2026-02-14",
-                "validUntil": "2026-12-31",
-                "source": "transparencyRegulation",
-                "article": "madde 13/1 (a), (c) ve (d)"
-            },
             {
                 "value": 3208277,
                 "unit": "TL",
@@ -577,20 +571,15 @@
                     {
                         "source": "transparencyRegulation",
                         "article": "madde 13/1 (a), (c) ve (d)"
+                    },
+                    {
+                        "source": "transparencyEffectiveDate",
+                        "article": "madde 1 (Yönetmelik 16/1)"
                     }
                 ]
             }
         ],
         "dbp.fine.abuseCompany": [
-            {
-                "value": 25098000,
-                "unit": "TL",
-                "appliesTo": "Tüzel kişi dâhilî bilgi suistimali üst sınırı",
-                "validFrom": "2026-02-14",
-                "validUntil": "2026-12-31",
-                "source": "transparencyRegulation",
-                "article": "madde 13/1 (b) ve (ç)"
-            },
             {
                 "value": 32082773,
                 "unit": "TL",
@@ -602,6 +591,10 @@
                     {
                         "source": "transparencyRegulation",
                         "article": "madde 13/1 (b) ve (ç)"
+                    },
+                    {
+                        "source": "transparencyEffectiveDate",
+                        "article": "madde 1 (Yönetmelik 16/1)"
                     }
                 ]
             }
@@ -648,7 +641,7 @@
             {
                 "value": 900,
                 "unit": "kW",
-                "appliesTo": "Dağıtıma bağlı lisanssız GES acil durum talimatı ve SCADA eşiği",
+                "appliesTo": "Dağıtıma bağlı, işletmedeki elektriksel kurulu gücü 900 kW ve üzeri lisanssız GES SCADA eşiği",
                 "validFrom": "2026-10-19",
                 "source": "amendmentOctober2026",
                 "article": "madde 16 (Yönetmelik 75/4 (ç))",
@@ -659,7 +652,7 @@
                     },
                     {
                         "source": "scadaPenaltyDecision",
-                        "article": "madde 3 (f)"
+                        "article": "madde 3 (f)–(g)"
                     }
                 ]
             }
@@ -675,7 +668,7 @@
                 "also": [
                     {
                         "source": "scadaPenaltyDecision",
-                        "article": "madde 3 (f)"
+                        "article": "madde 3 (f)–(g)"
                     }
                 ]
             }
@@ -698,22 +691,6 @@
             "hour": "12:00–13:00",
             "days": 355,
             "below": 132
-        },
-        "noonImbalance": {
-            "from": "2026-01-01",
-            "until": "2026-12-21",
-            "hour": "12:00–13:00",
-            "days": 355,
-            "belowCurrent": 151,
-            "belowActive": 154,
-            "avgShortLoss": {
-                "value": 524,
-                "unit": "TL"
-            },
-            "avgSurplusLoss": {
-                "value": 396,
-                "unit": "TL"
-            }
         }
     }
 }
