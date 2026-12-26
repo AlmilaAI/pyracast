@@ -1,6 +1,6 @@
 # Writing and publishing guides
 
-Guides are Markdoc files under `content/TR/tr/<slug>.md`, backed by dated legal rules in `content/rules/TR/rules.json` and optional pictures in `content/media/`. Adding a guide needs no code changes.
+Guides are Markdoc files under `content/TR/tr/<slug>.md`, backed by dated legal rules in `content/rules/TR/rules.json` and optional pictures in `content/media/`. Adding a guide needs no code changes. The authoring commands use `web/content-tools/`.
 
 ## Commands
 

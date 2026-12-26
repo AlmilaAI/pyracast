@@ -2,10 +2,7 @@ import YAML, { LineCounter, isMap, isNode, isSeq } from "yaml";
 import { z } from "zod";
 import type { ContentIssue, GuideMeta } from "@/lib/content/blocks";
 import type { LocalFigureData } from "@/lib/content/figures";
-import {
-    exampleEntrySchema,
-    observationEntrySchema,
-} from "@/lib/content/rules-schema";
+import { exampleEntrySchema, observationEntrySchema } from "./rules-schema";
 import { isIsoDay, type RuleData } from "@/lib/market-rules";
 
 const isoDay = z

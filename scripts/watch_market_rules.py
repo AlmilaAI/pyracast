@@ -102,8 +102,8 @@ def _run(exe: str, args: list[str], cwd: Path | None = None) -> str:
 
 def load_register(root: Path = ROOT) -> dict[str, list[dict[str, Any]]]:
     code = (
-        'import("./web/src/lib/market-rules.ts")'
-        ".then(m => console.log(JSON.stringify(m.marketRules)))"
+        'import("./web/content-tools/market-register.ts")'
+        ".then(m => console.log(JSON.stringify(m.loadMarketRegister())))"
     )
     out = _run("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "-e", code], root)
     data: dict[str, list[dict[str, Any]]] = json.loads(out)

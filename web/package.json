@@ -6,7 +6,7 @@
         "node": ">=26.13.0"
     },
     "scripts": {
-        "predev": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/lib/content/cli.mjs --write",
+        "predev": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON content-tools/cli.ts --write",
         "dev": "next dev --hostname 127.0.0.1",
         "build": "next build",
         "start": "next start --hostname 127.0.0.1",
@@ -22,9 +22,10 @@
         "test:coverage": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON testing/run-coverage.mjs",
         "test:coverage-combine": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON testing/combine-parts.mjs",
         "budget": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON testing/check-bundle-budget.mjs",
-        "content:build": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/lib/content/cli.mjs --write",
-        "check:content": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/lib/content/cli.mjs",
-        "content:impact": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/lib/content/cli.mjs --impact",
+        "content:build": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON content-tools/cli.ts --write",
+        "check:content": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON content-tools/cli.ts",
+        "content:impact": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON content-tools/cli.ts --impact",
+        "test:content": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./content-tools/register.mjs --test --experimental-test-coverage --test-coverage-include-all --test-coverage-lines=95 --test-coverage-branches=88 --test-coverage-functions=98 --test-coverage-include='content-tools/**' --test-coverage-exclude='content-tools/*.test.ts' 'content-tools/*.test.ts'",
         "knip": "knip",
         "check:static": "uv run --no-config --locked --no-build --script ../scripts/check_web.py static",
         "check:coverage": "uv run --no-config --locked --no-build --script ../scripts/check_web.py test:coverage"

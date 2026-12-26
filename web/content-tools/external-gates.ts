@@ -10,7 +10,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import type { ContentBundle } from "@/lib/content/blocks";
-import type { QualityMessage } from "@/lib/content/quality";
+import type { QualityMessage } from "./quality";
 
 const staticRoutes = [
     "/",

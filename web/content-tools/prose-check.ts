@@ -1,6 +1,6 @@
 import Markdoc, { type Node } from "@markdoc/markdoc";
 import type { ContentIssue } from "@/lib/content/blocks";
-import type { MediaCatalog } from "@/lib/content/blocks-schema";
+import type { MediaCatalog } from "./blocks-schema";
 import {
     placeholderPattern,
     resolveExampleRef,
@@ -8,7 +8,7 @@ import {
     resolveRuleRef,
     type LocalFigureData,
 } from "@/lib/content/figures";
-import { mediaFilenamePattern } from "@/lib/content/media";
+import { mediaFilenamePattern } from "./media";
 import {
     isIsoDay,
     type MarketRuleBook,

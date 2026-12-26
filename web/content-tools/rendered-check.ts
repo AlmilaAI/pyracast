@@ -5,8 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ContentBundle } from "@/lib/content/blocks";
 import { articleLocalData, withFigures } from "@/lib/content/figures";
-import { runLychee } from "@/lib/content/external-gates";
-import type { QualityMessage } from "@/lib/content/quality";
+import { runLychee } from "./external-gates";
+import type { QualityMessage } from "./quality";
 import { marketPages, siteOrigin } from "@/lib/public-metadata";
 
 const lighthouseAudits = [

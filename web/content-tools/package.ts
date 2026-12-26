@@ -7,9 +7,9 @@ import {
     type ContentIssue,
     type GuideArticle,
 } from "@/lib/content/blocks";
-import { compileArticle } from "@/lib/content/compile";
-import { scanMediaDir } from "@/lib/content/media";
-import { parseRuleData } from "@/lib/content/rules-schema";
+import { compileArticle } from "./compile";
+import { scanMediaDir } from "./media";
+import { parseRuleData } from "./rules-schema";
 import { resolveReleaseDir } from "@/lib/content/store";
 import { plantDay } from "@/lib/format/time";
 import type { RuleData } from "@/lib/market-rules";

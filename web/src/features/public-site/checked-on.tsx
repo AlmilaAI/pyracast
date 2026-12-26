@@ -12,7 +12,7 @@ export function CheckedOn({
     rules,
 }: {
     day: string;
-    rules?: MarketRuleBook;
+    rules: MarketRuleBook;
 }) {
     const readOn = checkedOnDay(day, rules);
     return (

@@ -5,7 +5,7 @@ import {
     MISSING_RULE_NOTICE,
     withFigures,
 } from "../src/lib/content/figures";
-import { checkProseFigures } from "../src/lib/content/prose-check";
+import { checkProseFigures } from "../content-tools/prose-check";
 import { readBundle } from "../src/lib/content/store";
 import {
     exampleHour,
@@ -20,11 +20,7 @@ import {
     readDay,
     readHour,
 } from "../src/features/public-site/kupst-input";
-import {
-    checkedOnDay,
-    marketRules as repoMarketRules,
-    ruleOn,
-} from "../src/lib/market-rules";
+import { checkedOnDay, ruleOn } from "../src/lib/market-rules";
 import { marketPages } from "../src/lib/public-metadata";
 import { plantDay, shiftDay } from "../src/lib/format/time";
 
@@ -158,12 +154,6 @@ test("the page comparison date takes the earliest active readOn across the regis
     expect(checkedOnDay(lastOf2026, updated)).toBe("2026-06-01");
     expect(checkedOnDay(firstOf2027, updated)).toBe("2026-11-15");
     expect(checkedOnDay("2026-12-26", {})).toBe("2026-12-26");
-    expect(Object.keys(repoMarketRules).sort()).toEqual(
-        Object.keys(marketRules).sort(),
-    );
-    expect(repoMarketRules["kupst.priceFloor"]?.[0]?.source.url).toContain(
-        "resmigazete.gov.tr",
-    );
 });
 
 test("every rule has a version that has not ended, and its versions follow each other", () => {

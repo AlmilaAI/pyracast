@@ -12,14 +12,14 @@ import {
     buildMarkdocConfig,
     tagToBlock,
     type MediaCatalog,
-} from "@/lib/content/blocks-schema";
+} from "./blocks-schema";
 import type { LocalFigureData } from "@/lib/content/figures";
-import { parseFrontmatter } from "@/lib/content/frontmatter";
+import { parseFrontmatter } from "./frontmatter";
 import {
     checkAst,
     checkProseFigures,
     standaloneImageNode,
-} from "@/lib/content/prose-check";
+} from "./prose-check";
 import type { RuleData } from "@/lib/market-rules";
 
 const trFold: Record<string, string> = {

@@ -3,7 +3,8 @@ import path from "node:path";
 import { analyze } from "okunur";
 import type { ContentBundle } from "@/lib/content/blocks";
 import { articleLocalData, withFigures } from "@/lib/content/figures";
-import { findImpact, quarantineMessage } from "@/lib/content/impact";
+import { quarantineMessage } from "@/lib/content/impact";
+import { findImpact } from "./find-impact";
 
 export type QualityMessage = {
     severity: "gate" | "advice" | "quarantine";

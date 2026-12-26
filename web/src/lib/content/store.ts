@@ -87,10 +87,6 @@ let lastGood: {
     bundle: ContentBundle;
 } | null = null;
 
-export const clearContentCache = () => {
-    lastGood = null;
-};
-
 export function readBundle(root: string = defaultContentRoot()): ContentBundle {
     try {
         const { dir, version } = resolveReleaseDir(root);

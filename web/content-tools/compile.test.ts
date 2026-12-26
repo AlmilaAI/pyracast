@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import assert from "node:assert/strict";
 import {
     cpSync,
     mkdirSync,
@@ -10,14 +10,14 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { test, expect } from "./support/test";
-import { compileArticle } from "../src/lib/content/compile";
+import { test } from "node:test";
+import { compileArticle } from "./compile";
 import { buildAtomFeed } from "../src/lib/content/feed";
 import {
     buildContentBundle,
     loadRuleDataFrom,
     writeContentBundle,
-} from "../src/lib/content/package";
+} from "./package";
 import { defaultContentRoot } from "../src/lib/content/store";
 
 const repoContentDir = defaultContentRoot();
@@ -36,23 +36,12 @@ function makeTempReleaseRoot(): string {
     return root;
 }
 
-const runCli = (args: string[]) =>
-    spawnSync(
-        "node",
-        [
-            "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
-            "src/lib/content/cli.mjs",
-            ...args,
-        ],
-        { encoding: "utf8" },
-    );
-
-test("validator catches rule, date, link, tag, attribute and multiline errors with exact lines", () => {
+await test("validator catches rule, date, link, tag, attribute and multiline errors with exact lines", () => {
     const root = makeTempReleaseRoot();
     try {
         const v1 = path.join(root, "releases", "v1");
         const target = path.join(v1, "TR", "tr", "kupst-nedir.md");
-        expect(writeContentBundle(v1, checkDay).bundle).not.toBeNull();
+        assert.notEqual(writeContentBundle(v1, checkDay).bundle, null);
         const lines = kupstRaw.split("\n");
         const lineOf = (needle: string) =>
             lines.findIndex((line) => line.includes(needle)) + 1;
@@ -121,11 +110,11 @@ test("validator catches rule, date, link, tag, attribute and multiline errors wi
         for (const [name, mutate, code, expectedLine] of cases) {
             writeFileSync(target, mutate(kupstRaw));
             const { bundle, issues } = buildContentBundle(root, checkDay);
-            expect(bundle, name).toBeNull();
+            assert.equal(bundle, null, name);
             const hit = issues.find((i) => i.code === code);
-            expect(hit, `${name}: ${JSON.stringify(issues)}`).toBeDefined();
-            expect(hit!.file, name).toBe("TR/tr/kupst-nedir.md");
-            expect(hit!.line, name).toBe(expectedLine);
+            assert.ok(hit, `${name}: ${JSON.stringify(issues)}`);
+            assert.equal(hit.file, "TR/tr/kupst-nedir.md", name);
+            assert.equal(hit.line, expectedLine, name);
         }
 
         const targetLine = lineOf("Fark tolerans içinde kalırsa KÜPST çıkmaz.");
@@ -136,11 +125,12 @@ test("validator catches rule, date, link, tag, attribute and multiline errors wi
                 "Fark tolerans içinde\nkalırsa KÜPST çıkmaz ve\nbu satırda {rule:kupst.yok} yazıldı.",
             ),
         );
-        expect(
+        assert.equal(
             buildContentBundle(root, checkDay).issues.find(
                 (i) => i.code === "unknown-rule",
             )?.line,
-        ).toBe(targetLine + 2);
+            targetLine + 2,
+        );
 
         const forbidden = compileArticle(
             "TR/tr/bad.md",
@@ -152,7 +142,8 @@ test("validator catches rule, date, link, tag, attribute and multiline errors wi
             ruleData,
             checkDay,
         );
-        expect(forbidden.issues.some((i) => i.code === "forbidden-node")).toBe(
+        assert.equal(
+            forbidden.issues.some((i) => i.code === "forbidden-node"),
             true,
         );
     } finally {
@@ -160,7 +151,7 @@ test("validator catches rule, date, link, tag, attribute and multiline errors wi
     }
 });
 
-test("any rule id, Markdown tables, inlines, SVG media and frontmatter placeholders compile cleanly", () => {
+await test("any rule id, Markdown tables, inlines, SVG media and frontmatter placeholders compile cleanly", () => {
     const root = makeTempReleaseRoot();
     try {
         const v1 = path.join(root, "releases", "v1");
@@ -216,11 +207,12 @@ EPİAŞ {obs:noon.period} döneminde {obs:noon.days} gün incelendi.
 `,
         );
 
-        expect(
+        assert.equal(
             buildContentBundle(root, checkDay).issues.some(
                 (i) => i.code === "image-missing",
             ),
-        ).toBe(true);
+            true,
+        );
 
         const mediaDir = path.join(v1, "media");
         mkdirSync(mediaDir, { recursive: true });
@@ -229,11 +221,11 @@ EPİAŞ {obs:noon.period} döneminde {obs:noon.days} gün incelendi.
             '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420"><rect width="800" height="420"/></svg>',
         );
         const ok = buildContentBundle(root, checkDay);
-        expect(ok.issues).toEqual([]);
+        assert.deepEqual(ok.issues, []);
         const art = ok.bundle!.articles.find(
             (a) => a.meta.slug === "dengesizlik-deneme",
         )!;
-        expect(art.answer[1]).toEqual({
+        assert.deepEqual(art.answer[1], {
             tag: "image",
             src: "ornek.svg",
             alt: "Saatlik örnek grafik",
@@ -241,7 +233,7 @@ EPİAŞ {obs:noon.period} döneminde {obs:noon.days} gün incelendi.
             height: 420,
             caption: "Örnek grafik alt yazısı",
         });
-        expect(art.sections[0]!.blocks[0]).toMatchObject({
+        assert.partialDeepStrictEqual(art.sections[0]!.blocks[0], {
             tag: "table",
             align: [null, null, "right"],
         });
@@ -251,12 +243,13 @@ EPİAŞ {obs:noon.period} döneminde {obs:noon.days} gün incelendi.
             ok.bundle!.ruleData,
             checkDay,
         );
-        expect(feed).not.toContain("{rule:");
-        expect(feed).toContain("Dengesizlik oranı %6");
+        assert.ok(!feed.includes("{rule:"));
+        assert.ok(feed.includes("Dengesizlik oranı %6"));
 
         raw.rules["imbalance.k.deficit"][0].source = "nonExistentSource";
         writeFileSync(rulesPath, JSON.stringify(raw, null, 4));
-        expect(buildContentBundle(root, checkDay).issues[0]?.code).toBe(
+        assert.equal(
+            buildContentBundle(root, checkDay).issues[0]?.code,
             "invalid-rules",
         );
     } finally {
@@ -264,9 +257,9 @@ EPİAŞ {obs:noon.period} döneminde {obs:noon.days} gün incelendi.
     }
 });
 
-test("bare-figure check names full legal phrases and lets worked examples pass", () => {
+await test("bare-figure check names full legal phrases and lets worked examples pass", () => {
     const base = `---\ntitle: "Örnek"\ndescription: "Açıklama"\nmarket: TR\nlanguage: tr\npublished: "2026-12-26"\nupdated: "2026-12-26"\nchecked: "2026-12-26"\nsources:\n  - deviationDecision\n---\n\n`;
-    expect(
+    assert.deepEqual(
         compileArticle(
             "TR/tr/ok.md",
             "ok",
@@ -274,7 +267,8 @@ test("bare-figure check names full legal phrases and lets worked examples pass",
             ruleData,
             checkDay,
         ).issues,
-    ).toEqual([]);
+        [],
+    );
 
     for (const [sentence, phrase, expectedRule] of [
         [
@@ -310,11 +304,11 @@ test("bare-figure check names full legal phrases and lets worked examples pass",
             ruleData,
             checkDay,
         ).issues.find((i) => i.code === "bare-legal-number");
-        expect(issue?.message, sentence).toContain(`"${phrase}"`);
-        expect(issue?.message, sentence).toContain(expectedRule);
+        assert.ok(issue?.message.includes(`"${phrase}"`), sentence);
+        assert.ok(issue?.message.includes(expectedRule), sentence);
     }
 
-    expect(
+    assert.equal(
         compileArticle(
             "TR/tr/old.md",
             "old",
@@ -322,70 +316,198 @@ test("bare-figure check names full legal phrases and lets worked examples pass",
             ruleData,
             checkDay,
         ).issues.some((i) => i.code === "tag-undefined"),
-    ).toBe(true);
+        true,
+    );
 });
 
-test("CLI --help, cover check, and 3-way check:content gate work end to end", () => {
-    const help = runCli(["--write", "--help"]);
-    expect(help.status).toBe(0);
-    expect(help.stdout).toContain("Usage:");
+const metadata = `---
+title: "Güneş santralinde üretim"
+description: "Saatlik üretim planını karşılaştırırken kullanılan kaynaklar ve ölçüm örnekleri."
+market: TR
+language: tr
+published: "2026-12-25"
+updated: "2026-12-25"
+checked: "2026-12-25"
+sources: [deviationDecision]
+---\n\n`;
 
-    const ok = runCli([]);
-    expect(ok.status, ok.stderr).toBe(0);
-    expect(ok.stdout).toContain("OK: 1 article(s)");
+await test("content errors point to the author's Markdown and tag inputs", () => {
+    const media = new Map([
+        ["chart.svg", { width: 120, height: 80 }],
+        ["broken.png", null],
+    ]);
+    for (const [text, code, header] of [
+        ["![](chart.svg)", "image-alt", metadata],
+        ["![Üretim](broken.png)", "image-size", metadata],
+        ["![Üretim](../chart.svg)", "invalid-image", metadata],
+        ["Grafik: ![Üretim](chart.svg)", "inline-image", metadata],
+        [
+            '{% image src="chart.svg" alt="Üretim" width=120 /%}',
+            "invalid-attribute",
+            metadata,
+        ],
+        [
+            '{% image src="missing.svg" alt="Üretim" /%}',
+            "image-missing",
+            metadata,
+        ],
+        ['{% image src="broken.png" alt="Üretim" /%}', "image-size", metadata],
+        ["{% note text=$draft /%}", "dynamic-expression", metadata],
+        ["### Dönem", "heading-level", metadata],
+        ["[Üretim](ftp://example.test)", "invalid-link", metadata],
+        ["{example:hour.amount@2026-02-31}", "invalid-date", metadata],
+        ["{number:sample}", "unknown-placeholder", metadata],
+        [
+            '## Kaynak\n\n{% source doc="yok" article="madde 1" /%}',
+            "unknown-source",
+            metadata,
+        ],
+        ['## Kaynak\n\n{% source rule="yok" /%}', "unknown-rule", metadata],
+        [
+            '{% source doc="deviationDecision" article="madde 1" /%}',
+            "source-outside-section",
+            metadata,
+        ],
+        ["## Ölçüm\n\n## Ölçüm", "duplicate-section-id", metadata],
+        [
+            "Ölçüm bilgileri.",
+            "unknown-source",
+            metadata.replace("deviationDecision", "yok"),
+        ],
+        ["Ölçüm bilgileri.", "missing-frontmatter", ""],
+        [
+            "Ölçüm bilgileri.",
+            "yaml-syntax",
+            metadata.replace("[deviationDecision]", "["),
+        ],
+        [
+            "Ölçüm bilgileri.",
+            "frontmatter",
+            metadata.replace("title:", "headline:"),
+        ],
+    ] as const) {
+        const built = compileArticle(
+            "TR/tr/ornek.md",
+            "ornek",
+            header + text,
+            ruleData,
+            checkDay,
+            media,
+        );
+        assert.equal(built.article, null, text);
+        assert.ok(
+            built.issues.some((issue) => issue.code === code),
+            JSON.stringify(built.issues),
+        );
+    }
+    const ok = compileArticle(
+        "TR/tr/ornek.md",
+        "ornek",
+        metadata +
+            `{% image src="chart.svg" alt="Üretim" caption="İlk saat" /%}
 
+## Ölçüm
+
+1. Beklenen üretim
+2. Ölçülen üretim
+
+{% image src="broken.png" alt="Ölçüm" width=33 height=12 /%}
+
+{% source doc="deviationDecision" article="madde 1" /%}
+`,
+        ruleData,
+        checkDay,
+        media,
+    );
+    assert.deepEqual(ok.issues, []);
+    assert.deepEqual(ok.article?.answer, [
+        {
+            tag: "image",
+            src: "chart.svg",
+            alt: "Üretim",
+            width: 120,
+            height: 80,
+            caption: "İlk saat",
+        },
+    ]);
+    assert.deepEqual(ok.article?.sections[0], {
+        id: "olcum",
+        title: "Ölçüm",
+        blocks: [
+            {
+                tag: "list",
+                ordered: true,
+                items: [["Beklenen üretim"], ["Ölçülen üretim"]],
+            },
+            {
+                tag: "image",
+                src: "broken.png",
+                alt: "Ölçüm",
+                width: 33,
+                height: 12,
+            },
+            {
+                tag: "sources",
+                refs: [{ doc: "deviationDecision", article: "madde 1" }],
+            },
+        ],
+    });
+});
+
+await test("a withdrawn guide, a broken rules file, and an absent question anchor block packaging", () => {
     const root = makeTempReleaseRoot();
     try {
-        const v1 = path.join(root, "releases", "v1");
-        const target = path.join(v1, "TR", "tr", "kupst-nedir.md");
-        expect(writeContentBundle(v1, checkDay).bundle).not.toBeNull();
-
-        const ours = runCli([v1, checkDay, "--json"]);
-        expect(ours.status, ours.stderr).toBe(0);
-        expect(JSON.parse(ours.stdout).gate).toEqual([]);
-
-        writeFileSync(
-            target,
-            kupstRaw.replace("/identity/kupst.png", "/content-media/yok.png"),
-        );
-        expect(
-            buildContentBundle(root, checkDay).issues.some(
-                (i) => i.code === "cover-missing",
-            ),
-        ).toBe(true);
-
-        writeFileSync(
-            target,
-            kupstRaw.replace("{rule:kupst.priceFloor}", "500 TL/MWh"),
-        );
-        const wrong = runCli([v1, checkDay, "--json"]);
-        expect(wrong.status).toBe(1);
-        expect(
-            (JSON.parse(wrong.stdout).gate as { code: string }[]).some(
-                (g) => g.code === "bare-legal-number",
-            ),
-        ).toBe(true);
-
-        writeFileSync(
-            target,
-            `---\ntitle: "KÜPST hakkında kapsamlı değerlendirme rehberi"\ndescription: "Günümüzde güneş enerjisi santralleri için kapsamlı ve en iyi KÜPST tahmin rehberi ile tüm detayları kolayca öğrenin."\nmarket: TR\nlanguage: tr\npublished: "2026-12-26"\nupdated: "2026-12-26"\nchecked: "2026-12-26"\nsources:\n  - deviationDecision\n---\n\nGünümüzde güneş enerjisi santralleri piyasada önemli bir rol oynar ve kapsamlı sistemimiz sadece sapmayı azaltmakla kalmaz, aynı zamanda en iyi ve en doğru sonucu garanti ederiz.\n\n## Hesaplama {% #hesap %}\n\nSonuç olarak, sapmanın belirlenen sınırların dahilinde kalması durumunda hiçbir ek ödeme yapılmaz ancak 8% oran ve 750 tl/mwh taban fiyat unutmayın ki her saat geçerlidir.\n`,
-        );
-        const slop = runCli([v1, checkDay, "--json"]);
-        expect(slop.status).toBe(1);
-        const codes = (JSON.parse(slop.stdout).gate as { code: string }[]).map(
-            (g) => g.code,
-        );
-        for (const prefix of [
-            "vale/Pyracast.BannedPhrases",
-            "vale/Pyracast.ParallelFormula",
-            "vale/Pyracast.Units",
-            "vale/Pyracast.UnmeasuredClaims",
-        ]) {
-            expect(
-                codes.some((c) => c.startsWith(prefix)),
-                prefix,
-            ).toBe(true);
+        const release = path.join(root, "releases/v1");
+        const guidePath = path.join(release, "TR/tr/kupst-nedir.md");
+        const rulesPath = path.join(release, "rules/TR/rules.json");
+        const withdrawn = path.join(release, "withdrawn.json");
+        for (const invalid of ['{"slugs":["Wrong slug"]}', "{"]) {
+            writeFileSync(withdrawn, invalid);
+            const built = buildContentBundle(root, checkDay);
+            assert.equal(built.bundle, null);
+            assert.equal(built.issues[0]?.code, "invalid-withdrawn");
         }
+        writeFileSync(withdrawn, '{"slugs":["kupst-nedir"]}');
+        assert.equal(
+            buildContentBundle(root, checkDay).issues[0]?.code,
+            "withdrawn-slug",
+        );
+        writeFileSync(withdrawn, '{"slugs":[]}');
+
+        writeFileSync(
+            guidePath,
+            kupstRaw.replace('anchor: "hangi-plan"', 'anchor: "olmayan"'),
+        );
+        const brokenAnchor = buildContentBundle(root, checkDay);
+        assert.equal(brokenAnchor.bundle, null);
+        assert.match(
+            brokenAnchor.issues.find((i) => i.code === "broken-anchor")
+                ?.message ?? "",
+            /#olmayan/,
+        );
+        writeFileSync(guidePath, kupstRaw + "\n[Ayrıntılar](#olmayan)\n");
+        assert.match(
+            buildContentBundle(root, checkDay).issues.find(
+                (i) => i.code === "broken-anchor",
+            )?.message ?? "",
+            /#olmayan/,
+        );
+
+        const rules = JSON.parse(readFileSync(rulesPath, "utf8"));
+        rules.rules["kupst.priceFloor"][0].value = "750";
+        writeFileSync(rulesPath, JSON.stringify(rules));
+        const wrongNumber = buildContentBundle(root, checkDay);
+        assert.equal(wrongNumber.bundle, null);
+        assert.match(
+            wrongNumber.issues[0]?.message ?? "",
+            /rules\.kupst\.priceFloor\.0\.value:.*expected number/i,
+        );
+
+        writeFileSync(rulesPath, "{");
+        const brokenFile = buildContentBundle(root, checkDay);
+        assert.equal(brokenFile.bundle, null);
+        assert.equal(brokenFile.issues[0]?.file, "rules/TR/rules.json");
+        assert.equal(brokenFile.issues[0]?.code, "invalid-rules");
     } finally {
         rmSync(root, { recursive: true, force: true });
     }

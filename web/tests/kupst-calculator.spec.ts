@@ -70,6 +70,13 @@ test("the contents menu closes on blur and reaches sections by keyboard", async 
     await summary.focus();
     await summary.press("Enter");
     await expect(details).toHaveAttribute("open", "");
+    const target = details.getByRole("link", {
+        name: "Santral türüne göre tolerans ve katsayı",
+    });
+    await target.press("Escape");
+    await expect(details).not.toHaveAttribute("open", "");
+    await expect(summary).toBeFocused();
+    await summary.press("Enter");
     const count = await details.locator("a").count();
     for (let step = 0; step <= count; step++) await page.keyboard.press("Tab");
     await expect(details).not.toHaveAttribute("open", "");
@@ -80,6 +87,16 @@ test("the contents menu closes on blur and reaches sections by keyboard", async 
         .press("Enter");
     await expect(page.locator("#oranlar > h2")).toBeInViewport();
     await expect(details).not.toHaveAttribute("open", "");
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const desktop = page.getByRole("navigation", { name: "İçindekiler" });
+    const section = desktop.getByRole("link", {
+        name: "Planı ne zamana kadar düzeltebilirsiniz?",
+    });
+    await section.press("Escape");
+    await expect(section).toBeFocused();
+    await section.press("Enter");
+    await expect(page).toHaveURL(guide.path + "#hangi-plan");
 });
 
 test("the calculator box does not jump when scripts take over", async ({
@@ -191,4 +208,49 @@ test("the calculator refuses unclear numbers and calculates a pasted day", async
     await expect(hours.nth(9).locator("ol > li")).toHaveCount(5);
     await day.fill("2028-01-01");
     await expect(hours).toHaveCount(0);
+});
+
+test("the calculator accepts spreadsheet labels and explains invalid readings", async ({
+    page,
+}) => {
+    await page.goto(calculator.path);
+    const plan = field(page, "Beklenen üretim (MWh)");
+    const price = field(page, "PTF (TL/MWh)");
+    await expect(plan).toBeEditable();
+    await plan.fill("-1");
+    await expect(plan).toHaveAccessibleDescription(/Net çekiş planlanan/);
+    await plan.fill("10");
+    await price.fill("1e4");
+    await expect(price).toHaveAccessibleDescription("Sayı girin.");
+    await price.fill("9007199254740992");
+    await expect(price).toHaveAccessibleDescription("Sayı girin.");
+    await price.fill("1.250.000");
+    await expect(total(page)).toHaveText(/^75.000,00\sTL$/);
+
+    await page
+        .getByLabel("Santral türü")
+        .selectOption("unlicensedTransmission");
+    const production = field(page, "Üretim (MWh)");
+    await production.fill("-1");
+    await expect(production).toHaveAccessibleDescription(
+        "Üretim sıfırdan küçük olamaz.",
+    );
+    await page.getByLabel("Santral türü").selectOption("licensed");
+    await expect(field(page, "Net üretim (MWh)")).toHaveValue("-1");
+    await expect(total(page)).toHaveText(/^637.500,00\sTL$/);
+
+    await page.getByLabel("Tüm gün").check();
+    const sheet = page.getByLabel("Saatlik veriler");
+    const heading = "Plan;Üretim;PTF;SMF";
+    await sheet.fill(heading);
+    await expect(sheet).toHaveAccessibleDescription("Değer girin.");
+    await sheet.fill(heading + "\n10;8;;400");
+    await expect(sheet).toHaveAccessibleDescription("1. satır: Değer girin.");
+    await sheet.fill(heading + "\n\n10 8 600 400");
+    await expect(total(page)).toHaveText(/^45,00\sTL$/);
+    await sheet.fill(Array(25).fill("10;8;600;400").join("\n"));
+    await expect(sheet).toHaveAccessibleDescription(
+        /en fazla yirmi dört satır/,
+    );
+    await expect(total(page)).toHaveCount(0);
 });

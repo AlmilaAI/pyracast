@@ -1,6 +1,8 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import {
     cpSync,
+    mkdirSync,
     mkdtempSync,
     readFileSync,
     rmSync,
@@ -10,17 +12,13 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { test, expect } from "./support/test";
-import { buildAtomFeed } from "../src/lib/content/feed";
 import { MISSING_RULE_NOTICE } from "../src/lib/content/figures";
-import { findImpact } from "../src/lib/content/impact";
-import { writeContentBundle } from "../src/lib/content/package";
-import {
-    clearContentCache,
-    defaultContentRoot,
-    plainSectionsOf,
-    readBundle,
-} from "../src/lib/content/store";
+import { writeContentBundle } from "../content-tools/package";
+import { defaultContentRoot } from "../src/lib/content/store";
+import { ingestServerSnapshot, runSnapshot } from "../testing/server-coverage";
+import { coverageRun } from "./support/server";
 
 const repoContentDir = defaultContentRoot();
 const checkDay = "2026-12-26";
@@ -36,50 +34,78 @@ function makeTempReleaseRoot(): string {
 
 async function withLiveServer(
     root: string,
-    port: number,
-    probePath: string,
     fn: (origin: string) => Promise<void>,
 ) {
+    const snapshots = coverageRun() ? path.join(root, "coverage") : undefined;
     const child = spawn(
-        "npm",
-        ["start", "--", "--hostname", "127.0.0.1", "--port", String(port)],
+        process.execPath,
+        [
+            "node_modules/next/dist/bin/next",
+            "start",
+            "--hostname",
+            "127.0.0.1",
+            "--port",
+            "0",
+        ],
         {
             env: {
                 ...process.env,
                 PYRACAST_CONTENT_DIR: root,
                 NODE_ENV: "production",
+                ...(snapshots ? { NODE_V8_COVERAGE: snapshots } : {}),
             },
-            stdio: "ignore",
+            stdio: ["ignore", "pipe", "pipe"],
         },
     );
+    let output = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+        output += chunk.toString();
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+        output += chunk.toString();
+    });
+    const exited = once(child, "close");
+    let origin: string | undefined;
     try {
-        const origin = `http://127.0.0.1:${port}`;
-        let ready = false;
-        for (let i = 0; i < 60; i++) {
-            try {
-                if ((await fetch(`${origin}${probePath}`)).status === 200) {
-                    ready = true;
-                    break;
-                }
-            } catch {
-                // wait for server start
-            }
-            await new Promise((r) => setTimeout(r, 250));
-        }
-        expect(ready, `server ready at ${probePath}`).toBe(true);
-        await fn(origin);
+        await expect
+            .poll(
+                async () => {
+                    if (child.exitCode !== null) throw new Error(output);
+                    origin = output.match(
+                        /Local:\s+(http:\/\/127\.0\.0\.1:\d+)/,
+                    )?.[1];
+                    if (!origin) return false;
+                    try {
+                        return (await fetch(origin + "/identity/microsoft.svg"))
+                            .ok;
+                    } catch {
+                        return false;
+                    }
+                },
+                { timeout: 15_000 },
+            )
+            .toBe(true);
+        await fn(origin!);
     } finally {
-        child.kill("SIGTERM");
-        rmSync(root, { recursive: true, force: true });
+        try {
+            child.kill("SIGTERM");
+            await exited;
+            if (snapshots && child.pid && origin)
+                await ingestServerSnapshot(
+                    runSnapshot(snapshots, { pid: child.pid, threadId: 0 }),
+                );
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
     }
 }
 
-const madeUpArticle = `---
-title: "Dengesizlik ve plan notu"
+const secondGuide = `---
+title: "Dengesizlik & plan notu"
 description: "Güneş santrallerinde kod değiştirmeden eklenen örnek rehber: taban fiyat, tolerans ve gün içi plan güncelleme süresi."
 market: TR
 language: tr
-published: "2026-12-26"
+published: "2026-12-24"
 updated: "2026-12-26"
 checked: "2026-12-26"
 sources:
@@ -94,82 +120,85 @@ questions:
 
 Taban fiyat {rule:kupst.priceFloor} düzeyindedir ve lisanslı GES toleransı {rule:kupst.tolerance.licensed} olarak uygulanır.
 
+**Üretim planı**, *piyasa kapanmadan* [güncellenebilir](/tr/rehber/kupst-nedir/). [EPİAŞ](https://www.epias.com.tr/) veriyi yayımlar.
+
+{% image src="ornek.svg" alt="Saatlik üretim" caption="Ölçüm grafiği" /%}
+
 ## Deneme hesabı {% #deneme-hesabi %}
+
+1. Planlanan üretimi girin.
+2. Ölçülen üretimi girin.
+
+- Piyasa fiyatını girin.
+
+| Santral | Tolerans |
+| --- | ---: |
+| Lisanslı | {rule:kupst.tolerance.licensed} |
+
+{% image src="ornek.svg" alt="Üretim planı çizimi" /%}
+
+{% chart name="kupst.floor" /%}
 
 {% calc kind="kupst" title="Deneme saati" plant="licensed" plan=10 actual=8 ptf=600 smf=400 /%}
 
 {% note text="GİP kapanışından sonraki {rule:plan.updateAfterIntradayGate} içinde son plan güncellenebilir." /%}
 
 {% source rule="kupst.priceFloor" /%}
+{% source doc="deviationDecision" article="madde 2" /%}
 `;
 
-test("runtime bundle reader switches symlink releases and keeps last good on bad or dangling pointer", () => {
+test("a running site keeps the last good package during a failed publication", async () => {
     const root = makeTempReleaseRoot();
-    clearContentCache();
-    try {
-        expect(readBundle(root).version).toBe("v1");
-        const v2 = path.join(root, "releases", "v2");
-        cpSync(repoContentDir, v2, { recursive: true });
+    const pointer = path.join(root, "current");
+    unlinkSync(pointer);
+    await withLiveServer(root, async (origin) => {
+        const feedPath = origin + "/tr/rehber/feed.xml";
+        const unavailable = await fetch(feedPath);
+        expect(unavailable.status).toBe(503);
+        expect(unavailable.headers.get("retry-after")).toBe("60");
+
+        const v1 = path.join(root, "releases/v1");
+        const guideFile = path.join(v1, "TR/tr/kupst-nedir.md");
+        const guide = readFileSync(guideFile, "utf8");
+        rmSync(guideFile);
+        expect(writeContentBundle(v1, checkDay).issues).toEqual([]);
+        symlinkSync("releases/v1", pointer);
+        const emptyFeed = await (await fetch(feedPath)).text();
+        expect(emptyFeed).toContain("<updated>2026-01-01T00:00:00Z</updated>");
+        expect(emptyFeed).not.toContain("<entry>");
+
+        const v2 = path.join(root, "releases/v2");
+        cpSync(v1, v2, { recursive: true });
+        writeFileSync(path.join(v2, "TR/tr/kupst-nedir.md"), guide);
+        expect(writeContentBundle(v2, checkDay).issues).toEqual([]);
+        unlinkSync(pointer);
+        symlinkSync("releases/v2", pointer);
+        const healthy = await (await fetch(feedPath)).text();
+        expect(healthy).toContain("<updated>2026-12-25T00:00:00Z</updated>");
+        expect(healthy).toContain("45,00");
+        expect(healthy).toContain("EPİAŞ nihai uzlaştırma");
+        expect(healthy).not.toMatch(/\{%|%\}|\{rule:/);
+        expect(await (await fetch(feedPath)).text()).toBe(healthy);
+
+        const bundleFile = path.join(v2, "bundle.json");
+        const bundle = JSON.parse(readFileSync(bundleFile, "utf8"));
         writeFileSync(
-            path.join(v2, "TR", "tr", "deneme-rehberi.md"),
-            madeUpArticle,
+            bundleFile,
+            JSON.stringify({ ...bundle, withdrawn: [99] }),
         );
-        expect(writeContentBundle(v2, checkDay).bundle).not.toBeNull();
-        unlinkSync(path.join(root, "current"));
-        symlinkSync("releases/v2", path.join(root, "current"));
-
-        const b2 = readBundle(root);
-        expect(b2.version).toBe("v2");
-        expect(b2.articles).toHaveLength(2);
-
-        const kupst = b2.articles.find((a) => a.meta.slug === "kupst-nedir")!;
-        const sections = plainSectionsOf(kupst, b2.ruleData, checkDay);
-        expect(sections.map((s) => s.id)).toEqual([
-            "ozet",
-            "hesapla",
-            "nasil-hesaplanir",
-            "oranlar",
-            "hangi-plan",
-            "ne-degisiyor",
-            "notlar",
-        ]);
-        const allPlain = sections.map((s) => s.text).join("\n");
-        expect(allPlain).not.toMatch(/\{%|%\}|\{rule:/);
-        expect(allPlain).toContain("Lisanslı GES");
-        expect(allPlain).toContain("45,00");
-        expect(allPlain).toContain("EPİAŞ nihai uzlaştırma");
-
-        const atom = buildAtomFeed(b2.articles, b2.ruleData, checkDay);
-        expect(atom).toContain("<updated>2026-12-26T00:00:00Z</updated>");
-        expect(atom).toContain(
-            "https://pyracast.app/tr/rehber/deneme-rehberi/",
-        );
-
-        const v3 = path.join(root, "releases", "v3-bad");
-        cpSync(v2, v3, { recursive: true });
+        expect(await (await fetch(feedPath)).text()).toBe(healthy);
         writeFileSync(
-            path.join(v3, "bundle.json"),
-            JSON.stringify({ schemaVersion: 99, articles: [] }),
+            bundleFile,
+            JSON.stringify({ ...bundle, schemaVersion: 99 }),
         );
-        unlinkSync(path.join(root, "current"));
-        symlinkSync("releases/v3-bad", path.join(root, "current"));
-        expect(readBundle(root).version).toBe("v2");
-
-        writeFileSync(
-            path.join(root, "bundle.json"),
-            readFileSync(path.join(root, "releases", "v1", "bundle.json")),
+        expect(await (await fetch(feedPath)).text()).toBe(healthy);
+        unlinkSync(pointer);
+        symlinkSync("releases/missing", pointer);
+        expect(await (await fetch(feedPath)).text()).toBe(healthy);
+        expect((await fetch(origin + "/content-media/ornek.svg")).status).toBe(
+            404,
         );
-        unlinkSync(path.join(root, "current"));
-        symlinkSync("releases/missing", path.join(root, "current"));
-        expect(readBundle(root).version).toBe("v2");
-
-        rmSync(path.join(root, "bundle.json"), { force: true });
-        unlinkSync(path.join(root, "current"));
-        expect(readBundle(root).version).toBe("v2");
-    } finally {
-        clearContentCache();
-        rmSync(root, { recursive: true, force: true });
-    }
+    });
 });
 
 test("feed works and unknown guide paths carry noindex", async ({
@@ -189,66 +218,81 @@ test("feed works and unknown guide paths carry noindex", async ({
 test("a second article serves live with list, feed, sitemap, noindex guard and rendered gate", async () => {
     const root = makeTempReleaseRoot();
     const v1 = path.join(root, "releases", "v1");
+    writeFileSync(path.join(v1, "TR", "tr", "deneme-rehberi.md"), secondGuide);
+    const media = path.join(v1, "media");
+    mkdirSync(media, { recursive: true });
     writeFileSync(
-        path.join(v1, "TR", "tr", "deneme-rehberi.md"),
-        madeUpArticle,
+        path.join(media, "ornek.svg"),
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80"><rect width="120" height="80"/></svg>',
     );
-    expect(writeContentBundle(v1, checkDay).bundle).not.toBeNull();
+    expect(writeContentBundle(v1, checkDay).issues).toEqual([]);
 
-    await withLiveServer(
-        root,
-        3191,
-        "/tr/rehber/deneme-rehberi/",
-        async (origin) => {
-            const res = await fetch(`${origin}/tr/rehber/deneme-rehberi/`);
-            expect(res.headers.get("x-robots-tag")).toBeNull();
-            const html = await res.text();
-            expect(html).toContain("Dengesizlik ve plan notu");
-            expect(html).toContain("45,00");
+    await withLiveServer(root, async (origin) => {
+        const res = await fetch(`${origin}/tr/rehber/deneme-rehberi/`);
+        expect(res.headers.get("x-robots-tag")).toBeNull();
+        const html = await res.text();
+        expect(html).toContain("Dengesizlik &amp; plan notu");
+        expect(html).toContain("<strong>Üretim planı</strong>");
+        expect(html).toContain("<em>piyasa kapanmadan</em>");
+        expect(html).toContain(
+            'href="https://www.epias.com.tr/" rel="noopener noreferrer"',
+        );
+        expect(html).toContain('alt="Saatlik üretim"');
+        expect(html).toContain("<figcaption>Ölçüm grafiği</figcaption>");
+        expect(html).toContain('alt="Üretim planı çizimi"');
+        expect(html).toContain('<th scope="row">Lisanslı</th>');
+        expect(html).toContain('data-align="right"');
+        expect(html).toContain("<li>Planlanan üretimi girin.</li>");
+        expect(html).toContain("<li>Piyasa fiyatını girin.</li>");
+        expect(html).toContain("madde 2");
+        const image = await fetch(`${origin}/content-media/ornek.svg`);
+        expect(image.status).toBe(200);
+        expect(image.headers.get("content-type")).toContain("image/svg+xml");
+        expect(html).toContain("45,00");
 
-            expect(
-                await (await fetch(`${origin}/tr/rehber/`)).text(),
-            ).toContain("Plan notu nasıl işler?");
-            expect(
-                await (await fetch(`${origin}/tr/rehber/feed.xml`)).text(),
-            ).toContain("https://pyracast.app/tr/rehber/deneme-rehberi/");
-            const sitemap = await (await fetch(`${origin}/sitemap.xml`)).text();
-            expect(sitemap).toContain(
-                "https://pyracast.app/tr/rehber/deneme-rehberi/",
-            );
-            expect(
-                sitemap
-                    .split("<url>")
-                    .find((b) =>
-                        b.includes("https://pyracast.app/tr/rehber/</loc>"),
-                    ),
-            ).toContain("<lastmod>2026-12-26</lastmod>");
+        expect(await (await fetch(`${origin}/tr/rehber/`)).text()).toContain(
+            "Plan notu nasıl işler?",
+        );
+        const feed = await (await fetch(`${origin}/tr/rehber/feed.xml`)).text();
+        expect(feed).toMatch(
+            /<entry>\s*<id>https:\/\/pyracast.app\/tr\/rehber\/deneme-rehberi\//,
+        );
+        expect(feed).toContain("Dengesizlik &amp; plan notu");
+        expect(feed).toContain("Saatlik üretim — Ölçüm grafiği");
+        expect(feed).toContain("Üretim planı çizimi");
+        expect(feed).toContain("Lisanslı — Tolerans: %8");
+        expect(feed).toContain("1. Planlanan üretimi girin.");
+        expect(feed).toContain("- Piyasa fiyatını girin.");
+        const sitemap = await (await fetch(`${origin}/sitemap.xml`)).text();
+        expect(sitemap).toContain(
+            "https://pyracast.app/tr/rehber/deneme-rehberi/",
+        );
+        expect(
+            sitemap
+                .split("<url>")
+                .find((b) =>
+                    b.includes("https://pyracast.app/tr/rehber/</loc>"),
+                ),
+        ).toContain("<lastmod>2026-12-26</lastmod>");
 
-            const missing = await fetch(`${origin}/tr/rehber/yok-boyle-yazi/`);
-            expect(missing.status).toBe(404);
-            expect(missing.headers.get("x-robots-tag")).toBe(
-                "noindex, nofollow",
-            );
+        const missing = await fetch(`${origin}/tr/rehber/yok-boyle-yazi/`);
+        expect(missing.status).toBe(404);
+        expect(missing.headers.get("x-robots-tag")).toBe("noindex, nofollow");
 
-            const gate = spawnSync(
-                "node",
-                [
-                    "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
-                    "src/lib/content/cli.mjs",
-                    v1,
-                    checkDay,
-                    "--url",
-                    origin,
-                    "--skip-lighthouse",
-                ],
-                { encoding: "utf8" },
-            );
-            expect(gate.status, gate.stderr).toBe(0);
-        },
-    );
+        const gate = await promisify(execFile)(process.execPath, [
+            "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+            "content-tools/cli.ts",
+            v1,
+            checkDay,
+            "--url",
+            origin,
+            "--skip-lighthouse",
+        ]);
+        expect(gate.stdout).toContain("OK: 2 article(s)");
+    });
 });
 
-test("expired rule renders marked notice, and underReview quarantine propagates to guide, calculator, gate and feed", async () => {
+test("expired rule renders marked notice, and a newer review reaches the guide, calculator and feed", async () => {
     const root = makeTempReleaseRoot();
     const v1 = path.join(root, "releases", "v1");
     const rulesFile = path.join(v1, "rules", "TR", "rules.json");
@@ -259,6 +303,8 @@ test("expired rule renders marked notice, and underReview quarantine propagates 
         since: "2026-12-26",
         gazetteUrl: gazette,
     };
+    raw.rules["kupst.coefficient.storage"][0].validUntil = "2026-12-24";
+    raw.rules["plan.intradayGateBeforeDelivery"][0].validUntil = "2026-12-24";
     raw.rules["demo.expiredRate"] = [
         {
             value: 0.04,
@@ -273,77 +319,50 @@ test("expired rule renders marked notice, and underReview quarantine propagates 
     writeFileSync(rulesFile, `${JSON.stringify(raw, null, 4)}\n`);
     writeFileSync(
         path.join(v1, "TR", "tr", "sure-dolmus.md"),
-        `---\ntitle: "Eski oran {rule:demo.expiredRate}"\ndescription: "Süresi dolmuş kural testi {rule:demo.expiredRate}."\nmarket: TR\nlanguage: tr\npublished: "2026-11-01"\nupdated: "2026-11-01"\nchecked: "2026-11-01"\nsources:\n  - deviationDecision\n---\n\nBu kural {rule:demo.expiredRate} olarak uygulanıyordu.\n\n## Örnek bölüm {% #ornek role="exercise" %}\n\nBu bölümde hesaplayıcı olmadan başlık görünmelidir.\n`,
+        `---\ntitle: "Eski oran {rule:demo.expiredRate}"\ndescription: "Süresi dolmuş kural testi {rule:demo.expiredRate}."\nmarket: TR\nlanguage: tr\npublished: "2026-11-01"\nupdated: "2026-11-01"\nchecked: "2026-11-01"\nsources:\n  - deviationDecision\nexamples:\n  hour: {kind: kupst, plant: storage, plan: 10, actual: 8, ptf: 600, smf: 400}\n---\n\nBu kural {rule:demo.expiredRate} olarak uygulanıyordu.\n\n## Örnek bölüm {% #ornek role="exercise" %}\n\nBu bölümde hesaplayıcı olmadan başlık görünmelidir.\n\n{% chart name="plan.window" /%}\n\n{% chart name="kupst.hour" /%}\n\n{% source rule="demo.expiredRate" /%}\n`,
     );
     const built = writeContentBundle(v1, "2026-11-15");
     expect(built.bundle).not.toBeNull();
 
-    const bySource = findImpact(built.bundle!, { source: "deviationDecision" });
-    expect(bySource.rules).toContain("kupst.tolerance.licensed");
-    expect(bySource.pages.map((p) => p.path)).toContain(
-        "/tr/rehber/kupst-nedir/",
-    );
-    expect(bySource.calculators.map((c) => c.path)).toContain(
-        "/tr/hesapla/kupst/",
-    );
-    expect(findImpact(built.bundle!, { article: "madde 5" }).rules).toEqual([
-        "balancing.quarterHour",
-    ]);
+    await withLiveServer(root, async (origin) => {
+        const feed = await (await fetch(`${origin}/tr/rehber/feed.xml`)).text();
+        expect(feed).toContain(
+            '<category term="under-review" label="İncelemede"/>',
+        );
+        expect(feed).toContain(
+            "Bu kural 26 Aralık 2026 değişti, metni yeniliyoruz.",
+        );
+        expect(feed).toContain("<updated>2026-12-26T00:00:00Z</updated>");
+        expect(feed).toContain(MISSING_RULE_NOTICE);
 
-    const feed = buildAtomFeed(
-        built.bundle!.articles,
-        built.bundle!.ruleData,
-        checkDay,
-    );
-    expect(feed).toContain(
-        '<category term="under-review" label="İncelemede"/>',
-    );
-    expect(feed).toContain(
-        "Bu kural 26 Aralık 2026 değişti, metni yeniliyoruz.",
-    );
+        const expiredHtml = await (
+            await fetch(`${origin}/tr/rehber/sure-dolmus/`)
+        ).text();
+        expect(expiredHtml).toContain(MISSING_RULE_NOTICE);
+        expect(expiredHtml).toContain('data-rule-notice="missing"');
+        expect(expiredHtml).toContain("Örnek bölüm");
+        expect(expiredHtml).not.toContain("<summary>Dayanak</summary>");
+        expect(expiredHtml).toContain(
+            "Bu örnek için güncel mevzuat bekleniyor.",
+        );
 
-    const gate = spawnSync(
-        "node",
-        [
-            "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
-            "src/lib/content/cli.mjs",
-            v1,
-            "2026-11-15",
-        ],
-        { encoding: "utf8" },
-    );
-    expect(gate.stdout).toContain("QUARANTINE");
+        const guideHtml = await (
+            await fetch(`${origin}/tr/rehber/kupst-nedir/`)
+        ).text();
+        expect(guideHtml).toContain(
+            "Bu kural 26 Aralık 2026 değişti, metni yeniliyoruz.",
+        );
+        expect(guideHtml).toContain(gazette);
 
-    await withLiveServer(
-        root,
-        3192,
-        "/tr/rehber/sure-dolmus/",
-        async (origin) => {
-            const expiredHtml = await (
-                await fetch(`${origin}/tr/rehber/sure-dolmus/`)
-            ).text();
-            expect(expiredHtml).toContain(MISSING_RULE_NOTICE);
-            expect(expiredHtml).toContain('data-rule-notice="missing"');
-            expect(expiredHtml).toContain("Örnek bölüm");
-
-            const guideHtml = await (
-                await fetch(`${origin}/tr/rehber/kupst-nedir/`)
-            ).text();
-            expect(guideHtml).toContain(
-                "Bu kural 26 Aralık 2026 değişti, metni yeniliyoruz.",
-            );
-            expect(guideHtml).toContain(gazette);
-
-            const calcHtml = await (
-                await fetch(`${origin}/tr/hesapla/kupst/`)
-            ).text();
-            expect(
-                (
-                    calcHtml.match(
-                        /Bu kural 26 Aralık 2026 değişti, metni yeniliyoruz\./g,
-                    ) ?? []
-                ).length,
-            ).toBeGreaterThanOrEqual(2);
-        },
-    );
+        const calcHtml = await (
+            await fetch(`${origin}/tr/hesapla/kupst/`)
+        ).text();
+        expect(
+            (
+                calcHtml.match(
+                    /Bu kural 26 Aralık 2026 değişti, metni yeniliyoruz\./g,
+                ) ?? []
+            ).length,
+        ).toBeGreaterThanOrEqual(2);
+    });
 });

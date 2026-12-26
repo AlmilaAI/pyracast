@@ -6,7 +6,7 @@ import Markdoc, {
 } from "@markdoc/markdoc";
 import { z } from "zod";
 import { chartNames, type Block, type SourceRef } from "@/lib/content/blocks";
-import { mediaFilenamePattern, type ImageSize } from "@/lib/content/media";
+import { mediaFilenamePattern, type ImageSize } from "./media";
 import { plantKinds } from "@/lib/kupst";
 import type { RuleData } from "@/lib/market-rules";
 
