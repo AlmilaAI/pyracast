@@ -12,10 +12,12 @@ from pyracast.accounts.invitations import invitation_digest
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.outreach.mailbox import own_addresses
 from pyracast.outreach.models import (
+    TRANSMITTED,
     MailRefusal,
     OutreachMail,
     OutreachOutcome,
     OutreachRecipient,
+    OutreachStatus,
     RecipientRole,
     RefusalSource,
 )
@@ -104,9 +106,12 @@ def record_recipient_refusals(
     return recorded_count
 
 
-def company_recipients(mail: OutreachMail) -> list[OutreachRecipient]:
-    rows = list(mail.recipients.order_by("pk"))
-    ours = own_addresses([row.address for row in rows])
+def company_recipients(
+    mail: OutreachMail, *, ours: Collection[str] | None = None
+) -> list[OutreachRecipient]:
+    rows = list(mail.recipients.all())
+    if ours is None:
+        ours = own_addresses([row.address for row in rows])
     return [row for row in rows if row.address not in ours]
 
 
@@ -131,11 +136,37 @@ def record_told_refusals(
         mail.outcome = OutreachOutcome.NO_MORE_MAIL
 
 
-def all_company_recipients_refused(mail: OutreachMail) -> bool:
-    recipients = company_recipients(mail)
-    return bool(recipients) and len(refused_among([row.address for row in recipients])) == len(
-        recipients
-    )
+def all_company_recipients_refused(
+    mail: OutreachMail,
+    *,
+    ours: Collection[str] | None = None,
+    refusing: Collection[str] | None = None,
+) -> bool:
+    addresses = {row.address for row in company_recipients(mail, ours=ours)}
+    if not addresses:
+        return False
+    return addresses.issubset(refused_among(addresses) if refusing is None else refusing)
+
+
+def mail_outcome(
+    mail: OutreachMail,
+    *,
+    ours: Collection[str] | None = None,
+    refusing: Collection[str] | None = None,
+) -> str:
+    if (
+        mail.outcome
+        or mail.copy_of_id is not None
+        or mail.status
+        not in (
+            OutreachStatus.SENDING,
+            *TRANSMITTED,
+        )
+    ):
+        return mail.outcome
+    if all_company_recipients_refused(mail, ours=ours, refusing=refusing):
+        return OutreachOutcome.NO_MORE_MAIL
+    return ""
 
 
 @sensitive_variables("token")
@@ -179,21 +210,18 @@ def refuse_by_link(token: str, address: str, now: datetime) -> tuple[str | None,
     company = company_recipients(mail)
     visible = [row for row in company if row.role != RecipientRole.BCC]
     cleaned = plain_address(address.strip().lower()) if address.strip() else ""
+    recipient: OutreachRecipient | None
     if not cleaned:
         if len(visible) != 1:
             raise DomainError(ErrorCode.INVALID_REQUEST, field="address")
-        only = visible[0]
-        record_recipient_refusals([only], RefusalSource.LINK, now)
-        if not mail.outcome and all_company_recipients_refused(mail):
-            mail.outcome = OutreachOutcome.NO_MORE_MAIL
-            mail.revision += 1
-            mail.save(update_fields=["outcome", "revision"])
-        return masked(only.address), True
-    recipient = next((row for row in company if row.address.lower() == cleaned), None)
+        recipient = visible[0]
+    else:
+        recipient = next((row for row in company if row.address.lower() == cleaned), None)
     if recipient is not None:
-        record_recipient_refusals([recipient], RefusalSource.LINK, now)
-        if not mail.outcome and all_company_recipients_refused(mail):
-            mail.outcome = OutreachOutcome.NO_MORE_MAIL
+        recorded = record_recipient_refusals([recipient], RefusalSource.LINK, now)
+        if recorded and not mail.outcome and all_company_recipients_refused(mail):
             mail.revision += 1
-            mail.save(update_fields=["outcome", "revision"])
+            mail.save(update_fields=["revision"])
+        if not cleaned:
+            return masked(recipient.address), True
     return None, False

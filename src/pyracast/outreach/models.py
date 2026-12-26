@@ -208,6 +208,7 @@ class OutreachMail(models.Model):
     message_id = models.CharField(max_length=320, blank=True, default="")
     finished_at = models.DateTimeField(null=True)
     refusal_token_hash = models.CharField(max_length=64, null=True, unique=True)
+    # The operator's answer. Link refusals follow the active address refusals.
     outcome = models.CharField(max_length=13, choices=OutreachOutcome, blank=True, default="")
     note = models.TextField(blank=True, default="")
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")

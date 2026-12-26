@@ -1,5 +1,6 @@
 import socket
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -9,7 +10,7 @@ import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core.mail import EmailMultiAlternatives
-from django.db import IntegrityError
+from django.db import IntegrityError, connections
 from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -656,7 +657,7 @@ def test_refusal_link_hides_addresses_and_records_only_non_own_recipients_silent
         )
         assert resp.status_code == 200
     planned.refresh_from_db()
-    assert planned.outcome == OutreachOutcome.NO_MORE_MAIL
+    assert refusals.mail_outcome(planned) == OutreachOutcome.NO_MORE_MAIL
 
     # Single company recipient + own Bcc: preview shows only the company address (never own Bcc),
     # and one press without typing an address stops it.
@@ -687,7 +688,7 @@ def test_refusal_link_hides_addresses_and_records_only_non_own_recipients_silent
     )
     assert solo_done.json() == {"address": refusals.masked(solo_admin.email), "refused": True}
     solo_planned.refresh_from_db()
-    assert solo_planned.outcome == OutreachOutcome.NO_MORE_MAIL
+    assert refusals.mail_outcome(solo_planned) == OutreachOutcome.NO_MORE_MAIL
 
 
 @override_settings(**CONNECTED)
@@ -987,6 +988,98 @@ def test_reminder_reuses_thread_and_roles_minus_refused_and_stops_when_no_to_lef
     assert offer_operations.reminder_due(offer2, later2) is False
     with pytest.raises(DomainError):
         offer_operations.write_reminder(Platform(operator), planned2.pk)
+
+
+@override_settings(**CONNECTED)
+@pytest.mark.parametrize("withdrawal", ["none", "one", "manual", "both"])
+def test_offer_reminder_after_recipient_refusals(
+    operator: User, monkeypatch: pytest.MonkeyPatch, withdrawal: str
+) -> None:
+    firm, admin = firm_with_team()
+    other_address = "other@firma.example"
+    add_contact(operator, firm, other_address)
+    people = _by_address(firm)
+    recipients = [
+        Addressee(people[admin.email], RecipientRole.TO),
+        Addressee(people[other_address], RecipientRole.TO),
+    ]
+    access = Platform(operator)
+    earlier_sub = uuid4()
+    operations.write_drafts(access, earlier_sub, recipients, "Konu", "Bilgi notu.")
+    (earlier,) = plan(operator, earlier_sub, NOON)
+    queue.send_outreach_mail(earlier.pk, LEAVES)
+    earlier_token = token_of(cast(EmailMultiAlternatives, Mailbox.sent[-1]))
+
+    sub = uuid4()
+    offer_operations.write_offer(
+        access, sub, recipients, _terms(firm, plant=_plant_for(_tenant_of(firm)))
+    )
+    (mail,) = plan(operator, sub, NOON)
+    queue.send_outreach_mail(mail.pk, LEAVES)
+    token = token_of(cast(EmailMultiAlternatives, Mailbox.sent[-1]))
+    refusals.refuse_by_link(earlier_token, admin.email, LEAVES)
+    refusals.refuse_by_link(token, other_address, LEAVES)
+    refusals.refuse_by_link(earlier_token, other_address, LEAVES)
+    mail.refresh_from_db()
+    assert (
+        offer_operations.answer_of(Offer.objects.get(mail=mail))
+        == offer_operations.OfferAnswer.NO_MORE_MAIL
+    )
+    if withdrawal == "manual":
+        offer_operations.record_answer(
+            access, mail.pk, mail.revision, offer_operations.OfferAnswer.NO_MORE_MAIL, None, ""
+        )
+
+    first = MailRefusal.objects.get(recipient__address=admin.email)
+    second = MailRefusal.objects.get(recipient__address=other_address)
+    if withdrawal == "both":
+        other_operator = User.objects.create_user(
+            "second-operator", is_superuser=True, is_staff=True
+        )
+        start = threading.Barrier(2, timeout=10)
+
+        def withdraw(actor: User, refusal: MailRefusal) -> None:
+            try:
+                start.wait()
+                operations.withdraw_refusal(Platform(actor), refusal.pk, "Asked for emails again.")
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            pending = [
+                pool.submit(withdraw, operator, first),
+                pool.submit(withdraw, other_operator, second),
+            ]
+            for future in pending:
+                future.result(timeout=10)
+    elif withdrawal != "none":
+        operations.withdraw_refusal(access, first.pk, "Asked for emails again.")
+
+    later = LEAVES + timedelta(days=8)
+    _at(monkeypatch, later)
+    offer = Offer.objects.get(mail=mail)
+    console = _console(operator)
+    earlier_page = console.get(_url("email", earlier.pk), headers={"Accept-Language": "en"})
+    assert earlier_page.context["row"].state.label == (
+        "Wants no emails" if withdrawal == "none" else "Sent"
+    )
+    if withdrawal in {"none", "manual"}:
+        assert offer_operations.answer_of(offer) == offer_operations.OfferAnswer.NO_MORE_MAIL
+        assert not offer_operations.reminder_due(offer, later)
+        with pytest.raises(DomainError):
+            offer_operations.write_reminder(access, mail.pk)
+        return
+
+    assert offer_operations.answer_of(offer) == offer_operations.OfferAnswer.NONE
+    assert offer_operations.reminder_due(offer, later)
+    rem_sub = offer_operations.write_reminder(access, mail.pk)
+    (reminder,) = plan(operator, rem_sub, later)
+    queue.send_outreach_mail(reminder.pk, later + timedelta(minutes=6))
+    reminder.refresh_from_db()
+    assert reminder.status == OutreachStatus.SENT
+    assert Mailbox.sent[-1].to == (
+        [admin.email, other_address] if withdrawal == "both" else [admin.email]
+    )
 
 
 @override_settings(**CONNECTED)
@@ -1971,14 +2064,14 @@ def test_refusal_page_masks_address_hides_bcc_and_accepts_other_address(
     assert refusals.refused(ayse.email)
     assert not refusals.refused(mehmet.email)
     mail_b.refresh_from_db()
-    assert mail_b.outcome == ""
+    assert refusals.mail_outcome(mail_b) == ""
 
     # Typed "other address" works on 1-visible-person mail too, neutral for hit & miss.
     assert refusals.refuse_by_link(token_b, "stranger@other.example", LEAVES) == (None, False)
     assert refusals.refuse_by_link(token_b, mehmet.email, LEAVES) == (None, False)
     assert refusals.refused(mehmet.email)
     mail_b.refresh_from_db()
-    assert mail_b.outcome == OutreachOutcome.NO_MORE_MAIL
+    assert refusals.mail_outcome(mail_b) == OutreachOutcome.NO_MORE_MAIL
 
 
 @override_settings(**CONNECTED)

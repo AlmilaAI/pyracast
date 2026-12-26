@@ -307,7 +307,7 @@ def offer_response(
             "refused": next(
                 (sent for sent in (note, invoice) if sent is not None and sent.errors), None
             ),
-            "answered": answer_of(offer) != OfferAnswer.NONE,
+            "answered": form.initial["answer"] != OfferAnswer.NONE,
             "file": mail.files.values_list("name", flat=True).first(),
             "letter": _letter(offer),
             "ending_plants": ending_plants_to_choose_from(offer),
