@@ -1165,8 +1165,8 @@ a.stat:hover {
 .disclosure > :not(summary) {
     margin: 4px 16px 16px;
 }
-.panel > .form + .disclosure,
-.panel > .disclosure + .disclosure {
+.panel > * + .disclosure,
+.disclosure > .disclosure + .disclosure {
     margin-top: 12px;
 }
 

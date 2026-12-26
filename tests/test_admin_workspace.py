@@ -319,8 +319,8 @@ def test_weather_limits_have_their_own_form_and_stale_guard(weather_settings: No
         ),
         (
             "tr",
-            "Nokta baş\u0131na başlang\u0131ç çağr\u0131 s\u0131n\u0131r\u0131",
-            "Ayl\u0131k çağr\u0131 s\u0131n\u0131r\u0131",
+            "Nokta baş\u0131na başlang\u0131ç istek s\u0131n\u0131r\u0131",
+            "Ayl\u0131k istek s\u0131n\u0131r\u0131",
             "Bu değerin {bound} değerinden az veya eşit olduğuna emin olun.",
         ),
     ],

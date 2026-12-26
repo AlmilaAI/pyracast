@@ -252,12 +252,10 @@ msgstr ""
 msgid "%(hours)s %(minutes)s"
 msgstr "%(hours)s %(minutes)s"
 
-#, python-format
 msgid ""
-"%(label)s: %(used)s used · limits %(ops)s operations / %(history)s history"
+"%(label)s: %(used)s used · limit %(ops)s mornings / %(history)s history"
 msgstr ""
-"%(label)s: %(used)s kullanıldı · sınırlar %(ops)s işletim / %(history)s "
-"geçmiş"
+"%(label)s: %(used)s kullanıldı · sınır %(ops)s sabah / %(history)s geçmiş"
 
 msgid "%(lead)s MWh less error"
 msgstr "%(lead)s MWh daha az hata"
@@ -516,12 +514,6 @@ msgstr "Etkin santraller"
 msgid "Add"
 msgstr "Ekle"
 
-msgid "Add PYRACAST_OPENMETEO_API_KEY before switching the paid road on."
-msgstr "Ücretli yolu açmadan önce PYRACAST_OPENMETEO_API_KEY ekleyin."
-
-msgid "Add PYRACAST_OPENMETEO_API_KEY or switch the paid road off."
-msgstr "PYRACAST_OPENMETEO_API_KEY ekleyin ya da ücretli yolu kapatın."
-
 msgid "Add a passkey"
 msgstr "Geçiş anahtarı ekle"
 
@@ -559,6 +551,10 @@ msgstr "Firmayı ekle"
 
 msgid "Add the first plant"
 msgstr "İlk santrali ekle"
+
+msgid "Add the paid weather service key or switch the paid service off."
+msgstr ""
+"Ücretli hava servisi anahtarını ekleyin ya da ücretli servisi kapatın."
 
 msgid "Added %(date)s"
 msgstr "Eklendi: %(date)s"
@@ -994,9 +990,6 @@ msgid ""
 msgstr ""
 "Bu birime abone olan etkin bir santral eşlemesi varken toplama durdurulamaz."
 
-msgid "Cannot switch on without PYRACAST_OPENMETEO_API_KEY."
-msgstr "PYRACAST_OPENMETEO_API_KEY olmadan açılamaz."
-
 msgid "Capacity"
 msgstr "Kurulu güç"
 
@@ -1362,6 +1355,9 @@ msgstr "Önce gönderen bilgilerini tamamlayın."
 msgid "Completion time unavailable"
 msgstr "Tamamlanma süresi hesaplanamıyor"
 
+msgid "Concurrent requests: %(slots)s"
+msgstr "Eşzamanlı istek: %(slots)s"
+
 msgid "Configuration changed"
 msgstr "Yapılandırma değişti"
 
@@ -1379,6 +1375,12 @@ msgstr "Ölçülen enerji karşılaştırma esasını doğrula"
 
 msgid "Confirm or update the altitude for this site."
 msgstr "Bu saha için rakımı onaylayın veya güncelleyin."
+
+msgid "Confirm switching off"
+msgstr "Kapatmayı onayla"
+
+msgid "Confirm switching on"
+msgstr "Açmayı onayla"
 
 msgid "Confirm the market unit and dates"
 msgstr "Piyasa birimini ve tarihleri onaylayın"
@@ -1621,8 +1623,15 @@ msgstr "Ayrıntılar"
 msgid "Detected"
 msgstr "Saptandı"
 
-msgid "Diagnostics: %(calls)s calls · %(weight)s weight"
-msgstr "Tanı istekleri: %(calls)s çağrı · %(weight)s ağırlık"
+msgid "Diagnostics: %(calls)s request"
+msgid_plural "Diagnostics: %(calls)s requests"
+msgstr[0] "Tanı: %(calls)s istek"
+msgstr[1] "Tanı: %(calls)s istek"
+
+msgid "Diagnostics: %(calls)s request · %(weight)s weight"
+msgid_plural "Diagnostics: %(calls)s requests · %(weight)s weight"
+msgstr[0] "Tanı: %(calls)s istek · %(weight)s ağırlık"
+msgstr[1] "Tanı: %(calls)s istek · %(weight)s ağırlık"
 
 msgid "Did not arrive"
 msgstr "Adrese ulaşmadı"
@@ -2330,6 +2339,20 @@ msgstr ""
 "Bu taşınmayı onaylayana kadar tahminler ve e-postalar mevcut konumda devam "
 "eder."
 
+msgid ""
+"Forecasts and history switch to the free sources right away; daily forecast "
+"emails continue unchanged and the paid account is not used."
+msgstr ""
+"Tahminler ve geçmiş hemen ücretsiz kaynaklara geçer; günlük tahmin "
+"e-postaları değişmeden devam eder, ücretli hesap kullanılmaz."
+
+msgid ""
+"Forecasts and history use the paid service first, with the free sources as "
+"backup."
+msgstr ""
+"Tahminler ve geçmiş önce ücretli servisi kullanır, ücretsiz kaynaklar yedek "
+"olarak kalır."
+
 msgid "Forecasts are not yet available for plants at this location."
 msgstr "Bu konumdaki santraller için henüz tahmin yapılmıyor."
 
@@ -2361,8 +2384,22 @@ msgstr "Tahminler yalnız firmaya bildirilen günde kapatılır."
 msgid "Forecasts issued in advance"
 msgstr "Tahminler önceden verildi"
 
+msgid ""
+"Forecasts run on the free sources with no change to daily mail; the paid "
+"service is not asked."
+msgstr ""
+"Tahminler ücretsiz kaynaklarla çalışır, günlük e-postalar değişmez; ücretli "
+"servise sorulmaz."
+
 msgid "Forecasts stopped after a change"
 msgstr "Değişiklikten sonra duran tahminler"
+
+msgid ""
+"Forecasts use the paid service first and fall back to the free sources if "
+"needed."
+msgstr ""
+"Tahminler önce ücretli servisi kullanır, gerekirse ücretsiz kaynaklara "
+"geçer."
 
 msgid "Formula cell"
 msgstr "Formül hücresi"
@@ -2373,8 +2410,8 @@ msgstr "Öncelikli"
 msgid "Free account"
 msgstr "Ücretsiz hesap"
 
-msgid "Free host usage and limits"
-msgstr "Ücretsiz sunucu kullanımı ve sınırları"
+msgid "Free service limits"
+msgstr "Ücretsiz servis sınırları"
 
 msgid "From"
 msgstr "Başlangıç"
@@ -2509,8 +2546,15 @@ msgstr "Durdurulan EIC kodu silindi."
 msgid "Hide list"
 msgstr "Listeyi kapat"
 
-msgid "History and preparation: %(calls)s calls · %(weight)s weight"
-msgstr "Geçmiş ve hazırlık: %(calls)s çağrı · %(weight)s ağırlık"
+msgid "History and preparation: %(calls)s request"
+msgid_plural "History and preparation: %(calls)s requests"
+msgstr[0] "Geçmiş ve hazırlık: %(calls)s istek"
+msgstr[1] "Geçmiş ve hazırlık: %(calls)s istek"
+
+msgid "History and preparation: %(calls)s request · %(weight)s weight"
+msgid_plural "History and preparation: %(calls)s requests · %(weight)s weight"
+msgstr[0] "Geçmiş ve hazırlık: %(calls)s istek · %(weight)s ağırlık"
+msgstr[1] "Geçmiş ve hazırlık: %(calls)s istek · %(weight)s ağırlık"
 
 msgid "Hourly source unknown"
 msgstr "Saatlik kaynak bilinmiyor"
@@ -2572,6 +2616,9 @@ msgstr ""
 msgid "In progress"
 msgstr "Sürüyor"
 
+msgid "In progress: %(pending)s / %(queue)s"
+msgstr "Bekleyen istek: %(pending)s / %(queue)s"
+
 msgid "In review"
 msgstr "İncelemede"
 
@@ -2588,7 +2635,7 @@ msgid "Incidents on stopped feeds"
 msgstr "Durdurulan akışlardaki sorunlar"
 
 msgid "Initial call limit per point"
-msgstr "Nokta başına başlangıç çağrı sınırı"
+msgstr "Nokta başına başlangıç istek sınırı"
 
 #, python-format
 msgid "Initial limit per point: %(limit)s calls."
@@ -3226,7 +3273,7 @@ msgid "Monthly allowance"
 msgstr "Aylık kota"
 
 msgid "Monthly call limit"
-msgstr "Aylık çağrı sınırı"
+msgstr "Aylık istek sınırı"
 
 msgid "Monthly history weight (UTC)"
 msgstr "Aylık geçmiş ağırlığı (UTC)"
@@ -3235,7 +3282,7 @@ msgid "Monthly limit reached · Resumes %(date)s"
 msgstr "Aylık sınıra ulaşıldı · %(date)s itibarıyla devam eder"
 
 msgid "Monthly repair call limit per point"
-msgstr "Nokta başına aylık onarım çağrı sınırı"
+msgstr "Nokta başına aylık onarım istek sınırı"
 
 msgid "Monthly repair limit reached"
 msgstr "Aylık onarım sınırına ulaşıldı"
@@ -3260,6 +3307,16 @@ msgstr "%(slot)s sabah güncellemesi: %(reason)s"
 
 msgid "Morning weather data late"
 msgstr "Sabah hava verisi geç geliyor"
+
+msgid "Mornings and scans: %(calls)s request"
+msgid_plural "Mornings and scans: %(calls)s requests"
+msgstr[0] "Sabahlar ve taramalar: %(calls)s istek"
+msgstr[1] "Sabahlar ve taramalar: %(calls)s istek"
+
+msgid "Mornings and scans: %(calls)s request · %(weight)s weight"
+msgid_plural "Mornings and scans: %(calls)s requests · %(weight)s weight"
+msgstr[0] "Sabahlar ve taramalar: %(calls)s istek · %(weight)s ağırlık"
+msgstr[1] "Sabahlar ve taramalar: %(calls)s istek · %(weight)s ağırlık"
 
 msgid "Mount"
 msgstr "Montaj"
@@ -3446,6 +3503,13 @@ msgid ""
 msgstr ""
 "Bu günlerde başka santralin de verisi yok. Önce EPİAŞ'a ve piyasa veri "
 "toplamaya bakın."
+
+msgid ""
+"No paid weather service key is configured. Once a key is added, you can "
+"switch it on here."
+msgstr ""
+"Ücretli hava servisi anahtarı tanımlı değil. Anahtar eklenince buradan "
+"açabilirsiniz."
 
 msgid "No panel capacity would stay in service on %(date)s."
 msgstr "%(date)s günü devrede panel gücü kalmaz."
@@ -3817,6 +3881,10 @@ msgstr "Şimdi: %(day)s · %(clock)s"
 msgid "Observation ID"
 msgstr "Gözlem numarası"
 
+msgctxt "paid weather"
+msgid "Off"
+msgstr "Kapalı"
+
 #, python-format
 msgid "Off for %(silent)s of %(approved)s"
 msgstr "%(approved)s santralin %(silent)s tanesinde kapalı"
@@ -3887,6 +3955,10 @@ msgstr "Resmî planlar (KGÜP)"
 
 msgid "Oldest due"
 msgstr "En eski bekleyen"
+
+msgctxt "paid weather"
+msgid "On"
+msgstr "Açık"
 
 #, python-format
 msgid "On at %(time)s, to %(count)s person"
@@ -4038,7 +4110,7 @@ msgid "Opening balance unverified"
 msgstr "Açılış bakiyesi doğrulanmadı"
 
 msgid "Opening calls"
-msgstr "Açılıştaki çağrı sayısı"
+msgstr "Açılıştaki istek sayısı"
 
 msgid "Opening weight excluding recorded usage"
 msgstr "Kayıtlı kullanım hariç açılış ağırlığı"
@@ -4048,9 +4120,6 @@ msgstr "Operasyonel gerekçe (müşteri veya santral adı yazmayın)"
 
 msgid "Operations"
 msgstr "İşlemler"
-
-msgid "Operations (mornings and scans): %(calls)s calls · %(weight)s weight"
-msgstr "İşletme (sabahlar ve taramalar): %(calls)s çağrı · %(weight)s ağırlık"
 
 msgid "Optional. It stands on the invoice if they asked for it."
 msgstr "İsteğe bağlı. Firma istediyse faturada yazar."
@@ -4151,11 +4220,6 @@ msgstr "Son 3 ayda veya en uzun dönemde önde değildik."
 msgid "Overview"
 msgstr "Genel bakış"
 
-msgid "PYRACAST_OPENMETEO_API_KEY is invalid. Fix the key before restarting."
-msgstr ""
-"PYRACAST_OPENMETEO_API_KEY geçersiz. Yeniden başlatmadan önce anahtarı "
-"düzeltin."
-
 msgid "Page"
 msgstr "Sayfa"
 
@@ -4175,17 +4239,14 @@ msgstr "Ücretli ve ücretsiz hava verisi erişimi reddedildi"
 msgid "Paid on"
 msgstr "Ödendiği gün"
 
-msgid "Paid weather road switched off."
-msgstr "Ücretli hava verisi yolu kapatıldı."
+msgid "Paid weather service"
+msgstr "Ücretli hava servisi"
 
-msgid "Paid weather road switched on."
-msgstr "Ücretli hava verisi yolu açıldı."
+msgid "Paid weather service switched off."
+msgstr "Ücretli hava servisi kapatıldı."
 
-msgid "Paid weather road: off."
-msgstr "Ücretli hava verisi yolu: kapalı."
-
-msgid "Paid weather road: on."
-msgstr "Ücretli hava verisi yolu: açık."
+msgid "Paid weather service switched on."
+msgstr "Ücretli hava servisi açıldı."
 
 msgid "Panel arrays"
 msgstr "Panel dizileri"
@@ -4856,9 +4917,8 @@ msgstr "Bu sayfayı yeniden yükleyin"
 msgid "Remaining gaps"
 msgstr "Eksik kalan dönemler"
 
-msgid ""
-"Remaining room: %(ops)s operations · %(non_ops)s history and diagnostics"
-msgstr "Kalan kapasite: %(ops)s işletme · %(non_ops)s geçmiş ve tanı"
+msgid "Remaining room: %(ops)s mornings · %(non_ops)s history and diagnostics"
+msgstr "Kalan kapasite: %(ops)s sabah · %(non_ops)s geçmiş ve tanı"
 
 msgid "Reminder"
 msgstr "Hatırlatma"
@@ -5238,7 +5298,7 @@ msgid "Save 1 to 2,000 values at a time."
 msgstr "Tek seferde 1 ile 2.000 arasında değer kaydedin."
 
 msgid "Save call limits"
-msgstr "Çağrı sınırlarını kaydet"
+msgstr "İstek sınırlarını kaydet"
 
 msgid "Save changes"
 msgstr "Değişiklikleri kaydet"
@@ -5781,11 +5841,11 @@ msgstr ""
 msgid "Switch connection"
 msgstr "Bağlantıyı değiştir"
 
-msgid "Switch paid road off"
-msgstr "Ücretli yolu kapat"
+msgid "Switch paid service off"
+msgstr "Ücretli servisi kapat"
 
-msgid "Switch paid road on"
-msgstr "Ücretli yolu aç"
+msgid "Switch paid service on"
+msgstr "Ücretli servisi aç"
 
 msgid "Take the last day away"
 msgstr "Son günü kaldır"
@@ -6250,13 +6310,17 @@ msgid "The pages did not match."
 msgstr "Sayfalar eşleşmedi."
 
 msgid ""
-"The paid weather road is on, but PYRACAST_OPENMETEO_API_KEY is missing. "
-"Requests use the free roads until the key is added or the paid road is "
-"switched off."
+"The paid weather service is on, but its key is missing. Forecasts use the "
+"free sources until the key is added or the paid service is switched off."
 msgstr ""
-"Ücretli hava yolu açık ancak PYRACAST_OPENMETEO_API_KEY eksik. Anahtar "
-"eklenene ya da ücretli yol kapatılana kadar istekler ücretsiz yolları "
-"kullanır."
+"Ücretli hava servisi açık ancak anahtarı eksik. Anahtar eklenene ya da "
+"ücretli servis kapatılana kadar tahminler ücretsiz kaynakları kullanır."
+
+msgid ""
+"The paid weather service key is invalid. Fix the key before restarting."
+msgstr ""
+"Ücretli hava servisi anahtarı geçersiz. Yeniden başlatmadan önce anahtarı "
+"düzeltin."
 
 #, python-format
 msgid "The paid year ends on %(day)s: write the next offer"
@@ -6510,7 +6574,7 @@ msgid "The verified market unit mapping changed"
 msgstr "Doğrulanmış piyasa birimi eşlemesi değişti"
 
 msgid "The weather history call limits are already set to these values."
-msgstr "Hava geçmişi çağrı sınırları zaten bu değerlerde."
+msgstr "Hava geçmişi istek sınırları zaten bu değerlerde."
 
 msgid ""
 "The weather service changed the grid cell or reported height for a weather "
@@ -7113,8 +7177,15 @@ msgstr "UEVÇB kimliği veya EIC kodu"
 msgid "UTC cycle"
 msgstr "UTC döngüsü"
 
-msgid "Uncertain transmissions: %(calls)s calls · %(weight)s weight"
-msgstr "Belirsiz gönderimler: %(calls)s çağrı · %(weight)s ağırlık"
+msgid "Uncertain transmissions: %(calls)s request"
+msgid_plural "Uncertain transmissions: %(calls)s requests"
+msgstr[0] "Belirsiz gönderimler: %(calls)s istek"
+msgstr[1] "Belirsiz gönderimler: %(calls)s istek"
+
+msgid "Uncertain transmissions: %(calls)s request · %(weight)s weight"
+msgid_plural "Uncertain transmissions: %(calls)s requests · %(weight)s weight"
+msgstr[0] "Belirsiz gönderimler: %(calls)s istek · %(weight)s ağırlık"
+msgstr[1] "Belirsiz gönderimler: %(calls)s istek · %(weight)s ağırlık"
 
 #, python-format
 msgid ""
@@ -7200,6 +7271,9 @@ msgstr "Yüklendi"
 msgid "Uploaded files"
 msgstr "Yüklenen dosya"
 
+msgid "Usage details"
+msgstr "Kullanım ayrıntıları"
+
 msgid "Use at most 500 characters for the reason."
 msgstr "Gerekçe en fazla 500 karakter olabilir."
 
@@ -7240,7 +7314,7 @@ msgid "Used by a forecast email"
 msgstr "Tahmin e-postasında kullanılıyor"
 
 msgid "Used this month: %(used)s of %(limit)s"
-msgstr "Bu ay kullanılan: %(used)s / %(limit)s"
+msgstr "Bu ay kullanılan: %(used)s / %(limit)s istek"
 
 msgid "Uses us already"
 msgstr "Bizi zaten kullanıyor"
@@ -7384,9 +7458,6 @@ msgstr ""
 "Hava verisi erişimi için yapılacak bir şey yok. Eksik veri bütün "
 "kaynaklardan yeniden istenir."
 
-msgid "Weather account"
-msgstr "Hava verisi hesabı"
-
 msgid "Weather account quota reached"
 msgstr "Hava verisi hesap kotası doldu"
 
@@ -7397,7 +7468,7 @@ msgid "Weather collection at point limit"
 msgstr "Hava verisi toplama nokta sınırında"
 
 msgid "Weather collection call limits saved."
-msgstr "Hava verisi toplama çağrı sınırları kaydedildi."
+msgstr "Hava verisi istek sınırları kaydedildi."
 
 msgid "Weather collection for this point will try again."
 msgstr "Bu nokta için hava verisi toplama yeniden denenecek."
@@ -7496,16 +7567,6 @@ msgstr "Hava durumu kaynağı sustu"
 
 msgid "Weather sources"
 msgstr "Hava durumu kaynakları"
-
-msgid ""
-"Weather uses the German weather service, the public store and the free host;"
-" the paid account is not asked."
-msgstr ""
-"Hava verisi Alman meteoroloji hizmetini, açık depoyu ve ücretsiz sunucuyu "
-"kullanır; ücretli hesaba sorulmaz."
-
-msgid "Weather uses the paid service first, with the free roads behind it."
-msgstr "Hava verisi önce ücretli hizmeti, ardından ücretsiz yolları kullanır."
 
 msgid "What a change does"
 msgstr "Değişikliğin etkisi"
