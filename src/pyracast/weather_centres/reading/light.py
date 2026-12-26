@@ -62,9 +62,8 @@ def screen(run: Run, content: Content) -> Content:
             lat,
             lon,
             hours=hours,
+            ensemble=run.source == Source.ENSEMBLE,
         )
-        if run.source == Source.ENSEMBLE:
-            reasons = np.take_along_axis(reasons, (reasons != "").argmax(axis=0)[None], axis=0)[0]
     good = reasons == ""
     axes = tuple(range(1, values.ndim)) if "points" in layout else tuple(range(values.ndim - 2))
     good_storage = ((values >= LEAST_LIGHT) & (values <= MOST_LIGHT)).all(axis=axes)

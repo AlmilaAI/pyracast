@@ -46,3 +46,18 @@ def test_impossible_values_use_only_the_point_and_its_sun(
         )
         == reason
     )
+
+
+def test_january_slope_can_be_brighter_than_the_horizontal_sky_for_one_hour() -> None:
+    first = int(np.datetime64("2026-01-15T05:00:00", "s").astype(int))
+    starts = first + np.arange(10, dtype=np.int64) * 3600
+    site = (np.array(38.5), np.array(35.0))
+    light = np.array([180.0, 180, 280, 360, 410, 380, 310, 220, 130, 40])
+
+    assert light_refusals(light, starts, *site) == ""
+    assert light_refusals(light + 400, starts, *site) == "bright_day"
+    partial = np.full_like(light, np.nan)
+    partial[1] = 650
+    assert light_refusals(partial, starts, *site) == "bright_day"
+    light[0] = 1500
+    assert light_refusals(light, starts, *site) == "above_atmosphere"

@@ -30,7 +30,8 @@ from pyracast.weather_centres.reading import (
     roads,
 )
 from pyracast.weather_centres.reading.child import ReadRun, read_apart
-from pyracast.weather_centres.reading.content import Content
+from pyracast.weather_centres.reading.content import Content, axis
+from pyracast.weather_centres.reading.light import RefusedLightError, screen
 from pyracast.weather_centres.runs import (
     ROADS,
     Road,
@@ -390,6 +391,34 @@ def test_the_public_child_reports_one_refusal_without_coordinates(
         assert "points=1 reason=light_range" in pyracast_logs.text
     assert pyracast_logs.text.count("weather_refused") == 1
     assert "38.75" not in pyracast_logs.text
+
+
+def test_a_rounded_ensemble_member_does_not_make_a_rainy_block_a_gap() -> None:
+    run = ensemble_run(datetime(2026, 1, 15, tzinfo=UTC).date())
+    light = np.full((3, 50, 1, 1), 12.0)
+    light[1, 0] = 0
+    content = Content(
+        light,
+        {
+            "block_ends_utc": [9, 12, 15],
+            "latitudes": axis(38.5, -0.25, 1),
+            "longitudes": axis(35.0, 0.25, 1),
+        },
+        run.starts_at,
+    )
+    np.testing.assert_array_equal(screen(run, content).values, light)
+
+    gap = light.copy()
+    gap[1] = 0
+    with pytest.raises(RefusedLightError) as caught:
+        screen(run, replace(content, values=gap))
+    assert caught.value.summary == (1, "daylight_zero")
+
+    bright = light.copy()
+    bright[1, 0] = 1500
+    with pytest.raises(RefusedLightError) as caught:
+        screen(run, replace(content, values=bright))
+    assert caught.value.summary == (1, "above_atmosphere")
 
 
 def test_fall_of_an_ensemble_sum_by_one_packing_step_is_no_light(

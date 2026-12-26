@@ -8,7 +8,7 @@ and `src/pyracast/plants/`.
 - A missing value stays missing and zero is a value. A day or daylight total exists only when valid values
   cover it whole; otherwise only partial energy and coverage are reported.
 - Weather intake treats exact zero under a bright sun and an implausibly dark covered local day as
-  signs of missing or mis-scaled light. A low-sun allowance accounts for irradiance near the horizon.
+  signs of missing or mis-scaled light. The interval beam ceiling allows for sloped ground.
 - A day runs between local midnights in the plant's time zone, so daylight-saving days last 23 or 25 hours.
 - An Open-Meteo stamp T is the row [T − 1 h, T): radiation is the mean over that hour, while temperature, wind
   and cloud are instants at T.

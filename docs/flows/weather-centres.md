@@ -19,9 +19,8 @@ and WeatherNext. [The forecast method](../FORECAST_METHOD.md#versions) describes
 - Each reading of files is a process of its own at the lowest priority, with limits of time and memory
   (`src/pyracast/weather_centres/reading`), since damaged bytes can crash a decoder.
 - Compare hourly decision accuracy across model upgrades. [ECMWF cycle history](https://www.ecmwf.int/en/forecasts/documentation-and-support/changes-ecmwf-model), [Met Office notices](https://datahub.metoffice.gov.uk/support/changes-and-updates).
-- At intake, check mean light against the sun for the source's own cell and time interval. Cloud layers
-  must be percentages. Unusable locations leave gaps while the rest of a run is kept. An answer
-  without usable locations follows the missing-run path.
+- Intake caps each interval at the beam above the atmosphere and compares the day's available energy
+  with the horizontal reference. Ensemble darkness uses the member mean. Refused locations leave gaps.
 - Met Office's stored layout (`light_is`) distinguishes means for the hour after the stamp from instants.
   Instantaneous light keeps its range check.
 - A forecast reads the runs in hand and pins them for replay (`src/pyracast/method_forecasts/centre_weather.py`).
