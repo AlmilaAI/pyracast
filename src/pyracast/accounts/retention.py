@@ -23,6 +23,10 @@ from pyracast.accounts.models import (
     Membership,
     OutboundMail,
     ServiceCursor,
+    SupportChange,
+    SupportEditing,
+    SupportRead,
+    SupportVisit,
     Tenant,
     WorkspaceInvitation,
     WorkspaceRole,
@@ -79,6 +83,23 @@ def purge_closed_invitations(cutoff: datetime, limit: int) -> int:
         )
         deleted = WorkspaceInvitation.objects.filter(pk__in=ids).delete()[1]
     return deleted.get(WorkspaceInvitation._meta.label, 0)
+
+
+def purge_ended_support_visits(cutoff: datetime, limit: int) -> int:
+    # A visit ended when closed or, if never closed, at its deadline.
+    ended = Q(closed_at__lt=cutoff) | Q(closed_at__isnull=True, ends_at__lt=cutoff)
+    with transaction.atomic():
+        candidates = list(
+            SupportVisit.objects.filter(ended)
+            .order_by(Coalesce("closed_at", "ends_at").asc(), "pk")
+            .values_list("pk", flat=True)[:limit]
+        )
+        ids = _skip_locked(SupportVisit.objects.filter(ended, pk__in=candidates))
+        SupportRead.objects.filter(visit_id__in=ids).delete()
+        SupportEditing.objects.filter(visit_id__in=ids).delete()
+        SupportChange.objects.filter(visit_id__in=ids).delete()
+        deleted = SupportVisit.objects.filter(pk__in=ids).delete()[1]
+    return deleted.get(SupportVisit._meta.label, 0)
 
 
 def _abandoned(cutoff: datetime) -> QuerySet[User]:
