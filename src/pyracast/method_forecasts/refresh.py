@@ -44,6 +44,12 @@ def recorded(inputs: dict[str, Any]) -> dict[str, Run]:
 
 
 @dataclass(frozen=True)
+class Shown:
+    reference: datetime
+    inputs: dict[str, Any]
+
+
+@dataclass(frozen=True)
 class Change:
     sources: set[str]
     meter_changed: bool
@@ -58,19 +64,21 @@ class Change:
 def newer_for_day(
     day: date,
     tomorrow: date,
-    shown: dict[str, Any],
+    shown: Shown,
     weather: dict[str, Run],
     meter: dict[str, int],
     *,
     arrivals: dict[str, datetime] | None = None,
     revisions: tuple[int, ...] = (),
     calculated: dict[str, Any] | None = None,
-    morning: bool = False,
+    morning: datetime | None = None,
+    checked: dict[str, datetime] | None = None,
+    withdrawn: set[int] | None = None,
     bid_known: bool = False,
 ) -> Change:
-    old = recorded(shown)
+    old = recorded(shown.inputs)
     changed = {k for k, r in weather.items() if k not in old or r.start > old[k].start}
-    prior = shown.get("meter_state") or {}
+    prior = shown.inputs.get("meter_state") or {}
     different = {k for k in meter.keys() | prior.keys() if meter.get(k) != prior.get(k)}
     times = [t for k in changed if (t := weather[k].arrival)]
     times.extend(t for k in different if (t := (arrivals or {}).get(k)))
@@ -81,11 +89,16 @@ def newer_for_day(
     if calculated is not None:
         shared = old.keys() & weather.keys()
         older = {k for k in shared if weather[k].start < old[k].start}
-        if older and (not morning or older == shared):
+        if withdrawn:
+            hosted = shown.inputs.get("target_runs") or {}
+            older -= {k for k in older if k in hosted and old[k].id in withdrawn}
+        if older and (morning is None or (shown.reference >= morning and older == shared)):
             reason = "older_weather"
-        if calculated.get("meter_sha256") == shown.get("meter_sha256"):
+        if calculated.get("meter_sha256") == shown.inputs.get("meter_sha256"):
             different.clear()
-    if not morning and not changed and not different and not reason:
+    # A withheld correction can have read a newer run. It never becomes a pin of the base.
+    advanced = any(k in old and at > old[k].start for k, at in (checked or {}).items())
+    if not (morning or changed or different or advanced or reason):
         reason = "not_newer"
     runs = {source: run.id for source, run in weather.items()}
     state = canonical_json((day, runs, meter, revisions))
@@ -108,6 +121,8 @@ class RefreshPlan:
     days: dict[date, Change] = field(default_factory=dict)
     tried: dict[str, str] = field(default_factory=dict)
     active: bool = False
+    checked: dict[date, dict[str, datetime]] = field(default_factory=dict)
+    missing: set[date] = field(default_factory=set)
 
     @property
     def pending(self) -> dict[date, Change]:

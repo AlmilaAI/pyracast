@@ -66,7 +66,7 @@ from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_schedule import pending_morning_opportunity_ids, schedule_morning_opportunities
 from .readiness import ever_issued_live_paid, issued_as_the_plant_is_now
 from .refresh import refresh_paused
-from .refresh_reads import attempts, bid_round_pending_plant_ids, due_refreshes
+from .refresh_reads import attempts, due_refreshes, round_rank
 from .runtime import CheckAttempt
 from .slots import (
     WAITING,
@@ -431,18 +431,14 @@ def _changed_region() -> Q:
     )
 
 
-def pending_method_job_ids(now: datetime, pre_bid_plants: set[int] | None = None) -> list[int]:
-    if pre_bid_plants is None:
-        pre_bid_plants = bid_round_pending_plant_ids(morning_of(now), now)
+def pending_method_job_ids(now: datetime, rank: Case | None = None) -> list[int]:
+    if rank is None:
+        rank = round_rank(morning_of(now), now)
     due = (
         claimable_slots(now, include_refresh=True)
         .filter(issuable() | _changed_region())
         .alias(
-            round_rank=Case(
-                When(at_the_morning("slot_at"), then=0),
-                When(plant_id__in=pre_bid_plants, then=1),
-                default=2,
-            ),
+            round_rank=rank,
             customer_rank=plant_rank("plant"),
             phase_rank=Case(When(phase=SlotPhase.WINDOW, then=0), default=1),
         )

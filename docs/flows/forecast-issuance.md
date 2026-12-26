@@ -39,12 +39,17 @@ per plant for today and the following two days.
 - Arrivals gather for 90 seconds of quiet, at most three minutes from the first. The pre-bid
   round skips gathering if waiting would miss the last safe start. Refreshes stay clear of
   08:30–09:20 and 12:10–12:25 local and expire at midnight. Outage updates come first, then
-  the pre-bid round until 15:10, then other refreshes.
+  the pre-bid round until 15:10, then other refreshes. Within the pre-bid round, plants that
+  file plans go first until the sale deadline.
 - The plant lock protects both opening a single job and checking each result against the current
   forecast at publication. A refresh must advance weather or change usable production. A missing
-  source alone neither triggers nor blocks a refresh. An older run from any shared source blocks
-  a refresh. The morning issue goes through unless the forecasts share at least one source and
-  every shared run is older in the morning issue. Today can use yesterday's pre-bid
+  source alone neither triggers nor blocks a refresh. An older run from a shared source blocks a
+  refresh unless the run it replaces was withdrawn. A previous morning never blocks a new one.
+  A retry yields to a forecast from the same morning or later when every shared run is older
+  in the retry. A newer shared run can justify publication even when a correction is withheld.
+  Only runs used in the result are pinned.
+  Meter withdrawals change the same hours in the scan and calculation, starting when both site
+  history and capacity are available. Today can use yesterday's pre-bid
   WeatherNext run. A terminal job keeps each failed or refused input digest in `check_retry.outcomes`,
   including the plant's outage and capacity revisions. A refusal or exhausted retry applies only
   to those inputs.

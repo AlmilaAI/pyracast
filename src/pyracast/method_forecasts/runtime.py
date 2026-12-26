@@ -32,7 +32,7 @@ from pyracast.incidents.models import (
 )
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import OpenMeteoError
-from pyracast.plants.capacity import begun_by, capacity_rows, latest_capacity
+from pyracast.plants.capacity import begun_by, capacity_rows, history_start, latest_capacity
 from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
     FAILED_VERSIONS,
@@ -419,8 +419,9 @@ def _await_weather(job: MethodSlotJob, now: datetime) -> None:
         _end(job, SlotStatus.STALE, now, "waiting_for_weather")
 
 
-def _withdrawn(ids: list[int] | tuple[int, ...], now: datetime) -> bool:
-    return HostedRunWithdrawal.objects.filter(run_id__in=ids, withdrawn_at__lte=now).exists()
+def _withdrawn(ids: list[int] | tuple[int, ...], now: datetime) -> set[int]:
+    rows = HostedRunWithdrawal.objects.filter(run_id__in=ids, withdrawn_at__lte=now)
+    return set(rows.values_list("run_id", flat=True))
 
 
 class WeatherChangedError(Exception):
@@ -671,6 +672,8 @@ def _publish(
 ) -> str:
     """Recheck the visible issues while lease.current still holds the plant lock."""
     current = newest_shown_issues([job.plant_id], [r.target_date for r in rows])
+    ids = [p.get("id") for r in current.values() for p in (r.inputs["target_runs"] or {}).values()]
+    withdrawn = _withdrawn(ids, now) if plan else set()
     reason = ""
     for row in rows.copy():
         prior = current.get((job.plant_id, row.target_date))
@@ -683,15 +686,19 @@ def _publish(
             change = newer_for_day(
                 row.target_date,
                 job.slot_at.date() + DAY,
-                prior.inputs,
+                prior,
                 recorded(row.inputs),
                 row.inputs["meter_state"],
                 calculated=row.inputs,
-                morning=plan is None,
+                withdrawn=withdrawn,
+                morning=None if plan else job.slot_at,
+                checked=plan.checked.get(row.target_date) if plan else None,
             )
             if change.reason:
                 rows.remove(row)
                 reason = change.reason
+                if plan and reason == "not_newer" and row.target_date in plan.missing:
+                    reason = "point_missing"
             elif plan and job.check_retry and plan.days[row.target_date].sources <= change.sources:
                 # The shown row is the evidence of success. Remember only refusals, including
                 # a point the calculation skipped when it could still use a meter correction.
@@ -737,7 +744,7 @@ def _compute(
     _compute_start(elapsed)
     pk = lease.job.plant_id
     meter = meter_states(
-        {pk: lease.facts.history_from},
+        {pk: history_start(lease.facts.history_from, lease.capacity)},
         lease.job.slot_at.date(),
         lease.job.slot_at,
         {pk: check.site.measurement_basis},
@@ -950,11 +957,7 @@ def _attempt(row: MorningOpportunity | None) -> CheckAttempt:
 
 
 def _without_withdrawn(attempt: CheckAttempt, site: WeatherSite, now: datetime) -> CheckAttempt:
-    removed = set(
-        HostedRunWithdrawal.objects.filter(
-            run_id__in=attempt.weather_ids, withdrawn_at__lte=now
-        ).values_list("run_id", flat=True)
-    )
+    removed = _withdrawn(attempt.weather_ids, now)
     if not removed:
         return attempt
     kept = tuple(pk for pk in attempt.weather_ids if pk not in removed)
@@ -1275,7 +1278,9 @@ def _compute_refresh(
             for row in rows
         ):
             raise ComputationError
+        plan.missing.update(prepared.missing_points)
         for row in rows:
+            plan.checked[row.target_date] = prepared.checked_centres(row.target_date)
             row.inputs["meter_state"] = plan.days[row.target_date].meter
         accepted.extend(rows)
     return RefreshResult(accepted, tuple(sorted(weather_ids)))
@@ -1312,10 +1317,6 @@ def _deliver_refresh(lease: Lease, elapsed: Callable[[], float]) -> None:
             job, now = current
             job.attempts = max(0, job.attempts - 1)
             reason = _publish(lease, job, rows, now, plan)
-            if reason == "not_newer" and any(
-                c.sources & {"weathernext", "cloud_layers"} for c in plan.pending.values()
-            ):
-                reason = "point_missing"
             if rows:
                 _end(job, SlotStatus.SUCCEEDED, now)
             else:

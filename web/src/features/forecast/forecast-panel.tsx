@@ -1,5 +1,6 @@
 "use client";
 import { ForecastWait } from "@/features/plant/forecast-wait";
+import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
 import type { ReactNode } from "react";
@@ -10,7 +11,6 @@ import {
     ForecastIntervals,
     type ForecastInterval as Interval,
 } from "./forecast-intervals";
-import { ForecastChart } from "./panel/forecast-chart";
 import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
 import { RetrospectiveSummary } from "./panel/retrospective-summary";
 import {
@@ -23,6 +23,10 @@ import {
     singleSeriesScenarioRows,
     type ScenarioNames,
 } from "./panel/model";
+
+const ForecastChart = dynamic(() =>
+    import("./panel/forecast-chart").then((m) => m.ForecastChart),
+);
 
 export function ForecastPanel({
     forecast,

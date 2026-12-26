@@ -28,14 +28,17 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
+from pyracast.metering.models import MeterEdition
+from pyracast.metering.periods import withdraw_meter_edition
 from pyracast.method_forecasts import runtime as method_runtime
 from pyracast.method_forecasts import scheduler
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import _claim_state, deliver_forecast_update
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.morning_turns import deliver_in_turn, waiting_turns
-from pyracast.method_forecasts.refresh import Run, newer_for_day
+from pyracast.method_forecasts.refresh import Run, Shown, newer_for_day
 from pyracast.method_forecasts.refresh_reads import due_refreshes
+from pyracast.method_forecasts.refresh_status import day_refresh_state
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import ForecastUpdates, NotificationDelivery, ReminderSchedule
@@ -52,6 +55,8 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     MethodIssueVersion,
     Plant,
+    PlantRegime,
+    PlantRegimeRow,
     ProductionObservation,
 )
 from pyracast.weather_centres.models import CentreRun
@@ -65,8 +70,11 @@ from pyracast.weather_centres.runs import (
 )
 from tests.support.centre_weather import keep, stored_run
 from tests.support.clouded_morning import SITE, clouded_plant, share_of_light
+from tests.support.meter_acquisition import bind_projection
 from tests.support.meter_periods import job_for, meter_source, snapshot_of
+from tests.support.metering import day_data, run_admitted_epias_job
 from tests.support.method_email import local_mail as local_mail
+from tests.support.morning import ICON, hold_run
 from tests.support.morning_history import (
     AFTER,
     DAY,
@@ -174,13 +182,16 @@ def test_morning_is_blocked_only_if_every_shared_run_is_older() -> None:
         }
     }
 
-    def refusal(weather: dict[str, Run]) -> str:
+    def refusal(weather: dict[str, Run], reference: datetime = REFERENCE) -> str:
         return newer_for_day(
-            TODAY, TOMORROW, shown, weather, {}, calculated={}, morning=True
+            TODAY, TOMORROW, Shown(reference, shown), weather, {}, calculated={}, morning=REFERENCE
         ).reason
 
     fallback = Run(midnight - DAY, 1)
-    assert refusal({"icon_global": fallback, "gfs_global": fallback}) == "older_weather"
+    both = {"icon_global": fallback, "gfs_global": fallback}
+    assert refusal(both, REFERENCE - DAY) == ""
+    assert refusal(both) == "older_weather"
+    assert refusal(both, BID_TIME) == "older_weather"
     assert refusal({"icon_global": fallback, "gfs_global": Run(midnight, 2)}) == ""
     assert refusal({"ecmwf_ifs025": fallback, "ecmwf_aifs025_single": fallback}) == ""
 
@@ -318,8 +329,9 @@ def test_yesterday_production_uploaded_at_1000_refreshes_tomorrow_and_after_afte
     assert len(_day_issues(plant, TODAY)) == 1
 
 
+@pytest.mark.parametrize("standby", [False, True])
 def test_late_older_run_does_not_open_refresh_and_regression_is_refused(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+    standby: bool, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     owner, plant = _setup_morning(monkeypatch, settings)
     morning_row = _day_issues(plant, TOMORROW)[0]
@@ -348,6 +360,8 @@ def test_late_older_run_does_not_open_refresh_and_regression_is_refused(
     # Once no Met Office run remains, neither its absence nor a withdrawal blocks the bid.
     fallback.delete()
     withdrawn = after_gather + 6 * MINUTE
+    if standby:
+        backup = hold_run(ICON, datetime.combine(TODAY - DAY, time(), UTC), withdrawn)
     HostedRunWithdrawal.objects.create(
         run=HostedRun.objects.get(pk=morning_row.inputs["target_runs"]["icon_global"]["id"]),
         withdrawn_at=withdrawn,
@@ -359,7 +373,10 @@ def test_late_older_run_does_not_open_refresh_and_regression_is_refused(
     _, retry = _refresh_jobs(plant)
     assert deliver_method_issue(retry.pk)
     _, refreshed = _day_issues(plant, TOMORROW)
-    assert "icon_global" not in refreshed.inputs["target_runs"]
+    if standby:
+        assert refreshed.inputs["target_runs"]["icon_global"]["id"] == backup
+    else:
+        assert "icon_global" not in refreshed.inputs["target_runs"]
     pins = refreshed.inputs["centre_runs"]["target"]
     assert "met_office" not in pins
     assert pins["weathernext"]["starts_at"] == bid_run(TOMORROW).starts_at.isoformat()
@@ -985,3 +1002,147 @@ def test_damaged_point_stays_closed_after_meter_publication(
     assert after.inputs["meter_sha256"] != before.inputs["meter_sha256"]
     _dispatch_method(BID_TIME + 4 * MINUTE, monkeypatch)
     assert _refresh_jobs(plant) == [job]
+
+
+def test_withdrawing_a_published_meter_hour_refreshes_once(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    owner, plant = _setup_morning(monkeypatch, settings, last_read=TODAY - 2 * DAY)
+    assert plant.current_configuration
+    monkeypatch.setattr(timezone, "now", lambda: UPLOAD_1000)
+    job = job_for(
+        meter_source(plant, owner),
+        plant.current_configuration,
+        "realtime_generation",
+        TODAY - DAY,
+        UPLOAD_1000,
+    )
+    bind_projection(job)
+    assert run_admitted_epias_job(job.pk, fetch=day_data, now=UPLOAD_1000)
+    _dispatch_method(UPLOAD_1000 + 3 * MINUTE, monkeypatch)
+    assert deliver_method_issue(_refresh_jobs(plant)[0].pk)
+    edition = MeterEdition.objects.get()
+    before = _day_issues(plant, TOMORROW)[-1]
+    notice = withdraw_meter_edition(
+        User.objects.get(is_superuser=True).pk,
+        edition_id=edition.pk,
+        expected_content_sha256=edition.content_sha256,
+        starts_at=edition.period_start + 12 * HOUR,
+        ends_at=edition.period_start + 13 * HOUR,
+        notice_reference="partial",
+        notice_sha256="1" * 64,
+        reason="invalid hour",
+        now=BID_TIME,
+    )
+    _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch)
+    _, refresh = _refresh_jobs(plant)
+    assert deliver_method_issue(refresh.pk)
+    after = _day_issues(plant, TOMORROW)[-1]
+    assert after.inputs["meter_withdrawal_ids"] == [notice.pk]
+    assert before.inputs["meter_sha256"] != after.inputs["meter_sha256"]
+    _dispatch_method(BID_TIME + 5 * MINUTE, monkeypatch)
+    assert len(_refresh_jobs(plant)) == 2
+
+
+def test_bid_turns_put_plants_filing_a_plan_first(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    owner, other = _setup_morning(monkeypatch, settings)
+    regime = PlantRegime.objects.create(
+        plant=other, revision=1, actor=owner, origin="workspace", recorded_at=REFERENCE
+    )
+    PlantRegimeRow.objects.create(
+        plant=other,
+        regime=regime,
+        first_day=TODAY,
+        entry=1,
+        licence_kind="unlicensed",
+        grid_level="distribution",
+        seller="incumbent_supplier",
+    )
+    first = TODAY - RECORD_DAYS * DAY
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
+    filer, _, _, _, plant = make_tracker_site(label="seller", first_day=first)
+    seed_meter_days(plant, filer, first, TODAY - DAY, share=share_of_light)
+    run_morning_schedule(plant, monkeypatch)
+    _keep_at(bid_run(TOMORROW), at=BID_TIME)
+    now = BID_TIME + 2 * MINUTE
+    _dispatch_method(now, monkeypatch)
+    a, b = _refresh_jobs(plant)[0], _refresh_jobs(other)[0]
+    assert scheduler.pending_method_job_ids(now)[:2] == [a.pk, b.pk]
+    turns = waiting_turns(now)
+    assert turns[0][2] == a.pk
+    assert turns[0][0] < turns[1][0]
+    later = waiting_turns(CLOSING_QUIET_START + 21 * MINUTE)
+    assert later[0][0] == later[1][0]
+
+
+def test_past_day_needs_no_refresh_reads() -> None:
+    with CaptureQueriesContext(connection) as queries:
+        assert day_refresh_state(Plant(pk=1), TODAY - DAY, REFERENCE, BID_TIME) == "none"
+    assert not queries.captured_queries
+
+
+def test_partial_outage_and_withheld_correction_still_publish_a_shared_advance(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    owner, plant = _setup_morning(monkeypatch, settings)
+    start, _ = local_day_bounds(TODAY, plant.region.timezone)
+    monkeypatch.setattr(timezone, "now", lambda: BID_TIME)
+    save_incident(
+        WorkspaceMember(owner),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        kind="inverter",
+        title="Half capacity",
+        notes="",
+        starts_at=start,
+        ends_at=None,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=50.0,
+    )
+    CentreRun.objects.filter(
+        day=TOMORROW, source__in=[ensemble_run(TOMORROW).source, morning_run(TOMORROW).source]
+    ).delete()
+    _keep_at(bid_run(TOMORROW), at=BID_TIME)
+    _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    assert deliver_method_issue(job.pk)
+    _, row = _day_issues(plant, TOMORROW)
+    assert row.inputs["incident_revision_ids"]
+    assert not row.inputs["calculation"]["corrected"]
+    assert "centre_runs" not in row.inputs
+    _dispatch_method(BID_TIME + 4 * MINUTE, monkeypatch)
+    assert _refresh_jobs(plant) == [job]
+
+
+def test_withheld_weather_is_not_a_missing_point(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, plant = _setup_morning(monkeypatch, settings, last_read=TODAY - 50 * DAY)
+    _keep_at(bid_run(TOMORROW), at=BID_TIME)
+    _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    assert deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == (SlotStatus.NO_NEW_RUN, "not_newer")
+
+
+def test_meter_before_first_capacity_day_cannot_open_a_refresh(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _setup_morning(monkeypatch, settings)
+    first = TODAY - RECORD_DAYS * DAY
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - HOUR)
+    owner, _, _, _, plant = make_tracker_site(
+        label="later", first_day=first, history_from=first - DAY
+    )
+    seed_meter_days(plant, owner, first, TODAY - DAY, share=share_of_light)
+    run_morning_schedule(plant, monkeypatch)
+    assert _day_issues(plant, TOMORROW)
+    monkeypatch.setattr(timezone, "now", lambda: UPLOAD_1000)
+    seed_meter_days(plant, owner, first - DAY, first - DAY, share=share_of_light)
+    _dispatch_method(UPLOAD_1000 + 2 * MINUTE, monkeypatch)
+    assert not _refresh_jobs(plant)

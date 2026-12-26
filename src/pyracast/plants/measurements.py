@@ -1059,9 +1059,16 @@ def _effective_snapshots(
     last_day = (end - timedelta(microseconds=1)).astimezone(TIMEZONE).date()
     prefer_complete = prefers_complete_meter_snapshots(policy)
     ranked = rank_meter_snapshots(snapshots, first_day, last_day, prefer_complete=prefer_complete)
-    winners = list(
-        winning_meter_snapshots(snapshots, first_day, last_day, prefer_complete=prefer_complete)
-    )
+    return effective_meter_snapshots(ranked, cutoff, pinned_ids, evidence)
+
+
+def effective_meter_snapshots(
+    ranked: QuerySet[EpiasSnapshot],
+    cutoff: datetime,
+    pinned_ids: list[int] | None = None,
+    evidence: MeterEvidence | None = None,
+) -> list[EpiasSnapshot]:
+    winners = list(ranked.distinct(*SNAPSHOT_PARTITION))
     publications = {s.meter_publication_id for s in winners if s.meter_publication_id is not None}
     if not publications:
         if evidence is not None:
@@ -1090,7 +1097,7 @@ def _effective_snapshots(
             for configuration, day, kind in affected
         ),
     )
-    candidates = list(ranked.filter(scope))
+    candidates = list(ranked.filter(scope).defer(None).defer("raw_payload"))
     older = {
         s.meter_publication_id for s in candidates if s.meter_publication_id is not None
     } - publications

@@ -4,12 +4,11 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from hashlib import sha256
-from typing import Any
 
 from django.db import models as db
 from django.db.models import F, OuterRef, Q, QuerySet
 from django.db.models.aggregates import BitXor
-from django.db.models.functions import Greatest, JSONObject
+from django.db.models.functions import JSONObject
 
 from pyracast.forecast_method.contract import Member, Site
 from pyracast.forecast_method.levels import METER_LAG_DAYS
@@ -19,8 +18,13 @@ from pyracast.hosted_weather.selection import admissible_runs, summaries, summar
 from pyracast.local_time import local_day_bounds
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
+from pyracast.plants.capacity import usable_history_start
 from pyracast.plants.issued_forecasts import issue_at_current_basis, issue_at_current_location
-from pyracast.plants.measurements import current_meter_publications, winning_meter_snapshots
+from pyracast.plants.measurements import (
+    current_meter_publications,
+    effective_meter_snapshots,
+    rank_meter_snapshots,
+)
 from pyracast.plants.models import (
     MeasurementBasis,
     MethodIssue,
@@ -28,29 +32,27 @@ from pyracast.plants.models import (
     MethodIssueStatus,
     Plant,
     PlantCapacity,
+    PlantRegime,
+    PlantRegimeRow,
     ProductionObservation,
 )
 from pyracast.plants.morning_work import SlotStatus, issuable_plant, morning_phase
-from pyracast.plants.present_version import PRESENT_VERSION
+from pyracast.plants.plan_source import MarketGate, files_plan, gate_window
+from pyracast.plants.present_version import PRESENT_VERSION, at_the_morning
 from pyracast.stored_data import log_fault
 from pyracast.update_clock import bid_finish_end
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reads import covers
 from pyracast.weather_centres.runs import Source, bid_run
 
-from .assemble import CoverageIndex, morning_day_over
+from .assemble import CoverageIndex, canonical_json, morning_day_over
 from .centre_weather import sources_of
 from .gate import target_candidates
+from .inputs import valid_site_facts_queryset
 from .models import MethodSlotJob
-from .refresh import DAY, RefreshPlan, Run, newer_for_day
+from .refresh import DAY, RefreshPlan, Run, Shown, newer_for_day
 
 _OPEN_STATUSES = (SlotStatus.PENDING, SlotStatus.RETRY, SlotStatus.RUNNING)
-
-
-@dataclass(frozen=True)
-class Shown:
-    history_from: date
-    inputs: dict[str, Any]
 
 
 def newest_shown_issues(
@@ -80,8 +82,8 @@ def newest_shown_issues(
     latest = rows.order_by(
         "plant_id", "target_date", "-reference_at", "-slot_at", "-issued_at", "-pk"
     ).distinct("plant_id", "target_date")
-    values = latest.values_list("plant_id", "target_date", "facts__history_from", pins)
-    return {(pk, day): Shown(first, inputs) for pk, day, first, inputs in values}
+    values = latest.values_list("plant_id", "target_date", "reference_at", pins)
+    return {(pk, day): Shown(at, inputs) for pk, day, at, inputs in values}
 
 
 def _hosted_coverage_by_point(
@@ -167,16 +169,31 @@ def meter_states(
         configuration__plant_id__in=net,
         configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
     )
-    winners = winning_meter_snapshots(published, min(history.values()), today - DAY)
-    snapshots = winners.values_list(
-        "configuration__plant_id",
-        "target_date",
-        "source_kind",
-        "content_sha256",
-        Greatest("available_at", "collected_at"),
+    # Only partitions affected by withdrawals need their individual hours.
+    ranked = (
+        rank_meter_snapshots(published, min(history.values()), today - DAY)
+        .select_related(None)
+        .select_related("configuration")
+        .only(
+            "configuration__plant_id",
+            "meter_publication_id",
+            "target_date",
+            "source_kind",
+            "content_sha256",
+            "available_at",
+            "collected_at",
+        )
     )
-    for pk, day, kind, digest, arrival in snapshots:
+    for row in effective_meter_snapshots(ranked, now):
+        pk, day = row.configuration.plant_id, row.target_date
         if day >= history[pk]:
+            kind = row.source_kind
+            digest = (
+                row.content_sha256
+                if "readings" in row.get_deferred_fields()
+                else canonical_json(row.readings)
+            )
+            arrival = max(row.available_at, row.collected_at)
             meter = result[pk]
             key = day.isoformat()
             meter.values[key] = meter.values.get(key, 0) ^ int(
@@ -246,14 +263,23 @@ def refresh_plans(
     plants = Plant.objects.filter(issuable_plant()).exclude(pk__in=exclude)
     if ids is not None:
         plants = plants.filter(pk__in=ids)
-    latest = PlantCapacity.objects.filter(plant_id=OuterRef("pk")).order_by("-revision")
+    latest = PlantCapacity.objects.filter(plant_id=OuterRef("pk"), recorded_at__lte=now).order_by(
+        "-revision"
+    )
+    facts = valid_site_facts_queryset(now).filter(plant_id=OuterRef("pk")).order_by("-revision")
     sites = {
         p.pk: p
         for p in plants.select_related("region").annotate(
             cap=db.Subquery(latest.values("pk")[:1]),
+            facts_from=db.Subquery(facts.values("history_from")[:1]),
+            capacity_from=db.Subquery(
+                latest.order_by("-revision", "rows__first_day").values("rows__first_day")[:1]
+            ),
             basis=F("current_configuration__measurement_basis"),
         )
-        if not morning_day_over(morning, p.region.timezone, now)
+        if p.facts_from
+        and p.capacity_from
+        and not morning_day_over(morning, p.region.timezone, now)
     }
     today, tomorrow = morning.date(), morning.date() + DAY
     days = (today, tomorrow, tomorrow + DAY)
@@ -262,7 +288,11 @@ def refresh_plans(
     if not shown:
         return plans
     attempts(plans, morning)
-    history = {pk: r.history_from for (pk, _), r in shown.items()}
+    history = {
+        pk: usable_history_start(p.facts_from, p.capacity_from)
+        for pk, p in sites.items()
+        if pk in plans
+    }
     meters = meter_states(history, today, now, {pk: sites[pk].basis for pk in history})
     points = {
         pk: rounded_point(p.region.latitude, p.region.longitude)
@@ -289,7 +319,7 @@ def refresh_plans(
             plan.days[day] = newer_for_day(
                 day,
                 tomorrow,
-                row.inputs,
+                row,
                 weather,
                 meter.through(day - METER_LAG_DAYS * DAY),
                 arrivals=meter.arrivals,
@@ -311,12 +341,34 @@ def due_refreshes(
     }
 
 
-def bid_round_pending_plant_ids(morning: datetime, now: datetime) -> set[int]:
-    if now >= bid_finish_end(morning):
-        return set()
-    ids = list(jobs(morning).filter(status__in=_OPEN_STATUSES).values_list("plant_id", flat=True))
-    return {
-        pk
-        for pk, p in refresh_plans(morning, now, ids).items()
-        if any(c.bid for c in p.pending.values())
-    }
+def round_rank(morning: datetime, now: datetime) -> db.Case:
+    bid: set[int] = set()
+    first: set[int] = set()
+    if now < bid_finish_end(morning):
+        pending = jobs(morning).filter(status__in=_OPEN_STATUSES)
+        zones = dict(pending.values_list("plant_id", "plant__region__timezone"))
+        bid = {
+            pk
+            for pk, p in refresh_plans(morning, now, zones.keys()).items()
+            if any(c.bid for c in p.pending.values())
+        }
+    tomorrow = morning.date() + DAY
+    if bid and now < gate_window(MarketGate.SALE, tomorrow).deadline:
+        latest = PlantRegime.objects.filter(plant_id=OuterRef("plant_id")).order_by("-revision")
+        rows = (
+            PlantRegimeRow.objects.filter(
+                plant_id__in=bid,
+                regime_id=db.Subquery(latest.values("pk")[:1]),
+                first_day__lte=tomorrow,
+            )
+            .order_by("plant_id", "-first_day")
+            .distinct("plant_id")
+        )
+        regimes = {row.plant_id: row for row in rows}
+        first = {pk for pk in bid if files_plan(zones[pk], regimes.get(pk))}
+    return db.Case(
+        db.When(at_the_morning("slot_at"), then=0),
+        db.When(plant_id__in=first, then=1),
+        db.When(plant_id__in=bid, then=2),
+        default=3,
+    )

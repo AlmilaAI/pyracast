@@ -47,6 +47,7 @@ def runs_by_day(
     *,
     include_bid: bool = False,
     place: Point | None = None,
+    missing: set[date] | None = None,
 ) -> dict[date, CentreRun]:
     """The newest available run for each day, checking the target point when supplied.
     The days before the last keep the run of their own morning, as the
@@ -67,8 +68,14 @@ def runs_by_day(
     for run in held.defer("content").order_by("day", "-starts_at", "part"):
         if run.day in chosen:
             continue
-        if place is None or (covers(run, place) and (run.day != last or _readable(run, place))):
-            chosen[run.day] = run
+        if place is not None:
+            if not covers(run, place):
+                continue
+            if run.day == last and not _readable(run, place):
+                if missing is not None:
+                    missing.add(last)
+                continue
+        chosen[run.day] = run
     return chosen
 
 

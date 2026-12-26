@@ -128,6 +128,7 @@ class Prepared:
     # Whose readings came but teach the forecast nothing: those of an outage or a proven stop.
     unlearnt_hours: frozenset[datetime] = frozenset()
     arrivals: dict[str, datetime] = field(default_factory=dict)
+    missing_points: set[date] = field(default_factory=set, compare=False)
     _sources: dict[tuple[date, Source], SourceReading] = field(
         default_factory=dict, compare=False, repr=False
     )
@@ -154,6 +155,15 @@ class Prepared:
         """The runs that it reads, known without their values."""
         return pins_of((self._source(source, day) for source in sources_of(version)), day)
 
+    def checked_centres(self, day: date) -> dict[str, datetime]:
+        return {
+            source.name.lower(): run.starts_at
+            for (target, source), reading in self._sources.items()
+            if target == day
+            for run in reading.runs
+            if run.day == day
+        }
+
     def _source(self, source: Source, day: date) -> SourceReading:
         if (day, source) not in self._sources:
             first = min((run.day for run in self.inputs.history), default=day)
@@ -165,6 +175,7 @@ class Prepared:
                 day,
                 known_at=datetime.fromisoformat(cast(str, self.manifest["as_of"])),
                 recorded=self.centre_runs,
+                missing=self.missing_points,
                 include_bid=not is_morning(self.inputs.slot_at) or day == today,
             )
             # The values of the runs that two days share are a hundred megabytes.

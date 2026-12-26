@@ -54,7 +54,6 @@ from pyracast.plants.morning_work import method_work_due
 from pyracast.update_clock import (
     GATHER_QUIET,
     bid_finish_end,
-    bid_recovery_end,
     in_bid_closing_quiet,
     in_morning_protection,
     morning_of,
@@ -423,7 +422,6 @@ def test_restart_in_the_middle_reclaims_expired_lease_once_and_closing_quiet_hol
     assert in_bid_closing_quiet(datetime.combine(TODAY, time(9, 15), UTC))
     assert not in_bid_closing_quiet(datetime.combine(TODAY, time(9, 25), UTC))
     assert bid_finish_end(morning_of(BID_TIME)) == datetime.combine(TODAY, time(12, 10), UTC)
-    assert bid_recovery_end(morning_of(BID_TIME)) == datetime.combine(TODAY, time(11, 40), UTC)
 
 
 def test_bid_job_expires_stale_at_local_midnight(

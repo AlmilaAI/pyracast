@@ -19,7 +19,6 @@ GATHER_MAX = timedelta(minutes=3)
 # through 14:40 Istanbul, and keeps priority over ordinary refreshes until 15:10 Istanbul.
 BID_SALE_QUIET_START_UTC = time(9, 10, tzinfo=UTC)
 BID_SALE_QUIET_END_UTC = time(9, 25, tzinfo=UTC)
-BID_RECOVERY_END_UTC = time(11, 40, tzinfo=UTC)
 BID_FINISH_END_UTC = time(12, 10, tzinfo=UTC)
 # Past days are calculated until 08:30 and from 10:00 local time, never beside the daily email.
 PAST_DAYS_AFTER = timedelta(minutes=80)
@@ -113,10 +112,6 @@ def in_morning_protection(now: datetime, horizon: timedelta = timedelta()) -> bo
 
 def bid_sale_quiet_start(morning: datetime) -> datetime:
     return datetime.combine(morning.astimezone(UTC).date(), BID_SALE_QUIET_START_UTC)
-
-
-def bid_recovery_end(morning: datetime) -> datetime:
-    return datetime.combine(morning.astimezone(UTC).date(), BID_RECOVERY_END_UTC)
 
 
 def bid_finish_end(morning: datetime) -> datetime:

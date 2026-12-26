@@ -437,7 +437,11 @@ def history_start(
     history_from: date, capacity: PlantCapacity, *, rows: Sequence[Row] | None = None
 ) -> date:
     held = capacity_rows(capacity) if rows is None else rows
-    return max(history_from, held[0].first_day)
+    return usable_history_start(history_from, held[0].first_day)
+
+
+def usable_history_start(history_from: date, capacity_from: date) -> date:
+    return max(history_from, capacity_from)
 
 
 def first_difference[T: Dated](

@@ -22,6 +22,8 @@ def bid_round_settled(plant: Plant, target_date: date, morning: datetime, now: d
 
 
 def day_refresh_state(plant: Plant, target_date: date, morning: datetime, now: datetime) -> str:
+    if target_date < morning.date():
+        return "none"
     plan = refresh_plans(morning, now, [plant.pk]).get(plant.pk)
     if plan and (change := plan.days.get(target_date)) and not change.reason:
         if plan.tried.get(change.digest) == SlotStatus.FAILED:
