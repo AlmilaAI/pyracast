@@ -200,3 +200,24 @@ test("a column is wide enough for a whole coordinate and a grouped number", asyn
     expect(widths[0]).toBeGreaterThan("-122.419416".length);
     expect(widths[1]).toBeGreaterThan("1,234,567.125".length);
 });
+
+test("a file names its font, its Normal style and only the pane it has", async () => {
+    const blob = await workbookBlob({ header: ["a"], rows: [["b"]] });
+    const files = parts(new Uint8Array(await blob.arrayBuffer()));
+    const sheet = files["xl/worksheets/sheet1.xml"]!;
+    const styles = files["xl/styles.xml"]!;
+    expect(sheet).toContain(
+        '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft"',
+    );
+    expect(sheet).not.toContain("xSplit");
+    expect(files["xl/workbook.xml"]).not.toContain("<definedNames/>");
+    expect(styles).toContain('<cellStyle name="Normal"');
+    expect(styles).not.toContain("theme=");
+    const fonts = [...styles.matchAll(/<font>(.*?)<\/font>/g)].map((font) =>
+        [...font[1]!.matchAll(/<(\w+)/g)].map((part) => part[1]),
+    );
+    expect(fonts).toEqual([
+        ["sz", "name", "family"],
+        ["b", "sz", "color", "name", "family"],
+    ]);
+});

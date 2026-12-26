@@ -200,6 +200,10 @@ class PlanDays:
         loaded = plant_regime(self.plant)
         return () if loaded is None else loaded[1]
 
+    @property
+    def spans(self) -> tuple[tuple[date, date | None], ...]:
+        return self._links
+
     def linked(self, day: date) -> bool:
         return has_official_plan_link(self._links, day)
 

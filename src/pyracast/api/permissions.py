@@ -41,6 +41,7 @@ class Access(StrEnum):
 class Throttle(StrEnum):
     FORECAST = "forecast"
     DAYS = "days"
+    PLANT_EXPORT = "plant_export"
     PRODUCTION_IMPORT = "production_import"
     REFUSED_ROWS = "refused_rows"
     SUBMISSION = "submission"
@@ -128,6 +129,7 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
         "POST": Policy(Access.PERSONAL, Throttle.PRODUCTION_IMPORT)
     },
     PLANT + "days/": {"GET": Policy(Access.MEMBER, Throttle.DAYS)},
+    PLANT + "export/": {"GET": Policy(Access.MEMBER, Throttle.PLANT_EXPORT)},
     PLANT + "forecast-interval/": {"PUT": ADMIN},
     PLANT + "forecast/": {
         "GET": Policy(Access.MEMBER, Throttle.FORECAST),

@@ -46,6 +46,7 @@ def test_production_rates_cover_every_endpoint_kind() -> None:
         "refused_rows",
         "submission",
         "plant_search",
+        "plant_export",
         "invitation",
     }
 

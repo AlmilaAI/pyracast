@@ -63,6 +63,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         "current_forward_days",
         "issue_options",
         "issues_by_id",
+        "issued_date_bounds",
         "issued_days",
         "issue_is_stale",
         "latest_current_issue_at",
@@ -104,6 +105,14 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
             "retrospective_options",
         },
         "plants/plant_days.py": {"MethodIssueOrigin", "issue_choice", "chosen_days"},
+        "plants/plant_export.py": {
+            "issue_choice",
+            "issued_forecasts",
+            "issue_options",
+            "comparison_issues_by_id",
+            "current_forward_days",
+            "issued_date_bounds",
+        },
         "plants/issued_forecasts.py": {
             "MethodIssue",
             "MethodIssue.objects",
@@ -117,6 +126,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         "notifications/reminder_slot.py": {
             "current_forward_days",
             "issue_choice",
+            "issued_date_bounds",
             "issued_days",
             "issued_forecasts",
         },
