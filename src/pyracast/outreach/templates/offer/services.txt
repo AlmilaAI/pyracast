@@ -3,4 +3,3 @@ Güncelleme|Tahmin değişirse uygulamada son hâlini görürsünüz.
 Karşılaştırma|{% if offer.reads_plan %}Tahminimizi, gerçekleşen üretimi ve KGÜP’ünüzü{% else %}Tahminimizi ve gerçekleşen üretimi{% endif %} saat saat yan yana görürsünüz.
 Duruşlar|Girdiğiniz arıza ve bakımları tahminde dikkate alırız.
 Kullanıcılar|Yetki verdiğiniz herkes kullanır; kişi başına ücret yoktur.
-E-posta|Tahmini e-postayla da almak isterseniz saati ve alıcıları uygulamada seçersiniz.
