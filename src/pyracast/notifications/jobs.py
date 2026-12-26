@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 
+from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 from django.db import DatabaseError, close_old_connections, transaction
 from django.db.models import Q
@@ -81,6 +82,7 @@ from pyracast.notifications.send_window import (
     last_start,
     overdue,
 )
+from pyracast.notifications.stops import one_click_url
 from pyracast.notifications.transmitting import sender_at_work
 from pyracast.notifications.unread_outages import UnreadOutages
 from pyracast.notifications.update_assessment import (
@@ -108,6 +110,7 @@ CLAIMED_FIELDS = (
     "lease_token",
     "lease_expires_at",
     "transmit_started_at",
+    "recipient_count",
     "last_error",
 )
 logger = logging.getLogger(__name__)
@@ -326,8 +329,18 @@ def _mark_transmit(
             return _skip(delivery, NotificationDeliveryError.INVALID_RECIPIENT)
         if _stopped(delivery, now := clock.now()):
             return False
+        if (
+            len(addresses) == 1
+            and settings.PYRACAST_SMTP_DKIM_LIST_HEADERS
+            and settings.PYRACAST_PUBLIC_ORIGIN.startswith("https://")
+            and isinstance(delivery.prepared_message, dict)
+            and delivery.prepared_message.get("stop_footer") is True
+        ):
+            message.extra_headers["List-Unsubscribe"] = f"<{one_click_url(delivery)}>"
+            message.extra_headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
         delivery.transmit_started_at = now
-        delivery.save(update_fields=("transmit_started_at",))
+        delivery.recipient_count = len(addresses)
+        delivery.save(update_fields=("transmit_started_at", "recipient_count"))
         record_roles(delivery, addresses, placed)
         return True
 
@@ -547,6 +560,7 @@ def _claim_assessed(
             return None
         token = take(delivery, NotificationDeliveryStatus.SENDING, now, LEASE_DURATION)
         delivery.transmit_started_at, delivery.last_error = None, ""
+        delivery.recipient_count = None
         delivery.save(update_fields=CLAIMED_FIELDS)
         advance_turn(
             band("mail:reminders", internal),
@@ -768,6 +782,7 @@ def _record_outcome(
         delivery.sent_at = timezone.now() if status == NotificationDeliveryStatus.SENT else None
         if delivery.is_update and status == NotificationDeliveryStatus.RETRY:
             delivery.transmit_started_at = None
+            delivery.recipient_count = None
         release(delivery)
         delivery.save()
     return status == NotificationDeliveryStatus.SENT

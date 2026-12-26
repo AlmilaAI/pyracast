@@ -29,6 +29,7 @@ type Seed = {
     dates: [string, ...string[]];
     name?: string;
     source?: string;
+    installedOnly?: boolean;
 };
 
 const emitted = (time: number) =>
@@ -99,6 +100,7 @@ async function seed(page: Page, seeded: Seed) {
             confirmedAt: now - seeded.confirmedAge,
             removal: TOKEN,
             retryAt: null,
+            installed: seeded.installedOnly,
         },
         plant: {
             ...KEY,
@@ -137,6 +139,8 @@ async function seed(page: Page, seeded: Seed) {
             "readwrite",
         );
         transaction.objectStore("holder").put(holder, "holder");
+        if (!holder.installed)
+            transaction.objectStore("holder").put(true, ["on", holder.user]);
         transaction.objectStore("plants").put(plant);
         for (const day of days) transaction.objectStore("days").put(day);
         await new Promise((resolve, reject) => {
@@ -213,6 +217,28 @@ const fresh: Seed = { confirmedAge: DAY, dates: ["2026-11-11", "2026-11-12"] };
 
 if (workerState === "figures")
     test.describe("saved pages of the worker", () => {
+        test("an installed-only copy checks the display before showing a scriptless saved page", async ({
+            page,
+        }) => {
+            await page.addInitScript(() => {
+                Object.defineProperty(navigator, "standalone", { value: true });
+            });
+            await offlineWithCopy(page, { ...fresh, installedOnly: true });
+            const saved = page.waitForResponse(
+                (response) =>
+                    response.request().headers()["x-pyracast-saved-display"] ===
+                    "installed",
+            );
+            await page.goto(`${FORECAST}?date=2026-11-11`);
+            expect((await saved).headers()["content-security-policy"]).toBe(
+                NOTICE_POLICY,
+            );
+            await expect(
+                page.getByRole("heading", { name: "North field", level: 1 }),
+            ).toBeVisible();
+            await expectSavedPage(page);
+        });
+
         test("a held plant's address shows its saved figures and its links lead to the other held days", async ({
             page,
         }) => {

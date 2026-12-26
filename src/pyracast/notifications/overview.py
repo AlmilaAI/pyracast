@@ -92,6 +92,7 @@ class ReminderAddresses:
     workspace_recipients: list[str]
     members: list[MemberAddress]
     added: list[AddedAddress]
+    stopped: list[str]
 
 
 @dataclass(frozen=True)
@@ -180,7 +181,7 @@ def assess(
     for schedule in schedules:
         rows = explicit.get(schedule.pk, [])
         include = schedule.include_workspace_members
-        recipients = effective(include, rows, members)
+        recipients = effective(include, rows, members, stopped=schedule.stopped_recipients)
         read = reads_people(include, schedule.hide_recipients, rows)
         state = reminder_state(
             schedule,
@@ -216,8 +217,13 @@ def _delivery(
     )
     age = _source_age(delivery, collected_at, now)
     count = delivery_recipient_count(delivery)
-    addresses = delivery_addresses(delivery)
-    roles = delivery_roles(delivery) if administrator else None
+    shows_addresses = (
+        administrator
+        and count is not None
+        and (delivery.recipient_count is None or bool(delivery.recipient_rows.all()))
+    )
+    addresses = delivery_addresses(delivery) if shows_addresses else None
+    roles = delivery_roles(delivery) if shows_addresses else None
     return ReminderDelivery(
         id=delivery.pk,
         scheduled_for=delivery.scheduled_for,
@@ -233,7 +239,7 @@ def _delivery(
         source_age_seconds=age,
         sent_at=delivery.sent_at,
         recipient_count=count,
-        recipients=addresses if administrator and count is not None else None,
+        recipients=addresses,
         recipient_roles=None
         if roles is None
         else [AddressRole(address, role) for address, role in roles],
@@ -274,11 +280,13 @@ def _addresses(
                 row.address,
                 explicit_role(candidate),
                 placement(row.address),
-                not row.ties or bool(members.active & row.ties),
+                recipient_key(row.address) not in schedule.stopped_recipients
+                and (not row.ties or bool(members.active & row.ties)),
                 sorted(members.memberships(row.address)),
             )
             for row, candidate in zip(explicit, typed, strict=True)
         ],
+        schedule.stopped_recipients,
     )
     return shown, disclosure_digest(schedule, members, sent, choices)
 
@@ -337,6 +345,7 @@ def reminder_overview(
             "prepared_at",
             "sent_at",
             "transmit_started_at",
+            "recipient_count",
             "method_issue__slot_at",
         )
         .prefetch_related("recipient_rows")

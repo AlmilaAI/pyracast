@@ -12,7 +12,12 @@ from django.utils import timezone, translation
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.account_mail import mail_time
-from pyracast.accounts.event_mail import reachable_members, role_change_to_tell
+from pyracast.accounts.event_mail import (
+    reachable_administrators,
+    reachable_members,
+    recipient_language,
+    role_change_to_tell,
+)
 from pyracast.accounts.models import (
     PLANT_NOTICE_MAIL,
     Membership,
@@ -65,6 +70,7 @@ from pyracast.regions.models import (
     AuditEvent,
     Region,
     RegionStatus,
+    active_region,
     approved_at_current_revision,
     purge_due_of,
 )
@@ -466,6 +472,46 @@ def _first_email_step(mail: OutboundMail) -> EventMessage | None:
     )
 
 
+def _forecast_recipient_stopped(mail: OutboundMail) -> EventMessage | None:
+    schedules = ReminderSchedule.objects.filter(pk=mail.context["subject_id"])
+    if mail.kind == OutboundMailKind.FORECAST_RECIPIENT_STOPPED:
+        schedules = schedules.filter(active_region("region__"))
+    schedule = schedules.select_related("region").first()
+    if schedule is None:
+        return None
+    region = schedule.region
+    name = plant_name(region)
+    if mail.kind == OutboundMailKind.FORECAST_STOP_CONFIRMATION:
+        return EventMessage(
+            region.tenant_id,
+            str(_("Forecast emails stopped")),
+            _(
+                "This address no longer receives forecast emails for %(plant)s. "
+                "If you did not ask to stop them, ask your workspace administrator "
+                "to turn them on again. We have notified the administrator."
+            )
+            % {"plant": name},
+            (),
+        )
+    sentence = (
+        _("Nobody receives forecast emails for %(plant)s now.")
+        if schedule.enabled and not effective_recipients(schedule)
+        else _("Someone stopped the forecast emails for %(plant)s.")
+    )
+    return EventMessage(
+        region.tenant_id,
+        str(_("Forecast email stopped for an address")),
+        sentence % {"plant": name},
+        (
+            Step(
+                _("Only resume sending if the recipient asks."),
+                _("Open forecast email settings"),
+                reminders_url(region),
+            ),
+        ),
+    )
+
+
 COMPOSERS: dict[str, Callable[[OutboundMail], EventMessage | None]] = {
     OutboundMailKind.PLANT_APPROVED: _review,
     OutboundMailKind.PLANT_REJECTED: _review,
@@ -475,6 +521,8 @@ COMPOSERS: dict[str, Callable[[OutboundMail], EventMessage | None]] = {
     OutboundMailKind.PURGE_WARNING: _purge_warning,
     OutboundMailKind.ZERO_PRICE_HOURS: _zero_price_hours,
     OutboundMailKind.FIRST_EMAIL_STEP: _first_email_step,
+    OutboundMailKind.FORECAST_RECIPIENT_STOPPED: _forecast_recipient_stopped,
+    OutboundMailKind.FORECAST_STOP_CONFIRMATION: _forecast_recipient_stopped,
 }
 
 
@@ -498,6 +546,11 @@ def _eligible_recipient(tenant_id: int, mail: OutboundMail) -> bool:
         return _receives_forecast(mail)
     if mail.kind == OutboundMailKind.FIRST_EMAIL_STEP:
         return mail.recipient in {user.email for user in administrators_to_ask(tenant_id)}
+    if mail.kind in (
+        OutboundMailKind.FORECAST_RECIPIENT_STOPPED,
+        OutboundMailKind.FORECAST_STOP_CONFIRMATION,
+    ):
+        return True
     if mail.kind in PLANT_NOTICE_MAIL:
         if mail.recipient_user_id is None:
             return False
@@ -522,7 +575,20 @@ def _eligible_recipient(tenant_id: int, mail: OutboundMail) -> bool:
 def compose_event_mail(mail: OutboundMail) -> EmailMultiAlternatives | OutboundMailError:
     """Renders the intent from the row it names, so a reported item that is gone or a
     recipient who left the workspace receives nothing."""
-    with translation.override(mail.language):
+    recipient, language = mail.recipient, mail.language
+    if mail.kind == OutboundMailKind.FORECAST_RECIPIENT_STOPPED:
+        tenant_id = (
+            ReminderSchedule.objects.filter(pk=mail.context["subject_id"])
+            .values_list("region__tenant_id", flat=True)
+            .first()
+        )
+        if tenant_id is None:
+            return OutboundMailError.SUBJECT_UNAVAILABLE
+        administrator = reachable_administrators(tenant_id).first()
+        if administrator is None:
+            return OutboundMailError.RECIPIENT_UNAVAILABLE
+        recipient, language = administrator.user.email, recipient_language(administrator.user)
+    with translation.override(language):
         message = COMPOSERS[mail.kind](mail)
         if message is None:
             return OutboundMailError.SUBJECT_UNAVAILABLE
@@ -538,7 +604,7 @@ def compose_event_mail(mail: OutboundMail) -> EmailMultiAlternatives | OutboundM
             " ".join(message.subject.split()),
             render_to_string("notifications/workspace_event.txt", context).strip(),
             settings.DEFAULT_FROM_EMAIL,
-            [mail.recipient],
+            [recipient],
             headers={"X-Pyracast-Mail": mail.kind},
         )
         email.attach_alternative(

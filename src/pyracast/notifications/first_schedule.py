@@ -58,7 +58,7 @@ def start_forecast_email(approver: User, region: Region, now: datetime) -> None:
     if creator is None or address is None:
         return
     planned = planned_recipients(members, [], [address])
-    resolved = Resolved(planned, members, effective(False, planned, members))
+    resolved = Resolved(planned, members, effective(False, planned, members, stopped=()))
     if list_refusal(resolved, recipient_limit()):
         return
     schedule = ReminderSchedule.objects.create(

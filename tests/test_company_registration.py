@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -15,19 +16,23 @@ from allauth.account.internal.flows.email_verification import (
 )
 from allauth.account.internal.flows.email_verification_by_code import EmailVerificationProcess
 from allauth.account.models import EmailAddress
+from django.conf import settings
 from django.contrib.auth.hashers import BasePasswordHasher, get_hasher
 from django.contrib.auth.models import User
 from django.core import mail
+from django.core.mail import EmailMultiAlternatives
 from django.db import IntegrityError, connections
 from django.http import HttpRequest
 from django.test import Client, override_settings
+from django.utils import timezone
 
 from pyracast.accounts import signup as signup_view
 from pyracast.accounts.adapters import AccountAdapter
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.invitations import invite_workspace_member
-from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.accounts.models import Membership, Tenant, TermsAcceptance, WorkspaceRole
 from pyracast.accounts.signup import CompanySignupInput
+from pyracast.accounts.terms import TERMS_VERSION
 from tests.support.account_sessions import capture_security_events
 from tests.support.auth_lifecycle import submit
 from tests.support.company_registration import AUTH, DETAILS, PASSWORD, mailed_code, signup
@@ -47,11 +52,15 @@ def test_signup_requires_verification_before_tenant_access() -> None:
         client.post(AUTH + "auth/signup", DETAILS, content_type="application/json").status_code
         == 403
     )
+    started = timezone.now()
     response = signup(client)
     assert response.status_code == 401
     assert not response.json()["meta"]["is_authenticated"]
     assert any(flow["id"] == "verify_email" for flow in response.json()["data"]["flows"])
     user = User.objects.get(email="owner@example.com")
+    acceptance = TermsAcceptance.objects.get(account=user)
+    assert (acceptance.version, acceptance.way) == (TERMS_VERSION, "signup")
+    assert started <= acceptance.accepted_at <= timezone.now()
     assert user.check_password(PASSWORD)
     assert not user.is_staff
     assert not user.is_superuser
@@ -64,6 +73,12 @@ def test_signup_requires_verification_before_tenant_access() -> None:
     assert client.get("/api/tenants/").status_code in {401, 403}
     deliver_mail()
     assert len(mail.outbox) == 1
+    message = mail.outbox[0]
+    assert isinstance(message, EmailMultiAlternatives)
+    for page in ("terms", "privacy"):
+        link = f"{settings.PYRACAST_PUBLIC_ORIGIN}/{page}/"
+        assert link in message.body
+        assert f'href="{link}"' in str(message.alternatives[0][0])
 
     code = mailed_code()
     outsider = Client(enforce_csrf_checks=True)
@@ -794,3 +809,11 @@ def test_an_invited_signup_ignores_the_workspace_name() -> None:
     assert response.status_code == 401
     assert Tenant.objects.count() == 1
     assert not Membership.objects.filter(user__email="guest@example.com").exists()
+
+
+@pytest.mark.parametrize("language", ["en", "tr"])
+def test_terms_version_matches_the_public_terms_date(language: str) -> None:
+    documents = ROOT / "web/src/features/public-site" / f"legal-copy.{language}.json"
+    assert json.loads(documents.read_text(encoding="utf-8"))["terms"]["updated"] == str(
+        TERMS_VERSION
+    )

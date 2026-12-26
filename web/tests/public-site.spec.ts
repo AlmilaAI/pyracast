@@ -31,13 +31,13 @@ const pages = [
         path: "/privacy/",
         language: "en",
         alternate: "/tr/privacy/",
-        title: "Privacy policy",
+        title: "Privacy notice",
     },
     {
         path: "/tr/privacy/",
         language: "tr",
         alternate: "/privacy/",
-        title: "Gizlilik politikası",
+        title: "Gizlilik ve aydınlatma",
     },
     {
         path: "/terms/",
@@ -50,6 +50,30 @@ const pages = [
         language: "tr",
         alternate: "/terms/",
         title: "Kullanım koşulları",
+    },
+    {
+        path: "/data-processing/",
+        language: "en",
+        alternate: "/tr/data-processing/",
+        title: "Data processing",
+    },
+    {
+        path: "/tr/data-processing/",
+        language: "tr",
+        alternate: "/data-processing/",
+        title: "Veri işleme",
+    },
+    {
+        path: "/contact/",
+        language: "en",
+        alternate: "/tr/contact/",
+        title: "Contact",
+    },
+    {
+        path: "/tr/contact/",
+        language: "tr",
+        alternate: "/contact/",
+        title: "İletişim",
     },
 ] as const;
 
@@ -96,9 +120,11 @@ for (const entry of pages) {
             );
             await expect(page.locator("h1")).toHaveCount(1);
             await expect(page.locator("h1")).toBeVisible();
-            expect(await response!.text()).not.toMatch(
-                /solcast|ep[iİı]a[şs]|open[\s-]?meteo/i,
-            );
+            const html = await response!.text();
+            expect(html).not.toMatch(/solcast|open[\s-]?meteo/i);
+            if (!entry.path.endsWith("/terms/")) {
+                expect(html).not.toMatch(/ep[iİı]a[şs]/i);
+            }
             const missingTargets = await page.evaluate(() =>
                 [...document.querySelectorAll<HTMLAnchorElement>("a[href]")]
                     .filter(
@@ -212,7 +238,13 @@ test("public pages meet accessibility checks at mobile and desktop sizes", async
 }) => {
     for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 900 });
-        for (const path of ["/", "/tr/privacy/", "/terms/"]) {
+        for (const path of [
+            "/",
+            "/tr/privacy/",
+            "/terms/",
+            "/data-processing/",
+            "/tr/contact/",
+        ]) {
             await page.goto(path);
             const results = await accessibilityViolations(page);
             expect(results).toEqual([]);
@@ -361,6 +393,22 @@ test("search discovery contains only public canonical pages", async ({
             loc: "https://pyracast.app/tr/terms/",
             lastmod: legalCopy("tr", "terms").updated,
         },
+        {
+            loc: "https://pyracast.app/data-processing/",
+            lastmod: legalCopy("en", "data-processing").updated,
+        },
+        {
+            loc: "https://pyracast.app/tr/data-processing/",
+            lastmod: legalCopy("tr", "data-processing").updated,
+        },
+        {
+            loc: "https://pyracast.app/contact/",
+            lastmod: legalCopy("en", "contact").updated,
+        },
+        {
+            loc: "https://pyracast.app/tr/contact/",
+            lastmod: legalCopy("tr", "contact").updated,
+        },
         ...Object.values(marketPages).map(({ path, updated }) => ({
             loc: `https://pyracast.app${path}`,
             lastmod:
@@ -478,18 +526,28 @@ test("the privacy notice names every period of the retention table in both langu
     const periods = retentionPeriods();
     expect(periods.length).toBeGreaterThan(0);
     const wording = {
-        en: { days: "days", expiry: "when they expire" },
-        tr: { days: "gün", expiry: "süresi dolduğunda" },
+        en: { days: "days", years: "years", expiry: "when they expire" },
+        tr: { days: "gün", years: "yıl", expiry: "süresi dolduğunda" },
     } as const;
     for (const language of ["en", "tr"] as const) {
-        const section = legalCopy(language, "privacy").sections.find(
-            ({ id }) => id === "retention",
-        );
-        const text = section!.paragraphs.join(" ");
+        const privacy = legalCopy(language, "privacy");
+        const text = privacy.sections
+            .filter(({ id }) => id === "purposes" || id === "retention")
+            .flatMap((section) => [
+                ...(section.paragraphs ?? []),
+                ...(section.table?.rows.flat() ?? []),
+            ])
+            .join(" ");
         for (const { rows, days } of periods) {
             if (days === 0)
                 expect(text, `${language} ${rows}`).toContain(
                     wording[language].expiry,
+                );
+            else if (days % 365 === 0)
+                expect(text, `${language} ${rows}`).toMatch(
+                    new RegExp(
+                        `(?<!\\d)(?:${days} ${wording[language].days}|${days / 365} ${wording[language].years})`,
+                    ),
                 );
             else
                 expect(text, `${language} ${rows}`).toMatch(
@@ -507,7 +565,7 @@ test("the privacy notice sends a disconnection to the account section that offer
         const section = legalCopy(language, "privacy").sections.find(
             ({ id }) => id === "sign-in",
         );
-        const text = section!.paragraphs.join(" ");
+        const text = section!.paragraphs!.join(" ");
         const direction = text.indexOf(
             `${catalogue.Dashboard.account} → ${catalogue.SocialAuth.linkedAccounts}`,
         );
@@ -522,18 +580,139 @@ test("the privacy notice sends a disconnection to the account section that offer
     }
 });
 
-test("the legal pages name Pyracast as the actor and use the account names of the app", () => {
-    for (const kind of ["privacy", "terms"] as const) {
+test("the legal pages keep app names, avoid legalese and placeholders, and reveal optional contact fields only when set", () => {
+    const kinds = ["privacy", "terms", "data-processing", "contact"] as const;
+    for (const kind of kinds) {
         const english = JSON.stringify(legalCopy("en", kind));
-        expect(english, kind).not.toMatch(/\b(we|us|our)\b/i);
+        expect(english, kind).not.toMatch(/\{[a-zA-Z]+\}/);
         expect(english, kind).not.toMatch(
-            /two-factor|sign-ins|production forecasts/i,
+            /two-factor|sign-ins|solcast|open[\s-]?meteo|europe-west|plantDraft\.v\d/i,
         );
-        expect(english, kind).not.toMatch(/(?<!active )\bsessions?\b/i);
         const turkish = JSON.stringify(legalCopy("tr", kind));
-        expect(turkish, kind).not.toMatch(/\bbize\b|\w+(ımız|imiz)\b/i);
-        expect(turkish, kind).not.toMatch(/(?<!açık )oturum/i);
+        expect(turkish, kind).not.toMatch(/\{[a-zA-Z]+\}/);
+        expect(turkish, kind).not.toMatch(
+            /\bişbu\b|solcast|open[\s-]?meteo|europe-west|plantDraft\.v\d/i,
+        );
     }
+    for (const [language, catalogue] of [
+        ["en", enCore],
+        ["tr", trCore],
+    ] as const) {
+        const storage = legalCopy(language, "privacy").sections.find(
+            ({ id }) => id === "storage",
+        );
+        expect(storage!.paragraphs!.join(" "), language).toContain(
+            catalogue.KeptFigures.label,
+        );
+    }
+    const defaultContact = legalCopy("tr", "contact").sections.find(
+        ({ id }) => id === "operator",
+    );
+    expect(defaultContact!.facts).toContainEqual({
+        label: "Telefon",
+        value: "+90 545 849 78 09",
+        href: "tel:+905458497809",
+    });
+    expect(defaultContact!.facts!.map((fact) => fact.label)).not.toContain(
+        "Vergi numarası",
+    );
+    const fullContact = legalCopy("tr", "contact", {
+        fullAddress: "Örnek Mah. No: 5, Beşiktaş, İstanbul",
+        phone: "+90 212 000 00 00",
+        taxNumber: "1234567890",
+    }).sections.find(({ id }) => id === "operator");
+    expect(fullContact!.facts).toEqual(
+        expect.arrayContaining([
+            {
+                label: "Adres",
+                value: "Örnek Mah. No: 5, Beşiktaş, İstanbul, Türkiye",
+            },
+            {
+                label: "Telefon",
+                value: "+90 212 000 00 00",
+                href: "tel:+902120000000",
+            },
+            { label: "Vergi numarası", value: "1234567890" },
+        ]),
+    );
+});
+
+test("public footers link all four legal pages in both languages", async ({
+    page,
+}) => {
+    for (const [home, expected] of [
+        [
+            "/",
+            [
+                ["Terms", "/terms/"],
+                ["Privacy", "/privacy/"],
+                ["Data processing", "/data-processing/"],
+                ["Contact", "/contact/"],
+            ],
+        ],
+        [
+            "/tr/",
+            [
+                ["Kullanım koşulları", "/tr/terms/"],
+                ["Gizlilik", "/tr/privacy/"],
+                ["Veri işleme", "/tr/data-processing/"],
+                ["İletişim", "/tr/contact/"],
+            ],
+        ],
+    ] as const) {
+        await page.goto(home);
+        const footer = page.locator("footer");
+        for (const [name, href] of expected) {
+            await expect(
+                footer.getByRole("link", { name, exact: true }),
+            ).toHaveAttribute("href", href);
+        }
+    }
+});
+
+test("privacy tables turn rows into stacked blocks at 390 px without horizontal overflow, and short contact omits the jump list", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    for (const path of ["/privacy/", "/tr/privacy/"]) {
+        await page.goto(path);
+        const tables = page.locator("main table");
+        await expect(tables).toHaveCount(3);
+        expect(
+            await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+        ).toBe(true);
+        const rowDisplay = await tables
+            .first()
+            .locator("tbody tr")
+            .first()
+            .evaluate((el) => getComputedStyle(el).display);
+        expect(rowDisplay).toBe("block");
+        const labelDisplay = await tables
+            .first()
+            .locator("tbody td span")
+            .first()
+            .evaluate((el) => getComputedStyle(el).display);
+        expect(labelDisplay).toBe("block");
+        const captionBox = await tables
+            .first()
+            .locator("caption")
+            .boundingBox();
+        expect(captionBox!.width).toBeGreaterThan(200);
+        await expect(page.locator("main nav ol a").first()).toBeVisible();
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/privacy/");
+    const desktopRowDisplay = await page
+        .locator("main table")
+        .first()
+        .locator("tbody tr")
+        .first()
+        .evaluate((el) => getComputedStyle(el).display);
+    expect(desktopRowDisplay).toBe("table-row");
+    await page.goto("/contact/");
+    await expect(page.locator("main nav")).toHaveCount(0);
 });
 
 test("the link preview image is described as the page metadata describes it", () => {

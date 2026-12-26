@@ -34,6 +34,7 @@ from pyracast.accounts.mail_intents import enqueue_lock_notice, enqueue_mail
 from pyracast.accounts.models import MAIL_CONTEXT_KEYS, Language, OutboundMailKind
 from pyracast.accounts.security import normalize_client_ip
 from pyracast.accounts.social import record_social_refusal
+from pyracast.accounts.terms import legal_url
 from pyracast.db import violated_constraint
 
 NOTICE_LIFETIME = timedelta(days=1)
@@ -122,6 +123,12 @@ class AccountAdapter(DefaultAccountAdapter):
             )
             message.attach_alternative(html, "text/html")
             return message
+        if template_prefix == OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP:
+            context = {
+                **context,
+                "terms_url": legal_url("terms", translation.get_language()),
+                "privacy_url": legal_url("privacy", translation.get_language()),
+            }
         if (timeout := CODE_TIMEOUTS.get(template_prefix)) is not None:
             context = {**context, "code_timeout_minutes": getattr(settings, timeout) // 60}
         return cast(
