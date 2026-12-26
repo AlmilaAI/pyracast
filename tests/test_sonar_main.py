@@ -257,7 +257,6 @@ def facts() -> dict[str, Any]:
         "workflow_id": 4,
         "sonar_enabled": True,
         "landings": [{"id": 11, "created_at": "2026-12-07T09:15:00Z"}],
-        "main_runs": [{"id": 5, "head_sha": BASE, "created_at": "2026-12-07T08:00:00Z"}],
         "runs": [
             {
                 "run": {
@@ -295,20 +294,8 @@ def facts() -> dict[str, Any]:
 
 
 @pytest.fixture
-def landed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    paths = ["src/example.py"]
-    monkeypatch.setattr(
-        release_authorization,
-        "landed_paths",
-        lambda root, base, sha: paths if (root, base, sha) == (CHECKOUT, BASE, MAIN) else None,
-    )
-    return paths
-
-
-@pytest.fixture
 def command_output(
     facts: dict[str, Any],
-    landed: list[str],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Path:
@@ -322,7 +309,7 @@ def command_output(
 
 
 def test_reports_come_from_the_merge_queue_run_that_proved_the_landing(
-    facts: dict[str, Any], landed: list[str]
+    facts: dict[str, Any],
 ) -> None:
     assert sonar_coverage.select_reports(facts, CHECKOUT, MAIN) == {
         "run": 10,
@@ -375,18 +362,7 @@ def test_lookup_failure_fails_the_step_without_exporting_reports(command_output:
     assert not command_output.exists()
 
 
-def test_reports_cannot_be_used_for_a_landing_that_gained_a_pipeline_change(
-    facts: dict[str, Any], landed: list[str]
-) -> None:
-    landed.append("deploy/x.sh")
-
-    with pytest.raises(UnprovenError, match=r"pipeline change from .* \(deploy/x\.sh\)"):
-        sonar_coverage.select_reports(facts, CHECKOUT, MAIN)
-
-
-def test_reports_from_another_repositorys_run_cannot_be_used(
-    facts: dict[str, Any], landed: list[str]
-) -> None:
+def test_reports_from_another_repositorys_run_cannot_be_used(facts: dict[str, Any]) -> None:
     facts["runs"][0]["run"]["head_repository"] = "fork/repository"
 
     with pytest.raises(UnprovenError, match="No merge queue run of this repository tested"):
@@ -404,7 +380,7 @@ def test_reports_from_another_repositorys_run_cannot_be_used(
     ],
 )
 def test_the_web_report_must_belong_to_its_successful_job(
-    facts: dict[str, Any], landed: list[str], changes: dict[str, Any]
+    facts: dict[str, Any], changes: dict[str, Any]
 ) -> None:
     facts["runs"][0]["artifacts"][1].update(changes)
     with pytest.raises(
@@ -413,16 +389,14 @@ def test_the_web_report_must_belong_to_its_successful_job(
         sonar_coverage.select_reports(facts, CHECKOUT, MAIN)
 
 
-def test_a_coverage_report_from_outside_its_job_is_not_selected(
-    facts: dict[str, Any], landed: list[str]
-) -> None:
+def test_a_coverage_report_from_outside_its_job_is_not_selected(facts: dict[str, Any]) -> None:
     artifacts = facts["runs"][0]["artifacts"]
     artifacts.append(artifacts[0] | {"id": 21, "created_at": "2026-12-07T09:04:58Z"})
 
     assert sonar_coverage.select_reports(facts, CHECKOUT, MAIN)["python"] == 22
 
 
-def test_ambiguous_python_coverage_is_refused(facts: dict[str, Any], landed: list[str]) -> None:
+def test_ambiguous_python_coverage_is_refused(facts: dict[str, Any]) -> None:
     artifacts = facts["runs"][0]["artifacts"]
     artifacts.append(artifacts[0] | {"id": 25})
     with pytest.raises(
