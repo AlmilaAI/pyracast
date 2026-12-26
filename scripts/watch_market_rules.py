@@ -233,7 +233,8 @@ def format_body(f: Finding) -> str:
         f"### Register rows it may touch\n{rows}\n\n"
         "### Next step\nCompare with the primary text; if a rule changed, a new dated row is\n"
         "proposed in `content/rules/TR/rules.json` on the `content` branch (keeping the old row\n"
-        "with its `validUntil`), a second person compares it with the primary text, the copy follows.\n"
+        "with its `validUntil`), a second person compares it with the primary text, the copy "
+        "follows.\n"
     )
 
 
