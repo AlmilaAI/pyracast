@@ -41,7 +41,7 @@ questions:
     anchor: "dsg-kim-tasir"
 next:
   question: "Plandan sapma tutarı (KÜPST) nasıl hesaplanır?"
-  href: "/tr/rehber/kupst-nedir/"
+  href: "/tr/hesapla/kupst/"
 examples:
   hour:
     kind: imbalance
@@ -85,7 +85,7 @@ Sattığınızdan fazla üretirseniz pozitif dengesizlik doğar. Sistem fazla el
 
 ## Dengesizlik ile KÜPST arasındaki fark nedir? {% #kupst-farki %}
 
-İki kalem aynı üretim sayacına bakar ama ayrı taahhüdü ölçer. Dengesizlik piyasadaki net satışınıza, KÜPST ise TEİAŞ'a bildirdiğiniz beklenen üretim planına bakar. Talimatlar ikisinde de sayılır. Birini düzeltince öteki kendiliğinden silinmez. Santral türüne göre tolerans ve katsayılar [KÜPST rehberinde](/tr/rehber/kupst-nedir/#oranlar) ayrıntılı yer alır.
+İki kalem aynı üretim sayacına bakar ama ayrı taahhüdü ölçer. Dengesizlik piyasadaki net satışınıza, KÜPST ise TEİAŞ'a bildirdiğiniz beklenen üretim planına bakar. Talimatlar ikisinde de sayılır. Birini düzeltince öteki kendiliğinden silinmez. Santral türüne göre tolerans ve katsayılar [KÜPST rehberinde](/tr/hesapla/kupst/#oranlar) ayrıntılı yer alır.
 
 | Konu | Enerji dengesizliği | KÜPST |
 | --- | --- | --- |

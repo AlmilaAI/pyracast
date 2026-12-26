@@ -5,6 +5,8 @@
         "tests/**/*.spec.ts",
         "content-tools/*.test.ts",
         "content-tools/market-register.ts",
+        "src/features/public-site/instruments/case-actions.tsx",
+        "src/features/public-site/instruments/step-rows.tsx",
         "integration/**/*.spec.ts",
         "production-tests/**/*.spec.ts",
         "testing/coverage-reporter.ts",

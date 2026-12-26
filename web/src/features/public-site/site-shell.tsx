@@ -1,3 +1,5 @@
+import { kupstPath } from "@/lib/content/paths";
+import { tryRequestBundle } from "@/lib/content/request";
 import type { ReactNode } from "react";
 import { signUpPath } from "@/lib/chosen-plant";
 import {
@@ -16,7 +18,7 @@ export function SiteShell({
     language,
     page = "home",
     languageHref,
-    adaptiveSurface = false,
+    adaptiveSurface = page === "guide" || page === "guideIndex",
     children,
 }: {
     language: PublicLanguage;
@@ -34,7 +36,9 @@ export function SiteShell({
             {language === "tr" && (
                 <>
                     <a href={marketPages.guideIndex.path}>Rehberler</a>
-                    <a href={marketPages.kupstCalculator.path}>KÜPST hesapla</a>
+                    {tryRequestBundle()?.articles.some(
+                        ({ meta }) => meta.path === kupstPath,
+                    ) && <a href={kupstPath}>KÜPST hesapla</a>}
                 </>
             )}
             <a href={publicPath(language, "contact")}>{copy.contact}</a>
@@ -48,17 +52,12 @@ export function SiteShell({
     const switchHref =
         languageHref ??
         `${publicPath(other, page === "guide" ? "home" : page)}?language=${other}`;
-    const isAdaptive =
-        adaptiveSurface ||
-        page === "guide" ||
-        page === "guideIndex" ||
-        page === "kupstCalculator";
 
     return (
         <div
             className={styles.site}
             data-page={page}
-            data-surface={isAdaptive ? "adaptive" : undefined}
+            data-surface={adaptiveSurface ? "adaptive" : undefined}
         >
             <a className={styles.skipLink} href="#main-content">
                 {copy.skip}

@@ -1,3 +1,4 @@
+import { kupstPath, legacyKupstPath } from "@/lib/content/paths";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { ZodError } from "zod";
@@ -25,7 +26,6 @@ const staticAppPaths = new Set([
     "/tr/terms/",
     "/tr/data-processing/",
     "/tr/contact/",
-    "/tr/hesapla/kupst/",
     "/tr/rehber/",
 ]);
 
@@ -219,7 +219,8 @@ export function buildContentBundle(
             hashIndex >= 0 ? link.href.slice(0, hashIndex) : link.href;
         const hash =
             hashIndex >= 0 ? link.href.slice(hashIndex + 1) : undefined;
-        const target = rawPath || link.from;
+        const target =
+            rawPath === legacyKupstPath ? kupstPath : rawPath || link.from;
         const knownMedia =
             target.startsWith("/content-media/") &&
             mediaFiles.has(target.slice("/content-media/".length));
@@ -231,9 +232,9 @@ export function buildContentBundle(
                 message: `Broken internal link "${link.href}"; link to an existing guide or app page`,
             });
         } else if (hash !== undefined) {
-            const validAnchor = byPath.has(target)
-                ? Boolean(hash && sectionIds.get(target)?.has(hash))
-                : hash === "main-content";
+            const validAnchor =
+                hash === "main-content" ||
+                Boolean(sectionIds.get(target)?.has(hash));
             if (!validAnchor) {
                 const known = [...(sectionIds.get(target) ?? [])]
                     .map((id) => `#${id}`)

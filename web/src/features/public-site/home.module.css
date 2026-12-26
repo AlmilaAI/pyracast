@@ -170,8 +170,8 @@
     margin-top: var(--space-3);
     font-size: 0.94rem;
 }
-.home .action,
-.home .fallback {
+.action,
+.fallback {
     display: inline-flex;
     align-items: center;
     gap: var(--space-6);
@@ -183,8 +183,8 @@
     background: var(--forest);
     color: var(--white);
 }
-.home .action:hover,
-.home .fallback:hover {
+.action:hover,
+.fallback:hover {
     color: var(--white);
     background: var(--teal-729);
 }
@@ -214,7 +214,7 @@
 .close .selected ~ small {
     display: none;
 }
-.home .fallback {
+.fallback {
     display: none;
 }
 .instrument {
@@ -350,6 +350,8 @@
 }
 .axis input,
 .chart input {
+    top: auto;
+    right: auto;
     appearance: none;
     position: absolute;
     bottom: calc(20% - 9px);
@@ -880,12 +882,12 @@
         --strip: 0px;
     }
     .home .instrument,
-    .home .search,
+    .search,
     .home .choices,
     .chart input {
         display: none;
     }
-    .home .fallback {
+    .fallback {
         display: inline-flex;
     }
     .opening:has(.canvas) .lead {

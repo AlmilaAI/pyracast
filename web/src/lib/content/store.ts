@@ -1,3 +1,4 @@
+import { legacyKupstPath, kupstPath } from "./paths";
 import {
     existsSync,
     lstatSync,
@@ -115,7 +116,12 @@ export function readBundle(root: string = defaultContentRoot()): ContentBundle {
             throw new Error(
                 `Incompatible or incomplete content bundle at ${file}`,
             );
-        const bundle: ContentBundle = { ...parsed, version };
+        const articles = parsed.articles.map((article) =>
+            article.meta.path === legacyKupstPath
+                ? { ...article, meta: { ...article.meta, path: kupstPath } }
+                : article,
+        );
+        const bundle: ContentBundle = { ...parsed, version, articles };
         lastGood = { root, file, stamp, bundle };
         return bundle;
     } catch (error) {
@@ -295,6 +301,7 @@ function blockToPlain(
                 imbalanceInput,
             );
         case "sources":
+        case "instrument":
             return "";
     }
 }

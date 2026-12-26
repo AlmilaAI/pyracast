@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { PricedDay } from "./hour-cost";
 import { comparison, type Scenario } from "./hour-comparison";
+import { CaseChips } from "./instruments/case-chips";
 import home from "./home.module.css";
 
 const options = [
@@ -23,7 +24,7 @@ const mwh = new Intl.NumberFormat("tr-TR", {
 const energyScale = 8;
 const pct = (value: number) => value * 100 + "%";
 
-export function PriceExample({ day, href }: { day: PricedDay; href: string }) {
+export function PriceExample({ day, href }: { day: PricedDay; href?: string }) {
     const [scenario, choose] = useState<Scenario>("short");
     const result = comparison(day, scenario);
     const { rows } = result;
@@ -35,18 +36,13 @@ export function PriceExample({ day, href }: { day: PricedDay; href: string }) {
         selected: Scenario,
     ) {
         return (
-            <div className={home.choices} role="group" aria-label={name}>
-                {items.map(([key, label]) => (
-                    <button
-                        key={key}
-                        type="button"
-                        aria-pressed={key === selected}
-                        onClick={() => choose(key)}
-                    >
-                        {label}
-                    </button>
-                ))}
-            </div>
+            <CaseChips
+                className={home.choices}
+                label={name}
+                cases={items.map(([id, label]) => ({ id, label }))}
+                selected={selected}
+                onSelect={choose}
+            />
         );
     }
 
@@ -188,7 +184,11 @@ export function PriceExample({ day, href }: { day: PricedDay; href: string }) {
                         adına satıyor. Tutarlar o günün EPİAŞ fiyatları ve
                         kurallarıyla hesaplandı; tam TL’ye yuvarlandı.
                     </p>
-                    <a href={href}>Kendi saatiniz için KÜPST hesaplayın ↗</a>
+                    {href && (
+                        <a href={href}>
+                            Kendi saatiniz için KÜPST hesaplayın ↗
+                        </a>
+                    )}
                 </div>
             </div>
         </section>

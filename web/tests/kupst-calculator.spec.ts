@@ -5,10 +5,15 @@ import { marketPages } from "../src/lib/public-metadata";
 
 const bundle = readBundle();
 const guide = bundle.articles.find((a) => a.meta.slug === "kupst-nedir")!.meta;
-const { kupstCalculator: calculator, guideIndex } = marketPages;
-const total = (page: Page) => page.locator("form output");
+const { guideIndex } = marketPages;
+const calculator = guide;
+const total = (page: Page) => page.locator("#gunluk-hesap form output");
+const calculatorForm = (page: Page) =>
+    page.getByRole("form", { name: "KÜPST hesaplama bilgileri" });
 const field = (page: Page, name: string) =>
-    page.getByRole("textbox", { name, exact: true });
+    calculatorForm(page).getByRole("textbox", { name, exact: true });
+const example = (page: Page) =>
+    page.getByRole("form", { name: "Kendi saatinizi hesaplayın" });
 
 test("the guide keeps the two hourly calculations independent and distinct", async ({
     page,
@@ -61,9 +66,7 @@ test("the contents menu closes on blur and reaches sections by keyboard", async 
         .press("Enter");
     await expect(page).toHaveURL(guide.path + "#hangi-plan");
     await expect(page.locator("#hangi-plan h2")).toBeInViewport();
-    await expect(
-        page.locator("#hesapla").getByLabel("Net üretim (MWh)"),
-    ).toBeEditable();
+    await expect(example(page).getByLabel("Net üretim (MWh)")).toBeEditable();
     const menu = page.getByRole("navigation", { name: "Rehber menüsü" });
     const details = menu.locator("details");
     const summary = details.locator("summary");
@@ -125,9 +128,7 @@ test("the calculator box does not jump when scripts take over", async ({
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(guide.path);
-    await expect(
-        page.locator("#hesapla").getByLabel("Net üretim (MWh)"),
-    ).toBeEditable();
+    await expect(example(page).getByLabel("Net üretim (MWh)")).toBeEditable();
     const after = await measure(page);
     expect(Math.abs(after.output - before.output)).toBeLessThanOrEqual(4);
     expect(Math.abs(after.section - before.section)).toBeLessThanOrEqual(4);
@@ -137,26 +138,31 @@ test("the calculator shows every step of an hour and sends nothing", async ({
     page,
 }) => {
     await page.goto(calculator.path);
+    await page.locator("#gunluk-hesap > summary").click();
     await page.waitForLoadState("networkidle");
     const requests: string[] = [];
     page.on("request", (request) => requests.push(request.url()));
-    await page.getByLabel("Tarih", { exact: true }).fill("2027-01-01");
+    await calculatorForm(page)
+        .getByLabel("Tarih", { exact: true })
+        .fill("2027-01-01");
     await expect(total(page)).toHaveText(/^45,00\sTL$/);
     await field(page, "PTF (TL/MWh)").fill("2.500,00");
     await expect(total(page)).toHaveText(/^150,00\sTL$/);
-    const steps = page.locator("form ol > li");
+    const steps = page.locator("#gunluk-hesap form ol > li");
     await expect(steps).toHaveCount(5);
     await expect(steps.nth(3)).toContainText("750; 2.500; 400");
     await expect(steps.nth(3).getByRole("link")).toHaveAttribute(
         "href",
         /20250121-3\.htm$/,
     );
-    await page.getByLabel(/en az 30 arıza/).check();
+    await calculatorForm(page)
+        .getByLabel(/en az 30 arıza/)
+        .check();
     await expect(total(page)).toHaveText(/^240,00\sTL$/);
-    await page
+    await calculatorForm(page)
         .getByLabel("Santral türü")
         .selectOption("Lisanssız GES, iletimden bağlı");
-    await expect(page.getByLabel(/arıza kaydı/)).toHaveCount(0);
+    await expect(calculatorForm(page).getByLabel(/arıza kaydı/)).toHaveCount(0);
     await field(page, "Üretim (MWh)").fill("9");
     await expect(steps.nth(2)).toContainText("tolerans içinde");
     await expect(total(page)).toHaveText(/^0,00\sTL$/);
@@ -170,6 +176,7 @@ test("the calculator refuses unclear numbers and calculates a pasted day", async
 }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(calculator.path);
+    await page.locator("#gunluk-hesap > summary").click();
     const price = field(page, "PTF (TL/MWh)");
     await price.fill("2.500");
     await expect(price).toHaveAccessibleDescription(/Nokta binlik mi/);
@@ -177,7 +184,7 @@ test("the calculator refuses unclear numbers and calculates a pasted day", async
     await price.fill("2500");
     await expect(total(page)).toHaveText(/^150,00\sTL$/);
 
-    const day = page.getByLabel("Tarih", { exact: true });
+    const day = calculatorForm(page).getByLabel("Tarih", { exact: true });
     await day.fill("2026-10-31");
     await expect(day).toHaveAccessibleDescription(
         /1 Kasım 2026 – 31 Aralık 2027 arasındaki günleri kapsar/,
@@ -185,8 +192,8 @@ test("the calculator refuses unclear numbers and calculates a pasted day", async
     await expect(total(page)).toHaveCount(0);
     await day.fill("2027-01-01");
 
-    await page.getByLabel("Tüm gün").check();
-    const sheet = page.getByLabel("Saatlik veriler");
+    await calculatorForm(page).getByLabel("Tüm gün").check();
+    const sheet = calculatorForm(page).getByLabel("Saatlik veriler");
     await sheet.fill("10\t8\t600");
     await expect(sheet).toHaveAccessibleDescription(
         /^1\. satır: Her satırda dört sütun/,
@@ -196,12 +203,18 @@ test("the calculator refuses unclear numbers and calculates a pasted day", async
         hour === 9 || hour === 10 ? "10\t8\t600\t400" : night,
     );
     await sheet.fill(rows.slice(0, 23).join("\n"));
-    await expect(page.locator("form")).toContainText("Ara toplam (23 saat)");
-    await expect(page.locator("form")).not.toContainText("Günlük toplam KÜPST");
+    await expect(page.locator("#gunluk-hesap form")).toContainText(
+        "Ara toplam (23 saat)",
+    );
+    await expect(page.locator("#gunluk-hesap form")).not.toContainText(
+        "Günlük toplam KÜPST",
+    );
     await sheet.fill(rows.join("\n"));
-    await expect(page.locator("form")).toContainText("Günlük toplam KÜPST");
+    await expect(page.locator("#gunluk-hesap form")).toContainText(
+        "Günlük toplam KÜPST",
+    );
     await expect(total(page)).toHaveText(/^90,00\sTL$/);
-    const hours = page.locator("form details");
+    const hours = page.locator("#gunluk-hesap form details");
     await expect(hours).toHaveCount(24);
     await hours.nth(9).locator("summary").click();
     await expect(hours.nth(9)).toContainText("09:00–10:00");
@@ -214,6 +227,7 @@ test("the calculator accepts spreadsheet labels and explains invalid readings", 
     page,
 }) => {
     await page.goto(calculator.path);
+    await page.locator("#gunluk-hesap > summary").click();
     const plan = field(page, "Beklenen üretim (MWh)");
     const price = field(page, "PTF (TL/MWh)");
     await expect(plan).toBeEditable();
@@ -227,7 +241,7 @@ test("the calculator accepts spreadsheet labels and explains invalid readings", 
     await price.fill("1.250.000");
     await expect(total(page)).toHaveText(/^75.000,00\sTL$/);
 
-    await page
+    await calculatorForm(page)
         .getByLabel("Santral türü")
         .selectOption("unlicensedTransmission");
     const production = field(page, "Üretim (MWh)");
@@ -235,12 +249,14 @@ test("the calculator accepts spreadsheet labels and explains invalid readings", 
     await expect(production).toHaveAccessibleDescription(
         "Üretim sıfırdan küçük olamaz.",
     );
-    await page.getByLabel("Santral türü").selectOption("licensed");
+    await calculatorForm(page)
+        .getByLabel("Santral türü")
+        .selectOption("licensed");
     await expect(field(page, "Net üretim (MWh)")).toHaveValue("-1");
     await expect(total(page)).toHaveText(/^637.500,00\sTL$/);
 
-    await page.getByLabel("Tüm gün").check();
-    const sheet = page.getByLabel("Saatlik veriler");
+    await calculatorForm(page).getByLabel("Tüm gün").check();
+    const sheet = calculatorForm(page).getByLabel("Saatlik veriler");
     const heading = "Plan;Üretim;PTF;SMF";
     await sheet.fill(heading);
     await expect(sheet).toHaveAccessibleDescription("Değer girin.");

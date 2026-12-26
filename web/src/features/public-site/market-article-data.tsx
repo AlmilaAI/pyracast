@@ -1,17 +1,24 @@
 import type { GuideArticle } from "@/lib/content/blocks";
 import { articleLocalData, withFigures } from "@/lib/content/figures";
 import type { RuleData, RuleSource } from "@/lib/market-rules";
-import { previewImage, siteName, siteOrigin } from "@/lib/public-metadata";
+import {
+    guideListPath,
+    previewImage,
+    siteName,
+    siteOrigin,
+} from "@/lib/public-metadata";
 import { StructuredData } from "./structured-data";
 
 export function MarketArticleData({
     article,
     ruleData,
     day,
+    breadcrumbs,
 }: {
     article: GuideArticle;
     ruleData: RuleData;
     day: string;
+    breadcrumbs?: boolean;
 }) {
     const { language, path, published, updated, cover, sources } = article.meta;
     const localData = articleLocalData(article.meta);
@@ -37,21 +44,43 @@ export function MarketArticleData({
             name: source.title,
             url: source.url,
         }));
+    const articleData = {
+        "@type": "Article",
+        headline,
+        description,
+        inLanguage: language,
+        url: `${siteOrigin}${path}`,
+        image: `${siteOrigin}${image.url}`,
+        datePublished: published,
+        dateModified: updated,
+        author: organization,
+        publisher: organization,
+        ...(citation.length > 0 ? { citation } : {}),
+    };
+    const breadcrumbData = {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+            {
+                "@type": "ListItem",
+                position: 1,
+                name: "Rehberler",
+                item: siteOrigin + guideListPath,
+            },
+            {
+                "@type": "ListItem",
+                position: 2,
+                name: headline,
+                item: siteOrigin + path,
+            },
+        ],
+    };
     return (
         <StructuredData
-            data={{
-                "@type": "Article",
-                headline,
-                description,
-                inLanguage: language,
-                url: `${siteOrigin}${path}`,
-                image: `${siteOrigin}${image.url}`,
-                datePublished: published,
-                dateModified: updated,
-                author: organization,
-                publisher: organization,
-                ...(citation.length > 0 ? { citation } : {}),
-            }}
+            data={
+                breadcrumbs
+                    ? { "@graph": [articleData, breadcrumbData] }
+                    : articleData
+            }
         />
     );
 }

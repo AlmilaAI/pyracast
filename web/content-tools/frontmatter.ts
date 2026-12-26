@@ -1,3 +1,4 @@
+import { guidePath } from "@/lib/content/paths";
 import YAML, { LineCounter, isMap, isNode, isSeq } from "yaml";
 import { z } from "zod";
 import type { ContentIssue, GuideMeta } from "@/lib/content/blocks";
@@ -13,6 +14,8 @@ const dataKey = /^[a-zA-Z][a-zA-Z0-9_]*$/;
 const frontmatterSchema = z
     .object({
         title: z.string().trim().min(1),
+        heading: z.string().trim().min(1).optional(),
+        headingAccent: z.string().trim().min(1).optional(),
         description: z.string().trim().min(1),
         market: z.literal("TR"),
         language: z.literal("tr"),
@@ -180,6 +183,9 @@ export function parseFrontmatter(
     };
     checkProse(fm.title, lineOf(["title"]), local);
     checkProse(fm.description, lineOf(["description"]), local);
+    if (fm.heading) checkProse(fm.heading, lineOf(["heading"]), local);
+    if (fm.headingAccent)
+        checkProse(fm.headingAccent, lineOf(["headingAccent"]), local);
     if (fm.topic) checkProse(fm.topic.title, lineOf(["topic", "title"]), local);
     const questionLines: number[] = [];
     (fm.questions ?? []).forEach((q, idx) => {
@@ -197,7 +203,7 @@ export function parseFrontmatter(
         links.push({ href: fm.next.href, line: lineOf(["next", "href"]) });
     }
     return {
-        meta: { ...fm, slug, path: `/tr/rehber/${slug}/` },
+        meta: { ...fm, slug, path: guidePath(slug) },
         links,
         coverLine: lineOf(["cover", "url"]),
         questionLines,

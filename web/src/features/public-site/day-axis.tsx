@@ -1,6 +1,12 @@
 import { useMemo } from "react";
 import { clock, type SolarDay } from "./solar";
+import { ClockDigits } from "./instruments/clock-digits";
+import { DragRange } from "./instruments/drag-range";
+import { linearScale, svgPoints } from "./instruments/drawing";
 import styles from "./home.module.css";
+
+const timelineScale = linearScale([0, 1440], [0, 100]);
+const outputScale = linearScale([0, 10], [100, 0]);
 
 export function DayAxis({
     tr,
@@ -45,15 +51,15 @@ export function DayAxis({
           format(total, 1) +
           " MWh"
         : format(day.hours[hour]![mode], 2) + " MWh";
-    const percent = (minute: number) => (minute / 1440) * 100 + "%";
+    const percent = (minute: number) => timelineScale(minute) + "%";
     const points = useMemo(
         () =>
-            day.curve
-                .map(
-                    (value, i) =>
-                        i * 5 + "," + (100 - value[mode] * 10).toFixed(1),
-                )
-                .join(" "),
+            svgPoints(
+                day.curve.map((value, i) => [
+                    i * 5,
+                    Number(outputScale(value[mode]).toFixed(1)),
+                ]),
+            ),
         [day, mode],
     );
     const time = clock(minute);
@@ -68,7 +74,7 @@ export function DayAxis({
             <div className={styles.console}>
                 <div className={styles.reading}>
                     <strong>{place}</strong>
-                    <time>{time}</time>
+                    <ClockDigits value={time} />
                     <button
                         type="button"
                         aria-pressed={live}
@@ -132,9 +138,8 @@ export function DayAxis({
                             />
                         </div>
                     </div>
-                    <input
-                        type="range"
-                        aria-label={
+                    <DragRange
+                        label={
                             tr
                                 ? "Örnek santralin yerel saati"
                                 : "Local time at example plant"
@@ -142,8 +147,8 @@ export function DayAxis({
                         min={0}
                         max={1439}
                         value={minute}
-                        aria-valuetext={time + ", " + reading}
-                        onChange={(event) => seek(event.target.valueAsNumber)}
+                        valueText={time + ", " + reading}
+                        onChange={seek}
                     />
                     <div aria-hidden="true" className={styles.hours}>
                         {[

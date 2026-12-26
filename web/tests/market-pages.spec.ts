@@ -28,16 +28,16 @@ const allGuides = bundle.articles.map(({ meta }) => ({
         articleLocalData(meta),
     ),
 }));
-const { kupstCalculator: calculator } = marketPages;
+const calculator = guide;
 const guideIndex = {
     ...marketPages.guideIndex,
     updated: latestGuideUpdate(bundle.articles, marketPages.guideIndex.updated),
 };
-const pages = [guideIndex, ...allGuides, calculator];
+const pages = [guideIndex, ...allGuides];
 const englishBrowser = { "Accept-Language": "en-US,en;q=0.9" };
 const plainSpaces = (text: string) => text.replaceAll("\u00a0", " ");
 const field = (page: Page, name: string) =>
-    page.getByRole("textbox", { name, exact: true });
+    page.locator("#gunluk-hesap").getByRole("textbox", { name, exact: true });
 
 test("a market page exists in its own language only", async ({ request }) => {
     const xml = await (await request.get("/sitemap.xml")).text();
@@ -165,7 +165,9 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     await expect(
         calculation.getByRole("link", { name: /14907 sayılı/ }),
     ).toHaveAttribute("href", /resmigazete.gov.tr\/.*pdf$/);
-    await expect(main.locator(`a[href="${calculator.path}"]`)).toBeVisible();
+    await expect(
+        main.locator(`a[href="${calculator.path}#hesapla"]`),
+    ).toBeVisible();
     const schema = await page
         .locator('script[type="application/ld+json"]')
         .textContent();
@@ -218,12 +220,17 @@ test("without scripts the figures and calculators show fixed examples without ed
         await page.goto(guide.path);
         const example = page.locator("#hesapla");
         await expect(example).toContainText("Örnek hesap");
-        await expect(example.locator("output")).toHaveText(/^45,00\sTL$/);
+        await expect(example.locator("output:visible")).toHaveText(
+            /^45,00\sTL$/,
+        );
         await expect(
             page.locator("main :is(input, select, textarea)"),
         ).toHaveCount(0);
-        await example.getByText("Hesap adımları").click();
-        await expect(example.getByRole("list")).toBeVisible();
+        await example
+            .getByText("Hesap adımları", { exact: true })
+            .first()
+            .click();
+        await expect(example.getByRole("list").first()).toBeVisible();
         await expect(
             page.getByRole("img", {
                 name: /Beklenen üretim 10\sMWh.*%8.*9,2–10,8\sMWh.*2\sMWh.*1,2\sMWh/,
@@ -239,13 +246,6 @@ test("without scripts the figures and calculators show fixed examples without ed
                 name: /Saat 14:00.*13:00.*Talimat veya kısıt yoksa.*13:30.*30 dakika.*KGÜP güncellenmez/,
             }),
         ).toContainText("13:30");
-
-        await page.goto(calculator.path);
-        await expect(page.locator("main")).toContainText("Örnek hesap");
-        await expect(page.locator("main output")).toHaveText(/^45,00\sTL$/);
-        await expect(
-            page.locator("main :is(input, select, textarea)"),
-        ).toHaveCount(0);
     } finally {
         await context.close();
     }
@@ -257,7 +257,7 @@ test("the guide, index and calculator fit light and dark viewports (320, 390, 12
     test.slow();
     for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 844 });
-        for (const path of [guide.path, guideIndex.path, calculator.path]) {
+        for (const path of [guide.path, guideIndex.path]) {
             await page.goto(path);
             expect(
                 await page.evaluate(
@@ -273,7 +273,7 @@ test("the guide, index and calculator fit light and dark viewports (320, 390, 12
 
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
     await page.setViewportSize({ width: 320, height: 844 });
-    for (const path of [guide.path, guideIndex.path, calculator.path]) {
+    for (const path of [guide.path, guideIndex.path]) {
         await page.goto(path);
         await page.evaluate(() => {
             document.styleSheets[0]!.insertRule(":root { font-size: 200% }");
@@ -285,13 +285,14 @@ test("the guide, index and calculator fit light and dark viewports (320, 390, 12
             await expect(page.getByRole("table")).toBeVisible();
         }
         if (path === calculator.path) {
+            await page.locator("#gunluk-hesap > summary").click();
             await field(page, "PTF (TL/MWh)").fill("2450,50");
             const metrics = await page.evaluate(() => ({
                 bg: getComputedStyle(document.querySelector("[data-page]")!)
                     .backgroundColor,
                 boxes: [
                     ...document.querySelectorAll<HTMLInputElement>(
-                        'form input[type="text"]',
+                        '#gunluk-hesap form input[type="text"]',
                     ),
                 ].map((el) => ({
                     top: el.getBoundingClientRect().top,
@@ -316,21 +317,13 @@ test("the guide, index and calculator fit light and dark viewports (320, 390, 12
         for (const [path, expectedPage] of [
             [guide.path, "guide"],
             [guideIndex.path, "guideIndex"],
-            [calculator.path, "kupstCalculator"],
         ] as const) {
             await page.goto(path);
             await expect(
                 page.locator(`[data-page="${expectedPage}"]`),
             ).toHaveCount(1);
-            if (path === guide.path) {
-                const input = page
-                    .getByRole("form", { name: "Kendi saatinizi hesaplayın" })
-                    .getByLabel("Net üretim (MWh)");
-                await input.fill("x");
-                expect(await accessibilityViolations(page)).toEqual([]);
-                await input.fill("8");
-            }
             if (path === calculator.path) {
+                await page.locator("#gunluk-hesap > summary").click();
                 const price = field(page, "PTF (TL/MWh)");
                 await price.fill("2.500");
                 expect(await accessibilityViolations(page)).toEqual([]);

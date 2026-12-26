@@ -1,3 +1,5 @@
+import { findImpact } from "./find-impact";
+import { parseRuleData } from "./rules-schema";
 import assert from "node:assert/strict";
 import {
     cpSync,
@@ -617,5 +619,114 @@ await test("a withdrawn guide, a broken rules file, and an absent question ancho
         assert.equal(brokenFile.issues[0]?.code, "invalid-rules");
     } finally {
         rmSync(root, { recursive: true, force: true });
+    }
+});
+
+await test("the content package accepts each reserved instrument and rejects unknown, misplaced and duplicate blocks", () => {
+    const frontmatter = `---
+title: "Üretim planı"
+heading: "Kapılar kapanmadan"
+headingAccent: "planı güncelleyin"
+description: "Güneş santralinin planını bildirdiği saat."
+market: TR
+language: tr
+published: "2026-12-26"
+updated: "2026-12-26"
+checked: "2026-12-26"
+sources: [consolidatedDuy]
+---
+
+Üretim planını {rule:plan.firstNotice} sonrasında güncelleyin.
+
+## Hesap {% #hesapla role="exercise" %}
+
+`;
+    const compile = (slug: string, text: string) =>
+        compileArticle(
+            `TR/tr/${slug}.md`,
+            slug,
+            frontmatter + text,
+            ruleData,
+            checkDay,
+        );
+    for (const [slug, name, url] of [
+        ["kupst-nedir", "kupst-instrument", "/tr/hesapla/kupst/"],
+        [
+            "enerji-dengesizligi",
+            "imbalance-instrument",
+            "/tr/rehber/enerji-dengesizligi/",
+        ],
+        ["kgup", "kgup-instrument", "/tr/rehber/kgup/"],
+    ]) {
+        const result = compile(slug!, `{% ${name} /%}`);
+        assert.deepEqual(result.issues, []);
+        assert.equal(result.article?.meta.path, url);
+        assert.equal(result.article?.meta.headingAccent, "planı güncelleyin");
+        assert.deepEqual(result.article?.exercise?.blocks, [
+            { tag: "instrument", name },
+        ]);
+        const impact = findImpact(
+            {
+                schemaVersion: 1,
+                version: "test",
+                articles: [result.article],
+                ruleData,
+            },
+            { rule: "market.dayAheadOfferClose" },
+        );
+        assert.deepEqual(impact.calculators, [
+            { title: "Üretim planı", path: url, embedded: true },
+        ]);
+    }
+    const incompleteRules = { ...ruleData.rules };
+    delete incompleteRules["imbalance.k.deficit"];
+    const missingRule = compileArticle(
+        "TR/tr/enerji-dengesizligi.md",
+        "enerji-dengesizligi",
+        frontmatter + "{% imbalance-instrument /%}",
+        { ...ruleData, rules: incompleteRules },
+        checkDay,
+    );
+    assert.ok(
+        missingRule.issues.some(
+            ({ code, message }) =>
+                code === "unknown-rule" &&
+                message.includes("imbalance.k.deficit"),
+        ),
+    );
+    for (const [slug, block, issue] of [
+        ["kgup", "{% future-instrument /%}", "tag-undefined"],
+        ["kgup", "{% kupst-instrument /%}", "instrument-placement"],
+        [
+            "kgup",
+            "{% kgup-instrument /%}\n\n{% kgup-instrument /%}",
+            "instrument-placement",
+        ],
+        ["kgup", '{% kgup-instrument value="oops" /%}', "invalid-attribute"],
+    ]) {
+        const result = compile(slug!, block!);
+        assert.equal(result.article, null);
+        assert.ok(result.issues.some(({ code }) => code === issue));
+    }
+});
+
+await test("the rule register rejects a clock outside the local day or between minutes", () => {
+    const raw = JSON.parse(
+        readFileSync(path.join(repoContentDir, "rules/TR/rules.json"), "utf8"),
+    );
+    const rule = raw.rules["plan.firstNotice"][0];
+    for (const value of [-1, 0.5, 1440]) {
+        rule.value = value;
+        assert.throws(
+            () => parseRuleData(raw),
+            /clockMinutes must be whole minutes from 0 through 1439/,
+        );
+    }
+    for (const value of [0, 1439]) {
+        rule.value = value;
+        assert.equal(
+            parseRuleData(raw).rules["plan.firstNotice"]?.[0].value,
+            value,
+        );
     }
 });

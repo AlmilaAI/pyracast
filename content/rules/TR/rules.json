@@ -1,6 +1,36 @@
 {
     "market": "TR",
     "sources": {
+        "epiasDayAheadProcess": {
+            "title": "EPİAŞ Gün Öncesi Piyasası süreçleri",
+            "url": "https://www.epias.com.tr/gun-oncesi-piyasasi/surecler/",
+            "readOn": "2026-12-27"
+        },
+        "epiasBilateral": {
+            "title": "EPİAŞ İkili Anlaşmalar",
+            "url": "https://www.epias.com.tr/uzlastirma/ikili-anlasmalar/",
+            "readOn": "2026-12-27"
+        },
+        "epiasIntradayProcess": {
+            "title": "EPİAŞ Gün İçi Piyasası süreçleri",
+            "url": "https://www.epias.com.tr/gun-ici-piyasasi/surecler/",
+            "readOn": "2026-12-27"
+        },
+        "epiasClock2016": {
+            "title": "EPİAŞ Gün Öncesi Piyasası ve ikili anlaşma bildirim süreçleri (30 Ekim 2016)",
+            "url": "https://www.epias.com.tr/tum-duyurular/piyasa-duyurulari/elektrik/gop/gun-oncesi-piyasasi-ve-ikili-anlasma-bildirim-sureclerin-yeniden-belirlenmesi-hk/",
+            "readOn": "2026-12-27"
+        },
+        "originalDuy": {
+            "title": "Elektrik Piyasası Dengeleme ve Uzlaştırma Yönetmeliği (Resmî Gazete 14.04.2009, 27200)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2009/04/20090414-48.htm",
+            "readOn": "2026-12-27"
+        },
+        "amendmentOctober2009": {
+            "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 01.10.2009, 27363)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2009/10/20091001-1.htm",
+            "readOn": "2026-12-27"
+        },
         "consolidatedDuy": {
             "title": "Elektrik Piyasası Dengeleme ve Uzlaştırma Yönetmeliği (güncel metin)",
             "url": "https://www.mevzuat.gov.tr/File/GeneratePdf?mevzuatNo=12985&mevzuatTertip=5&mevzuatTur=KurumVeKurulusYonetmeligi",
@@ -312,6 +342,158 @@
                 "article": "madde 2/1 (e), geçici madde 1"
             }
         ],
+        "market.dayAheadOfferClose": [
+            {
+                "value": 750,
+                "unit": "clockMinutes",
+                "appliesTo": "GÖP teklif bildirimi",
+                "validFrom": "2026-10-18",
+                "source": "epiasDayAheadProcess",
+                "article": "süreç adımları",
+                "also": [
+                    {
+                        "source": "consolidatedDuy",
+                        "article": "madde 50/1 (b), 57/1 ve geçici madde 36"
+                    },
+                    {
+                        "source": "epiasClock2016",
+                        "article": "Teklif Bildirimi"
+                    }
+                ]
+            }
+        ],
+        "market.dayAheadFinalPrices": [
+            {
+                "value": 840,
+                "unit": "clockMinutes",
+                "appliesTo": "GÖP kesin sonuçları",
+                "validFrom": "2009-12-01",
+                "source": "epiasDayAheadProcess",
+                "article": "süreç adımları",
+                "also": [
+                    {
+                        "source": "originalDuy",
+                        "article": "madde 50/1 (e) ve 68/1"
+                    },
+                    {
+                        "source": "amendmentOctober2009",
+                        "article": "madde 1 (Yönetmelik geçici madde 3)"
+                    }
+                ]
+            }
+        ],
+        "plan.firstNotice": [
+            {
+                "value": 930,
+                "unit": "clockMinutes",
+                "appliesTo": "KGÜP ve EAK bildirimi",
+                "validFrom": "2025-01-01",
+                "source": "consolidatedDuy",
+                "article": "madde 68/1 (a), 69/1 ve 69/A-1",
+                "also": [
+                    {
+                        "source": "amendment2024",
+                        "article": "madde 17, 18 ve 30"
+                    },
+                    {
+                        "source": "amendmentDecember2025",
+                        "article": "madde 8 (Yönetmelik 69/A-1)"
+                    }
+                ]
+            }
+        ],
+        "plan.firstNoticeWithoutAccess": [
+            {
+                "value": 870,
+                "unit": "clockMinutes",
+                "appliesTo": "PYS erişimi olmayan katılımcının BYTM'ye KGÜP ve EAK bildirimi",
+                "validFrom": "2025-01-01",
+                "source": "consolidatedDuy",
+                "article": "madde 69/1",
+                "also": [
+                    {
+                        "source": "amendment2024",
+                        "article": "madde 18 ve 30"
+                    }
+                ]
+            }
+        ],
+        "market.bilateralNoticeClose": [
+            {
+                "value": 1020,
+                "unit": "clockMinutes",
+                "appliesTo": "Uzlaştırmaya esas ikili anlaşma bildirimi",
+                "validFrom": "2026-10-18",
+                "source": "epiasBilateral",
+                "article": "bildirim süresi",
+                "also": [
+                    {
+                        "source": "consolidatedDuy",
+                        "article": "madde 88/1, 89/1 ve geçici madde 36"
+                    },
+                    {
+                        "source": "epiasClock2016",
+                        "article": "İkili Anlaşma Bildirimi"
+                    }
+                ]
+            }
+        ],
+        "balancing.instructionsFrom": [
+            {
+                "value": 1020,
+                "unit": "clockMinutes",
+                "appliesTo": "DGP talimatlarının verilmeye başlaması",
+                "validFrom": "2009-12-01",
+                "source": "consolidatedDuy",
+                "article": "madde 68/1 (ç)",
+                "also": [
+                    {
+                        "source": "originalDuy",
+                        "article": "madde 68/1 (ç)"
+                    },
+                    {
+                        "source": "amendmentOctober2009",
+                        "article": "madde 1 (Yönetmelik geçici madde 3)"
+                    }
+                ]
+            }
+        ],
+        "market.intradayOpen": [
+            {
+                "value": 1080,
+                "unit": "clockMinutes",
+                "appliesTo": "GİP'te ertesi günün işleme açılması",
+                "validFrom": "2015-07-01",
+                "source": "consolidatedDuy",
+                "article": "madde 66/B-1 (b) ve 66/E-1",
+                "also": [
+                    {
+                        "source": "amendmentMarch2015",
+                        "article": "madde 30 ve 73"
+                    },
+                    {
+                        "source": "epiasIntradayProcess",
+                        "article": "süreç adımları"
+                    }
+                ]
+            }
+        ],
+        "plan.frozenBeforeDelivery": [
+            {
+                "value": 30,
+                "unit": "minutes",
+                "appliesTo": "Bu süreye kadar talimat verildiğinde ya da kısıt listesine alındığında kesinleşen KGÜP",
+                "validFrom": "2026-01-01",
+                "source": "consolidatedDuy",
+                "article": "madde 71/3",
+                "also": [
+                    {
+                        "source": "amendmentDecember2025",
+                        "article": "madde 9 ve 23"
+                    }
+                ]
+            }
+        ],
         "plan.intradayGateBeforeDelivery": [
             {
                 "value": 60,
@@ -333,9 +515,15 @@
                 "value": 30,
                 "unit": "minutes",
                 "appliesTo": "KGÜP bildiren bütün piyasa katılımcıları",
-                "validFrom": "2026-10-19",
-                "source": "amendmentOctober2026",
-                "article": "Yönetmelik 69/1"
+                "validFrom": "2015-07-01",
+                "source": "consolidatedDuy",
+                "article": "Yönetmelik 69/1",
+                "also": [
+                    {
+                        "source": "amendmentMarch2015",
+                        "article": "madde 31 ve 73"
+                    }
+                ]
             }
         ],
         "balancing.quarterHour": [

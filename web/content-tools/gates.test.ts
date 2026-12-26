@@ -19,7 +19,7 @@ const day = "2026-12-26";
 const repoContent = path.resolve(import.meta.dirname, "../../content");
 const guide = "TR/tr/kupst-nedir.md";
 const markdown = readFileSync(path.join(repoContent, guide), "utf8");
-const guidePath = "/tr/rehber/kupst-nedir/";
+const guidePath = "/tr/hesapla/kupst/";
 const indexPath = "/tr/rehber/";
 const origin = "http://127.0.0.1:3291";
 
@@ -369,7 +369,7 @@ await test("rendered gates report different metadata, missing citations and brok
     const fake = fakeCheckers(t);
     fake(
         "lychee",
-        `for file do case "$file" in */kupst-nedir/index.html) break;; esac; done
+        `for file do case "$file" in */kupst/index.html) break;; esac; done
 printf '{"error_map":{"%s":[{"url":"/missing/#bolum","span":{"line":6}}]}}' "$file"
 exit 2`,
     );

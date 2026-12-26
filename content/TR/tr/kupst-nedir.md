@@ -25,13 +25,13 @@ questions:
     type: "KÜPST rehberi"
   - question: "Bir saatin veya günün KÜPST tutarı ne kadar?"
     type: "Hesaplayıcı"
-    href: "/tr/hesapla/kupst/"
+    anchor: "hesapla"
   - question: "Planımı ne zamana kadar düzeltebilirim?"
     type: "Gün içi piyasası"
     anchor: "hangi-plan"
 next:
   question: "Bir günün toplam KÜPST tutarını hesaplayın"
-  href: "/tr/hesapla/kupst/"
+  href: "/tr/hesapla/kupst/#hesapla"
 examples:
   hour:
     kind: kupst

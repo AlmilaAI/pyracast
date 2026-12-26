@@ -1,21 +1,14 @@
-import { KupstCalculatorPage } from "@/features/public-site/kupst-calculator-page";
-import { requestBundle } from "@/lib/content/request";
-import { plantDay } from "@/lib/format/time";
-import { publicMetadata } from "@/lib/public-metadata";
+import Instrument from "@/features/public-site/kupst-instrument";
+import { GuideRoute, guideMetadata } from "@/features/public-site/guide-route";
+import { guidePath, instrumentSlugs } from "@/lib/content/paths";
 
 export const dynamic = "force-dynamic";
-export const metadata = publicMetadata("tr", "kupstCalculator");
+const path = guidePath(instrumentSlugs["kupst-instrument"]);
+
+export function generateMetadata() {
+    return guideMetadata(path);
+}
 
 export default function Page() {
-    const bundle = requestBundle();
-    const guide = bundle.articles.find(
-        (article) => article.meta.slug === "kupst-nedir",
-    );
-    return (
-        <KupstCalculatorPage
-            today={plantDay("Europe/Istanbul")}
-            ruleData={bundle.ruleData}
-            guide={guide}
-        />
-    );
+    return <GuideRoute path={path} instrument={Instrument} />;
 }

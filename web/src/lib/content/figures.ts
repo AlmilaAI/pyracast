@@ -1,3 +1,4 @@
+import { formatClockMinutes } from "@/lib/format/time";
 import { formatPercent } from "@/lib/format/number";
 import { formatDay, shiftDay } from "@/lib/format/time";
 import type { GuideMeta, Inline } from "@/lib/content/blocks";
@@ -55,6 +56,8 @@ function formatWithUnit(value: number, unit: RuleUnit): string {
             return energyPrice(value);
         case "TL":
             return proseMoney(value);
+        case "clockMinutes":
+            return formatClockMinutes(value);
         case "minutes":
             return `${decimal(value)}${unitSpace}dakika`;
         case "hours":

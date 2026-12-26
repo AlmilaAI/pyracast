@@ -1,3 +1,8 @@
+import type { ReactNode } from "react";
+import { allBlocksOf, kupstCalculatorReviews } from "@/lib/content/impact";
+import { kupstPath } from "@/lib/content/paths";
+import { KupstCalculator } from "./kupst-calculator";
+import { SiteClose } from "./site-close";
 import type { GuideArticle } from "@/lib/content/blocks";
 import {
     articleLocalData,
@@ -6,7 +11,12 @@ import {
     withFigures,
 } from "@/lib/content/figures";
 import { articleReviews } from "@/lib/content/impact";
-import type { RuleData } from "@/lib/market-rules";
+import {
+    imbalanceCalculatorRuleIds,
+    kupstCalculatorRuleIds,
+    selectRules,
+    type RuleData,
+} from "@/lib/market-rules";
 import { publicPath } from "@/lib/public-metadata";
 import { CheckedOn, QuarantineBanner } from "./checked-on";
 import { GuideBlocks } from "./guide-blocks";
@@ -15,16 +25,34 @@ import { GuideDropdown, GuideMenu } from "./guide-menu";
 import { MarketArticleData } from "./market-article-data";
 import { SiteShell } from "./site-shell";
 
+function calculatorData(data: RuleData, ids: readonly string[]): RuleData {
+    return {
+        market: data.market,
+        rules: selectRules(data.rules, ids),
+        sources: {},
+        observations: {},
+    };
+}
+
 export function GuidePage({
     article,
     ruleData,
     day,
+    instrument,
 }: {
     article: GuideArticle;
     ruleData: RuleData;
     day: string;
+    instrument?: ReactNode;
 }) {
     const { meta, answer, exercise, sections, closing } = article;
+    const hasInstrument = allBlocksOf(article).some(
+        (block) => block.tag === "instrument",
+    );
+    const legacyCalculator =
+        meta.path === kupstPath &&
+        exercise?.blocks[0]?.tag === "calc" &&
+        !hasInstrument;
     const localData = articleLocalData(meta);
     const kupstInput = findKupstExampleInput(meta, ruleData);
     const imbalanceInput = findImbalanceExampleInput(meta, ruleData);
@@ -45,22 +73,60 @@ export function GuidePage({
     ];
     const checked = <CheckedOn day={day} rules={ruleData.rules} />;
     const reviews = articleReviews(article, ruleData);
-    const blockProps = { ruleData, day, localData, kupstInput, imbalanceInput };
+    const calculations = {
+        kupst: calculatorData(ruleData, kupstCalculatorRuleIds),
+        imbalance: calculatorData(ruleData, imbalanceCalculatorRuleIds),
+    };
+    const blockProps = {
+        calculations,
+        ruleData,
+        day,
+        localData,
+        kupstInput,
+        imbalanceInput,
+        instrument,
+    };
 
     return (
         <>
+            {hasInstrument && (
+                <>
+                    <link
+                        rel="preload"
+                        href="/solar/dm.woff2"
+                        as="font"
+                        type="font/woff2"
+                        crossOrigin="anonymous"
+                    />
+                    {meta.headingAccent && (
+                        <link
+                            rel="preload"
+                            href="/solar/nr.woff2"
+                            as="font"
+                            type="font/woff2"
+                            crossOrigin="anonymous"
+                        />
+                    )}
+                </>
+            )}
             <MarketArticleData
                 article={article}
                 ruleData={ruleData}
                 day={day}
+                breadcrumbs={hasInstrument}
             />
             <SiteShell
                 language="tr"
                 page="guide"
                 languageHref={`${publicPath("en", "home")}?language=en`}
-                adaptiveSurface
+                adaptiveSurface={!hasInstrument}
             >
-                <main id="main-content" tabIndex={-1} className={styles.page}>
+                <main
+                    id="main-content"
+                    tabIndex={-1}
+                    className={styles.page}
+                    data-instrument-page={hasInstrument ? "" : undefined}
+                >
                     <nav className={styles.bar} aria-label="Rehber menüsü">
                         <a href={publicPath("tr", "guideIndex")}>
                             ← Tüm rehberler
@@ -71,7 +137,15 @@ export function GuidePage({
                     <QuarantineBanner reviews={reviews} />
                     <div className={styles.lead}>
                         <header>
-                            <h1>{resolve(meta.title)}</h1>
+                            <h1>
+                                {resolve(meta.heading ?? meta.title)}
+                                {meta.headingAccent && (
+                                    <>
+                                        {" "}
+                                        <em>{resolve(meta.headingAccent)}</em>
+                                    </>
+                                )}
+                            </h1>
                             <GuideBlocks {...blockProps} blocks={answer} />
                         </header>
                         {exercise && (
@@ -83,6 +157,21 @@ export function GuidePage({
                                     {...blockProps}
                                     blocks={exercise.blocks}
                                 />
+                                {legacyCalculator && (
+                                    <details
+                                        id="gunluk-hesap"
+                                        className={styles.legacyCalculator}
+                                    >
+                                        <summary>Tüm günü hesaplayın</summary>
+                                        <KupstCalculator
+                                            today={day}
+                                            ruleData={calculations.kupst}
+                                            reviews={kupstCalculatorReviews(
+                                                ruleData,
+                                            )}
+                                        />
+                                    </details>
+                                )}
                             </section>
                         )}
                     </div>
@@ -122,6 +211,7 @@ export function GuidePage({
                             )}
                         </article>
                     </div>
+                    {hasInstrument && <SiteClose tr />}
                 </main>
             </SiteShell>
         </>

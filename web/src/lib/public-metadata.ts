@@ -24,15 +24,6 @@ export const marketPages = {
         description:
             "Güneş santraliniz için üretim planını ne zaman değiştirebileceğinizi öğrenin ve plandan sapmanın bedelini hesaplayın.",
     },
-    kupstCalculator: {
-        market: "TR",
-        language: "tr",
-        path: "/tr/hesapla/kupst/",
-        updated: "2026-12-25",
-        title: "KÜPST hesaplama",
-        description:
-            "Güneş santralinin plandan sapma tutarını bir saat veya bütün gün için TL olarak hesaplayın; her adım ve dayandığı madde görünür.",
-    },
 } as const satisfies Record<
     string,
     {

@@ -1,3 +1,4 @@
+import { instrumentSlugs, type InstrumentName } from "@/lib/content/paths";
 import Markdoc, {
     type Config,
     type Node,
@@ -110,7 +111,26 @@ function missingImbalanceRules(ruleData: RuleData): ValidationError[] {
         );
 }
 
+const instrumentTags = Object.fromEntries(
+    Object.keys(instrumentSlugs).map((name) => [
+        name,
+        {
+            keys: [],
+            schema: z.strictObject({}),
+            toBlock: () => ({
+                tag: "instrument",
+                name: name as InstrumentName,
+            }),
+            ...(name === "imbalance-instrument" && {
+                extra: (_attrs, { ruleData }) =>
+                    missingImbalanceRules(ruleData),
+            }),
+        } satisfies TagEntry,
+    ]),
+);
+
 const registry: Record<string, TagEntry> = {
+    ...instrumentTags,
     calc: {
         keys: calcKeys,
         schema: calcSchema,
@@ -223,6 +243,7 @@ export function buildMarkdocConfig(
     for (const [name, entry] of Object.entries(registry)) {
         tags[name] = {
             selfClosing: true,
+            ...(Object.hasOwn(instrumentSlugs, name) ? { inline: false } : {}),
             attributes: Object.fromEntries(entry.keys.map((k) => [k, {}])),
             validate(node): ValidationError[] {
                 const parsed = entry.schema.safeParse(node.attributes);

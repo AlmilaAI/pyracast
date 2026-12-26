@@ -14,7 +14,7 @@ type Heading = {
 };
 type ArticleSectionView = { id: string; title: string; content: ReactNode };
 
-export function TitledPage({
+function TitledPage({
     language,
     page,
     languageHref,

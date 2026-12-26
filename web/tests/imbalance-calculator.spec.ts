@@ -226,7 +226,7 @@ test("both new guides fit 390 and 1280 in light and dark modes, serve their cove
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(changesGuide.path);
     await page.getByRole("link", { name: "KÜPST oranları" }).click();
-    await expect(page).toHaveURL("/tr/rehber/kupst-nedir/#oranlar");
+    await expect(page).toHaveURL("/tr/hesapla/kupst/#oranlar");
     await expect(page.locator("#oranlar h2")).toBeInViewport();
 
     // Public IndexNow key is served at /indexnow-key.txt

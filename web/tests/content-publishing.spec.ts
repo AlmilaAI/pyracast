@@ -14,19 +14,30 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { test, expect } from "./support/test";
+import type { ContentBundle } from "../src/lib/content/blocks";
 import { MISSING_RULE_NOTICE } from "../src/lib/content/figures";
 import { writeContentBundle } from "../content-tools/package";
 import { defaultContentRoot } from "../src/lib/content/store";
 import { ingestServerSnapshot, runSnapshot } from "../testing/server-coverage";
 import { coverageRun } from "./support/server";
+import { gzipBytes } from "../testing/bundle-budget";
+import budget from "../bundle-budget.json";
 
 const repoContentDir = defaultContentRoot();
 const checkDay = "2026-12-26";
 
-function makeTempReleaseRoot(): string {
+function makeTempReleaseRoot(articles?: Record<string, string>): string {
     const root = mkdtempSync(path.join(os.tmpdir(), "pyracast-content-"));
     const v1 = path.join(root, "releases", "v1");
     cpSync(repoContentDir, v1, { recursive: true });
+    if (articles) {
+        const guides = path.join(v1, "TR", "tr");
+        rmSync(guides, { recursive: true });
+        mkdirSync(guides, { recursive: true });
+        for (const [slug, markdown] of Object.entries(articles)) {
+            writeFileSync(path.join(guides, slug + ".md"), markdown);
+        }
+    }
     expect(writeContentBundle(v1, checkDay).bundle).not.toBeNull();
     symlinkSync("releases/v1", path.join(root, "current"));
     return root;
@@ -120,7 +131,7 @@ questions:
 
 Taban fiyat {rule:kupst.priceFloor} düzeyindedir ve lisanslı GES toleransı {rule:kupst.tolerance.licensed} olarak uygulanır.
 
-**Üretim planı**, *piyasa kapanmadan* [güncellenebilir](/tr/rehber/kupst-nedir/). [EPİAŞ](https://www.epias.com.tr/) veriyi yayımlar.
+**Üretim planı**, *piyasa kapanmadan* [güncellenebilir](/tr/hesapla/kupst/). [EPİAŞ](https://www.epias.com.tr/) veriyi yayımlar.
 
 {% image src="ornek.svg" alt="Saatlik üretim" caption="Ölçüm grafiği" /%}
 
@@ -225,7 +236,7 @@ test("feed works and unknown guide paths carry noindex", async ({
     expect(feedRes.status()).toBe(200);
     expect(feedRes.headers()["content-type"]).toContain("application/atom+xml");
     expect(await feedRes.text()).toContain(
-        "https://pyracast.app/tr/rehber/kupst-nedir/",
+        "https://pyracast.app/tr/hesapla/kupst/",
     );
     const missing = await request.get("/tr/rehber/olmayan-rehber/");
     expect(missing.status()).toBe(404);
@@ -372,7 +383,7 @@ test("expired rule renders marked notice, and a newer review reaches the guide, 
         );
 
         const guideHtml = await (
-            await fetch(`${origin}/tr/rehber/kupst-nedir/`)
+            await fetch(`${origin}/tr/hesapla/kupst/`)
         ).text();
         expect(guideHtml).toContain(
             "Bu kural 26 Aralık 2026 değişti, metni yeniliyoruz.",
@@ -389,5 +400,114 @@ test("expired rule renders marked notice, and a newer review reaches the guide, 
                 ) ?? []
             ).length,
         ).toBeGreaterThanOrEqual(2);
+    });
+});
+
+test("deployed instrument slots stay private until valid Markdoc is published", async () => {
+    const guide = (title: string) => `---
+title: "${title}"
+description: "Güneş santralinin teslim saati için uygulanacak piyasa adımları."
+market: TR
+language: tr
+published: "2026-12-26"
+updated: "2026-12-26"
+checked: "2026-12-26"
+sources: [consolidatedDuy]
+---
+
+Üretim planını bildirin.
+
+`;
+    const anchors = [
+        "hesapla",
+        "nasil-hesaplanir",
+        "oranlar",
+        "hangi-plan",
+        "ne-degisiyor",
+    ];
+    const root = makeTempReleaseRoot({
+        "kupst-nedir":
+            guide("KÜPST hesaplama") +
+            anchors
+                .map(
+                    (id) => `## KÜPST ${id} {% #${id} %}
+
+`,
+                )
+                .join(""),
+        "enerji-dengesizligi": guide("Enerji dengesizliği"),
+    });
+    const release = path.join(root, "releases/v1");
+    const kgup = path.join(release, "TR/tr/kgup.md");
+    const bundleFile = path.join(release, "bundle.json");
+    const previous = JSON.parse(
+        readFileSync(bundleFile, "utf8"),
+    ) as ContentBundle;
+    previous.articles.find(
+        ({ meta }) => meta.slug === "kupst-nedir",
+    )!.meta.path = "/tr/rehber/kupst-nedir/";
+    writeFileSync(bundleFile, JSON.stringify(previous));
+    const sources = [
+        ["kupst-nedir", "kupst-instrument", "/tr/hesapla/kupst/"],
+        [
+            "enerji-dengesizligi",
+            "imbalance-instrument",
+            "/tr/rehber/enerji-dengesizligi/",
+        ],
+        ["kgup", "kgup-instrument", "/tr/rehber/kgup/"],
+    ] as const;
+    await withLiveServer(root, async (origin) => {
+        const fetchAt = (pathname: string) =>
+            fetch(origin + pathname, { redirect: "manual" });
+        const html = async (pathname: string) =>
+            (await fetchAt(pathname)).text();
+        const old = await fetchAt("/tr/rehber/kupst-nedir/?case=1");
+        expect(old.status).toBe(308);
+        expect(new URL(old.headers.get("location")!, origin).href).toBe(
+            origin + "/tr/hesapla/kupst/?case=1",
+        );
+        const canonical = await html("/tr/hesapla/kupst/");
+        for (const id of anchors) expect(canonical).toContain(`id="${id}"`);
+        expect((await fetchAt("/tr/rehber/kgup/")).status).toBe(404);
+        for (const listing of [
+            "/sitemap.xml",
+            "/tr/rehber/feed.xml",
+            "/tr/rehber/",
+        ]) {
+            const body = await html(listing);
+            expect(body).not.toContain("/tr/rehber/kgup/");
+            expect(body).not.toContain("/tr/rehber/kupst-nedir/");
+            expect(body).toContain("/tr/hesapla/kupst/");
+        }
+
+        const kgupArticle = guide("Üretim planı");
+        writeFileSync(kgup, kgupArticle + "\n{% future-instrument /%}\n");
+        expect(writeContentBundle(release, checkDay).issues).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({ code: "tag-undefined" }),
+            ]),
+        );
+        expect((await fetchAt("/tr/rehber/kgup/")).status).toBe(404);
+
+        writeFileSync(kgup, kgupArticle);
+        for (const [slug, name] of sources) {
+            const filename = path.join(release, "TR/tr", slug + ".md");
+            writeFileSync(
+                filename,
+                readFileSync(filename, "utf8") + `\n{% ${name} /%}\n`,
+            );
+        }
+        expect(writeContentBundle(release, checkDay).issues).toEqual([]);
+        for (const [, name, href] of sources) {
+            const article = await fetchAt(href);
+            expect(article.status).toBe(200);
+            const body = await article.text();
+            expect(body).toContain(`<div data-instrument="${name}">`);
+            expect(body).toContain("BreadcrumbList");
+            expect(gzipBytes(body)).toBeLessThanOrEqual(
+                budget.instruments.htmlGzip,
+            );
+        }
+        expect(await html("/sitemap.xml")).toContain("/tr/rehber/kgup/");
     });
 });

@@ -1,3 +1,4 @@
+import { instrumentSlugs } from "@/lib/content/paths";
 import Markdoc, { type Node } from "@markdoc/markdoc";
 import type {
     Block,
@@ -188,6 +189,7 @@ export function compileArticle(
     const closing: Block[] = [];
     let exercise: GuideSection | undefined;
     const seenIds = new Set<string>();
+    let hasInstrument = false;
     let current: GuideSection | null = null;
     let refs: SourceRef[] = [];
     let inClosing = false;
@@ -271,7 +273,19 @@ export function compileArticle(
                             "{% source /%} must be placed inside a ## section",
                     });
                 else refs.push(built.source);
-            } else push(built);
+            } else {
+                if (built.tag === "instrument") {
+                    if (instrumentSlugs[built.name] !== slug || hasInstrument)
+                        issues.push({
+                            file,
+                            line: (node.lines[0] ?? 0) + 1,
+                            code: "instrument-placement",
+                            message: `Use ${built.name} only once in ${instrumentSlugs[built.name]}.md`,
+                        });
+                    hasInstrument = true;
+                }
+                push(built);
+            }
         }
     }
     flush();
