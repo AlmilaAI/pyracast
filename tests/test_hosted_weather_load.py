@@ -42,9 +42,9 @@ def test_paid_history_preserves_values_and_omits_credentials_from_its_archive() 
         sent.append(request)
         payload = recorded_history(request).json()
         hourly = payload["hourly"]
-        hourly["cloud_cover_previous_day1"][0] = -1
-        hourly["shortwave_radiation_previous_day1"][0] = -0.5
-        hourly["diffuse_radiation_previous_day1"][0] = -111
+        hourly["cloud_cover_previous_day1"][0] = 100
+        hourly["shortwave_radiation_previous_day1"][0] = 0.5
+        hourly["diffuse_radiation_previous_day1"][0] = 0.25
         return httpx.Response(200, json=payload)
 
     series = fetch_history_item(
@@ -59,7 +59,7 @@ def test_paid_history_preserves_values_and_omits_credentials_from_its_archive() 
     assert request.url.host == "customer-previous-runs-api.open-meteo.com"
     assert request.url.params["apikey"] == DEMO_KEY
     row = HostedRun.objects.get()
-    assert (row.ghi[0], row.dhi[0], row.mode, row.version) == (-0.5, -111.0, "paid", 1)
+    assert (row.ghi[0], row.dhi[0], row.mode, row.version) == (0.5, 0.25, "paid", 1)
     assert DEMO_KEY not in str(row.request)
     assert "apikey" not in row.request
 

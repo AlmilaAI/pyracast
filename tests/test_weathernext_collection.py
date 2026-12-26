@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -32,9 +32,9 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.weather_centres import collection, point_history
 from pyracast.weather_centres.models import CentreRun, WeatherNextBox
 from pyracast.weather_centres.reading.child import MOST_SECONDS, ReadRun
-from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE
+from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE, box_cell
 from pyracast.weather_centres.runs import Road, Run, Source, bid_run, last_look, weathernext_runs
-from pyracast.weather_centres.values import packed, unpacked
+from pyracast.weather_centres.values import MISSING_LIGHT, packed, unpacked
 from tests.support.method_issues import open_point_feed
 from tests.support.weather_accounts import UNKNOWN_KEY, deny_access
 from tests.support.weather_centres import deliver
@@ -172,6 +172,69 @@ def test_the_paid_service_brings_the_run_that_the_files_still_lack(
 
     assert [row.road for row in CentreRun.objects.all()] == ([road] if road else [])
     assert bool(service.requests) == bool(road)
+
+
+def test_a_wrong_paid_run_has_a_bounded_cost_for_the_day(
+    service: WeatherNextService,
+    at: Callable[[datetime], None],
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    now = _on_the_25th("08:40")
+    service.notes = [note_of(BID_RUN, there_at=now - 10 * MINUTE)]
+    service.light = {"39.05": (*LIGHT[:10], 0, *LIGHT[11:])}
+    for minute in range(0, 180, 4):
+        at(now + minute * MINUTE)
+        deliver(BID_RUN)
+
+    assert not CentreRun.objects.exists()
+    assert len(service.requests) == 6
+    assert WeatherUsage.objects.get().billed_weight == 6
+    assert pyracast_logs.text.count("reason=daylight_zero") == 2
+    assert "39.05" not in pyracast_logs.text
+
+
+@pytest.mark.parametrize("whole", [False, True])
+def test_the_bid_keeps_a_public_box_point_beside_a_refused_point(
+    service: WeatherNextService,
+    files: Files,
+    at: Callable[[datetime], None],
+    monkeypatch: pytest.MonkeyPatch,
+    whole: bool,
+) -> None:
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    at(_on_the_25th("08:39"))
+    files.there = True
+
+    def read(*args: Any, **kwargs: Any) -> ReadRun:
+        answer = files(*args, **kwargs)
+        cell = box_cell(39.05, 35.05)
+        assert cell is not None
+        values = unpacked(answer.content, BOX_SHAPE, 1)
+        values[:, cell[0], cell[1]] = MISSING_LIGHT
+        if whole:
+            values.fill(MISSING_LIGHT)
+        return replace(answer, content=packed(values, 1))
+
+    monkeypatch.setattr(collection, "read_apart", read)
+    deliver(BID_RUN)
+    if whole:
+        assert not CentreRun.objects.exists()
+    else:
+        assert CentreRun.objects.get(gap="").layout["points"] == [[41.27, 32.68]]
+        assert CentreRun.objects.get(gap="missing").layout["points"] == [[39.05, 35.05]]
+    assert service.requests == []
+
+
+def test_a_wrong_paid_point_leaves_a_gap_beside_the_good_point(
+    service: WeatherNextService, pyracast_logs: pytest.LogCaptureFixture
+) -> None:
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    service.light = {"39.05": (*LIGHT[:10], 0, *LIGHT[11:])}
+    deliver(DAWN_RUN)
+
+    assert CentreRun.objects.get(gap="").layout["points"] == [[41.27, 32.68]]
+    assert CentreRun.objects.get(gap="missing").layout["points"] == [[39.05, 35.05]]
+    assert "points=1 reason=daylight_zero" in pyracast_logs.text
 
 
 @pytest.mark.parametrize(("clock", "gaps"), [("11:39", 0), ("11:40", 1)])
@@ -313,7 +376,10 @@ def test_the_run_of_the_evening_stays_beside_the_one_of_dawn_and_a_new_point_joi
     assert [receipt.estimated_weight for receipt in receipts] == [1, 2]
     assert set(
         WeatherReceipt.objects.values_list("usage_class", "purpose", "endpoint", "outcome")
-    ) == {("morning", "centre_run", "ensemble", "success")}
+    ) == {
+        ("morning", f"weathernext:{run.job}", "ensemble", "success")
+        for run in (EVENING_RUN, DAWN_RUN)
+    }
 
 
 @pytest.mark.parametrize(

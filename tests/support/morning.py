@@ -83,6 +83,15 @@ def weather(request: httpx.Request, *, missing: int | None = None) -> httpx.Resp
         if field_name != "time":
             valid = next(value for value in hours if value is not None)
             hourly[field_name] = [valid if value is None else value for value in hours]
+    run = request.url.params.get("run")
+    offset = datetime.fromisoformat(run).hour if run else 0
+    if offset and not (request.url.params["models"] == Model.ECMWF_IFS025 and offset == 18):
+        for name in ("shortwave_radiation", "direct_normal_irradiance", "diffuse_radiation"):
+            hours = hourly[name]
+            last_day = (len(hours) - 24) // 24
+            hourly[name] = [
+                hours[min(i // 24, last_day) * 24 + (i + offset) % 24] for i in range(len(hours))
+            ]
     if missing is not None:
         hourly["direct_normal_irradiance"][missing] = None
     return httpx.Response(200, json=data)

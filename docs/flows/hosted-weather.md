@@ -23,6 +23,8 @@
 - Immutable runs keep numerical digests; separate evidence binds cell, height, receipt and
   contract. Altitude comes from the first compatible run in the configured mode with valid metadata and
   a daylight hour holding all required values (any such hour in polar night).
+- Before storage, check hourly light against the sun at the returned cell and check the cloud
+  percentages. A refused answer follows the bad-answer retry and spending rules.
 - Readers record availability after commit, no earlier than receipt. Dispatch recovers missing publications.
   Unpublished or late answers prevent duplicate purchases without qualifying at cutoff. Administrators may
   withdraw a reviewed observation; issued forecasts, frozen mail and replay survive. Dependent automatic

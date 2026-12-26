@@ -183,7 +183,7 @@
       "inputs": {
         "as_of": "2026-12-03T05:40:05+00:00",
         "facts_sha256": "4499647f901eac9a1c72ce30d05de93f301aad7b98a723f488da0bb43e49fd76",
-        "history_sha256": "d4d5c223dcad01307165280f19356e0b59e49b04479d8d3f6eb04da5a86e6314",
+        "history_sha256": "73aefa48e2752b1d9744f8fb8a46d5b9fa6b3ca6400c5697d3521b411d9ad28e",
         "incident_revision_ids": [],
         "layout_sha256": "9226d964f20adec2698ec4876ec628d7ae52e1492d4869ceecc015118d4afde0",
         "measurement_selection_policy": "manual-over-settlement-over-provisional-hour-v4",
@@ -205,7 +205,7 @@
             "id": 15,
             "initialised_at": "2026-12-02T18:00:00+00:00",
             "kind": "single_run",
-            "sha256": "6bad321339e62a876872a083876eef0734f81bbbd0bfc3e06e8d7f4713cd0ab8"
+            "sha256": "63dff931d6a4e7deeff71f718d003aa7933a1f43ec649bf6a7ba21016b37e1a7"
           },
           "ecmwf_ifs025": {
             "id": 14,
@@ -1625,7 +1625,7 @@
       "inputs": {
         "as_of": "2026-12-03T05:40:05+00:00",
         "facts_sha256": "4499647f901eac9a1c72ce30d05de93f301aad7b98a723f488da0bb43e49fd76",
-        "history_sha256": "5130ad3312437e919f3bf598b8ef683795ef191c1e3930c4bd10269e4b7d9f31",
+        "history_sha256": "decfe9f02d7bf4d4a555d4d8b666f0307013d8e9b991d30b38500130ef9ce486",
         "incident_revision_ids": [],
         "layout_sha256": "9226d964f20adec2698ec4876ec628d7ae52e1492d4869ceecc015118d4afde0",
         "measurement_selection_policy": "manual-over-settlement-over-provisional-hour-v4",
@@ -1648,7 +1648,7 @@
             "id": 15,
             "initialised_at": "2026-12-02T18:00:00+00:00",
             "kind": "single_run",
-            "sha256": "6bad321339e62a876872a083876eef0734f81bbbd0bfc3e06e8d7f4713cd0ab8"
+            "sha256": "63dff931d6a4e7deeff71f718d003aa7933a1f43ec649bf6a7ba21016b37e1a7"
           },
           "ecmwf_ifs025": {
             "id": 14,
@@ -3068,7 +3068,7 @@
       "inputs": {
         "as_of": "2026-12-03T05:40:05+00:00",
         "facts_sha256": "4499647f901eac9a1c72ce30d05de93f301aad7b98a723f488da0bb43e49fd76",
-        "history_sha256": "5130ad3312437e919f3bf598b8ef683795ef191c1e3930c4bd10269e4b7d9f31",
+        "history_sha256": "decfe9f02d7bf4d4a555d4d8b666f0307013d8e9b991d30b38500130ef9ce486",
         "incident_revision_ids": [],
         "layout_sha256": "9226d964f20adec2698ec4876ec628d7ae52e1492d4869ceecc015118d4afde0",
         "measurement_selection_policy": "manual-over-settlement-over-provisional-hour-v4",
@@ -3091,7 +3091,7 @@
             "id": 15,
             "initialised_at": "2026-12-02T18:00:00+00:00",
             "kind": "single_run",
-            "sha256": "6bad321339e62a876872a083876eef0734f81bbbd0bfc3e06e8d7f4713cd0ab8"
+            "sha256": "63dff931d6a4e7deeff71f718d003aa7933a1f43ec649bf6a7ba21016b37e1a7"
           },
           "ecmwf_ifs025": {
             "id": 14,

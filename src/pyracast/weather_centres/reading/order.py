@@ -9,6 +9,7 @@ from pyracast.openmeteo.client import OpenMeteoError
 
 from ..runs import Road, Run
 from ..values import packed
+from .light import RefusedLightError
 from .roads import read_run
 
 PAUSE_SECONDS = 3
@@ -22,6 +23,8 @@ def answered(order: dict[str, Any]) -> dict[str, object]:
             return _read(order, until - monotonic())
         except OpenMeteoError as error:
             if not order["wait"] or until - monotonic() <= PAUSE_SECONDS:
+                if isinstance(error, RefusedLightError):
+                    return {"refused_light": error.summary}
                 return {"failure": error.code}
         sleep(PAUSE_SECONDS)
 
