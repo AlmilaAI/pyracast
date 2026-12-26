@@ -52,7 +52,7 @@ Diyelim ki lisanslı bir güneş santralinde (GES) bir saat için {example:hour.
 
 ## KÜPST nasıl hesaplanır? {% #nasil-hesaplanir %}
 
-KÜPST, kesinleşmiş gün öncesi üretim/tüketim programından sapma tutarıdır. Gerçekleşen üretimle beklenen üretim arasındaki fark toleransı aşarsa, aşan kısım için kesilir. Enerji dengesizliğinden ayrıdır, aynı saatte ikisi birden çıkabilir. Dengeden sorumlu grup (DSG) içinde mahsuplaşmaz.
+KÜPST, kesinleşmiş gün öncesi üretim/tüketim programından sapma tutarıdır. Gerçekleşen üretimle beklenen üretim arasındaki fark toleransı aşarsa, aşan kısım için kesilir. [Enerji dengesizliğinden](/tr/rehber/enerji-dengesizligi/) ayrıdır, aynı saatte ikisi birden çıkabilir. Dengeden sorumlu grup (DSG) içinde mahsuplaşmaz.
 
 Her saat ayrı hesaplanır. Bir saatin fazlası başka saatin eksiğini kapatmaz, planı aşmak da sapma sayılır.
 
@@ -108,7 +108,7 @@ Saate yarım saat kalana kadar Dengeleme Güç Piyasası (DGP) teklifinize talim
 
 Yeni uygulama sadece tüketim birimlerini ilgilendiriyor. Düzenlemeye tabi tüketim gruplarında (Yönetmelik madde 17/2 (a), (b), (c) ve (ç)) tolerans {rule:kupst.tolerance.consumptionOfCategories@2027-01-01}, diğerlerinde {rule:kupst.tolerance.otherConsumption@2027-01-01}, katsayı {rule:kupst.coefficient.consumption@2027-01-01} olacak.
 
-Dengeleme Güç Piyasasında uzlaştırma süresi {from:balancing.quarterHour} gününe kadar saatlik kalacak, {rule:balancing.quarterHour@2028-01-01} dönemi bundan önce başlamayacak.
+Dengeleme Güç Piyasasında uzlaştırma süresi {from:balancing.quarterHour} gününe kadar saatlik kalacak, {rule:balancing.quarterHour@2028-01-01} dönemi bundan önce başlamayacak. Diğer 2027 değişiklikleri için [1 Ocak 2027 rehberine](/tr/rehber/ges-2027-degisiklikleri/) bakın.
 
 {% source doc="deviationDecision" article="geçici madde 1" /%}
 {% source rule="balancing.quarterHour" /%}

@@ -1,6 +1,11 @@
 {
     "market": "TR",
     "sources": {
+        "consolidatedDuy": {
+            "title": "Elektrik Piyasası Dengeleme ve Uzlaştırma Yönetmeliği (güncel metin)",
+            "url": "https://www.mevzuat.gov.tr/File/GeneratePdf?mevzuatNo=12985&mevzuatTertip=5&mevzuatTur=KurumVeKurulusYonetmeligi",
+            "readOn": "2026-12-26"
+        },
         "amendmentMarch2015": {
             "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 28.03.2015, 29309)",
             "url": "https://www.resmigazete.gov.tr/eskiler/2015/03/20150328-7.htm",
@@ -11,30 +16,140 @@
             "url": "https://www.epias.com.tr/tum-duyurular/piyasa-duyurulari/elektrik/gip/gun-ici-piyasasinda-fiziki-teslimattan-once-islem-yapilma-suresi-1-ekim-2018-pazartesi-gunu-saat-1500-itibariyle-60-dakikaya-dusurulecektir/",
             "readOn": "2026-12-26"
         },
+        "yekdemDecision7667": {
+            "title": "7667 sayılı Kurul Kararı (Resmî Gazete 06.02.2018, 30324)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2018/02/20180206-7.pdf",
+            "readOn": "2026-12-26"
+        },
         "amendment2024": {
             "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 17.12.2024, 32755)",
             "url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241217-22.htm",
-            "readOn": "2026-12-25"
+            "readOn": "2026-12-26"
+        },
+        "aggregationRegulation": {
+            "title": "Elektrik Piyasasında Toplayıcılık Faaliyeti Yönetmeliği (Resmî Gazete 17.12.2024, 32755)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241217-27.htm",
+            "readOn": "2026-12-26"
         },
         "amendment2025": {
             "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 21.01.2025, 32789)",
             "url": "https://www.resmigazete.gov.tr/eskiler/2025/01/20250121-3.htm",
-            "readOn": "2026-12-25"
+            "readOn": "2026-12-26"
+        },
+        "groupLimit2026Decision": {
+            "title": "13869 sayılı Kurul Kararı (Resmî Gazete 18.10.2025, 33051)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2025/10/20251018-19.pdf",
+            "readOn": "2026-12-26"
+        },
+        "sktt2026Decision": {
+            "title": "13912 sayılı Kurul Kararı (Resmî Gazete 31.10.2025, 33063)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2025/10/20251031-8.pdf",
+            "readOn": "2026-12-26"
+        },
+        "amendmentDecember2025": {
+            "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
+            "readOn": "2026-12-26"
+        },
+        "imbalanceCoefficientsDecision": {
+            "title": "14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
+            "readOn": "2026-12-26"
+        },
+        "transparencyRegulation": {
+            "title": "Enerji Piyasalarında ve Çevresel Piyasalarda Şeffaflığa ve Piyasa Bozucu Davranışlara İlişkin Yönetmelik (Resmî Gazete 14.02.2026, 33168)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/02/20260214-5.htm",
+            "readOn": "2026-12-26"
+        },
+        "priceLimitsDecision": {
+            "title": "14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/04/20260403-12.pdf",
+            "readOn": "2026-12-26"
+        },
+        "transparencyEffectiveDate": {
+            "title": "Şeffaflık ve Piyasa Bozucu Davranışlar Yönetmeliği yürürlük değişikliği (Resmî Gazete 23.05.2026, 33262)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/05/20260523-1.htm",
+            "readOn": "2026-12-26"
+        },
+        "unlicensedAfterTenYearsDecree": {
+            "title": "11415 sayılı Cumhurbaşkanı Kararı (Resmî Gazete 13.06.2026, 33279)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/06/20260613-3.pdf",
+            "readOn": "2026-12-26"
+        },
+        "unlicensed2026SaleDecision": {
+            "title": "14671 sayılı Kurul Kararı (Resmî Gazete 20.06.2026, 33286)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/06/20260620-22.pdf",
+            "readOn": "2026-12-26"
         },
         "amendmentOctober2026": {
             "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 19.10.2026, 33405)",
             "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-2.pdf",
-            "readOn": "2026-12-25"
+            "readOn": "2026-12-26"
         },
-        "amendmentDecember2026": {
-            "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 05.12.2026, 33451)",
-            "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261205-10.htm",
-            "readOn": "2026-12-25"
+        "unlicensedAmendmentOctober2026": {
+            "title": "Lisanssız Elektrik Üretim Yönetmeliği değişikliği (Resmî Gazete 19.10.2026, 33405)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-6.htm",
+            "readOn": "2026-12-26"
         },
         "deviationDecision": {
             "title": "14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
             "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
-            "readOn": "2026-12-25"
+            "readOn": "2026-12-26"
+        },
+        "scadaPenaltyDecision": {
+            "title": "14909 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+            "readOn": "2026-12-26"
+        },
+        "imbalanceThresholdDecision": {
+            "title": "14911 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+            "readOn": "2026-12-26"
+        },
+        "dbpMinimumDataDecision": {
+            "title": "14967 sayılı Kurul Kararı (Resmî Gazete 20.10.2026, 33406)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261020-11.pdf",
+            "readOn": "2026-12-26"
+        },
+        "sktt2027Decision": {
+            "title": "15005 sayılı Kurul Kararı (Resmî Gazete 31.10.2026, 33416)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261031-9.pdf",
+            "readOn": "2026-12-26"
+        },
+        "amendmentDecember2026": {
+            "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 05.12.2026, 33451)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261205-10.htm",
+            "readOn": "2026-12-26"
+        },
+        "groupLimit2027Decision": {
+            "title": "15046 sayılı Kurul Kararı (Resmî Gazete 05.12.2026, 33451)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261205-12.pdf",
+            "readOn": "2026-12-26"
+        },
+        "nettingAmendmentDecember2026": {
+            "title": "15129 sayılı Kurul Kararı (Resmî Gazete 23.12.2026, 33469)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261223-12.pdf",
+            "readOn": "2026-12-26"
+        },
+        "meterInspectionAmendment": {
+            "title": "Elektrik, Su ve Gaz Sayaçları Muayene Yönetmeliği değişikliği (Resmî Gazete 24.12.2026, 33470)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261224-4.htm",
+            "readOn": "2026-12-26"
+        },
+        "fines2027Notice": {
+            "title": "6446 sayılı Kanunun 16 ncı Maddesi Uyarınca 2027 Yılında Uygulanacak İdari Para Cezaları Tebliği (Resmî Gazete 25.12.2026, 33471)",
+            "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261225-14.htm",
+            "readOn": "2026-12-26"
+        },
+        "unlicensedRegulation": {
+            "title": "Elektrik Piyasasında Lisanssız Elektrik Üretim Yönetmeliği (güncel metin)",
+            "url": "https://www.mevzuat.gov.tr/File/GeneratePdf?mevzuatNo=31502&mevzuatTertip=5&mevzuatTur=KurumVeKurulusYonetmeligi",
+            "readOn": "2026-12-26"
+        },
+        "yekdemRegulation": {
+            "title": "Yenilenebilir Enerji Kaynaklarının Belgelendirilmesi ve Desteklenmesine İlişkin Yönetmelik (güncel metin)",
+            "url": "https://www.mevzuat.gov.tr/File/GeneratePdf?mevzuatNo=18907&mevzuatTertip=5&mevzuatTur=KurumVeKurulusYonetmeligi",
+            "readOn": "2026-12-26"
         }
     },
     "rules": {
@@ -238,6 +353,342 @@
                     }
                 ]
             }
+        ],
+        "imbalance.k.deficit": [
+            {
+                "value": 0.06,
+                "unit": "ratio",
+                "appliesTo": "Sistem enerji açığındayken negatif dengesizlik (k)",
+                "validFrom": "2026-01-01",
+                "source": "imbalanceCoefficientsDecision",
+                "article": "madde 1"
+            }
+        ],
+        "imbalance.k.surplus": [
+            {
+                "value": 0.03,
+                "unit": "ratio",
+                "appliesTo": "Sistem enerji fazlasındayken negatif dengesizlik (k)",
+                "validFrom": "2026-01-01",
+                "source": "imbalanceCoefficientsDecision",
+                "article": "madde 2"
+            }
+        ],
+        "imbalance.k.balanced": [
+            {
+                "value": 0.03,
+                "unit": "ratio",
+                "appliesTo": "Sistem dengedeyken negatif dengesizlik (k)",
+                "validFrom": "2026-01-01",
+                "source": "imbalanceCoefficientsDecision",
+                "article": "madde 3"
+            }
+        ],
+        "imbalance.l.deficit": [
+            {
+                "value": 0.03,
+                "unit": "ratio",
+                "appliesTo": "Sistem enerji açığındayken pozitif dengesizlik (l)",
+                "validFrom": "2026-01-01",
+                "source": "imbalanceCoefficientsDecision",
+                "article": "madde 1"
+            }
+        ],
+        "imbalance.l.surplus": [
+            {
+                "value": 0.06,
+                "unit": "ratio",
+                "appliesTo": "Sistem enerji fazlasındayken pozitif dengesizlik (l)",
+                "validFrom": "2026-01-01",
+                "source": "imbalanceCoefficientsDecision",
+                "article": "madde 2"
+            }
+        ],
+        "imbalance.l.balanced": [
+            {
+                "value": 0.03,
+                "unit": "ratio",
+                "appliesTo": "Sistem dengedeyken pozitif dengesizlik (l)",
+                "validFrom": "2026-01-01",
+                "source": "imbalanceCoefficientsDecision",
+                "article": "madde 3"
+            }
+        ],
+        "imbalance.lowPriceThreshold": [
+            {
+                "value": 150,
+                "unit": "TL/MWh",
+                "appliesTo": "Dengesizlik düşük fiyat eşiği (V)",
+                "validFrom": "2026-01-01",
+                "validUntil": "2026-10-31",
+                "source": "amendmentDecember2025",
+                "article": "madde 17 (Yönetmelik 110/2)"
+            },
+            {
+                "value": 100,
+                "unit": "TL/MWh",
+                "appliesTo": "Dengesizlik düşük fiyat eşiği (V)",
+                "validFrom": "2026-11-01",
+                "source": "imbalanceThresholdDecision",
+                "article": "karar metni",
+                "also": [
+                    {
+                        "source": "amendmentDecember2025",
+                        "article": "madde 17 (Yönetmelik 110/1-2)"
+                    }
+                ]
+            }
+        ],
+        "imbalance.lowPriceBase": [
+            {
+                "value": 100,
+                "unit": "TL/MWh",
+                "appliesTo": "Düşük fiyat eşiği altındaki pozitif dengesizlik borç tabanı (B)",
+                "validFrom": "2026-01-01",
+                "source": "amendmentDecember2025",
+                "article": "madde 17 (Yönetmelik 110/1-2)"
+            }
+        ],
+        "imbalance.ceilingStep": [
+            {
+                "value": 0.05,
+                "unit": "ratio",
+                "appliesTo": "Azami fiyat limitinde negatif dengesizlik artış adımı",
+                "validFrom": "2026-01-01",
+                "source": "amendmentDecember2025",
+                "article": "madde 17 (Yönetmelik 110/1, formül 17)"
+            }
+        ],
+        "market.priceFloor": [
+            {
+                "value": 0,
+                "unit": "TL/MWh",
+                "appliesTo": "GÖP ve DGP asgari fiyat limiti",
+                "validFrom": "2026-04-04",
+                "source": "priceLimitsDecision",
+                "article": "madde 1 (geçici madde 1/5)"
+            }
+        ],
+        "market.priceCeiling": [
+            {
+                "value": 4500,
+                "unit": "TL/MWh",
+                "appliesTo": "GÖP ve DGP azami fiyat limiti (AFL)",
+                "validFrom": "2026-04-04",
+                "source": "priceLimitsDecision",
+                "article": "madde 1 (geçici madde 1/5)"
+            }
+        ],
+        "imbalance.groupLimit": [
+            {
+                "value": 0.05,
+                "unit": "ratio",
+                "appliesTo": "DSG üyesinin grup içinde değerlendirilen dengesizlik oranı (genel)",
+                "validFrom": "2026-01-01",
+                "validUntil": "2026-12-31",
+                "source": "groupLimit2026Decision",
+                "article": "karar metni",
+                "also": [
+                    {
+                        "source": "amendment2024",
+                        "article": "madde 24 (Yönetmelik 111/3-5)"
+                    }
+                ]
+            },
+            {
+                "value": 0.049,
+                "unit": "ratio",
+                "appliesTo": "DSG üyesinin grup içinde değerlendirilen dengesizlik oranı (genel)",
+                "validFrom": "2027-01-01",
+                "source": "groupLimit2027Decision",
+                "article": "karar metni",
+                "also": [
+                    {
+                        "source": "amendment2024",
+                        "article": "madde 24 (Yönetmelik 111/3-5)"
+                    }
+                ]
+            }
+        ],
+        "yekdem.solarJ": [
+            {
+                "value": 0.98,
+                "unit": "ratio",
+                "appliesTo": "Güneş enerjisine dayalı YEKDEM tesisleri j katsayısı",
+                "validFrom": "2018-02-06",
+                "source": "yekdemDecision7667",
+                "article": "karar metni"
+            }
+        ],
+        "dbp.reportWindow": [
+            {
+                "value": 1,
+                "unit": "hours",
+                "appliesTo": "DBP'de arıza veya bakım kaynaklı kapasite değişikliği açıklama süresi",
+                "validFrom": "2027-01-01",
+                "source": "dbpMinimumDataDecision",
+                "article": "bent 4 (a)",
+                "also": [
+                    {
+                        "source": "transparencyEffectiveDate",
+                        "article": "madde 1 (Yönetmelik 16/1)"
+                    }
+                ]
+            }
+        ],
+        "dbp.plantThreshold": [
+            {
+                "value": 30,
+                "unit": "MW",
+                "appliesTo": "DBP'de tesis bazında güç değişimi eşiği",
+                "validFrom": "2027-01-01",
+                "source": "dbpMinimumDataDecision",
+                "article": "ek liste, sıra 1–3 ve 8"
+            }
+        ],
+        "dbp.portfolioThreshold": [
+            {
+                "value": 50,
+                "unit": "MW",
+                "appliesTo": "DBP'de toplayıcı portföyü bazında güç değişimi eşiği",
+                "validFrom": "2027-01-01",
+                "source": "dbpMinimumDataDecision",
+                "article": "ek liste, sıra 1–3 ve 8"
+            }
+        ],
+        "dbp.fine.disclosure": [
+            {
+                "value": 2509800,
+                "unit": "TL",
+                "appliesTo": "Dâhilî bilgi açıklama ihlali ve gerçek kişi suistimal üst sınırı",
+                "validFrom": "2026-02-14",
+                "validUntil": "2026-12-31",
+                "source": "transparencyRegulation",
+                "article": "madde 13/1 (a), (c) ve (d)"
+            },
+            {
+                "value": 3208277,
+                "unit": "TL",
+                "appliesTo": "Dâhilî bilgi açıklama ihlali ve gerçek kişi suistimal üst sınırı",
+                "validFrom": "2027-01-01",
+                "source": "fines2027Notice",
+                "article": "madde 3/1 (6446 s. Kanun 16/9)",
+                "also": [
+                    {
+                        "source": "transparencyRegulation",
+                        "article": "madde 13/1 (a), (c) ve (d)"
+                    }
+                ]
+            }
+        ],
+        "dbp.fine.abuseCompany": [
+            {
+                "value": 25098000,
+                "unit": "TL",
+                "appliesTo": "Tüzel kişi dâhilî bilgi suistimali üst sınırı",
+                "validFrom": "2026-02-14",
+                "validUntil": "2026-12-31",
+                "source": "transparencyRegulation",
+                "article": "madde 13/1 (b) ve (ç)"
+            },
+            {
+                "value": 32082773,
+                "unit": "TL",
+                "appliesTo": "Tüzel kişi dâhilî bilgi suistimali üst sınırı",
+                "validFrom": "2027-01-01",
+                "source": "fines2027Notice",
+                "article": "madde 3/1 (6446 s. Kanun 16/9)",
+                "also": [
+                    {
+                        "source": "transparencyRegulation",
+                        "article": "madde 13/1 (b) ve (ç)"
+                    }
+                ]
+            }
+        ],
+        "sktt.residentialLimit": [
+            {
+                "value": 4000,
+                "unit": "kWh",
+                "appliesTo": "Mesken tüketici grubu yıllık Son Kaynak Tedarik Tarifesi sınırı",
+                "validFrom": "2026-01-01",
+                "validUntil": "2026-12-31",
+                "source": "sktt2026Decision",
+                "article": "madde 1"
+            },
+            {
+                "value": 3000,
+                "unit": "kWh",
+                "appliesTo": "Mesken tüketici grubu yıllık Son Kaynak Tedarik Tarifesi sınırı",
+                "validFrom": "2027-01-01",
+                "source": "sktt2027Decision",
+                "article": "madde 1"
+            }
+        ],
+        "sktt.otherLimit": [
+            {
+                "value": 15000,
+                "unit": "kWh",
+                "appliesTo": "Ticarethane ve sanayi yıllık Son Kaynak Tedarik Tarifesi sınırı",
+                "validFrom": "2026-01-01",
+                "validUntil": "2026-12-31",
+                "source": "sktt2026Decision",
+                "article": "madde 1"
+            },
+            {
+                "value": 15000,
+                "unit": "kWh",
+                "appliesTo": "Ticarethane ve sanayi yıllık Son Kaynak Tedarik Tarifesi sınırı",
+                "validFrom": "2027-01-01",
+                "source": "sktt2027Decision",
+                "article": "madde 1"
+            }
+        ],
+        "unlicensed.scadaThreshold": [
+            {
+                "value": 900,
+                "unit": "kW",
+                "appliesTo": "Dağıtıma bağlı lisanssız GES acil durum talimatı ve SCADA eşiği",
+                "validFrom": "2026-10-19",
+                "source": "amendmentOctober2026",
+                "article": "madde 16 (Yönetmelik 75/4 (ç))",
+                "also": [
+                    {
+                        "source": "unlicensedAmendmentOctober2026",
+                        "article": "geçici madde 14"
+                    },
+                    {
+                        "source": "scadaPenaltyDecision",
+                        "article": "madde 3 (f)"
+                    }
+                ]
+            }
+        ],
+        "unlicensed.scadaPenaltyStart": [
+            {
+                "value": 1,
+                "unit": "count",
+                "appliesTo": "SCADA entegrasyonu olmayan her ay için aylık sistem kullanım bedeli katı",
+                "validFrom": "2027-05-01",
+                "source": "unlicensedAmendmentOctober2026",
+                "article": "geçici madde 14/2",
+                "also": [
+                    {
+                        "source": "scadaPenaltyDecision",
+                        "article": "madde 3 (f)"
+                    }
+                ]
+            }
+        ],
+        "market.dayAheadMaxDelay": [
+            {
+                "value": 105,
+                "unit": "minutes",
+                "appliesTo": "TEİAŞ frekans rezervi tedariki 10:30'a kadar bitmezse GÖP süreçlerinin azami ötelenme süresi",
+                "validFrom": "2027-01-01",
+                "source": "amendment2025",
+                "article": "madde 5 ve 20/b (Yönetmelik 50/2)"
+            }
         ]
     },
     "observations": {
@@ -247,6 +698,22 @@
             "hour": "12:00–13:00",
             "days": 355,
             "below": 132
+        },
+        "noonImbalance": {
+            "from": "2026-01-01",
+            "until": "2026-12-21",
+            "hour": "12:00–13:00",
+            "days": 355,
+            "belowCurrent": 151,
+            "belowActive": 154,
+            "avgShortLoss": {
+                "value": 524,
+                "unit": "TL"
+            },
+            "avgSurplusLoss": {
+                "value": 396,
+                "unit": "TL"
+            }
         }
     }
 }
