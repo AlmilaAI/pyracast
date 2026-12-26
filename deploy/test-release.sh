@@ -526,7 +526,7 @@ units_untouched() {
 units_installed() {
   for unit in "${units[@]}"; do cmp "/source/systemd/$unit" "/etc/systemd/system/$unit"; done
   grep -Fxq 'host-owned unit' /etc/systemd/system/pyracast.service
-  grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
+  grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-content.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
 }
 
 no_prerelease_files() {
@@ -1176,7 +1176,7 @@ PY
       fi
       [[ "$result" == 0 ]]
       grep -Fxq "$already_live" /result
-      grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
+      grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-content.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
       [[ "$(grep -n '^systemctl reset-failed pyracast.service$' /calls | cut -d: -f1)" -lt "$(grep -n '^systemctl start pyracast.service$' /calls | cut -d: -f1)" ]]
       grep -q '^curl .*https://example.com:8443/health/ready/' /calls
       absent ' up '

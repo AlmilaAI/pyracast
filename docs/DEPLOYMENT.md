@@ -4,7 +4,7 @@ One Compute Engine VM runs every service under Docker Compose behind Cloudflare;
 gateway's certificates live on a persistent data disk. Hourly and pre-release dumps go to a private bucket
 that deletes each generation seven days after creation, as the public legal text promises; there is no
 point-in-time recovery and no failover. A release may run at any time; it closes the site while it migrates,
-and only for seconds when nothing migrates and no support container changes. On the VM, `compose` stands for
+otherwise for seconds. On the VM, `compose` stands for
 `docker compose --env-file deploy/release.env -f deploy/compose.yaml`,
 typed in full as root in `/opt/pyracast/current`; `pyracast` commands run in `api` (`compose exec api pyracast`;
 `bash deploy/one-off.sh pyracast replay_forecast_method` runs a one-off the watchdog ignores and releases
@@ -40,9 +40,8 @@ In Cloudflare, point an A record at the `instance_ip` output, **DNS only** until
 local HTTPS check, then **Proxied** with **SSL/TLS Full (strict)**; until then, with `PYRACAST_PUBLIC_ORIGIN`
 set, that Release's final probe of `https://DOMAIN` fails (port 443 admits only Cloudflare); unset, it warns
 and exits 0 without probing. Add no AAAA record (the VM is
-IPv4-only); set the zone's minimum TLS version to 1.2, 0-RTT off and HTTP/2 to origin on (no code or
-Terraform holds these); keep edge HTTPS redirects off (ACME HTTP-01 needs port 80), and the managed transform Remove
-visitor IP headers and Pseudo IPv4 off (the application reads the visitor from the `X-Forwarded-For`
+IPv4-only); set the zone's minimum TLS version to 1.2, 0-RTT off and HTTP/2 to origin on; keep edge HTTPS
+redirects off (ACME HTTP-01 needs port 80), and the managed transform Remove visitor IP headers and Pseudo IPv4 off (the application reads the visitor from the `X-Forwarded-For`
 Cloudflare appends); add no Worker, proxy or cache rule for sign-in, API or console answers
 ([edge-gateway-and-tls](flows/edge-gateway-and-tls.md)). The startup script runs at every boot; after an apply
 that changes its input, run `sudo google_metadata_script_runner startup` over IAP SSH. An apply that changes
@@ -181,7 +180,7 @@ initialize a new data directory.
 | `pyracast_backup_setting_invalid` | `daily_backups` in `/etc/pyracast/host.json` is not a boolean | The file and `backup_daily_tier` in Terraform | Rerun the startup script, which rewrites it |
 | `pyracast_backup_daily_copied` | The day's first backup was copied under `daily/` | None | None |
 | `pyracast_backup_daily_copy_failed` | The hourly dump succeeded, its daily copy did not | The bucket and its IAM | The next hourly backup retries the same UTC day |
-| `pyracast_content_sync_unhealthy` | Content sync timer stopped or last successful check was over 10 minutes ago (`reason`) | `systemctl status pyracast-content.timer`, `journalctl -u pyracast-content.service` | Fix the cause; `systemctl enable --now pyracast-content.timer` |
+| `pyracast_content_sync_unhealthy` | No check for new guides in ten minutes (`reason`) | `journalctl -u pyracast-content.service` | `systemctl enable --now pyracast-content.timer` |
 | `pyracast_rehearsal_passed` | A restore rehearsal passed | None | None |
 | `pyracast_rehearsal_failed` | A rehearsal failed in `step`; `pyracast_rehearsal_unhealthy` follows | `journalctl -u pyracast-rehearsal.service` | Fix the step; `systemctl start pyracast-rehearsal.service` |
 | `pyracast_rehearsal_unhealthy` | The last rehearsal failed or none passed recently | `/var/lib/pyracast/last-rehearsal.json` | As for `pyracast_rehearsal_failed` |
