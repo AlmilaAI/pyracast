@@ -12,12 +12,15 @@ import {
 } from "@/features/production/production-history";
 import { ViewNav } from "@/ui/action";
 import { Notice } from "@/ui/ui";
+import { PlantSectionLoading } from "../on-demand-section";
 
-const ForecastPerformance = dynamic(() =>
-    import("@/features/forecast/forecast-performance").then(
-        (module) => module.ForecastPerformance,
-        sectionUnavailable,
-    ),
+const ForecastPerformance = dynamic(
+    () =>
+        import("@/features/forecast/forecast-performance").then(
+            (module) => module.ForecastPerformance,
+            sectionUnavailable,
+        ),
+    { loading: PlantSectionLoading },
 );
 
 export function ProductionSection({

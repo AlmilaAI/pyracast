@@ -58,11 +58,13 @@ const TermsNotice = dynamic(() =>
     import("./terms-notice").then((module) => module.TermsNotice),
 );
 
-const NewWorkspaceDialog = dynamic(() =>
-    import("./new-workspace-dialog").then(
-        (module) => module.NewWorkspaceDialog,
-        sectionUnavailable,
-    ),
+const NewWorkspaceDialog = dynamic(
+    () =>
+        import("./new-workspace-dialog").then(
+            (module) => module.NewWorkspaceDialog,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
 );
 
 const SupportWorkspace = dynamic(() =>
@@ -459,7 +461,9 @@ function Shell({
                     {changed && <Notice>{errors("sessionChanged")}</Notice>}
                     <RefreshFailed resource={tenants} />
                     {!visit && tenant?.role === "admin" && (
-                        <TermsNotice key={tenant.id} tenantId={tenant.id} />
+                        <Suspense fallback={null}>
+                            <TermsNotice key={tenant.id} tenantId={tenant.id} />
+                        </Suspense>
                     )}
                     {visit && workspace && (
                         <p className="eyebrow">{workspace.tenant.name}</p>

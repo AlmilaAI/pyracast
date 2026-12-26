@@ -28,7 +28,7 @@ import { Notice } from "@/ui/ui";
 import { StatusTag } from "@/ui/vocabulary";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import { consumeCreatedPlantArrival } from "@/features/portfolio/power-unit-memory";
-import { onDemandSection } from "./on-demand-section";
+import { onDemandSection, PlantSectionLoading } from "./on-demand-section";
 import { takesFile } from "./forecast-notice";
 import { ReviewNotice } from "./review-notice";
 import { ShownDays } from "./shown-days";
@@ -48,11 +48,13 @@ const PendingPlantSummary = dynamic(() =>
         sectionUnavailable,
     ),
 );
-const PlantExportDialog = dynamic(() =>
-    import("./plant-export-dialog").then(
-        (module) => module.PlantExportDialog,
-        sectionUnavailable,
-    ),
+const PlantExportDialog = dynamic(
+    () =>
+        import("./plant-export-dialog").then(
+            (module) => module.PlantExportDialog,
+            sectionUnavailable,
+        ),
+    { loading: () => null },
 );
 const onDemandSections = {
     outages: onDemandSection(() =>
@@ -267,9 +269,7 @@ export function PlantWorkspace({
                     onApproach={prepareSection}
                 />
                 <ShownDays value={setComparisonDays}>
-                    <Suspense
-                        fallback={<p role="status">{t("loadingSection")}</p>}
-                    >
+                    <Suspense fallback={<PlantSectionLoading />}>
                         {tab === "forecast" ? (
                             neverApproved ? (
                                 <PendingPlantSummary
