@@ -791,6 +791,7 @@ def _measured_in_workbook(workbook: Any) -> MeasuredDays:
 def _measured_in_plant_export(workbook: Any) -> MeasuredDays:
     hourly, daily, _outages, facts = workbook["sheets"]
     assert facts[1][1]
+    header_idx = next(idx for idx, row in enumerate(hourly) if row and row[0] == "Date")
     day_dates = [
         row[0].date().isoformat() if isinstance(row[0], datetime) else row[0].isoformat()
         for row in daily[1:]
@@ -798,7 +799,11 @@ def _measured_in_plant_export(workbook: Any) -> MeasuredDays:
     ]
     return _by_day(
         day_dates,
-        ((row[0].date().isoformat(), row[3]) for row in hourly[1:] if row[3] is not None),
+        (
+            (row[0].date().isoformat(), row[3])
+            for row in hourly[header_idx + 1 :]
+            if row and row[3] is not None
+        ),
     )
 
 

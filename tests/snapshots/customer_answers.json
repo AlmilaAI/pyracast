@@ -1128,11 +1128,19 @@
             "Hours",
             [
               [
+                "Forecast (MWh): past days show the morning-before forecast; today and later show the latest forecast.",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
                 "Date",
                 "Start",
                 "End",
                 "Production (MWh)",
-                "Day-before forecast (MWh)",
+                "Forecast (MWh)",
                 "Note"
               ],
               [
@@ -1231,14 +1239,14 @@
               [
                 "Date",
                 "Production (MWh)",
-                "Day-before forecast (MWh)",
+                "Forecast (MWh)",
                 "Note"
               ],
               [
                 "2026-11-09 00:00:00",
-                7.25,
                 null,
-                "No forecast; Outage"
+                null,
+                "So far; No forecast; Outage"
               ]
             ]
           ],
@@ -3937,11 +3945,19 @@
             "Hours",
             [
               [
+                "Forecast (MWh): past days show the morning-before forecast; today and later show the latest forecast.",
+                null,
+                null,
+                null,
+                null,
+                null
+              ],
+              [
                 "Date",
                 "Start",
                 "End",
                 "Production (MWh)",
-                "Day-before forecast (MWh)",
+                "Forecast (MWh)",
                 "Note"
               ],
               [
@@ -4040,14 +4056,14 @@
               [
                 "Date",
                 "Production (MWh)",
-                "Day-before forecast (MWh)",
+                "Forecast (MWh)",
                 "Note"
               ],
               [
                 "2026-11-09 00:00:00",
-                7.25,
                 null,
-                "No forecast; Outage"
+                null,
+                "So far; No forecast; Outage"
               ]
             ]
           ],

@@ -26,6 +26,7 @@ TEXT_FORMAT = "@"
 HEADER_FONT = Font(bold=True, color="FFFFFF")
 HEADER_FILL = PatternFill("solid", fgColor="09383A")
 LABEL_FONT = Font(bold=True)
+NOTE_FONT = Font(italic=True, color="4B5563")
 SECTION_FONT = Font(size=12, bold=True, color="09383A")
 WRAP_ALIGNMENT = Alignment(wrap_text=True, vertical="center")
 TEXT_ALIGNMENT = Alignment(horizontal="left", vertical="center", wrap_text=True, indent=1)
@@ -117,21 +118,32 @@ def write_only_cell(
     return cell
 
 
+def write_only_note_cell(sheet: WriteOnlyWorksheet, text: str) -> Cell:
+    cell = WriteOnlyCell(sheet, safe_text(text))
+    cell.data_type = "s"
+    cell.font = NOTE_FONT
+    return cell
+
+
 def write_only_table_sheet(
     workbook: Workbook,
     title: str,
     columns: Sequence[Column],
     rows: Iterable[Sequence[CellValue]],
     *,
-    freeze_panes: str = "A2",
+    intro_lines: Sequence[str] = (),
+    freeze_panes: str | None = None,
     landscape: bool = False,
 ) -> WriteOnlyWorksheet:
     sheet = cast(WriteOnlyWorksheet, workbook.create_sheet(title))
-    sheet.freeze_panes = freeze_panes
+    header_row = len(intro_lines) + 1
+    sheet.freeze_panes = freeze_panes or f"A{header_row + 1}"
     configure_print(sheet, landscape=landscape)
     dimensions = cast(Any, sheet).column_dimensions
     for index, (_heading, width, _number_format) in enumerate(columns, 1):
         dimensions[get_column_letter(index)].width = width
+    for line in intro_lines:
+        sheet.append([write_only_note_cell(sheet, line)])
     sheet.append([write_only_header_cell(sheet, heading) for heading, _width, _fmt in columns])
     formats = tuple(number_format for _heading, _width, number_format in columns)
     for row in rows:

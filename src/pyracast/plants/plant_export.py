@@ -1,4 +1,3 @@
-from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
@@ -6,7 +5,6 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
-from django.db.models import Max, Min
 from django.utils import timezone
 from django.utils.translation import gettext
 
@@ -21,7 +19,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.compared_hours import (
     actual_interval_decimal,
-    common_interval_minutes,
+    as_decimal,
     curtailed_hours,
 )
 from pyracast.plants.comparison_figure import (
@@ -29,10 +27,11 @@ from pyracast.plants.comparison_figure import (
     comparison_figure,
     parse_figure_intervals,
 )
-from pyracast.plants.day_overlays import Overlays, overlays_by_day
+from pyracast.plants.day_overlays import Overlays
 from pyracast.plants.display_units import DisplayUnits, plant_display_units_and_configuration
 from pyracast.plants.forecast_selection import IntervalKey
 from pyracast.plants.history import PendingCallsReader
+from pyracast.plants.incident_forecasts import overlay_records
 from pyracast.plants.intervals import (
     DEFAULT_FORECAST_INTERVAL_MINUTES,
     overlaps_any,
@@ -45,23 +44,25 @@ from pyracast.plants.issue_choice import (
 )
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
-    issue_at_current_basis,
     issue_options,
+    issued_date_bounds,
 )
 from pyracast.plants.measurements import production_date_bounds
 from pyracast.plants.models import (
-    MethodIssue,
-    MethodIssueStatus,
+    MethodIssueVersion,
     MountKind,
     Plant,
     PlantCapacity,
     PlantConfiguration,
-    PlantProductionPlan,
-    PlantProductionPlanHour,
 )
 from pyracast.plants.parameters import declaration
 from pyracast.plants.plan_source import OfficialPlanRead
-from pyracast.plants.production import NativeProductionDay, native_production_days, plant_today
+from pyracast.plants.production import (
+    NativeProductionDay,
+    NativeSlot,
+    native_production_days,
+    plant_today,
+)
 from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.regions.delivery import last_shown_day
 from pyracast.regions.models import Region
@@ -69,7 +70,10 @@ from pyracast.stored_data import stored_data
 
 # Explicit ranges cap at ten years; omitting both dates exports the plant's entire record.
 MAX_EXPORT_DAYS = 3660
+MAX_QUARTER_EXPORT_DAYS = 366
 MAX_AHEAD_DAYS = 14
+_ISSUE_BATCH = 180
+_QUARTER = timedelta(minutes=15)
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,17 +93,19 @@ class ExportInterval:
 @dataclass(frozen=True, slots=True)
 class ExportDay:
     date: date
-    resolution_minutes: int
-    daylight_intervals: int
-    measured_intervals: int
     production_mwh: Decimal | None
     forecast_mwh: Decimal | None
     plan_mwh: Decimal | None
+    has_production: bool
+    has_forecast: bool
     has_outage: bool
+    has_unknown_outage: bool
     provisional: bool
     calculated_afterwards: bool
     is_past: bool
+    is_today: bool
     intervals: tuple[ExportInterval, ...]
+    quarter_intervals: tuple[ExportInterval, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +174,7 @@ class PlantExportData:
     is_all_data: bool
     has_plan: bool
     has_quarter_intervals: bool
+    quarter_hours_omitted: bool
     days: tuple[ExportDay, ...]
     outages: tuple[ExportOutage, ...]
     capacity_steps: tuple[ExportCapacityStep, ...]
@@ -205,32 +212,15 @@ def _all_data_bounds(
     dates: list[date] = []
     if (prod_bounds := production_date_bounds(plant, configuration, now)) is not None:
         dates.extend(prod_bounds)
-    if configuration is not None:
-        issue_bounds = (
-            MethodIssue.objects.customer_visible()
-            .filter(
-                issue_at_current_basis(),
-                plant_id=plant.pk,
-                status=MethodIssueStatus.ISSUED,
-                mode="paid",
-                issued_at__lte=now,
-            )
-            .aggregate(first=Min("target_date"), last=Max("target_date"))
-        )
-        first_issue, last_issue = issue_bounds["first"], issue_bounds["last"]
-        if first_issue is not None and last_issue is not None:
-            if shown_through is not None:
-                last_issue = min(last_issue, shown_through)
-            if last_issue >= first_issue:
-                dates.extend((first_issue, last_issue))
-        company_bounds = PlantProductionPlan.objects.filter(
-            plant=plant,
-            measurement_basis=configuration.measurement_basis,
-            decision_at__lte=now,
-        ).aggregate(first=Min("target_date"), last=Max("target_date"))
-        first_plan, last_plan = company_bounds["first"], company_bounds["last"]
-        if first_plan is not None and last_plan is not None:
-            dates.extend((first_plan, last_plan))
+    if (
+        configuration is not None
+        and (issue_bounds := issued_date_bounds(plant.pk, now)) is not None
+    ):
+        first_issue, last_issue = issue_bounds
+        if shown_through is not None:
+            last_issue = min(last_issue, shown_through)
+        if last_issue >= first_issue:
+            dates.extend((first_issue, last_issue))
     for starts_on, ends_before in plans.spans:
         if starts_on <= today:
             last_span = (
@@ -240,39 +230,6 @@ def _all_data_bounds(
     if not dates:
         return None
     return min(dates), max(dates)
-
-
-def _company_plan_hours(
-    plant: Plant,
-    configuration: PlantConfiguration | None,
-    first: date,
-    last: date,
-    now: datetime,
-) -> dict[date, dict[IntervalKey, Decimal]]:
-    if configuration is None:
-        return {}
-    plans = list(
-        PlantProductionPlan.objects.filter(
-            plant=plant,
-            measurement_basis=configuration.measurement_basis,
-            target_date__range=(first, last),
-            decision_at__lte=now,
-        )
-        .order_by("target_date", "-decision_at", "-pk")
-        .distinct("target_date")
-        .values_list("pk", "target_date")
-    )
-    if not plans:
-        return {}
-    day_by_plan = dict(plans)
-    hour_step = timedelta(hours=1)
-    by_day: defaultdict[date, dict[IntervalKey, Decimal]] = defaultdict(dict)
-    for plan_id, starts_at, energy_mwh in PlantProductionPlanHour.objects.filter(
-        plan_id__in=day_by_plan
-    ).values_list("plan_id", "starts_at", "energy_mwh"):
-        start_utc = starts_at.astimezone(UTC)
-        by_day[day_by_plan[plan_id]][(start_utc, start_utc + hour_step)] = energy_mwh
-    return dict(by_day)
 
 
 def _mounting_of(row: Row) -> str | None:
@@ -293,7 +250,13 @@ def _sum_or_none(values: Sequence[Decimal | None]) -> Decimal | None:
     return sum(present, Decimal(0)) if present else None
 
 
-def _build_export_day(
+def _has_quarter_slots(slots: Sequence[NativeSlot]) -> bool:
+    return any(
+        slot.effective is not None and slot.ends_at - slot.starts_at == _QUARTER for slot in slots
+    )
+
+
+def _build_intervals(
     plant_id: int,
     production: NativeProductionDay,
     figure: Figure | None,
@@ -301,9 +264,12 @@ def _build_export_day(
     plan_hours: Mapping[IntervalKey, Decimal],
     *,
     resolution_minutes: int,
-    zone: ZoneInfo,
-    is_past: bool,
-) -> ExportDay:
+    day_start: datetime,
+    day_end: datetime,
+    norm_slots: tuple[NativeSlot, ...],
+    windows: tuple[tuple[datetime, datetime], ...],
+    curtailed_spans: tuple[tuple[datetime, datetime], ...],
+) -> tuple[tuple[ExportInterval, ...], int, int, bool]:
     forecast_map = parse_figure_intervals(
         plant_id,
         production.date,
@@ -311,6 +277,77 @@ def _build_export_day(
         target_minutes=resolution_minutes,
         context="plant_export",
     )
+    step = timedelta(minutes=resolution_minutes)
+    slots: list[tuple[IntervalKey, Decimal | None, bool, bool]] = []
+    cursor = day_start.astimezone(UTC)
+    end_utc = day_end.astimezone(UTC)
+    first_producing: int | None = None
+    last_producing: int | None = None
+    while cursor < end_utc:
+        next_step = cursor + step
+        in_daylight = any(cursor < w_e and next_step > w_s for w_s, w_e in windows)
+        actual, provisional = actual_interval_decimal(norm_slots, cursor, next_step)
+        idx = len(slots)
+        if actual is not None and actual > 0:
+            if first_producing is None:
+                first_producing = idx
+            last_producing = idx
+        slots.append(((cursor, next_step), actual, provisional, in_daylight))
+        cursor = next_step
+
+    calculated_afterwards = figure is not None and figure.calculated_afterwards
+    rows: list[ExportInterval] = []
+    has_any_value = False
+    daylight_count = 0
+    measured_daylight = 0
+    has_outage = False
+    for idx, (key, actual, provisional, in_daylight) in enumerate(slots):
+        shown = in_daylight or (
+            first_producing is not None
+            and last_producing is not None
+            and first_producing <= idx <= last_producing
+        )
+        if not shown:
+            continue
+        if in_daylight:
+            daylight_count += 1
+            if actual is not None:
+                measured_daylight += 1
+        forecast = forecast_map.get(key)
+        planned = plan_hours.get(key)
+        if actual is not None or forecast is not None or planned is not None:
+            has_any_value = True
+        outage = any(stop.overlaps(key[0], key[1]) for stop in overlays)
+        has_outage |= outage
+        rows.append(
+            ExportInterval(
+                day=production.date,
+                start=key[0],
+                end=key[1],
+                actual_mwh=actual,
+                forecast_mwh=forecast,
+                plan_mwh=planned,
+                outage=outage,
+                curtailed=overlaps_any(curtailed_spans, key[0], key[1]),
+                provisional=provisional,
+                calculated_afterwards=calculated_afterwards and forecast is not None,
+            )
+        )
+    return (tuple(rows) if has_any_value else ()), daylight_count, measured_daylight, has_outage
+
+
+def _build_export_day(
+    plant_id: int,
+    production: NativeProductionDay,
+    figure: Figure | None,
+    overlays: Overlays,
+    plan_hours: Mapping[IntervalKey, Decimal],
+    *,
+    zone: ZoneInfo,
+    is_past: bool,
+    is_today: bool,
+    include_quarter: bool,
+) -> ExportDay:
     windows = tuple(
         (w_s.astimezone(UTC), w_e.astimezone(UTC)) for w_s, w_e in production.daylight_windows
     )
@@ -324,56 +361,66 @@ def _build_export_day(
     )
     day_start, day_end = local_day_bounds(production.date, zone.key)
     curtailed_spans = curtailed_hours(norm_slots, day_start)
-    step = timedelta(minutes=resolution_minutes)
-    daylight_keys: list[IntervalKey] = []
-    cursor = day_start.astimezone(UTC)
-    end_utc = day_end.astimezone(UTC)
-    while cursor < end_utc:
-        next_step = cursor + step
-        if any(cursor < w_e and next_step > w_s for w_s, w_e in windows):
-            daylight_keys.append((cursor, next_step))
-        cursor = next_step
-
-    calculated_afterwards = figure is not None and figure.calculated_afterwards
-    rows: list[ExportInterval] = []
-    has_any_value = False
-    measured_count = 0
-    for key in daylight_keys:
-        actual, provisional = actual_interval_decimal(norm_slots, key[0], key[1])
-        forecast = forecast_map.get(key)
-        planned = plan_hours.get(key)
-        if actual is not None:
-            measured_count += 1
-        if actual is not None or forecast is not None or planned is not None:
-            has_any_value = True
-        rows.append(
-            ExportInterval(
-                day=production.date,
-                start=key[0],
-                end=key[1],
-                actual_mwh=actual,
-                forecast_mwh=forecast,
-                plan_mwh=planned,
-                outage=any(stop.overlaps(key[0], key[1]) for stop in overlays),
-                curtailed=overlaps_any(curtailed_spans, key[0], key[1]),
-                provisional=provisional,
-                calculated_afterwards=calculated_afterwards and forecast is not None,
-            )
+    hourly_intervals, daylight_count, measured_daylight, has_outage = _build_intervals(
+        plant_id,
+        production,
+        figure,
+        overlays,
+        plan_hours,
+        resolution_minutes=DEFAULT_FORECAST_INTERVAL_MINUTES,
+        day_start=day_start,
+        day_end=day_end,
+        norm_slots=norm_slots,
+        windows=windows,
+        curtailed_spans=curtailed_spans,
+    )
+    want_day_quarter = include_quarter and (
+        (figure is not None and figure.resolution_minutes == 15) or _has_quarter_slots(norm_slots)
+    )
+    quarter_intervals: tuple[ExportInterval, ...] = ()
+    if want_day_quarter:
+        quarter_intervals, _, _, _ = _build_intervals(
+            plant_id,
+            production,
+            figure,
+            overlays,
+            {},
+            resolution_minutes=15,
+            day_start=day_start,
+            day_end=day_end,
+            norm_slots=norm_slots,
+            windows=windows,
+            curtailed_spans=curtailed_spans,
         )
-    intervals = tuple(rows) if has_any_value else ()
+
+    has_production = any(item.actual_mwh is not None for item in hourly_intervals)
+    has_forecast = any(item.forecast_mwh is not None for item in hourly_intervals)
+    production_mwh = (
+        _sum_or_none([item.actual_mwh for item in hourly_intervals])
+        if production.total_mwh is not None and measured_daylight == daylight_count
+        else None
+    )
+    has_unknown_outage = figure is not None and figure.has_unknown_outage
+    forecast_mwh = (
+        as_decimal(figure.energy_mwh)
+        if figure is not None and figure.energy_mwh is not None
+        else None
+    )
     return ExportDay(
         date=production.date,
-        resolution_minutes=resolution_minutes,
-        daylight_intervals=len(daylight_keys),
-        measured_intervals=measured_count,
-        production_mwh=_sum_or_none([item.actual_mwh for item in intervals]),
-        forecast_mwh=_sum_or_none([item.forecast_mwh for item in intervals]),
-        plan_mwh=_sum_or_none([item.plan_mwh for item in intervals]),
-        has_outage=any(item.outage for item in rows),
-        provisional=any(item.provisional for item in intervals),
-        calculated_afterwards=any(item.calculated_afterwards for item in intervals),
+        production_mwh=production_mwh,
+        forecast_mwh=forecast_mwh,
+        plan_mwh=_sum_or_none([item.plan_mwh for item in hourly_intervals]),
+        has_production=has_production,
+        has_forecast=has_forecast,
+        has_outage=has_outage,
+        has_unknown_outage=has_unknown_outage,
+        provisional=any(item.provisional for item in hourly_intervals),
+        calculated_afterwards=any(item.calculated_afterwards for item in hourly_intervals),
         is_past=is_past,
-        intervals=intervals,
+        is_today=is_today,
+        intervals=hourly_intervals,
+        quarter_intervals=quarter_intervals,
     )
 
 
@@ -453,7 +500,20 @@ def build_plant_export(
     zone_name = configuration.timezone if configuration is not None else plant.region.timezone
     zone = ZoneInfo(zone_name)
 
+    outage_start = (
+        None if is_all_data or bounds is None else local_day_bounds(bounds[0], zone_name)[0]
+    )
+    outage_end = (
+        None if is_all_data or bounds is None else local_day_bounds(bounds[1], zone_name)[1]
+    )
+    outages = (
+        outages_reader(plant.pk, outage_start, outage_end, now)
+        if outages_reader is not None
+        else ()
+    )
+
     days_out: list[ExportDay] = []
+    quarter_hours_omitted = False
     if bounds is not None:
         first, last = bounds
         with stored_data("plant", plant.pk, first, "plant_export"):
@@ -462,6 +522,14 @@ def build_plant_export(
             )
         production_by_day = {row.date: row for row in production.days}
         all_dates = tuple(production_by_day)
+        include_quarter = len(all_dates) <= MAX_QUARTER_EXPORT_DAYS
+        if not include_quarter:
+            quarter_hours_omitted = interval == 15 or any(
+                _has_quarter_slots(row.slots) for row in production_by_day.values()
+            )
+        figure_resolution = (
+            15 if include_quarter and interval == 15 else DEFAULT_FORECAST_INTERVAL_MINUTES
+        )
         past_dates = tuple(day for day in all_dates if day < today)
         forward_dates = tuple(
             day
@@ -470,7 +538,8 @@ def build_plant_export(
         )
 
         past_map = {}
-        past_figures: dict[date, Figure] = {}
+        past_versions: Mapping[int, MethodIssueVersion] = {}
+        past_with_overlays = False
         if past_dates:
             with stored_data("plant", plant.pk, past_dates[0], "plant_export"):
                 lazy_pending = (
@@ -484,11 +553,13 @@ def build_plant_export(
                     known_by=now,
                     today=today,
                     include_retrospective=True,
-                    include_quarter_intervals=interval == 15,
+                    include_quarter_intervals=figure_resolution == 15,
                     whole_versions=True,
                     plan_deadline=plans.deadline,
                     extra_pending_calls=lazy_pending,
                 )
+                if not found.has_incidents and outages:
+                    found = replace(found, has_incidents=True)
                 past_map = past_days(
                     plant,
                     past_dates,
@@ -497,85 +568,87 @@ def build_plant_export(
                     production=production_by_day,
                     with_plan_hours=True,
                 )
-            picks = {
-                day: picked for day, row in past_map.items() if (picked := row.picked) is not None
-            }
-            issues = comparison_issues_by_id(
-                plant.pk,
-                {picked.forecast_id for picked in picks.values()},
-                with_overlay_fields=any(row.overlays for row in past_map.values()),
-            )
-            past_figures = {
-                day: comparison_figure(
-                    issues[picked.forecast_id],
-                    context="plant_export",
-                    resolution_minutes=DEFAULT_FORECAST_INTERVAL_MINUTES
-                    if past_map[day].plan_day
-                    else interval,
-                    version=found.versions.get(picked.version_id)
-                    if picked.version_id is not None
-                    else None,
-                    plant=plant,
-                    now=now,
-                    overlays=past_map[day].overlays,
-                )
-                for day, picked in picks.items()
-            }
+            past_with_overlays = any(row.overlays for row in past_map.values())
+            past_versions = found.versions
 
-        forward_figures: dict[date, Figure] = {}
-        forward_overlays: dict[date, Overlays] = {}
+        forward_chosen = {}
+        forward_records: Overlays = ()
         forward_plan_hours: dict[date, Mapping[IntervalKey, Decimal]] = {}
         if forward_dates:
             with stored_data("plant", plant.pk, forward_dates[0], "plant_export"):
                 forward_chosen = current_forward_days(
                     plant.pk, forward_dates[0], forward_dates[-1], known_by=now
                 )
-                forward_overlays = overlays_by_day(plant, forward_dates, now, production_by_day)
+                forward_start = local_day_bounds(forward_dates[0], zone_name)[0]
+                forward_end = local_day_bounds(forward_dates[-1], zone_name)[1]
+                forward_records = overlay_records(plant.pk, forward_start, forward_end, now)
                 forward_plan_hours = plans.hours(forward_dates)
-            forward_figures = {
-                day: comparison_figure(
+
+        for batch_start in range(0, len(past_dates), _ISSUE_BATCH):
+            batch_days = past_dates[batch_start : batch_start + _ISSUE_BATCH]
+            batch_ids = {
+                picked.forecast_id
+                for day in batch_days
+                if (picked := past_map[day].picked) is not None
+            }
+            batch_issues = (
+                comparison_issues_by_id(plant.pk, batch_ids, with_overlay_fields=past_with_overlays)
+                if batch_ids
+                else {}
+            )
+            for day in batch_days:
+                past_row = past_map[day]
+                picked = past_row.picked
+                figure = (
+                    comparison_figure(
+                        batch_issues.pop(picked.forecast_id),
+                        context="plant_export",
+                        resolution_minutes=figure_resolution,
+                        version=past_versions.get(picked.version_id)
+                        if picked.version_id is not None
+                        else None,
+                        plant=plant,
+                        now=now,
+                        overlays=past_row.overlays,
+                    )
+                    if picked is not None
+                    else None
+                )
+                days_out.append(
+                    _build_export_day(
+                        plant.pk,
+                        past_row.production,
+                        figure,
+                        past_row.overlays,
+                        past_row.plan_hours,
+                        zone=zone,
+                        is_past=True,
+                        is_today=False,
+                        include_quarter=include_quarter,
+                    )
+                )
+
+        for day in all_dates:
+            if day < today:
+                continue
+            measured = production_by_day[day]
+            day_bounds = local_day_bounds(day, zone_name)
+            overlays = tuple(row for row in forward_records if row.overlaps(*day_bounds))
+            day_plan = forward_plan_hours.get(day, {})
+            chosen = forward_chosen.get(day)
+            figure = (
+                comparison_figure(
                     chosen.issue,
                     context="plant_export",
-                    resolution_minutes=interval,
+                    resolution_minutes=figure_resolution,
                     version=chosen.version,
                     plant=plant,
                     now=now,
-                    overlays=forward_overlays.get(day, ()),
+                    overlays=overlays,
                 )
-                for day, chosen in forward_chosen.items()
-                if chosen.issue is not None
-            }
-
-        company_plans = _company_plan_hours(plant, configuration, first, last, now)
-
-        for day in all_dates:
-            measured = production_by_day[day]
-            if day < today:
-                past_row = past_map[day]
-                figure = past_figures.get(day)
-                overlays = past_row.overlays
-                day_plan = past_row.plan_hours or company_plans.get(day, {})
-                by_quarter = (
-                    interval == 15
-                    and not past_row.plan_day
-                    and not day_plan
-                    and (
-                        (figure is not None and figure.resolution_minutes == 15)
-                        or common_interval_minutes(measured.slots) == 15
-                    )
-                )
-                day_resolution = 15 if by_quarter else DEFAULT_FORECAST_INTERVAL_MINUTES
-            else:
-                figure = forward_figures.get(day)
-                overlays = forward_overlays.get(day, ())
-                day_plan = forward_plan_hours.get(day) or company_plans.get(day, {})
-                by_quarter = (
-                    interval == 15
-                    and not day_plan
-                    and figure is not None
-                    and figure.resolution_minutes == 15
-                )
-                day_resolution = 15 if by_quarter else DEFAULT_FORECAST_INTERVAL_MINUTES
+                if chosen is not None and chosen.issue is not None
+                else None
+            )
             days_out.append(
                 _build_export_day(
                     plant.pk,
@@ -583,23 +656,12 @@ def build_plant_export(
                     figure,
                     overlays,
                     day_plan,
-                    resolution_minutes=day_resolution,
                     zone=zone,
-                    is_past=day < today,
+                    is_past=False,
+                    is_today=day == today,
+                    include_quarter=include_quarter,
                 )
             )
-
-    outage_start = (
-        None if is_all_data or bounds is None else local_day_bounds(bounds[0], zone_name)[0]
-    )
-    outage_end = (
-        None if is_all_data or bounds is None else local_day_bounds(bounds[1], zone_name)[1]
-    )
-    outages = (
-        outages_reader(plant.pk, outage_start, outage_end, now)
-        if outages_reader is not None
-        else ()
-    )
 
     try:
         _, cap_rows = plant_capacity(plant)
@@ -636,9 +698,7 @@ def build_plant_export(
     market_code = market_code_reader(plant) if market_code_reader is not None else None
     export_days = tuple(days_out)
     has_plan = any(day.plan_mwh is not None for day in export_days)
-    has_quarter_intervals = any(
-        day.resolution_minutes == 15 and day.intervals for day in export_days
-    )
+    has_quarter_intervals = any(day.quarter_intervals for day in export_days)
     return PlantExportData(
         tenant_id=plant.region.tenant_id if tenant_id is None else tenant_id,
         workspace_name=workspace_name,
@@ -659,6 +719,7 @@ def build_plant_export(
         is_all_data=is_all_data,
         has_plan=has_plan,
         has_quarter_intervals=has_quarter_intervals,
+        quarter_hours_omitted=quarter_hours_omitted,
         days=export_days,
         outages=outages,
         capacity_steps=capacity_steps,

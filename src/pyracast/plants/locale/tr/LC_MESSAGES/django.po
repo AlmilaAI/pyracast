@@ -193,9 +193,6 @@ msgstr "Günlük"
 msgid "Data unusable"
 msgstr "Veri kullanılamıyor"
 
-msgid "Day-before forecast (%(unit)s)"
-msgstr "Önceki gün tahmini (%(unit)s)"
-
 msgid "Days"
 msgstr "Günler"
 
@@ -361,6 +358,13 @@ msgstr "İlk KGÜP"
 msgid ""
 "Fixed array direction is assumed. Declare the direction the panels face."
 msgstr "Sabit dizi yönü varsayılan. Panellerin baktığı yönü beyan edin."
+
+msgid ""
+"Forecast (%(unit)s): past days show the morning-before forecast; today and "
+"later show the latest forecast."
+msgstr ""
+"Tahmin (%(unit)s): geçmiş günler bir önceki sabahın tahminini, bugün ve "
+"sonrası en güncel tahmini gösterir."
 
 msgid "Forecast interval"
 msgstr "Tahmin aralığı"
@@ -686,6 +690,9 @@ msgstr "Pyracast ve ilk KGÜP"
 msgid "Pyracast − actual (%(unit)s)"
 msgstr "Pyracast − gerçekleşen (%(unit)s)"
 
+msgid "Quarter-hour values are included for ranges up to 366 days."
+msgstr "15 dakikalık değerler en fazla 366 günlük aralıklar için eklenir."
+
 msgid "Record evidence"
 msgstr "Belge kaydet"
 
@@ -737,6 +744,9 @@ msgstr "Tek eksenli takip"
 
 msgid "Size"
 msgstr "Büyüklük"
+
+msgid "So far"
+msgstr "Şimdiye kadar"
 
 msgid "Something else"
 msgstr "Başka"

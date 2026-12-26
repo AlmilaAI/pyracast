@@ -63,17 +63,22 @@ def _interval_note(item: ExportInterval) -> str | None:
 
 
 def _day_note(day: ExportDay) -> str | None:
-    if day.production_mwh is None and day.forecast_mwh is None and day.plan_mwh is None:
-        return _("No data")
+    if not day.intervals:
+        return "; ".join((_("No data"), _("Outage"))) if day.has_outage else _("No data")
     parts: list[str] = []
-    if day.is_past:
-        if day.production_mwh is None:
+    if day.is_today:
+        if day.has_production:
+            parts.append(_("So far"))
+    elif day.is_past:
+        if not day.has_production:
             parts.append(_("No production"))
-        elif day.measured_intervals < day.daylight_intervals:
+        elif day.production_mwh is None:
             parts.append(_("Incomplete production"))
-    if day.forecast_mwh is None:
+    if not day.has_forecast:
         parts.append(_("No forecast"))
-    if day.has_outage:
+    if day.has_unknown_outage:
+        parts.append(_("Outage effect unknown"))
+    elif day.has_outage:
         parts.append(_("Outage"))
     if day.provisional:
         parts.append(_("Provisional"))
@@ -82,17 +87,16 @@ def _day_note(day: ExportDay) -> str | None:
     return "; ".join(parts) if parts else None
 
 
-def _has_dst_offset(data: PlantExportData, zone: ZoneInfo) -> bool:
-    for day in data.days:
-        for item in day.intervals:
-            start = item.start.astimezone(zone)
-            end = item.end.astimezone(zone)
-            if (
-                start.utcoffset() != end.utcoffset()
-                or start.utcoffset() != start.replace(fold=1 - start.fold).utcoffset()
-                or end.utcoffset() != end.replace(fold=1 - end.fold).utcoffset()
-            ):
-                return True
+def _has_dst_offset(intervals: Iterator[ExportInterval], zone: ZoneInfo) -> bool:
+    for item in intervals:
+        start = item.start.astimezone(zone)
+        end = item.end.astimezone(zone)
+        if (
+            start.utcoffset() != end.utcoffset()
+            or start.utcoffset() != start.replace(fold=1 - start.fold).utcoffset()
+            or end.utcoffset() != end.replace(fold=1 - end.fold).utcoffset()
+        ):
+            return True
     return False
 
 
@@ -106,30 +110,33 @@ def _interval_columns(
         (_("Start"), 26 if wide_time else 18, ""),
         (_("End"), 20 if wide_time else 10, ""),
         (_("Production (%(unit)s)") % energy_unit, 16, hourly_format),
-        (_("Day-before forecast (%(unit)s)") % energy_unit, 22, hourly_format),
+        (_("Forecast (%(unit)s)") % energy_unit, 18, hourly_format),
         *(((_("Plan (%(unit)s)") % energy_unit, 16, hourly_format),) if show_plan else ()),
         *(((_("Note"), 24, ""),) if show_note else ()),
     )
 
 
 def _interval_rows(
-    data: PlantExportData, zone: ZoneInfo, *, show_plan: bool, show_note: bool
+    intervals: Iterator[ExportInterval],
+    units: DisplayUnits,
+    zone: ZoneInfo,
+    *,
+    show_plan: bool,
+    show_note: bool,
 ) -> Iterator[tuple[CellValue, ...]]:
-    units = data.display_units
-    for day in data.days:
-        for item in day.intervals:
-            start = item.start.astimezone(zone)
-            end = item.end.astimezone(zone)
-            crosses = start.utcoffset() != end.utcoffset()
-            yield (
-                item.day,
-                moment_cell(start, show_offset=crosses, time_format=MOMENT_FORMAT),
-                moment_cell(end, show_offset=crosses, time_format=TIME_FORMAT),
-                finite_scaled(units, item.actual_mwh),
-                finite_scaled(units, item.forecast_mwh),
-                *((finite_scaled(units, item.plan_mwh),) if show_plan else ()),
-                *((_interval_note(item),) if show_note else ()),
-            )
+    for item in intervals:
+        start = item.start.astimezone(zone)
+        end = item.end.astimezone(zone)
+        crosses = start.utcoffset() != end.utcoffset()
+        yield (
+            item.day,
+            moment_cell(start, show_offset=crosses, time_format=MOMENT_FORMAT),
+            moment_cell(end, show_offset=crosses, time_format=TIME_FORMAT),
+            finite_scaled(units, item.actual_mwh),
+            finite_scaled(units, item.forecast_mwh),
+            *((finite_scaled(units, item.plan_mwh),) if show_plan else ()),
+            *((_interval_note(item),) if show_note else ()),
+        )
 
 
 def _daily_columns(units: DisplayUnits, *, show_plan: bool, show_note: bool) -> tuple[Column, ...]:
@@ -138,9 +145,9 @@ def _daily_columns(units: DisplayUnits, *, show_plan: bool, show_note: bool) -> 
     return (
         (_("Date"), 12, DATE_FORMAT),
         (_("Production (%(unit)s)") % energy_unit, 16, summary_format),
-        (_("Day-before forecast (%(unit)s)") % energy_unit, 22, summary_format),
+        (_("Forecast (%(unit)s)") % energy_unit, 18, summary_format),
         *(((_("Plan (%(unit)s)") % energy_unit, 16, summary_format),) if show_plan else ()),
-        *(((_("Note"), 26, ""),) if show_note else ()),
+        *(((_("Note"), 28, ""),) if show_note else ()),
     )
 
 
@@ -392,18 +399,53 @@ def write_plant_export_workbook(data: PlantExportData, target: IO[bytes]) -> Non
     show_interval_note = any(
         _interval_note(item) is not None for day in data.days for item in day.intervals
     )
-    wide_time = _has_dst_offset(data, zone)
-    is_quarter = data.has_quarter_intervals or (
-        not data.days and data.forecast_interval_minutes == 15
-    )
+    wide_time = _has_dst_offset((item for day in data.days for item in day.intervals), zone)
+    intro_lines = [
+        _(
+            "Forecast (%(unit)s): past days show the morning-before forecast; "
+            "today and later show the latest forecast."
+        )
+        % {"unit": units.energy}
+    ]
+    if data.quarter_hours_omitted:
+        intro_lines.append(_("Quarter-hour values are included for ranges up to 366 days."))
     write_only_table_sheet(
         workbook,
-        _("15 minutes") if is_quarter else _("Hours"),
+        _("Hours"),
         _interval_columns(
             units, show_plan=show_plan, show_note=show_interval_note, wide_time=wide_time
         ),
-        _interval_rows(data, zone, show_plan=show_plan, show_note=show_interval_note),
+        _interval_rows(
+            (item for day in data.days for item in day.intervals),
+            units,
+            zone,
+            show_plan=show_plan,
+            show_note=show_interval_note,
+        ),
+        intro_lines=intro_lines,
     )
+
+    if data.has_quarter_intervals:
+        show_quarter_note = any(
+            _interval_note(item) is not None for day in data.days for item in day.quarter_intervals
+        )
+        wide_quarter_time = _has_dst_offset(
+            (item for day in data.days for item in day.quarter_intervals), zone
+        )
+        write_only_table_sheet(
+            workbook,
+            _("15 minutes"),
+            _interval_columns(
+                units, show_plan=False, show_note=show_quarter_note, wide_time=wide_quarter_time
+            ),
+            _interval_rows(
+                (item for day in data.days for item in day.quarter_intervals),
+                units,
+                zone,
+                show_plan=False,
+                show_note=show_quarter_note,
+            ),
+        )
 
     show_day_note = any(_day_note(day) is not None for day in data.days)
     write_only_table_sheet(
