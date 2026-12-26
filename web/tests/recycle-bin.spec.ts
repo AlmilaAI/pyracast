@@ -253,6 +253,11 @@ test("a plant restored through the add-plant wizard no longer offers its undo", 
     await deleteFromSettings(page);
     await expect(deletionNotice(page)).toBeVisible();
     await page.getByRole("button", { name: "Add plant", exact: true }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Plant name", { exact: true }).fill("Again");
     await page.getByLabel("Latitude (°)").fill(String(region.latitude));
     await page.getByLabel("Longitude (°)").fill(String(region.longitude));

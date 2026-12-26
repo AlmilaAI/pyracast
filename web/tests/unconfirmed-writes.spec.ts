@@ -1516,6 +1516,11 @@ for (const language of ["en", "tr"] as const)
         await page
             .getByRole("button", { name: "Add plant", exact: true })
             .click();
+        await page
+            .getByRole("button", {
+                name: "My plant is not listed or has no licence",
+            })
+            .click();
         await page.getByLabel("Plant name", { exact: true }).fill("West plant");
         await page.getByLabel("Latitude").fill("37");
         await page.getByLabel("Longitude").fill("31");

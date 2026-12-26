@@ -76,6 +76,7 @@ class CheckingProposal:
     code: str
     manual_only: bool
     verification_action: str = ""
+    agreed_registered_name: str = ""
     state: Literal["checking"] = "checking"
 
 
@@ -156,6 +157,7 @@ class MarketCodeReadiness:
     proposal_state: Literal[
         "none", "checking", "found", "accepted", "not_found", "needs_review"
     ] = "none"
+    proposal_agreed: bool = False
 
 
 @dataclass(frozen=True)
@@ -369,6 +371,7 @@ def _proposal_state(
             id=proposal.pk,
             code=proposal.eic,
             manual_only=False,
+            agreed_registered_name=proposal.agreed_registered_name,
         )
     candidates = () if realtime_only_match(proposal) else tuple(proposal.candidates)
     if proposal.manual_error:
@@ -480,6 +483,8 @@ def workspace_code_payload(
             proposal: dict[str, Any] = {"state": "none"}
         case CheckingProposal():
             proposal = {"id": proposal_state.id, "code": proposal_state.code, "state": "checking"}
+            if proposal_state.agreed_registered_name:
+                proposal["agreed_registered_name"] = proposal_state.agreed_registered_name
         case NotFoundProposal():
             proposal = {
                 "id": proposal_state.id,
@@ -548,7 +553,7 @@ def _state_version(
                 "code": proposal.code,
                 "realtime_id": None,
                 "settlement_id": None,
-                "registered_name": "",
+                "registered_name": proposal.agreed_registered_name,
                 "candidates": [],
                 "manual_error": "",
                 "accepted": False,
@@ -866,5 +871,7 @@ def batched_workspace_code_readiness(
             "accepted"
             if isinstance(state, FoundProposal) and proposal.accepted_at is not None
             else state.state,
+            proposal_agreed=isinstance(state, CheckingProposal)
+            and bool(state.agreed_registered_name),
         )
     return result

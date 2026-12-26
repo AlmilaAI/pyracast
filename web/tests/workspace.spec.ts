@@ -100,6 +100,11 @@ test("one plant request saves location and technical details before approval", a
     await page.clock.setFixedTime(new Date("2026-03-28T22:30:00Z"));
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant", exact: true }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Plant name", { exact: true }).fill("New solar park");
     await page.getByLabel("Latitude").fill("36.5");
     await page.getByLabel("Longitude").fill("30.2");

@@ -1,10 +1,6 @@
 import type { ThousandsDotIssue } from "@/lib/format/number";
 import { checkEic, normalizeEic, type EicRefusal } from "./eic";
-import {
-    ambiguousPower,
-    powerToMw,
-    type OnboardingStep,
-} from "./onboarding-steps";
+import { ambiguousPower, powerToMw, type WizardStep } from "./onboarding-steps";
 import type { DraftAnswers, PowerUnit } from "./registration-draft";
 import { coordinateValue } from "./site-location";
 
@@ -101,15 +97,28 @@ function sizeErrors(answers: DraftAnswers, context: AnswerContext): StepErrors {
         errors.production_start = "chooseProductionStart";
     else if (answers.production_start > context.today)
         errors.production_start = "productionStartNotFuture";
+    if (!answers.site_equipment) errors.site_equipment = "chooseOne";
     return errors;
 }
 
 export function stepErrors(
-    step: OnboardingStep,
+    step: WizardStep,
     answers: DraftAnswers,
     context: AnswerContext,
 ): StepErrors {
     switch (step) {
+        case "find":
+        case "review":
+            return {};
+        case "found":
+            return {
+                ...(context.existing
+                    ? nameErrors(answers)
+                    : whereErrors(answers)),
+                ...mountErrors(answers),
+                ...licenceErrors(answers),
+                ...sizeErrors(answers, context),
+            };
         case "where":
             return whereErrors(answers);
         case "mount":
@@ -121,7 +130,5 @@ export function stepErrors(
             return licenceErrors(answers);
         case "size":
             return sizeErrors(answers, context);
-        case "review":
-            return {};
     }
 }

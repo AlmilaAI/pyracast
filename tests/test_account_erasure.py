@@ -181,6 +181,7 @@ KEPT = {
     "metering.EicVerification.operator": "the worker rechecks operator authority before connecting",
     "metering.PlantCodeProposal.proposed_by": HISTORY,
     "metering.PlantCodeProposal.accepted_by": HISTORY,
+    "metering.PlantCodeProposal.agreed_by": HISTORY,
     "metering.MeterWithdrawal.recorded_by": HISTORY,
     "metering.EpiasConnection.connected_by": HISTORY,
     "metering.EpiasMeterEvidence.operator": HISTORY,

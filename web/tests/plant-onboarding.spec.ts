@@ -375,6 +375,11 @@ for (const section of ["Forecast", "Settings"] as const) {
         await page
             .getByRole("button", { name: "Add plant", exact: true })
             .click();
+        await page
+            .getByRole("button", {
+                name: "My plant is not listed or has no licence",
+            })
+            .click();
         await page.getByLabel("Plant name", { exact: true }).fill("New plant");
         await page.getByLabel("Latitude").fill("36.9");
         await page.getByLabel("Longitude").fill("30.7");
@@ -473,6 +478,11 @@ test("plant submission errors preserve the declaration for retry", async ({
     });
     await page.goto("/app/");
     await page.getByRole("button", { name: "Add plant", exact: true }).click();
+    await page
+        .getByRole("button", {
+            name: "My plant is not listed or has no licence",
+        })
+        .click();
     await page.getByLabel("Plant name", { exact: true }).fill("West plant");
     await page.getByLabel("Latitude").fill("37");
     await page.getByLabel("Longitude").fill("31");
@@ -675,6 +685,7 @@ for (const [language, copy] of [
         "en",
         {
             addPlant: "Add plant",
+            manual: "My plant is not listed or has no licence",
             plantName: "Plant name",
             latitude: "Latitude",
             longitude: "Longitude",
@@ -687,7 +698,7 @@ for (const [language, copy] of [
             unlicensedAllGrid: /Unlicensed, all its energy goes to the grid/,
             selfSeller: "The plant's own company",
             incumbent: "Incumbent supplier",
-            aggregator: "Aggregator",
+            aggregator: "Aggregator company",
             nobody: "Nobody — all used on site",
             other: "Other",
             submit: "Send for approval",
@@ -697,6 +708,7 @@ for (const [language, copy] of [
         "tr",
         {
             addPlant: "Santral ekle",
+            manual: "Santralim listede yok veya lisanssız",
             plantName: "Santral adı",
             latitude: "Enlem",
             longitude: "Boylam",
@@ -709,7 +721,7 @@ for (const [language, copy] of [
             unlicensedAllGrid: /Lisanssız, enerjinin tamamı şebekeye veriliyor/,
             selfSeller: "Santralin kendi şirketi",
             incumbent: "Görevli tedarik şirketi",
-            aggregator: "Toplayıcı",
+            aggregator: "Toplayıcı şirket",
             nobody: "Kimse — tamamı tesiste tüketiliyor",
             other: "Diğer",
             submit: "Onaya gönder",
@@ -781,6 +793,9 @@ for (const [language, copy] of [
         await page.goto("/app/");
         await page
             .getByRole("button", { name: copy.addPlant, exact: true })
+            .click();
+        await page
+            .getByRole("button", { name: copy.manual, exact: true })
             .click();
         await page
             .getByLabel(copy.plantName, { exact: true })

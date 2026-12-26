@@ -4,8 +4,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import islice
 
-from pyracast.eic import AcceptedEic, check_eic
+from pyracast.eic import AcceptedEic, check_eic, normalize_eic
 from pyracast.metering.directory_models import DirectoryEntry, DirectoryHead, DirectoryScope
+from pyracast.plants.known_plants import KnownPlantFacts, load_known_plants
 
 MINIMUM_LETTERS = 3
 MOST_RESULTS = 8
@@ -16,6 +17,7 @@ _COMBINING_MARKS = re.compile(r"[\u0300-\u036f]")
 class RegisteredPlant:
     name: str
     code: str
+    known_facts: KnownPlantFacts | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,17 +41,30 @@ def _distance(name: str, wanted: str) -> int | None:
     return 2 if all(word in name for word in wanted.split()) else None
 
 
-def _by_closeness(content_id: int, wanted: str) -> Iterator[RegisteredPlant]:
+def _code_distance(code: str, wanted_code: str) -> int | None:
+    if len(wanted_code) < MINIMUM_LETTERS:
+        return None
+    if code == wanted_code:
+        return -1
+    if code.startswith(wanted_code):
+        return 0
+    return 1 if wanted_code in code else None
+
+
+def _by_closeness(content_id: int, wanted: str, wanted_code: str) -> Iterator[RegisteredPlant]:
+    known_by_eic = load_known_plants().by_eic
     found: dict[RegisteredPlant, int] = {}
     rows = DirectoryEntry.objects.filter(content_id=content_id).exclude(match_eic="")
     for name, short_name, code in rows.values_list("name", "short_name", "match_eic"):
+        facts = known_by_eic.get(code)
+        texts = (name, short_name, facts.name) if facts and facts.name else (name, short_name)
         distances = [
-            distance
-            for text in (name, short_name)
-            if (distance := _distance(folded(text), wanted)) is not None
+            distance for text in texts if (distance := _distance(folded(text), wanted)) is not None
         ]
+        if (code_dist := _code_distance(code, wanted_code)) is not None:
+            distances.append(code_dist)
         if distances:
-            plant = RegisteredPlant(name.strip() or short_name.strip(), code)
+            plant = RegisteredPlant(name.strip() or short_name.strip(), code, facts)
             found[plant] = min(*distances, found.get(plant, 2))
     yield from sorted(found, key=lambda plant: (found[plant], folded(plant.name), plant.code))
 
@@ -65,7 +80,7 @@ def plants_named(text: str) -> RegisteredPlants:
         return RegisteredPlants((), more=False, list_held=False)
     usable = (
         plant
-        for plant in _by_closeness(content_id, folded(text))
+        for plant in _by_closeness(content_id, folded(text), normalize_eic(text))
         if check_eic(plant.code) == AcceptedEic(plant.code)
     )
     plants = tuple(islice(usable, MOST_RESULTS + 1))

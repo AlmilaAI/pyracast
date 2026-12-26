@@ -115,6 +115,7 @@ class ProductionDataRemedy(TextChoices):
     MARKET_CODE_REVIEW = "market_code_review"
     MARKET_CODE_HELD = "market_code_held"
     MARKET_CODE_CHECKING = "market_code_checking"
+    MARKET_CODE_CHECKING_AGREED = "market_code_checking_agreed"
     MARKET_CODE_CONNECTING = "market_code_connecting"
     AWAITING_MARKET_READINGS = "awaiting_market_readings"
 
@@ -355,7 +356,11 @@ def _production_data_reason(state: PlantReadinessInput) -> ForecastReason | None
     elif market.proposal_state == "needs_review":
         remedy, owner = action.MARKET_CODE_REVIEW, actor.PLATFORM_ADMIN
     elif market.proposal_state == "checking":
-        remedy, owner = action.MARKET_CODE_CHECKING, actor.NONE
+        remedy, owner = (
+            (action.MARKET_CODE_CHECKING_AGREED, actor.NONE)
+            if market.proposal_agreed
+            else (action.MARKET_CODE_CHECKING, actor.NONE)
+        )
     elif market.connection_state == "held":
         remedy, owner = action.MARKET_CODE_HELD, actor.PLATFORM_ADMIN
     else:

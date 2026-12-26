@@ -230,7 +230,7 @@
         "firstPlant": "Start with your first plant",
         "noPlants": "No plants yet.",
         "differentSearch": "Try a different name or status.",
-        "addDetails": "5 short steps. Have the location, the panel power and the licence or connection agreement at hand.",
+        "addDetails": "For most licensed plants, the plant name or EIC code is enough.",
         "members": "Members",
         "inbox": "Inbox",
         "inboxCount": "{count, number}",
@@ -534,7 +534,7 @@
         "SellerKind": {
             "self": "The plant's own company",
             "incumbent_supplier": "Incumbent supplier",
-            "aggregator": "Aggregator",
+            "aggregator": "Aggregator company",
             "none": "Nobody — all used on site",
             "other": "Other"
         },

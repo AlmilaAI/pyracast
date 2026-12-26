@@ -7,6 +7,7 @@ import { accountWith, mockApi, sessionIdentity } from "./support/workspace";
 const words = {
     en: {
         add: "Add plant",
+        manual: "My plant is not listed or has no licence",
         plantName: "Plant name",
         latitude: "Latitude",
         longitude: "Longitude",
@@ -27,6 +28,7 @@ const words = {
     },
     tr: {
         add: "Santral ekle",
+        manual: "Santralim listede yok veya lisanssız",
         plantName: "Santral adı",
         latitude: "Enlem",
         longitude: "Boylam",
@@ -80,6 +82,9 @@ async function startRegistration(
     const labels = words[language];
     await page.goto("/app/");
     await page.getByRole("button", { name: labels.add, exact: true }).click();
+    await page
+        .getByRole("button", { name: labels.manual, exact: true })
+        .click();
     await page.getByLabel(labels.plantName, { exact: true }).fill("West plant");
     await page.getByLabel(new RegExp(`^${labels.latitude}`)).fill("37");
     await page.getByLabel(new RegExp(`^${labels.longitude}`)).fill("31");

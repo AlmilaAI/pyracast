@@ -9,6 +9,8 @@ import type {
 
 type PlantBody = components["schemas"]["PlantRegistrationInput"];
 
+const ENDING_SCHEMES = new Set(["yekdem", "yeka", "other"]);
+
 export function buildPlantBody(
     answers: DraftAnswers,
     powerUnit: PowerUnit,
@@ -16,6 +18,16 @@ export function buildPlantBody(
     locale: string,
 ): PlantBody | null {
     if (!answers.mount_card || !answers.licence_choice) return null;
+    if (
+        (answers.mount_card === "roof" ||
+            answers.mount_card === "ground_fixed") &&
+        !answers.direction
+    )
+        return null;
+    if (answers.mount_card === "other" && !answers.mount_other.trim())
+        return null;
+    if (!answers.name.trim() || !answers.production_start) return null;
+    if (!answers.site_equipment) return null;
     const dcMw = powerToMw(answers.dc_capacity_text, powerUnit, locale);
     if (dcMw === undefined || Number.isNaN(dcMw)) return null;
     let permittedMw: number | null = null;
@@ -30,8 +42,15 @@ export function buildPlantBody(
     } else if (answers.permitted_power_mode !== "not_sure") {
         return null;
     }
-    const normalizedEic =
-        answers.licence_choice === "licensed" ? normalizeEic(answers.eic) : "";
+    const licensed = answers.licence_choice === "licensed";
+    const normalizedEic = licensed ? normalizeEic(answers.eic) : "";
+    const registeredName =
+        licensed && normalizedEic ? answers.eic_registered_name.trim() : "";
+    const scheme = licensed && answers.scheme ? answers.scheme : null;
+    const schemeEndsOn =
+        scheme && ENDING_SCHEMES.has(scheme) && answers.scheme_ends_on
+            ? answers.scheme_ends_on
+            : null;
     return {
         name: answers.name.trim(),
         mount_card: answers.mount_card,
@@ -43,7 +62,7 @@ export function buildPlantBody(
             ? { mount_other: answers.mount_other.trim() }
             : {}),
         licence_choice: answers.licence_choice,
-        ...(answers.licence_choice === "licensed"
+        ...(licensed
             ? {
                   seller:
                       answers.seller && answers.seller !== "not_sure"
@@ -53,6 +72,11 @@ export function buildPlantBody(
                       ? { seller_other: answers.seller_other.trim() }
                       : {}),
                   ...(normalizedEic ? { eic: normalizedEic } : {}),
+                  ...(registeredName
+                      ? { eic_registered_name: registeredName }
+                      : {}),
+                  ...(scheme ? { scheme } : {}),
+                  ...(schemeEndsOn ? { scheme_ends_on: schemeEndsOn } : {}),
               }
             : {}),
         dc_capacity_mw: dcMw,

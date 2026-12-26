@@ -6,6 +6,7 @@ export type StorageLike = {
     removeItem(key: string): void;
 };
 
+export const DRAFT_VERSION = 2;
 export const DRAFT_PREFIX = "pyracast.plantDraft.v1.";
 
 export function browserStorage(): StorageLike | null {
@@ -59,7 +60,7 @@ function belongsToSession(raw: string | null, sessionTag: string): boolean {
             typeof parsed === "object" &&
             parsed !== null &&
             !Array.isArray(parsed) &&
-            (parsed as Record<string, unknown>).version === 1 &&
+            (parsed as Record<string, unknown>).version === DRAFT_VERSION &&
             (parsed as Record<string, unknown>).sessionTag === sessionTag
         );
     } catch {

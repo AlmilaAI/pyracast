@@ -4,9 +4,10 @@ import {
     type ThousandsDotIssue,
 } from "@/lib/format/number";
 import { decimalValue } from "./decimal";
-import type { PowerUnit } from "./registration-draft";
+import type { DraftStep, PowerUnit } from "./registration-draft";
 
 export type OnboardingStep = "where" | "mount" | "licence" | "size" | "review";
+export type WizardStep = DraftStep;
 
 export function onboardingSteps(existing: boolean): OnboardingStep[] {
     return existing
@@ -23,7 +24,15 @@ function stepFields(existing: boolean): Record<OnboardingStep, string[]> {
             "direction",
             "mount_other",
         ],
-        licence: ["licence_choice", "seller", "seller_other", "eic"],
+        licence: [
+            "licence_choice",
+            "seller",
+            "seller_other",
+            "eic",
+            "eic_registered_name",
+            "scheme",
+            "scheme_ends_on",
+        ],
         size: [
             "dc_capacity_mw",
             "permitted_power_mw",
