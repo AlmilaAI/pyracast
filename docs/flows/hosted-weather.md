@@ -10,8 +10,9 @@
   the store; history reads recent named runs (~80 days) from the store first, falling to the free
   host without delay or alarm; all else uses free hosts. Production runs keep mode `paid`, host and
   receipt road; debug's free runs stay excluded. Scrub keys and reject echoes.
-- A process with its own time and memory limits reads the store (`src/pyracast/openmeteo/public_store`),
-  since damaged bytes can crash the decoder. A run it lacks is not ready, never absent.
+- A bounded process isolates decoder crashes (`src/pyracast/openmeteo/public_store`). One store
+  read per morning run serves all waiting points, each with a zero-weight receipt. Missing store
+  runs are not ready, never absent.
 - Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.
   Paid operations (morning, steady-state satellite) keep a fifth; history, diagnostics and
   satellite backfill share the rest (backfill bypasses the monthly history guard and yields to morning work). The free road uses four fifths of its rolling

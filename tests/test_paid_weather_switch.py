@@ -27,6 +27,7 @@ from pyracast.hosted_weather.models import (
     AttemptStatus,
     HostedRun,
     HostedRunRecheck,
+    MorningOpportunity,
     Usage,
     WeatherArchiveFloor,
     WeatherFeed,
@@ -46,17 +47,20 @@ from pyracast.hosted_weather.roads import (
     primary_road,
     weather_refusal,
 )
-from pyracast.method_forecasts import access_probe
+from pyracast.method_forecasts import access_probe, morning_store
 from pyracast.method_forecasts.access_probe import deliver_access_probe, dispatch_access_probe
 from pyracast.method_forecasts.background_admission import Resource, free_places, weather_allowed
 from pyracast.method_forecasts.fetching import Fetches
 from pyracast.method_forecasts.management.commands.rehearse_weather_feeds import rehearsal
+from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
+from pyracast.method_forecasts.morning_schedule import schedule_morning_opportunities
 from pyracast.method_forecasts.weather_accounts import set_paid_weather_in_use
 from pyracast.method_forecasts.weather_extension_budget import (
     extension_turn_available,
     history_remaining_room,
 )
 from pyracast.method_forecasts.weather_extension_preview import initial_requests
+from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
 from pyracast.method_forecasts.weather_history_operations import (
     record_weather_archive_floor,
     set_weather_history_limits,
@@ -127,6 +131,7 @@ from tests.support.weather_loads import (
     weather_feed,
 )
 from tests.support.weather_loads import weather as weather
+from tests.support.weather_roads import STORE, weather_roads
 from tests.support.weathernext import FREE_HOST as WEATHERNEXT_FREE_HOST
 from tests.support.weathernext import HOST as WEATHERNEXT_PAID_HOST
 from tests.support.weathernext import (
@@ -862,15 +867,38 @@ def test_partial_store_run_with_daylight_hole_falls_back_to_free_host(
     stored = HostedRun.objects.get(model=Model.ICON_GLOBAL, first_hour=key.first_hour)
     assert stored.ghi[10] is not None
 
+    from dataclasses import replace
+
+    from pyracast.hosted_weather.plan import HistoryItem
+    from pyracast.hosted_weather.selection import complete_store_response
+    from pyracast.openmeteo.series import HourWindow
+
+    item = HistoryItem(
+        Model.ICON_GLOBAL,
+        "single_run",
+        key.first_hour,
+        HourWindow(key.first_hour, key.first_hour + 3 * DAY),
+    )
+    bad = _fake_store_series(item, Point(39.0, 35.0))
+    bad = replace(bad, cell=replace(bad.cell, elevation_m=99999.0))
+    assert not complete_store_response(Point(39.0, 35.0), item, bad)
+
 
 def test_refused_cloud_request_never_becomes_permanent_gap_and_retries_cleanly(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, settings: Any
 ) -> None:
     now = CLOUD_NOW
     monkeypatch.setattr(timezone, "now", lambda: now)
     monkeypatch.setattr(collection, "read_apart", _MissingCentreStore())
     open_point_feed(*A, "Europe/Istanbul", now)
     run = cloud_run(CLOUD_DAY - timedelta(days=1))
+
+    # Malformed key fails before any receipt is sent and leaves no permanent gap.
+    original_key = settings.PYRACAST_OPENMETEO_API_KEY
+    settings.PYRACAST_OPENMETEO_API_KEY = "bad key"
+    deliver_centre(run)
+    assert not CentreRun.objects.filter(source=Source.CLOUD_LAYERS).exists()
+    settings.PYRACAST_OPENMETEO_API_KEY = original_key
 
     monkeypatch.setattr(
         paid_clouds,
@@ -1011,6 +1039,10 @@ def test_store_reads_run_while_free_road_is_in_cooldown_or_out_of_units(
     WeatherService.objects.filter(mode="free").update(rate_limited_until=AS_OF + HOUR)
     assert background_allowance(AS_OF).open
     assert weather_allowed(AS_OF)
+    # When store is also in cooldown, allowance closes cleanly.
+    WeatherService.objects.filter(mode="store").update(rate_limited_until=AS_OF + HOUR)
+    assert not background_allowance(AS_OF).open
+    WeatherService.objects.filter(mode="store").update(rate_limited_until=None)
     assert weather.publish()
 
     # Store miss while free is in cooldown defers cleanly without touching free or counting
@@ -1020,6 +1052,10 @@ def test_store_reads_run_while_free_road_is_in_cooldown_or_out_of_units(
     assert not weather.requests
     assert (load.status, load.failures) == ("active", 0)
     assert load.next_attempt_at == AS_OF + timedelta(minutes=5)
+    # Expired lease on store-only defer exits without modifying the feed.
+    weather_history_delivery._defer_store_only(
+        weather_history_delivery.DeliveryLease(load, uuid4()), lambda: AS_OF
+    )
 
     # Store hit while free is in cooldown stores the run without touching free.
     load.next_attempt_at = None
@@ -1049,6 +1085,58 @@ def test_morning_with_paid_off_never_locks_paid_service_row(morning: Morning) ->
     )
     assert morning.received
     assert all(not r.url.host.startswith("customer-") for r in morning.received)
+
+
+def test_morning_with_51_points_and_paid_off_uses_one_shared_store_read(
+    morning: Morning,
+) -> None:
+    def _never(_request: httpx.Request) -> httpx.Response:
+        raise AssertionError("paid or free host must not be asked")
+
+    _switch_paid(False)
+    with transaction.atomic():
+        for idx in range(50):
+            ensure_weather_feed(
+                37.0 + idx * 0.05,
+                29.0 + idx * 0.05,
+                "Europe/Istanbul",
+                REFERENCE - DAY,
+            )
+    schedule_morning_opportunities(REFERENCE)
+    rows = list(MorningOpportunity.objects.order_by("pk"))
+    assert len(rows) == 51
+    real_read = weather_roads(morning, morning_answer, paid=_never, free=_never)
+    batches: list[tuple[Model, int]] = []
+
+    def spy_read(
+        model: Model,
+        points: Any,
+        run: datetime,
+        hours: int,
+        seconds: float,
+    ) -> list[dict[str, object]]:
+        batches.append((model, len(points)))
+        return real_read(model, points, run, hours, seconds)
+
+    morning.monkeypatch.setattr(morning_store, "read_runs_apart", spy_read)
+    for row in rows:
+        assert deliver_morning_opportunity(row.pk)
+
+    assert batches == [(model, 51) for model in Model]
+    assert MorningOpportunity.objects.filter(all_gates_settled=True).count() == 51
+    assert HostedRun.objects.filter(mode="paid", request__host=STORE).count() == 51 * len(Model)
+    assert WeatherReceipt.objects.filter(
+        service__mode=Road.STORE, billed_weight=0, outcome="success"
+    ).count() == 51 * len(Model)
+    assert not WeatherReceipt.objects.filter(service__mode__in=(Road.PAID, Road.FREE)).exists()
+
+
+def test_morning_with_every_road_off_blocks_without_requests(morning: Morning) -> None:
+    morning_version(morning)
+    WeatherService.objects.update(in_use=False)
+    morning.transport(morning_answer)
+    morning.cycle(WINDOW[0] + TICK)
+    assert not morning.received
 
 
 def test_store_miss_does_not_count_toward_faulty_gap() -> None:

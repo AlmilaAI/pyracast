@@ -420,18 +420,11 @@ def _may_read_store(lease: DeliveryLease, access: Access, item: HistoryItem, now
 
 def _defer_store_only(lease: DeliveryLease, now: Callable[[], datetime]) -> None:
     with _leased_feed(lease, now) as locked:
-        if locked is None:
-            return
-        feed, sampled = locked
-        retry_at = sampled + STORE_MISS_RETRY
-        if lease.extension:
-            spend = WeatherPointSpend.objects.select_for_update().get(**point_fields(feed))
-            spend.extension_next_attempt_at = retry_at
-            spend.extension_next_work_at = retry_at
-            spend.save(update_fields=("extension_next_attempt_at", "extension_next_work_at"))
-            _release_extension(feed)
-            return
-        _complete(feed, sampled, status=WeatherFeedStatus.ACTIVE, retry_at=retry_at)
+        if locked:
+            feed, sampled = locked
+            _complete(
+                feed, sampled, status=WeatherFeedStatus.ACTIVE, retry_at=sampled + STORE_MISS_RETRY
+            )
 
 
 def _read_from_store(

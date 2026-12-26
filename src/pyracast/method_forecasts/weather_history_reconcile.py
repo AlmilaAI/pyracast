@@ -414,13 +414,11 @@ def _service_state(now: datetime) -> tuple[bool, bool, bool]:
 def _prune_free_satellite_charges(now: datetime) -> None:
     cutoff = now.timestamp() - 86400
     with transaction.atomic():
-        free = WeatherService.objects.select_for_update().filter(mode=Mode.FREE).first()
-        if free is None:
-            return
-        kept = [entry for entry in free.free_satellite_charges if entry["at"] > cutoff]
-        if len(kept) != len(free.free_satellite_charges):
-            free.free_satellite_charges = kept
-            free.save(update_fields=["free_satellite_charges"])
+        free = WeatherService.objects.select_for_update().get(mode=Mode.FREE)
+        free.free_satellite_charges = [
+            entry for entry in free.free_satellite_charges if entry["at"] > cutoff
+        ]
+        free.save(update_fields=["free_satellite_charges"])
 
 
 def reconcile_weather_feeds(

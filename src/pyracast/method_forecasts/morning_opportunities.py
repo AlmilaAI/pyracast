@@ -55,6 +55,7 @@ from .morning_schedule import (
     same_morning,
     settled,
 )
+from .morning_store import read_waiting_run
 
 BUSY_YIELD_DELAY = timedelta(seconds=5)
 
@@ -343,6 +344,12 @@ def _execute(
                 lease.deadline,
                 timezone.now,
                 wait,
+                partial(
+                    read_waiting_run,
+                    reference=row.reference_at,
+                    check=row.check_at,
+                    now=timezone.now,
+                ),
                 authorized=authorized,
             )
             try:

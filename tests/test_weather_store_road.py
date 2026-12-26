@@ -1,9 +1,11 @@
-from datetime import date
+from collections.abc import Sequence
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
 import httpx
 import pytest
+from django.db import transaction
 from django.urls import reverse
 
 from pyracast.hosted_weather.models import (
@@ -17,15 +19,22 @@ from pyracast.hosted_weather.models import (
     WeatherUsage,
 )
 from pyracast.hosted_weather.plan import HistoryItem
+from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.hosted_weather.settlement import settle_acquisition_attempt
+from pyracast.method_forecasts import morning_store
 from pyracast.method_forecasts.fetching import LAST_REQUEST_START
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
-from pyracast.method_forecasts.morning_schedule import schedule_morning_opportunities
+from pyracast.method_forecasts.morning_schedule import (
+    schedule_morning_opportunities,
+    waiting_store_points,
+)
+from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
 from pyracast.openmeteo import fetch
 from pyracast.openmeteo.access import Road, configured_access
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.series import HourWindow, Model, Point
 from tests.support.api import verified_admin
+from tests.support.hosted_weather import POINT
 from tests.support.morning import (
     AFTER,
     CATCH_UP,
@@ -111,6 +120,109 @@ def test_the_store_carries_the_morning_when_the_paid_key_is_refused(morning: Mor
     page = client.get(reverse("admin:workspace_settings")).content.decode()
     assert "The last weather came from the public store on 3 Dec 2026, 08:40." in page
     assert "with that morning's weather: 1 of 1 plants</p>" in page
+
+
+def test_waiting_points_share_a_read_but_settle_their_own_receipts(morning: Morning) -> None:
+    other, later = Point(39, 37), Point(39, 38)
+    with transaction.atomic():
+        ensure_weather_feed(other.latitude, other.longitude, "Europe/Istanbul", REFERENCE - DAY)
+    schedule_morning_opportunities(REFERENCE)
+    real_read = weather_roads(morning, weather, free=_never)
+    orders = []
+
+    def read(
+        model: Model, points: Sequence[Point], run: datetime, hours: int, seconds: float
+    ) -> list[dict[str, object]]:
+        orders.append((model, tuple(points)))
+        return real_read(model, points, run, hours, seconds)
+
+    morning.monkeypatch.setattr(morning_store, "read_runs_apart", read)
+    first, second = MorningOpportunity.objects.order_by("longitude")
+    assert deliver_morning_opportunity(first.pk)
+    assert not WeatherReceipt.objects.filter(
+        attempt__item__longitude=coordinate_decimal(other.longitude)
+    ).exists()
+    assert orders == [(model, (POINT, other)) for model in Model]
+
+    with transaction.atomic():
+        ensure_weather_feed(later.latitude, later.longitude, "Europe/Istanbul", REFERENCE)
+    morning.now = REFERENCE + TICK
+    schedule_morning_opportunities(morning.now)
+    added = MorningOpportunity.objects.get(longitude=coordinate_decimal(later.longitude))
+    assert deliver_morning_opportunity(added.pk)
+    assert deliver_morning_opportunity(second.pk)
+    assert orders[len(Model) :] == [(model, (later,)) for model in Model]
+    receipts = WeatherReceipt.objects.filter(service__mode=Road.STORE).select_related(
+        "attempt__stored_run__availability", "attempt__stored_run__evidence"
+    )
+    assert receipts.count() == 3 * len(Model)
+    for receipt in receipts:
+        assert receipt.attempt
+        assert receipt.attempt.stored_run
+        run = receipt.attempt.stored_run
+        expected = (
+            REFERENCE if run.longitude == coordinate_decimal(POINT.longitude) else morning.now
+        )
+        assert (receipt.billed_weight, receipt.outcome) == (Decimal(0), "success")
+        assert (run.evidence.received_at, run.availability.available_at) == (expected, expected)
+        assert run.request["host"] == STORE
+        assert (run.latitude, run.longitude) == (
+            receipt.attempt.item.latitude,
+            receipt.attempt.item.longitude,
+        )
+
+
+def test_a_lost_reader_for_one_run_does_not_block_other_runs_or_points(morning: Morning) -> None:
+    with transaction.atomic():
+        ensure_weather_feed(39, 37, "Europe/Istanbul", REFERENCE - DAY)
+    schedule_morning_opportunities(REFERENCE)
+    real_read = weather_roads(morning, weather, free=weather)
+    failed_batches: list[tuple[Point, ...]] = []
+
+    def read(
+        model: Model, points: Sequence[Point], run: datetime, hours: int, seconds: float
+    ) -> list[dict[str, object]]:
+        if model == Model.ICON_GLOBAL:
+            failed_batches.append(tuple(points))
+            raise OpenMeteoError("provider_request_failed", retryable=True)
+        return real_read(model, points, run, hours, seconds)
+
+    morning.monkeypatch.setattr(morning_store, "read_runs_apart", read)
+    for row in MorningOpportunity.objects.order_by("longitude"):
+        assert deliver_morning_opportunity(row.pk)
+
+    assert failed_batches == [(POINT, Point(39, 37))]
+    assert MorningOpportunity.objects.filter(all_gates_settled=True).count() == 2
+    assert set(HostedRun.objects.values_list("model", "request__host")) == {
+        (model, KEYLESS if model == Model.ICON_GLOBAL else STORE) for model in Model
+    }
+    assert (
+        WeatherReceipt.objects.filter(
+            service__mode=Road.STORE, outcome="provider_request_failed", billed_weight=0
+        ).count()
+        == 2
+    )
+
+
+def test_a_store_batch_does_not_start_after_the_request_deadline(morning: Morning) -> None:
+    schedule_morning_opportunities(REFERENCE)
+    weather_roads(morning, _never, free=_never)
+    elapsed = 0.0
+
+    def late(
+        reference: datetime, check: datetime, now: datetime, point: Point
+    ) -> tuple[Point, ...]:
+        nonlocal elapsed
+        points = waiting_store_points(reference, check, now, point)
+        elapsed = LAST_REQUEST_START
+        return points
+
+    morning.monkeypatch.setattr(morning_store, "waiting_store_points", late)
+    row = MorningOpportunity.objects.get()
+    assert deliver_morning_opportunity(row.pk, monotonic=lambda: elapsed)
+
+    assert asked(morning) == [("paid", ICON)]
+    assert not HostedRun.objects.exists()
 
 
 def test_a_run_that_the_store_lacks_is_asked_at_the_keyless_service_at_once(
@@ -249,11 +361,11 @@ def test_a_silent_store_leaves_half_of_the_time_to_the_keyless_service(morning: 
         raise OpenMeteoError("provider_request_failed", retryable=True)
 
     weather_roads(morning, _never, free=weather)
-    morning.monkeypatch.setattr(fetch, "read_run_apart", silent)
+    morning.monkeypatch.setattr(morning_store, "read_runs_apart", silent)
     row = MorningOpportunity.objects.get()
     deliver_morning_opportunity(row.pk, monotonic=lambda: elapsed)
 
-    assert limits == [LAST_REQUEST_START / 2]
+    assert limits == [LAST_REQUEST_START / 2**number for number in range(1, len(Model) + 1)]
     assert [road for road, _ in asked(morning)] == ["paid", *["free"] * len(Model)]
     row.refresh_from_db()
     assert row.all_gates_settled
@@ -298,12 +410,12 @@ def test_a_paid_allowance_that_is_used_up_does_not_stop_the_morning(morning: Mor
     assert _icon_run(morning) == GATE_ICON.isoformat()
 
 
-def test_a_lost_store_is_left_out_of_the_rest_of_the_check(morning: Morning) -> None:
+def test_a_lost_store_run_leaves_the_other_models_to_their_own_roads(morning: Morning) -> None:
     morning_version(morning)
     weather_roads(morning, lambda _: httpx.Response(503), free=weather)
     morning.cycle(REFERENCE + TICK)
 
-    assert [road for road, _ in asked(morning)] == ["paid", "store", *["free"] * len(Model)]
+    assert [road for road, _ in asked(morning)] == ["paid", *(["store", "free"] * len(Model))]
     assert _icon_run(morning) == GATE_ICON.isoformat()
     assert not WeatherIncident.objects.filter(service__mode="store").exists()
 
