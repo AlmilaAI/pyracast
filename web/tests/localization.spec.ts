@@ -283,6 +283,12 @@ test("guest selection persists on reload and preserves the form while switching"
     await expect(
         page.getByRole("link", { name: "Kullanım koşulları", exact: true }),
     ).toHaveAttribute("href", "/tr/terms/");
+    await expect(
+        page.getByRole("link", { name: "Veri işleme", exact: true }),
+    ).toHaveAttribute("href", "/tr/data-processing/");
+    await expect(
+        page.getByRole("link", { name: "İletişim", exact: true }),
+    ).toHaveAttribute("href", "/tr/contact/");
     await page.reload();
     await expect(
         page.getByRole("heading", { name: "Tekrar hoş geldiniz" }),
@@ -305,6 +311,12 @@ test("guest selection persists on reload and preserves the form while switching"
     await expect(
         page.getByRole("link", { name: "Privacy", exact: true }),
     ).toHaveAttribute("href", "/privacy/");
+    await expect(
+        page.getByRole("link", { name: "Data processing", exact: true }),
+    ).toHaveAttribute("href", "/data-processing/");
+    await expect(
+        page.getByRole("link", { name: "Contact", exact: true }),
+    ).toHaveAttribute("href", "/contact/");
 });
 
 test("a failed save keeps the current language and offers an accessible error", async ({
@@ -629,5 +641,39 @@ test.describe("the session end notice", () => {
             await page.clock.runFor(60_000);
             await expect(page.getByText(notice)).toBeVisible();
         });
+    }
+});
+
+test("the signed-in app footer links all four legal pages in the active language", async ({
+    page,
+}) => {
+    for (const [language, links] of [
+        [
+            "en",
+            [
+                ["Terms", "/terms/"],
+                ["Privacy", "/privacy/"],
+                ["Data processing", "/data-processing/"],
+                ["Contact", "/contact/"],
+            ],
+        ],
+        [
+            "tr",
+            [
+                ["Kullanım koşulları", "/tr/terms/"],
+                ["Gizlilik", "/tr/privacy/"],
+                ["Veri işleme", "/tr/data-processing/"],
+                ["İletişim", "/tr/contact/"],
+            ],
+        ],
+    ] as const) {
+        await mockLanguage(page, language);
+        await page.goto("/app/");
+        const footer = page.locator("footer.app-footer");
+        for (const [name, href] of links) {
+            await expect(
+                footer.getByRole("link", { name, exact: true }),
+            ).toHaveAttribute("href", href);
+        }
     }
 });

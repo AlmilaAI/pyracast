@@ -202,7 +202,11 @@ def needs_members(include_workspace_members: bool, explicit: Sequence[Explicit])
 
 
 def effective(
-    include_workspace_members: bool, explicit: Sequence[Explicit], members: Workspace
+    include_workspace_members: bool,
+    explicit: Sequence[Explicit],
+    members: Workspace,
+    *,
+    stopped: Collection[str],
 ) -> list[str]:
     addresses: dict[str, str] = {}
     for row in explicit:
@@ -211,7 +215,7 @@ def effective(
     if include_workspace_members:
         for address in members.addresses:
             addresses.setdefault(recipient_key(address), address)
-    return list(addresses.values())
+    return [address for key, address in addresses.items() if key not in stopped]
 
 
 @dataclass(frozen=True)
@@ -230,16 +234,33 @@ def reads_people(
     return needs_members(include_workspace_members, explicit) or not hide_recipients
 
 
-def resolve(schedule: ReminderSchedule) -> Resolved:
-    """`members` is `NO_MEMBERS` for a list that does not read people."""
-    explicit = explicit_recipients([schedule.pk]).get(schedule.pk or 0, [])
-    include = schedule.include_workspace_members
-    members = (
-        workspace(schedule.region.tenant_id)
-        if reads_people(include, schedule.hide_recipients, explicit)
-        else NO_MEMBERS
+def resolve_schedules(schedules: Sequence[ReminderSchedule]) -> list[Resolved]:
+    explicit = explicit_recipients(schedule.pk for schedule in schedules)
+    inputs = [(schedule, explicit.get(schedule.pk, [])) for schedule in schedules]
+    members = workspaces(
+        schedule.region.tenant_id
+        for schedule, rows in inputs
+        if reads_people(schedule.include_workspace_members, schedule.hide_recipients, rows)
     )
-    return Resolved(explicit, members, effective(include, explicit, members))
+    resolved = []
+    for schedule, rows in inputs:
+        include = schedule.include_workspace_members
+        people = (
+            members[schedule.region.tenant_id]
+            if reads_people(include, schedule.hide_recipients, rows)
+            else NO_MEMBERS
+        )
+        resolved.append(
+            Resolved(
+                rows, people, effective(include, rows, people, stopped=schedule.stopped_recipients)
+            )
+        )
+    return resolved
+
+
+def resolve(schedule: ReminderSchedule) -> Resolved:
+    (resolved,) = resolve_schedules([schedule])
+    return resolved
 
 
 def effective_recipients(schedule: ReminderSchedule) -> list[str]:
@@ -559,6 +580,8 @@ def delivery_addresses(delivery: NotificationDelivery) -> list[str]:
 def delivery_recipient_count(delivery: NotificationDelivery) -> int | None:
     """None when nobody knows: a slot recorded after a restore without an envelope may have
     gone out from the older database to whoever its recipients were then."""
+    if delivery.recipient_count is not None:
+        return delivery.recipient_count
     envelope = _envelope(delivery)
     if not envelope and (
         delivery.last_error == NotificationDeliveryError.RESTORED
@@ -666,11 +689,18 @@ def remove_member_recipients(
 
 
 def erase_account_recipients(
-    account_id: int, memberships: Mapping[int, int], region_ids: Collection[int], keys: set[str]
+    account_id: int,
+    memberships: Mapping[int, int],
+    region_ids: Collection[int],
+    keys: set[str],
+    stopped_keys: set[str],
 ) -> Counter[str]:
     leaving = frozenset(memberships)
     departure = plan_departure(account_id, leaving, region_ids, keys)
     changes = departure.apply()
+    changes[ReminderSchedule._meta.label] += _forget_stopped_recipients(
+        region_ids, stopped_keys, leaving
+    )
     schedule_keys = _departure_schedule_keys(
         set(memberships.values()), keys - departure.exclusive_keys, departure.tied_keys
     )
@@ -682,6 +712,35 @@ def erase_account_recipients(
         mode=DeleteUnmarked(exclusive=frozenset(exclusive)),
     )
     return +changes
+
+
+def _forget_stopped_recipients(
+    region_ids: Collection[int], keys: set[str], leaving: Collection[int]
+) -> int:
+    schedules = list(
+        ReminderSchedule.objects.filter(
+            region_id__in=region_ids, stopped_recipients__overlap=sorted(keys)
+        )
+        .select_related("region")
+        .order_by("pk")
+    )
+    explicit = explicit_recipients(schedule.pk for schedule in schedules)
+    members = workspaces(
+        (schedule.region.tenant_id for schedule in schedules if schedule.include_workspace_members),
+        leaving=leaving,
+    )
+    changed = []
+    for schedule in schedules:
+        listed = recipient_keys(row.address for row in explicit.get(schedule.pk, []))
+        if schedule.include_workspace_members:
+            listed.update(recipient_keys(members[schedule.region.tenant_id].addresses))
+        remove = keys - listed
+        remaining = [key for key in schedule.stopped_recipients if key not in remove]
+        if remaining != schedule.stopped_recipients:
+            schedule.stopped_recipients = remaining
+            schedule.revision += 1
+            changed.append(schedule)
+    return ReminderSchedule.objects.bulk_update(changed, ("stopped_recipients", "revision"))
 
 
 def _departure_schedule_keys(
@@ -779,25 +838,28 @@ def _unauthorized_open_candidates(
             "delivery__schedule_id",
             "delivery__schedule__region__tenant_id",
             "delivery__schedule__include_workspace_members",
+            "delivery__schedule__stopped_recipients",
         )
     )
     if not open_recipients:
         return {}
     schedules = {
-        schedule_id: (tenant_id, include)
-        for _, _, _, schedule_id, tenant_id, include in open_recipients
+        schedule_id: (tenant_id, include, stopped)
+        for _, _, _, schedule_id, tenant_id, include, stopped in open_recipients
     }
     explicit = explicit_recipients(schedules)
-    members = workspaces({tenant_id for tenant_id, _ in schedules.values()}, leaving=leaving)
+    members = workspaces({tenant_id for tenant_id, _, _ in schedules.values()}, leaving=leaving)
     authorized = {
         schedule_id: {
             recipient_key(address)
-            for address in effective(include, explicit.get(schedule_id, []), members[tenant_id])
+            for address in effective(
+                include, explicit.get(schedule_id, []), members[tenant_id], stopped=stopped
+            )
         }
-        for schedule_id, (tenant_id, include) in schedules.items()
+        for schedule_id, (tenant_id, include, stopped) in schedules.items()
     }
     result: dict[int, set[int]] = defaultdict(set)
-    for candidate_id, key, delivery_id, schedule_id, _, _ in open_recipients:
+    for candidate_id, key, delivery_id, schedule_id, *_ in open_recipients:
         if key not in authorized[schedule_id]:
             result[delivery_id].add(candidate_id)
     return result

@@ -1,9 +1,18 @@
 {
+    "TermsNotice": {
+        "message": "Lütfen güncel kullanım koşullarını okuyun.",
+        "read": "Oku",
+        "accept": "Kabul et"
+    },
     "Auth": {
+        "acceptTerms": "Hesap oluşturarak şirketiniz adına <terms>kullanım koşullarını</terms> kabul edersiniz.",
+        "privacyNotice": "Gizlilik bildirimi",
         "publicLinks": "Pyracast bilgileri",
         "homepage": "Ana sayfa",
         "privacy": "Gizlilik",
         "terms": "Kullanım koşulları",
+        "dataProcessing": "Veri işleme",
+        "contact": "İletişim",
         "unableSignIn": "Giriş yapılamadı. Bilgilerinizi kontrol edip tekrar deneyin.",
         "welcome": "Tekrar hoş geldiniz",
         "verifyTitle": "E-postanızı doğrulayın",
@@ -253,7 +262,12 @@
         "tomorrowAllPlants": "Yarın, tüm santraller (Excel)",
         "stationsInService": "{working}/{count} istasyon devrede",
         "panelsInService": "{panels} devrede",
-        "needsReply": "yanıt bekliyor"
+        "needsReply": "yanıt bekliyor",
+        "legalLinks": "Yasal bilgiler ve iletişim",
+        "terms": "Kullanım koşulları",
+        "privacy": "Gizlilik",
+        "dataProcessing": "Veri işleme",
+        "contact": "İletişim"
     },
     "Session": {
         "signingOut": "Çıkış yapılıyor…",
@@ -270,7 +284,7 @@
     },
     "KeptFigures": {
         "label": "Son değerleri bu cihazda sakla (internetsiz açılır)",
-        "hint": "Bu tarayıcıyı kullanan herkes, siz çıkış yapana kadar bunları giriş yapmadan görebilir."
+        "hint": "Yüklü uygulamada varsayılan olarak açık, tarayıcı sekmelerinde kapalı. Çıkışa kadar bu cihazı kullanan herkes kayıtlı değerleri görebilir."
     },
     "Common": {
         "unexpected": "Bir sorun oluştu. Tekrar deneyin.",

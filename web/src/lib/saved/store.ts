@@ -22,10 +22,10 @@ type Holder = {
     confirmedAt: number;
     removal: string;
     retryAt: number | null;
+    installed?: true;
 };
 export type CopyState = "off" | "on" | "paused" | "unavailable";
 export type Owner = { user: number; session: string };
-// `off`: the owner's person turned keeping off on this device.
 export type CopyView = { state: CopyState; plants: number; off: boolean };
 type Observation = Owner & {
     platform: boolean;
@@ -190,7 +190,7 @@ function withHolder(
     whenRead(transaction, holder, () => read(holder.result, store));
 }
 
-// The holder store also keeps the device's marks: `["off", user]` and `["ended", at, session]`.
+// The holder store also keeps per-account choices and per-session end marks.
 function withMarks(
     transaction: IDBTransaction,
     read: (holder: unknown, store: IDBObjectStore, marks: unknown[]) => void,
@@ -203,9 +203,23 @@ function withMarks(
     );
 }
 
-function isOff(marks: unknown[], user: number) {
+function marked(marks: unknown[], choice: "off" | "on", user: number) {
     return marks.some(
-        (mark) => Array.isArray(mark) && mark[0] === "off" && mark[1] === user,
+        (mark) => Array.isArray(mark) && mark[0] === choice && mark[1] === user,
+    );
+}
+
+function installedDisplay() {
+    return (
+        (navigator as Navigator & { standalone?: boolean }).standalone ===
+            true || matchMedia("(display-mode: standalone)").matches
+    );
+}
+
+function keeps(marks: unknown[], user: number) {
+    return (
+        !marked(marks, "off", user) &&
+        (installedDisplay() || marked(marks, "on", user))
     );
 }
 
@@ -218,7 +232,7 @@ function isEnded(marks: unknown[], session: string) {
 
 // The one rule of the copy: no figures are kept, refreshed or shown for a person who turned keeping off here or for a session that is ending or ended.
 function refuses(marks: unknown[], { user, session }: Owner) {
-    return isOff(marks, user) || isEnded(marks, session);
+    return !keeps(marks, user) || isEnded(marks, session);
 }
 
 function isInstant(value: unknown): value is number {
@@ -395,8 +409,11 @@ export async function setKept(user: number, kept: boolean, limit: Deadline) {
         "readwrite",
         (transaction) =>
             withHolder(transaction, (holder, store) => {
-                if (kept) store.delete(["off", user]);
-                else {
+                if (kept) {
+                    store.delete(["off", user]);
+                    if (!installedDisplay()) store.put(true, ["on", user]);
+                } else {
+                    store.delete(["on", user]);
                     store.put(true, ["off", user]);
                     if (isHolder(holder) && holder.user === user)
                         dropHolder(transaction, store);
@@ -404,9 +421,9 @@ export async function setKept(user: number, kept: boolean, limit: Deadline) {
                 read.done = true;
             }),
         limit,
-        { creating: !kept, abortLate: true },
+        { creating: true, abortLate: true },
     );
-    return written(outcome, read) || (kept && outcome === "absent");
+    return written(outcome, read);
 }
 
 export async function adopt(
@@ -432,6 +449,14 @@ export async function adopt(
                     holder.user !== observation.user
                 ) {
                     dropHolder(transaction, store);
+                    return;
+                }
+                if (
+                    !installedDisplay() &&
+                    !marked(marks, "on", observation.user)
+                ) {
+                    if (holder.installed !== true)
+                        dropHolder(transaction, store);
                     return;
                 }
                 if (!current(holder.confirmedAt, observation.adoptedAt))
@@ -479,12 +504,13 @@ export async function copyState(
         },
         limit,
     );
-    if (outcome === "absent") return { state: "off", plants: 0, off: false };
+    if (outcome === "absent")
+        return { state: "off", plants: 0, off: !installedDisplay() };
     if (outcome !== "done")
         return { state: "unavailable", plants: 0, off: false };
     const { holder, marks, plants } = read;
-    const off = isOff(marks, owner.user);
-    if (!isHolder(holder)) return { state: "off", plants: 0, off };
+    const off = !keeps(marks, owner.user);
+    if (!isHolder(holder) || off) return { state: "off", plants: 0, off };
     return { state: owns(holder, owner, marks) ? "on" : "paused", plants, off };
 }
 
@@ -508,6 +534,7 @@ export async function turnOn(
                         active: true,
                         confirmedAt: Date.now(),
                         retryAt: null,
+                        ...(installedDisplay() ? { installed: true } : {}),
                     } satisfies Holder,
                     holderKey,
                 );

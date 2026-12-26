@@ -24,6 +24,7 @@ from pyracast.orchestration.kinds import register_actors
 from pyracast.plants.capacity import capacity_rows, current_capacity
 from pyracast.plants.models import MethodIssue, PlantMethodFacts
 from tests.support.forecast_replay import prepare_recorded_issue
+from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.method_issues import HISTORY_FROM, fake_version
 from tests.support.morning import (
     AFTER,
@@ -157,6 +158,7 @@ def _sent_email(when: datetime, region_id: int) -> dict[str, Any]:
 
 @pytest.mark.django_db(transaction=True, reset_sequences=True)
 def test_live_tracker_morning_issue_email_and_shadow_stay_unchanged(
+    fixed_stop_token: None,
     morning: Morning,
 ) -> None:
     configuration = morning.plant.current_configuration

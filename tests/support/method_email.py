@@ -245,3 +245,13 @@ def prepared_message(delivery_id: int, now: datetime = SLOT) -> bytes:
         message = json.dumps(payload, sort_keys=True).encode()
         transaction.set_rollback(True)
     return message
+
+
+FIXED_STOP_LINK_VALUE = "00000000-0000-4000-8000-000000000001:fixture"
+
+
+@pytest.fixture
+def fixed_stop_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pyracast.notifications import stops
+
+    monkeypatch.setattr(stops, "_token", lambda _delivery: FIXED_STOP_LINK_VALUE)

@@ -20,7 +20,11 @@ from pyracast.accounts.models import (
 )
 from pyracast.background.lease import claimable
 from pyracast.json_transforms import KT
-from pyracast.notifications.models import NotificationDelivery, NotificationDeliveryStatus
+from pyracast.notifications.models import (
+    NotificationDelivery,
+    NotificationDeliveryStatus,
+    ReminderSchedule,
+)
 from pyracast.plants.models import Plant
 from pyracast.regions.models import AuditEvent, active_region
 
@@ -99,6 +103,12 @@ def scoped_mail() -> QuerySet[ScopedMail]:
                     then=Subquery(Plant.objects.filter(pk=subject).values("region__tenant_id")),
                 ),
                 When(kind=Kind.FIRST_EMAIL_STEP, then=F("event_key")),
+                When(
+                    kind__in=(Kind.FORECAST_RECIPIENT_STOPPED, Kind.FORECAST_STOP_CONFIRMATION),
+                    then=Subquery(
+                        ReminderSchedule.objects.filter(pk=subject).values("region__tenant_id")
+                    ),
+                ),
                 output_field=BigIntegerField(),
             ),
         )

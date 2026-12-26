@@ -15,6 +15,7 @@ export type Holder = {
     confirmedAt: number;
     removal: string;
     retryAt: number | null;
+    installed?: true;
 };
 
 export function holderOf(fields: Partial<Holder> = {}): Holder {
@@ -85,7 +86,7 @@ export const heldDays = [
 ];
 
 // The device's marks, kept as keys of the holder store beside the holder.
-type Mark = ["off", number] | ["ended", number, string];
+type Mark = ["on" | "off", number] | ["ended", number, string];
 
 export function offMark(user = 1): Mark {
     return ["off", user];
@@ -760,7 +761,10 @@ async function workerAnswer(page: Page, address = "/app/") {
             request: {
                 url: new URL(address, location.origin).href,
                 method: "GET",
-                mode: "navigate",
+                mode: "same-origin",
+                headers: new Headers({
+                    "X-Pyracast-Saved-Display": "installed",
+                }),
             },
             preloadResponse: Promise.resolve(undefined),
             respondWith: (response: Promise<Response>) => {

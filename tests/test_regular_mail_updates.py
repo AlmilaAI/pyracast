@@ -95,6 +95,7 @@ from tests.support.method_email import (
     finished_morning,
     issue,
 )
+from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.method_email import stable_workbook as stable_workbook
@@ -117,7 +118,7 @@ from tests.support.notifications import (
 from tests.support.replay_mail import seed_replay_mail_plant
 from tests.support.trash_operations import sibling_plant
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = [pytest.mark.django_db(transaction=True), pytest.mark.usefixtures("fixed_stop_token")]
 
 ZONE = "Europe/Istanbul"
 ISTANBUL = ZoneInfo(ZONE)

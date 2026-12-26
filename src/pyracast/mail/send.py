@@ -42,7 +42,7 @@ def send(
 ) -> None:
     """``before_send`` runs after the connection opens and before the mail transaction; returning
     False raises ``SendCancelledError`` and nothing is transmitted."""
-    if not message.recipients():
+    if before_send is None and not message.recipients():
         raise NotSentError("The message has no recipient.")
     backend = configured_mailer(mailer)
     try:
@@ -58,6 +58,8 @@ def send(
                 ) from None
             if not permitted:
                 raise SendCancelledError
+        if not message.recipients():
+            raise NotSentError("The mail has no recipient.")
         message.extra_headers.setdefault(
             "Message-ID", make_msgid(domain=sending_domain(message.from_email))
         )

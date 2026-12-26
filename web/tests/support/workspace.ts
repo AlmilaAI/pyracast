@@ -358,6 +358,16 @@ function allauthSession(account: Account) {
     };
 }
 
+export async function mockTerms(page: Page) {
+    await page.route(/^.*\/api\/tenants\/\d+\/terms\/$/, (route) =>
+        route.request().method() === "GET"
+            ? route.fulfill({
+                  json: answer("TermsNoticeOutput", { version: null }),
+              })
+            : route.fallback(),
+    );
+}
+
 export async function mockApi(
     page: Page,
     {
@@ -698,6 +708,7 @@ export async function mockApi(
             json: data,
         });
     });
+    await mockTerms(page);
     return account;
 }
 
@@ -740,6 +751,7 @@ export type ReminderOptions = {
     includeMembers?: boolean;
     viewer?: (method: string) => boolean;
     hidden?: boolean;
+    stopped?: string[];
     typed?: Record<string, Role | (TypedChoice & { ties?: number[] })>;
     state?: Schemas["ReminderStateEnum"];
     sendTime?: Schemas["SendTimeEnum"];
@@ -1491,6 +1503,16 @@ export async function reminderApi(page: Page, options: ReminderOptions = {}) {
         });
         return {
             ...found,
+            addresses: found.addresses && {
+                ...found.addresses,
+                added: found.addresses.added.map((row) => ({
+                    ...row,
+                    eligible:
+                        row.eligible &&
+                        !options.stopped?.includes(identity(row.address)),
+                })),
+                stopped: options.stopped ?? [],
+            },
             ...(options.state && { state: options.state }),
             next_send_at: value.enabled ? (options.nextSendAt ?? null) : null,
             files_plan: options.filesPlan ?? true,

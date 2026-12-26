@@ -35,6 +35,7 @@ from pyracast.accounts.models import (
 )
 from pyracast.accounts.processes import lock_account
 from pyracast.accounts.support import has_live_support_visit
+from pyracast.accounts.terms import record_signup_acceptance
 from pyracast.errors import ConflictError, DomainError, ErrorCode, ForbiddenError
 
 
@@ -47,6 +48,7 @@ def register_account(user: User, *, language: str, workspace_name: str | None) -
     if workspace_name is not None:
         create_workspace(user, workspace_name)
     UserLanguagePreference.objects.create(user=user, language=language)
+    record_signup_acceptance(user)
 
 
 def _membership(tenant_id: int, user_id: int) -> QuerySet[Membership]:

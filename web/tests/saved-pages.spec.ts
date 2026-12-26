@@ -153,7 +153,11 @@ const savedWorker = (database: SavedDatabase, options: ScriptOptions = {}) =>
     });
 
 async function visit(worker: ReturnType<typeof loadScript>, address: string) {
-    const { answer } = await worker.navigate({ url: `${ORIGIN}${address}` });
+    const { answer } = await worker.navigate({
+        url: `${ORIGIN}${address}`,
+        mode: "same-origin",
+        display: "installed",
+    });
     expect(answer).toBeDefined();
     return answer!;
 }
@@ -3376,9 +3380,13 @@ test("renders quarter-hour forecast days with overlaid bars, swatch legend, clos
     ) => {
         const prevDb = globalThis.indexedDB;
         const prevRange = globalThis.IDBKeyRange;
+        const prevMatchMedia = globalThis.matchMedia;
         Object.assign(globalThis, {
             indexedDB: db.indexedDB,
             IDBKeyRange: db.IDBKeyRange,
+            matchMedia: (query: string) => ({
+                matches: query === "(display-mode: standalone)",
+            }),
         });
         try {
             return await writeDays(
@@ -3392,6 +3400,7 @@ test("renders quarter-hour forecast days with overlaid bars, swatch legend, clos
             Object.assign(globalThis, {
                 indexedDB: prevDb,
                 IDBKeyRange: prevRange,
+                matchMedia: prevMatchMedia,
             });
         }
     };

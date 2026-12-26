@@ -201,6 +201,7 @@ class ReminderAddressesOutput(serializers.Serializer[ReminderAddresses]):
     workspace_recipients = serializers.ListField(child=serializers.EmailField())
     members = MemberAddressOutput(many=True)
     added = AddedAddressOutput(many=True)
+    stopped = serializers.ListField(child=serializers.EmailField(), required=False)
 
 
 class FirstEmailWaitOutput(serializers.Serializer[FirstEmailWait]):

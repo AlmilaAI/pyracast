@@ -931,7 +931,10 @@ def _refresh_open_losses(
                 prepared_at=delivery.prepared_at or delivery.scheduled_for,
                 report_context=updated_context,
                 stale=delivery.forecast_kind == PreparedMessageKind.SAVED_COMPLETE,
-                mail=replace(forecast_mail(delivery), due_line=cast(str, payload["due_line"])),
+                mail=replace(
+                    forecast_mail(delivery, with_stop=payload.get("stop_footer") is True),
+                    due_line=cast(str, payload["due_line"]),
+                ),
                 subject=cast(str, payload["subject"]),
             )
         updated_payload: dict[str, object] = {
@@ -1193,6 +1196,7 @@ def _freeze(
             **message_payload(message),
             "report_context": context,
             "due_line": frozen_due_line,
+            "stop_footer": True,
         },
     }
     NotificationDelivery.objects.filter(_proven_unsent_filter(delivery), pk=delivery.pk).update(

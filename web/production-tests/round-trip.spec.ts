@@ -147,6 +147,15 @@ if (workerState === "figures")
         const account: AccountState = { current: null };
         const served: Served = { answer: daysWithDaylight() };
         await signedInWithWorker(page, account, served);
+        await page
+            .getByRole("button", { name: "Account", exact: true })
+            .click();
+        const keep = page.getByRole("checkbox", {
+            name: "Keep the latest figures on this device (open offline)",
+        });
+        await keep.click();
+        await expect(keep).toBeChecked();
+        await page.getByRole("button", { name: "Plants", exact: true }).click();
         await expect
             .poll(() => totals(page))
             .toEqual(["forecast 2026-11-11 1.5", "production 2026-11-09 1.2"]);
