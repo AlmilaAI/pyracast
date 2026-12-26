@@ -150,6 +150,7 @@ CUSTOMER_FIELDS = {
     "configuration_assumed",
     "actor",
     "after_approval",
+    "agreed_registered_name",
     "basis",
     "forecast_reasons",
     "meter_days",

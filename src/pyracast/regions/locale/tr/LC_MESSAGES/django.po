@@ -1118,6 +1118,14 @@ msgstr "Kontrol zamanı"
 msgid "Checking EIC"
 msgstr "EIC kontrol ediliyor"
 
+#, python-format
+msgid ""
+"Checking EIC · Agreed to %(name)s; nothing more is asked of the customer if "
+"it matches"
+msgstr ""
+"EIC kontrol ediliyor · %(name)s adı onaylandı; eşleşirse müşteriden başka "
+"işlem beklenmiyor"
+
 msgid "Checks resume when collection reopens."
 msgstr "Toplama yeniden açıldığında kontroller devam eder."
 

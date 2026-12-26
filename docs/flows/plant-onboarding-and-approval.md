@@ -18,9 +18,12 @@ the console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/p
 - Review and pending summaries read ordered reasons from `src/pyracast/method_forecasts/readiness.py`.
 - Location, plant, technical details, capacity/layout/equipment and initial regime (including optional
   `scheme` and `scheme_ends_on`) commit atomically (`register_plant` → `create_plant`). A licensed EIC is
-  proposed in the same transaction; with `eic_registered_name` and an unambiguous held-directory match under
-  that name, the Settings consent receipt is written there too (`src/pyracast/metering/plant_codes.py`).
-  Points outside `src/pyracast/regions/zone_outlines/` are refused; the server derives the time zone.
+  proposed in the same transaction without touching directory locks; when the person agreed to the
+  registered name shown beside the code, the proposal records that agreement (`agreed_*`) and the ordinary
+  background check (`src/pyracast/metering/directory_reconcile.py`, also run between slow dispatcher rounds)
+  completes the Settings receipt if it finds one entry matching that name (outer and repeated spaces
+  ignored). Points outside `src/pyracast/regions/zone_outlines/` are refused; the server derives the time
+  zone.
 - Search (`src/pyracast/metering/directory_search.py`) reads only the held real-time list and static public
   catalog, never tenant data.
 - Until a plant is first approved, also after a refusal, the Forecast tab shows the submitted record in the

@@ -4,8 +4,11 @@ from importlib.resources import files
 from math import isfinite
 from typing import Any
 
+import pytest
+
 from pyracast.eic import AcceptedEic, check_eic
 from pyracast.plants.capacity import check_production_start
+from pyracast.plants.known_plants import known_plant, load_known_plants, parse_known_plants
 from pyracast.plants.regime import ENDING_SCHEMES, LICENSED_SCHEMES, LICENSED_SELLERS
 from pyracast.plants.registration_rules import (
     MountCard,
@@ -181,3 +184,37 @@ def test_complete_entries_pass_registration_serializer_and_rules() -> None:
         checked += 1
 
     assert checked >= 49
+
+
+def test_loader_caches_catalog_and_exposes_site_equipment() -> None:
+    catalog = load_known_plants()
+    assert load_known_plants() is catalog
+    _, plants = _load()
+    assert len(catalog.by_eic) == len(plants)
+    for row in plants:
+        facts = known_plant(row["eic"].lower())
+        assert facts is not None
+        assert facts.site_equipment == row.get("site_equipment")
+    # Real storage-licensed plant omits site_equipment; wind+solar sets other_generation.
+    oze = known_plant("40W000005013262Q")
+    assert oze is not None
+    assert oze.site_equipment is None
+    intepe = known_plant("40W000000000502J")
+    assert intepe is not None
+    assert intepe.site_equipment == "other_generation"
+
+
+@pytest.mark.parametrize(
+    "bad_entry",
+    [
+        {"eic": "INVALID"},
+        {"eic": "40W0000000123055", "unknown_key": 1},
+        {"eic": "40W0000000123055", "mount_card": "tracker", "direction": "south"},
+        {"eic": "40W0000000123055", "scheme": "market", "scheme_ends_on": "2029-12-31"},
+        {"eic": "40W0000000123055", "dc_capacity_mw": -1},
+        {"eic": "40W0000000123055", "site_equipment": "nuclear"},
+    ],
+)
+def test_known_plants_parser_refuses_invalid_entries(bad_entry: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="Known plant"):
+        parse_known_plants({"as_of": "2026-12-26", "plants": [bad_entry]})

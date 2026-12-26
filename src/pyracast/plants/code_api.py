@@ -33,7 +33,7 @@ from pyracast.metering.plant_codes import (
 from pyracast.plants.api import ScopedView
 from pyracast.plants.known_plants import KnownPlantFacts
 from pyracast.plants.models import Plant, SchemeKind, SellerKind
-from pyracast.plants.registration_rules import MountCard, PanelDirection
+from pyracast.plants.registration_rules import MountCard, PanelDirection, SiteEquipmentChoice
 
 
 class NoPlantCodeConnectionOutput(serializers.Serializer[dict[str, Any]]):
@@ -55,6 +55,7 @@ class CheckingPlantCodeProposalOutput(serializers.Serializer[dict[str, Any]]):
     state = serializers.CharField(read_only=True)
     id = serializers.IntegerField(min_value=1)
     code = serializers.CharField()
+    agreed_registered_name = serializers.CharField(required=False, allow_blank=True)
 
 
 class NotFoundPlantCodeProposalOutput(serializers.Serializer[dict[str, Any]]):
@@ -232,6 +233,9 @@ class KnownPlantFactsOutput(serializers.Serializer[KnownPlantFacts]):
     dc_capacity_mw = serializers.FloatField(allow_null=True, read_only=True)
     permitted_power_mw = serializers.FloatField(allow_null=True, read_only=True)
     production_start = serializers.DateField(allow_null=True, read_only=True)
+    site_equipment = serializers.ChoiceField(
+        choices=SiteEquipmentChoice.choices, allow_null=True, read_only=True
+    )
     seller = serializers.ChoiceField(choices=SellerKind.choices, allow_null=True, read_only=True)
     scheme = serializers.ChoiceField(choices=SchemeKind.choices, allow_null=True, read_only=True)
     scheme_ends_on = serializers.DateField(allow_null=True, read_only=True)

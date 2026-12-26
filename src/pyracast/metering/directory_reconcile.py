@@ -816,6 +816,39 @@ def _current_heads() -> Heads:
     }
 
 
+def reconcile_pending_proposals(now: datetime) -> None:
+    """Resolve newly submitted code proposals between slow dispatcher rounds."""
+    pending = _proposals().filter(
+        verification__isnull=True,
+        outcome=LookupOutcome.PENDING,
+        manual_only=False,
+    )
+    if not pending.exists():
+        return
+    heads = _current_heads()
+    fresh = _fresh(heads, now)
+    failed = 0
+    if RT in fresh:
+        rows = (
+            _actionable(fresh)
+            .filter(
+                verification__isnull=True,
+                outcome=LookupOutcome.PENDING,
+                manual_only=False,
+            )
+            .exclude(pk__in=_proposal_errors.active(now))
+        )
+        failed += _batch(
+            _fair(rows, LOCAL_PROPOSAL_BATCH, "requested_at"),
+            _apply_proposal,
+            _proposal_errors,
+            now,
+        )
+    enqueue_directory_refreshes(now, heads)
+    if failed:
+        raise ItemsFailedError(failed)
+
+
 def reconcile_market_directory(now: datetime) -> None:
     heads = _current_heads()
     fresh = _fresh(heads, now)

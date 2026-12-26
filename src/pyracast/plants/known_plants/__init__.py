@@ -10,7 +10,7 @@ from typing import Any
 
 from pyracast.eic import AcceptedEic, check_eic, normalize_eic
 from pyracast.plants.regime import ENDING_SCHEMES, LICENSED_SCHEMES, LICENSED_SELLERS
-from pyracast.plants.registration_rules import MountCard, PanelDirection
+from pyracast.plants.registration_rules import MountCard, PanelDirection, SiteEquipmentChoice
 
 ALLOWED_KEYS = frozenset(
     {
@@ -24,6 +24,7 @@ ALLOWED_KEYS = frozenset(
         "dc_capacity_mw",
         "permitted_power_mw",
         "production_start",
+        "site_equipment",
         "seller",
         "scheme",
         "scheme_ends_on",
@@ -44,6 +45,7 @@ class KnownPlantFacts:
     dc_capacity_mw: float | None = None
     permitted_power_mw: float | None = None
     production_start: date | None = None
+    site_equipment: str | None = None
     seller: str | None = None
     scheme: str | None = None
     scheme_ends_on: date | None = None
@@ -139,6 +141,7 @@ def _parse_entry(entry: Any) -> KnownPlantFacts:
         dc_capacity_mw=_opt_float(entry, "dc_capacity_mw", positive=True),
         permitted_power_mw=_opt_float(entry, "permitted_power_mw", positive=True),
         production_start=_opt_date(entry, "production_start"),
+        site_equipment=_opt_choice(entry, "site_equipment", SiteEquipmentChoice.values),
         seller=_opt_choice(entry, "seller", LICENSED_SELLERS),
         scheme=scheme,
         scheme_ends_on=scheme_ends_on,

@@ -1,34 +1,51 @@
 import json
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
+import psycopg
 import pytest
 from django.contrib.auth.models import User
+from django.db import connection
 from django.test import Client
 from django.utils import timezone
 
+from pyracast.accounts.authorization import Member, Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.metering.code_state import (
     AcceptedProposal,
     CheckingProposal,
     FoundProposal,
+    NeedsReviewProposal,
+    NotFoundProposal,
     acceptance_matches,
     receipt_digest,
     reviewed_market_code,
     workspace_code_state,
 )
-from pyracast.metering.directory_models import DirectoryScope
-from pyracast.metering.plant_code_models import LookupOutcome, PlantCodeProposal, ProposalOrigin
-from pyracast.metering.plant_codes import connect_accepted_proposal
-from pyracast.plants.known_plants import (
-    known_plant,
-    load_known_plants,
-    parse_known_plants,
+from pyracast.metering.directory_models import DirectoryHead, DirectoryScope
+from pyracast.metering.directory_reconcile import (
+    reconcile_market_directory,
+    reconcile_pending_proposals,
 )
+from pyracast.metering.models import EpiasConnection
+from pyracast.metering.plant_code_models import (
+    LookupOutcome,
+    PlantCodeProposal,
+    ProposalOrigin,
+    ProposalResolution,
+)
+from pyracast.metering.plant_codes import propose_code
+from pyracast.method_forecasts.readiness import (
+    ProductionDataRemedy,
+    plant_forecast_reasons,
+)
+from pyracast.orchestration.dispatcher import _publish_between_cycles
+from pyracast.orchestration.onboarding import reconcile_production
 from pyracast.plants.models import Plant
-from pyracast.plants.regime import plant_regime
-from pyracast.plants.registration_rules import RegistrationAnswers, build_registration
+from pyracast.plants.regime import plant_regime, record_regime_evidence
+from pyracast.platform_admin.production_review import production_review
 from pyracast.regions.models import Region
+from pyracast.trash import restore_region, trash_region
 from tests.support.approvals import approve_region
 from tests.support.domain import System, make_system
 from tests.support.market_directory import hold_directory
@@ -36,6 +53,8 @@ from tests.support.market_directory import hold_directory
 HAMAL_EIC = "40W0000000123055"
 MARDIN_EIC = "40W0000000137661"
 VIRANSEHIR_EIC = "40W0000050050039"
+OZE_STORAGE_EIC = "40W000005013262Q"
+INTEPE_WIND_EIC = "40W000000000502J"
 
 
 def _client(user: User) -> Client:
@@ -73,73 +92,49 @@ def _post_site(system: System, payload: dict[str, Any], user: User | None = None
     )
 
 
-def test_known_plants_catalog_loads_cached_and_satisfies_registration_rules() -> None:
-    catalog = load_known_plants()
-    assert load_known_plants() is catalog
-    assert len(catalog.by_eic) >= 3
-    for facts in catalog.by_eic.values():
-        assert known_plant(facts.eic.lower()) == facts
-        assert facts.name is not None
-        assert facts.mount_card is not None
-        assert facts.dc_capacity_mw is not None
-        assert facts.production_start is not None
-        assert facts.latitude is not None
-        assert facts.longitude is not None
-        built = build_registration(
-            RegistrationAnswers(
-                name=facts.name,
-                mount_card=facts.mount_card,
-                direction=facts.direction,
-                licence_choice="licensed",
-                seller=facts.seller,
-                eic=facts.eic,
-                scheme=facts.scheme,
-                scheme_ends_on=facts.scheme_ends_on,
-                dc_capacity_mw=facts.dc_capacity_mw,
-                permitted_power_mw=facts.permitted_power_mw,
-                production_start=facts.production_start,
-                site_equipment="none",
-            ),
-            latitude=facts.latitude,
-            today=date(2026, 12, 26),
-        )
-        assert built.eic == facts.eic
-        assert built.scheme == facts.scheme
-        assert built.scheme_ends_on == facts.scheme_ends_on
-
-
-@pytest.mark.parametrize(
-    "bad_entry",
-    [
-        {"eic": "INVALID"},
-        {"eic": HAMAL_EIC, "unknown_key": 1},
-        {"eic": HAMAL_EIC, "mount_card": "tracker", "direction": "south"},
-        {"eic": HAMAL_EIC, "scheme": "market", "scheme_ends_on": "2029-12-31"},
-        {"eic": HAMAL_EIC, "dc_capacity_mw": -1},
-    ],
-)
-def test_known_plants_parser_refuses_invalid_entries(bad_entry: dict[str, Any]) -> None:
-    with pytest.raises(ValueError, match="Known plant"):
-        parse_known_plants({"as_of": "2026-12-26", "plants": [bad_entry]})
-
-
 @pytest.mark.django_db(transaction=True)
-def test_registration_writes_same_consent_receipt_and_scheme_atomically() -> None:
+def test_agreement_completes_on_found_with_space_normalization_and_settings_receipt() -> None:
+    now = timezone.now()
     hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.REALTIME)
     hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.SETTLEMENT)
     system = make_system()
 
-    response = _post_site(system, _site_payload())
+    response = _post_site(system, _site_payload(eic_registered_name="  HAMAL   GES  "))
     assert response.status_code == 201, response.content
-    body = response.json()
-    plant = Plant.objects.select_related("region").get(pk=body["plant"]["id"])
+    plant = Plant.objects.select_related("region").get(pk=response.json()["plant"]["id"])
 
+    # Right after press, before the background check runs: stored as agreement, not accepted yet.
     proposal = PlantCodeProposal.objects.open().get(plant=plant)
+    assert proposal.outcome == LookupOutcome.PENDING
+    assert proposal.accepted_at is None
+    assert proposal.agreed_by_id == system.member.pk
+    assert proposal.agreed_at == proposal.proposed_at
+    assert proposal.agreed_origin == ProposalOrigin.WORKSPACE
+    assert proposal.agreed_registered_name == "HAMAL   GES"
+
+    checking_state = workspace_code_state(plant)
+    assert isinstance(checking_state.proposal, CheckingProposal)
+    assert checking_state.proposal.agreed_registered_name == "HAMAL   GES"
+
+    # Both plant page readiness and admin approval page say nothing more is asked of the person.
+    readiness = plant_forecast_reasons(plant, now=now)
+    assert any(
+        reason.remedy == ProductionDataRemedy.MARKET_CODE_CHECKING_AGREED for reason in readiness
+    )
+    admin_review = production_review(plant, now)
+    assert "HAMAL   GES" in admin_review.state
+    assert "nothing more is asked" in admin_review.state
+
+    # Between-cycle check completes acceptance with press time, person and Settings receipt.
+    later = now + timedelta(minutes=2)
+    reconcile_pending_proposals(later)
+
+    proposal.refresh_from_db()
     assert proposal.outcome == LookupOutcome.MATCHED
-    assert proposal.eic == HAMAL_EIC
     assert proposal.epias_name == "HAMAL GES"
     assert proposal.accepted_by_id == system.member.pk
-    assert proposal.accepted_at is not None
+    assert proposal.accepted_at == proposal.agreed_at
+    assert proposal.accepted_at != later
     assert proposal.accepted_origin == ProposalOrigin.WORKSPACE
     assert len(proposal.accepted_version) == 64
     assert proposal.accepted_receipt_digest is not None
@@ -171,58 +166,290 @@ def test_registration_writes_same_consent_receipt_and_scheme_atomically() -> Non
     assert rows[0].field_sources["scheme"] == "declared"
     assert rows[0].field_sources["scheme_ends_on"] == "declared"
 
-    operator = User.objects.create_superuser(username="op_eic3")
-    verified = reviewed_market_code(plant)
-    assert verified is not None
-    assert verified.proposal_state == "accepted"
-    assert approve_region(
-        operator,
-        plant.region_id,
-        timezone.now(),
-        verified_market_code=verified,
-    )
-    assert connect_accepted_proposal(proposal.pk) is True
-    proposal.refresh_from_db()
-    assert proposal.retired_at is not None
-
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize(
-    ("realtime_rows", "settlement_rows"),
-    [
-        ([("HAMAL RENAMED GES", "HAMAL", HAMAL_EIC)], [("HAMAL RENAMED GES", "HAMAL", HAMAL_EIC)]),
-        ([("OTHER GES", "OTH", MARDIN_EIC)], []),
-        (
-            [("HAMAL GES", "HAMAL", HAMAL_EIC), ("HAMAL GES", "HAMAL 2", HAMAL_EIC)],
-            [("HAMAL GES", "HAMAL", HAMAL_EIC)],
-        ),
-        (
-            [("HAMAL GES", "HAMAL", HAMAL_EIC)],
-            [("HAMAL GES", "HAMAL", HAMAL_EIC), ("HAMAL GES", "HAMAL 2", HAMAL_EIC)],
-        ),
-    ],
-)
-def test_directory_change_between_search_and_press_falls_back_to_checking(
-    realtime_rows: list[tuple[str, str, str]],
-    settlement_rows: list[tuple[str, str, str]],
-) -> None:
-    hold_directory(realtime_rows, DirectoryScope.REALTIME)
-    if settlement_rows:
-        hold_directory(settlement_rows, DirectoryScope.SETTLEMENT)
+def test_other_name_leaves_proposal_as_found_for_settings() -> None:
+    now = timezone.now()
+    hold_directory([("HAMAL RENAMED GES", "HAMAL", HAMAL_EIC)], DirectoryScope.REALTIME)
+    hold_directory([("HAMAL RENAMED GES", "HAMAL", HAMAL_EIC)], DirectoryScope.SETTLEMENT)
     system = make_system()
 
     response = _post_site(system, _site_payload())
     assert response.status_code == 201, response.content
     plant = Plant.objects.get(pk=response.json()["plant"]["id"])
+
+    reconcile_market_directory(now + timedelta(seconds=5))
+
     proposal = PlantCodeProposal.objects.open().get(plant=plant)
-    assert proposal.outcome == LookupOutcome.PENDING
+    assert proposal.outcome == LookupOutcome.MATCHED
     assert proposal.accepted_at is None
     assert proposal.accepted_receipt_digest is None
+    state = workspace_code_state(plant)
+    assert isinstance(state.proposal, FoundProposal)
+    assert state.proposal.registered_name == "HAMAL RENAMED GES"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("realtime_rows", "settlement_rows", "expected_state"),
+    [
+        (
+            [("HAMAL GES", "HAMAL", HAMAL_EIC), ("HAMAL GES", "HAMAL 2", HAMAL_EIC)],
+            [("HAMAL GES", "HAMAL", HAMAL_EIC)],
+            NeedsReviewProposal,
+        ),
+        (
+            [("HAMAL GES", "HAMAL", HAMAL_EIC)],
+            [("HAMAL GES", "HAMAL", HAMAL_EIC), ("HAMAL GES", "HAMAL 2", HAMAL_EIC)],
+            NeedsReviewProposal,
+        ),
+        (
+            [("OTHER GES", "OTH", MARDIN_EIC)],
+            [("OTHER GES", "OTH", MARDIN_EIC)],
+            NotFoundProposal,
+        ),
+    ],
+)
+def test_two_entries_or_not_found_never_completes_agreement(
+    realtime_rows: list[tuple[str, str, str]],
+    settlement_rows: list[tuple[str, str, str]],
+    expected_state: type[NeedsReviewProposal | NotFoundProposal],
+) -> None:
+    system = make_system()
+    response = _post_site(system, _site_payload())
+    assert response.status_code == 201, response.content
+    plant = Plant.objects.get(pk=response.json()["plant"]["id"])
+
+    # Directories acquired after the proposal prove absence for the not_found case too.
+    hold_directory(realtime_rows, DirectoryScope.REALTIME)
+    hold_directory(settlement_rows, DirectoryScope.SETTLEMENT)
+    reconcile_market_directory(timezone.now() + timedelta(seconds=1))
+
+    proposal = PlantCodeProposal.objects.open().get(plant=plant)
+    assert proposal.accepted_at is None
+    assert proposal.accepted_receipt_digest is None
+    assert isinstance(workspace_code_state(plant).proposal, expected_state)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_code_changed_before_check_never_inherits_agreement() -> None:
+    now = timezone.now()
+    hold_directory(
+        [("HAMAL GES", "HAMAL", HAMAL_EIC), ("RA GÜNEŞ MARDİN GES", "MARDIN", MARDIN_EIC)],
+        DirectoryScope.REALTIME,
+    )
+    hold_directory(
+        [("HAMAL GES", "HAMAL", HAMAL_EIC), ("RA GÜNEŞ MARDİN GES", "MARDIN", MARDIN_EIC)],
+        DirectoryScope.SETTLEMENT,
+    )
+    system = make_system()
+
+    response = _post_site(system, _site_payload())
+    assert response.status_code == 201, response.content
+    plant = Plant.objects.select_related("region").get(pk=response.json()["plant"]["id"])
+    first = PlantCodeProposal.objects.open().get(plant=plant)
+    assert first.agreed_registered_name == "HAMAL GES"
+
+    # Admin changes code in Settings before the background check runs.
+    current = workspace_code_state(plant)
+    propose_code(
+        Member(system.member),
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        MARDIN_EIC,
+        current.version,
+    )
+    first.refresh_from_db()
+    assert first.resolution == ProposalResolution.REPLACED
+
+    second = PlantCodeProposal.objects.open().get(plant=plant)
+    assert second.eic == MARDIN_EIC
+    assert second.agreed_by_id is None
+    assert second.agreed_at is None
+    assert second.agreed_registered_name == ""
+
+    reconcile_market_directory(now + timedelta(seconds=5))
+    second.refresh_from_db()
+    assert second.outcome == LookupOutcome.MATCHED
+    assert second.accepted_at is None
+    assert isinstance(workspace_code_state(plant).proposal, FoundProposal)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_check_before_and_after_approval_both_connect_cleanly() -> None:
+    now = timezone.now()
+    hold_directory(
+        [("HAMAL GES", "HAMAL", HAMAL_EIC), ("RA GÜNEŞ MARDİN GES", "MARDIN", MARDIN_EIC)],
+        DirectoryScope.REALTIME,
+    )
+    hold_directory(
+        [("HAMAL GES", "HAMAL", HAMAL_EIC), ("RA GÜNEŞ MARDİN GES", "MARDIN", MARDIN_EIC)],
+        DirectoryScope.SETTLEMENT,
+    )
+    system = make_system()
+    operator = User.objects.create_superuser(username="op_order_check")
+
+    # Order 1: check runs BEFORE approval.
+    r1 = _post_site(system, _site_payload())
+    assert r1.status_code == 201, r1.content
+    plant1 = Plant.objects.select_related("region").get(pk=r1.json()["plant"]["id"])
+    reconcile_pending_proposals(now + timedelta(seconds=2))
+    verified1 = reviewed_market_code(plant1)
+    assert verified1 is not None
+    assert verified1.proposal_state == "accepted"
+    assert approve_region(
+        operator, plant1.region_id, timezone.now(), verified_market_code=verified1
+    )
+    assert reconcile_production()
+    conn1 = EpiasConnection.objects.get(plant=plant1)
+    assert conn1.enabled is True
+    assert conn1.eic == HAMAL_EIC
+    assert not PlantCodeProposal.objects.open().filter(plant=plant1).exists()
+
+    # Order 2: approval runs BEFORE the check completes.
+    r2 = _post_site(
+        system,
+        _site_payload(
+            name="Mardin GES",
+            latitude=37.2699,
+            longitude=40.7519,
+            eic=MARDIN_EIC,
+            eic_registered_name="RA GÜNEŞ MARDİN GES",
+        ),
+    )
+    assert r2.status_code == 201, r2.content
+    plant2 = Plant.objects.select_related("region").get(pk=r2.json()["plant"]["id"])
+    proposal2 = PlantCodeProposal.objects.open().get(plant=plant2)
+    assert proposal2.outcome == LookupOutcome.PENDING
+    assert reviewed_market_code(plant2) is None
+    record_regime_evidence(
+        operator,
+        plant2.pk,
+        kind="epdk_licence",
+        reference="EÜ/1234",
+        note="Verified licence document",
+    )
+    assert approve_region(operator, plant2.region_id, timezone.now(), verified_market_code=None)
+    # Now the background check and activation run after approval.
+    reconcile_pending_proposals(now + timedelta(seconds=4))
+    assert reconcile_production()
+    proposal2.refresh_from_db()
+    assert proposal2.resolution == ProposalResolution.CONNECTED
+    assert proposal2.accepted_by_id == system.member.pk
+    assert proposal2.accepted_at == proposal2.agreed_at
+    conn2 = EpiasConnection.objects.get(plant=plant2)
+    assert conn2.enabled is True
+    assert conn2.eic == MARDIN_EIC
+
+
+@pytest.mark.django_db(transaction=True)
+def test_registration_does_not_wait_while_directory_list_is_being_written() -> None:
+    now = timezone.now()
+    hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.REALTIME)
+    hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.SETTLEMENT)
+    system = make_system()
+    assert DirectoryHead.objects.filter(scope=DirectoryScope.REALTIME).exists()
+
+    params = connection.get_connection_params()
+    locker = psycopg.connect(**params)
+    try:
+        with locker.cursor() as cursor:
+            # Hold the exact exclusive lock that directory publication takes while writing rows.
+            cursor.execute("SELECT scope FROM metering_directoryhead ORDER BY scope FOR UPDATE")
+            cursor.fetchall()
+            # Registration must succeed immediately without touching directory locks.
+            with connection.cursor() as app_cursor:
+                app_cursor.execute("SET LOCAL lock_timeout = '300ms'")
+            response = _post_site(system, _site_payload())
+            assert response.status_code == 201, response.content
+            plant = Plant.objects.get(pk=response.json()["plant"]["id"])
+            proposal = PlantCodeProposal.objects.open().get(plant=plant)
+            assert proposal.outcome == LookupOutcome.PENDING
+            assert proposal.agreed_registered_name == "HAMAL GES"
+        locker.rollback()
+    finally:
+        locker.close()
+
+    # Once the write lock is released, the background check completes the agreement.
+    reconcile_pending_proposals(now + timedelta(seconds=2))
+    proposal.refresh_from_db()
+    assert proposal.accepted_at == proposal.agreed_at
+    assert isinstance(workspace_code_state(plant).proposal, AcceptedProposal)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_platform_user_never_creates_agreement() -> None:
+    system = make_system()
+    operator = User.objects.create_superuser(username="platform_no_agree")
+    response = _post_site(system, _site_payload(eic="", eic_registered_name=""))
+    assert response.status_code == 201, response.content
+    plant = Plant.objects.select_related("region").get(pk=response.json()["plant"]["id"])
+
+    propose_code(
+        Platform(operator),
+        system.tenant.pk,
+        plant.region_id,
+        plant.pk,
+        HAMAL_EIC,
+        confirm_registered_name="HAMAL GES",
+        from_creation=True,
+    )
+    proposal = PlantCodeProposal.objects.open().get(plant=plant)
+    assert proposal.agreed_by_id is None
+    assert proposal.agreed_at is None
+    assert proposal.agreed_origin == ""
+    assert proposal.agreed_registered_name == ""
+
+
+@pytest.mark.django_db(transaction=True)
+def test_restored_plant_never_inherits_unverified_agreement() -> None:
+    hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.REALTIME)
+    hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.SETTLEMENT)
+    system = make_system()
+
+    response = _post_site(system, _site_payload())
+    assert response.status_code == 201, response.content
+    plant = Plant.objects.select_related("region").get(pk=response.json()["plant"]["id"])
+    original = PlantCodeProposal.objects.open().get(plant=plant)
+    assert original.agreed_registered_name == "HAMAL GES"
+
+    trash_region(Member(system.member), system.tenant.pk, plant.region_id)
+    restore_region(Member(system.member), system.tenant.pk, plant.region_id)
+
+    # Restored plant never carries an unconfirmed pre-check agreement.
+    restored_proposal = PlantCodeProposal.objects.open().filter(plant=plant).first()
+    if restored_proposal is not None:
+        assert restored_proposal.agreed_by_id is None
+        assert restored_proposal.agreed_at is None
+        assert restored_proposal.agreed_registered_name == ""
+
+
+@pytest.mark.django_db(transaction=True)
+def test_between_cycle_tick_resolves_pending_proposal_without_slow_round() -> None:
+    from unittest.mock import MagicMock
+
+    hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.REALTIME)
+    hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.SETTLEMENT)
+    system = make_system()
+
+    response = _post_site(system, _site_payload())
+    assert response.status_code == 201, response.content
+    plant = Plant.objects.get(pk=response.json()["plant"]["id"])
     assert isinstance(workspace_code_state(plant).proposal, CheckingProposal)
+
+    actors = {
+        "send_outbound_mail": MagicMock(),
+        "send_outreach_mail": MagicMock(),
+        "refresh_market_directory": MagicMock(),
+    }
+    _publish_between_cycles(actors, MagicMock())
+    assert isinstance(workspace_code_state(plant).proposal, AcceptedProposal)
 
 
 @pytest.mark.django_db(transaction=True)
 def test_code_reuse_in_workspace_keeps_separate_receipts_and_duplicate_place_rolls_back() -> None:
+    now = timezone.now()
     hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.REALTIME)
     hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.SETTLEMENT)
     system = make_system()
@@ -230,22 +457,22 @@ def test_code_reuse_in_workspace_keeps_separate_receipts_and_duplicate_place_rol
     first = _post_site(system, _site_payload())
     assert first.status_code == 201, first.content
     first_plant = Plant.objects.get(pk=first.json()["plant"]["id"])
+    reconcile_pending_proposals(now + timedelta(seconds=1))
     first_proposal = PlantCodeProposal.objects.open().get(plant=first_plant)
     assert first_proposal.accepted_at is not None
 
-    # Same coordinates fail and roll back cleanly without touching the first plant or adding rows.
     duplicate_place = _post_site(system, _site_payload(name="Hamal Duplicate"))
     assert duplicate_place.status_code == 400
     assert duplicate_place.json()["code"] == "location_already_exists"
     assert PlantCodeProposal.objects.filter(eic=HAMAL_EIC).count() == 1
 
-    # Different location in the same workspace keeps its own independent receipt.
     second = _post_site(
         system,
         _site_payload(name="Hamal Block 2", latitude=39.2, longitude=37.4),
     )
     assert second.status_code == 201, second.content
     second_plant = Plant.objects.get(pk=second.json()["plant"]["id"])
+    reconcile_pending_proposals(now + timedelta(seconds=2))
     second_proposal = PlantCodeProposal.objects.open().get(plant=second_plant)
     assert second_proposal.pk != first_proposal.pk
     assert second_proposal.accepted_at is not None
@@ -255,8 +482,15 @@ def test_code_reuse_in_workspace_keeps_separate_receipts_and_duplicate_place_rol
 
 
 @pytest.mark.django_db(transaction=True)
-def test_viewer_is_refused_and_another_workspace_plant_is_never_visible() -> None:
-    hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], DirectoryScope.REALTIME)
+def test_viewer_refused_and_search_exposes_site_equipment_without_tenant_leak() -> None:
+    hold_directory(
+        [
+            ("HAMAL GES", "HAMAL", HAMAL_EIC),
+            ("OZE DEPOLAMALI GES", "OZE", OZE_STORAGE_EIC),
+            ("İNTEPE RES", "INTEPE", INTEPE_WIND_EIC),
+        ],
+        DirectoryScope.REALTIME,
+    )
     workspace_a = make_system(label="alpha")
     workspace_b = make_system(label="beta")
 
@@ -272,7 +506,6 @@ def test_viewer_is_refused_and_another_workspace_plant_is_never_visible() -> Non
     assert _post_site(workspace_a, _site_payload(), user=viewer).status_code == 403
     assert not Region.objects.filter(tenant=workspace_a.tenant, name="Hamal GES").exists()
 
-    # Workspace B saves custom private values for Hamal's EIC.
     created_b = _post_site(
         workspace_b,
         _site_payload(
@@ -283,15 +516,26 @@ def test_viewer_is_refused_and_another_workspace_plant_is_never_visible() -> Non
     )
     assert created_b.status_code == 201, created_b.content
 
-    # Workspace A's search sees only public catalog facts, never Workspace B's entered values.
     by_code = _client(workspace_a.member).get(
         f"/api/tenants/{workspace_a.tenant.pk}/registered-plants/", {"name": HAMAL_EIC}
     )
     assert by_code.status_code == 200
     [hit] = by_code.json()["plants"]
     assert hit["known_facts"]["name"] == "Hamal GES"
-    assert hit["known_facts"]["dc_capacity_mw"] == 10.9
+    assert hit["known_facts"]["site_equipment"] == "none"
     assert "Private Secret" not in by_code.content.decode()
+
+    storage_res = _client(workspace_a.member).get(
+        f"/api/tenants/{workspace_a.tenant.pk}/registered-plants/", {"name": OZE_STORAGE_EIC}
+    )
+    assert storage_res.status_code == 200
+    assert storage_res.json()["plants"][0]["known_facts"]["site_equipment"] is None
+
+    wind_res = _client(workspace_a.member).get(
+        f"/api/tenants/{workspace_a.tenant.pk}/registered-plants/", {"name": INTEPE_WIND_EIC}
+    )
+    assert wind_res.status_code == 200
+    assert wind_res.json()["plants"][0]["known_facts"]["site_equipment"] == "other_generation"
 
     by_private_name = _client(workspace_a.member).get(
         f"/api/tenants/{workspace_a.tenant.pk}/registered-plants/", {"name": "Private Secret"}

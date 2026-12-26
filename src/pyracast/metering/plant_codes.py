@@ -274,6 +274,10 @@ def _replace_open_proposal(
     proposed_by_id: int | None,
     proposed_at: datetime | None,
     origin: str,
+    agreed_by_id: int | None = None,
+    agreed_at: datetime | None = None,
+    agreed_origin: str = "",
+    agreed_registered_name: str = "",
     restored_from: PlantCodeProposal | None = None,
     manual_only: bool = False,
     requested_at: datetime | None = None,
@@ -288,6 +292,10 @@ def _replace_open_proposal(
         proposed_by_id=proposed_by_id,
         proposed_at=proposed_at,
         origin=origin,
+        agreed_by_id=agreed_by_id,
+        agreed_at=agreed_at,
+        agreed_origin=agreed_origin,
+        agreed_registered_name=agreed_registered_name,
         restored_from=restored_from,
         manual_only=manual_only,
         requested_at=requested_at or now,
@@ -365,47 +373,58 @@ def propose_code(
             )
             record_support_change(access)
             return _state_for(access, plant)
-        created = _record_proposal(
-            plant, open_proposal, canonical, by, now, confirmed_as_registered=used_confirmation
+        agreed_name = (
+            confirm_registered_name.strip()
+            if from_creation and not is_platform and confirm_registered_name.strip()
+            else ""
         )
-        if from_creation and not is_platform and confirm_registered_name.strip():
-            _confirm_from_held_directory(
-                access, plant, connection, created, by, now, confirm_registered_name.strip()
-            )
+        _record_proposal(
+            plant,
+            open_proposal,
+            canonical,
+            by,
+            now,
+            confirmed_as_registered=used_confirmation,
+            agreed_registered_name=agreed_name,
+        )
         record_support_change(access)
         return _state_for(access, plant)
 
 
-def _confirm_from_held_directory(
-    access: WorkspaceAccess,
+def _collapse_spaces(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _complete_agreed_acceptance(
     plant: Plant,
-    connection: EpiasConnection | None,
     proposal: PlantCodeProposal,
-    by: ActedBy,
-    now: datetime,
-    shown_name: str,
+    realtime: EpiasPlant | None,
 ) -> None:
-    """Confirm a newly proposed EIC in the same transaction when the held list matches verbatim."""
-    heads = lock_directory_heads_for_share()
-    rt = heads.get(DirectoryScope.REALTIME)
-    if rt is None:
+    if (
+        realtime is None
+        or proposal.accepted_at is not None
+        or proposal.agreed_by_id is None
+        or proposal.agreed_at is None
+        or proposal.agreed_origin not in (ActingRole.WORKSPACE, ActingRole.SUPPORT_VISIT)
+        or not proposal.agreed_registered_name.strip()
+    ):
         return
-    realtime = entries(rt, proposal.eic)
-    st = heads.get(DirectoryScope.SETTLEMENT)
-    settlement = entries(st, proposal.eic) if st is not None else ()
-    matches = DirectoryMatches(realtime, settlement)
-    match = matches.single_match()
-    if match is None or not match.name.strip() or match.name.strip() != shown_name:
+    if not realtime.name.strip() or _collapse_spaces(realtime.name) != _collapse_spaces(
+        proposal.agreed_registered_name
+    ):
         return
-    proposal.realtime_edition = rt
-    proposal.settlement_edition = st
-    proposal.save(update_fields=("realtime_edition", "settlement_edition"))
-    record_proposal_result(plant, connection, proposal, matches, now)
-    state = _state_for(access, plant)
-    if not isinstance(state.proposal, FoundProposal):
+    state = workspace_code_state(plant)
+    if not isinstance(state.proposal, FoundProposal) or state.proposal.id != proposal.pk:
+        return
+    agreed_by = proposal.agreed_by
+    if agreed_by is None:
         return
     _record_acceptance(
-        proposal, by, now, state.version, receipt_digest(state.version, state.proposal)
+        proposal,
+        ActedBy(agreed_by, ActingRole(proposal.agreed_origin)),
+        proposal.agreed_at,
+        state.version,
+        receipt_digest(state.version, state.proposal),
     )
     proposal.save(update_fields=ACCEPTANCE_FIELDS)
 
@@ -437,7 +456,9 @@ def _record_proposal(
     *,
     restored_from: PlantCodeProposal | None = None,
     confirmed_as_registered: bool = False,
+    agreed_registered_name: str = "",
 ) -> PlantCodeProposal:
+    agreed = bool(agreed_registered_name)
     created = _replace_open_proposal(
         plant,
         open_proposal,
@@ -446,6 +467,10 @@ def _record_proposal(
         proposed_by_id=by.person.pk,
         proposed_at=now,
         origin=by.role,
+        agreed_by_id=by.person.pk if agreed else None,
+        agreed_at=now if agreed else None,
+        agreed_origin=by.role if agreed else "",
+        agreed_registered_name=agreed_registered_name,
         restored_from=restored_from,
     )
     record_plant_event(
@@ -1322,6 +1347,7 @@ def _record_automatic_result(
     )
     if first_lookup:
         _carry_restored_acceptance(plant, connection, proposal, match)
+        _complete_agreed_acceptance(plant, proposal, match)
 
 
 def _verification_result(
