@@ -37,7 +37,7 @@ class TermsNoticeOutput(serializers.Serializer[object]):
 class WorkspaceTermsView(APIView):
     @extend_schema(responses=TermsNoticeOutput)
     def get(self, request: Request, tenant_id: int) -> Response:
-        access = member_of(request._request)
+        access = access_of(request._request)
         return Response(TermsNoticeOutput({"version": pending_terms(access, tenant_id)}).data)
 
     @extend_schema(request=TermsNoticeInput, responses={204: None})

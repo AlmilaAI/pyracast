@@ -37,3 +37,17 @@ for (const shared of [false, true]) {
         expect(stopped).toBe(true);
     });
 }
+
+test("a forecast preview cannot stop emails", async ({ page }) => {
+    await mockApi(page, { anonymous: true });
+    await page.route("**/api/forecast-email/stop/**", () => {
+        throw new Error("A preview must not call the stop API.");
+    });
+    await page.goto("/app/stop-forecast-emails/#token=preview");
+    await expect(
+        page.getByText("This email was a preview.", { exact: false }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Stop these emails" }),
+    ).toHaveCount(0);
+});

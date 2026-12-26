@@ -24,7 +24,7 @@ function StopForm({ token }: { token: string }) {
     }));
     usePageTitle(t("title"));
     useEffect(() => {
-        if (!token) return;
+        if (!token || token === "preview") return;
         let active = true;
         void api
             .post("/api/forecast-email/stop/preview/", { body: { token } })
@@ -49,7 +49,8 @@ function StopForm({ token }: { token: string }) {
             <section className="auth-card">
                 <Brand surface="light" />
                 <h1>{t("title")}</h1>
-                {state.status === "loading" && (
+                {token === "preview" && <Notice>{t("preview")}</Notice>}
+                {token !== "preview" && state.status === "loading" && (
                     <p role="status">{t("loading")}</p>
                 )}
                 {state.status === "unavailable" && (

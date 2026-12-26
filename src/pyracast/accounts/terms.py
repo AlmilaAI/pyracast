@@ -6,8 +6,14 @@ from django.contrib.auth.models import User
 from django.db import transaction
 from django.utils import timezone
 
-from pyracast.accounts.authorization import Member, authorize, authorize_under_lock
-from pyracast.accounts.models import TermsAcceptance, TermsAcceptanceWay, WorkspaceRole
+from pyracast.accounts.authorization import (
+    Member,
+    Support,
+    WorkspaceAccess,
+    authorize,
+    authorize_under_lock,
+)
+from pyracast.accounts.models import Membership, TermsAcceptance, TermsAcceptanceWay, WorkspaceRole
 from pyracast.accounts.processes import lock_account
 
 # The date displayed on both public terms pages.
@@ -28,9 +34,17 @@ def record_signup_acceptance(account: User) -> None:
     )
 
 
-def pending_terms(access: Member, tenant_id: int) -> date | None:
-    authorize(access, tenant_id, role=WorkspaceRole.ADMIN)
-    if TermsAcceptance.objects.filter(account=access.user, version=TERMS_VERSION).exists():
+def pending_terms(access: WorkspaceAccess, tenant_id: int) -> date | None:
+    authority = authorize(access, tenant_id, role=WorkspaceRole.ADMIN)
+    accepted = TermsAcceptance.objects.filter(version=TERMS_VERSION)
+    if isinstance(access, Support):
+        administrator = Membership.objects.filter(
+            tenant_id=tenant_id, role=WorkspaceRole.ADMIN, user__is_active=True
+        ).values("user_id")
+        accepted = accepted.filter(account_id__in=administrator)
+    else:
+        accepted = accepted.filter(account=authority.user)
+    if accepted.exists():
         return None
     return TERMS_VERSION
 

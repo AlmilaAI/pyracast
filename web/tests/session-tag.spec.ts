@@ -846,7 +846,10 @@ function activeCopyRecords(confirmedAt = now - 60_000) {
             removal: "0123456789abcdef0123456789abcdef",
             retryAt: null,
         },
-        marks: [["off", 2]],
+        marks: [
+            ["off", 2],
+            ["on", 1],
+        ],
         plants: [
             {
                 tenant: 1,
@@ -910,6 +913,7 @@ test("a confirmed signed-out read ends an active copy without blocking sign-in, 
     expect(database.days()).toEqual([]);
     expect(database.marks()).toEqual([
         ["off", 2],
+        ["on", 1],
         ["ended", expect.any(Number), "tag-a"],
     ]);
     const offline = await (await worker.navigate()).answer!.text();
@@ -925,7 +929,7 @@ test("a confirmed signed-out read ends an active copy without blocking sign-in, 
     await loadSession();
     await savedCopyAnswered();
     await database.idle();
-    expect(database.marks()).toHaveLength(2);
+    expect(database.marks()).toHaveLength(3);
 });
 
 test("a failed read keeps the device copy, and a signed-out read with no copy creates none", async () => {
@@ -936,7 +940,10 @@ test("a failed read keeps the device copy, and a signed-out read with no copy cr
     await savedCopyAnswered();
     expect(database.holder()).toMatchObject({ active: true });
     expect(database.plants()).toHaveLength(1);
-    expect(database.marks()).toEqual([["off", 2]]);
+    expect(database.marks()).toEqual([
+        ["off", 2],
+        ["on", 1],
+    ]);
 
     const empty = savedDatabase();
     installDatabase(empty);
@@ -971,7 +978,10 @@ test("a signed-out read older than a newer sign-in or superseded by another tab 
         active: true,
     });
     expect(database.plants()).toHaveLength(1);
-    expect(database.marks()).toEqual([["off", 2]]);
+    expect(database.marks()).toEqual([
+        ["off", 2],
+        ["on", 1],
+    ]);
 
     // Another tab observed a new sign-in while this signed-out read's write waited.
     const database2 = savedDatabase({ records: activeCopyRecords() });
@@ -1024,7 +1034,10 @@ test("a signed-out read older than a newer sign-in or superseded by another tab 
     await corrupt.idle();
     expect(corrupt.holder()).toBeUndefined();
     expect(corrupt.plants()).toEqual([]);
-    expect(corrupt.marks()).toEqual([["off", 2]]);
+    expect(corrupt.marks()).toEqual([
+        ["off", 2],
+        ["on", 1],
+    ]);
 
     calls = [];
     startDocument();
@@ -1032,7 +1045,10 @@ test("a signed-out read older than a newer sign-in or superseded by another tab 
     await loadSession();
     await savedCopyAnswered();
     await corrupt.idle();
-    expect(corrupt.marks()).toEqual([["off", 2]]);
+    expect(corrupt.marks()).toEqual([
+        ["off", 2],
+        ["on", 1],
+    ]);
 });
 
 test("a failed write while ending a copy deletes the database so stale figures cannot remain", async () => {

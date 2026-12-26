@@ -985,6 +985,7 @@
         "followTheDay": "Gün boyunca tekrar gönderimi aç"
     },
     "ForecastMailStop": {
+        "preview": "Bu bir ön izleme e-postasıydı. Hiçbir e-posta durdurulmadı.",
         "title": "Tahmin e-postalarını durdur",
         "loading": "Bağlantı kontrol ediliyor…",
         "unavailable": "Bu bağlantı kullanılamıyor. Yakın tarihli bir tahmin e-postasındaki bağlantıyı kullanın.",

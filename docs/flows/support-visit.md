@@ -10,6 +10,8 @@ A platform administrator opens one workspace from the console for a fixed time a
   ([backups](host-supervision-and-alerting.md#backups)).
 - Access is decided by method: reads pass, other methods only while editing is on, and routes a member uses
   for themself never. A new workspace route therefore needs only its ordinary policy.
+- A visit can read the administrator's terms status and stopped forecast addresses. Accepting terms
+  or resuming an address requires the workspace administrator.
 - In Settings, a support visit sees the workspace administrator's EIC code panel: reads pass, writes pass only
   while editing is on and are refused with `SUPPORT_READ_ONLY` otherwise. Ordinary code changes on an approved
   plant happen in an editing visit, never confirming a mistyped-looking code.

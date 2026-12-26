@@ -8,7 +8,8 @@
   at their current location send. Visible To and Cc require review. Bcc choices and conflicts use Bcc.
 - Switching off cancels open mail. Operator withdrawal takes effect at the plant's next midnight.
   Resumption by hand or [offer](company-offers.md) shows coming days at once and mails at the next slot.
-- `pyracast preview_forecast_email` sends a preview. Delivery rechecks approval, recipients and the
+- `pyracast preview_forecast_email` sends a preview with a stop link that only explains the preview.
+  Delivery rechecks approval, recipients and the
   [console](platform-console.md) limit. An over-limit list skips. Internal mail goes to active
   platform administrators with a unique verified primary address.
 

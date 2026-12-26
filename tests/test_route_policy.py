@@ -509,7 +509,7 @@ def visit_answer(route: str, method: str, *, editing: bool) -> tuple[int, str | 
     if method in SAFE_METHODS or editing:
         return (
             DENIED
-            if route in {TENANT + "terms/", REGION + "reminders/resume/"}
+            if method == "POST" and route in {TENANT + "terms/", REGION + "reminders/resume/"}
             else ANSWERS[route][method]
         )
     return READ_ONLY

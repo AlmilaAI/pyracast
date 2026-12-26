@@ -30,7 +30,8 @@ def _token(delivery: NotificationDelivery) -> str:
 
 
 def forecast_stop_url(delivery: NotificationDelivery) -> str:
-    return f"{settings.PYRACAST_PUBLIC_ORIGIN}/app/stop-forecast-emails/#token={_token(delivery)}"
+    token = "preview" if delivery.pk is None else _token(delivery)
+    return f"{settings.PYRACAST_PUBLIC_ORIGIN}/app/stop-forecast-emails/#token={token}"
 
 
 def one_click_url(delivery: NotificationDelivery) -> str:

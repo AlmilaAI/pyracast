@@ -985,6 +985,7 @@
         "followTheDay": "Turn on updates all day"
     },
     "ForecastMailStop": {
+        "preview": "This email was a preview. No emails were stopped.",
         "title": "Stop forecast emails",
         "loading": "Checking the link…",
         "unavailable": "This link is unavailable. Use a link from a recent forecast email.",

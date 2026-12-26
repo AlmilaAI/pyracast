@@ -46,7 +46,6 @@ def due_line(delivery: NotificationDelivery) -> str:
 
 def forecast_mail(delivery: NotificationDelivery, *, with_stop: bool = True) -> ForecastMail:
     region = delivery.schedule.region
-    can_stop = with_stop and delivery.pk is not None
     return ForecastMail(
         footer=reminder_footer(),
         plant_url=plant_url(delivery.schedule.region),
@@ -58,11 +57,11 @@ def forecast_mail(delivery: NotificationDelivery, *, with_stop: bool = True) -> 
         recipient_notice=(
             _("You receive this email because %(company)s added your address.")
             % {"company": region.tenant.name}
-            if can_stop
+            if with_stop
             else ""
         ),
-        privacy_url=legal_url("privacy", delivery.language) if can_stop else "",
-        stop_url=forecast_stop_url(delivery) if can_stop else "",
+        privacy_url=legal_url("privacy", delivery.language) if with_stop else "",
+        stop_url=forecast_stop_url(delivery) if with_stop else "",
     )
 
 

@@ -1343,7 +1343,7 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     ),
     (TENANT + "terms/", "GET"): read(
         TENANT_SLOTS,
-        {"administrator": OK, "viewer": OK, "visit": Outcome(403, "permission_denied")},
+        OK,
     ),
     (TENANT + "terms/", "POST"): write(
         TENANT_SLOTS,
