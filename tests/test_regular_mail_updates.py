@@ -2873,7 +2873,7 @@ def test_deliver_notification_actor_samples_clock_after_preflight_before_transmi
         "pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: mono[0])
     )
 
-    def slow_preflight(now: datetime, eligible: Any) -> bool:
+    def slow_preflight(now: datetime, eligible: Any) -> bool | None:
         result = claim_and_send_one_urgent_mail(now, eligible)
         # Simulate preflight taking 2 seconds without sleeping.
         actor_now[0] = SLOT + timedelta(seconds=2)
