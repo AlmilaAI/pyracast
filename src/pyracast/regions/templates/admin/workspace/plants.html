@@ -76,7 +76,15 @@
                   </td>
                 {% endif %}
                 <td data-label="{% translate "Review" context "review status" %}">
-                  <span class="badge badge--{{ plant.status|slugify }}">{{ plant.status_label }}</span>
+                  <span class="badge-group">
+                    <span class="badge badge--{{ plant.status|slugify }}">{{ plant.status_label }}</span>
+                    {% if plant.record_verdict %}
+                      <span class="badge badge--record-{{ plant.record_verdict }}">{{ plant.record_verdict_label }}</span>
+                    {% endif %}
+                    {% if plant.record_other_workspace %}
+                      <span class="row-meta">{% translate "Also in another workspace" %}</span>
+                    {% endif %}
+                  </span>
                 </td>
                 <td data-label="{% translate "Latest forecast" %}">
                   {% if plant.latest_issue_at %}

@@ -46,6 +46,18 @@ RETURNS_TO_REVIEW = (
     AuditAction.REGION_RESUBMITTED,
     AuditAction.LOCATION_CHANGE_APPROVED,
 )
+REVIEW_ROUND_EVENTS = (*REVIEW_DECISIONS, *RETURNS_TO_REVIEW)
+
+
+def review_round_of(region_id: int) -> int:
+    """Monotonic review-round token for `region_id`; advances on every decision or return."""
+    latest = (
+        AuditEvent.objects.filter(region_id=region_id, action__in=REVIEW_ROUND_EVENTS)
+        .order_by("-pk")
+        .values_list("pk", flat=True)
+        .first()
+    )
+    return int(latest) if latest is not None else 0
 
 
 def with_review_outcome(regions: QuerySet[Region]) -> QuerySet[Region]:

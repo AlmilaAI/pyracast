@@ -841,12 +841,6 @@ def reviewed_market_code(plant: Plant) -> ReviewedMarketCode | None:
     return reviewed_market_code_from_review(plant, code_review(plant))
 
 
-def locked_reviewed_market_code(plant: Plant | None) -> ReviewedMarketCode | None:
-    if plant is None:
-        return None
-    return reviewed_market_code_from_review(plant, code_review(plant, lock=True))
-
-
 def batched_workspace_code_readiness(
     plants: Sequence[Plant], proposal_plants: Collection[int]
 ) -> dict[int, MarketCodeReadiness]:

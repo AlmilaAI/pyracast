@@ -48,6 +48,27 @@
       <a href="{{ silent_record.url }}">{% translate "Open workspace" %}</a>
     </p>
   {% endif %}
+  {% if other_code_workspaces %}
+    <div class="callout callout--warn" data-other-workspaces>
+      <p>
+        {% blocktranslate count counter=other_code_workspaces|length %}Another workspace already has this code:{% plural %}Other workspaces already have this code:{% endblocktranslate %}
+        {% for other in other_code_workspaces %}{% if not forloop.first %}, {% endif %}<a href="{{ other.plant_url }}">{{ other.workspace }}</a> ({{ other.status_label }}){% endfor %}.
+      </p>
+      <p>{% translate "Both workspaces keep a plant of their own and neither sees the other's. Never name that firm to the asking firm." %}</p>
+    </div>
+  {% endif %}
+  {% if next_waiting_plant %}
+    <div class="next-waiting-bar">
+      <span>{% translate "Next waiting plant" %}: <strong>{{ next_waiting_plant.name }}</strong> · <span class="muted">{{ next_waiting_plant.company }}</span></span>
+      <a class="btn btn--quiet" href="{{ next_waiting_plant.url }}">{% translate "Open next" %}</a>
+    </div>
+  {% endif %}
+  {% if approves_here and public_record %}
+    {% include "admin/regions/region/public_record_review.html" %}
+    <details class="disclosure record-details-disclosure"{% if secondary_errors %} open{% endif %}>
+      <summary>{% translate "All plant details and actions" %}</summary>
+      <div class="record-details-body">
+  {% endif %}
   {% with decision=review_history.decision %}{% if decision.reason or review_history.resubmitted_at %}
     <section class="panel" aria-labelledby="review-history-title">
       <div class="panel-head"><h2 id="review-history-title">{% translate "Last review decision" %}</h2></div>
@@ -382,7 +403,19 @@
 
   {% if region.status != "approved" %}{% include "admin/regions/region/outcomes.html" %}{% endif %}
 
-  {% if approves_here or region.status == "pending" or region.status == "approved" %}
+  {% if approves_here and public_record %}
+        {% if weather_approval or production.approval_market_code or production.eic %}
+          <section class="panel" aria-labelledby="approval-details-title">
+            <div class="panel-head"><h2 id="approval-details-title">{% translate "Preparation" %}</h2></div>
+            {% if weather_approval %}
+              <p class="row-meta">{{ weather_approval.notice }}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</p>
+            {% endif %}
+            {% if production.approval_market_code or production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
+          </section>
+        {% endif %}
+      </div>
+    </details>
+  {% elif approves_here or region.status == "pending" or region.status == "approved" %}
     <section class="panel" aria-labelledby="decision-title">
       <div class="panel-head"><h2 id="decision-title">{% if region.status == "approved" %}{% translate "Other decisions" %}{% else %}{% translate "Decision" %}{% endif %}</h2></div>
       {% if approves_here %}
@@ -406,6 +439,8 @@
             {% csrf_token %}
             <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
             <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
+            <input type="hidden" name="declaration" value="{{ action_form.declaration.value|default:'' }}">
+            <input type="hidden" name="public_record" value="{{ action_form.public_record.value|default:'' }}">
             <input type="hidden" name="{{ review_form.action.html_name }}" value="reject">
             <label class="field" for="reject-reason">{% translate "Reason shown to the customer" %}</label>
             <textarea id="reject-reason" name="{{ review_form.decision_reason.html_name }}" required rows="3" maxlength="500"></textarea>
