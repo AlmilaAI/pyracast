@@ -46,12 +46,12 @@ const gate = (
 
 const decodeHtml = (s: string) =>
     s
-        .replaceAll("&amp;", "&")
         .replaceAll("&lt;", "<")
         .replaceAll("&gt;", ">")
         .replaceAll("&quot;", '"')
         .replaceAll("&#x27;", "'")
-        .replaceAll("&#39;", "'");
+        .replaceAll("&#39;", "'")
+        .replaceAll("&amp;", "&");
 
 function extractAttr(html: string, re1: RegExp, re2: RegExp): string | null {
     const hit = html.match(re1)?.[1] ?? html.match(re2)?.[1];
