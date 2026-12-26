@@ -756,7 +756,9 @@ function applySession(session: Session, sentAt?: number) {
     adopted = { mark: mark(), session };
     setHandoffFailed(false);
     if (!session.user)
-        void trackSaved(endSavedCopy(adopted.mark, sentAt ?? Date.now()));
+        trackSaved(endSavedCopy(adopted.mark, sentAt ?? Date.now())).catch(
+            () => undefined,
+        );
     notify();
 }
 
@@ -807,11 +809,12 @@ async function readSession() {
     }
 }
 
-// A read that carried a key another tab's confirmation replaced meanwhile shows no session; the
-// tab adopts an ended session only when a second read sent after it agrees.
+// A read that carried a key another tab's confirmation replaced meanwhile shows no session; where
+// this tab or the last observed tag had one, a second read sent after it must agree.
 async function confirmedRead(): Promise<Session> {
     const session = await readSession();
-    if (session.user || !state.session?.user || signingOut) return session;
+    const expected = Boolean(state.session?.user) || !isCurrent(session);
+    if (session.user || signingOut || !expected) return session;
     return readSession();
 }
 

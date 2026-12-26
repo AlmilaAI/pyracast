@@ -601,7 +601,10 @@ test("V4: a refused sign-out changes no observed tag", async () => {
 
 test("V5: the first session read of a new document announces the session it finds", async () => {
     stored.set(observedTagKey, "a");
-    answer(() => json(signedOut));
+    answer(
+        () => json(signedOut),
+        () => json(signedOut),
+    );
     await loadSession();
     expect(stored.get(observedTagKey)).toBe("");
 });
@@ -618,6 +621,20 @@ test("a read under a key another tab's confirmation replaced does not end this t
         session: { user: { id: 1 }, session_tag: "a" },
     });
     expect(calls).toHaveLength(2);
+});
+
+test("a new document whose first read carried a replaced key keeps the session and its draft", async () => {
+    stored.set(observedTagKey, "a");
+    const kept: unknown[] = [];
+    clearDraftsWith((keep) => kept.push(keep));
+    answer(
+        () => json(signedOut),
+        () => json(session("a")),
+    );
+    await loadSession();
+    expect(sessionState().session?.user?.id).toBe(1);
+    expect(calls).toHaveLength(2);
+    expect(kept).toEqual([{ userId: 1, sessionTag: "a" }]);
 });
 
 test("a request refused for a renewed key of the same session is sent once more", async () => {
@@ -981,7 +998,10 @@ test("a signed-out read older than a newer sign-in or superseded by another tab 
     installDatabase(ahead);
     calls = [];
     startDocument();
-    answer(() => json(signedOut));
+    answer(
+        () => json(signedOut),
+        () => json(signedOut),
+    );
     await loadSession();
     await savedCopyAnswered();
     await ahead.idle();
@@ -1083,7 +1103,10 @@ test("a document's first session read removes foreign and stale registration dra
     calls = [];
     startDocument();
     clearDraftsWith((keep) => clearOtherPlantDrafts(keep));
-    answer(() => json(signedOut));
+    answer(
+        () => json(signedOut),
+        () => json(signedOut),
+    );
     await loadSession();
     expect(storage.getItem(draftKey(own))).toBeNull();
     expect(storage.getItem("unrelated.key")).toBe("keep");
