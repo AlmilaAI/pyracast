@@ -44,7 +44,7 @@ for round in install unchanged; do
 done
 cmp "$work/package/bundle.json" "$content/current/bundle.json"
 cmp "$work/package/media/picture.svg" "$content/current/media/picture.svg"
-if find "$content/.tmp" "$content/releases" -mindepth 1 -maxdepth 1 ! -name 1 | grep .; then
+if find "$content" -name '.staging-*' -o -path "$content/.tmp/*" | grep .; then
   echo 'The sync left temporary files behind.' >&2
   exit 1
 fi
