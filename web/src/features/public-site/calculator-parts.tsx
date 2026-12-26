@@ -107,7 +107,7 @@ export function Step({
 }: {
     name: string;
     formula: ReactNode;
-    result: string;
+    result?: string;
     rule?: MarketRule;
     extraRule?: MarketRule;
 }) {
@@ -115,7 +115,13 @@ export function Step({
         <li>
             <span className={styles.stepName}>{name}</span>
             <span>
-                {formula} = <strong>{result}</strong>
+                {formula}
+                {result !== undefined && (
+                    <>
+                        {" = "}
+                        <strong>{result}</strong>
+                    </>
+                )}
             </span>
             {rule && <RuleSource rule={rule} />}
             {extraRule && <RuleSource rule={extraRule} />}

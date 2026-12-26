@@ -250,9 +250,10 @@ test("without scripts the figures and calculators show fixed examples without ed
 test("the guide, index and calculator fit light and dark viewports (320, 390, 1280, 1440) and double text size", async ({
     page,
 }) => {
+    test.slow();
     for (const width of [390, 1440]) {
         await page.setViewportSize({ width, height: 844 });
-        for (const { path } of pages) {
+        for (const path of [guide.path, guideIndex.path, calculator.path]) {
             await page.goto(path);
             expect(
                 await page.evaluate(

@@ -80,15 +80,19 @@ await test("rendered checks trim only trailing origin slashes", async (t) => {
         elapsed < 2_000,
         "rendered checks took " + elapsed.toFixed(1) + " ms",
     );
+    const expectedPaths = [
+        ...bundle.articles.map((article) => article.meta.path),
+        indexPath,
+    ];
     assert.deepEqual(
         request.mock.calls.map((call) => call.arguments[0]),
-        [base + guidePath, base + indexPath],
+        expectedPaths.map((p) => base + p),
     );
     assert.deepEqual(
         issues
             .map((issue) => issue.code)
             .filter((code) => code !== "lychee-missing"),
-        ["http-status", "http-status"],
+        expectedPaths.map(() => "http-status"),
     );
 });
 

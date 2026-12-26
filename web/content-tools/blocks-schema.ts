@@ -9,7 +9,7 @@ import { chartNames, type Block, type SourceRef } from "@/lib/content/blocks";
 import { groupModes, systemDirections } from "@/lib/imbalance";
 import { mediaFilenamePattern, type ImageSize } from "./media";
 import { plantKinds } from "@/lib/kupst";
-import { imbalanceCalculatorRuleIds, type RuleData } from "@/lib/market-rules";
+import { imbalanceRequiredRuleIds, type RuleData } from "@/lib/market-rules";
 
 export type MediaCatalog = ReadonlyMap<string, ImageSize | null>;
 
@@ -100,7 +100,7 @@ const err = (id: string, message: string): ValidationError => ({
 });
 
 function missingImbalanceRules(ruleData: RuleData): ValidationError[] {
-    return imbalanceCalculatorRuleIds
+    return imbalanceRequiredRuleIds
         .filter((id) => !Object.hasOwn(ruleData.rules, id))
         .map((id) =>
             err(

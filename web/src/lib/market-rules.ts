@@ -102,20 +102,28 @@ export const kupstCalculatorRuleIds = [
     "balancing.quarterHour",
 ] as const;
 
-export const imbalanceCalculatorRuleIds = [
+export const imbalanceRequiredRuleIds = [
     "imbalance.k.deficit",
     "imbalance.k.surplus",
     "imbalance.k.balanced",
     "imbalance.l.deficit",
     "imbalance.l.surplus",
     "imbalance.l.balanced",
-    "imbalance.lowPriceThreshold",
-    "imbalance.lowPriceBase",
-    "imbalance.ceilingStep",
     "imbalance.groupLimit",
     "market.priceFloor",
     "market.priceCeiling",
     "balancing.quarterHour",
+] as const;
+
+export const imbalanceOptionalRuleIds = [
+    "imbalance.lowPriceThreshold",
+    "imbalance.lowPriceBase",
+    "imbalance.ceilingStep",
+] as const;
+
+export const imbalanceCalculatorRuleIds = [
+    ...imbalanceRequiredRuleIds,
+    ...imbalanceOptionalRuleIds,
 ] as const;
 
 export type KupstRuleId = (typeof kupstCalculatorRuleIds)[number];

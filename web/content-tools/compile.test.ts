@@ -396,9 +396,13 @@ await test("bundle orders article filenames and withdrawn slugs by code unit", (
         );
         const { bundle, issues } = buildContentBundle(root, checkDay);
         assert.deepEqual(issues, []);
+        const slugs =
+            bundle?.articles.map((article) => article.meta.slug) ?? [];
+        assert.equal(slugs[0], "Zincir");
+        assert.ok(slugs.includes("kupst-nedir"));
         assert.deepEqual(
-            bundle?.articles.map((article) => article.meta.slug),
-            ["Zincir", "kupst-nedir"],
+            slugs,
+            [...slugs].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
         );
         assert.deepEqual(bundle?.withdrawn, ["a", "a-b", "a0"]);
     } finally {

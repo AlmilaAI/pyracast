@@ -28,25 +28,27 @@ export function ImbalanceSteps({
         switch (s.pricingCase) {
             case "negativeCeiling":
                 return {
-                    formula: `${decimal(rules.priceCeiling.value)} × (1 + ${percent(rules.ceilingStep.value)}) (${steps.ceilingStep})`,
+                    formula: `${decimal(rules.priceCeiling.value)} × (1 + ${percent(rules.ceilingStep!.value)}) (${steps.ceilingStep})`,
                     rule: rules.priceCeiling,
                     extraRule: rules.ceilingStep,
                 };
             case "negativeFloor":
             case "negativeStandard": {
-                const prices = [
-                    rules.lowPriceThreshold.value,
-                    s.dayAheadPrice,
-                    s.systemMarginalPrice,
-                ];
+                const prices = rules.lowPriceThreshold
+                    ? [
+                          rules.lowPriceThreshold.value,
+                          s.dayAheadPrice,
+                          s.systemMarginalPrice,
+                      ]
+                    : [s.dayAheadPrice, s.systemMarginalPrice];
                 return {
-                    formula: `${steps.highest} (${prices.map(decimal).join("; ")})`,
+                    formula: `${rules.lowPriceThreshold ? steps.highest : steps.highestNoThreshold} (${prices.map(decimal).join("; ")})`,
                     rule: rules.lowPriceThreshold,
                 };
             }
             case "positiveLowPrice":
                 return {
-                    formula: `${steps.lowPriceBase} (${decimal(Math.min(s.dayAheadPrice, s.systemMarginalPrice))} < ${decimal(rules.lowPriceThreshold.value)})`,
+                    formula: `${steps.lowPriceBase} (${decimal(Math.min(s.dayAheadPrice, s.systemMarginalPrice))} < ${decimal(rules.lowPriceThreshold!.value)})`,
                     rule: rules.lowPriceThreshold,
                     extraRule: rules.lowPriceBase,
                 };
@@ -60,6 +62,40 @@ export function ImbalanceSteps({
             case "none":
                 return null;
         }
+    })();
+
+    const missingRuleStep = (() => {
+        if (s.billedMwh === 0) return null;
+        if (s.kind === "negative") {
+            if (!rules.lowPriceThreshold && !rules.ceilingStep) {
+                return {
+                    name: steps.missingFloorAndCeilingName,
+                    formula: steps.missingFloorAndCeiling,
+                };
+            }
+            if (!rules.lowPriceThreshold) {
+                return {
+                    name: steps.missingFloorName,
+                    formula: steps.missingFloor,
+                };
+            }
+            if (!rules.ceilingStep) {
+                return {
+                    name: steps.missingCeilingName,
+                    formula: steps.missingCeiling,
+                };
+            }
+        }
+        if (
+            s.kind === "positive" &&
+            (!rules.lowPriceThreshold || !rules.lowPriceBase)
+        ) {
+            return {
+                name: steps.missingLowPriceDebtName,
+                formula: steps.missingLowPriceDebt,
+            };
+        }
+        return null;
     })();
 
     const unitPriceStep = (() => {
@@ -129,6 +165,12 @@ export function ImbalanceSteps({
                         rule={basePriceStep.rule}
                         extraRule={basePriceStep.extraRule}
                     />
+                    {missingRuleStep && (
+                        <Step
+                            name={missingRuleStep.name}
+                            formula={missingRuleStep.formula}
+                        />
+                    )}
                     <Step
                         name={steps.unitPrice}
                         formula={unitPriceStep.formula}

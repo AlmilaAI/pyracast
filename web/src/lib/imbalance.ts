@@ -23,9 +23,9 @@ export type ImbalanceHour = {
 export type ImbalanceRules = {
     k: MarketRule;
     l: MarketRule;
-    lowPriceThreshold: MarketRule;
-    lowPriceBase: MarketRule;
-    ceilingStep: MarketRule;
+    lowPriceThreshold?: MarketRule;
+    lowPriceBase?: MarketRule;
+    ceilingStep?: MarketRule;
     groupLimit: MarketRule;
     priceFloor: MarketRule;
     priceCeiling: MarketRule;
@@ -75,21 +75,13 @@ export function imbalanceRules(
     const priceFloor = ruleOn(rules, "market.priceFloor", day);
     const priceCeiling = ruleOn(rules, "market.priceCeiling", day);
     const hourly = !ruleOn(rules, "balancing.quarterHour", day);
-    return k &&
-        l &&
-        lowPriceThreshold &&
-        lowPriceBase &&
-        ceilingStep &&
-        groupLimit &&
-        priceFloor &&
-        priceCeiling &&
-        hourly
+    return k && l && groupLimit && priceFloor && priceCeiling && hourly
         ? {
               k,
               l,
-              lowPriceThreshold,
-              lowPriceBase,
-              ceilingStep,
+              ...(lowPriceThreshold ? { lowPriceThreshold } : {}),
+              ...(lowPriceBase ? { lowPriceBase } : {}),
+              ...(ceilingStep ? { ceilingStep } : {}),
               groupLimit,
               priceFloor,
               priceCeiling,
@@ -150,7 +142,7 @@ export function imbalanceOfHour(
 
     const ptf = hour.dayAheadPrice;
     const smf = hour.systemMarginalPrice;
-    const threshold = rules.lowPriceThreshold.value;
+    const threshold = rules.lowPriceThreshold?.value;
     const ceiling = rules.priceCeiling.value;
     let pricingCase: ImbalancePricingCase;
     let basePrice: number;
@@ -159,10 +151,10 @@ export function imbalanceOfHour(
 
     if (kind === "negative") {
         const highest = Math.max(ptf, smf);
-        if (highest >= ceiling) {
+        if (rules.ceilingStep && highest >= ceiling) {
             pricingCase = "negativeCeiling";
             basePrice = exact(ceiling * (1 + rules.ceilingStep.value));
-        } else if (highest < threshold) {
+        } else if (threshold !== undefined && highest < threshold) {
             pricingCase = "negativeFloor";
             basePrice = threshold;
         } else {
@@ -174,7 +166,11 @@ export function imbalanceOfHour(
     } else {
         const lowest = Math.min(ptf, smf);
         // DUY art. 110(1): strict inequality min(NPTF, SMF_P) < V triggers the low-price surplus debt.
-        if (lowest < threshold) {
+        if (
+            threshold !== undefined &&
+            rules.lowPriceBase &&
+            lowest < threshold
+        ) {
             pricingCase = "positiveLowPrice";
             basePrice = rules.lowPriceBase.value;
             unitPrice = exact(basePrice * (1 + rules.l.value));
@@ -234,29 +230,19 @@ export function imbalanceExample(
     const pick = (id: string) => ruleOnOrAfter(rules, id, day);
     const k = pick(`imbalance.k.${hour.direction}`);
     const l = pick(`imbalance.l.${hour.direction}`);
-    const lowPriceThreshold = pick("imbalance.lowPriceThreshold");
-    const lowPriceBase = pick("imbalance.lowPriceBase");
-    const ceilingStep = pick("imbalance.ceilingStep");
+    const lowPriceThreshold = ruleOn(rules, "imbalance.lowPriceThreshold", day);
+    const lowPriceBase = ruleOn(rules, "imbalance.lowPriceBase", day);
+    const ceilingStep = ruleOn(rules, "imbalance.ceilingStep", day);
     const groupLimit = pick("imbalance.groupLimit");
     const priceFloor = pick("market.priceFloor");
     const priceCeiling = pick("market.priceCeiling");
-    if (
-        !k ||
-        !l ||
-        !lowPriceThreshold ||
-        !lowPriceBase ||
-        !ceilingStep ||
-        !groupLimit ||
-        !priceFloor ||
-        !priceCeiling
-    )
-        return null;
+    if (!k || !l || !groupLimit || !priceFloor || !priceCeiling) return null;
     const selected: ImbalanceRules = {
         k,
         l,
-        lowPriceThreshold,
-        lowPriceBase,
-        ceilingStep,
+        ...(lowPriceThreshold ? { lowPriceThreshold } : {}),
+        ...(lowPriceBase ? { lowPriceBase } : {}),
+        ...(ceilingStep ? { ceilingStep } : {}),
         groupLimit,
         priceFloor,
         priceCeiling,

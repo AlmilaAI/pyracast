@@ -375,6 +375,82 @@ const cases: readonly Case[] = [
         dayAheadAmount: 1000,
         netLoss: 166,
     },
+    {
+        name: "January 2027 zero-price positive surplus drops low-price debt (y2027 example 1)",
+        day: "2027-01-01",
+        hour: {
+            soldMwh: 15,
+            producedMwh: 17,
+            dayAheadPrice: 0,
+            systemMarginalPrice: 0,
+            direction: "surplus",
+            inGroup: false,
+        },
+        pricingCase: "positiveStandard",
+        billedMwh: 2,
+        unitPrice: 0,
+        epiasDirection: "pays",
+        epiasAmount: 0,
+        dayAheadAmount: 0,
+        netLoss: 0,
+    },
+    {
+        name: "January 2027 ceiling negative deficit drops 5% ceiling step (y2027 example 2)",
+        day: "2027-01-01",
+        hour: {
+            soldMwh: 10,
+            producedMwh: 8,
+            dayAheadPrice: 4500,
+            systemMarginalPrice: 4500,
+            direction: "deficit",
+            inGroup: false,
+        },
+        pricingCase: "negativeStandard",
+        billedMwh: 2,
+        unitPrice: 4770,
+        epiasDirection: "takes",
+        epiasAmount: 9540,
+        dayAheadAmount: 9000,
+        netLoss: 540,
+    },
+    {
+        name: "January 2027 cheap negative deficit drops 100 TL floor",
+        day: "2027-01-01",
+        hour: {
+            soldMwh: 10,
+            producedMwh: 8,
+            dayAheadPrice: 50,
+            systemMarginalPrice: 50,
+            direction: "deficit",
+            inGroup: false,
+        },
+        pricingCase: "negativeStandard",
+        billedMwh: 2,
+        unitPrice: 53,
+        epiasDirection: "takes",
+        epiasAmount: 106,
+        dayAheadAmount: 100,
+        netLoss: 6,
+    },
+    {
+        name: "January 2027 99.99 TL positive surplus pays 93.9906 TL/MWh instead of charging debt",
+        day: "2027-01-01",
+        hour: {
+            soldMwh: 10,
+            producedMwh: 11,
+            dayAheadPrice: 99.99,
+            systemMarginalPrice: 99.99,
+            direction: "surplus",
+            inGroup: false,
+        },
+        pricingCase: "positiveStandard",
+        billedMwh: 1,
+        unitPrice: 93.9906,
+        epiasDirection: "pays",
+        epiasAmount: 93.9906,
+        dayAheadAmount: 99.99,
+        netLoss: 5.9994,
+    },
 ];
 
 test("imbalance arithmetic matches DUY art. 110 and 111 across regimes and boundary dates", () => {
@@ -405,6 +481,64 @@ test("imbalance arithmetic matches DUY art. 110 and 111 across regimes and bound
             netLoss: c.netLoss,
         });
     }
+});
+
+test("extending the three optional formula rules in rules.json restores floor, surplus debt and ceiling uplift in 2027 without code changes", () => {
+    const extended = structuredClone(marketRules);
+    for (const id of [
+        "imbalance.lowPriceThreshold",
+        "imbalance.lowPriceBase",
+        "imbalance.ceilingStep",
+    ] as const) {
+        const last = extended[id]!.at(-1)!;
+        delete last.validUntil;
+    }
+
+    const zeroRules = imbalanceRules(extended, "surplus", "2027-01-01")!;
+    const zeroResult = imbalanceOfHour(
+        {
+            soldMwh: 15,
+            producedMwh: 17,
+            dayAheadPrice: 0,
+            systemMarginalPrice: 0,
+            direction: "surplus",
+            inGroup: false,
+        },
+        zeroRules,
+    );
+    expect(zeroResult.pricingCase).toBe("positiveLowPrice");
+    expect(zeroResult.epiasDirection).toBe("takes");
+    expect(zeroResult.netLoss).toBe(212);
+
+    const ceilRules = imbalanceRules(extended, "deficit", "2027-01-01")!;
+    const ceilResult = imbalanceOfHour(
+        {
+            soldMwh: 10,
+            producedMwh: 8,
+            dayAheadPrice: 4500,
+            systemMarginalPrice: 4500,
+            direction: "deficit",
+            inGroup: false,
+        },
+        ceilRules,
+    );
+    expect(ceilResult.pricingCase).toBe("negativeCeiling");
+    expect(ceilResult.netLoss).toBe(1017);
+    expect(ceilRules.groupLimit.value).toBe(0.049);
+
+    const floorResult = imbalanceOfHour(
+        {
+            soldMwh: 10,
+            producedMwh: 8,
+            dayAheadPrice: 50,
+            systemMarginalPrice: 50,
+            direction: "deficit",
+            inGroup: false,
+        },
+        ceilRules,
+    );
+    expect(floorResult.pricingCase).toBe("negativeFloor");
+    expect(floorResult.basePrice).toBe(100);
 });
 
 test("days outside the rule dates have no imbalance calculation", () => {

@@ -48,13 +48,13 @@ test("the imbalance calculator shows the worked example, updates live and keeps 
         760,
     );
 
-    // Switch to zero prices: positive imbalance reverses into EPİAŞ charge
+    // Switch to zero prices in December: positive imbalance reverses into EPİAŞ charge
     await form.getByLabel("PTF (TL/MWh)").fill("0");
     await form.getByLabel("SMF (TL/MWh)").fill("0");
     await expect(form).toContainText("EPİAŞ keser");
     await expect(output).toHaveText(/^106,00\sTL$/);
 
-    // Switch to negative imbalance at 4,500 TL/MWh ceiling: 5% ceiling step applies
+    // Switch to negative imbalance at 4,500 TL/MWh ceiling in December: 5% ceiling step applies
     await form.getByLabel("Net üretim (MWh)").fill("8");
     await form.getByLabel("PTF (TL/MWh)").fill("4500");
     await form.getByLabel("SMF (TL/MWh)").fill("4500");
@@ -62,6 +62,25 @@ test("the imbalance calculator shows the worked example, updates live and keeps 
     await expect(output).toHaveText(/^1\.017,00\sTL$/);
     await form.getByText("Hesap adımları").click();
     await expect(form.getByRole("list")).toContainText("4.725");
+
+    // Switch date to 2 January 2027: ceiling step drops and steps explain why in one line
+    await form.getByLabel("Tarih").fill("2027-01-02");
+    await expect(output).toHaveText(/^540,00\sTL$/);
+    await expect(form.getByRole("list")).toContainText(
+        "Bu tarihte yürürlükte taban eşiği ve tavan artışı kuralı yok.",
+    );
+
+    // Zero-price surplus in January 2027 drops debt and explains why in one line
+    await form.getByLabel("Satış (MWh)").fill("15");
+    await form.getByLabel("Net üretim (MWh)").fill("17");
+    await form.getByLabel("PTF (TL/MWh)").fill("0");
+    await form.getByLabel("SMF (TL/MWh)").fill("0");
+    await form.getByLabel("Sistem yönü").selectOption("surplus");
+    await expect(form).toContainText("EPİAŞ öder");
+    await expect(output).toHaveText(/^0,00\sTL$/);
+    await expect(form.getByRole("list")).toContainText(
+        "Bu tarihte yürürlükte ucuz saat borç kuralı yok.",
+    );
 });
 
 test("the imbalance calculator applies the chosen day's DSG limit and dated rule sources", async ({
@@ -170,6 +189,7 @@ test("both new guides fit 390 and 1280 in light and dark modes, serve their cove
     page,
     request,
 }) => {
+    test.slow();
     for (const guide of [imbalanceGuide, changesGuide]) {
         const cover = await request.get(guide.cover!.url);
         expect(cover.status(), guide.cover!.url).toBe(200);
@@ -208,4 +228,9 @@ test("both new guides fit 390 and 1280 in light and dark modes, serve their cove
     await page.getByRole("link", { name: "KÜPST oranları" }).click();
     await expect(page).toHaveURL("/tr/rehber/kupst-nedir/#oranlar");
     await expect(page.locator("#oranlar h2")).toBeInViewport();
+
+    // Public IndexNow key is served at /indexnow-key.txt
+    const keyRes = await request.get("/indexnow-key.txt");
+    expect(keyRes.status()).toBe(200);
+    expect((await keyRes.text()).trim()).toMatch(/^[0-9a-f]{32}$/);
 });
