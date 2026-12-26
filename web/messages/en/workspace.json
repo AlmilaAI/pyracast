@@ -296,6 +296,7 @@
     },
     "PlantWorkspace": {
         "allPlants": "← All plants",
+        "exportData": "Export data",
         "downloadPlant": "Download technical details (Excel)",
         "plantSections": "Plant sections",
         "forecast": "Forecast",
@@ -1028,5 +1029,29 @@
             "unavailableCapacity": "Unavailable Capacity",
             "description": "Description"
         }
+    },
+    "PlantExport": {
+        "title": "Export plant data",
+        "introHourly": "One Excel file with hourly values, daily totals, outages and plant facts.",
+        "introQuarter": "One Excel file with 15-minute values, daily totals, outages and plant facts.",
+        "range": "Period",
+        "thisMonth": "This month",
+        "lastMonth": "Last month",
+        "thisYear": "This year",
+        "everything": "Everything",
+        "custom": "Own dates",
+        "startDate": "Start date",
+        "endDate": "End date",
+        "download": "Download Excel",
+        "close": "Close",
+        "preparing": "Preparing Excel…",
+        "started": "Excel download started.",
+        "failed": "Could not prepare the Excel file. Try again.",
+        "file": "data",
+        "enterStart": "Enter the start date.",
+        "enterEnd": "Enter the end date.",
+        "endBeforeStart": "End date must be on or after start date.",
+        "outsideRecord": "Choose dates within the plant's record.",
+        "overTenYears": "Choose up to ten years, or select Everything."
     }
 }
