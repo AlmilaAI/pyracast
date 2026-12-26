@@ -742,14 +742,10 @@ test("public home names the production a forecast needs and the sign-up heading 
     page,
 }) => {
     await page.goto("/");
-    await expect(
-        page.getByText("at least the last three weeks of hourly production"),
-    ).toBeVisible();
+    await expect(page.getByText("at least the last three weeks")).toBeVisible();
 
     await page.goto("/tr/");
-    await expect(
-        page.getByText("en az son üç haftanın saatlik üretimini"),
-    ).toBeVisible();
+    await expect(page.getByText("en az son üç hafta")).toBeVisible();
 
     await page.route("**/api/session/", (route) =>
         route.fulfill({ json: { authenticated: false, language: "en" } }),

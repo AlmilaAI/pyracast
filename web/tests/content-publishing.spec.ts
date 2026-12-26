@@ -157,6 +157,10 @@ test("a running site keeps the last good package during a failed publication", a
         expect(unavailable.status).toBe(503);
         expect(unavailable.headers.get("retry-after")).toBe("60");
 
+        const home = await fetch(origin + "/tr/");
+        expect(home.status).toBe(200);
+        expect(await home.text()).not.toContain('id="hour-cost"');
+
         const v1 = path.join(root, "releases/v1");
         const trDir = path.join(v1, "TR/tr");
         const guideFile = path.join(trDir, "kupst-nedir.md");
