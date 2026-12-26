@@ -490,16 +490,18 @@ def test_an_offer_that_cannot_hold_is_refused_at_its_field(
 
 
 def test_undrawable_pdf_characters_are_refused_at_the_form(console: Client, firm: Firm) -> None:
-    # Typed plant, legal name and opening refuse characters the PDF font cannot draw.
     for field, bad, char in (
         ("plant_name", "Güneş Ⅱ GES", "Ⅱ"),
         ("legal_name", "Güneş Ⅱ A.Ş.", "Ⅱ"),
-        ("opening", "Hava güzel ☀", "☀"),
     ):
         data = FORM | {"submission": str(uuid4()), "plant_name": "Göl GES", field: bad}
         form = OfferForm(Firm("Göl Örnek"), data)
         assert list(form.errors) == [field]
         assert char in str(form.errors[field])
+
+    # The opening stands in the mail alone.
+    data = FORM | {"submission": str(uuid4()), "plant_name": "Göl GES", "opening": "Merhaba ☀"}
+    assert OfferForm(Firm("Göl Örnek"), data).is_valid()
 
     # A registered plant record with an undrawable character is refused on the plant field.
     bad_plant = plant_of(firm, "Güneş Ⅱ GES", latitude=38.2)

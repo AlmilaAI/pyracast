@@ -641,13 +641,18 @@ def test_accepting_a_typed_offer_locks_its_single_plant_across_renames(
     assert all(line.task != "renew" for line in waiting(local("2027-11-15 10:00")).lines)
 
 
-def test_correcting_a_typed_acceptance_restores_its_typed_key(operator: User, firm: Firm) -> None:
+@pytest.mark.parametrize("plant_deleted", [False, True])
+def test_correcting_a_typed_acceptance_restores_its_typed_key(
+    operator: User, firm: Firm, plant_deleted: bool
+) -> None:
     plant = Plant.objects.select_related("region").get()
     set_review_status(plant.region, RegionStatus.APPROVED, now=NOON)
     offer = sent_offer(operator, typed_firm(operator, firm.name.upper()))
     answer(operator, offer.mail, OfferAnswer.ACCEPTED, TODAY)
     offer = Offer.objects.get(pk=offer.pk)
     assert offer.plant_id == plant.pk
+    if plant_deleted:
+        plant.delete()
 
     answer(operator, offer.mail, OfferAnswer.DECLINED)
     offer = Offer.objects.get(pk=offer.pk)

@@ -352,7 +352,7 @@ def record_answer(
                 field="answer",
             )
         offer.state = state
-        if state != OfferState.ACCEPTED and not mail.of_workspace and offer.plant_id is not None:
+        if state != OfferState.ACCEPTED and not mail.of_workspace:
             offer.plant = None
             offer.typed_firm_key = name_key(mail.firm_name)
         offer.accepted_by = offer.accepted_role = offer.acceptance = ""

@@ -141,7 +141,9 @@ class OfferForm(forms.Form):
         data = super().clean()
         for field in ("plant_name", "legal_name", "opening"):
             text = self.cleaned_data.get(field, "")
-            for check in (refuse_figures_and_verdicts, refuse_undrawable):
+            # The opening stands in the mail alone, never on the PDF.
+            checks = (refuse_figures_and_verdicts, refuse_undrawable)
+            for check in checks[:1] if field == "opening" else checks:
                 try:
                     check(text)
                 except ValidationError as refusal:
