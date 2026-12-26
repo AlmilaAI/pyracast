@@ -58,9 +58,10 @@ TENANT = "api/tenants/<int:tenant_id>/"
 REGION = TENANT + "regions/<int:region_id>/"
 PLANT = REGION + "plants/<int:plant_id>/"
 PUBLIC, ACCOUNT, MEMBER, ADMIN, PERSONAL = "public", "account", "member", "admin", "personal"
-FORECAST, DAYS, IMPORT, REFUSED_ROWS, SUBMISSION, PLANT_SEARCH, INVITATION = (
+FORECAST, DAYS, PLANT_EXPORT, IMPORT, REFUSED_ROWS, SUBMISSION, PLANT_SEARCH, INVITATION = (
     "forecast",
     "days",
+    "plant_export",
     "production_import",
     "refused_rows",
     "submission",
@@ -117,6 +118,7 @@ POLICIES: dict[str, dict[str, tuple[str, str | None]]] = {
     PLANT + "change-requests/production/": {"POST": (PERSONAL, IMPORT)},
     PLANT + "code/": {"GET": (ADMIN, None), "POST": (ADMIN, None)},
     PLANT + "days/": {"GET": (MEMBER, DAYS)},
+    PLANT + "export/": {"GET": (MEMBER, PLANT_EXPORT)},
     PLANT + "forecast/": {"GET": (MEMBER, FORECAST)},
     PLANT + "forecast-interval/": {"PUT": (ADMIN, None)},
     PLANT + "outage-candidates/": {"GET": (MEMBER, None)},
@@ -208,6 +210,7 @@ ANSWERS: dict[str, dict[str, tuple[int, str | None]]] = {
     PLANT + "change-requests/production/": {"POST": INVALID},
     PLANT + "code/": {"GET": OK, "POST": INVALID},
     PLANT + "days/": {"GET": OK},
+    PLANT + "export/": {"GET": OK},
     PLANT + "forecast/": {"GET": OK},
     PLANT + "forecast-interval/": {"PUT": INVALID},
     PLANT + "outage-candidates/": {"GET": OK},
@@ -526,7 +529,7 @@ def visit_answer(route: str, method: str, *, editing: bool) -> tuple[int, str | 
         if route.startswith(TENANT)
         for method in methods
     ]
-    + [(PLANT + "performance/export/", "HEAD")],
+    + [(PLANT + "export/", "HEAD"), (PLANT + "performance/export/", "HEAD")],
 )
 def test_a_visit_answers_every_tenant_route_as_the_administrator_and_changes_only_while_editing(
     route: str,

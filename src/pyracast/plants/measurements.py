@@ -11,7 +11,7 @@ from operator import or_
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from django.db.models import F, Func, JSONField, Q, QuerySet, Subquery, Value
+from django.db.models import F, Func, JSONField, Max, Min, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
 
 from pyracast.db import JsonPathExists
@@ -1321,3 +1321,37 @@ def meter_hours_by_source(
 
 def _energies(rows: Mapping[datetime, Measurement]) -> dict[datetime, float]:
     return {starts_at.astimezone(UTC): row.energy_mwh for starts_at, row in rows.items()}
+
+
+def production_date_bounds(
+    plant: Plant,
+    configuration: PlantConfiguration | None,
+    cutoff: datetime,
+) -> tuple[date, date] | None:
+    """First and last local dates with effective production data for the plant's current basis."""
+    if configuration is None:
+        return None
+    zone = ZoneInfo(configuration.timezone)
+    manual = (
+        observation_heads(cutoff=cutoff)
+        .filter(
+            manual_observation_scope(plant.pk, [configuration.measurement_basis]),
+            is_reverted=False,
+            ends_at__lte=cutoff,
+        )
+        .aggregate(first=Min("starts_at"), last=Max("starts_at"))
+    )
+    dates: list[date] = []
+    if manual["first"] is not None and manual["last"] is not None:
+        dates.extend(
+            (manual["first"].astimezone(zone).date(), manual["last"].astimezone(zone).date())
+        )
+    if configuration.measurement_basis == MeasurementBasis.NET_EXPORT:
+        meter = _current_meter_snapshots([configuration], cutoff, MEASUREMENT_POLICY).aggregate(
+            first=Min("target_date"), last=Max("target_date")
+        )
+        if meter["first"] is not None and meter["last"] is not None:
+            dates.extend((meter["first"], meter["last"]))
+    if not dates:
+        return None
+    return min(dates), max(dates)

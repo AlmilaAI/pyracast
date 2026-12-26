@@ -3,17 +3,13 @@ import { useRef, useState } from "react";
 import type { PlantScope } from "@/lib/api";
 import { apiUrl } from "@/lib/api/client";
 import { displayMessage } from "@/lib/api/errors";
-import { sendDownload } from "@/lib/api/lane";
-import { XLSX } from "@/lib/export-file";
-import { saveFile } from "@/lib/save-file";
-import { useExportPlant } from "@/ui/export-plant";
 import { exportStem } from "@/lib/identity";
+import { downloadServerWorkbook } from "@/lib/server-export";
 import type { components } from "@/lib/schema";
+import { useExportPlant } from "@/ui/export-plant";
 
 const exportPath =
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/performance/export/";
-const filenamePattern =
-    /(?:^|;)\s*filename=("?)([a-z0-9_-]+\.xlsx)\1(?=\s*(?:;|$))/i;
 
 export function ComparisonExport({
     scope,
@@ -48,15 +44,10 @@ export function ComparisonExport({
                     forecast_time: data.forecast_time ?? undefined,
                 },
             });
-            const { blob, disposition } = await sendDownload(
+            await downloadServerWorkbook(
                 url,
-                XLSX,
                 language,
-            );
-            saveFile(
-                blob,
-                filenamePattern.exec(disposition ?? "")?.[2] ??
-                    `${exportStem(plant)}-${data.start_date}-${data.end_date}-${t("file")}.xlsx`,
+                `${exportStem(plant)}-${data.start_date}-${data.end_date}-${t("file")}.xlsx`,
             );
             setState({ status: "started" });
         } catch (error) {
