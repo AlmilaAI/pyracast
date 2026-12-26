@@ -288,7 +288,7 @@ class SharedObjects(StoreObjects):
         if owner:
             try:
                 pending.set_result(super()._read(path, span, version))
-            except BaseException as error:
+            except Exception as error:
                 pending.set_exception(error)
         return pending.result()
 
