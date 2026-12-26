@@ -218,6 +218,7 @@ def _check_cells(
     used_cols: set[int] = set()
     required_widths: dict[int, float] = {}
     for row_el in root.findall(f".//{SS}sheetData/{SS}row"):
+        row_day: int | None = None
         for cell in row_el.findall(f"{SS}c"):
             ref = cell.attrib.get("r", "?")
             col_i = _col_index(ref) if "r" in cell.attrib else 0
@@ -242,6 +243,12 @@ def _check_cells(
                     try:
                         if not math.isfinite(float(v.text.strip())):
                             add["no_nan_or_infinity"].append(f"{name}!{ref}: non-finite {v.text!r}")
+                        elif "yyyy" in fmt:
+                            shown_day = int(float(v.text))
+                            if "hh" not in fmt:
+                                row_day = shown_day
+                            elif row_day is not None and shown_day in {0, row_day}:
+                                add["date_once_per_row"].append(f"{name}!{ref}: repeats the date")
                     except ValueError:
                         add["no_nan_or_infinity"].append(f"{name}!{ref}: non-numeric {v.text!r}")
             else:

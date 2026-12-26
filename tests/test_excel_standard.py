@@ -354,6 +354,13 @@ BROKEN_CASES: list[tuple[str, str, str, Patch, str]] = [
         (r'formatCode="dd mmm yyyy"', 'formatCode="[$-tr-TR]dd mmm yyyy"'),
         "locale tag",
     ),
+    (
+        "date_once_per_row",
+        FORECAST,
+        STYLES,
+        (r'formatCode="hh:mm"', 'formatCode="dd mmm yyyy hh:mm"'),
+        "repeats the date",
+    ),
     ("column_widths", FORECAST, SHEET1, (r'width="[\d.]+"', 'width="5"'), "outside"),
     (
         "column_widths",

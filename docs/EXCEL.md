@@ -12,6 +12,7 @@ Build a file where its data already lives:
 ## Non-obvious rules
 
 - **Production day** stays a single sheet (`Start`, `End`, `Actual`, `Status`, `Source`) with stored precision and UTC offsets in the cell format on clock changes so `tests/test_browser_exports.py` uploads it back unchanged.
+- **A date stands once in a row**: beside a date column, start and end show the clock time only; outages keep full moments because they may end on another day.
 - **No locale tags** in number or date formats (`dd mmm yyyy`, `hh:mm`, `#,##0.000`); the reader's program supplies separators and month names without swapping day and month.
 - **Widths, limits and missingness**: every used column names a width in `8..40` that holds its longest shown value (accounting for wide month names, separators and UTC offsets) with wrapped text beyond that. Non-finite numbers and missing values write empty cells (never `0`, text or a dash), dates before 1900 write ISO text, text clamps at 32,767 characters, and text cells never write formulas or URLs.
 - **No Excel tables**; auto-filters only on multi-day range files.
