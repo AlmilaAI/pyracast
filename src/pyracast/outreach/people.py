@@ -73,9 +73,8 @@ class Person:
             return f"own-{self.member_id}"
         if self.member_id is not None:
             return f"member-{self.member_id}"
-        if self.forecast_recipient_id is not None:
-            return f"forecast-{self.forecast_recipient_id}"
-        return f"address-{self.address}"
+        assert self.forecast_recipient_id is not None  # noqa: S101 -- only offered people have selection keys.
+        return f"forecast-{self.forecast_recipient_id}"
 
     @property
     def label(self) -> str:

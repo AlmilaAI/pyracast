@@ -200,6 +200,21 @@ def test_mail_recipients_migration_moves_rows_refusals_and_duplicate_submissions
             author=operator,
             created_at=NOW,
         )
+        deleted_tenant = create("accounts.Tenant", name="Eski Enerji")
+        reserved = uuid.uuid5(ws_sub, f"mail-{mail_b.pk}")
+        orphan = create(
+            "outreach.OutreachMail",
+            submission=reserved,
+            tenant=deleted_tenant,
+            of_workspace=True,
+            firm_name=deleted_tenant.name,
+            address="info@eski.example",
+            subject="Konu",
+            message="Merhaba",
+            author=operator,
+            created_at=NOW,
+        )
+        deleted_tenant.delete(using=conn.alias)
         refusal = create(
             "outreach.MailRefusal",
             address_digest=address_digest("mehmet@firma.example"),
@@ -208,7 +223,6 @@ def test_mail_recipients_migration_moves_rows_refusals_and_duplicate_submissions
             refused_at=NOW,
         )
 
-        # Forward migrate to 0008.
         MigrationExecutor(conn).migrate(AFTER)
         new = MigrationExecutor(conn).loader.project_state(AFTER).apps
         mail_model = new.get_model("outreach", "OutreachMail")
@@ -217,7 +231,7 @@ def test_mail_recipients_migration_moves_rows_refusals_and_duplicate_submissions
         contact_model = new.get_model("outreach", "Contact")
 
         recipients = {row.mail_id: row for row in recipient_model.objects.using(conn.alias).all()}
-        assert len(recipients) == 5
+        assert len(recipients) == 6
         assert (
             recipients[mail_a.pk].role,
             recipients[mail_a.pk].address,
@@ -243,10 +257,18 @@ def test_mail_recipients_migration_moves_rows_refusals_and_duplicate_submissions
         new_typed_1 = mail_model.objects.using(conn.alias).get(pk=typed_1.pk)
         new_typed_2 = mail_model.objects.using(conn.alias).get(pk=typed_2.pk)
         assert new_mail_a.submission == ws_sub
-        assert new_mail_b.submission != ws_sub
+        assert new_mail_b.submission == uuid.uuid5(ws_sub, f"mail-{mail_b.pk}-1")
         assert new_copy.submission == ws_sub
         assert new_typed_1.submission == typed_sub
         assert new_typed_2.submission != typed_sub
+
+        new_orphan = mail_model.objects.using(conn.alias).get(pk=orphan.pk)
+        assert (new_orphan.tenant_id, new_orphan.of_workspace, new_orphan.submission) == (
+            None,
+            True,
+            reserved,
+        )
+        assert recipients[orphan.pk].address == "info@eski.example"
 
         # Case-insensitive unique constraint on (Lower(address), mail) rejects duplicates.
         with pytest.raises(IntegrityError):

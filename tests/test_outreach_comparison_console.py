@@ -44,6 +44,7 @@ from tests.support.outreach import (
     firm_with_team,
     join,
     own_text,
+    plan,
     sender,
 )
 from tests.support.passkeys import PasskeyDevice
@@ -210,6 +211,7 @@ def test_who_refuses_is_named_beside_a_comparison_and_its_mail(series_reads: Ser
     assert refused in text(look)
 
 
+@override_settings(**CONNECTED)
 def test_an_outsider_of_a_private_plant_stops_nobody_of_the_team(
     series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -219,7 +221,8 @@ def test_an_outsider_of_a_private_plant_stops_nobody_of_the_team(
     monkeypatch.setattr("pyracast.platform_admin.outreach_comparison.compare_plant", private)
     plant = recalculated_plant(series_reads)
     client, member, whom = opened(plant)
-    add_contact(User.objects.get(email="deniz@operator.example"), plant.firm, "ali@gol.example")
+    operator = User.objects.get(email="deniz@operator.example")
+    add_contact(operator, plant.firm, "ali@gol.example")
     contact = f"contact-{Contact.objects.get().pk}"
     address = f"{page('email_comparison', **whom)}&to={contact}"
     shown = client.get(address)
@@ -236,6 +239,27 @@ def test_an_outsider_of_a_private_plant_stops_nobody_of_the_team(
     assert "Write an introduction without figures" in text(alone)
     assert "Continue: look at the email" not in text(alone)
     assert "No period of this plant" not in text(alone)
+
+    mail = OutreachMail.objects.get()
+    edit = client.post(
+        page("email_draft_people", mail.submission, mail.pk),
+        {
+            "company": f"0:firm:{plant.firm.tenant_id}",
+            "pick-0": [f"member-{member.pk}", contact],
+            f"role-0-{contact}": "cc",
+        },
+    )
+    assert "Only people of the team may get it." in text(edit, 400)
+    assert list(mail.recipients.values_list("address", flat=True)) == [member.email]
+
+    (planned,) = plan(operator, mail.submission, NOW)
+    assert planned.planned_at is not None
+    queue.send_outreach_mail(planned.pk, planned.planned_at)
+    Membership.objects.filter(user=member).delete()
+    add_contact(operator, plant.firm, member.email)
+    table = client.post(page("email_table", planned.pk), follow=True)
+    assert "can get no emails" in text(table)
+    assert not OutreachMail.objects.filter(kind=OutreachKind.TABLE).exists()
 
 
 def test_a_comparison_goes_to_the_team_the_page_showed(series_reads: SeriesReads) -> None:

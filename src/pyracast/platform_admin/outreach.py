@@ -342,7 +342,7 @@ def _named_firm(key: str, value: str) -> Firm | None:
 def _asked(request: HttpRequest) -> list[tuple[str, str]]:
     """In the order of the address, which `request.GET` loses."""
     query = parse_qsl(request.META["QUERY_STRING"].encode("latin-1").decode(errors="replace"))
-    allowed = ("firm", "name", "to", "cc", "bcc", "picked")
+    allowed = ("firm", "name", "picked", *_ROLE_QUERY_KEYS)
     return [(key, value) for key, value in query if key in allowed]
 
 
@@ -362,7 +362,7 @@ def _asked_firms_raw(
         elif firm is not None:
             if key == "picked":
                 explicit.add(firm)
-            elif key in _ROLE_QUERY_KEYS:
+            else:
                 explicit.add(firm)
                 role = _ROLE_QUERY_KEYS[key]
                 prior = firms[firm].get(value)
@@ -554,10 +554,10 @@ def _validate_step1(
     for firm, roles in firms_roles:
         if not roles:
             continue
-        any_selected = True
         picked_items = [item for item in picked_with_roles(firm, roles) if not item.person.refused]
         if not picked_items:
             continue
+        any_selected = True
         try:
             operations.validate_addressees(firm, picked_items)
         except ValidationError as refusal:

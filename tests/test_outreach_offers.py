@@ -1151,3 +1151,10 @@ def test_a_copy_of_the_old_price_gives_way_to_the_new_one(
         queue.send_outreach_mail(copy.pk, NOON)
     (message,) = mailbox.sent
     assert "90.000 TL + KDV" in str(message.body)
+
+
+def test_an_offer_without_recipients_creates_no_draft(operator: User, firm: Firm) -> None:
+    submission = uuid4()
+    with pytest.raises(DomainError, match="Choose at least one person"):
+        offer_operations.write_offer(Platform(operator), submission, [], terms_for(firm))
+    assert not OutreachMail.objects.filter(submission=submission).exists()

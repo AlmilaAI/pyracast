@@ -687,6 +687,33 @@ def test_a_person_of_two_companies_gets_one_mail(console: Client, firms: Compare
         [(first.name, member.email), (second.name, other.email)]
     )
 
+    chosen = url("email_comparison") + whole_teams([first, second])
+    shown = console.get(chosen)
+    assert [row["firm"] for row in shown.context["sendable"]] == [first, second]
+    data = answers(shown)
+    assert console.post(chosen, data).status_code == 302
+    assert set(
+        OutreachRecipient.objects.filter(mail__submission=str(data["submission"])).values_list(
+            "mail__firm_name", "address"
+        )
+    ) == {(first.name, member.email), (second.name, other.email)}
+
+    only_cc_left = (
+        f"{url('email_text')}?firm={first.tenant_id}&to=member-{member.pk}"
+        f"&firm={second.tenant_id}&to=member-{member.pk}&cc=member-{other.pk}"
+    )
+    shown = console.get(only_cc_left)
+    assert [(row.firm, row.people, row.reason) for row in shown.context["left"]] == [
+        (
+            second.name,
+            member.get_full_name(),
+            f"The same person already gets the email of {first.name}.",
+        ),
+        (second.name, other.get_full_name(), "Choose at least one recipient in To."),
+    ]
+    assert first.name in shown.context["written_to"]
+    assert second.name not in shown.context["written_to"]
+
     query = (
         f"?firm={first.tenant_id}&to=member-{member.pk}"
         f"&firm={second.tenant_id}&to=member-{member.pk}"
@@ -835,3 +862,50 @@ def test_a_known_contact_keeps_its_source() -> None:
     )
     contact = operations.add_contact(Platform(operator_), firm, entry)
     assert contact.source == "web siteniz"
+
+
+def test_two_letters_to_one_company_are_rejected_together() -> None:
+    operator_ = platform_operator()
+    firm, member = firm_with_team()
+    add_contact(operator_, firm, "info@firma.example")
+    people = picked_with_roles(
+        firm,
+        {
+            f"member-{member.pk}": RecipientRole.TO,
+            f"contact-{Contact.objects.get().pk}": RecipientRole.TO,
+        },
+    )
+    letters = [operations.Letter(firm, (item,), "Konu", "Merhaba") for item in people]
+    assert len(letters) == 2
+    submission = uuid4()
+    with pytest.raises(DomainError, match="Each company gets one email in a batch"):
+        operations.write_letters(
+            Platform(operator_), submission, letters, kind=OutreachKind.OWN_TEXT
+        )
+    assert not OutreachMail.objects.filter(submission=submission).exists()
+
+
+def test_people_who_left_between_opening_and_submitting_step_one(console: Client) -> None:
+    first, member = firm_with_team("First Energy")
+    second, other = firm_with_team("Second Energy")
+    choice = whole_teams([first, second])
+    people_page = url("email_people") + choice
+    opened = console.get(people_page)
+    assert all(any(option.checked for option in group.team) for group in opened.context["groups"])
+
+    Membership.objects.filter(user__in=[member, other]).delete()
+
+    comparison = console.get(url("email_comparison") + choice)
+    assert comparison["Location"] == people_page
+    assert "Choose at least one person." in text(console.get(people_page))
+
+    response = console.post(
+        people_page,
+        {
+            "company": [f"0:firm:{first.tenant_id}", f"1:firm:{second.tenant_id}"],
+            "pick-0": f"member-{member.pk}",
+            "pick-1": f"member-{other.pk}",
+        },
+    )
+    assert "Choose at least one person." in text(response, 400)
+    assert not OutreachMail.objects.exists()

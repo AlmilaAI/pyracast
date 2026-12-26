@@ -187,6 +187,18 @@ def test_offered_people_group_admins_first_forecast_addresses_contacts_and_own_a
         address="scada@firma.example",
         key=recipient_key("scada@firma.example"),
     )
+    same_name = _plant_for(tenant, plant_on.name, latitude=40.0)
+    same_name_schedule = ReminderSchedule.objects.create(
+        region=same_name.region, enabled=True, effective_from=NOON
+    )
+    ReminderRecipient.objects.create(
+        schedule=same_name_schedule,
+        address="scada@firma.example",
+        key=recipient_key("scada@firma.example"),
+    )
+    # Older schedules could carry an address outside the current plain-address syntax.
+    legacy = "legacy!desk@firma.example"
+    ReminderRecipient.objects.create(schedule=sched_on, address=legacy, key=recipient_key(legacy))
     # Duplicate of member email and departed tied membership must both be excluded.
     ReminderRecipient.objects.create(
         schedule=sched_on, address=viewer.email, key=recipient_key(viewer.email)
@@ -213,6 +225,10 @@ def test_offered_people_group_admins_first_forecast_addresses_contacts_and_own_a
     )
     EmailAddress.objects.create(user=colleague, email=colleague.email, primary=True, verified=True)
 
+    duplicate = User.objects.create_superuser(
+        "duplicate-colleague", colleague.email, first_name="Zeynep"
+    )
+
     group = offered(firm)
 
     # Admins first, marked administrator=True, then viewer, then forecast (by plant), then contacts.
@@ -232,7 +248,10 @@ def test_offered_people_group_admins_first_forecast_addresses_contacts_and_own_a
     assert "Kapali GES" in choosing_html
     assert departed.email not in [p.address for p in group.everyone]
     assert [p.address for p in group.contacts] == ["satis@firma.example"]
-    assert {p.address for p in group.own} >= {operator.email, colleague.email}
+    assert legacy not in choosing_html
+    assert f'value="own-{colleague.pk}"' in choosing_html
+    assert f'value="own-{duplicate.pk}"' not in choosing_html
+    assert {p.address for p in group.own} == {operator.email, colleague.email}
 
 
 @override_settings(**CONNECTED)
@@ -1592,6 +1611,15 @@ def test_console_refusal_race_records_remaining_person_and_shows_partial_refusal
         "Konu",
         "Bilgi notu.",
     )
+    waiting = uuid4()
+    operations.write_drafts(
+        Platform(operator),
+        waiting,
+        [Addressee(by_addr[ayse.email], RecipientRole.TO)],
+        "Yeni konu",
+        "Bilgi notu.",
+    )
+    draft_mail = operations.drafts(waiting).get()
     (planned,) = plan(operator, sub, NOON)
     Mailbox.reset()
     queue.send_outreach_mail(planned.pk, LEAVES)
@@ -1604,6 +1632,10 @@ def test_console_refusal_race_records_remaining_person_and_shows_partial_refusal
     before = console.get(_url("email", planned.pk))
     assert before.status_code == 200
     refusals.refuse_by_link(token, ayse.email, LEAVES + timedelta(minutes=1))
+
+    edit = console.get(_url("email_draft_people", waiting, draft_mail.pk))
+    assert edit.context["dropped_notes"] == [f"{ayse.email} does not want our emails."]
+    assert all(not option.checked for option in edit.context["group"].team)
 
     # Partial refusal must be visible beside Ayşe on the mail page even while outcome is blank.
     partial_html = console.get(_url("email", planned.pk), headers=TURKISH).content.decode()
@@ -2028,3 +2060,52 @@ def test_console_refusal_withdrawal_keeps_history_and_allows_re_refusal(
     reopened = MailRefusal.objects.get(pk=refusal.pk)
     assert reopened.withdrawn_at is None
     assert reopened.withdrawal_note == ""
+
+
+def test_inline_contact_form_keeps_the_valid_company_among_malformed_rows(operator: User) -> None:
+    firm, member = firm_with_team()
+    client = _console(operator)
+    url = _url("email_people")
+    company = f"firm:{firm.tenant_id}"
+    member_key = f"member-{member.pk}"
+    form = {
+        "company": ["broken", "4:unknown:123", f"0:{company}", f"1:{company}"],
+        "pick-0": member_key,
+        "pick-1": "member-999",
+    }
+    invalid_address = client.post(
+        url, form | {"action": "add:0", "add_address-0": "missing-domain"}
+    )
+    assert invalid_address.status_code == 400
+    (group,) = invalid_address.context["groups"]
+    assert group.firm == firm
+    assert [option.person.key for option in group.team if option.checked] == [member_key]
+    assert "Enter a valid email address." in invalid_address.content.decode()
+    assert not Contact.objects.exists()
+
+    duplicate = client.post(url, form | {"action": f"add_firm:{company}"}, follow=True)
+    (group,) = duplicate.context["groups"]
+    assert group.firm == firm
+    assert [option.person.key for option in group.team if option.checked] == [member_key]
+
+
+@override_settings(**CONNECTED)
+def test_a_current_forecast_address_receives_company_mail(operator: User) -> None:
+    firm, _member = firm_with_team()
+    plant = _plant_for(_tenant_of(firm))
+    schedule = ReminderSchedule.objects.create(region=plant.region, effective_from=NOON)
+    address = "control@firm.example"
+    ReminderRecipient.objects.create(schedule=schedule, address=address, key=recipient_key(address))
+    submission = uuid4()
+    operations.write_drafts(
+        Platform(operator),
+        submission,
+        [Addressee(_by_address(firm)[address], RecipientRole.TO)],
+        "Company update",
+        "Here is the update.",
+    )
+    (mail,) = plan(operator, submission, NOON)
+    queue.send_outreach_mail(mail.pk, LEAVES)
+    mail.refresh_from_db()
+    assert mail.status == OutreachStatus.SENT
+    assert [message.to for message in Mailbox.sent] == [[address]]
