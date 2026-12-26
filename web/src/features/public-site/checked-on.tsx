@@ -1,8 +1,8 @@
-import { deviationDecision } from "@/lib/market-rules";
+import { checkedOnDay } from "@/lib/market-rules";
 import { formatDay } from "@/lib/format/time";
 
-export function CheckedOn() {
-    const { readOn } = deviationDecision;
+export function CheckedOn({ day }: { day: string }) {
+    const readOn = checkedOnDay(day);
     return (
         <>
             Metinlerle son karşılaştırma:{" "}

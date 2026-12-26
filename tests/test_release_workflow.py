@@ -2387,6 +2387,7 @@ SLIM_JOBS = {
         *STOP_JOBS,
     },
     "draft.yml": {"changed_tests"},
+    "market-rules-watch.yml": {"watch"},
     "release.yml": {"authorize", "cleanup"},
     SCHEDULED_AUDIT: {"audit"},
 }
@@ -2439,6 +2440,7 @@ def test_every_slim_job_fits_the_slim_runner_and_its_python() -> None:
         "scripts/ci_result.py",
         "scripts/draft_tests.py",
         "scripts/same_tree.py",
+        "scripts/watch_market_rules.py",
         "deploy/release_authorization.py",
         "deploy/release_scope.py",
     }
