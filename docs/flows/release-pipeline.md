@@ -4,9 +4,9 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 `deploy/install-release.sh`. Landing itself:
 [developer-quality-gate.md](developer-quality-gate.md#landing-a-pull-request).
 
-- The merge queue run builds the images of the exact commit that becomes `main`, without a shared cache except
-  for `gateway`, which reads `main`'s build cache. Release deploys those archives by digest, after scanning them
-  again and before any cloud credential exists
+- The merge queue run builds and scans the images of the exact commit that becomes `main`, without a shared cache
+  except for `gateway`, which reads `main`'s build cache. Release verifies those archives before any cloud
+  credential exists and deploys them by digest
   ([dependency-and-code-scanning.md](dependency-and-code-scanning.md)).
 - Only a full run of `main` writes that cache. After a change in `deploy/gateway` or an eviction, the queue's
   `gateway` build is slow until CI is dispatched on `main`.

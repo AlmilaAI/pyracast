@@ -2,6 +2,7 @@ import json
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -211,41 +212,63 @@ def test_current_release_protocol_rejects_missing_ambiguous_or_invalid_records(o
         pin_release_images.parse_current_images(output, REPOSITORY)
 
 
-@pytest.mark.parametrize("matching_digest", [True, False])
-def test_production_retention_pins_require_the_selected_digest(
-    monkeypatch: pytest.MonkeyPatch,
-    matching_digest: bool,
+@pytest.mark.parametrize("stale", [None, "postgres"])
+def test_production_retention_pins_every_image_side_by_side_and_requires_its_digest(
+    monkeypatch: pytest.MonkeyPatch, stale: str | None
 ) -> None:
     commands: list[list[str]] = []
+    together = threading.Barrier(len(IMAGES), timeout=30)
 
     def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        together.wait()
         commands.append(command)
         return subprocess.CompletedProcess(command, 0)
 
     def inspect(command: list[str], **_kwargs: object) -> str:
         assert command[:4] == ["docker", "buildx", "imagetools", "inspect"]
-        return "sha256:" + ("1" if matching_digest else "2") * 64
+        return "sha256:" + ("2" if f"/{stale}:" in command[4] else "1") * 64
 
     monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setattr(subprocess, "check_output", inspect)
-    if matching_digest:
+    if stale is None:
         pin_release_images.pin_images(IMAGES, "pyracast")
-        assert len(commands) == len(IMAGES)
     else:
-        with pytest.raises(ValueError, match="retention tag"):
+        with pytest.raises(ValueError, match=f"retention tag does not match .*/{stale}"):
             pin_release_images.pin_images(IMAGES, "pyracast")
-        assert len(commands) == 1
-    assert commands[0] == [
-        "gcloud",
-        "artifacts",
-        "docker",
-        "tags",
-        "add",
-        IMAGES["BACKEND_IMAGE"],
-        f"{REPOSITORY}/backend:production",
-        "--project=pyracast",
-        "--quiet",
-    ]
+
+    assert sorted(commands) == sorted(
+        [
+            "gcloud",
+            "artifacts",
+            "docker",
+            "tags",
+            "add",
+            image,
+            f"{image.partition('@')[0]}:production",
+            "--project=pyracast",
+            "--quiet",
+        ]
+        for image in IMAGES.values()
+    )
+
+
+def test_a_failed_retention_tag_fails_the_release_and_names_no_image(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "/web@" in command[5]:
+            raise subprocess.CalledProcessError(1, command)
+        return subprocess.CompletedProcess(command, 0)
+
+    workflow_environment(monkeypatch, {})
+    monkeypatch.setattr(pin_release_images, "current_images", lambda *_arguments: IMAGES)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "check_output", lambda *_a, **_k: "sha256:" + "1" * 64)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        pin_release_images.main([])
+
+    assert capsys.readouterr().out == ""
 
 
 def workflow_environment(monkeypatch: pytest.MonkeyPatch, images: dict[str, str]) -> None:

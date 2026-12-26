@@ -9,9 +9,9 @@ Scans in `.github/workflows/` and Dependabot keep known vulnerabilities out of p
   warns in an image scan, because the advisory ratings move back and forth.
 - End an image exception by pinning a base image that carries the fix and removing the entry in the same
   change; otherwise recheck it before it expires and renew it.
-- Results follow today's advisory databases, so an unchanged commit can turn red. Release re-runs only the
-  image scans; a daily image rescan and a daily dependency audit report advisories published after a green
-  run.
+- Results follow today's advisory databases, so an unchanged commit can turn red. Release scans nothing
+  again: it deploys the archives CI scanned, which expire after a day. A daily image rescan and a daily
+  dependency audit report advisories published after a green run.
 - An automatic release keeps the serving gateway, PostgreSQL and RabbitMQ images while their folders are
   unchanged. When the daily rescan is red but `main` is green, dispatch CI on `main` and, once it passed,
   Release: only a dispatched release installs the rebuilt images.
