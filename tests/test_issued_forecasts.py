@@ -468,7 +468,7 @@ def test_basis_switch_hides_earlier_basis_issues_on_customer_surfaces_while_keep
     ).by_day
     assert published_days(delivery, read.plant.pk, NOW) == {}
     report = as_issued_report(read.plant, past_live, past_live, NOW)
-    assert report.days[0].issue is None
+    assert report.decisions["12:30"].missing_days == {past_live.isoformat(): "no_live_forecast"}
 
     # Replay path (current_basis_only=False) keeps old-basis issues.
     unfiltered = day_ahead_issues(

@@ -17,19 +17,26 @@ class HourlyErrors:
     absolute: Decimal = _ZERO
     signed: Decimal = _ZERO
     beyond_tolerance: Decimal = _ZERO
+    metered: Decimal = _ZERO
+    outside: int = 0
 
     def add(self, forecast: Decimal, meter: Decimal, tolerance_share: Decimal) -> None:
         error = forecast - meter
         self.hours += 1
         self.absolute += abs(error)
         self.signed += error
-        self.beyond_tolerance += max(_ZERO, abs(error) - tolerance_share * forecast)
+        excess = abs(error) - tolerance_share * forecast
+        self.beyond_tolerance += max(_ZERO, excess)
+        self.metered += meter
+        self.outside += excess > 0
 
     def include(self, other: HourlyErrors) -> None:
         self.hours += other.hours
         self.absolute += other.absolute
         self.signed += other.signed
         self.beyond_tolerance += other.beyond_tolerance
+        self.metered += other.metered
+        self.outside += other.outside
 
     @property
     def mean_absolute(self) -> Decimal:
