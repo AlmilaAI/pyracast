@@ -27,6 +27,12 @@ const staticAppPaths = new Set([
 
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+function compareCodeUnits(a: string, b: string): number {
+    if (a < b) return -1;
+    if (a > b) return 1;
+    return 0;
+}
+
 const defaultPublicDir = () =>
     [
         path.resolve(process.cwd(), "public"),
@@ -38,7 +44,7 @@ function listArticles(releaseDir: string) {
     if (!existsSync(trDir)) return [];
     return readdirSync(trDir, { withFileTypes: true })
         .filter((e) => e.isFile() && e.name.endsWith(".md"))
-        .sort((a, b) => a.name.localeCompare(b.name))
+        .sort((a, b) => compareCodeUnits(a.name, b.name))
         .map((e) => ({
             file: path.join(trDir, e.name),
             slug: e.name.slice(0, -3),
@@ -83,7 +89,7 @@ function loadWithdrawnFrom(releaseDir: string): {
                 },
             };
         }
-        return { slugs: [...new Set(slugs)].sort() };
+        return { slugs: [...new Set(slugs)].sort(compareCodeUnits) };
     } catch (error) {
         return {
             slugs: [],

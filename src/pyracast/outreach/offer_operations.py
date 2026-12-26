@@ -42,7 +42,7 @@ from pyracast.outreach.people import (
     save_recipients,
 )
 from pyracast.outreach.queue import invalid_recipient_ids, lock_day
-from pyracast.outreach.refusals import record_told_refusals, refused_among
+from pyracast.outreach.refusals import mail_outcome, record_told_refusals, refused_among
 from pyracast.outreach.wording import name_key, one_line
 from pyracast.plants.models import Plant
 from pyracast.regions.models import active_region
@@ -182,7 +182,7 @@ def answer_of(offer: Offer) -> OfferAnswer:
         return OfferAnswer.ENDED
     if offer.state != OfferState.OPEN:
         return OfferAnswer(offer.state)
-    refuses = offer.mail.outcome == OutreachOutcome.NO_MORE_MAIL
+    refuses = mail_outcome(offer.mail) == OutreachOutcome.NO_MORE_MAIL
     return OfferAnswer.NO_MORE_MAIL if refuses else OfferAnswer.NONE
 
 

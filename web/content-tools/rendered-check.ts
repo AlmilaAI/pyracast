@@ -182,7 +182,9 @@ export async function checkRenderedPages(
     options: { online: boolean; skipLighthouse: boolean },
 ): Promise<QualityMessage[]> {
     const out: QualityMessage[] = [];
-    const base = origin.replace(/\/+$/, "");
+    let end = origin.length;
+    while (end > 0 && origin[end - 1] === "/") end--;
+    const base = origin.slice(0, end);
     const htmlRoot = mkdtempSync(path.join(os.tmpdir(), "pyracast-rendered-"));
     const savedFiles: string[] = [];
 

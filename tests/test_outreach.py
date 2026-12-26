@@ -44,7 +44,7 @@ from pyracast.outreach.models import (
 )
 from pyracast.outreach.operations import When
 from pyracast.outreach.people import Firm, find_firms, outsiders, picked_with_roles, team
-from pyracast.outreach.refusals import address_digest, masked, refuse_by_link, refused
+from pyracast.outreach.refusals import address_digest, mail_outcome, masked, refuse_by_link, refused
 from pyracast.outreach.runtime import deliver_outreach_mail
 from pyracast.outreach.wording import hints, refuse_figures_and_verdicts
 from tests.support.concurrency import behind_open_transaction
@@ -523,7 +523,7 @@ def test_a_reader_stops_the_mails_with_the_link(operator: User, mailbox: type[Ma
         )
     assert refused(address.upper())
     row.refresh_from_db()
-    assert row.outcome == OutreachOutcome.NO_MORE_MAIL
+    assert mail_outcome(row) == OutreachOutcome.NO_MORE_MAIL
     # From any firm: the refused person can no longer be chosen.
     assert row.tenant_id is not None
     assert [person.refused for person in team(Firm(row.firm_name, row.tenant_id))] == [True]

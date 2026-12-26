@@ -21,8 +21,8 @@ ECMWF 9 km model and the mean of Google's WeatherNext 3.
   there. The evening run stands in until then.
 - Each reading of files is a process of its own at the lowest priority, with limits of time and memory
   (`src/pyracast/weather_centres/reading`), since damaged bytes can crash a decoder.
-- Met Office values changed with one run from the mean of the hour after the stamp to the light at the stamp.
-  The files do not say so; the stored layout does (`light_is`).
+- Compare hourly decision accuracy across model upgrades. [ECMWF cycle history](https://www.ecmwf.int/en/forecasts/documentation-and-support/changes-ecmwf-model), [Met Office notices](https://datahub.metoffice.gov.uk/support/changes-and-updates).
+- Met Office's stored layout (`light_is`) distinguishes means for the hour after the stamp from instants.
 - A forecast reads the newest run in hand for each day and waits for none
   (`src/pyracast/method_forecasts/centre_weather.py`). Its issue records the runs; a replay or an update reads
   those again. The replay of an issue without them reads what had come when it was made. A reading that takes

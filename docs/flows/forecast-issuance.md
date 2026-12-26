@@ -72,7 +72,5 @@ per plant for today and the following two days.
 - Issuance writes `"60"` and coherent `"15"` payloads and outage scenarios. `"15"` is left out when
   building it fails (`method_quarter_payload_failed`).
 - `forecast_method_status` inspects slots read-only.
-  `day_ahead_accuracy` selects the morning's paid live issues on the current basis; other readers keep the
-  recorded one. It leaves [false zeros](full-stops.md) and curtailed hours out with outages, and counts them.
 - `bash deploy/one-off.sh pyracast replay_forecast_method` replays recorded inputs (other days are
   stand-ins), compares versions or record sets by the hour, and fails on drift.

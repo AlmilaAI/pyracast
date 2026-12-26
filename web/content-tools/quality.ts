@@ -125,6 +125,31 @@ export function checkArticleMeta(
     return out;
 }
 
+function withoutLinkDestinations(text: string): string {
+    const chunks: string[] = [];
+    let copied = 0;
+    let open = text.indexOf("[");
+    while (open !== -1) {
+        const close = text.indexOf("]", open + 1);
+        if (close === -1) break;
+        let next = close + 1;
+        if (close > open + 1 && text[next] === "(") {
+            const end = text.indexOf(")", next + 1);
+            if (end === -1) break;
+            if (end > next + 1) {
+                chunks.push(
+                    text.slice(copied, open),
+                    text.slice(open + 1, close),
+                );
+                copied = next = end + 1;
+            }
+        }
+        open = text.indexOf("[", next);
+    }
+    chunks.push(text.slice(copied));
+    return chunks.join("");
+}
+
 export function collectAdvice(
     releaseDir: string,
     mdFiles: readonly string[],
@@ -165,9 +190,10 @@ export function collectAdvice(
                 sectionLine = i + 1;
                 continue;
             }
-            const rawText = trimmed
-                .replaceAll(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-                .replace(/^[-*]\s+|^\d+\.\s+/, "");
+            const rawText = withoutLinkDestinations(trimmed).replace(
+                /^[-*]\s+|^\d+\.\s+/,
+                "",
+            );
             const text = bundle
                 ? withFigures(rawText, bundle.ruleData, day, local)
                 : rawText;

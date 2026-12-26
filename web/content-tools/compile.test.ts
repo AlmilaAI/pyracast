@@ -19,6 +19,8 @@ import {
     writeContentBundle,
 } from "./package";
 import { defaultContentRoot } from "../src/lib/content/store";
+import type { ContentIssue } from "../src/lib/content/blocks";
+import { checkProseFigures } from "./prose-check";
 
 const repoContentDir = defaultContentRoot();
 const kupstRaw = readFileSync(
@@ -330,6 +332,79 @@ updated: "2026-12-25"
 checked: "2026-12-25"
 sources: [deviationDecision]
 ---\n\n`;
+
+await test("long heading punctuation collapses without leaving edge hyphens", () => {
+    const punctuation = "—".repeat(50_000);
+    const start = performance.now();
+    const result = compileArticle(
+        "TR/tr/ornek.md",
+        "ornek",
+        metadata + "## " + punctuation + "Ölçüm ve Üretim" + punctuation + "\n",
+        ruleData,
+        checkDay,
+    );
+    assert.ok(performance.now() - start < 2_000);
+    assert.deepEqual(result.issues, []);
+    assert.deepEqual(result.sectionIds, ["olcum-ve-uretim"]);
+});
+
+for (const [name, input, expected] of [
+    ["citation", "7".repeat(50_000) + " sayılx; %8 sayılı; %5.", ['"%5"']],
+    ["placeholder", "{".repeat(50_000) + " x {{typo} {}", ['"{{typo}"']],
+    [
+        "price",
+        "1," + "7".repeat(50_000) + " TL/MW; 1.2345 TL/MWh; 2.450,50 TL/MWh.",
+        ['"2345 TL/MWh"', '"2.450,50 TL/MWh"'],
+    ],
+    [
+        "sample price prefix",
+        "PTF" + " ".repeat(50_000) + "750 TL/MWh; PTF’nin   =   800 TL/MWh.",
+        ['"750 TL/MWh"'],
+    ],
+] as const) {
+    await test("long prose near a " + name + " keeps its diagnostics", () => {
+        const issues: ContentIssue[] = [];
+        const start = performance.now();
+        checkProseFigures(
+            input,
+            "TR/tr/ornek.md",
+            1,
+            ruleData,
+            checkDay,
+            issues,
+        );
+        const elapsed = performance.now() - start;
+        assert.ok(
+            elapsed < 2_000,
+            name + " check took " + elapsed.toFixed(1) + " ms",
+        );
+        assert.deepEqual(
+            issues.map((issue) => issue.message.match(/"[^"]+"/)?.[0]),
+            expected,
+        );
+    });
+}
+
+await test("bundle orders article filenames and withdrawn slugs by code unit", () => {
+    const root = makeTempReleaseRoot();
+    try {
+        const release = path.join(root, "releases/v1");
+        writeFileSync(path.join(release, "TR/tr/Zincir.md"), metadata);
+        writeFileSync(
+            path.join(release, "withdrawn.json"),
+            '{"slugs":["a0","a-b","a","a-b"]}',
+        );
+        const { bundle, issues } = buildContentBundle(root, checkDay);
+        assert.deepEqual(issues, []);
+        assert.deepEqual(
+            bundle?.articles.map((article) => article.meta.slug),
+            ["Zincir", "kupst-nedir"],
+        );
+        assert.deepEqual(bundle?.withdrawn, ["a", "a-b", "a0"]);
+    } finally {
+        rmSync(root, { recursive: true, force: true });
+    }
+});
 
 await test("content errors point to the author's Markdown and tag inputs", () => {
     const media = new Map([

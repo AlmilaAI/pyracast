@@ -67,7 +67,7 @@ from pyracast.outreach.people import (
     without_a_second_mail,
 )
 from pyracast.outreach.plans import reads_plan
-from pyracast.outreach.refusals import company_recipients, refused_among
+from pyracast.outreach.refusals import company_recipients, mail_outcome, refused_among
 from pyracast.outreach.wording import Hints, hints
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.forms import form_data, form_page, submitted
@@ -146,7 +146,7 @@ HELD_BACK: dict[str, StrPromise] = {
 }
 
 
-def state_of(mail: OutreachMail) -> State:
+def state_of(mail: OutreachMail, outcome: str) -> State:
     carries_the_offer = mail.kind == OutreachKind.OFFER and mail.copy_of_id is None
     if carries_the_offer and mail.status in TRANSMITTED:
         unknown = mail.status == OutreachStatus.UNCERTAIN and mail.offer.state == OfferState.OPEN
@@ -157,8 +157,8 @@ def state_of(mail: OutreachMail) -> State:
         OutreachOutcome.NOT_DELIVERED: State("failed", _("Did not arrive")),
         OutreachOutcome.NO_MORE_MAIL: State("not-configured", _("Wants no emails")),
     }
-    if mail.outcome:
-        return outcomes[OutreachOutcome(mail.outcome)]
+    if outcome:
+        return outcomes[OutreachOutcome(outcome)]
     return {
         OutreachStatus.DRAFT: State("pending", _("Draft")),
         OutreachStatus.PLANNED: State("waiting", _("Will leave")),
@@ -220,7 +220,7 @@ class MailRow:
 
     @property
     def state(self) -> State:
-        return state_of(self.mail)
+        return state_of(self.mail, mail_outcome(self.mail, ours=self.ours, refusing=self.refused))
 
     @property
     def departure(self) -> str:

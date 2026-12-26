@@ -78,10 +78,11 @@ function webpSize(buf: Buffer): ImageSize | null {
 }
 
 function positiveSvgLength(raw: string | undefined): number | null {
-    if (!raw) return null;
-    const match = /^\s*(\d+(?:\.\d+)?)\s*(?:px)?\s*$/i.exec(raw);
-    if (!match) return null;
-    const n = Math.round(Number(match[1]));
+    let value = raw?.trim() ?? "";
+    if (value.slice(-2).toLowerCase() === "px")
+        value = value.slice(0, -2).trimEnd();
+    if (!/^\d+(?:\.\d+)?$/.test(value)) return null;
+    const n = Math.round(Number(value));
     return Number.isFinite(n) && n > 0 ? n : null;
 }
 
