@@ -483,6 +483,7 @@ WORKFLOW_FILES = frozenset(
         "dependency-audit.yml",
         "draft.yml",
         "image-rescan.yml",
+        "market-rules-watch.yml",
         "release.yml",
         "sonar-main.yml",
         "time-of-day.yml",
@@ -509,6 +510,7 @@ JOBS_THAT_NEED_EVERY_PATH = frozenset(
         "draft.yml python_part",
         "draft.yml web_part",
         "draft.yml browser_scenarios",
+        "market-rules-watch.yml watch",
         "sonar-main.yml sonar",
         "time-of-day.yml python_tests",
     }
