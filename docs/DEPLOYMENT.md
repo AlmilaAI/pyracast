@@ -188,7 +188,7 @@ initialize a new data directory.
 
 ### Other alerts
 
-Every other alert's text says what to check. **Mail budgets** (`mail_budget_reached`): a shared sign-up or unapproved-invitation cap was hit; inspect `pyracast.security` (`scope`, `reason`, `tenant_id`). **Project access changed**: expected during a reviewed Terraform
+Every other alert's text says what to check. **Project access changed**: expected during a reviewed Terraform
 apply; otherwise read the Admin Activity audit entry, undo the change and revoke the permission used.
 
 ## Restore a backup
