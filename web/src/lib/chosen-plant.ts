@@ -1,6 +1,7 @@
 import { checkEic } from "./eic";
 
-export const SIGN_UP_PATH = "/app/?signup=1";
+export const signUpPath = (language: "en" | "tr") =>
+    "/app/?signup=1&language=" + language;
 
 const storageKey = "pyracast.chosenPlant";
 

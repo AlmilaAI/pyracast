@@ -11,6 +11,7 @@
     min-width: 0;
 }
 .solar-timeline b {
+    min-height: 1.6em;
     color: var(--amber);
     font-size: 1.125rem;
     font-weight: 550;
@@ -37,25 +38,24 @@
 .solar-timeline article:last-child b:after {
     margin-right: 0;
 }
-.solar-timeline h3 {
+.solar-timeline article h3 {
     font-size: clamp(1.55rem, 2vw, 2.1rem);
     margin: var(--space-4) 0 var(--space-2);
 }
-.solar-timeline p {
+.solar-timeline article p {
     margin-bottom: var(--space-6);
     font-size: 1.04rem;
 }
 .solar-fragment {
-    background: var(--white);
+    background: var(--cream);
     color: var(--forest);
     --ink: var(--forest);
     --muted: var(--neutral-624);
     margin-top: auto;
     padding: var(--space-5);
     border-radius: 14px;
-    font:
-        1rem/1.36 system-ui,
-        sans-serif;
+    font-size: 1rem;
+    line-height: 1.36;
     min-height: 245px;
     display: flex;
     flex-direction: column;
@@ -66,15 +66,20 @@
     background-size: 100% 25%;
     gap: 3px;
 }
-.solar-fragment .chart-column > div:first-child {
-    background: var(--blue-575);
+.solar-fragment .chart-column > div:first-child,
+.solar-fragment .chart-legend .affected {
+    background: var(--teal-729);
+}
+.solar-fragment .chart-column > div:last-child,
+.solar-fragment .chart-legend .normal {
+    background: var(--amber);
 }
 .solar-fragment .chart-legend {
     gap: var(--space-1) var(--space-3);
 }
 .solar-axisLabels {
     display: flex;
-    font-size: 0.7rem;
+    font-size: 0.75rem;
     margin-top: var(--space-1);
     color: var(--muted);
 }
@@ -84,6 +89,11 @@
 }
 .solar-fragment table {
     margin-top: var(--space-2);
+    font-family: inherit;
+}
+.solar-fragment table thead th {
+    background: none;
+    color: var(--muted);
 }
 .solar-fragment table :is(th, td) {
     padding: var(--space-2) 0;
@@ -152,7 +162,7 @@
         transform: translateX(-50%);
         white-space: nowrap;
         color: var(--white);
-        font-size: clamp(1rem, 1.45vw, 1.7rem);
+        font-size: clamp(1.2rem, 1.45vw, 1.7rem);
     }
     .solar-valley li:nth-child(1) {
         --at: 15%;
@@ -221,7 +231,7 @@
     .solar-fragment table {
         max-width: 100%;
     }
-    .solar-timeline p {
+    .solar-timeline article p {
         margin-bottom: var(--space-4);
     }
     .solar-valley ol {

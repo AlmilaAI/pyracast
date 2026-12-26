@@ -26,33 +26,36 @@
             "Planlı duruşu girin. Pyracast duruştan etkilenen saatlerin üretim tahminini düşürür."
         ],
         [
-            "Üretim günü",
-            "Tahmin yeni hava verileriyle güncellenir. Gündüz üretim durmuş ve nedeni belli değilse gün sonunda size sorarız."
+            "Ertesi gün",
+            "Gündüz üretim durmuş ve nedeni belli değilse ertesi gün size sorarız."
         ]
     ],
     "requirements": "Sizden ne gerekir?",
     "plants": [
         [
             "Lisanslı santral",
-            "Adı veya EIC kodu yeter. Üretim ve plan kayıtlarını EPİAŞ’tan alırız."
+            "Adı veya EIC koduyla başlayın. Üretim ve plan kayıtlarını EPİAŞ’tan alırız."
         ],
         [
             "Lisanssız santral",
-            "Santral bilgilerini girin, saatlik üretim kayıtlarınızı Excel veya CSV olarak yükleyin."
+            "Santral bilgilerini girin, en az son üç haftanın saatlik üretimini Excel veya CSV olarak yükleyin."
         ]
     ],
     "future": "Hedefimiz otonom işletme.",
     "plans": [
-        ["Rüzgâr", "Rüzgâr santralleri için üretim tahmini."],
+        ["Rüzgâr", "Rüzgâr santralleri için üretim tahmini planlıyoruz."],
         [
             "İnverter ve SCADA",
-            "Arıza tespiti, alarm ve kesintilerde otomatik müdahale."
+            "Arıza tespiti, alarm ve kesintilerde otomatik müdahale planlıyoruz."
         ],
         [
             "Piyasa",
-            "Gün içi ticarette önce karar desteği, ardından otomatik alım satım."
+            "Gün içi ticarette önce karar desteği, ardından otomatik alım satım planlıyoruz."
         ],
-        ["Raporlama", "Üretim ve ticaret raporlarına tek yerden erişim."]
+        [
+            "Raporlama",
+            "Üretim ve ticaret raporlarını tek yerde sunmayı planlıyoruz."
+        ]
     ],
-    "direction": "Bugün üretimi tahmin ediyoruz. Şunları da geliştirmeyi planlıyoruz:"
+    "direction": "Bugün üretimi tahmin ediyoruz."
 }

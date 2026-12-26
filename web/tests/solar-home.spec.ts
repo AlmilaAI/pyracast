@@ -9,7 +9,7 @@ import {
 import { konya } from "../src/features/public-site/places";
 import { matchPlants } from "../src/features/public-site/match-plant";
 import plants from "../src/features/public-site/licensed-plants.json";
-import { SIGN_UP_PATH } from "../src/lib/chosen-plant";
+import { signUpPath } from "../src/lib/chosen-plant";
 
 test("solar position agrees with the published SPA example", () => {
     // Reference angles from https://github.com/pvlib/pvlib-python/blob/main/tests/test_solarposition.py
@@ -82,12 +82,12 @@ test("the finder carries the chosen EIC through the sign-up link", async ({
     const link = page
         .getByRole("link", { name: "Geçmiş günlerimi göster" })
         .first();
-    await expect(link).toHaveAttribute("href", SIGN_UP_PATH);
-    await page.route("**/app/?signup=1", (route) =>
+    await expect(link).toHaveAttribute("href", signUpPath("tr"));
+    await page.route("**/app/?signup=1*", (route) =>
         route.fulfill({ body: "" }),
     );
     await link.click();
-    await expect(page).toHaveURL(SIGN_UP_PATH);
+    await expect(page).toHaveURL(signUpPath("tr"));
     expect(
         await page.evaluate(() =>
             sessionStorage.getItem("pyracast.chosenPlant"),
@@ -112,7 +112,7 @@ test("a mobile visitor can choose, clear or register a missing plant", async ({
     await expect(page.getByRole("option")).toHaveCount(0);
     await expect(
         page.getByRole("link", { name: "Not listed? Create an account" }),
-    ).toHaveAttribute("href", SIGN_UP_PATH);
+    ).toHaveAttribute("href", signUpPath("en"));
     await input.press("Escape");
     await expect(input).toHaveAttribute("aria-expanded", "false");
     await page.locator("summary").click();
@@ -146,7 +146,18 @@ test("the keyboard turns the plant from daylight to night without an opening und
         ).toBe(390);
         expect(await accessibilityViolations(page)).toEqual([]);
     }
-    await expect(axis).toHaveAttribute("aria-valuetext", "23:59, 0,00 MWh");
+    const tomorrow = solarDay(konya, "2026-12-27").hours.reduce(
+        (sum, hour) => sum + hour.fixed,
+        0,
+    );
+    const total =
+        "Yarın " +
+        tomorrow.toLocaleString("tr", { maximumFractionDigits: 1 }) +
+        " MWh";
+    await expect(axis).toHaveAttribute("aria-valuetext", "23:59, " + total);
+    await expect(page.getByText(total, { exact: true })).toBeVisible();
+    await axis.press("Home");
+    await expect(axis).toHaveAttribute("aria-valuetext", /^00:00, Bugün /);
     await page.getByRole("button", { name: "Şimdi" }).click();
     await axis.press("ArrowRight");
     await expect(axis).toHaveValue("766");
@@ -202,7 +213,7 @@ test("a visitor can still register when the directory or tab storage is unavaila
     await page.getByRole("combobox").first().focus();
     await expect(
         page.getByRole("link", { name: "Listede yok mu? Hesap açın" }),
-    ).toHaveAttribute("href", SIGN_UP_PATH);
+    ).toHaveAttribute("href", signUpPath("tr"));
 });
 test("night selection and a manual drag stay usable on a phone", async ({
     page,
@@ -243,7 +254,7 @@ test("polar winter has no false sunrise or example production", async ({
     await expect(page.getByText("Longyearbyen")).toBeVisible();
     await expect(page.getByRole("slider").first()).toHaveAttribute(
         "aria-valuetext",
-        "12:00, 0.00 MWh",
+        "12:00, Tomorrow 0.0 MWh",
     );
     await expect(page.getByText("Sunrise")).toHaveCount(0);
 });
@@ -294,8 +305,11 @@ test("the comparison follows the pointer, click and keys through misses and outa
     await range.press("ArrowRight");
     await expect(range).toHaveAttribute(
         "aria-valuetext",
-        /13:00–14:00, Tahmin 0,0 MWh, Gerçek üretim 0,0 MWh, İlk KGÜP 7,6 MWh/,
+        /13:00–14:00, Tahmin 0,0 MWh, Gerçek üretim 0,0 MWh, İlk KGÜP 7,6 MWh, Girişten önceki tahmin 8,0 MWh/,
     );
+    await expect(page.getByText("Arıza girişi 14:00")).toBeVisible();
+    await page.getByRole("button", { name: "Açık gün" }).click();
+    await expect(page.getByText("Arıza girişi 14:00")).toHaveCount(0);
 });
 test("the closing finder shares the choice and clears both fields on a phone", async ({
     page,
@@ -310,7 +324,7 @@ test("the closing finder shares the choice and clears both fields on a phone", a
     );
     await expect(
         page.getByRole("link", { name: "Geçmiş günlerimi göster" }).last(),
-    ).toHaveAttribute("href", SIGN_UP_PATH);
+    ).toHaveAttribute("href", signUpPath("tr"));
     await page.getByRole("button", { name: "Temizle" }).last().click();
     await expect(fields.first()).toHaveValue("");
     await expect(fields.last()).toBeFocused();
@@ -357,34 +371,85 @@ test.describe("touch", () => {
         );
         await page.getByRole("button", { name: "Outage", exact: true }).tap();
         await expect(
-            page.getByText("Once the outage was recorded", { exact: false }),
+            page.getByText("The outage began at 13:00", { exact: false }),
         ).toBeVisible();
     });
 });
 
 for (const viewport of [
     { width: 1440, height: 900 },
+    { width: 1024, height: 768 },
+    { width: 960, height: 700 },
     { width: 390, height: 844 },
 ])
-    test(`a province finds a plant and choosing it keeps the first screen's height at ${viewport.width}px`, async ({
-        page,
-    }) => {
-        await page.setViewportSize(viewport);
-        await page.emulateMedia({ reducedMotion: "reduce" });
-        await page.goto("/tr/");
-        await page.evaluate(() => document.fonts.ready);
-        const opening = page.locator("main section").first();
-        const before = (await opening.boundingBox())!.height;
-        const input = page.getByRole("combobox").first();
-        await input.fill("konya");
-        const konyaPlants = plants.filter((p) => p.province === "Konya");
-        await expect(page.getByRole("option")).toHaveCount(konyaPlants.length);
-        await page.getByRole("option").first().click();
-        await expect(
-            page.getByRole("link", { name: "Geçmiş günlerimi göster" }).first(),
-        ).toBeVisible();
-        expect((await opening.boundingBox())!.height).toBe(before);
-    });
+    for (const [path, open, clear] of [
+        ["/tr/", "Geçmiş günlerimi göster", "Temizle"],
+        ["/", "See my plant’s history", "Clear"],
+    ] as const)
+        test(`a province finds a plant and choosing it leaves the first screen still on ${path} at ${viewport.width}px`, async ({
+            page,
+        }) => {
+            await page.setViewportSize(viewport);
+            await page.emulateMedia({ reducedMotion: "reduce" });
+            await page.goto(path);
+            await page.evaluate(() => document.fonts.ready);
+            const opening = page.locator("main section").first();
+            const before = (await opening.boundingBox())!.height;
+            const input = page.getByRole("combobox").first();
+            await input.fill("konya");
+            const konyaPlants = plants.filter((p) => p.province === "Konya");
+            await expect(page.getByRole("option")).toHaveCount(
+                konyaPlants.length,
+            );
+            await page.getByRole("option").first().click();
+            const link = page.getByRole("link", { name: open }).first();
+            await expect(link).toBeVisible();
+            expect((await opening.boundingBox())!.height).toBe(before);
+            const card = (await link.locator("..").boundingBox())!;
+            const strip = (await page
+                .getByRole("slider")
+                .first()
+                .locator("xpath=ancestor::*[@data-nosnippet][1]")
+                .boundingBox())!;
+            expect(card.y + card.height).toBeLessThanOrEqual(strip.y);
+            await expect(
+                page.getByRole("link", { name: "Write to us" }),
+            ).toBeHidden();
+            await input.press("Backspace");
+            await expect(page.getByRole("option").first()).toBeVisible();
+            await page
+                .getByRole("button", { name: clear, exact: true })
+                .first()
+                .click();
+        });
+
+test("the closing finder opens its list from the keyboard and says how many match", async ({
+    page,
+}) => {
+    await page.goto("/tr/");
+    const fields = page.getByRole("combobox");
+    await fields.first().fill(plants[0]!.eic);
+    await page.getByRole("option").click();
+    await page.getByRole("button", { name: "Temizle" }).first().click();
+    await fields.first().press("Escape");
+    await fields.last().press("ArrowDown");
+    await expect(
+        page.getByRole("status").filter({ hasText: "santral" }),
+    ).toHaveText(plants.length + " santral");
+});
+
+test("the valley at the foot of the page is drawn again when it returns to view", async ({
+    page,
+}) => {
+    await page.goto("/");
+    const valley = page.locator("canvas").last();
+    for (let visit = 0; visit < 2; visit++) {
+        await valley.scrollIntoViewIfNeeded();
+        await expect.poll(() => valley.getAttribute("width")).not.toBe("300");
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await expect(page.getByRole("combobox").first()).toBeInViewport();
+    }
+});
 
 test("choosing a plant plays its day once, also after dark", async ({
     page,
@@ -417,3 +482,33 @@ test("the axis shows its focus frame for the keyboard, not for a press", async (
     await axis.press("ArrowRight");
     await expect(frame).toHaveCSS("outline-style", "solid");
 });
+
+for (const width of [360, 390])
+    test(`no text on the home page is under 12 px at ${width}px`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width, height: 844 });
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.goto("/tr/");
+        await page.getByRole("button", { name: "Arızalı gün" }).click();
+        await expect(page.getByRole("slider").first()).toBeVisible();
+        const small = await page
+            .locator("main *")
+            .evaluateAll((elements) =>
+                elements
+                    .filter(
+                        (element) =>
+                            [...element.childNodes].some(
+                                (node) =>
+                                    node.nodeType === Node.TEXT_NODE &&
+                                    node.textContent!.trim(),
+                            ) &&
+                            parseFloat(getComputedStyle(element).fontSize) < 12,
+                    )
+                    .map((element) => element.textContent),
+            );
+        expect(small).toEqual([]);
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(width);
+    });

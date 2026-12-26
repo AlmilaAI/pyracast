@@ -106,7 +106,7 @@ export function MarketDay({
     steps: string[][];
     title: string;
 }) {
-    const times = ["12:30", "15:30", tr ? "Ertesi gün" : "Next day"];
+    const times = ["12:30", "15:30", ""];
     return (
         <section className={styles.band} id="how">
             <div className={styles.wrap}>

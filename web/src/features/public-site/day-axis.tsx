@@ -6,6 +6,8 @@ export function DayAxis({
     tr,
     place,
     day,
+    today,
+    tomorrow,
     minute,
     tracker,
     setTracker,
@@ -16,6 +18,8 @@ export function DayAxis({
     tr: boolean;
     place: string;
     day: SolarDay;
+    today: SolarDay;
+    tomorrow: SolarDay;
     minute: number;
     tracker: boolean;
     setTracker: (value: boolean) => void;
@@ -25,10 +29,22 @@ export function DayAxis({
 }) {
     const mode = tracker ? "tracker" : "fixed";
     const hour = Math.floor(minute / 60);
-    const energy = day.hours[hour]![mode].toLocaleString(tr ? "tr" : "en", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    });
+    const format = (value: number, digits: number) =>
+        value.toLocaleString(tr ? "tr" : "en", {
+            minimumFractionDigits: digits,
+            maximumFractionDigits: digits,
+        });
+    const dark = day.hours[hour]![mode] === 0;
+    const past = minute >= 720;
+    const total = (past ? tomorrow : today).hours.reduce(
+        (sum, value) => sum + value[mode],
+        0,
+    );
+    const reading = dark
+        ? (past ? (tr ? "Yarın " : "Tomorrow ") : tr ? "Bugün " : "Today ") +
+          format(total, 1) +
+          " MWh"
+        : format(day.hours[hour]![mode], 2) + " MWh";
     const percent = (minute: number) => (minute / 1440) * 100 + "%";
     const points = useMemo(
         () =>
@@ -44,7 +60,7 @@ export function DayAxis({
     const marks = turkey
         ? ([
               [750, "12:30 " + (tr ? "teklif" : "bid")],
-              [930, "15:30 KGÜP"],
+              [930, "15:30 " + (tr ? "KGÜP" : "schedule")],
           ] as const)
         : [];
     return (
@@ -126,7 +142,7 @@ export function DayAxis({
                         min={0}
                         max={1439}
                         value={minute}
-                        aria-valuetext={time + ", " + energy + " MWh"}
+                        aria-valuetext={time + ", " + reading}
                         onChange={(event) => seek(event.target.valueAsNumber)}
                     />
                     <div aria-hidden="true" className={styles.hours}>
@@ -151,10 +167,12 @@ export function DayAxis({
                             ? "Örnek: 10 MW, açık hava"
                             : "Example: 10 MW, clear sky"}
                     </small>
-                    <strong>{energy} MWh</strong>
-                    <span>
-                        {clock(hour * 60)}–{clock((hour + 1) * 60)}
-                    </span>
+                    <strong>{reading}</strong>
+                    {!dark && (
+                        <span>
+                            {clock(hour * 60)}–{clock((hour + 1) * 60)}
+                        </span>
+                    )}
                 </div>
                 <div className={styles.mount}>
                     {[false, true].map((value) => (

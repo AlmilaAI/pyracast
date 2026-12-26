@@ -205,12 +205,13 @@ for (const path of ["/", "/tr/"]) {
     });
 }
 
-test("actions take the brand's petrol", async ({ page }) => {
+test("actions take the brand's forest and petrol", async ({ page }) => {
     await page.goto("/");
-    await expect(page.locator('main a[href*="?subject="]').first()).toHaveCSS(
-        "background-color",
-        "rgb(35, 100, 103)",
-    );
+    await expect(
+        page
+            .getByRole("banner")
+            .getByRole("link", { name: "Start free trial" }),
+    ).toHaveCSS("background-color", "rgb(9, 56, 58)");
     await mockApi(page);
     await page.goto("/app/");
     await expect(page.getByRole("heading", { name: "Plants" })).toBeVisible();

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { SIGN_UP_PATH } from "@/lib/chosen-plant";
+import { signUpPath } from "@/lib/chosen-plant";
 import {
     marketPages,
     publicPath,
@@ -41,7 +41,7 @@ export function SiteShell({
         </>
     );
     const trial = (
-        <a className={styles.trial} href={SIGN_UP_PATH}>
+        <a className={styles.trial} href={signUpPath(language)}>
             {copy.trial}
         </a>
     );

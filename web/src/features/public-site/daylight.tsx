@@ -32,19 +32,18 @@ function useSolarClock(
             minute === null ? { kind: "live" } : { kind: "manual", minute },
         );
     }
-    const night = current < day.rise || current > day.set;
-    const preview = useMemo(
+    const tomorrow = useMemo(
         () =>
-            night
-                ? solarDay(
-                      place,
-                      new Date(Date.parse(date) + 86400000)
-                          .toISOString()
-                          .slice(0, 10),
-                  )
-                : day,
-        [night, place, date, day],
+            solarDay(
+                place,
+                new Date(Date.parse(date) + 86400000)
+                    .toISOString()
+                    .slice(0, 10),
+            ),
+        [date, place],
     );
+    const night = current < day.rise || current > day.set;
+    const preview = night ? tomorrow : day;
     const played = useRef<string>(undefined);
     useEffect(() => {
         if (!visible || played.current === plant) return;
@@ -79,6 +78,8 @@ function useSolarClock(
     }, [visible, current, night, preview, plant]);
     return {
         day: clock.kind === "opening" ? preview : day,
+        today: day,
+        tomorrow,
         minute: clock.kind === "live" ? current : clock.minute,
         live: clock.kind === "live",
         seek,

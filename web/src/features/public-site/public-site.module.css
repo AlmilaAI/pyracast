@@ -1,3 +1,16 @@
+@font-face {
+    font-family: DM;
+    src: url(/solar/dm.woff2) format("woff2");
+    font-weight: 400 700;
+    font-display: swap;
+}
+@font-face {
+    font-family: News;
+    src: url(/solar/nr.woff2) format("woff2");
+    font-weight: 450;
+    font-style: italic;
+    font-display: swap;
+}
 .site {
     font-family: DM, Arial, sans-serif;
     --paper: var(--cream-39);
@@ -97,7 +110,8 @@
     min-height: 44px;
 }
 .headerInner {
-    height: 82px;
+    flex-wrap: wrap;
+    min-height: 82px;
     border-bottom: 1px solid var(--rule);
     font-weight: 550;
     font-size: 0.94rem;
@@ -184,7 +198,7 @@
 }
 @media (max-width: 740px) {
     .headerInner {
-        height: 64px;
+        min-height: 64px;
         font-size: 0.82rem;
         gap: var(--space-2);
         width: 91%;

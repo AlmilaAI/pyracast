@@ -26,33 +26,33 @@
             "Enter planned downtime. Pyracast lowers the forecast for the affected hours."
         ],
         [
-            "Day of delivery",
-            "New weather data updates the forecast. If generation stops during daylight with no clear cause, we ask you about it at the end of the day."
+            "The next day",
+            "If generation stops during daylight with no clear cause, we ask you about it the next day."
         ]
     ],
     "requirements": "What do you need to get started?",
     "plants": [
         [
             "Licensed plant in Türkiye",
-            "We only need the plant name or EIC code. We get production records and schedules from EPİAŞ."
+            "Start with the plant name or EIC code. We get production records and schedules from EPİAŞ."
         ],
         [
             "Unlicensed plant",
-            "Enter your plant details and upload hourly production records in Excel or CSV format."
+            "Enter your plant details and upload at least the last three weeks of hourly production in Excel or CSV format."
         ]
     ],
     "future": "Our goal is autonomous operation.",
     "plans": [
-        ["Wind", "Generation forecasts for wind farms."],
+        ["Wind", "We plan generation forecasts for wind farms."],
         [
             "Inverters and SCADA",
-            "Fault detection, alerts and automatic responses to outages."
+            "We plan fault detection, alerts and automatic responses to outages."
         ],
         [
             "Trading",
-            "Decision support for intraday trading, followed by automated trading."
+            "We plan decision support for intraday trading, then automated trading."
         ],
-        ["Reporting", "Production and trading reports in one place."]
+        ["Reporting", "We plan production and trading reports in one place."]
     ],
-    "direction": "Today we forecast generation. Here’s what we plan to develop next:"
+    "direction": "Today we forecast generation."
 }

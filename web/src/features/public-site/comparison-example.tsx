@@ -19,6 +19,8 @@ const cases = [
     [stop(clear), stop(actual), schedule],
 ];
 const last = clear.length - 1;
+const outage = 2;
+const entry = 8;
 const percent = (index: number) => (100 * index) / last + "%";
 const points = (values: number[]) =>
     values.map((v, i) => i * 10 + "," + (100 - v * 10)).join(" ");
@@ -34,8 +36,16 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
         ? ["Açık gün", "Bulutlu gün", "Arızalı gün"]
         : ["Clear day", "Cloudy day", "Outage"];
     const period = clock((6 + index) * 60) + "–" + clock((7 + index) * 60);
-    const energy = (i: number) =>
-        series[i]![index]!.toFixed(1).replace(".", tr ? "," : ".");
+    const format = (value: number) =>
+        value.toFixed(1).replace(".", tr ? "," : ".");
+    const readings = labels.map(
+        (label, i) => [label, series[i]![index]!] as const,
+    );
+    if (scenario === outage)
+        readings.push([
+            tr ? "Girişten önceki tahmin" : "Forecast before entry",
+            clear[index]!,
+        ]);
     return (
         <div className={styles.example} data-nosnippet="">
             <div className={styles.tools}>
@@ -72,6 +82,12 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                             preserveAspectRatio="none"
                         >
                             <polygon points={points(series[1]!)} />
+                            {scenario === outage && (
+                                <path
+                                    className={styles.before}
+                                    d={"M" + points(clear)}
+                                />
+                            )}
                             {series.map((line, i) => (
                                 <polyline
                                     key={labels[i]}
@@ -79,6 +95,15 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                                 />
                             ))}
                         </svg>
+                        {scenario === outage && (
+                            <span
+                                className={styles.entry}
+                                style={{ left: percent(entry) }}
+                            >
+                                {tr ? "Arıza girişi" : "Outage entered"}{" "}
+                                {clock((6 + entry) * 60)}
+                            </span>
+                        )}
                         <div
                             className={styles.cursor}
                             style={{ left: percent(index) }}
@@ -101,10 +126,13 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                             aria-valuetext={
                                 period +
                                 ", " +
-                                labels
+                                readings
                                     .map(
-                                        (label, i) =>
-                                            label + " " + energy(i) + " MWh",
+                                        ([label, value]) =>
+                                            label +
+                                            " " +
+                                            format(value) +
+                                            " MWh",
                                     )
                                     .join(", ")
                             }
@@ -141,11 +169,11 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                 <div className={styles.numbers}>
                     <strong>{period}</strong>
                     <dl>
-                        {labels.map((label, i) => (
+                        {readings.map(([label, value]) => (
                             <div key={label}>
                                 <dt>{label}</dt>
                                 <dd>
-                                    {energy(i)} <small>MWh</small>
+                                    {format(value)} <small>MWh</small>
                                 </dd>
                             </div>
                         ))}
@@ -158,12 +186,12 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                         ? [
                               "Üretim gün boyu tahmine yakın kaldı.",
                               "10:00’daki düşüşü öngördük. 13:00’te bulutlar beklediğimizden daha yoğundu.",
-                              "13:00’te başlayan duruş girilince o saatten itibaren tahmin sıfıra indi.",
+                              "13:00’te başlayan arıza 14:00’te girildi; tahmin 13:00’ten itibaren sıfıra indi.",
                           ]
                         : [
                               "Output closely followed the forecast all day.",
                               "We anticipated the dip at 10:00. Cloud cover was heavier than expected at 13:00.",
-                              "Once the outage was recorded, the forecast fell to zero from 13:00.",
+                              "The outage began at 13:00 and was entered at 14:00; the forecast fell to zero from 13:00.",
                           ])[scenario]
                 }
             </p>

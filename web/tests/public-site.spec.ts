@@ -4,7 +4,7 @@ import { test, expect } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { languageCookieOf } from "./support/language-cookie";
 import { legalCopy } from "../src/features/public-site/legal-copy";
-import { SIGN_UP_PATH } from "../src/lib/chosen-plant";
+import { signUpPath } from "../src/lib/chosen-plant";
 import {
     guideListPath,
     marketPages,
@@ -148,7 +148,11 @@ for (const entry of pages) {
             expect(missingTargets).toEqual([]);
             if (entry.path === "/" || entry.path === "/tr/") {
                 await expect(
-                    page.locator('main a[href="' + SIGN_UP_PATH + '"]:visible'),
+                    page.locator(
+                        'main a[href="' +
+                            signUpPath(entry.path === "/" ? "en" : "tr") +
+                            '"]:visible',
+                    ),
                 ).toHaveCount(2);
                 await expect(page.getByRole("combobox")).toHaveCount(0);
                 await expect(page.locator("canvas[data-night]")).toHaveCSS(

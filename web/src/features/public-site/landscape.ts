@@ -186,7 +186,10 @@ export function landscape(
                 );
                 dot(xAt(t), yAt(t, a), 1.8, paper);
             }
-        c.font = "550 " + (mobile ? 20 : 13) + "px DM, sans-serif";
+        c.font =
+            "550 " +
+            (mobile ? Math.ceil(11500 / width) : 13) +
+            "px DM, sans-serif";
         c.fillStyle = night ? paint.nightHour : paint.hour;
         c.textAlign = "center";
         for (const [t, a] of path.samples) {

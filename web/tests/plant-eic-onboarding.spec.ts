@@ -1,4 +1,4 @@
-import { SIGN_UP_PATH } from "../src/lib/chosen-plant";
+import { signUpPath } from "../src/lib/chosen-plant";
 import { accessibilityViolations } from "./support/accessibility";
 import { expect, test, type Page } from "./support/test";
 import {
@@ -256,7 +256,10 @@ async function continueWithRememberedPlant(page: Page) {
         (eic) => sessionStorage.setItem("pyracast.chosenPlant", eic),
         HAMAL_EIC,
     );
-    await page.goto(SIGN_UP_PATH);
+    await page.route("**/api/session/language/", (route) =>
+        route.fulfill({ json: { authenticated: false, language: "en" } }),
+    );
+    await page.goto(signUpPath("en"));
 }
 
 test("email signup opens review for the remembered plant in the new workspace", async ({

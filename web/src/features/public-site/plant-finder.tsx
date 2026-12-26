@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { rememberChosenPlant, SIGN_UP_PATH } from "@/lib/chosen-plant";
+import { rememberChosenPlant, signUpPath } from "@/lib/chosen-plant";
 import { matchPlants, type Plant } from "./match-plant";
 import styles from "./home.module.css";
 
@@ -28,6 +28,7 @@ export function PlantFinder({
             ? matchPlants(directory.plants, query)
             : [];
     const visible = open && directory.status === "ready";
+    const signUp = signUpPath(tr ? "tr" : "en");
     const label = tr ? "Santralinizi bulun" : "Find your plant in Türkiye";
     function load() {
         setOpen(true);
@@ -99,7 +100,7 @@ export function PlantFinder({
                             if (!chosen) load();
                         }}
                         onChange={(event) => {
-                            setQuery(event.target.value);
+                            setQuery(event.target.value.split(" · ")[0]!);
                             choose(null);
                             setActive(-1);
                             load();
@@ -111,6 +112,7 @@ export function PlantFinder({
                                 pick(matches[Math.max(active, 0)]!);
                             if (k === "ArrowDown" || k === "ArrowUp") {
                                 event.preventDefault();
+                                load();
                                 const next = Math.min(
                                     matches.length - 1,
                                     Math.max(
@@ -170,7 +172,13 @@ export function PlantFinder({
                                 </button>
                             ))}
                     </div>
-                    <a href={SIGN_UP_PATH}>
+                    <p role="status" className={styles.sr}>
+                        {visible &&
+                            (tr
+                                ? matches.length + " santral"
+                                : matches.length + " plants")}
+                    </p>
+                    <a href={signUp}>
                         {tr
                             ? "Listede yok mu? Hesap açın"
                             : "Not listed? Create an account"}
@@ -185,7 +193,7 @@ export function PlantFinder({
                             : "Once your plant is approved, compare forecasts, actual output and your first filed schedule, where available, hour by hour."}
                     </p>
                     <a
-                        href={SIGN_UP_PATH}
+                        href={signUp}
                         className={styles.action}
                         onClick={() => rememberChosenPlant(chosen.eic)}
                     >
@@ -201,7 +209,7 @@ export function PlantFinder({
                     ? "Ücretsiz deneme, taahhüt yok."
                     : "Free trial, no commitment."}
             </small>
-            <a className={styles.fallback} href={SIGN_UP_PATH}>
+            <a className={styles.fallback} href={signUp}>
                 {tr ? "Ücretsiz deneyin" : "Start free trial"}
             </a>
         </div>
