@@ -10,9 +10,9 @@ This document describes the content delivery road: packaging verified content bu
 
 ## Host sync, rollback and watchdog
 
-- Every minute `deploy/systemd/pyracast-content.timer` runs `deploy/content_sync.py sync`, which fetches `content-live/manifest.json`, verifies archive size, SHA-256, safe tar paths, `schemaVersion` and withdrawals, unpacks beside earlier releases, flips `current` atomically, and notifies IndexNow of changed URLs.
+- Every minute `deploy/systemd/pyracast-content.timer` runs `deploy/content_sync.py sync`, which fetches `manifest.json` of the `content-live` release, verifies archive size, SHA-256, safe tar paths, `schemaVersion` and withdrawals, unpacks beside earlier releases, flips `current` atomically, and notifies IndexNow of changed URLs.
 - The served release folder is never deleted: if `current` already points to `releases/<seq>`, sync only writes `state.json`.
-- `state.json` records `last_succeeded` only when a run reaches `content-live/manifest.json`, understands it and succeeds. `deploy/watchdog.py` emits `pyracast_content_sync_unhealthy` if `pyracast-content.timer` is inactive or `last_succeeded` is older than 10 minutes.
+- `state.json` records `last_succeeded` only when a run reaches that manifest, understands it and succeeds. `deploy/watchdog.py` emits `pyracast_content_sync_unhealthy` if `pyracast-content.timer` is inactive or `last_succeeded` is older than 10 minutes.
 - **Immediate host rollback:** on the VM as root, run `python3 /opt/pyracast/current/deploy/content_sync.py rollback` (or pass a sequence number). The timer remembers the rejected high-water sequence and will not flip back until a newer merge publishes.
 
 ## First day
