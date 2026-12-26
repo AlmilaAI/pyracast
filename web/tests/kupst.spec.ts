@@ -242,7 +242,7 @@ test("a text takes its figures from the rule of the day", () => {
             articleLocalData(kupstGuide.meta),
         ).replaceAll("\u00a0", " "),
     ).toBe(
-        "750 TL/MWh, %1, 1 Ocak 2027, 31 Aralık 2027, 30, 45 TL, 45,00 TL, 36 TL, 13:00, 13:30, 14:00, 1 Ocak–21 Aralık 2026, 355, 132",
+        "750 TL/MWh, %1, 1 Ocak 2027, 31 Aralık 2027, 30, 45 TL, 45,00 TL, 36,61 TL, 13:00, 13:30, 14:00, 1 Ocak–21 Aralık 2026, 355, 132",
     );
 });
 
