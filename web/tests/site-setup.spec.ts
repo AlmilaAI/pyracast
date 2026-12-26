@@ -507,7 +507,7 @@ test("new plants start on the location step with 5 steps", async ({ page }) => {
     await expect
         .soft(
             page.getByText(
-                "5 short steps. Have the location, the panel power and the licence or connection agreement at hand.",
+                "Search by plant name or EIC code. If your plant is not listed, you can enter its details in 5 short steps.",
             ),
         )
         .toHaveCount(0);
@@ -1643,6 +1643,9 @@ for (const screen of ["wizard", "location request"] as const) {
                 await page
                     .getByRole("button", { name: text.addPlant, exact: true })
                     .click();
+                await page
+                    .getByRole("button", { name: text.manual, exact: true })
+                    .click();
             } else {
                 await page.goto(
                     "/app/w/1/plants/11/settings/?view=configuration",
@@ -1769,6 +1772,9 @@ test("the Turkish paste error fits a 390px screen", async ({
     await page.goto("/app/");
     await page
         .getByRole("button", { name: labels.tr.addPlant, exact: true })
+        .click();
+    await page
+        .getByRole("button", { name: labels.tr.manual, exact: true })
         .click();
     const longitude = page.getByLabel(labels.tr.longitude);
     await longitude.focus();

@@ -41,7 +41,7 @@
         "findOrEnterManually": "You can enter your plant's details below.",
         "findResults": "Matching plants",
         "notListedOrUnlicensed": "My plant is not listed or has no licence",
-        "notListedOrUnlicensedHint": "Enter its details step by step.",
+        "notListedOrUnlicensedHint": "5 short steps. Have the location, the panel power and the licence or connection agreement at hand.",
         "foundIntro": "Filled from public records. Check each detail and change anything that differs.",
         "stillNeededHeading": "Still needed",
         "missingReason": {

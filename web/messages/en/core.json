@@ -221,7 +221,7 @@
         "firstPlant": "Start with your first plant",
         "noPlants": "No plants yet.",
         "differentSearch": "Try a different name or status.",
-        "addDetails": "5 short steps. Have the location, the panel power and the licence or connection agreement at hand.",
+        "addDetails": "Search by plant name or EIC code. If your plant is not listed, you can enter its details in 5 short steps.",
         "members": "Members",
         "inbox": "Inbox",
         "inboxCount": "{count, number}",

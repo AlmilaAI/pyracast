@@ -41,7 +41,7 @@
         "findOrEnterManually": "Santral bilgilerinizi aşağıdan adım adım girebilirsiniz.",
         "findResults": "Eşleşen santraller",
         "notListedOrUnlicensed": "Santralim listede yok veya lisanssız",
-        "notListedOrUnlicensedHint": "Bilgilerini adım adım girin.",
+        "notListedOrUnlicensedHint": "5 kısa adım. Konumu, panel gücünü ve lisansı ya da bağlantı anlaşmasını hazır bulundurun.",
         "foundIntro": "Açık kayıtlardan dolduruldu. Bilgileri kontrol edip farklı olanları değiştirin.",
         "stillNeededHeading": "Eksik bilgiler",
         "missingReason": {
