@@ -9,8 +9,8 @@
   without the key. Any road can be first, so each look asks all of them for a missing run. Mode and
   contract stay paid; the run keeps the host and the receipt the road. Paid readers exclude debug's free
   runs. Scrub keys from logs and reject echoes.
-- A process with its own time and memory limits reads the store (`src/pyracast/openmeteo/public_store`),
-  since damaged bytes can crash the decoder. A run it lacks is not ready, never absent.
+- A bounded process isolates decoder crashes. One store reading per run serves all waiting points,
+  each with its own zero-weight receipt. Runs missing from the store are not ready.
 - Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.
   Paid operations (morning, steady-state satellite) keep a fifth; history, diagnostics and
   satellite backfill share the rest (backfill bypasses the monthly history guard and yields to morning work). The free road uses four fifths of its rolling

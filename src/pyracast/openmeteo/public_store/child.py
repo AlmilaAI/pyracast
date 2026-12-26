@@ -3,6 +3,7 @@ import logging
 import subprocess
 from collections.abc import Mapping, Sequence
 from datetime import datetime
+from typing import cast
 
 from pyracast.background.child import program, run_child
 from pyracast.background.deadlines import HTTP_BODY_SECONDS
@@ -12,6 +13,7 @@ from ..series import Model, Point
 
 # Loading the program and decoding after the last byte come on top of the reader's own limit.
 CHILD_SECONDS = HTTP_BODY_SECONDS + 10
+MAX_BATCH_POINTS = 200
 # The service may hold a run that its store lacks, so this is no evidence of absence.
 NOT_READY = "provider_run_not_ready"
 PROGRAM = program(__package__)
@@ -21,15 +23,26 @@ logger = logging.getLogger(__name__)
 def read_run_apart(
     model: Model, point: Point, run: datetime, hours: int, seconds: float = CHILD_SECONDS
 ) -> dict[str, object]:
-    """One named run, read by a process of its own: damaged bytes can crash the file decoder."""
+    return point_answer(read_runs_apart(model, (point,), run, hours, seconds)[0])
+
+
+def read_runs_apart(
+    model: Model, points: Sequence[Point], run: datetime, hours: int, seconds: float
+) -> list[dict[str, object]]:
     order = {
         "model": model.value,
-        "latitude": point.latitude,
-        "longitude": point.longitude,
+        "points": [(point.latitude, point.longitude) for point in points],
         "run": run.isoformat(),
         "hours": hours,
     }
-    return answer_apart(PROGRAM, order, min(seconds, CHILD_SECONDS))
+    answer = answer_apart(PROGRAM, order, min(seconds, CHILD_SECONDS))
+    return cast("list[dict[str, object]]", answer["points"])
+
+
+def point_answer(answer: dict[str, object]) -> dict[str, object]:
+    if "failure" in answer:
+        raise OpenMeteoError(str(answer["failure"]), retryable=True)
+    return answer
 
 
 def answer_apart(
@@ -45,7 +58,4 @@ def answer_apart(
             getattr(error, "returncode", None),
         )
         raise OpenMeteoError("provider_request_failed", retryable=True) from None
-    answer: dict[str, object] = json.loads(child.stdout)
-    if "failure" in answer:
-        raise OpenMeteoError(str(answer["failure"]), retryable=True)
-    return answer
+    return point_answer(json.loads(child.stdout))
