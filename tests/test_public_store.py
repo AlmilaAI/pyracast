@@ -4,6 +4,7 @@ import runpy
 import sys
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from io import StringIO
@@ -23,7 +24,7 @@ from pyracast.openmeteo.public_store import child, named_run, objects
 from pyracast.openmeteo.public_store.cells import NativeGrid, RegularGrid, Site
 from pyracast.openmeteo.public_store.hours import hourly_light, hourly_state
 from pyracast.openmeteo.public_store.named_run import read_named_runs
-from pyracast.openmeteo.public_store.objects import StoredArray, StoreObjects
+from pyracast.openmeteo.public_store.objects import Limits, SharedObjects, StoredArray, StoreObjects
 from pyracast.openmeteo.public_store.sun import diffuse_from_global, direct_normal
 from pyracast.openmeteo.series import HourWindow, Model, Point, decode_forecast
 from tests.support.public_store import (
@@ -42,10 +43,71 @@ TEMPERATURE = f"{ICON_FOLDER}/temperature_2m.om"
 GRID_FILE = "data/dwd_icon_global_native/static/grid.bin"
 POINT = Point(39, 35)
 SMALL_GRID = RegularGrid(3, 3, np.float32(39), np.float32(0.25), np.float32(0.25))
+SHARED_LIMITS = Limits(requests=10, bytes=64_000, part_bytes=16_384, seconds=30)
 
 
 def _client(store: Callable[[httpx.Request], httpx.Response]) -> httpx.Client:
     return httpx.Client(base_url=objects.STORE_ADDRESS, transport=httpx.MockTransport(store))
+
+
+def test_two_points_share_a_block_and_a_crossing_read_gets_its_exact_range() -> None:
+    body = bytes(range(251)) * 100
+    store = PublicStore({"field.om": whole(body)})
+
+    with _client(store) as client:
+        shared = SharedObjects(client, SHARED_LIMITS)
+        assert shared.size("field.om") == len(body)
+        assert shared.part("field.om", 40, 5) == body[40:45]
+        assert shared.part("field.om", 100, 7) == body[100:107]
+        assert shared.part("field.om", 8190, 5) == body[8190:8195]
+
+    assert [request.headers["Range"] for request in store.requests] == [
+        "bytes=-2048",
+        "bytes=0-8191",
+        "bytes=8190-8194",
+    ]
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_concurrent_readers_share_one_range_and_its_outcome(
+    monkeypatch: pytest.MonkeyPatch, fail: bool
+) -> None:
+    reached_store, joined, release = Event(), Event(), Event()
+    store = PublicStore({"field.om": whole(b"values")})
+
+    class JoiningFuture(Future[object]):
+        def result(self, timeout: float | None = None) -> object:
+            joined.set()
+            return super().result(timeout)
+
+    def response(request: httpx.Request) -> httpx.Response:
+        reached_store.set()
+        assert release.wait(5)
+        answer = store(request)
+        return httpx.Response(503) if fail else answer
+
+    monkeypatch.setattr(objects, "Future", JoiningFuture)
+    with _client(response) as client, ThreadPoolExecutor(2) as pool:
+        shared = SharedObjects(client, SHARED_LIMITS)
+        first = pool.submit(shared.part, "field.om", 0, 6)
+        try:
+            assert reached_store.wait(5)
+            second = pool.submit(shared.part, "field.om", 0, 6)
+            assert joined.wait(5)
+        finally:
+            release.set()
+        if fail:
+            with pytest.raises(OpenMeteoError) as left:
+                first.result(5)
+            with pytest.raises(OpenMeteoError) as right:
+                second.result(5)
+            assert left.value is right.value
+            assert (left.value.code, left.value.status_code) == ("provider_request_failed", 503)
+        else:
+            assert first.result(5) == b"values"
+            assert second.result(5) == b"values"
+
+    assert len(store.requests) == 1
 
 
 def _heights(folder: Path, values: npt.NDArray[np.float64]) -> PublicStore:
@@ -473,6 +535,31 @@ def test_one_reader_shares_the_run_and_keeps_other_points_when_terrain_is_missin
         )
         == 1
     )
+
+
+@pytest.mark.parametrize(
+    ("missing", "code"), [(False, "invalid_provider_schema"), (True, child.NOT_READY)]
+)
+def test_unreadable_terrain_leaves_the_other_points_answer(missing: bool, code: str) -> None:
+    store = recorded_store()
+    recorded = [answer for answer in RECORDED["answers"] if answer["model"] == Model.ICON_GLOBAL]
+    points = [Point(answer["latitude"], answer["longitude"]) for answer in recorded]
+    terrain = "data/copernicus_dem90/static/lat_36.om"
+    if missing:
+        del store.objects[terrain]
+
+    def corrupt(request: httpx.Request) -> httpx.Response:
+        answer = store(request)
+        if not missing and request.url.path == f"/{terrain}":
+            del answer.headers["ETag"]
+        return answer
+
+    with _client(corrupt) as client:
+        good, bad = read_named_runs(client, Model.ICON_GLOBAL, points, ICON_RUN, 73)
+
+    assert good == recorded[0]["payload"]
+    assert isinstance(bad, OpenMeteoError)
+    assert bad.code == code
 
 
 @pytest.mark.parametrize("count", [0, child.MAX_BATCH_POINTS + 1])
