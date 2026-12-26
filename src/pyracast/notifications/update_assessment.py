@@ -33,7 +33,7 @@ from pyracast.plants.models import (
     Plant,
 )
 from pyracast.plants.plan_source import GateWindow, MarketGate
-from pyracast.update_clock import QUALIFIED_ZONES, is_morning, morning_of
+from pyracast.update_clock import QUALIFIED_ZONES, is_refresh_slot, morning_of
 
 from .delivery_ends import MAY_HAVE_ARRIVED, last_told_of_today
 from .models import (
@@ -284,7 +284,7 @@ def _today_key(
         identity.version_id,
         _overlay_key(plant_id, today, zone, at),
         _open_due(identity, zone, at),
-        not is_morning(identity.issue.reference_at),
+        is_refresh_slot(identity.issue.reference_at),
     )
 
 
@@ -316,7 +316,7 @@ def current_assessment_key(
     awaiting_bid_round = (
         window.gate == MarketGate.SALE
         and identity is not None
-        and (not is_morning(identity.issue.reference_at) or (today is not None and today.refresh))
+        and (is_refresh_slot(identity.issue.reference_at) or (today is not None and today.refresh))
         and zone in QUALIFIED_ZONES
         and not bid_round_settled(plant, day, morning_of(at), at)
     )

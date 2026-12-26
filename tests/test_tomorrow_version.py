@@ -1182,7 +1182,7 @@ def test_an_update_whose_recorded_run_is_damaged_takes_the_version_that_does_not
     assert payloads["60"]["model_version"] == BEFORE
 
 
-def test_a_damaged_run_of_weathernext_gives_way_to_the_version_that_does_not_read_it(
+def test_damaged_weathernext_is_skipped_at_the_target_and_fails_in_history(
     plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     _keep_tomorrow(ensemble_run, evening_run, cloud_run)
@@ -1192,7 +1192,10 @@ def test_a_damaged_run_of_weathernext_gives_way_to_the_version_that_does_not_rea
     with caplog.at_level(logging.ERROR):
         run_morning_schedule(plant, monkeypatch)
 
-    assert _versions(plant) == _all(BEFORE)
+    assert _versions(plant) == {**_all(BEFORE), TODAY.isoformat(): NEW}
+    today = _row(plant, TODAY)
+    assert "weathernext" not in today.inputs["centre_runs"]["target"]
+    assert "failed_versions" not in today.diagnostics
     assert list(_tomorrow(plant).diagnostics["failed_versions"]) == [NEW]
     assert f"version={NEW} error_type=" in caplog.text
     assert _rings(plant)

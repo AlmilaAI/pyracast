@@ -268,11 +268,7 @@ def plant_outlook(
                     as_issued=as_issued,
                     extra_pending=extra_pending,
                 ),
-                refresh_state=(
-                    refresh_state(plant, target_date, now)
-                    if refresh_state is not None and chosen.issue is not None
-                    else "none"
-                ),
+                refresh_state="none",
             )
             outlook["assumed_state"] = assumed_state(effective_chosen) if assumed_state else None
             outlook["retrospective"] = None
@@ -307,6 +303,14 @@ def plant_outlook(
         _add_readings(
             outlook, readings(plant, now, target_date, shown, coming=target_date >= today)
         )
+    if (
+        refresh_state
+        and target_date >= today
+        and chosen.issue is not None
+        and not as_issued
+        and not outlook.get("readings_unavailable")
+    ):
+        outlook["refresh_state"] = refresh_state(plant, target_date, now)
     return outlook
 
 

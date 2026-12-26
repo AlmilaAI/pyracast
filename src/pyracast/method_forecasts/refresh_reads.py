@@ -36,9 +36,14 @@ from pyracast.plants.models import (
     PlantRegimeRow,
     ProductionObservation,
 )
-from pyracast.plants.morning_work import SlotStatus, issuable_plant, morning_phase
+from pyracast.plants.morning_work import (
+    SlotStatus,
+    at_a_refresh_slot,
+    issuable_plant,
+    morning_phase,
+)
 from pyracast.plants.plan_source import MarketGate, files_plan, gate_window
-from pyracast.plants.present_version import PRESENT_VERSION, at_the_morning
+from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.stored_data import log_fault
 from pyracast.update_clock import bid_finish_end
 from pyracast.weather_centres.models import CentreRun
@@ -52,7 +57,7 @@ from .inputs import valid_site_facts_queryset
 from .models import MethodSlotJob
 from .refresh import DAY, RefreshPlan, Run, Shown, newer_for_day
 
-_OPEN_STATUSES = (SlotStatus.PENDING, SlotStatus.RETRY, SlotStatus.RUNNING)
+OPEN_STATUSES = (SlotStatus.PENDING, SlotStatus.RETRY, SlotStatus.RUNNING)
 
 
 def newest_shown_issues(
@@ -216,7 +221,7 @@ def attempts(plans: dict[int, RefreshPlan], morning: datetime) -> None:
     ):
         # Preserve ordering across a clock step. The slot never decides freshness.
         plans[pk].slot = max(plans[pk].slot, slot + timedelta(microseconds=1))
-        if status in _OPEN_STATUSES:
+        if status in OPEN_STATUSES:
             plans[pk].active = True
         elif record:
             for digest in record["outcomes"].values():
@@ -345,7 +350,7 @@ def round_rank(morning: datetime, now: datetime) -> db.Case:
     bid: set[int] = set()
     first: set[int] = set()
     if now < bid_finish_end(morning):
-        pending = jobs(morning).filter(status__in=_OPEN_STATUSES)
+        pending = jobs(morning).filter(status__in=OPEN_STATUSES)
         zones = dict(pending.values_list("plant_id", "plant__region__timezone"))
         bid = {
             pk
@@ -367,7 +372,7 @@ def round_rank(morning: datetime, now: datetime) -> db.Case:
         regimes = {row.plant_id: row for row in rows}
         first = {pk for pk in bid if files_plan(zones[pk], regimes.get(pk))}
     return db.Case(
-        db.When(at_the_morning("slot_at"), then=0),
+        db.When(~at_a_refresh_slot(), then=0),
         db.When(plant_id__in=first, then=1),
         db.When(plant_id__in=bid, then=2),
         default=3,

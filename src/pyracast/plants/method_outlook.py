@@ -89,7 +89,8 @@ def issue_figure_source(
 ) -> IssueFigureSource:
     issue_id = 0 if issue.pk is None else issue.pk
     issued_at = issue.slot_at if issue.issued_at is None else issue.issued_at
-    raw = issue.inputs.get("weather_arrived_at") if isinstance(issue.inputs, dict) else None
+    inputs = vars(issue).get("inputs")
+    raw = inputs.get("weather_arrived_at") if isinstance(inputs, dict) else None
     try:
         arrived = datetime.fromisoformat(raw) if raw else None
     except (TypeError, ValueError) as error:

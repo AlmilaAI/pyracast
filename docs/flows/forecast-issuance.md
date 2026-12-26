@@ -1,58 +1,37 @@
 # Issuing the forecast
 
-Each morning `src/pyracast/method_forecasts/` issues [forecasts](../FORECAST_METHOD.md#weather-to-power-chain)
-per plant for today and the following two days.
+Each morning plants receive [forecasts](../FORECAST_METHOD.md#weather-to-power-chain) for today and the next two days.
 
 ## When a morning runs
-- Approved plants need a supported time zone, current-site facts and a layout passing
-  `pyracast.plants.layout.layout_refusal` (fixed arrays with declared azimuth or single-axis arrays,
-  compatible equipment and valid meter cap; unknown equipment is assumed absent). A day is judged and
-  computed with the capacity rows begun by then (`forecast_rows`, `capacity_until`): a planned row stops
-  only its own days.
-- `src/pyracast/method_forecasts/readiness.py` explains a missing or doubtful forecast on the page, in the email,
-  the console and delivery health: before the first live paid issue at the current location and meter
-  point, and for each day whose newest check found production above the declared power or too few counted
-  days. A warned [level](../FORECAST_METHOD.md#versions) still issues.
-- Outside live priority, `reconcile` picks the first [eligible altitude](hosted-weather.md) and starts
-  history 365 days before approval or, if later, plant creation, bounded by production and
-  capacity dates. Moves carry the bounded start and need fresh altitude evidence; administrators can
-  correct both.
-- Fewer than seven counted days add no requests, write refusals at window end and keep catch-ups.
-  Reads show a refusal's counts only when it matches current configuration, capacity and facts.
-- `src/pyracast/method_forecasts/issue.py` picks each day's version
-  [in one order](../FORECAST_METHOD.md#versions). The next version stands in where one fails
-  (`method_version_failed`) or withholds a day (`method_version_withheld`). A level at the limit is stored as `facts_incomplete`,
-  by a catch-up only for a capacity not yet refused.
-  One customer-visible row per plant, slot and day (`methodissue_slot_day_uniq`).
-- `LAYOUT_REFUSALS` stops calculation without retry or [failure alarm](delivery-health-check.md).
-- One morning job per day follows `src/pyracast/update_clock.py`
-  ([mailed plants first](background-processing.md), window before catch-up; moves end
-  it, issues stay; missed checks collapse until local midnight). The window's last look, at 08:50 local,
-  issues with the weather there is, ahead of the [email](forecast-email.md#the-daily-email); catch-up
-  runs half-hourly from 09:25 to 11:55 with the capacity recorded by then, or the morning's once an outage
-  was edited since; a later correction waits for the next morning.
-- All looks of a morning share one `reference_at`. A refresh gets its own reference when
-  scheduled. Each minute `newer_for_day` compares the shown runs and eligible production with
-  the inputs now available for each morning forecast from today through the day after tomorrow.
-  The page shows the latest arrival among the target runs used and the last usable production day.
-  Outage and capacity corrections retain the weather of the forecast they revise.
-- Arrivals gather for 90 seconds of quiet, at most three minutes from the first. The pre-bid
-  round skips gathering if waiting would miss the last safe start. Refreshes stay clear of
-  08:30–09:20 and 12:10–12:25 local and expire at midnight. Outage updates come first, then
-  the pre-bid round until 15:10, then other refreshes. Within the pre-bid round, plants that
-  file plans go first until the sale deadline.
-- The plant lock protects both opening a single job and checking each result against the current
-  forecast at publication. A refresh must advance weather or change usable production. A missing
-  source alone neither triggers nor blocks a refresh. An older run from a shared source blocks a
-  refresh unless the run it replaces was withdrawn. A previous morning never blocks a new one.
-  A retry yields to a forecast from the same morning or later when every shared run is older
-  in the retry. A newer shared run can justify publication even when a correction is withheld.
-  Only runs used in the result are pinned.
-  Meter withdrawals change the same hours in the scan and calculation, starting when both site
-  history and capacity are available. Today can use yesterday's pre-bid
-  WeatherNext run. A terminal job keeps each failed or refused input digest in `check_retry.outcomes`,
-  including the plant's outage and capacity revisions. A refusal or exhausted retry applies only
-  to those inputs.
+- Approved plants need a supported time zone, current facts and an eligible layout
+  (`layout_refusal`). Each day uses capacity already in service. Planned changes block only
+  the affected days. Layout refusals end without retry or [alarm](delivery-health-check.md).
+- Outside live priority, reconciliation selects the first [eligible altitude](hosted-weather.md).
+  History starts 365 days before approval or later creation, bounded by production and capacity.
+  Moves keep that bound and need fresh altitude evidence. Administrators can correct both.
+- `readiness.py` explains missing forecasts, short records and production above declared power.
+  Warnings allow issuance. Fewer than seven counted days add no requests. Refusals at window
+  end allow catch-up and appear only against matching configuration, capacity and facts.
+- `issue.py` tries [versions in order](../FORECAST_METHOD.md#versions) after failure or withholding.
+  A level at the limit gives `facts_incomplete`, during catch-up only for newly refused capacity.
+  Only one customer issue per plant, slot and day can stand.
+- One job follows [customer priority](background-processing.md) and `update_clock.py`.
+  The last window check at 08:50 local uses available weather before the [email](forecast-email.md#the-daily-email).
+  Half-hourly catch-ups from 09:25 through 11:55 use current capacity unless an outage edit
+  requires morning capacity. Missed checks collapse. Moves end the job and keep its issues.
+- Morning checks share one reference. Each minute `newer_for_day` compares shown runs and
+  usable production against stored inputs. The page reports the latest used arrival and last
+  production day. Each refresh gets its own reference.
+- Gather arrivals for 90 seconds of quiet, at most three minutes. Skip gathering at the last safe
+  pre-bid start. Refreshes pause 08:30–09:20 and 12:10–12:25 and expire at midnight. Outages go
+  first, then pre-bid until 15:10, then ordinary refreshes. Plan filers lead pre-bid until sale closes.
+- Under the plant lock, open one refresh and recheck before publishing. Weather must advance or
+  usable production change. Missing sources alone neither trigger nor block. Older shared runs
+  block refreshes unless withdrawn. Yesterday never blocks a morning. A retry yields to a result
+  from this morning or later if every shared run regresses. A shared advance counts even with
+  correction withheld. Pin only used runs. Today may use yesterday's pre-bid WeatherNext.
+  Scan and calculation apply identical meter withdrawals. Terminal jobs remember refused and
+  exhausted inputs including outage and capacity revisions in `check_retry.outcomes`.
 - `of_the_morning` (`src/pyracast/plants/present_version.py`) scores each day, clears the
   missing-tomorrow alarm and sets correction weather (`morning_reference`); pages, downloads,
   copies and updated emails take the newest round.

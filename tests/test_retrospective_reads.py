@@ -38,6 +38,7 @@ ENVELOPE = {
     "last_mail",
     "readings_unavailable",
     "forecast_update",
+    "refresh_state",
     "forecast_reasons",
     "plant_id",
     "date",

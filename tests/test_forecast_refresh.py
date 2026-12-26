@@ -88,6 +88,7 @@ from tests.support.morning_history import (
     seed_weather_history,
 )
 from tests.support.notifications import confirmed_save
+from tests.support.refused_tables import locked
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -769,6 +770,9 @@ def test_api_reports_weather_arrival_and_refresh_state(
     (job,) = _refresh_jobs(plant)
     assert client.get(url, {"date": TOMORROW.isoformat()}).json()["refresh_state"] == "calculating"
     assert client.get(url, {"date": TODAY.isoformat()}).json()["refresh_state"] == "none"
+
+    with locked(CentreRun._meta.db_table):
+        assert client.get(url, {"date": TOMORROW.isoformat()}).json() == before
 
     # Once done, refresh_state returns to "none" and weather_arrived_at reflects the newer run.
     deliver_method_issue(job.pk)

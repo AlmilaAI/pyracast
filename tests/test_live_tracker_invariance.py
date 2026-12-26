@@ -106,6 +106,9 @@ def _normalized_issue(row: MethodIssue, weather_ranks: dict[int, int]) -> dict[s
         assert payload["configuration"]["id"] == row.configuration_id
         payload["configuration"]["id"] = 1
     inputs = json.loads(json.dumps(row.inputs, cls=DjangoJSONEncoder))
+    assert isinstance(inputs.pop("meter_state"), dict)
+    assert inputs.pop("daylight")
+    assert inputs.pop("weather_arrived_at")
     inputs["weather_ids"] = [weather_ranks[pk] for pk in inputs["weather_ids"]]
     inputs["incident_revision_ids"] = list(range(1, len(inputs["incident_revision_ids"]) + 1))
     for target in inputs["target_runs"].values():

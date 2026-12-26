@@ -194,8 +194,6 @@ def reconcile_delivery(
     source = changed or now
     safe = last_safe_dispatch_at(window)
     due = update_due_at(window, source)
-    if due < now <= safe:
-        due = now if (new or parked) else max(due, row.scheduled_for)
     if advanced or row.scheduled_for != due:
         discard_freeze(row)
     row.scheduled_for = due

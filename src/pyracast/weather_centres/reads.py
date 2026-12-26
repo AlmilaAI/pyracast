@@ -69,7 +69,10 @@ def runs_by_day(
         if run.day in chosen:
             continue
         if place is not None:
-            if not covers(run, place):
+            # A gridded history must still decode with its original coverage or fail the version.
+            if (
+                run.day == last or source in (Source.WEATHERNEXT, Source.CLOUD_LAYERS)
+            ) and not covers(run, place):
                 continue
             if run.day == last and not _readable(run, place):
                 if missing is not None:
