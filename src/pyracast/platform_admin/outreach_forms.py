@@ -8,6 +8,7 @@ from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.addresses import plain_address
 from pyracast.outreach.models import OutreachOutcome, OutreachRecipient
+from pyracast.outreach.offer_pdf import refuse_undrawable
 from pyracast.outreach.operations import NewContact, Signature, When
 from pyracast.outreach.wording import one_line, refuse_figures_and_verdicts
 
@@ -174,10 +175,12 @@ class SenderForm(forms.Form):
 
     def clean(self) -> dict[str, Any] | None:
         for field in ("name", "phone", "address", "registration_number"):
-            try:
-                refuse_figures_and_verdicts(self.cleaned_data.get(field, ""))
-            except ValidationError as refusal:
-                self.add_error(field, refusal)
+            text = self.cleaned_data.get(field, "")
+            for check in (refuse_figures_and_verdicts, refuse_undrawable):
+                try:
+                    check(text)
+                except ValidationError as refusal:
+                    self.add_error(field, refusal)
         return super().clean()
 
     def signature(self) -> Signature:

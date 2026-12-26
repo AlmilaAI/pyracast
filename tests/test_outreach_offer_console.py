@@ -14,8 +14,9 @@ from django.utils import timezone
 from pypdf import PdfReader
 
 from pyracast.outreach import queue
-from pyracast.outreach.models import Contact, Offer, OfferState, OutreachMail
+from pyracast.outreach.models import Contact, Offer, OfferState, OutreachMail, SenderDetails
 from pyracast.outreach.people import Firm, team
+from pyracast.platform_admin.outreach_forms import SenderForm
 from pyracast.platform_admin.outreach_offer_forms import LiraField, OfferForm
 from tests.support.api import verified_admin
 from tests.support.offers import SENTENCE, planned_offer, plant_of, typed_firm
@@ -468,3 +469,53 @@ def test_an_offer_that_cannot_hold_is_refused_at_its_field(
     data = FORM | {"submission": str(uuid4()), "plant_name": "Göl GES"} | changes
     form = OfferForm(Firm("Göl Örnek"), data)
     assert list(form.errors) == [field]
+
+
+def test_undrawable_pdf_characters_are_refused_at_the_form(console: Client, firm: Firm) -> None:
+    # Typed plant, legal name and opening refuse characters the PDF font cannot draw.
+    for field, bad, char in (
+        ("plant_name", "Güneş Ⅱ GES", "Ⅱ"),
+        ("legal_name", "Güneş Ⅱ A.Ş.", "Ⅱ"),
+        ("opening", "Hava güzel ☀", "☀"),
+    ):
+        data = FORM | {"submission": str(uuid4()), "plant_name": "Göl GES", field: bad}
+        form = OfferForm(Firm("Göl Örnek"), data)
+        assert list(form.errors) == [field]
+        assert char in str(form.errors[field])
+
+    # A registered plant record with an undrawable character is refused on the plant field.
+    bad_plant = plant_of(firm, "Güneş Ⅱ GES", latitude=38.2)
+    registered = OfferForm(firm, FORM | {"submission": str(uuid4()), "plant": str(bad_plant.pk)})
+    assert list(registered.errors) == ["plant"]
+    assert "Ⅱ" in str(registered.errors["plant"])
+
+    # Sender form refuses undrawable characters on seller fields.
+    sender_form = SenderForm(
+        {
+            "name": "Deniz Ⅱ",
+            "phone": "0500 000 00 00",
+            "address": "Örnek Mah. No: 1",
+            "registration_number": "123",
+        }
+    )
+    assert list(sender_form.errors) == ["name"]
+    assert "Ⅱ" in str(sender_form.errors["name"])
+
+    # An existing seller record with an undrawable character blocks creating an offer.
+    SenderDetails.objects.filter(pk=1).update(name="Deniz Ⅱ")
+    member = team(firm)[0]
+    good_plant = plant_of(firm, "Temiz GES", latitude=38.3)
+    offer_url = f"{reverse('admin:workspace_email_offer')}?firm={firm.tenant_id}&to={member.key}"
+    opened = console.get(offer_url)
+    response = console.post(
+        offer_url,
+        FORM
+        | {
+            "submission": str(uuid4()),
+            "people": opened.context["people"],
+            "plant": str(good_plant.pk),
+        },
+    )
+    assert response.status_code == 400
+    assert "Ⅱ" in response.content.decode()
+    assert not Offer.objects.exists()

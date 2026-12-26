@@ -1,15 +1,21 @@
 import warnings
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
+
+from django.core.exceptions import ValidationError
+from django.utils.translation import gettext as _
 
 from pyracast.outreach.offer_document import OfferDocument, day
 from pyracast.outreach.offer_terms import headed, paragraphs
+from pyracast.outreach.wording import one_line
 
 with warnings.catch_warnings():
     # The lockfile leaves Pillow out (pyproject.toml).
     warnings.filterwarnings("ignore", "Pillow could not be imported")
     from fpdf import FPDF
     from fpdf.enums import MethodReturnValue, XPos, YPos
+    from fpdf.fonts import TTFFont
 
 PACKED = Path(__file__).parent / "offer_files"
 INK, MUTED, DEEP = (23, 47, 42), (92, 109, 101), (9, 56, 58)
@@ -183,3 +189,26 @@ def draw(offer: OfferDocument) -> bytes:
     pages.summary()
     pages.conditions()
     return bytes(pages.output())
+
+
+@cache
+def _drawable() -> frozenset[int]:
+    pdf = FPDF()
+    cmaps: list[frozenset[int]] = []
+    for style, name in (("", "Regular"), ("B", "Bold")):
+        pdf.add_font("Noto", style, PACKED / f"NotoSans-{name}.ttf")
+    for font in pdf.fonts.values():
+        assert isinstance(font, TTFFont)  # noqa: S101 -- only NotoSans TTF fonts are added above.
+        cmaps.append(frozenset(font.cmap))
+    return frozenset.intersection(*cmaps)
+
+
+def refuse_undrawable(text: str) -> None:
+    supported = _drawable()
+    for character in one_line(text):
+        if ord(character) not in supported:
+            raise ValidationError(
+                _("“%(character)s” cannot be printed on the offer PDF. Write it another way."),
+                code="undrawable",
+                params={"character": character},
+            )

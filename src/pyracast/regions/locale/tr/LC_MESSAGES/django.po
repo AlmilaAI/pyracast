@@ -7762,6 +7762,12 @@ msgstr ""
 "İYS, devletin tanıtım e-postası kaydıdır. Sizden istemeyen firmaya yazmadan "
 "önce kaydolun; cezası %(year)s yılında %(amount)s TL’den başlıyor."
 
+#, python-format
+msgid ""
+"“%(character)s” cannot be printed on the offer PDF. Write it another way."
+msgstr ""
+"“%(character)s” karakteri teklif PDF’inde basılamıyor. Başka türlü yazın."
+
 msgid ""
 "“%(figure)s” cannot be typed by hand. Write the sentence without the figure."
 msgstr "“%(figure)s” elle yazılamaz. Cümleyi rakamsız yazın."

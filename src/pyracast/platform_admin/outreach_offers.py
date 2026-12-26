@@ -130,7 +130,12 @@ def new_offer(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         messages.error(request, _("An offer goes to one company. Choose one."))
         return redirect(whom)
     (firm,) = firms
-    form = OfferForm(firm, form_data(request), initial=_initial(firm, timezone.localdate()))
+    form = OfferForm(
+        firm,
+        form_data(request),
+        sender=emails._sender(),
+        initial=_initial(firm, timezone.localdate()),
+    )
 
     def write() -> HttpResponse:
         submission = form.cleaned_data["submission"]
@@ -166,7 +171,7 @@ def edit_offer(
         "price": lira(offer.net_price).removesuffix(" TL"),
         "opening": mail.message,
     }
-    form = OfferForm(firm, form_data(request), initial=initial)
+    form = OfferForm(firm, form_data(request), sender=emails._sender(), initial=initial)
 
     def rewrite() -> HttpResponse:
         offer_operations.rewrite_offer(emails._platform(request), submission, form.terms())
