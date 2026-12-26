@@ -6,10 +6,11 @@ from django.utils import timezone
 from pyracast.outreach.models import Invoice, Offer
 from pyracast.outreach.offer_document import day
 from pyracast.outreach.offer_mail import document_of
+from pyracast.outreach.offers import istanbul_day
 from pyracast.outreach.people import greeting_of_mail
 
 
-def _letter(template: str, offer: Offer, **facts: str) -> str:
+def _letter(template: str, offer: Offer, **facts: object) -> str:
     document = document_of(offer, None, timezone.now())
     return render_to_string(f"offer/{template}.txt", {"offer": document, **facts}).strip()
 
@@ -31,12 +32,14 @@ def confirmation(offer: Offer) -> str:
 
 
 def late_invoice(invoice: Invoice) -> str:
+    offer = invoice.offer
     return _letter(
         "late_invoice",
-        invoice.offer,
-        greeting=_named_greeting(invoice.offer.accepted_by),
+        offer,
+        greeting=_named_greeting(offer.accepted_by),
         invoice=invoice.number,
         due=day(invoice.due_on),
+        continues=offer.covered_until >= istanbul_day(timezone.now()),
     )
 
 

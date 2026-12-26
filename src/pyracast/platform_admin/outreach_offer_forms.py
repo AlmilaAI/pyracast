@@ -15,8 +15,9 @@ from django.utils.safestring import SafeString
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
+from pyracast.outreach import mailbox
 from pyracast.outreach.last_mail import on_trial
-from pyracast.outreach.models import OutreachRecipient
+from pyracast.outreach.models import OutreachRecipient, SenderDetails
 from pyracast.outreach.offer_document import lira
 from pyracast.outreach.offer_operations import (
     Acceptance,
@@ -25,6 +26,7 @@ from pyracast.outreach.offer_operations import (
     OfferTerms,
     plants_of,
 )
+from pyracast.outreach.offer_pdf import refuse_undrawable
 from pyracast.outreach.people import Firm
 from pyracast.outreach.wording import readable, refuse_figures_and_verdicts
 from pyracast.plants.models import Plant
@@ -110,8 +112,15 @@ class OfferForm(forms.Form):
         ),
     )
 
-    def __init__(self, firm: Firm, *args: Any, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        firm: Firm,
+        *args: Any,
+        sender: SenderDetails | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(*args, **kwargs)
+        self._sender = sender
         if firm.tenant_id is None:
             del self.fields["plant"]
         else:
@@ -131,10 +140,25 @@ class OfferForm(forms.Form):
     def clean(self) -> dict[str, Any] | None:
         data = super().clean()
         for field in ("plant_name", "legal_name", "opening"):
+            text = self.cleaned_data.get(field, "")
+            # The opening stands in the mail alone, never on the PDF.
+            checks = (refuse_figures_and_verdicts, refuse_undrawable)
+            for check in checks[:1] if field == "opening" else checks:
+                try:
+                    check(text)
+                except ValidationError as refusal:
+                    self.add_error(field, refusal)
+        if (plant := self.cleaned_data.get("plant")) is not None:
             try:
-                refuse_figures_and_verdicts(self.cleaned_data.get(field, ""))
+                refuse_undrawable(plant.name)
             except ValidationError as refusal:
-                self.add_error(field, refusal)
+                self.add_error("plant", refusal)
+        for text in _seller_texts(self._sender):
+            try:
+                refuse_undrawable(text)
+            except ValidationError as refusal:
+                self.add_error(None, refusal)
+                break
         self._check_days(timezone.localdate())
         return data
 
@@ -170,6 +194,18 @@ class OfferForm(forms.Form):
             valid_until=data["valid_until"],
             opening=data["opening"],
         )
+
+
+def _seller_texts(sender: SenderDetails | None) -> tuple[str, ...]:
+    if sender is None:
+        return (mailbox.address(),)
+    return (
+        sender.name,
+        sender.phone,
+        sender.address,
+        sender.registration_number,
+        mailbox.address(),
+    )
 
 
 class ReminderSendForm(SendForm):

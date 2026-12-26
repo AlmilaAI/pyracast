@@ -598,3 +598,63 @@ def test_overview_and_our_own_mail_lead_to_the_plant(
     text = str(mail.outbox[-1].body)
     assert "Today is the last forecast email: stop, or give more time" in text
     assert "Örnek GES" in text
+
+
+def test_accepting_a_typed_offer_locks_its_single_plant_across_renames(
+    operator: User, firm: Firm
+) -> None:
+    plant = Plant.objects.select_related("region").get()
+    mailed(plant)
+    typed = typed_firm(operator, firm.name.upper())
+    offer = sent_offer(operator, typed)
+    assert offer.plant_id is None
+
+    answer(operator, offer.mail, OfferAnswer.ACCEPTED, TODAY)
+    offer = Offer.objects.get(pk=offer.pk)
+    assert offer.plant_id == plant.pk
+    assert offer.typed_firm_key == ""
+    write_invoice(operator, offer, "PYR-1", TODAY, date(2027, 1, 24))
+    pay(operator, offer, TODAY)
+
+    # Rename the registered plant; stop check and second offers still find the acceptance.
+    Plant.objects.filter(pk=plant.pk).update(name="Yeni Ad GES")
+    Region.objects.filter(pk=plant.region_id).update(name="Yeni Ad GES")
+    plant.refresh_from_db()
+    with pytest.raises(ConflictError, match=offer.number):
+        turn_off_tonight(Platform(operator), plant.region_id, ASKED)
+    with pytest.raises(ConflictError, match=offer.number):
+        plan(operator, write_offer(operator, firm, plant=plant), NOON)
+    with pytest.raises(ConflictError, match=offer.number):
+        plan(operator, write_offer(operator, typed, plant_name="Yeni Ad GES"), NOON)
+
+    # Papers keep the sent plant name and typed-plant copy rules.
+    offer = Offer.objects.select_related("mail", "plant__region").get(pk=offer.pk)
+    doc = document_of(offer, None, NOON)
+    assert (doc.plant_name, doc.reads_plan, doc.mails_the_firm) == ("Örnek GES", False, False)
+
+    # Deleting the plant drops renewal tasks while keeping the sent name on the offer.
+    Region.objects.filter(pk=plant.region_id).update(deleted_at=NOON)
+    assert all(line.task != "renew" for line in waiting(local("2027-11-15 10:00")).lines)
+    Plant.objects.filter(pk=plant.pk).delete()
+    offer.refresh_from_db()
+    assert (offer.plant_id, offer.plant_name) == (None, "Örnek GES")
+    assert all(line.task != "renew" for line in waiting(local("2027-11-15 10:00")).lines)
+
+
+@pytest.mark.parametrize("plant_deleted", [False, True])
+def test_correcting_a_typed_acceptance_restores_its_typed_key(
+    operator: User, firm: Firm, plant_deleted: bool
+) -> None:
+    plant = Plant.objects.select_related("region").get()
+    set_review_status(plant.region, RegionStatus.APPROVED, now=NOON)
+    offer = sent_offer(operator, typed_firm(operator, firm.name.upper()))
+    answer(operator, offer.mail, OfferAnswer.ACCEPTED, TODAY)
+    offer = Offer.objects.get(pk=offer.pk)
+    assert offer.plant_id == plant.pk
+    if plant_deleted:
+        plant.delete()
+
+    answer(operator, offer.mail, OfferAnswer.DECLINED)
+    offer = Offer.objects.get(pk=offer.pk)
+    assert offer.plant_id is None
+    assert offer.typed_firm_key != ""

@@ -232,6 +232,34 @@ def test_a_payer_is_its_workspace_under_every_name_and_no_namesake(
     assert named() == ["", "", ""]
 
 
+def test_other_open_invoices_keep_owners_in_one_workspace_apart(operator: User, firm: Firm) -> None:
+    offers = [
+        accepted_offer(operator, firm, legal_name="Sahip A Enerji A.Ş."),
+        accepted_offer(
+            operator,
+            firm,
+            plant=plant_of(firm, "Second", latitude=40),
+            legal_name="Sahip B Enerji A.Ş.",
+        ),
+        accepted_offer(
+            operator,
+            firm,
+            plant=plant_of(firm, "Third", latitude=41),
+            legal_name="SAHİP A ENERJİ A.Ş.",
+        ),
+    ]
+    for number, offer in enumerate(offers, 1):
+        write_invoice(operator, offer, f"PYR-{number}", TODAY, date(2027, 1, 24))
+
+    lines = [line for line in waiting(local("2027-02-01 10:00")).lines if line.task == "late"]
+    beside = "This company's other open invoices: {}; together 100.800 TL"
+    assert [line.also_open for line in lines] == [
+        beside.format("PYR-3"),
+        "",
+        beside.format("PYR-1"),
+    ]
+
+
 def test_an_offer_without_an_answer_asks_for_a_reminder_and_then_for_a_call(
     operator: User, firm: Firm
 ) -> None:

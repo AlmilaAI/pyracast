@@ -427,6 +427,9 @@ msgid "A refused weather request was accepted again on %(when)s."
 msgstr ""
 "Reddedilen hava verisi isteği %(when)s tarihinde yeniden kabul edildi."
 
+msgid "A reminder goes only to recipients of its offer, in the same role."
+msgstr "Hatırlatma yalnızca teklifin alıcılarına, aynı rolde gider."
+
 msgid ""
 "A reminder is written once, seven days after an offer without an answer."
 msgstr "Hatırlatma bir kez, yanıtsız tekliften yedi gün sonra yazılır."
@@ -3695,6 +3698,12 @@ msgstr "Gitmedi: posta kutusu bağlı değil ya da değişti."
 msgid "Not sent: the offer's last day has passed."
 msgstr "Gitmedi: teklifin süresi doldu."
 
+#, python-format
+msgid ""
+"Not sent: the plant is now named %(name)s. Change the offer and save it "
+"again."
+msgstr "Gitmedi: santralin adı artık %(name)s. Teklifi açıp yeniden kaydedin."
+
 msgid "Not sent: the plant no longer belongs to this company."
 msgstr "Gitmedi: santral artık bu firmanın değil."
 
@@ -6339,6 +6348,9 @@ msgstr "Bedel %(lowest)s ile %(highest)s arasında olmalı."
 msgid "The recipient limit is already %(limit)s."
 msgstr "Alıcı sınırı zaten %(limit)s."
 
+msgid "The refusal changed after you opened this page. Open it again."
+msgstr "Bu sayfayı açtıktan sonra ret kaydı değişti. Sayfayı yeniden açın."
+
 msgid "The refusal was withdrawn."
 msgstr "İstememe kaydı geri alındı."
 
@@ -6817,6 +6829,10 @@ msgstr "Bu santral EPİAŞ'a bağlı değil."
 msgid "This plant is not one of the company's."
 msgstr "Bu santral firmanın santrallerinden biri değil."
 
+#, python-format
+msgid "This plant is now named %(name)s. Change the offer and save it again."
+msgstr "Bu santralin adı artık %(name)s. Teklifi açıp yeniden kaydedin."
+
 msgid ""
 "This plant is on trial: the paid period must start after the offer's last "
 "day, not on %(day)s. Write an offer with a later start."
@@ -6875,6 +6891,10 @@ msgstr ""
 
 msgid "This review decision is unavailable for the current review status."
 msgstr "Bu inceleme kararı güncel inceleme durumu için kullanılamaz."
+
+#, python-format
+msgid "This sentence names offer %(named)s, not %(this)s."
+msgstr "Bu cümle %(this)s değil, %(named)s sayılı teklifi anıyor."
 
 msgid "This took too long. Try again later."
 msgstr "İşlem çok uzun sürdü. Daha sonra tekrar deneyin."
@@ -7751,6 +7771,12 @@ msgid ""
 msgstr ""
 "İYS, devletin tanıtım e-postası kaydıdır. Sizden istemeyen firmaya yazmadan "
 "önce kaydolun; cezası %(year)s yılında %(amount)s TL’den başlıyor."
+
+#, python-format
+msgid ""
+"“%(character)s” cannot be printed on the offer PDF. Write it another way."
+msgstr ""
+"“%(character)s” karakteri teklif PDF’inde basılamıyor. Başka türlü yazın."
 
 msgid ""
 "“%(figure)s” cannot be typed by hand. Write the sentence without the figure."

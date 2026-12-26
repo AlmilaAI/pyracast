@@ -333,6 +333,8 @@ def update_recipients(
             ErrorCode.INVALID_REQUEST, _("This workspace was deleted. Delete the draft instead.")
         )
     validated = validate_addressees(firm_of(mail), addressees, comparison=mail.comparison)
+    if mail.kind == OutreachKind.REMINDER:
+        offers.refuse_foreign_reminder_recipients(mail, validated)
     mail.recipients.all().delete()
     save_recipients(mail, validated)
     mail.held_back = ""
@@ -564,7 +566,14 @@ def _issue_offer(
         ),
     }
     if found := offers.obstacle(mail, planned_at):
-        raise DomainError(ErrorCode.INVALID_REQUEST, messages[found], status=409)
+        reason, detail = found
+        text = (
+            _("This plant is now named %(name)s. Change the offer and save it again.")
+            % {"name": detail}
+            if reason == HeldBack.PLANT_GONE and detail
+            else messages[reason]
+        )
+        raise DomainError(ErrorCode.INVALID_REQUEST, text, status=409)
     if mail.kind == OutreachKind.OFFER:
         offers.issue(mail.offer, offers.istanbul_day(now), seller_of(sender))
 
@@ -637,6 +646,8 @@ def plan_mails(
                 _("%(address)s no longer belongs to the company's people.")
                 % {"address": ", ".join(bad)},
             )
+        if mail.kind == OutreachKind.REMINDER:
+            offers.refuse_foreign_reminder_recipients(mail, recipients_of(mail))
     _refuse_repeated_figures(waiting)
     left = places_left(planned_at)
     if len(waiting) > left:
@@ -794,7 +805,9 @@ def record_note(access: Platform, mail_id: int, note: str) -> None:
 
 
 @transaction.atomic
-def withdraw_refusal(access: Platform, refusal_id: int, note: str) -> MailRefusal:
+def withdraw_refusal(
+    access: Platform, refusal_id: int, note: str, *, refused_at: datetime
+) -> MailRefusal:
     """Keep the refusal in history as withdrawn so the person can be written to again."""
     operator = _operator(access)
     cleaned = one_line(note)
@@ -813,6 +826,11 @@ def withdraw_refusal(access: Platform, refusal_id: int, note: str) -> MailRefusa
     refusal = (
         MailRefusal.objects.select_for_update().select_related("recipient__mail").get(pk=refusal_id)
     )
+    if refusal.refused_at != refused_at:
+        raise ConflictError(
+            ErrorCode.CONFLICT,
+            _("The refusal changed after you opened this page. Open it again."),
+        )
     if refusal.withdrawn_at is None:
         refusal.withdrawn_at = timezone.now()
         refusal.withdrawn_by = operator

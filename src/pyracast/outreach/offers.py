@@ -1,15 +1,17 @@
 """What holds for every offer: its number, the plant and period it takes, and when its mails may
 leave. The worker uses these rules too, so nothing here draws a PDF."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import date, datetime, timedelta
 
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.utils import timezone
 from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
 
+from pyracast.accounts.addresses import plain_address
 from pyracast.accounts.models import Tenant
-from pyracast.errors import ConflictError, ErrorCode
+from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.outreach import departure, mailbox
 from pyracast.outreach.models import (
     COVERED_UNTIL,
@@ -23,14 +25,15 @@ from pyracast.outreach.models import (
     OfferState,
     OutreachKind,
     OutreachMail,
+    OutreachRecipient,
     OutreachStatus,
     RecipientRole,
 )
 from pyracast.outreach.offer_document import Seller
 from pyracast.outreach.offer_terms import TERMS_VERSION
-from pyracast.outreach.people import own_addresses, recipients_of
+from pyracast.outreach.people import Addressee, own_addresses, recipients_of
 from pyracast.outreach.refusals import mail_outcome
-from pyracast.outreach.wording import name_key
+from pyracast.outreach.wording import name_key, one_line
 from pyracast.plants.models import Plant
 from pyracast.regions.models import AuditAction, AuditEvent, Region, active_region
 
@@ -38,6 +41,9 @@ from pyracast.regions.models import AuditAction, AuditEvent, Region, active_regi
 MAIL_BODY = ("mail__message", "mail__text", "mail__html")
 # The last number given by hand before the console gave them.
 _GIVEN_BY_HAND = {2026: 12}
+REMINDER_RECIPIENTS_ERROR = gettext_lazy(
+    "A reminder goes only to recipients of its offer, in the same role."
+)
 
 
 def istanbul_day(moment: datetime) -> date:
@@ -76,21 +82,47 @@ def offer_of(mail: OutreachMail) -> Offer | None:
     return Offer.objects.select_for_update().filter(Q(mail=mail) | Q(reminder=mail)).first()
 
 
-def obstacle(mail: OutreachMail, now: datetime) -> HeldBack | None:
+def offer_recipient_roles(reminder: OutreachMail) -> dict[str, RecipientRole]:
+    """Who got the offer this reminder follows, and in which role."""
+    offer = Offer.objects.select_related("mail").get(reminder=reminder)
+    return {row.address.lower(): RecipientRole(row.role) for row in recipients_of(offer.mail)}
+
+
+def refuse_foreign_reminder_recipients(
+    reminder: OutreachMail, recipients: Sequence[Addressee | OutreachRecipient]
+) -> None:
+    allowed = offer_recipient_roles(reminder)
+    for item in recipients:
+        address = (
+            item.address.lower()
+            if isinstance(item, OutreachRecipient)
+            else plain_address(item.person.address.strip().lower())
+        )
+        if allowed.get(address) != RecipientRole(item.role):
+            raise DomainError(ErrorCode.INVALID_REQUEST, str(REMINDER_RECIPIENTS_ERROR))
+
+
+def obstacle(mail: OutreachMail, now: datetime) -> tuple[HeldBack, str] | None:
     offer = offer_of(mail)
     if offer is None:
         return None
     if offer.last_day < istanbul_day(now):
-        return HeldBack.OFFER_EXPIRED
+        return HeldBack.OFFER_EXPIRED, ""
     if not _plant_is_the_firms(offer, mail):
-        return HeldBack.PLANT_GONE
+        return HeldBack.PLANT_GONE, ""
+    if (
+        mail.kind == OutreachKind.OFFER
+        and offer.plant is not None
+        and (current := one_line(offer.plant.name)) != offer.plant_name
+    ):
+        return HeldBack.PLANT_GONE, current
     # An acceptance must reach the mailbox that the PDF names, also as an answer to the reminder.
     if offer.issued_on is not None and offer.seller_mailbox != mailbox.address():
-        return HeldBack.NOT_CONNECTED
+        return HeldBack.NOT_CONNECTED, ""
     if mail.kind == OutreachKind.REMINDER and (
         offer.state != OfferState.OPEN or mail_outcome(offer.mail)
     ):
-        return HeldBack.OFFER_ANSWERED
+        return HeldBack.OFFER_ANSWERED, ""
     return None
 
 
@@ -101,11 +133,18 @@ def _plant_is_the_firms(offer: Offer, mail: OutreachMail) -> bool:
     return region.tenant_id == mail.tenant_id and region.deleted_at is None
 
 
+def _plant_keys(offer: Offer) -> set[str]:
+    keys = {offer.plant_key}
+    if offer.plant is not None:
+        keys.add(name_key(offer.plant.name))
+    return keys
+
+
 def concern_one_plant(one: Offer, other: Offer) -> bool:
     """The same record or, where a plant was only typed or was removed, the same names."""
     if one.plant_id is not None and other.plant_id is not None:
         return one.plant_id == other.plant_id
-    return one.plant_key == other.plant_key and (
+    return bool(_plant_keys(one) & _plant_keys(other)) and (
         name_key(one.legal_name) == name_key(other.legal_name)
         or name_key(one.mail.firm_name) == name_key(other.mail.firm_name)
     )
@@ -136,17 +175,21 @@ def _ever_approved() -> Q:
     return Q(region__approved_revision__isnull=False) | Q(Exists(approved))
 
 
-def regions_of(offer: Offer) -> list[int]:
+def matching_plants(offer: Offer) -> list[Plant]:
     if offer.plant is not None:
-        return [offer.plant.region_id]
+        return [offer.plant]
     plants = Plant.objects.filter(active_region("region__"), _ever_approved()).select_related(
         "region__tenant"
     )
     return [
-        plant.region_id
+        plant
         for plant in plants
         if name_key(plant.name) == offer.plant_key and _concerns_registered(offer, plant)
     ]
+
+
+def regions_of(offer: Offer) -> list[int]:
+    return [plant.region_id for plant in matching_plants(offer)]
 
 
 def _offers_for(region: Region, offers: QuerySet[Offer]) -> list[Offer]:
@@ -179,7 +222,7 @@ def _of_the_plant(offer: Offer, others: QuerySet[Offer]) -> Iterator[Offer]:
         others.alias(covered_to=COVERED_UNTIL)
         .filter(starts_on__lte=offer.covered_until, covered_to__gte=offer.starts_on)
         .exclude(pk=offer.pk)
-        .select_related("mail")
+        .select_related("mail", "plant")
         .prefetch_related("mail__recipients")
         .defer(*MAIL_BODY)
     )

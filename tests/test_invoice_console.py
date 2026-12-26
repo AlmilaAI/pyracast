@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
 from pyracast.orchestration.restore_hold import hold_after_restore
-from pyracast.outreach import departure, queue
+from pyracast.outreach import departure, offer_letters, queue
 from pyracast.outreach.models import Invoice, Offer, OutreachMail
 from pyracast.outreach.offer_operations import OfferAnswer
 from pyracast.outreach.people import Firm
@@ -183,6 +183,24 @@ def test_a_late_invoice_shows_its_step_and_the_text_to_send(
     assert (
         "PYR-1 sayılı, 24 Ocak 2027 vadeli faturamızın ödemesini hesabımızda göremedik." in page  # noqa: RUF001 -- Turkish copy.
     )
+    assert "Hizmetiniz aynen sürüyor." in page
+
+    # Once the offer ended early (or its period is over), the letter drops that assurance.
+    offer.ended_on = date(2027, 1, 20)
+    offer.end_asked_by = "Ayşe Gök, 20 Ocak"
+    offer.save(update_fields=["ended_on", "end_asked_by"])
+    ended_page = text(console.get(url("offer_answer", offer), headers=TURKISH))
+    assert (
+        "PYR-1 sayılı, 24 Ocak 2027 vadeli faturamızın ödemesini hesabımızda göremedik."  # noqa: RUF001 -- Turkish copy.
+        in ended_page
+    )
+    assert "Hizmetiniz aynen sürüyor." not in ended_page
+
+    offer.ended_on = None
+    offer.end_asked_by = ""
+    offer.save(update_fields=["ended_on", "end_asked_by"])
+    monkeypatch.setattr(timezone, "now", lambda: local("2028-01-15 10:00"))
+    assert "Hizmetiniz aynen sürüyor." not in offer_letters.late_invoice(offer.invoices.get())
 
 
 @pytest.fixture

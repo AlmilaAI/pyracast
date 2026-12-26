@@ -293,8 +293,8 @@ def _obstacle(
         and not mail.comparison.belongs_to(mail.tenant_id)
     ):
         return HeldBack.PLANT_GONE, ""
-    if offer_reason := offers.obstacle(mail, now):
-        return offer_reason, ""
+    if offer_obstacle := offers.obstacle(mail, now):
+        return offer_obstacle
     return None
 
 

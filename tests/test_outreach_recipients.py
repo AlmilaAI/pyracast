@@ -1041,7 +1041,12 @@ def test_offer_reminder_after_recipient_refusals(
         def withdraw(actor: User, refusal: MailRefusal) -> None:
             try:
                 start.wait()
-                operations.withdraw_refusal(Platform(actor), refusal.pk, "Asked for emails again.")
+                operations.withdraw_refusal(
+                    Platform(actor),
+                    refusal.pk,
+                    "Asked for emails again.",
+                    refused_at=refusal.refused_at,
+                )
             finally:
                 connections.close_all()
 
@@ -1053,7 +1058,9 @@ def test_offer_reminder_after_recipient_refusals(
             for future in pending:
                 future.result(timeout=10)
     elif withdrawal != "none":
-        operations.withdraw_refusal(access, first.pk, "Asked for emails again.")
+        operations.withdraw_refusal(
+            access, first.pk, "Asked for emails again.", refused_at=first.refused_at
+        )
 
     later = LEAVES + timedelta(days=8)
     _at(monkeypatch, later)
@@ -2107,16 +2114,27 @@ def test_console_refusal_withdrawal_keeps_history_and_allows_re_refusal(
     console = _console(operator)
     withdraw_url = _url("email_refusal_withdraw", refusal.pk)
     # Blank note is refused (both via view and direct operation call).
-    assert console.post(withdraw_url, {"note": "   "}).status_code == 400
+    assert (
+        console.post(
+            withdraw_url, {"refused_at": refusal.refused_at.isoformat(), "note": "   "}
+        ).status_code
+        == 400
+    )
     with pytest.raises(DomainError):
-        operations.withdraw_refusal(Platform(operator), refusal.pk, "   ")
+        operations.withdraw_refusal(
+            Platform(operator), refusal.pk, "   ", refused_at=refusal.refused_at
+        )
     assert refusals.refused(ayse.email)
 
     # Valid note withdraws the refusal while keeping the row in history; second call is idempotent.
     note_text = "Ayşe telefonda istedi, 26 Aralik"
-    ok = console.post(withdraw_url, {"note": note_text})
+    ok = console.post(
+        withdraw_url, {"refused_at": refusal.refused_at.isoformat(), "note": note_text}
+    )
     assert ok.status_code == 302
-    operations.withdraw_refusal(Platform(operator), refusal.pk, "second note ignored")
+    operations.withdraw_refusal(
+        Platform(operator), refusal.pk, "second note ignored", refused_at=refusal.refused_at
+    )
     assert MailRefusal.objects.count() == 1
     refusal.refresh_from_db()
     assert refusal.withdrawn_at is not None
@@ -2156,6 +2174,58 @@ def test_console_refusal_withdrawal_keeps_history_and_allows_re_refusal(
     reopened = MailRefusal.objects.get(pk=refusal.pk)
     assert reopened.withdrawn_at is None
     assert reopened.withdrawal_note == ""
+
+
+@override_settings(**CONNECTED)
+def test_stale_refusal_withdrawal_page_cannot_clear_a_newer_refusal(
+    operator: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _at(monkeypatch, NOON)
+    firm, ayse = firm_with_team()
+    by_addr = _by_address(firm)
+
+    sub = uuid4()
+    operations.write_drafts(
+        Platform(operator),
+        sub,
+        [Addressee(by_addr[ayse.email], RecipientRole.TO)],
+        "Konu",
+        "Metin.",
+    )
+    (mail,) = plan(operator, sub, NOON)
+    Mailbox.reset()
+    queue.send_outreach_mail(mail.pk, LEAVES)
+    token = token_of(cast(EmailMultiAlternatives, Mailbox.sent[0]))
+
+    refusals.refuse_by_link(token, "", LEAVES)
+    refusal = MailRefusal.objects.get()
+    console = _console(operator)
+    withdraw_url = _url("email_refusal_withdraw", refusal.pk)
+
+    # Two pages opened for the first refusal both carry its moment.
+    first_page = console.get(_url("email_refusals")).content.decode()
+    assert f'name="refused_at" value="{refusal.refused_at.isoformat()}"' in first_page
+    stale_post = {"refused_at": refusal.refused_at.isoformat(), "note": "Asked on phone"}
+
+    # First page withdraws the refusal, then the recipient refuses again.
+    assert console.post(withdraw_url, stale_post).status_code == 302
+    refusals.refuse_by_link(token, "", LEAVES + timedelta(hours=1))
+    refusal.refresh_from_db()
+    assert refusals.refused(ayse.email)
+
+    # Second old page is refused and leaves the newer refusal in place.
+    stale_resp = console.post(withdraw_url, stale_post)
+    assert stale_resp.status_code == 400
+    assert "The refusal changed after you opened this page." in stale_resp.content.decode()
+    assert refusals.refused(ayse.email)
+
+    # A fresh page carrying the newer moment withdraws it.
+    fresh = console.post(
+        withdraw_url,
+        {"refused_at": refusal.refused_at.isoformat(), "note": "Asked again later"},
+    )
+    assert fresh.status_code == 302
+    assert not refusals.refused(ayse.email)
 
 
 def test_inline_contact_form_keeps_the_valid_company_among_malformed_rows(operator: User) -> None:
@@ -2205,3 +2275,177 @@ def test_a_current_forecast_address_receives_company_mail(operator: User) -> Non
     mail.refresh_from_db()
     assert mail.status == OutreachStatus.SENT
     assert [message.to for message in Mailbox.sent] == [[address]]
+
+
+@override_settings(**CONNECTED)
+def test_reminder_recipients_stay_within_the_offer_and_its_roles(
+    operator: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    firm, admin = firm_with_team("Örnek Enerji")
+    plant = _plant_for(_tenant_of(firm))
+    add_contact(operator, firm, "cc@firma.example", name="CC")
+    add_contact(operator, firm, "bcc@firma.example", name="BCC")
+    add_contact(operator, firm, "extra@firma.example", name="Extra")
+    by_addr = _by_address(firm)
+
+    sub = uuid4()
+    offer_operations.write_offer(
+        Platform(operator),
+        sub,
+        [
+            Addressee(by_addr[admin.email], RecipientRole.TO),
+            Addressee(by_addr["cc@firma.example"], RecipientRole.CC),
+            Addressee(by_addr["bcc@firma.example"], RecipientRole.BCC),
+        ],
+        _terms(firm, plant=plant),
+    )
+    (planned,) = plan(operator, sub, NOON)
+    queue.send_outreach_mail(planned.pk, LEAVES)
+
+    week_later = LEAVES + timedelta(days=8)
+    _at(monkeypatch, week_later)
+    rem_sub = offer_operations.write_reminder(Platform(operator), planned.pk)
+    reminder = OutreachMail.objects.get(submission=rem_sub)
+
+    console = _console(operator)
+    edit_url = _url("email_draft_people", rem_sub, reminder.pk)
+    page = console.get(edit_url).content.decode()
+    admin_key = by_addr[admin.email].key
+    bcc_key = by_addr["bcc@firma.example"].key
+    extra_key = by_addr["extra@firma.example"].key
+    assert "extra@firma.example" not in page
+    assert 'name="add_address-0"' not in page
+    assert f'name="role-0-{bcc_key}" value="bcc"' in page
+    assert f'name="role-0-{bcc_key}" value="to"' not in page
+    assert f'name="role-0-{bcc_key}" value="cc"' not in page
+    assert f'name="role-0-{admin_key}" value="to"' in page
+    assert f'name="role-0-{admin_key}" value="cc"' not in page
+
+    company = f"0:firm:{firm.tenant_id}"
+    # Inline adding on a reminder is refused.
+    add_resp = console.post(
+        edit_url,
+        {
+            "company": company,
+            "action": "add:0",
+            "add_address-0": "new@firma.example",
+            "pick-0": [admin_key],
+            f"role-0-{admin_key}": "to",
+        },
+    )
+    assert add_resp.status_code == 400
+    assert not Contact.objects.filter(address="new@firma.example").exists()
+
+    # Promoting Bcc to To or adding another contact is refused on save.
+    promote_resp = console.post(
+        edit_url,
+        {
+            "company": company,
+            "action": "save",
+            "pick-0": [admin_key, bcc_key],
+            f"role-0-{admin_key}": "to",
+            f"role-0-{bcc_key}": "to",
+        },
+    )
+    assert promote_resp.status_code == 400
+    extra_resp = console.post(
+        edit_url,
+        {
+            "company": company,
+            "action": "save",
+            "pick-0": [admin_key, extra_key],
+            f"role-0-{admin_key}": "to",
+            f"role-0-{extra_key}": "to",
+        },
+    )
+    assert extra_resp.status_code == 400
+
+    # Dropping Cc while keeping To and Bcc in their original roles is allowed.
+    drop_cc = console.post(
+        edit_url,
+        {
+            "company": company,
+            "action": "save",
+            "pick-0": [admin_key, bcc_key],
+            f"role-0-{admin_key}": "to",
+            f"role-0-{bcc_key}": "bcc",
+        },
+    )
+    assert drop_cc.status_code == 302
+    assert list(reminder.recipients.order_by("pk").values_list("address", "role")) == [
+        (admin.email, "to"),
+        ("bcc@firma.example", "bcc"),
+    ]
+
+    # Planning also refuses a reminder whose recipients or roles diverged from its offer.
+    reminder.recipients.filter(address="bcc@firma.example").update(role=RecipientRole.TO)
+    with pytest.raises(DomainError, match="recipients of its offer"):
+        plan(operator, rem_sub, week_later)
+    reminder.recipients.filter(address="bcc@firma.example").update(role=RecipientRole.BCC)
+    OutreachRecipient.objects.create(
+        mail=reminder,
+        role=RecipientRole.CC,
+        contact=by_addr["extra@firma.example"].contact,
+        name="Extra",
+        address="extra@firma.example",
+    )
+    with pytest.raises(DomainError, match="recipients of its offer"):
+        plan(operator, rem_sub, week_later)
+
+
+@override_settings(**CONNECTED)
+def test_adding_an_already_chosen_contact_keeps_its_role(operator: User) -> None:
+    firm, admin = firm_with_team("Örnek Enerji")
+    add_contact(operator, firm, "bcc@firma.example", name="Gizli")
+    plant = _plant_for(_tenant_of(firm))
+    schedule = ReminderSchedule.objects.create(region=plant.region, effective_from=NOON)
+    forecast_addr = "plan@firma.example"
+    ReminderRecipient.objects.create(
+        schedule=schedule, address=forecast_addr, key=recipient_key(forecast_addr)
+    )
+    by_addr = _by_address(firm)
+    admin_key = by_addr[admin.email].key
+    bcc_key = by_addr["bcc@firma.example"].key
+    forecast_key = by_addr[forecast_addr].key
+
+    console = _console(operator)
+    company = f"0:firm:{firm.tenant_id}"
+    # Re-adding an already-selected Bcc contact preserves its Bcc role.
+    added = console.post(
+        _url("email_people"),
+        {
+            "company": company,
+            "action": "add:0",
+            "add_address-0": "bcc@firma.example",
+            "pick-0": [admin_key, bcc_key, forecast_key],
+            f"role-0-{admin_key}": "to",
+            f"role-0-{bcc_key}": "bcc",
+            f"role-0-{forecast_key}": "bcc",
+        },
+        follow=True,
+    )
+    (group,) = added.context["groups"]
+    by_key = {opt.person.key: opt for opt in group.all_options}
+    assert (by_key[bcc_key].checked, by_key[bcc_key].role) == (True, "bcc")
+
+    # Promoting a selected Bcc forecast recipient to a contact also preserves Bcc.
+    promoted = console.post(
+        _url("email_people"),
+        {
+            "company": company,
+            "action": "add:0",
+            "add_address-0": forecast_addr,
+            "pick-0": [admin_key, bcc_key, forecast_key],
+            f"role-0-{admin_key}": "to",
+            f"role-0-{bcc_key}": "bcc",
+            f"role-0-{forecast_key}": "bcc",
+        },
+        follow=True,
+    )
+    (group,) = promoted.context["groups"]
+    by_email = {opt.person.address: opt for opt in group.all_options}
+    assert (by_email[forecast_addr].checked, by_email[forecast_addr].role) == (True, "bcc")
+    assert (by_email["bcc@firma.example"].checked, by_email["bcc@firma.example"].role) == (
+        True,
+        "bcc",
+    )

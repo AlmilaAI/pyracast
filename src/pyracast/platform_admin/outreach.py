@@ -28,7 +28,7 @@ from pyracast.accounts.models import Tenant
 from pyracast.accounts.security import holds_passkey
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.errors import DomainError
-from pyracast.outreach import departure, mailbox, operations
+from pyracast.outreach import departure, mailbox, offers, operations
 from pyracast.outreach.comparisons import comparable_plants, last_month_of, uses_us
 from pyracast.outreach.composition import address_source
 from pyracast.outreach.models import (
@@ -234,6 +234,10 @@ class MailRow:
     def reason(self) -> str:
         if not self.mail.held_back:
             return ""
+        if self.mail.held_back == HeldBack.PLANT_GONE and self.mail.held_back_detail:
+            return _(
+                "Not sent: the plant is now named %(name)s. Change the offer and save it again."
+            ) % {"name": self.mail.held_back_detail}
         base = str(HELD_BACK[self.mail.held_back])
         if self.mail.held_back_detail:
             return f"{base} ({self.mail.held_back_detail})"
@@ -462,6 +466,7 @@ class PeopleOfFirm:
     own: list[PersonOption]
     add_form: ContactForm
     unchecked: list[Contact]
+    fixed_roles: bool = False
 
     @property
     def has_company_people(self) -> bool:
@@ -486,15 +491,25 @@ def _selection_summary(groups: Sequence[PeopleOfFirm]) -> str:
     )
 
 
-def _options(people: Sequence[Person], selected: Mapping[str, RecipientRole]) -> list[PersonOption]:
+def _options(
+    people: Sequence[Person],
+    selected: Mapping[str, RecipientRole],
+    *,
+    fixed_roles: Mapping[str, RecipientRole] | None = None,
+) -> list[PersonOption]:
     return [
         PersonOption(
             person,
             checked=(picked_role := None if person.refused else selected.get(person.key))
             is not None,
-            role=(picked_role or (RecipientRole.CC if person.own else RecipientRole.TO)).value,
+            role=(
+                fixed_roles[person.address]
+                if fixed_roles is not None
+                else picked_role or (RecipientRole.CC if person.own else RecipientRole.TO)
+            ).value,
         )
         for person in people
+        if fixed_roles is None or person.address in fixed_roles
     ]
 
 
@@ -503,24 +518,30 @@ def _group(
     firm: Firm,
     selected: Mapping[str, RecipientRole],
     add_form: ContactForm | None = None,
+    *,
+    fixed_roles: Mapping[str, RecipientRole] | None = None,
 ) -> PeopleOfFirm:
     everyone = offered(firm)
     form = add_form or ContactForm()
     by_plant: dict[str, list[PersonOption]] = {}
-    for option in _options(everyone.forecast, selected):
+    for option in _options(everyone.forecast, selected, fixed_roles=fixed_roles):
         by_plant.setdefault(option.person.plant_name, []).append(option)
+    contacts = _options(everyone.contacts, selected, fixed_roles=fixed_roles)
     return PeopleOfFirm(
         index=index,
         firm=firm,
         token=firm_token(firm),
-        team=_options(everyone.team, selected),
+        team=_options(everyone.team, selected, fixed_roles=fixed_roles),
         forecast_groups=list(by_plant.items()),
-        contacts=_options(everyone.contacts, selected),
-        own=_options(everyone.own, selected),
+        contacts=contacts,
+        own=_options(everyone.own, selected, fixed_roles=fixed_roles),
         add_form=form,
         unchecked=[
-            person.contact for person in everyone.contacts if person.contact and _unchecked(person)
+            option.person.contact
+            for option in contacts
+            if option.person.contact and _unchecked(option.person)
         ],
+        fixed_roles=fixed_roles is not None,
     )
 
 
@@ -584,12 +605,21 @@ def _save_inline_contact(
     roles: dict[str, RecipientRole],
 ) -> ContactForm | None:
     if form.is_valid():
+        chosen = next(
+            (
+                person
+                for person in offered(firm).everyone
+                if person.address == form.cleaned_data["address"] and person.key in roles
+            ),
+            None,
+        )
         try:
             contact = operations.add_contact(_platform(request), firm, form.entry())
         except DomainError as refusal:
             form.add_error(refusal.field, refusal.messages)
         else:
-            roles[f"contact-{contact.pk}"] = RecipientRole.TO
+            role = roles.pop(chosen.key) if chosen is not None else RecipientRole.TO
+            roles[f"contact-{contact.pk}"] = role
             messages.success(
                 request, _("%(name)s added.") % {"name": contact.name or contact.address}
             )
@@ -970,13 +1000,19 @@ def edit_recipients(
     errors: list[str] = []
     add_form: ContactForm | None = None
     selected = initial_roles
+    reminder_roles = (
+        offers.offer_recipient_roles(mail) if mail.kind == OutreachKind.REMINDER else None
+    )
 
     if request.method == "POST":
         action = request.POST.get("action", "save")
         posted = _posted_firms(request)
         selected = posted[0][1] if posted else {}
         if action == "add:0":
-            add_form = _save_inline_contact(request, firm, _add_form_for(request, 0), selected)
+            if reminder_roles is not None:
+                errors = [str(offers.REMINDER_RECIPIENTS_ERROR)]
+            else:
+                add_form = _save_inline_contact(request, firm, _add_form_for(request, 0), selected)
         else:
             errors = _validate_step1([(firm, selected)])
             if not errors:
@@ -991,7 +1027,7 @@ def edit_recipients(
                     messages.success(request, _("Recipients updated."))
                     return redirect("admin:workspace_email_look", submission=submission)
 
-    group = _group(0, firm, selected, add_form)
+    group = _group(0, firm, selected, add_form, fixed_roles=reminder_roles)
     return site.workspace_response(
         request,
         SECTION,
@@ -1388,7 +1424,9 @@ def _refusals_response(
             departure.workday_after(refused_on, REFUSAL_REPORT_WORKDAYS)
             if refusal.withdrawn_at is None and registered_on and refused_on >= registered_on
             else None,
-            failed_form if refusal.pk == failed_id else RefusalWithdrawalForm(),
+            failed_form
+            if refusal.pk == failed_id
+            else RefusalWithdrawalForm(initial={"refused_at": refusal.refused_at.isoformat()}),
             refusal.pk == failed_id,
         )
         for refusal in page
@@ -1415,10 +1453,19 @@ def withdraw_refusal(
 ) -> HttpResponse:
     get_object_or_404(MailRefusal, pk=refusal_id)
     form = RefusalWithdrawalForm(request.POST)
-    if form.is_valid():
-        operations.withdraw_refusal(_platform(request), refusal_id, form.cleaned_data["note"])
+
+    def withdraw() -> HttpResponse:
+        operations.withdraw_refusal(
+            _platform(request),
+            refusal_id,
+            form.cleaned_data["note"],
+            refused_at=form.cleaned_data["refused_at"],
+        )
         messages.success(request, _("The refusal was withdrawn."))
         return redirect("admin:workspace_email_refusals")
+
+    if response := submitted(request, form, withdraw):
+        return response
     return _refusals_response(
         request, site=site, failed_id=refusal_id, failed_form=form, status=400
     )

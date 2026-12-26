@@ -130,7 +130,12 @@ def new_offer(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
         messages.error(request, _("An offer goes to one company. Choose one."))
         return redirect(whom)
     (firm,) = firms
-    form = OfferForm(firm, form_data(request), initial=_initial(firm, timezone.localdate()))
+    form = OfferForm(
+        firm,
+        form_data(request),
+        sender=emails._sender(),
+        initial=_initial(firm, timezone.localdate()),
+    )
 
     def write() -> HttpResponse:
         submission = form.cleaned_data["submission"]
@@ -166,7 +171,7 @@ def edit_offer(
         "price": lira(offer.net_price).removesuffix(" TL"),
         "opening": mail.message,
     }
-    form = OfferForm(firm, form_data(request), initial=initial)
+    form = OfferForm(firm, form_data(request), sender=emails._sender(), initial=initial)
 
     def rewrite() -> HttpResponse:
         offer_operations.rewrite_offer(emails._platform(request), submission, form.terms())
@@ -288,6 +293,7 @@ def offer_response(
     """The offer's page, with the form that was refused, if any."""
     mail, firm = offer.mail, firm_of(offer.mail)
     row = emails._rows([mail])[0]
+    confirmation_to = [person for person in row.to if person.address not in row.refused]
     form = form or _answer_form(offer)
     return site.workspace_response(
         request,
@@ -295,8 +301,9 @@ def offer_response(
         _("Offer %(number)s") % {"number": offer.number},
         {
             "row": row,
+            "confirmation_to": confirmation_to,
             "acceptor_in_to": any(
-                person.name == offer.accepted_by for person in row.to if person.name
+                person.name == offer.accepted_by for person in confirmation_to if person.name
             ),
             "offer": OfferRow(offer, timezone.now()),
             "firm": firm,
