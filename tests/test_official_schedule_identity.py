@@ -151,12 +151,6 @@ OVERLAP_TEXT = {
         "tarihi seçin veya hatal\u0131 eşlemeyi iptal edin."
     ),
 }
-AS_ISSUED_VARIANTS = (
-    "settlement_all_hours",
-    "settlement_without_outages",
-    "provisional_all_hours",
-    "provisional_without_outages",
-)
 
 
 class DatedCatalog(EpiasClient):
@@ -2025,12 +2019,11 @@ def test_contradicted_manual_link_without_company_plan_is_blank_across_api_workb
             wb.close()
 
     fresh_plant = Plant.objects.select_related("region").get(pk=read.plant.pk)
-    report = as_issued_report(fresh_plant, d0, d1, NOW)
-    by_report_day = {item.day: item for item in report.days}
-    for key in AS_ISSUED_VARIANTS:
-        assert by_report_day[d0].variants[key].plan_mwh is not None
-        assert by_report_day[d1].variants[key].plan_mwh is None
-        assert "plan" in by_report_day[d1].variants[key].missing
+    kept = as_issued_report(fresh_plant, d0, d0, NOW).decisions["12:30"]
+    revoked = as_issued_report(fresh_plant, d1, d1, NOW).decisions["12:30"]
+    assert kept.kgup.hours == kept.forecast.hours > 0
+    assert revoked.forecast.hours > 0
+    assert revoked.kgup.hours == 0
 
     assert OfficialScheduleSnapshot.objects.filter(mapping=mapping, target_date=d1).count() == 1
     assert OfficialScheduleHour.objects.filter(snapshot__mapping=mapping).count() == 24

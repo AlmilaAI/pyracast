@@ -134,11 +134,13 @@ def usable_hourly_figure(
 
 
 def issued_hourly_forecast(
-    issue: MethodIssue, *, context: str
+    issue: MethodIssue, *, context: str, version: MethodIssueVersion | None = None
 ) -> dict[tuple[datetime, datetime], float]:
     try:
         return usable_hourly_figure(
-            comparison_figure(issue, context=context, resolution_minutes=60).intervals
+            comparison_figure(
+                issue, context=context, resolution_minutes=60, version=version
+            ).intervals
         )
     except CALCULATION_FAULTS as error:
         log_fault("plant", issue.plant_id, issue.target_date, context, error)

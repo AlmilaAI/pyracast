@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from datetime import date
 from typing import Any
 
@@ -8,7 +9,7 @@ from pyracast.db import read_snapshot
 from pyracast.operator_commands import active_plant, operator
 
 from ...as_issued_reads import as_issued_report
-from ...as_issued_scores import report_fields, report_text
+from ...as_issued_scores import report_text
 from ...assemble import canonical_json
 from ...operator import require_market_zone, require_past_days, require_span
 
@@ -39,5 +40,5 @@ class Command(BaseCommand):
             require_past_days(last, plant, now)
             report = as_issued_report(plant, first, last, now)
         self.stdout.write(
-            canonical_json(report_fields(report)) if options["json"] else report_text(report)
+            canonical_json(asdict(report)) if options["json"] else report_text(report)
         )

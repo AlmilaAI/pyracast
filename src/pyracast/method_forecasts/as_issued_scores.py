@@ -1,15 +1,14 @@
 from collections import Counter
-from collections.abc import Callable, Container, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
-from datetime import UTC, date, datetime
+from collections.abc import Container, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from math import isfinite
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Literal
 
 from pyracast.plants.compared_hours import energy_difference, rounded_mean, rounded_sum
 
-if TYPE_CHECKING:
-    from _typeshed import DataclassInstance
+from .hourly_errors import HourlyErrors, round4
 
 type Series = Literal["forecast", "meter", "plan"]
 type Meter = Literal["settlement", "provisional"]
@@ -18,7 +17,6 @@ type LeftOutReason = Literal["outage", "curtailed", "false_zero"]
 type LeftOutCounts = Mapping[str, Mapping[LeftOutReason, int]]
 
 _TENTH = Decimal("0.1")
-_PLAN_SOURCE_NAMES: dict[PlanSource, str] = {"epias_first_kgup": "First KGÜP"}
 _LEFT_OUT_NAMES: dict[LeftOutReason, str] = {
     "outage": "outage",
     "curtailed": "curtailed",
@@ -138,22 +136,6 @@ class VariantSummary:
     days_without_hours: int
 
 
-@dataclass(frozen=True, slots=True)
-class AsIssuedReport:
-    plant_id: int
-    first_day: date
-    last_day: date
-    decision_rule: str
-    plan_source: PlanSource
-    read_at: datetime
-    days_in_span: int
-    missed_days: tuple[date, ...]
-    missed_count: int
-    days: tuple[DayScore, ...]
-    summary: Mapping[str, VariantSummary]
-    hours_left_out: LeftOutCounts
-
-
 def count_left_out(evidence: Sequence[tuple[MeteredHours, Container[datetime]]]) -> LeftOutCounts:
     """The hours with a reading and a forecast that each variant leaves out, by their reason; a
     variant that leaves none out is absent."""
@@ -178,13 +160,6 @@ def left_out_lines(counts: LeftOutCounts, variant: Variant) -> list[str]:
         f"{reasons[reason]} {name}" for reason, name in _LEFT_OUT_NAMES.items() if reason in reasons
     )
     return [f"Hours left out: {named}"]
-
-
-def report_fields(report: DataclassInstance) -> dict[str, Any]:
-    fields = asdict(report)
-    if not fields["hours_left_out"]:
-        del fields["hours_left_out"]
-    return fields
 
 
 def energy_over(hours: Sequence[datetime], values: Mapping[datetime, float]) -> float | None:
@@ -278,151 +253,206 @@ def summarise_variant(scores: Sequence[VariantScore]) -> VariantSummary:
     )
 
 
-def summarise(days: Sequence[DayScore]) -> dict[str, VariantSummary]:
-    return {
-        variant.key: summarise_variant([day.variants[variant.key] for day in days])
-        for variant in VARIANTS
-    }
+TOLERANCE = Decimal("0.08")
+_CLEAN = {variant.meter: variant for variant in VARIANTS if variant.without_outages}
+type MissingDay = Literal[
+    "recalculated",
+    "no_live_forecast",
+    "provisional_forecast",
+    "unusable_forecast",
+    "no_comparable_hours",
+]
 
 
-def span_report(
-    *,
-    plant_id: int,
-    decision_rule: str,
-    plan_source: PlanSource,
-    read_at: datetime,
-    evidence: Sequence[DayEvidence],
-) -> AsIssuedReport:
-    days = tuple(score_day(day) for day in evidence)
-    missed = tuple(day.day for day in days if day.issue is None)
-    return AsIssuedReport(
-        plant_id=plant_id,
-        first_day=evidence[0].day,
-        last_day=evidence[-1].day,
-        decision_rule=decision_rule,
-        plan_source=plan_source,
-        read_at=read_at,
-        days_in_span=len(days),
-        missed_days=missed,
-        missed_count=len(missed),
-        days=days,
-        summary=summarise(days),
-        hours_left_out=count_left_out([(day, day.forecast) for day in evidence]),
+@dataclass(frozen=True, slots=True)
+class DecisionDay:
+    evidence: DayEvidence
+    available_at: datetime | None
+    missing_issue: MissingDay = "no_live_forecast"
+
+
+@dataclass(frozen=True, slots=True)
+class HourlyFigures:
+    mae_mwh: float
+    mae_percent: float | None
+    bias_mwh: float
+    outside_percent: float
+
+
+@dataclass(frozen=True, slots=True)
+class HourlySample:
+    hours: int
+    days: int
+    forecast: HourlyFigures | None
+    reference: HourlyFigures | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionScore:
+    forecast: HourlySample
+    kgup: HourlySample
+    missing_days: Mapping[str, MissingDay]
+    hours_left_out: Mapping[LeftOutReason, int]
+    newer_days: int = 0
+    refresh: HourlySample | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AsIssuedReport:
+    plant_id: int
+    first_day: date
+    last_day: date
+    read_at: datetime
+    decisions: Mapping[str, DecisionScore]
+    plan_source: PlanSource = "epias_first_kgup"
+
+
+@dataclass(frozen=True, slots=True)
+class ScoredHour:
+    day: date
+    hour: datetime
+    forecast: Decimal
+    meter: Decimal
+
+
+def _sample_hours(
+    hours: Sequence[ScoredHour], reference: Mapping[date, Mapping[datetime, float]] | None = None
+) -> HourlySample:
+    forecast, baseline = HourlyErrors(), HourlyErrors()
+    days: set[date] = set()
+    for row in hours:
+        if reference is not None:
+            value = reference.get(row.day, {}).get(row.hour)
+            if value is None or not isfinite(value):
+                continue
+            baseline.add(Decimal(str(value)), row.meter, TOLERANCE)
+        forecast.add(row.forecast, row.meter, TOLERANCE)
+        days.add(row.day)
+    return HourlySample(
+        forecast.hours, len(days), _hourly_figures(forecast), _hourly_figures(baseline)
     )
 
 
-_COLUMNS = (
-    ("day", 11),
-    ("hours", 5),
-    ("issue", 6),
-    ("issued (UTC)", 17),
-    ("forecast", 9),
-    ("meter", 8),
-    ("error", 7),
-    ("|error|", 8),
-    ("plan", 7),
-    ("plan error", 0),
-)
-
-
-def _row(cells: Sequence[str]) -> str:
-    return " ".join(
-        cell.ljust(width) for cell, (_, width) in zip(cells, _COLUMNS, strict=True)
-    ).rstrip()
-
-
-def _mwh(value: float | None) -> str:
-    return "-" if value is None else f"{value:.2f}"
-
-
-def _signed(value: float | None) -> str:
-    return "-" if value is None else f"{value:+.2f}"
-
-
-def _day_row(day: DayScore, score: VariantScore) -> str:
-    def energy(value: float | None) -> str:
-        if score.hours == 0:
-            return "-"
-        return "missing" if value is None else f"{value:.2f}"
-
-    issue = day.issue
-    return _row(
-        (
-            day.day.isoformat(),
-            str(score.hours),
-            "-" if issue is None else str(issue.id),
-            "-" if issue is None else f"{issue.issued_at.astimezone(UTC):%Y-%m-%d %H:%M}",
-            energy(score.forecast_mwh),
-            energy(score.meter_mwh),
-            _signed(score.forecast_error_mwh),
-            _mwh(score.forecast_absolute_error_mwh),
-            energy(score.plan_mwh),
-            _signed(score.plan_error_mwh),
-        )
+def _hourly_figures(errors: HourlyErrors) -> HourlyFigures | None:
+    if not errors.hours:
+        return None
+    return HourlyFigures(
+        round4(errors.mean_absolute),
+        round4(100 * errors.absolute / errors.metered) if errors.metered > 0 else None,
+        round4(errors.mean_signed),
+        round4(Decimal(100 * errors.outside) / errors.hours),
     )
 
 
-def _days(count: int) -> str:
-    return f"{count} day" if count == 1 else f"{count} days"
+def _scored_readings(day: DayEvidence, exclusions: Counter[LeftOutReason]) -> list[ScoredHour]:
+    rows = []
+    for hour in day.scored_hours:
+        if (forecast := day.forecast.get(hour)) is None:
+            continue
+        variant = _CLEAN["settlement" if hour in day.settlement else "provisional"]
+        reading = day.meter(variant).get(hour)
+        if reading is None or not isfinite(reading):
+            continue
+        if (reason := day.left_out_as(hour, variant)) is not None:
+            exclusions[reason] += 1
+        else:
+            rows.append(ScoredHour(day.day, hour, Decimal(str(forecast)), Decimal(str(reading))))
+    return rows
 
 
-def _figure(
-    value: float | None, percent: float | None, render: Callable[[float | None], str]
-) -> str:
-    share = "(-)" if percent is None else f"({percent:.1f} %)"
-    return f"{render(value)} MWh {share}"
-
-
-def _errors(errors: DailyErrors) -> str:
-    mae = _figure(errors.daily_mae_mwh, errors.daily_mae_percent, _mwh)
-    bias = _figure(errors.daily_bias_mwh, errors.daily_bias_percent, _signed)
-    return f"daily MAE {mae}, daily bias {bias}"
-
-
-def _summary_lines(summary: VariantSummary) -> list[str]:
-    scored, paired = summary.scored, summary.paired
-    lines = [
-        f"Forecast: {_days(scored.days)}, {_errors(scored.forecast)}, "
-        f"mean metered day {_mwh(scored.mean_metered_mwh)} MWh"
-        if scored.days
-        else "Forecast: no day with the forecast and this meter."
-    ]
-    if paired.days and paired.plan is not None:
-        lines.append(
-            f"Forecast and plan on the same {_days(paired.days)}: "
-            f"forecast {_errors(paired.forecast)}; plan {_errors(paired.plan)}; "
-            f"mean metered day {_mwh(paired.mean_metered_mwh)} MWh"
-        )
-    else:
-        lines.append("Forecast and plan: no day with the forecast, the plan and this meter.")
-    lines.append(
-        f"Days without this meter: {summary.days_without_meter} · "
-        f"days with no hour to score: {summary.days_without_hours}"
+def score_decision(
+    days: Sequence[DecisionDay], morning: Sequence[DecisionDay] | None = None
+) -> DecisionScore:
+    hours: list[ScoredHour] = []
+    missing = {}
+    exclusions: Counter[LeftOutReason] = Counter()
+    for row in days:
+        day = row.evidence
+        scored = _scored_readings(day, exclusions)
+        hours.extend(scored)
+        if not scored:
+            missing[day.day.isoformat()] = (
+                row.missing_issue
+                if day.issue is None
+                else "no_comparable_hours"
+                if day.forecast
+                else "unusable_forecast"
+            )
+    refreshed = (
+        {
+            row.evidence.day: before.evidence.forecast
+            for row, before in zip(days, morning, strict=True)
+            if row.available_at is not None
+            and before.available_at is not None
+            and row.available_at > before.available_at
+        }
+        if morning is not None
+        else {}
     )
-    return lines
+    return DecisionScore(
+        _sample_hours(hours),
+        _sample_hours(hours, {row.evidence.day: row.evidence.plan or {} for row in days}),
+        missing,
+        dict(exclusions),
+        len(refreshed),
+        _sample_hours(hours, refreshed) if morning is not None else None,
+    )
 
 
-def _section(report: AsIssuedReport, variant: Variant) -> list[str]:
-    return [
-        "",
-        variant.title,
-        _row([name for name, _ in _COLUMNS]),
-        *(_day_row(day, day.variants[variant.key]) for day in report.days),
-        *_summary_lines(report.summary[variant.key]),
-        *left_out_lines(report.hours_left_out, variant),
-    ]
+def _figures(value: HourlyFigures | None) -> str:
+    if value is None:
+        return "-"
+    share = "-" if value.mae_percent is None else f"{value.mae_percent:g}%"
+    return (
+        f"MAE {value.mae_mwh:g} MWh ({share}), "
+        f"bias {value.bias_mwh:+g} MWh, outside 8% {value.outside_percent:g}%"
+    )
 
 
 def report_text(report: AsIssuedReport) -> str:
-    missed = ", ".join(day.isoformat() for day in report.missed_days) or "-"
-    plan = _PLAN_SOURCE_NAMES[report.plan_source]
     lines = [
-        f"Day-ahead accuracy as issued · plant {report.plant_id} · "
-        f"{report.first_day.isoformat()} to {report.last_day.isoformat()}",
-        f"Decision time: {report.decision_rule} · plan: {plan} · "
-        f"read at {report.read_at.isoformat()}",
-        f"Missed days ({report.missed_count}): {missed}",
+        f"Day-ahead accuracy · plant {report.plant_id} · {report.first_day} to {report.last_day} · "
+        "prior day in Europe/Istanbul",
     ]
-    for variant in VARIANTS:
-        lines.extend(_section(report, variant))
+    for clock, score in report.decisions.items():
+        forecast, kgup = score.forecast, score.kgup
+        line = (
+            f"{clock} · {forecast.hours} h / {forecast.days} d · {len(score.missing_days)} missing"
+        )
+        lines.append(f"{line} · forecast {_figures(forecast.forecast)}")
+        if kgup.hours:
+            paired = (
+                f" · forecast {_figures(kgup.forecast)}" if kgup.hours != forecast.hours else ""
+            )
+            lines.append(
+                f"  First KGÜP · {kgup.hours} h / {kgup.days} d · "
+                f"{_figures(kgup.reference)}{paired}"
+            )
+        else:
+            lines.append("  First KGÜP · no paired hours")
+        if (refresh := score.refresh) is not None:
+            line = f"  Refresh · {score.newer_days} newer d · {refresh.hours} paired h"
+            if refresh.reference is not None and refresh.forecast is not None:
+                line += (
+                    f" / {refresh.days} d · MAE {refresh.reference.mae_mwh:g} → "
+                    f"{refresh.forecast.mae_mwh:g} MWh"
+                )
+            lines.append(line)
+        if score.missing_days:
+            lines.append(
+                "  Missing · "
+                + ", ".join(
+                    f"{day} ({reason.replace('_', ' ')})"
+                    for day, reason in score.missing_days.items()
+                )
+            )
+        if score.hours_left_out:
+            lines.append(
+                "  Hours left out · "
+                + ", ".join(
+                    f"{score.hours_left_out[reason]} {name}"
+                    for reason, name in _LEFT_OUT_NAMES.items()
+                    if reason in score.hours_left_out
+                )
+            )
     return "\n".join(lines)

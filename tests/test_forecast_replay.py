@@ -4,7 +4,6 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from io import StringIO
 from typing import TYPE_CHECKING, Any, cast
 
 import httpx
@@ -95,10 +94,23 @@ def recorded_morning(replay: ReplayPlant, **candidate: Any) -> None:
     replay.at(READ_AT)
 
 
-def accuracy(replay: ReplayPlant, first: date, last: date) -> dict[str, Any]:
-    out = StringIO()
-    call_command("day_ahead_accuracy", *replay.arguments(first, last), "--json", stdout=out)
-    return dict(json.loads(out.getvalue()))
+def recorded_score(replay: ReplayPlant, day: date) -> dict[str, Any]:
+    from dataclasses import asdict
+
+    from pyracast.method_forecasts.as_issued_reads import (
+        counted_figure,
+        counted_issue,
+        day_evidence,
+        span_truth,
+    )
+    from pyracast.method_forecasts.as_issued_scores import score_day
+    from pyracast.method_forecasts.assemble import canonical_json
+    from pyracast.operator_commands import active_plant
+
+    issue = replay.issue_on(day)
+    truth = span_truth(active_plant(replay.plant.pk), day, day, READ_AT)
+    evidence = day_evidence(truth, day, counted_issue(issue), counted_figure(issue, context="test"))
+    return dict(json.loads(canonical_json(asdict(score_day(evidence)))))
 
 
 def mismatched(replay: ReplayPlant, first: date, last: date, *options: str) -> dict[str, Any]:
@@ -130,12 +142,13 @@ def test_a_recorded_issue_replays_to_equal_inputs_and_output_scored_as_issued(
     recorded_morning(replay)
 
     document = replay.replay_json(FIRST, SECOND, "--candidate", CANDIDATE)
-    as_issued = accuracy(replay, FIRST, SECOND)
 
     assert document["replay_check"] == {"recorded": 2, "equal": 2, "mismatches": []}
     assert_one_tracker_layout(replay)
-    for day, scored in zip(document["days"], as_issued["days"], strict=True):
-        issue = replay.issue_on(date.fromisoformat(day["day"]))
+    for day in document["days"]:
+        target = date.fromisoformat(day["day"])
+        issue = replay.issue_on(target)
+        scored = recorded_score(replay, target)
         assert day["a"]["score"] == scored
         assert set(day["a"]["score"]["variants"]) == set(VARIANTS)
         assert day["inputs"]["kind"] == "recorded"
@@ -202,7 +215,7 @@ def test_a_changed_issued_version_is_a_loud_output_mismatch_and_the_day_is_unpai
     }
     (day,) = document["days"]
     assert unpaired(day)
-    assert day["a"]["score"] == accuracy(replay, FIRST, FIRST)["days"][0]
+    assert day["a"]["score"] == recorded_score(replay, FIRST)
     assert document["hourly"]["days"] == [{"day": FIRST.isoformat(), "variants": None}]
     recorded = document["hourly"]["summary"]["recorded"]
     assert recorded["unpaired_days"] == [FIRST.isoformat()]
@@ -279,7 +292,7 @@ def test_a_damaged_stored_figure_is_an_output_mismatch_scored_as_missing(
     assert (mismatch["inputs_equal"], mismatch["output_equal"]) == (True, False)
     (day,) = document["days"]
     assert all("forecast" in day["a"]["score"]["variants"][key]["missing"] for key in VARIANTS)
-    assert day["a"]["score"] == accuracy(replay, FIRST, FIRST)["days"][0]
+    assert day["a"]["score"] == recorded_score(replay, FIRST)
     assert unpaired(day)
 
 

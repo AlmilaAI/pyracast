@@ -1,7 +1,7 @@
 import json
 import logging
 from collections.abc import Callable
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -43,12 +43,6 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 MARKET = ZoneInfo("Europe/Istanbul")
 HOUR = timedelta(hours=1)
-VARIANTS = (
-    "settlement_all_hours",
-    "settlement_without_outages",
-    "provisional_all_hours",
-    "provisional_without_outages",
-)
 FAULTS = "pyracast.stored_data"
 
 
@@ -104,7 +98,7 @@ def daylight_hours(read: SeriesReads, offset: int) -> list[int]:
 
 
 def counted(read: SeriesReads, offset: int, **options: Any) -> MethodIssue:
-    moment = decision_time(offset) - HOUR
+    moment = local(offset - 1, time(8, 50))
     return read.issue(offset, issued_at=moment, slot_at=moment, **options)
 
 
@@ -116,8 +110,6 @@ def three_day_span(read: SeriesReads) -> tuple[date, date, date]:
         official_day(read, mapping, offset, energy=dict.fromkeys(range(24), 10))
     counted(read, -3)
     read.retrospective(-2, time(8, 50))
-    late = decision_time(-2) + timedelta(minutes=1)
-    read.issue(-2, issued_at=late, slot_at=late)
     counted(read, -1)
     return local_day(-3), local_day(-2), local_day(-1)
 
@@ -168,31 +160,6 @@ def test_the_counted_issue_is_the_newest_live_paid_issue_made_by_the_decision_ti
         assert day_ahead_issues(read.plant.pk, {}) == {}
 
 
-def test_a_day_without_a_counted_issue_is_listed_as_missed_not_skipped(
-    series_reads: SeriesReads,
-) -> None:
-    from pyracast.method_forecasts.as_issued_reads import as_issued_report
-
-    first, missed, last = three_day_span(series_reads)
-
-    report = as_issued_report(fresh(series_reads), first, last, NOW)
-
-    assert [day.day for day in report.days] == [first, missed, last]
-    gap = report.days[1]
-    assert gap.issue is None
-    for key in VARIANTS:
-        variant = gap.variants[key]
-        assert "forecast" in variant.missing
-        assert variant.meter_mwh is not None
-        assert variant.plan_mwh is not None
-        assert report.summary[key].scored.days == 2
-    assert report.days[0].issue is not None
-    assert report.days[2].issue is not None
-    assert report.missed_days == (missed,)
-    assert report.missed_count == 1
-    assert report.days_in_span == 3
-
-
 @pytest.mark.parametrize(
     ("basis", "matches"),
     [(MeasurementBasis.NET_EXPORT, True), (MeasurementBasis.AC_GENERATION, False)],
@@ -232,21 +199,17 @@ def test_the_plan_stands_beside_the_forecast_over_the_same_hours_only_when_it_ma
 
     report = as_issued_report(fresh(read), local_day(-2), local_day(-1), NOW)
 
-    whole = report.days[1].variants["settlement_all_hours"]
-    screened = report.days[1].variants["settlement_without_outages"]
-    assert whole.hours == len(daylight)
-    assert screened.hours == len(daylight) - 2
+    morning = report.decisions["09:00"]
+    assert morning.forecast.days == 2
+    assert morning.forecast.hours == len(daylight_hours(read, -2)) + len(daylight) - 2
+    assert morning.kgup.days == int(matches)
+    assert morning.kgup.hours == (len(daylight) - 2 if matches else 0)
     if matches:
-        assert whole.plan_mwh == sum(energy[hour] for hour in daylight)
-        assert screened.plan_mwh == sum(energy[hour] for hour in daylight if hour not in {12, 13})
-        assert whole.missing == ()
-    else:
-        assert whole.plan_mwh is None
-        assert screened.plan_mwh is None
-        assert whole.missing == ("plan",)
-    without_kgup = report.days[0].variants["settlement_all_hours"]
-    assert without_kgup.plan_mwh is None
-    assert without_kgup.missing == ("plan",)
+        expected = [energy[hour] - 19 for hour in daylight if hour not in {12, 13}]
+        assert morning.kgup.reference is not None
+        assert morning.kgup.reference.mae_mwh == round(
+            sum(abs(error) for error in expected) / len(expected), 4
+        )
 
 
 def payload_energy(payload: dict[str, Any], start: datetime, hours: list[int]) -> float | None:
@@ -281,14 +244,17 @@ def test_the_forecast_is_the_issues_own_figure_and_a_damaged_issue_is_a_missing_
     issued = payload_energy(frozen.payloads["60"], start, daylight)
     scenario = payload_energy(frozen.outage_scenarios["60"]["result"], start, daylight)
     assert issued != scenario
-    assert report.days[0].variants["settlement_all_hours"].forecast_mwh == issued
-    for damaged in report.days[1:3]:
-        assert damaged.issue is not None
-        for key in VARIANTS:
-            assert "forecast" in damaged.variants[key].missing
-            assert damaged.variants[key].meter_mwh is not None
-    assert report.missed_days == ()
-    assert report.summary["settlement_all_hours"].scored.days == 2
+    morning = report.decisions["09:00"]
+    frozen_result = as_issued_report(fresh(read), local_day(-4), local_day(-4), NOW)
+    figures = frozen_result.decisions["09:00"].forecast.forecast
+    assert figures is not None
+    assert issued is not None
+    assert figures.bias_mwh == round(issued / len(daylight) - 19, 4)
+    assert morning.missing_days == {
+        local_day(-3).isoformat(): "unusable_forecast",
+        local_day(-2).isoformat(): "unusable_forecast",
+    }
+    assert morning.forecast.days == 2
     faults = [
         message
         for name, _, message in caplog.record_tuples
@@ -332,39 +298,16 @@ def test_the_command_prints_the_report_as_text_or_json_and_writes_nothing(
     with CaptureQueriesContext(connection) as captured:
         document = json.loads(accuracy(*span_arguments(read, first, last), "--json"))
 
-    assert "Decision time: 12:00 Europe/Istanbul on the day before" in text
-    assert f"Missed days (1): {missed.isoformat()}" in text
-    for title in (
-        "Settlement meter, all daylight hours",
-        "Settlement meter, daylight hours without outages",
-        "Provisional meter, all daylight hours",
-        "Provisional meter, daylight hours without outages",
-    ):
-        assert text.count(title) == 1
-    assert {
-        "plant_id",
-        "first_day",
-        "last_day",
-        "decision_rule",
-        "plan_source",
-        "read_at",
-        "days",
-        "summary",
-        "missed_days",
-        "missed_count",
-        "days_in_span",
-    } <= document.keys()
-    assert document["decision_rule"] == "12:00 Europe/Istanbul on the day before"
+    assert "prior day in Europe/Istanbul" in text
+    assert text.count(f"{missed.isoformat()} (recalculated)") == 3
     assert document["plan_source"] == "epias_first_kgup"
     assert document["read_at"] == NOW.isoformat()
-    assert document["missed_days"] == [missed.isoformat()]
-    assert [day["day"] for day in document["days"]] == [
-        first.isoformat(),
-        missed.isoformat(),
-        last.isoformat(),
-    ]
-    assert all(day["variants"].keys() == set(VARIANTS) for day in document["days"])
-    assert document["summary"].keys() == set(VARIANTS)
+    assert document["first_day"] == first.isoformat()
+    assert document["last_day"] == last.isoformat()
+    assert list(document["decisions"]) == ["09:00", "12:30", "15:30"]
+    for result in document["decisions"].values():
+        assert result["missing_days"] == {missed.isoformat(): "recalculated"}
+        assert result["forecast"]["days"] == 2
     statements = [query["sql"] for query in captured.captured_queries]
     snapshot = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
     assert sum(snapshot in statement for statement in statements) == 1
@@ -412,3 +355,153 @@ def test_the_command_refuses_what_it_cannot_score(series_reads: SeriesReads) -> 
     assert str(refusal(*span_arguments(read, yesterday, yesterday))) == (
         f"Active plant {read.plant.pk} not found."
     )
+
+
+def example(read: SeriesReads) -> list[str]:
+    source = meter_connection(read)
+    day = local_day(-1)
+    for kind, value in (("settlement_injection", "10"), ("realtime_generation", "20")):
+        acquisition(
+            source,
+            kind,
+            day=day,
+            values=[value if hour in (12, 13) else None for hour in range(24)],
+        )
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT)
+    official_day(read, mapping, -1, energy={12: 11, 13: 11})
+    return span_arguments(read, day, day)
+
+
+def example_issue(read: SeriesReads, at: time, noon: float, next_hour: float) -> MethodIssue:
+    return read.issue(-1, issued_at=local(-2, at), by_hour={12: noon, 13: next_hour}, power_mw=10)
+
+
+def test_opposite_hourly_errors_do_not_cancel_in_accuracy(series_reads: SeriesReads) -> None:
+    read = series_reads
+    arguments = example(read)
+    example_issue(read, time(8, 50), 8, 12)
+
+    morning = json.loads(accuracy(*arguments, "--json"))["decisions"]["09:00"]
+    assert morning["forecast"] == {
+        "hours": 2,
+        "days": 1,
+        "forecast": {
+            "mae_mwh": 2.0,
+            "mae_percent": 20.0,
+            "bias_mwh": 0.0,
+            "outside_percent": 100.0,
+        },
+        "reference": None,
+    }
+    assert morning["kgup"]["hours"] == 2
+    assert morning["kgup"]["forecast"] == morning["forecast"]["forecast"]
+    assert morning["kgup"]["reference"] == {
+        "mae_mwh": 1.0,
+        "mae_percent": 10.0,
+        "bias_mwh": 1.0,
+        "outside_percent": 100.0,
+    }
+    assert morning["missing_days"] == {}
+    assert "09:00 · 2 h / 1 d · 0 missing" in accuracy(*arguments)
+
+
+@pytest.mark.parametrize(
+    ("decision", "mae", "newer_days"),
+    [("09:00", 2.0, 0), ("12:30", 1.0, 1), ("15:30", 0.5, 1)],
+    ids=["morning", "bid", "plan"],
+)
+def test_accuracy_uses_the_forecast_available_at_each_decision(
+    series_reads: SeriesReads, decision: str, mae: float, newer_days: int
+) -> None:
+    read = series_reads
+    arguments = example(read)
+    example_issue(read, time(9), 8, 12)
+    example_issue(read, time(9, 1), 10, 10)
+    example_issue(read, time(12, 26), 9, 11)
+    example_issue(read, time(12, 30), 10, 10)
+    example_issue(read, time(15, 10), 9.5, 10.5)
+    read.issue(-1, slot_at=local(-2, time(15, 20)), issued_at=local(-2, time(15, 31)), power_mw=10)
+
+    result = json.loads(accuracy(*arguments, "--json"))["decisions"][decision]
+    assert result["forecast"]["forecast"]["mae_mwh"] == mae
+    if newer_days:
+        assert result["newer_days"] == newer_days
+        assert result["refresh"]["hours"] == 2
+        assert result["refresh"]["forecast"]["mae_mwh"] == mae
+        assert result["refresh"]["reference"]["mae_mwh"] == 2.0
+
+
+def test_recalculated_days_are_missing_at_every_decision(series_reads: SeriesReads) -> None:
+    read = series_reads
+    arguments = example(read)
+    read.retrospective(-1, time(8, 50), power_mw=10)
+
+    report = json.loads(accuracy(*arguments, "--json"))
+    for result in report["decisions"].values():
+        assert result["forecast"]["hours"] == 0
+        assert result["missing_days"] == {local_day(-1).isoformat(): "recalculated"}
+
+
+def test_when_no_refresh_is_visible_the_morning_still_counts(series_reads: SeriesReads) -> None:
+    read = series_reads
+    arguments = example(read)
+    example_issue(read, time(8, 50), 8, 12)
+    example_issue(read, time(15, 31), 10, 10)
+
+    decisions = json.loads(accuracy(*arguments, "--json"))["decisions"]
+    for clock in ("12:30", "15:30"):
+        assert decisions[clock]["forecast"] == decisions["09:00"]["forecast"]
+        assert decisions[clock]["missing_days"] == {}
+        assert decisions[clock]["newer_days"] == 0
+        assert decisions[clock]["refresh"]["hours"] == 0
+
+
+def test_an_issue_written_after_the_bid_is_first_counted_at_the_plan(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.method_forecasts.models import MethodCheck
+    from tests.support.method_issues import pending_slot
+
+    read = series_reads
+    arguments = example(read)
+    example_issue(read, time(8, 50), 8, 12)
+    issue = example_issue(read, time(12, 28), 10, 10)
+    job = pending_slot(read.plant, issue.reference_at)
+    MethodCheck.objects.create(
+        job=job,
+        check_at=issue.slot_at,
+        started_at=issue.slot_at,
+        finished_at=local(-2, time(12, 31)),
+        meter_day_complete=True,
+        runs=[],
+        issued=[
+            {
+                "day": issue.target_date.isoformat(),
+                "label": issue.slot_at.astimezone(UTC).isoformat(),
+                "status": issue.status,
+                "runs": {},
+                "fallbacks": {},
+            }
+        ],
+        late_days=[],
+    )
+
+    decisions = json.loads(accuracy(*arguments, "--json"))["decisions"]
+    assert decisions["12:30"]["forecast"]["forecast"]["mae_mwh"] == 2
+    assert decisions["15:30"]["forecast"]["forecast"]["mae_mwh"] == 0
+
+
+def test_a_stored_version_counts_only_after_its_commit(series_reads: SeriesReads) -> None:
+    from tests.support.updated_forecast_mail import lowered_version
+
+    read = series_reads
+    arguments = example(read)
+    issue = example_issue(read, time(8, 50), 10, 10)
+    lowered_version(issue, local(-2, time(12, 30)))
+    lowered_version(issue, local(-2, time(15, 30)), number=2)
+
+    decisions = json.loads(accuracy(*arguments, "--json"))["decisions"]
+    assert decisions["09:00"]["forecast"]["forecast"]["mae_mwh"] == 0
+    assert decisions["12:30"]["forecast"]["forecast"]["mae_mwh"] == 0
+    assert decisions["15:30"]["forecast"]["forecast"]["mae_mwh"] == 1
+    assert decisions["15:30"]["newer_days"] == 1

@@ -1,6 +1,6 @@
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
@@ -12,19 +12,35 @@ from pyracast.plants.compared_hours import curtailed_hours
 from pyracast.plants.comparison_figure import issued_hourly_forecast
 from pyracast.plants.false_zeros import false_zero_spans
 from pyracast.plants.intervals import Span, overlaps_any
-from pyracast.plants.issued_forecasts import day_ahead_issues
+from pyracast.plants.issued_forecasts import (
+    _COMPARISON_FIGURE_FIELDS,
+    _eligible_issues,
+    _version_rows,
+    issue_at_current_location,
+    of_the_morning,
+)
 from pyracast.plants.measurements import MeterHoursBySource, meter_hours_by_source
 from pyracast.plants.meter_outages import meter_outages
-from pyracast.plants.models import MethodIssue, Plant, PlantConfiguration
+from pyracast.plants.method_outlook import provisional_record_days
+from pyracast.plants.models import MethodIssue, MethodIssueOrigin, Plant, PlantConfiguration
+from pyracast.plants.morning_work import at_a_bid_slot, morning_phase
 from pyracast.plants.plan_source import OfficialPlanHour
 from pyracast.plants.production import native_production_days
 from pyracast.regions.models import Region
 from pyracast.solar import daylight_window
 
-from .as_issued_scores import AsIssuedReport, CountedIssue, DayEvidence, Meter, span_report
+from .as_issued_scores import (
+    AsIssuedReport,
+    CountedIssue,
+    DayEvidence,
+    DecisionDay,
+    Meter,
+    score_decision,
+)
+from .models import MethodCheck, MethodSlotJob, SlotStatus
 
 HOUR = timedelta(hours=1)
-# Operator/lab day-ahead accuracy cutoff: 12:00 Europe/Istanbul on the day before.
+# Replay keeps the noon cutoff of the forecasts recorded for it.
 DAY_AHEAD_DECISION_TIME = time(12)
 DAY_AHEAD_DECISION_RULE = f"{DAY_AHEAD_DECISION_TIME:%H:%M} {MARKET_ZONE.key} on the day before"
 
@@ -117,26 +133,118 @@ def _false_zeros(
     }
 
 
+DECISIONS = (time(9), time(12, 30), time(15, 30))
+
+
+def _recorded_at(plant_id: int, issues: Sequence[MethodIssue]) -> dict[int, datetime]:
+    # A morning check or successful bid job records the time of its write.
+    references = {row.reference_at for row in issues}
+    bids = {
+        reference: finished
+        for reference, finished in MethodSlotJob.objects.filter(
+            at_a_bid_slot(),
+            morning_phase(),
+            plant_id=plant_id,
+            slot_at__in=references,
+            status=SlotStatus.SUCCEEDED,
+            finished_at__isnull=False,
+        ).values_list("slot_at", "finished_at")
+    }
+    checks = MethodCheck.objects.filter(job__plant_id=plant_id, job__slot_at__in=references)
+    recorded = {
+        (reference, day.get("label"), day.get("day")): finished
+        for reference, finished, days in checks.order_by("-finished_at").values_list(
+            "job__slot_at", "finished_at", "issued"
+        )
+        for day in days
+    }
+    return {
+        row.pk: max(
+            row.issued_at,
+            recorded.get(
+                (row.reference_at, row.slot_at.isoformat(), row.target_date.isoformat()),
+                bids.get(row.reference_at) or row.issued_at,
+            ),
+        )
+        for row in issues
+    }
+
+
 def as_issued_report(plant: Plant, first: date, last: date, now: datetime) -> AsIssuedReport:
-    """Call inside `read_snapshot()`; meters, plans and outages are read as known at `now`."""
     days = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
-    issues = day_ahead_issues(plant.pk, {day: day_ahead_decision_cutoff(day) for day in days})
-    truth = span_truth(plant, first, last, now)
-    return span_report(
-        plant_id=plant.pk,
-        decision_rule=DAY_AHEAD_DECISION_RULE,
-        plan_source="epias_first_kgup",
-        read_at=now,
-        evidence=[
-            day_evidence(
-                truth,
-                day,
-                counted_issue(issues.get(day)),
-                counted_figure(issues.get(day), context="day_ahead_accuracy"),
-            )
-            for day in days
-        ],
+    last_limit = datetime.combine(last - timedelta(days=1), DECISIONS[-1], MARKET_ZONE)
+    candidates = list(
+        _eligible_issues(plant.pk, min(now, last_limit))
+        .filter(
+            issue_at_current_location(), target_date__range=(first, last), issued_at__lt=last_limit
+        )
+        .annotate(morning_issue=of_the_morning())
+        .only(*_COMPARISON_FIGURE_FIELDS, "reference_at")
+        .order_by("target_date", "-reference_at", "-slot_at", "-issued_at", "-pk")
     )
+    available = _recorded_at(plant.pk, candidates)
+    versions = _version_rows(plant.pk, available.keys(), min(now, last_limit), whole=True)
+    by_day: defaultdict[date, list[MethodIssue]] = defaultdict(list)
+    for row in candidates:
+        by_day[row.target_date].append(row)
+    recalculated = set(
+        MethodIssue.objects.filter(
+            plant_id=plant.pk,
+            origin=MethodIssueOrigin.RETROSPECTIVE,
+            target_date__range=(first, last),
+            issued_at__lte=now,
+        ).values_list("target_date", flat=True)
+    )
+    truth = span_truth(plant, first, last, now)
+    evidence = {day: day_evidence(truth, day, None, {}) for day in days}
+    morning: list[DecisionDay] = []
+    decisions = {}
+    for clock in DECISIONS:
+        is_morning = clock == DECISIONS[0]
+        scored = []
+        for day in days:
+            limit = datetime.combine(day - timedelta(days=1), clock, MARKET_ZONE)
+
+            if not is_morning:
+                limit -= datetime.resolution
+            limit = min(now, limit)
+            issue = next(
+                (
+                    row
+                    for row in by_day[day]
+                    if available[row.pk] <= limit
+                    and (not is_morning or getattr(row, "morning_issue", False))
+                ),
+                None,
+            )
+            if issue is None:
+                scored.append(
+                    DecisionDay(
+                        evidence[day],
+                        None,
+                        "recalculated" if day in recalculated else "no_live_forecast",
+                    )
+                )
+                continue
+            version = next(
+                (row for row in versions.get(issue.pk, ()) if row.committed_at <= limit), None
+            )
+            if is_morning and provisional_record_days(issue, version) is not None:
+                scored.append(DecisionDay(evidence[day], None, "provisional_forecast"))
+                continue
+            figure = issued_hourly_forecast(issue, context="day_ahead_accuracy", version=version)
+            scored.append(
+                DecisionDay(
+                    replace(
+                        evidence[day], issue=counted_issue(issue), forecast=by_hour_start(figure)
+                    ),
+                    available[issue.pk] if version is None else version.committed_at,
+                )
+            )
+        decisions[f"{clock:%H:%M}"] = score_decision(scored, None if is_morning else morning)
+        if is_morning:
+            morning = scored
+    return AsIssuedReport(plant.pk, first, last, now, decisions)
 
 
 def counted_issue(issue: MethodIssue | None) -> CountedIssue | None:
