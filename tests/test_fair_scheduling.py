@@ -328,7 +328,27 @@ def test_an_uncertain_urgent_exchange_never_starts_a_second_send(
     delivery.refresh_from_db()
     assert OutboundMail.objects.get().status == "uncertain"
     assert (delivery.status, delivery.attempts) == ("pending", 0)
-    assert not mail.outbox
+
+    enqueue_mail(
+        OutboundMailKind.LOGIN_CODE,
+        "login@example.com",
+        language="en",
+        code="654321",
+        now=SLOT,
+        expires_at=SLOT + timedelta(minutes=5),
+    )
+    enqueue_mail(
+        OutboundMailKind.EMAIL_CONFIRMATION_SIGNUP,
+        "signup@example.com",
+        language="en",
+        code="ABCD-1234",
+        now=SLOT,
+        expires_at=SLOT + timedelta(minutes=10),
+    )
+    signup = OutboundMail.objects.get(recipient="signup@example.com")
+    runtime.deliver_outbound_mail(signup.pk)
+    signup.refresh_from_db()
+    assert signup.status == "pending"
 
 
 def test_a_due_forecast_leaves_before_queued_signup_codes_and_invitations(

@@ -2,7 +2,7 @@ from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import MaxLengthValidator
 from django.db import transaction
-from django.db.models import Exists, OuterRef, QuerySet
+from django.db.models import Exists, OuterRef
 from django.utils.translation import gettext as _
 
 from pyracast.accounts.authorization import platform_accounts
@@ -29,15 +29,6 @@ def require_workspace_name(value: str) -> str:
     if not cleaned:
         raise DomainError(ErrorCode.INVALID_REQUEST, WORKSPACE_NAME_REQUIRED, field="name")
     return cleaned
-
-
-def approved_workspace_ids() -> QuerySet[Region, int]:
-    """Workspaces with an active plant approved at its current revision."""
-    return (
-        Region.objects.active()
-        .filter(approved_at_current_revision())
-        .values_list("tenant_id", flat=True)
-    )
 
 
 def unapproved_administered_workspace_count(user_id: int) -> int:
