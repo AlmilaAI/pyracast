@@ -1,0 +1,51 @@
+name: Market rules watch
+
+on:
+  schedule:
+    # 09:15 and 18:15 Europe/Istanbul: catches the overnight Resmi Gazete and afternoon Mukerrer issues.
+    - cron: '15 6 * * *'
+    - cron: '15 15 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print findings without creating GitHub issues
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: market-rules-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    name: Watch Turkish market rules
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: content
+          path: published
+          persist-credentials: false
+      - name: Take the published rules, not the copy that main tests with
+        run: rm -rf content && mv published/content content
+      - name: Check watched public sources and register expiries
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python3 scripts/watch_market_rules.py --dry-run
+          else
+            python3 scripts/watch_market_rules.py
+          fi
