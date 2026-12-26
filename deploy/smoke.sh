@@ -170,8 +170,10 @@ refused=0
 deploy_check=$("${no_broker[@]}" migrate pyracast check --deploy --fail-level WARNING 2>&1) || refused=$?
 [[ $refused != 0 && $deploy_check == *background.E001* ]]
 no_weather_key=("${compose[@]}" run --rm -T --no-deps --env PYRACAST_OPENMETEO_API_KEY=)
+"${no_weather_key[@]}" migrate pyracast check --deploy --fail-level WARNING
+bad_weather_key=("${compose[@]}" run --rm -T --no-deps --env "PYRACAST_OPENMETEO_API_KEY=bad key")
 refused=0
-deploy_check=$("${no_weather_key[@]}" migrate pyracast check --deploy --fail-level WARNING 2>&1) || refused=$?
+deploy_check=$("${bad_weather_key[@]}" migrate pyracast check --deploy --fail-level WARNING 2>&1) || refused=$?
 [[ $refused != 0 && $deploy_check == *hosted_weather.E001* ]]
 refused=0
 missing_broker=$("${no_broker[@]}" worker 2>&1) || refused=$?

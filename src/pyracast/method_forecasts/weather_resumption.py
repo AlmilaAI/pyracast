@@ -152,7 +152,7 @@ def _resume_extensions(answered_at: datetime | None, now: datetime) -> None:
 
 
 def resume_stopped_weather(now: datetime) -> None:
-    service = WeatherService.objects.get(mode=open_road(Mode.PAID, HISTORY_ENDPOINT))
+    service = WeatherService.objects.get(mode=open_road(Mode.PAID, HISTORY_ENDPOINT, now))
     limited = service.rate_limited_until and service.rate_limited_until > now
     if limited or account_refusal(service):
         return

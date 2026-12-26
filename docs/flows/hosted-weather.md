@@ -3,14 +3,16 @@
 [Irradiance units and missingness](../IRRADIANCE.md) apply to every run.
 
 ## Access and requests
-- Production requires `PYRACAST_OPENMETEO_API_KEY`. While the paid service does not serve, the
-  next road in `ROADS` (`src/pyracast/openmeteo/access.py`) is asked: for a morning's runs the stored
-  [ICON run](weather-centres.md) and the provider's public store, then, as for all else, the free hosts
-  without the key. Any road can be first, so each look asks all of them for a missing run. Mode and
-  contract stay paid; the run keeps the host and the receipt the road. Paid readers exclude debug's free
-  runs. Scrub keys from logs and reject echoes.
-- A bounded process isolates decoder crashes. One store reading per run serves all waiting points,
-  each with its own zero-weight receipt. Runs missing from the store are not ready.
+- `PYRACAST_OPENMETEO_API_KEY` is optional in production. Settings switches the paid road (key
+  needed for on); an unused road closes without incidents, alarms, probes or limits. When paid is
+  off, refused or rate-limited (429), the next open road in `ROADS`
+  (`src/pyracast/openmeteo/access.py`) serves: morning tries stored [ICON](weather-centres.md) and
+  the store; history reads recent named runs (~80 days) from the store first, falling to the free
+  host without delay or alarm; all else uses free hosts. Production runs keep mode `paid`, host and
+  receipt road; debug's free runs stay excluded. Scrub keys and reject echoes.
+- A bounded process isolates decoder crashes (`src/pyracast/openmeteo/public_store`). One store
+  read per morning run serves all waiting points, each with a zero-weight receipt. Missing store
+  runs are not ready, never absent.
 - Each exchange reserves weight from [pricing](https://open-meteo.com/en/pricing) and account terms.
   Paid operations (morning, steady-state satellite) keep a fifth; history, diagnostics and
   satellite backfill share the rest (backfill bypasses the monthly history guard and yields to morning work). The free road uses four fifths of its rolling
@@ -46,7 +48,7 @@
   `MorningOpportunity` seals committed evidence before the next boundary; late answers wait.
 - Terms and opening balances set billing periods; until verified, count trailing 31 days plus
   today and the exposure buffer in Settings (clearing it pauses discretionary spending).
-  History also obeys lifetime entry and monthly repair guards, on the paid road the UTC monthly one.
+  History also obeys entry, repair, and the active road's UTC monthly guard and slot limit (2 paid, 1 free).
 - Equal eligible answers confirm freshness without new versions or availability changes. Competing late named replies must
   keep known values and grid provenance while adding usable daylight hours; other conflicts stay unselected.
 

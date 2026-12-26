@@ -5,7 +5,7 @@ from itertools import takewhile
 from django.db.models import QuerySet
 
 from pyracast.background.lease import release
-from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.access import OPEN_FILES, Mode
 from pyracast.openmeteo.series import Model
 
 from .answers import compatible, physical_runs, usable_run
@@ -115,6 +115,7 @@ def _faulty_gap(attempt: WeatherPurchaseAttempt) -> timedelta | None:
             status=AttemptStatus.SETTLED,
             generation__lt=attempt.generation,
         )
+        .exclude(weatherreceipt__service__mode__in=OPEN_FILES)
         .order_by("-generation")
         .values_list("outcome", "settled_at")[: MAX_FAILURES + len(FAULTY_ITEM_GAPS)]
     )

@@ -156,10 +156,9 @@ def test_a_pause_while_dispatch_waits_for_the_account_preserves_the_turn(
     assert [message.args[0] for message in weather.publish()] == [feed.pk]
 
 
-@pytest.mark.parametrize("key", ["", "bad key"])
-def test_local_configuration_errors_are_access_refusals(key: str) -> None:
+def test_local_configuration_errors_are_access_refusals() -> None:
     with pytest.raises(OpenMeteoError) as error:
-        access_for(key, production=True)
+        access_for("bad key", production=True)
     assert classify_fault(error.value) == "access_refused"
 
 

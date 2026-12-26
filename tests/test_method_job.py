@@ -785,13 +785,13 @@ def test_production_without_provider_access_exhausts_the_slot_without_free_reque
     fake_version(monkeypatch)
     sent = weather_transport(monkeypatch)
     settings.DEBUG = False
-    settings.PYRACAST_OPENMETEO_API_KEY = ""
+    settings.PYRACAST_OPENMETEO_API_KEY = "bad key"
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
     job = pending_slot(plant)
 
     deliver_method_issue(job.pk)
     job.refresh_from_db()
-    assert (job.status, job.last_error) == ("retry", "paid_mode_required")
+    assert (job.status, job.last_error) == ("retry", "invalid_api_key")
     job.attempts = 4
     job.save(update_fields=("attempts",))
     monkeypatch.setattr(timezone, "now", lambda: job.available_at)
@@ -803,6 +803,37 @@ def test_production_without_provider_access_exhausts_the_slot_without_free_reque
         ("attempts_exhausted", "paid"),
         ("attempts_exhausted", "paid"),
     ]
+
+
+def test_production_without_paid_key_serves_on_free_road_and_raises_alarm(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.runtime import deliver_method_issue
+    from pyracast.method_forecasts.weather_history_progress import weather_counts
+    from pyracast.plants.models import MethodIssue
+
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch)
+    fake_version(monkeypatch)
+    sent = weather_transport(monkeypatch)
+    settings.DEBUG = False
+    settings.PYRACAST_OPENMETEO_API_KEY = ""
+    monkeypatch.setattr(timezone, "now", lambda: SLOT)
+    job = pending_slot(plant)
+
+    deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert job.status == "succeeded"
+    assert sent
+    assert all(not request.url.host.startswith("customer-") for request in sent)
+    assert list(MethodIssue.objects.values_list("status", "mode")) == [
+        ("issued", "paid"),
+        ("issued", "paid"),
+        ("issued", "paid"),
+    ]
+    counts = weather_counts({}, SLOT)
+    assert counts["weather_history_stopped"] == 1
+    assert counts["weather_without_access"] == 0
 
 
 def test_an_unqualified_zone_is_not_claimed_or_requested(

@@ -124,7 +124,7 @@ def _dispatch_with_held_weather(now: datetime) -> None:
     from pyracast.method_forecasts.morning_schedule import pending_morning_opportunity_ids
 
     _run_phase("method", now)
-    with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=""):
+    with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY="bad key"):
         for pk in pending_morning_opportunity_ids(now):
             deliver_morning_opportunity(pk)
     assert not pending_morning_opportunity_ids(now)
@@ -968,7 +968,7 @@ def test_unavailable_access_cannot_supply_automatic_altitude(
     monkeypatch.setattr(timezone, "now", lambda: QUIET_NOW)
     *_, plant = make_site()
     seed_run(*CELL_A, elevation_m=812, fetched_at=QUIET_NOW - HOUR)
-    with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=""):
+    with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY="bad key"):
         assert (
             proposed_facts(
                 plant, QUIET_NOW.date(), as_of=QUIET_NOW, mode=operator.configured_facts_mode()

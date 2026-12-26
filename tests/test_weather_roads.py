@@ -524,13 +524,8 @@ def test_the_free_day_ends_first_for_history_and_last_for_the_morning(
     morning: Morning, used: int, allowed: set[str]
 ) -> None:
     service = WeatherService.objects.select_related("active_terms").get(mode="free")
-    WeatherUsage.objects.create(
-        service=service,
-        utc_date=REFERENCE.date(),
-        usage_class=Usage.SATELLITE_BACKFILL,
-        calls=used,
-        billed_weight=used,
-    )
+    service.free_satellite_charges = [{"at": (REFERENCE - 2 * HOUR).timestamp(), "w": str(used)}]
+    service.save(update_fields=["free_satellite_charges"])
     road = configured_access().by(Road.FREE)
     decisions = {
         "morning": admission(service, road, item_spec("single_run"), Usage.MORNING, REFERENCE),
@@ -543,20 +538,8 @@ def test_the_free_day_ends_first_for_history_and_last_for_the_morning(
 def test_a_satellite_request_under_way_counts_once_against_the_free_day(morning: Morning) -> None:
     road = configured_access().by(Road.FREE)
     service = WeatherService.objects.select_related("active_terms").get(mode="free")
-    WeatherUsage.objects.create(
-        service=service,
-        utc_date=REFERENCE.date(),
-        usage_class=Usage.MORNING,
-        calls=1,
-        billed_weight=1,
-    )
-    WeatherUsage.objects.create(
-        service=service,
-        utc_date=REFERENCE.date(),
-        usage_class=Usage.SATELLITE,
-        calls=7998,
-        billed_weight=7998,
-    )
+    service.free_satellite_charges = [{"at": (REFERENCE - 2 * HOUR).timestamp(), "w": "7998"}]
+    service.save(update_fields=["free_satellite_charges"])
     spec = ExchangeSpec(Mode.PAID, Endpoint.SATELLITE, ExchangeKind.SATELLITE, "/v1/archive", 1, 24)
     DatabaseExchangeMeter(road, Usage.SATELLITE, lambda: REFERENCE).prepare(spec, REFERENCE)
     decision = admission(service, road, item_spec("single_run"), Usage.MORNING, REFERENCE)

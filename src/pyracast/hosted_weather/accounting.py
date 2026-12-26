@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from django.db import transaction
 
 from pyracast.background.deadlines import PROVIDER_REQUEST
+from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.client import ExchangeOutcome, ExchangeSpec
 
 from .capacity import ZERO, Admission, lock_service
@@ -189,12 +190,24 @@ def refund_unsent(receipt: WeatherReceipt, now: datetime, status: AttemptStatus)
     _close(receipt, now, status)
 
 
+def _record_free_satellite_charge(
+    service: WeatherService, at: datetime, weight: Decimal, now: datetime
+) -> None:
+    cutoff = now.timestamp() - 86400
+    kept = [entry for entry in service.free_satellite_charges if entry["at"] > cutoff]
+    kept.append({"at": at.timestamp(), "w": str(weight)})
+    service.free_satellite_charges = kept
+    service.save(update_fields=["free_satellite_charges"])
+
+
 def arm_receipt(receipt: WeatherReceipt, now: datetime) -> None:
     receipt.status = AttemptStatus.ARMED
     receipt.armed_at = now
     receipt.expires_at = now + ARMED_CLAIM_TTL
     receipt.possible_transmission = True
     receipt.save()
+    if receipt.site_scoped and receipt.service.mode == Mode.FREE and receipt.billed_weight > 0:
+        _record_free_satellite_charge(receipt.service, now, receipt.billed_weight, now)
 
 
 def expire_armed(receipt: WeatherReceipt, now: datetime) -> None:
@@ -228,6 +241,8 @@ def settle_receipt(
     late = receipt.status == AttemptStatus.EXPIRED_IN_FLIGHT
     if late or reported is not None:
         _post(receipt, billed=delta, reported=reported or ZERO, ambiguous=-int(late))
+    if delta > 0 and receipt.site_scoped and receipt.service.mode == Mode.FREE:
+        _record_free_satellite_charge(receipt.service, receipt.armed_at or now, delta, now)
     receipt.http_status = result.status_code
     receipt.outcome = result.error_code or "success"
     receipt.settled_at = now

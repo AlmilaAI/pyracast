@@ -44,29 +44,12 @@
     {% if crowded_plants %}<ul class="plain-list">{% for plant in crowded_plants %}<li><a href="{{ plant.review_url }}">{{ plant.name }}</a> · {{ plant.workspace }} · {% blocktranslate count counter=plant.recipients %}{{ counter }} recipient{% plural %}{{ counter }} recipients{% endblocktranslate %}</li>{% endfor %}</ul>
     {% else %}<p class="empty">{% translate "No plant is over the limit." %}</p>{% endif %}
   </section>
+  {% include "admin/workspace/paid_weather_card.html" %}
   <section class="panel panel--narrow" id="weather-history" tabindex="-1" aria-labelledby="weather-history-title">
     <div class="panel-head"><h2 id="weather-history-title">{% translate "Weather history" %}</h2></div>
     <p><a href="{% url 'admin:workspace_weather_runs' %}">{% translate "Weather observations and withdrawals" %}</a></p>
     {% if weather_history_notices %}<div class="notices">{% include "admin/workspace/notices.html" with notices=weather_history_notices only %}</div>{% endif %}
     {% include "admin/workspace/weather_account.html" %}
-    <p class="row-meta">{% blocktranslate with used=weather_calls_used limit=weather_month_limit %}Used this month: {{ used }} of {{ limit }}{% endblocktranslate %}</p>
-    <form method="post" class="form">
-      {% csrf_token %}
-      <input type="hidden" name="action" value="save_weather_history">
-      {% for field in weather_history_form.hidden_fields %}{{ field }}{{ field.errors }}{% endfor %}
-      {{ weather_history_form.non_field_errors }}
-      <div class="field{% if weather_history_form.calls_per_point_entry.errors %} field--error{% endif %}">
-        {{ weather_history_form.calls_per_point_entry.as_field_group }}
-      </div>
-      <div class="field{% if weather_history_form.calls_per_point_repair_month.errors %} field--error{% endif %}">
-        {{ weather_history_form.calls_per_point_repair_month.as_field_group }}
-      </div>
-      <div class="field{% if weather_history_form.calls_per_month.errors %} field--error{% endif %}">
-        {{ weather_history_form.calls_per_month.as_field_group }}
-      </div>
-      <div class="form-actions"><button type="submit" class="btn btn--primary">{% translate "Save call limits" %}</button></div>
-    </form>
-    {% if not weather_budget.remaining %}<p>{% blocktranslate with date=weather_budget.resets_at|date:"j M Y" %}Monthly limit reached · Resumes {{ date }}{% endblocktranslate %}</p>{% endif %}
     {% if health_filter %}<h3>{{ health_filter.label }}</h3><p>{{ health_filter.help }}</p>{% endif %}
     <ul class="plain-list">
     {% for item in extension_waiting %}

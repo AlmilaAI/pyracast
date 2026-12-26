@@ -30,7 +30,7 @@ class Road(StrEnum):
     GOOGLE = "google"
     AWS = "aws"
     AZURE = "azure"
-    # The paid weather service, whose requests are metered.
+    # The Open-Meteo hosted weather service (paid or free road); WeatherReceipt records which one.
     PAID = "paid"
     DWD = "dwd"
 

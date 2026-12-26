@@ -9,7 +9,7 @@ from django.test import override_settings
 
 from deploy import host_contract, host_secrets
 from pyracast import settings as project_settings
-from pyracast.openmeteo.access import Mode, access_for, configured_access, paid_mode_problem
+from pyracast.openmeteo.access import Mode, Road, access_for, configured_access, key_problem
 from pyracast.openmeteo.client import HOSTS, Endpoint, OpenMeteoError
 from pyracast.openmeteo.fetch import fetch_run
 from pyracast.openmeteo.series import HourWindow, Model, Point
@@ -23,38 +23,38 @@ from tests.support.openmeteo import (
     recorder,
 )
 
-PAID_MESSAGE = "PYRACAST_OPENMETEO_API_KEY is required in production."
-
 
 @pytest.mark.parametrize(
-    ("key", "production", "mode", "prefix"),
+    ("key", "production", "mode", "road", "prefix"),
     [
-        (f" {DEMO_KEY} ", True, Mode.PAID, "customer-"),
-        (DEMO_KEY, False, Mode.PAID, "customer-"),
-        ("", False, Mode.FREE, ""),
-        (" \t ", False, Mode.FREE, ""),
+        (f" {DEMO_KEY} ", True, Mode.PAID, Road.PAID, "customer-"),
+        (DEMO_KEY, False, Mode.PAID, Road.PAID, "customer-"),
+        ("", True, Mode.PAID, Road.FREE, ""),
+        (" \t ", True, Mode.PAID, Road.FREE, ""),
+        ("", False, Mode.FREE, Road.FREE, ""),
+        (" \t ", False, Mode.FREE, Road.FREE, ""),
     ],
 )
 def test_configuration_selects_the_mode_and_hosts(
-    key: str, production: bool, mode: Mode, prefix: str
+    key: str, production: bool, mode: Mode, road: Road, prefix: str
 ) -> None:
     access = access_for(key, production=production)
-    assert access.mode == mode
+    assert (access.mode, access.road) == (mode, road)
     assert access.key == key.strip()
-    assert paid_mode_problem(key=key, production=production) is None
+    assert key_problem(key) is None
     assert HOSTS[access.road, Endpoint.FORECAST] == f"{prefix}api.open-meteo.com"
     assert HOSTS[access.road, Endpoint.PREVIOUS_RUNS] == f"{prefix}previous-runs-api.open-meteo.com"
     assert HOSTS[access.road, Endpoint.SINGLE_RUNS] == f"{prefix}single-runs-api.open-meteo.com"
+    assert HOSTS[access.road, Endpoint.ENSEMBLE] == f"{prefix}ensemble-api.open-meteo.com"
     assert DEMO_KEY not in repr(access)
     assert DEMO_KEY not in str(access)
 
 
-@pytest.mark.parametrize("key", ["", " \t "])
-def test_production_refuses_to_fetch_without_a_key(key: str) -> None:
+def test_paid_road_refuses_to_fetch_without_a_key() -> None:
     requests: list[httpx.Request] = []
     with pytest.raises(OpenMeteoError) as caught:
         fetch_run(
-            access_for(key, production=True),
+            access_for("", production=True).by(Road.PAID),
             Model.ICON_GLOBAL,
             Point(39, 35),
             FORECAST_START,
@@ -63,31 +63,30 @@ def test_production_refuses_to_fetch_without_a_key(key: str) -> None:
             transport=recorder(requests),
         )
     error = caught.value
-    assert error.code == "paid_mode_required"
-    assert error.retryable is False
-    assert error.status_code is None
-    assert error.retry_after_seconds is None
+    assert (error.code, error.retryable, error.status_code, error.retry_after_seconds) == (
+        "paid_mode_required",
+        False,
+        None,
+        None,
+    )
     assert not requests
-    assert paid_mode_problem(key=key, production=True) == PAID_MESSAGE
 
 
-def test_django_configuration_requires_the_key_when_debug_is_off() -> None:
-    with (
-        override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=""),
-        pytest.raises(OpenMeteoError, match=r"^paid_mode_required$"),
-    ):
-        configured_access()
+def test_django_configuration_keeps_paid_mode_in_production_without_a_key() -> None:
+    with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=""):
+        access = configured_access()
+        assert (access.mode, access.road, access.key) == (Mode.PAID, Road.FREE, "")
     with override_settings(DEBUG=True, PYRACAST_OPENMETEO_API_KEY=""):
         assert configured_access().mode == Mode.FREE
     with override_settings(DEBUG=False, PYRACAST_OPENMETEO_API_KEY=DEMO_KEY):
-        assert configured_access().mode == Mode.PAID
+        access = configured_access()
+        assert (access.mode, access.road) == (Mode.PAID, Road.PAID)
 
 
-@pytest.mark.parametrize("production", [False, True])
 @pytest.mark.parametrize("character", MALFORMED_KEY_CHARACTERS)
-def test_paid_mode_problem_reports_invalid_key_format(character: str, production: bool) -> None:
+def test_key_problem_reports_invalid_key_format(character: str) -> None:
     key = f"{DEMO_KEY}{character}tail"
-    assert paid_mode_problem(key=key, production=production) == (
+    assert key_problem(key) == (
         "PYRACAST_OPENMETEO_API_KEY must contain only unreserved URL characters "
         "(A-Z a-z 0-9 - . _ ~)."
     )
@@ -102,7 +101,8 @@ def test_the_runtime_store_accepts_the_paid_weather_key_without_printing_it(
 
     host_secrets.store(tmp_path, KEY_SETTING)
 
-    assert KEY_SETTING in host_contract.RUNTIME_REQUIRED
+    assert KEY_SETTING in host_contract.RUNTIME_SETTINGS
+    assert KEY_SETTING not in host_contract.RUNTIME_REQUIRED
     assert json.loads(runtime.read_bytes()) == {"PGUSER": "pyracast_app", KEY_SETTING: DEMO_KEY}
     assert capsys.readouterr().out == f"Stored {KEY_SETTING} in runtime.json.\n"
 

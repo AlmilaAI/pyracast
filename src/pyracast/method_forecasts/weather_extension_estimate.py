@@ -17,7 +17,7 @@ from pyracast.hosted_weather.models import (
     WeatherService,
 )
 from pyracast.hosted_weather.plan import DAY, forward_published_items
-from pyracast.hosted_weather.roads import weather_refusal
+from pyracast.hosted_weather.roads import primary_road, weather_refusal
 from pyracast.openmeteo.access import Mode
 from pyracast.update_clock import update_windows
 
@@ -161,7 +161,9 @@ def estimate_point_weather(
     days = {a + i * DAY for a, b in spans for i in range((b - a).days)}
     usable = days - missing
     settings = WeatherHistorySettings.objects.filter(pk=1).first() or WeatherHistorySettings()
-    service = WeatherService.objects.select_related("active_terms").get(mode=feed.mode)
+    service = WeatherService.objects.select_related("active_terms").get(
+        mode=primary_road(Mode(feed.mode))
+    )
     ordinary = ordinary_commitments(feed, now, settings)
     local = ordinary.local_entry if feed.pk else feed.entry_remaining_items or 0
     entry_room = max(0, settings.calls_per_point_entry - spend.entry_calls - local)
