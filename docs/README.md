@@ -8,6 +8,7 @@ Read the page your change touches; each answers one kind of question.
 | The rules of one product or operations area | [flows/README.md](flows/README.md) |
 | What the customer forecast method keeps, from weather to power | [FORECAST_METHOD.md](FORECAST_METHOD.md) |
 | What a provider's number means | [IRRADIANCE.md](IRRADIANCE.md) |
+| How Excel exports are built, formatted and checked | [EXCEL.md](EXCEL.md) |
 | Which tables, columns and constraints exist | the models under `src/pyracast/`; as PostgreSQL holds them, `src/pyracast/schema_catalog.json` |
 | What a solar plant must report, by when, what can be read, and what forecast error costs | [MARKET.md](MARKET.md) |
 | What binds a library or service, and where its version is pinned | [STACK.md](STACK.md) |

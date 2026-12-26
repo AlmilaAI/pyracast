@@ -8,9 +8,6 @@ from openpyxl import load_workbook
 
 from pyracast.plants.capacity import Row
 
-# The browser writer names no default style; Excel and the upload fall back to their own.
-pytestmark = pytest.mark.filterwarnings("ignore:Workbook contains no default style")
-
 SAMPLES = Path(__file__).parent / "fixtures" / "browser_exports"
 DAYS: dict[str, dict[str, Any]] = json.loads((SAMPLES / "production.json").read_text())
 
@@ -70,10 +67,10 @@ def test_a_production_download_holds_dates_and_numbers_under_a_frozen_header(
     assert sheet.freeze_panes == "A2"
     start, _end, energy = sheet["A2"], sheet["B2"], sheet["C2"]
     assert start.is_date
-    assert start.number_format == "yyyy-mm-dd hh:mm"
+    assert start.number_format == "dd mmm yyyy hh:mm"
     assert energy.data_type == "n"
     assert energy.number_format == number_format
-    assert sheet.column_dimensions["A"].width >= len("2026-05-01 07:00")
+    assert sheet.column_dimensions["A"].width >= len("28 Sept 2026 23:45")
 
 
 def test_a_repeated_hour_stays_a_date_and_names_its_offset() -> None:
@@ -83,10 +80,10 @@ def test_a_repeated_hour_stays_a_date_and_names_its_offset() -> None:
     assert all(cell.is_date for cell in starts)
     repeated = [cell for cell in starts if cell.value == datetime(2026, 10, 25, 2)]
     assert [cell.number_format for cell in repeated] == [
-        'yyyy-mm-dd hh:mm" (UTC+02:00)"',
-        'yyyy-mm-dd hh:mm" (UTC+01:00)"',
+        'dd mmm yyyy hh:mm" (UTC+02:00)"',
+        'dd mmm yyyy hh:mm" (UTC+01:00)"',
     ]
-    assert sheet.column_dimensions["A"].width >= len("2026-10-25 02:00 (UTC+02:00)")
+    assert sheet.column_dimensions["A"].width >= len("28 Sept 2026 02:00 (UTC+02:00)")
 
 
 def test_typed_outage_text_is_never_a_formula_and_a_missing_value_is_an_empty_cell() -> None:
@@ -103,9 +100,9 @@ def test_typed_outage_text_is_never_a_formula_and_a_missing_value_is_an_empty_ce
     assert {cell.number_format for cell in typed} == {"@"}
     assert sheet["E2"].value is None
     forecast = _sheet("forecast-quarter-tr")
-    assert (forecast["C2"].value, forecast["D2"].value) == (632.125, 2528.5)
-    assert (forecast["C2"].number_format, forecast["D2"].number_format) == (
+    assert (forecast["D2"].value, forecast["E2"].value) == (632.125, 2528.5)
+    assert (forecast["D2"].number_format, forecast["E2"].number_format) == (
         "#,##0.000",
         "#,##0.00",
     )
-    assert (forecast["C3"].value, forecast["D3"].value) == (None, None)
+    assert (forecast["D3"].value, forecast["E3"].value) == (None, None)

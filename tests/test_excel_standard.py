@@ -1,0 +1,303 @@
+"""Conformance gate for every Excel workbook Pyracast writes (browser and server)."""
+
+from __future__ import annotations
+
+import gzip
+import re
+import shutil
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from io import BytesIO
+from pathlib import Path
+from zipfile import ZipFile
+
+import pytest
+from django.utils import translation
+
+from pyracast.accounts.management.commands.check_mail import sample_workbook
+from pyracast.notifications.workbook import build_workbook
+from pyracast.outreach.comparison_table import comparison_table
+from pyracast.outreach.figures import compare
+from pyracast.plants.comparison_workbook import comparison_workbook
+from pyracast.plants.performance import ComparedInterval
+from pyracast.plants.refused_rows_workbook import refused_rows_workbook
+from tests.support.domain import NOW
+from tests.support.excel_standard import (
+    MAX_CELL_CHARS,
+    ROOT,
+    Profile,
+    evaluate_own_rules,
+    rewrite_zip,
+    run_sdk_validator,
+)
+from tests.support.figures import month
+from tests.test_comparison_workbook import _synthetic_result
+from tests.test_notification_workbook import _report
+
+BROWSER_FIXTURES_DIR = ROOT / "tests" / "fixtures" / "browser_exports"
+
+BROWSER_SAMPLES: dict[str, tuple[str, ...]] = {
+    "browser:production": (
+        "production-hourly-en.xlsx",
+        "production-hourly-tr.xlsx",
+        "production-quarter-en.xlsx",
+        "production-quarter-tr.xlsx",
+        "production-clock-change-en.xlsx",
+        "production-clock-change-tr.xlsx",
+    ),
+    "browser:forecast": (
+        "forecast-hourly-en.xlsx",
+        "forecast-hourly-tr.xlsx",
+        "forecast-quarter-tr.xlsx",
+        "forecast-clock-change-en.xlsx",
+    ),
+    "browser:retrospective": ("retrospective-en.xlsx", "retrospective-tr.xlsx"),
+    "browser:all_plants": ("all-plants-en.xlsx", "all-plants-tr.xlsx"),
+    "browser:outages": ("outages-en.xlsx", "outages-tr.xlsx"),
+    "browser:settings": ("settings-en.xlsx", "settings-tr.xlsx"),
+}
+
+
+def _build_server_comparison() -> bytes:
+    start = datetime(2026, 8, 6, 5, tzinfo=UTC)
+    hour = ComparedInterval(
+        start=start,
+        end=start + timedelta(hours=1),
+        actual_energy_mwh=Decimal("10.000"),
+        forecast_energy_mwh=Decimal("10.500"),
+        planned_energy_mwh=None,
+        forecast_error_mwh=Decimal("0.500"),
+        plan_error_mwh=None,
+        lower_error=None,
+        provisional_production=False,
+        outage=False,
+        curtailed=False,
+        scored=True,
+    )
+    result = _synthetic_result(
+        day=date(2026, 8, 6),
+        timezone_name="Europe/Istanbul",
+        plant_name="Doğu",
+        hours=(hour,),
+        forecast_slot_at=datetime(2026, 8, 5, 9, tzinfo=UTC),
+    )
+    with translation.override("tr"):
+        return comparison_workbook(result)
+
+
+def _build_server_refused_rows() -> bytes:
+    payload = gzip.compress(b"Sayfa1,2,2026-08-06 08:00,=1+1,bad_value\n", mtime=0)
+    return refused_rows_workbook(
+        payload,
+        ("Sayfa", "Satır", "Zaman", "Değer", "Neden"),  # noqa: RUF001 -- Turkish heading.
+        {"bad_value": "Geçersiz sayı"},  # noqa: RUF001 -- Turkish message.
+    )
+
+
+def _build_server_mail() -> bytes:
+    with translation.override("tr"):
+        return build_workbook(_report())
+
+
+def _build_server_offer_table() -> bytes:
+    period = compare([month(date(2026, m, 1)) for m in (9, 10, 11)]).month
+    return comparison_table("Doğu", [period], NOW, public=True)
+
+
+SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
+    "server:comparison": (
+        "src/pyracast/plants/comparison_workbook.py",
+        _build_server_comparison,
+        Profile(header_sheets=frozenset({1}), repeat_header_sheets=frozenset({1})),
+    ),
+    "server:refused_rows": (
+        "src/pyracast/plants/refused_rows_workbook.py",
+        _build_server_refused_rows,
+        Profile(),
+    ),
+    "server:mail": (
+        "src/pyracast/notifications/workbook.py",
+        _build_server_mail,
+        Profile(
+            font_sizes=frozenset({11.0, 12.0, 14.0}),
+            header_sheets=frozenset(),
+            repeat_header_sheets=frozenset(),
+        ),
+    ),
+    "server:offer_table": (
+        "src/pyracast/outreach/comparison_table.py",
+        _build_server_offer_table,
+        Profile(header_sheets=frozenset({1}), repeat_header_sheets=frozenset({1})),
+    ),
+    "server:mail_probe": (
+        "src/pyracast/accounts/management/commands/check_mail.py",
+        sample_workbook,
+        Profile(
+            header_sheets=frozenset(),
+            repeat_header_sheets=frozenset(),
+            check_widths=False,
+            check_print=False,
+        ),
+    ),
+}
+
+# Known faults in today's openpyxl server builders; step 3 and step 4 empty this table.
+KNOWN_SERVER_FAULTS: dict[str, frozenset[str]] = {
+    "server:comparison": frozenset(
+        {"sdk", "fonts", "header_style", "number_formats", "no_table_or_filter", "print_setup"}
+    ),
+    "server:refused_rows": frozenset(
+        {"sdk", "fonts", "text_cells_are_text", "header_style", "print_setup"}
+    ),
+    "server:mail": frozenset(
+        {"sdk", "fonts", "text_cells_are_text", "number_formats", "print_setup"}
+    ),
+    "server:offer_table": frozenset(
+        {"sdk", "fonts", "header_style", "number_formats", "no_table_or_filter", "print_setup"}
+    ),
+    "server:mail_probe": frozenset({"sdk", "fonts"}),
+}
+
+
+@pytest.fixture(scope="module")
+def all_workbooks(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[list[tuple[str, str, Path, Profile]], dict[Path, list[str]]]:
+    work_dir = tmp_path_factory.mktemp("excel_gate")
+    entries: list[tuple[str, str, Path, Profile]] = [
+        (kind, filename, BROWSER_FIXTURES_DIR / filename, Profile())
+        for kind, filenames in BROWSER_SAMPLES.items()
+        for filename in filenames
+    ]
+    for kind, (_, builder, profile) in SERVER_BUILDERS.items():
+        path = work_dir / f"{kind.replace(':', '_')}.xlsx"
+        path.write_bytes(builder())
+        entries.append((kind, path.name, path, profile))
+    return entries, run_sdk_validator([e[2] for e in entries], work_dir / "validator")
+
+
+def test_every_browser_fixture_and_server_writer_is_registered_in_the_gate() -> None:
+    assert {p.name for p in BROWSER_FIXTURES_DIR.glob("*.xlsx")} == {
+        name for names in BROWSER_SAMPLES.values() for name in names
+    }
+    writer_pattern = re.compile(r"\bWorkbook\(|import xlsxwriter\b")
+    found = {
+        p.relative_to(ROOT).as_posix()
+        for p in (ROOT / "src" / "pyracast").rglob("*.py")
+        if writer_pattern.search(p.read_text(encoding="utf-8"))
+    }
+    assert found == {module for module, _, _ in SERVER_BUILDERS.values()}
+
+
+def test_every_workbook_passes_the_sdk_validator_and_standard_rules(
+    all_workbooks: tuple[list[tuple[str, str, Path, Profile]], dict[Path, list[str]]],
+) -> None:
+    entries, sdk_errors = all_workbooks
+    for kind, label, path, profile in entries:
+        faults = evaluate_own_rules(path.read_bytes(), profile)
+        if sdk_errors[path]:
+            faults["sdk"] = sdk_errors[path]
+        expected, actual = KNOWN_SERVER_FAULTS.get(kind, frozenset()), frozenset(faults)
+        unexpected, fixed = actual - expected, expected - actual
+        assert not unexpected, (
+            f"{kind} ({label}) unexpected: { {k: faults[k] for k in sorted(unexpected)} }"
+        )
+        assert not fixed, f"{kind} ({label}) fixed {sorted(fixed)}: drop from KNOWN_SERVER_FAULTS"
+
+
+type Patch = tuple[str, str] | bytes
+
+FORECAST = "forecast-hourly-tr.xlsx"
+OUTAGES = "outages-tr.xlsx"
+SHEET1 = "xl/worksheets/sheet1.xml"
+STYLES = "xl/styles.xml"
+BROKEN_CASES: list[tuple[str, str, str, Patch, str]] = [
+    (
+        "pane_and_selection",
+        FORECAST,
+        SHEET1,
+        (
+            r'ySplit="1"[^>]*/>(?:<selection[^>]*/>)?',
+            'xSplit="0" ySplit="1" topLeftCell="A2" activePane="bottomRight" state="frozen"/>',
+        ),
+        "activePane",
+    ),
+    (
+        "fonts",
+        FORECAST,
+        STYLES,
+        (r'<family val="2"/>', '<family val="2"/><scheme val="minor"/>'),
+        "<scheme>",
+    ),
+    ("fonts", FORECAST, STYLES, (r'val="Arial"', 'val="Calibri"'), "Calibri"),
+    ("normal_style", FORECAST, STYLES, (r"<cellStyles[^>]*>.*?</cellStyles>", ""), "Normal"),
+    ("no_nan_or_infinity", FORECAST, SHEET1, (r"<v>0\.425</v>", "<v>NaN</v>"), "NaN"),
+    (
+        "text_length",
+        FORECAST,
+        "xl/sharedStrings.xml",
+        (r"<t>Doğu</t>", f"<t>{'x' * (MAX_CELL_CHARS + 1)}</t>"),
+        str(MAX_CELL_CHARS),
+    ),
+    (
+        "text_cells_are_text",
+        OUTAGES,
+        SHEET1,
+        (r'<c r="A2"[^>]*>.*?</c>', '<c r="A2" s="2"><f>1+1</f><v>2</v></c>'),
+        "formula",
+    ),
+    ("text_cells_are_text", OUTAGES, SHEET1, (r'(<c r="A2" )s="\d+"', r'\1s="0"'), "lacks '@'"),
+    ("header_style", FORECAST, STYLES, (r'rgb="FF09383A"', 'rgb="FF123456"'), "header fill"),
+    (
+        "number_formats",
+        FORECAST,
+        STYLES,
+        (r'formatCode="dd mmm yyyy"', 'formatCode="[$-tr-TR]dd mmm yyyy"'),
+        "locale tag",
+    ),
+    ("column_widths", FORECAST, SHEET1, (r'width="[\d.]+"', 'width="5"'), "outside"),
+    ("no_table_or_filter", FORECAST, "xl/tables/table1.xml", b"<table/>", "table part"),
+    (
+        "print_setup",
+        FORECAST,
+        "xl/workbook.xml",
+        (r"<definedNames>.*?</definedNames>", ""),
+        "Print_Titles",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("rule", "sample", "part", "patch", "needle"),
+    BROKEN_CASES,
+    ids=[f"{c[0]}-{c[4]}" for c in BROKEN_CASES],
+)
+def test_each_own_rule_rejects_a_broken_workbook(
+    rule: str, sample: str, part: str, patch: Patch, needle: str
+) -> None:
+    data = (BROWSER_FIXTURES_DIR / sample).read_bytes()
+    assert evaluate_own_rules(data) == {}
+    if isinstance(patch, bytes):
+        broken = rewrite_zip(data, {part: patch})
+    else:
+        pattern, repl = patch
+        with ZipFile(BytesIO(data)) as z:
+            broken = rewrite_zip(
+                data, {part: re.sub(pattern, repl, z.read(part).decode(), count=1).encode()}
+            )
+    faults = evaluate_own_rules(broken)
+    assert rule in faults
+    assert any(needle in msg for msg in faults[rule])
+
+
+def test_missing_dotnet_skips_locally_and_fails_in_ci(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _: None)
+    monkeypatch.delenv("CI", raising=False)
+    with pytest.raises(pytest.skip.Exception):
+        run_sdk_validator([], tmp_path)
+    monkeypatch.setenv("CI", "true")
+    with pytest.raises(pytest.fail.Exception):
+        run_sdk_validator([], tmp_path)

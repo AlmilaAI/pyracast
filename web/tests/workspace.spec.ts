@@ -657,8 +657,9 @@ test("forecast crops edge zeros, retains gaps and downloads the full day", async
         0,
     ]);
     expect(records[0]).toEqual({
-        Start: "2026-01-01 06:00",
-        End: "2026-01-01 07:00",
+        Date: "2026-01-01",
+        Start: "06:00",
+        End: "07:00",
         "Forecast (MWh)": 0,
     });
 });

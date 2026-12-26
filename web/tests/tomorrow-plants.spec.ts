@@ -226,6 +226,7 @@ test("eight plants are read one after the other, and a gap keeps its column in t
     const failed = "Could not be read";
     expect(await downloadedRows(first)).toEqual([
         [
+            "Date",
             "Start",
             "End",
             ...[
@@ -241,8 +242,9 @@ test("eight plants are read one after the other, and a gap keeps its column in t
             "Total (MWh)",
         ],
         [
-            "2026-11-11 09:00",
-            "2026-11-11 10:00",
+            "2026-11-11",
+            "09:00",
+            "10:00",
             gap,
             0.12,
             1,
@@ -254,8 +256,9 @@ test("eight plants are read one after the other, and a gap keeps its column in t
             null,
         ],
         [
-            "2026-11-11 10:00",
-            "2026-11-11 11:00",
+            "2026-11-11",
+            "10:00",
+            "11:00",
             gap,
             0.25,
             2.5,
@@ -471,6 +474,7 @@ test("an old, a failed, an incomplete and a provisional forecast say so in the w
     await page.getByRole("button", { name: FILE }).click();
     expect(await downloadedRows(await download)).toEqual([
         [
+            "Date",
             "Start",
             "End",
             "Failed (MWh)",
@@ -482,8 +486,9 @@ test("an old, a failed, an incomplete and a provisional forecast say so in the w
             "Total · provisional forecast (MWh)",
         ],
         [
-            "2026-11-11 09:00",
-            "2026-11-11 10:00",
+            "2026-11-11",
+            "09:00",
+            "10:00",
             1,
             1,
             1,
@@ -493,8 +498,9 @@ test("an old, a failed, an incomplete and a provisional forecast say so in the w
             null,
         ],
         [
-            "2026-11-11 10:00",
-            "2026-11-11 11:00",
+            "2026-11-11",
+            "10:00",
+            "11:00",
             "No forecast",
             "No forecast",
             "No forecast",

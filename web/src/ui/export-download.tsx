@@ -4,6 +4,7 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 import {
     columnUnit,
+    factUnit,
     readable,
     type ExportFile,
     type ExportTexts,
@@ -14,17 +15,23 @@ import { useLabel } from "./vocabulary";
 function useExportTexts(): ExportTexts {
     const t = useTranslations("ExportFile");
     const label = useLabel();
+    const column: ExportTexts["column"] = (name, units) => {
+        const unit = columnUnit(name, units);
+        return unit ? t(`columns.${name}`, { unit }) : t(`columns.${name}`);
+    };
     return {
-        column: (column, units) => {
-            const unit = columnUnit(column, units);
-            return unit
-                ? t(`columns.${column}`, { unit })
-                : t(`columns.${column}`);
+        sheet: (name) => t(`sheets.${name}`),
+        column,
+        fact: (name, units) => {
+            const unit = factUnit(name, units);
+            return unit ? t(`facts.${name}`, { unit }) : t(`facts.${name}`);
         },
-        text: (text) =>
+        text: (text, units) =>
             text.kind === "word"
                 ? t(`words.${text.word}`)
-                : label(text.group, text.value),
+                : text.kind === "column"
+                  ? column(text.column, units)
+                  : label(text.group, text.value),
     };
 }
 

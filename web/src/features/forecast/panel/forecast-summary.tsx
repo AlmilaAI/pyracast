@@ -225,6 +225,10 @@ export function ForecastSummary({
                                     file: t("generation_file"),
                                     resolutionMinutes:
                                         result.resolution_minutes,
+                                    complete: !figure.partial,
+                                    dayTotalMwh: figure.energy,
+                                    affectedComplete: !affected.partial,
+                                    affectedDayTotalMwh: affected.energy,
                                 })
                             }
                         />
