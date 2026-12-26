@@ -5,6 +5,7 @@ import {
     type ExportCell,
     type ExportColumn,
     type ExportFact,
+    type ExportFactKey,
     type ExportFile,
     type ExportHeader,
     type ExportSheetName,
@@ -20,9 +21,15 @@ import {
     type UnitScale,
 } from "./format/number";
 import { exportStem, workspaceStem, type ReportIdentity } from "./identity";
-import { plantMoment, plantTimestamp } from "./format/time";
+import {
+    daysZoneLabel,
+    plantMoment,
+    plantTimestamp,
+    zoneLabel,
+} from "./format/time";
 import { productionSource, qualityOf } from "./production";
 import type { components } from "./schema";
+import type { Vocabulary } from "./vocabulary";
 
 type Schemas = components["schemas"];
 type DisplayUnits = Schemas["DisplayUnitsOutput"];
@@ -31,36 +38,13 @@ type Column<Row> = readonly [
     kind: ColumnKind,
     value: (row: Row) => ExportCell,
 ];
+type ScenarioStatus = Schemas["OutageScenarioStatusEnum"];
 
 export type PlantRef = ReportIdentity & {
     id: number;
     timezone: string;
     displayUnits: DisplayUnits;
 };
-
-function recordedCell(
-    value: number | null | undefined,
-    scale: UnitScale = 1,
-): ExportCell {
-    return value == null
-        ? null
-        : { kind: "number", value: scaleDecimal(value, scale) };
-}
-
-function measuredCell(
-    value: number | null | undefined,
-    scale: UnitScale,
-    roundTo: number,
-    decimals = roundTo,
-): ExportCell {
-    return value == null
-        ? null
-        : {
-              kind: "number",
-              value: roundedEnergy(value, scale, roundTo),
-              decimals,
-          };
-}
 
 export type ForecastRow = {
     start: string;
@@ -71,7 +55,83 @@ export type ForecastRow = {
     affected_energy_mwh?: number | null;
 };
 
-type RetrospectiveRow = Schemas["RetrospectiveIntervalOutput"];
+export type HourEnergy = {
+    start: string;
+    end: string;
+    energy_mwh: number | null;
+    without_outage_mwh: number | null;
+    sunlit: boolean;
+};
+
+export type PlantHours = {
+    name: string;
+    displayUnits: DisplayUnits;
+    hours: readonly HourEnergy[] | "no_forecast" | "unreadable_forecast";
+    dayTotalMwh?: number | null;
+    provisional?: boolean;
+};
+
+const MARKET_TIMEZONE = "Europe/Istanbul";
+const YEAR_PROBES = [
+    new Date(Date.UTC(2026, 0, 1)),
+    new Date(Date.UTC(2026, 6, 1)),
+];
+
+const word = (word: ExportWord): ExportText => ({ kind: "word", word });
+const columnWord = (column: ExportColumn): ExportText => ({
+    kind: "column",
+    column,
+});
+const labelCell = <G extends keyof Vocabulary>(
+    group: G,
+    value: Vocabulary[G],
+): ExportText => ({ kind: "label", group, value }) as ExportText;
+
+const recordedCell = (
+    value: number | null | undefined,
+    scale: UnitScale = 1,
+): ExportCell =>
+    value == null
+        ? null
+        : { kind: "number", value: scaleDecimal(value, scale) };
+
+const measuredCell = (
+    value: number | null | undefined,
+    scale: UnitScale,
+    roundTo: number,
+    decimals = roundTo,
+): ExportCell =>
+    value == null
+        ? null
+        : {
+              kind: "number",
+              value: roundedEnergy(value, scale, roundTo),
+              decimals,
+          };
+
+function timeZoneCell(
+    timeZone: string,
+    {
+        date,
+        instants,
+    }: {
+        date?: string;
+        instants?: readonly (string | null | undefined)[];
+    } = {},
+): ExportCell {
+    if (timeZone === MARKET_TIMEZONE) return word("turkiye_time");
+    if (date) return daysZoneLabel(timeZone, [date, date]);
+    const probes = (instants ?? [])
+        .map((v) => (v ? new Date(v) : null))
+        .filter((d): d is Date => d !== null && Number.isFinite(d.getTime()));
+    return [
+        ...new Set(
+            (probes.length ? probes : YEAR_PROBES).map((at) =>
+                zoneLabel(timeZone, at),
+            ),
+        ),
+    ].join(" / ");
+}
 
 function table<Row>(
     filename: string,
@@ -88,65 +148,59 @@ function table<Row>(
         header: columns.map(([name]) => name),
         rows: rows.map((row) => columns.map(([, , value]) => value(row))),
         units,
-        ...(facts && facts.length > 0 ? { facts } : {}),
+        ...(facts?.length ? { facts } : {}),
     };
 }
 
-const word = (word: ExportWord): ExportText => ({ kind: "word", word });
-const columnWord = (column: ExportColumn): ExportText => ({
-    kind: "column",
-    column,
-});
-
 // A time names its offset where the clock alone is unclear: in a repeated hour or across a clock change.
+function offsetMoment(tz: string, at: string | null, other: string | null) {
+    const shown = plantMoment(at, tz);
+    if (!shown) return null;
+    const across = plantMoment(other, tz)?.offset ?? shown.offset;
+    return {
+        wall: shown.wall,
+        offset: shown.repeated || across !== shown.offset ? shown.offset : null,
+    };
+}
+
 function momentColumns<Row>(
-    plant: Pick<PlantRef, "timezone">,
+    { timezone }: Pick<PlantRef, "timezone">,
     start: (row: Row) => string | null,
     end: (row: Row) => string | null,
 ): Column<Row>[] {
-    const moment = (at: string | null, other: string | null): ExportCell => {
-        const shown = plantMoment(at, plant.timezone);
-        if (!shown) return null;
-        const { wall, offset, repeated } = shown;
-        const across = plantMoment(other, plant.timezone)?.offset ?? offset;
-        return {
-            kind: "moment",
-            wall,
-            offset: repeated || across !== offset ? offset : null,
-        };
+    const cell = (a: string | null, b: string | null): ExportCell => {
+        const shown = offsetMoment(timezone, a, b);
+        return shown && { kind: "moment", ...shown };
     };
     return [
-        ["start", "moment", (row) => moment(start(row), end(row))],
-        ["end", "moment", (row) => moment(end(row), start(row))],
+        ["start", "moment", (row) => cell(start(row), end(row))],
+        ["end", "moment", (row) => cell(end(row), start(row))],
     ];
 }
 
 // Day files split Date, Start and End so the table fits a phone screen without scrolling.
 function dayTimeColumns<Row>(
-    plant: Pick<PlantRef, "timezone">,
+    { timezone }: Pick<PlantRef, "timezone">,
     start: (row: Row) => string | null,
     end: (row: Row) => string | null,
 ): Column<Row>[] {
-    const clock = (at: string | null, other: string | null): ExportCell => {
-        const shown = plantMoment(at, plant.timezone);
-        if (!shown) return null;
-        const { wall, offset, repeated } = shown;
-        const across = plantMoment(other, plant.timezone)?.offset ?? offset;
-        return {
-            kind: "time",
-            clock: wall.slice(11, 16),
-            offset: repeated || across !== offset ? offset : null,
-        };
+    const clock = (a: string | null, b: string | null): ExportCell => {
+        const shown = offsetMoment(timezone, a, b);
+        return (
+            shown && {
+                kind: "time",
+                clock: shown.wall.slice(11, 16),
+                offset: shown.offset,
+            }
+        );
     };
     return [
         [
             "date",
             "day",
             (row) => {
-                const shown = plantMoment(start(row), plant.timezone);
-                return shown
-                    ? { kind: "day", day: shown.wall.slice(0, 10) }
-                    : null;
+                const shown = plantMoment(start(row), timezone);
+                return shown && { kind: "day", day: shown.wall.slice(0, 10) };
             },
         ],
         ["start", "time", (row) => clock(start(row), end(row))],
@@ -154,18 +208,25 @@ function dayTimeColumns<Row>(
     ];
 }
 
-function sumComplete(
+function dayTotalOf(
     values: readonly (number | null | undefined)[],
     complete = true,
+    given?: number | null,
 ): number | null {
-    if (!complete || values.length === 0) return null;
-    let total = 0;
-    for (const value of values) {
-        if (value == null || !Number.isFinite(value)) return null;
-        total += value;
-    }
-    return total;
+    if (!complete || values.some((v) => v == null || !Number.isFinite(v)))
+        return null;
+    if (given != null && Number.isFinite(given)) return given;
+    return values.length ? values.reduce<number>((s, v) => s + v!, 0) : null;
 }
+
+const totalFact = (
+    label: ExportFactKey,
+    total: number | null,
+    { scale, summary_decimals }: DisplayUnits,
+): ExportFact[] =>
+    total === null
+        ? []
+        : [[label, measuredCell(total, scale, summary_decimals)]];
 
 // The stored sources the file reader names itself; a source named in an uploaded file stays as it is.
 const SOURCE_WORDS: Readonly<Record<string, ExportWord>> = {
@@ -178,29 +239,18 @@ type ProductionRow = {
     value: Schemas["ProductionValueOutput"];
 };
 
-function savedQuality({ interval, value }: ProductionRow) {
-    return (
-        interval.observation?.quality ??
-        interval.provider_originals.find(
-            (original) => original.source_kind === value.source_kind,
-        )?.quality ??
-        value.quality
-    );
-}
-
 export function productionExport(
     plant: PlantRef,
     date: string,
     intervals: readonly Schemas["ProductionIntervalOutput"][],
     kind: string,
 ): ExportFile {
-    type Row = ProductionRow;
     const { displayUnits } = plant;
-    return table<Row>(
+    return table<ProductionRow>(
         plantFilename(plant.name, kind, date),
         "production",
         [
-            ...momentColumns<Row>(
+            ...momentColumns<ProductionRow>(
                 plant,
                 (row) => row.interval.starts_at,
                 (row) => row.interval.ends_at,
@@ -220,14 +270,16 @@ export function productionExport(
             [
                 "status",
                 "text",
-                (row) =>
-                    row.value.quality === "mixed"
-                        ? word("mixed")
-                        : {
-                              kind: "label",
-                              group: "ObservationQuality",
-                              value: qualityOf(savedQuality(row)),
-                          },
+                ({ interval, value }) => {
+                    if (value.quality === "mixed") return word("mixed");
+                    const saved =
+                        interval.observation?.quality ??
+                        interval.provider_originals.find(
+                            (o) => o.source_kind === value.source_kind,
+                        )?.quality ??
+                        value.quality;
+                    return labelCell("ObservationQuality", qualityOf(saved));
+                },
             ],
             [
                 "source",
@@ -260,38 +312,18 @@ export function outagesExport(
         "outages",
         [
             ["title", "text", (row) => row.title],
-            [
-                "type",
-                "text",
-                (row) => ({
-                    kind: "label",
-                    group: "IncidentKind",
-                    value: row.kind,
-                }),
-            ],
+            ["type", "text", (row) => labelCell("IncidentKind", row.kind)],
             [
                 "status",
                 "text",
-                (row) => ({
-                    kind: "label",
-                    group: "IncidentStatus",
-                    value: row.status,
-                }),
+                (row) => labelCell("IncidentStatus", row.status),
             ],
             ...momentColumns<Row>(
                 plant,
                 (row) => row.starts_at,
                 (row) => row.ends_at,
             ),
-            [
-                "effect",
-                "text",
-                (row) => ({
-                    kind: "label",
-                    group: "OutageEffect",
-                    value: row.effect,
-                }),
-            ],
+            ["effect", "text", (row) => labelCell("OutageEffect", row.effect)],
             [
                 "stations_out",
                 "text",
@@ -308,94 +340,91 @@ export function outagesExport(
         displayUnits,
         [
             ["plant", plant.name],
-            ["time_zone", plant.timezone],
+            [
+                "time_zone",
+                timeZoneCell(plant.timezone, {
+                    instants: outages.flatMap((r) => [r.starts_at, r.ends_at]),
+                }),
+            ],
         ],
     );
 }
 
-function energyColumn<Row>(
+const energyCol = <Row>(
     name: ExportColumn,
-    energy: (row: Row) => number | null | undefined,
+    get: (row: Row) => number | null | undefined,
     { scale, hourly_decimals }: DisplayUnits,
-): Column<Row> {
-    return [
-        name,
-        "number",
-        (row) => measuredCell(energy(row), scale, hourly_decimals),
-    ];
-}
+): Column<Row> => [
+    name,
+    "number",
+    (row) => measuredCell(get(row), scale, hourly_decimals),
+];
 
 // Over a whole hour the average power is the same figure as the energy.
-function powerColumn<Row>(
+const powerCol = <Row>(
     name: ExportColumn,
-    power: (row: Row) => number | null | undefined,
+    get: (row: Row) => number | null | undefined,
     { scale, summary_decimals }: DisplayUnits,
-    resolutionMinutes: number | null | undefined,
-): Column<Row>[] {
-    return resolutionMinutes === 15
+    minutes: number | null | undefined,
+): Column<Row>[] =>
+    minutes === 15
         ? [
               [
                   name,
                   "number",
-                  (row) => measuredCell(power(row), scale, summary_decimals),
+                  (row) => measuredCell(get(row), scale, summary_decimals),
               ],
           ]
         : [];
-}
 
-type ScenarioStatus = Schemas["OutageScenarioStatusEnum"];
+const scenarioKinds = (scenario: ScenarioStatus) => {
+    const without =
+        scenario === "unknown_impact"
+            ? ("outage" as const)
+            : ("full_outage" as const);
+    return {
+        without,
+        withKind:
+            scenario === "planned" ? ("planned_full_outage" as const) : without,
+    };
+};
 
-// An estimated scenario holds only declared full outages, so its columns name the full outage.
+// An estimated or planned scenario holds only declared full outages, so its columns name the full outage.
 function forecastValues(
     scenario: ScenarioStatus | null,
     units: DisplayUnits,
-    resolutionMinutes: number | null | undefined,
+    minutes: number | null | undefined,
 ): Column<ForecastRow>[] {
     const energy = (row: ForecastRow) => row.energy_mwh;
     const power = (row: ForecastRow) => row.mean_power_mw;
     if (!scenario)
         return [
-            energyColumn("forecast_mwh", energy, units),
-            ...powerColumn("power_mw", power, units, resolutionMinutes),
+            energyCol("forecast_mwh", energy, units),
+            ...powerCol("power_mw", power, units, minutes),
         ];
-    const outage = scenario === "unknown_impact" ? "outage" : "full_outage";
+    const { without, withKind } = scenarioKinds(scenario);
     return [
-        energyColumn(`without_${outage}_mwh`, energy, units),
-        energyColumn(
-            `with_${outage}_mwh`,
-            (row) => row.affected_energy_mwh,
+        energyCol(`without_${without}_mwh`, energy, units),
+        energyCol(`with_${withKind}_mwh`, (r) => r.affected_energy_mwh, units),
+        ...powerCol(`power_without_${without}_mw`, power, units, minutes),
+        ...powerCol(
+            `power_with_${withKind}_mw`,
+            (r: ForecastRow) => r.affected_mean_power_mw,
             units,
-        ),
-        ...powerColumn(
-            `power_without_${outage}_mw`,
-            power,
-            units,
-            resolutionMinutes,
-        ),
-        ...powerColumn(
-            `power_with_${outage}_mw`,
-            (row: ForecastRow) => row.affected_mean_power_mw,
-            units,
-            resolutionMinutes,
+            minutes,
         ),
     ];
 }
 
 // ISO 8601 basic form on the plant's wall clock, such as 20261110T1700.
-function fileTime(value: string | undefined, timeZone: string): string {
-    return (
-        plantTimestamp(value, timeZone)?.slice(0, 16).replaceAll(/[-:]/g, "") ??
-        ""
-    );
-}
+const fileTime = (value: string | undefined, timeZone: string) =>
+    plantTimestamp(value, timeZone)?.slice(0, 16).replaceAll(/[-:]/g, "") ?? "";
 
-function workspacePlantFilename(
+const workspacePlantFilename = (
     plant: PlantRef,
     kind: string,
     ...dates: string[]
-) {
-    return exportFilename(exportStem(plant), ...dates, kind);
-}
+) => exportFilename(exportStem(plant), ...dates, kind);
 
 export function forecastExport(
     plant: PlantRef,
@@ -422,57 +451,60 @@ export function forecastExport(
     },
 ): ExportFile {
     const { displayUnits } = plant;
-    const facts: ExportFact[] = [["plant", plant.name]];
-    if (date) facts.push(["date", { kind: "day", day: date }]);
-    const baseSum = sumComplete(
-        rows.map((row) => row.energy_mwh),
+    const baseTotal = dayTotalOf(
+        rows.map((r) => r.energy_mwh),
         complete,
+        dayTotalMwh,
     );
-    const baseTotal = baseSum === null ? null : (dayTotalMwh ?? baseSum);
-    if (!scenario) {
-        if (baseTotal !== null)
-            facts.push([
-                "day_total",
-                measuredCell(
-                    baseTotal,
-                    displayUnits.scale,
-                    displayUnits.summary_decimals,
-                ),
-            ]);
-    } else {
-        const outage = scenario === "unknown_impact" ? "outage" : "full_outage";
-        if (baseTotal !== null)
-            facts.push([
-                `day_total_without_${outage}`,
-                measuredCell(
-                    baseTotal,
-                    displayUnits.scale,
-                    displayUnits.summary_decimals,
-                ),
-            ]);
-        const affectedSum = sumComplete(
-            rows.map((row) => row.affected_energy_mwh),
-            affectedComplete,
-        );
-        const affectedTotal =
-            affectedSum === null ? null : (affectedDayTotalMwh ?? affectedSum);
-        if (affectedTotal !== null)
-            facts.push([
-                `day_total_with_${outage}`,
-                measuredCell(
-                    affectedTotal,
-                    displayUnits.scale,
-                    displayUnits.summary_decimals,
-                ),
-            ]);
-    }
-    facts.push(["time_zone", plant.timezone]);
+    const totalFacts: ExportFact[] = !scenario
+        ? totalFact("day_total", baseTotal, displayUnits)
+        : (() => {
+              const { without, withKind } = scenarioKinds(scenario);
+              const affectedTotal = dayTotalOf(
+                  rows.map((r) => r.affected_energy_mwh),
+                  affectedComplete,
+                  affectedDayTotalMwh,
+              );
+              return [
+                  ...totalFact(
+                      `day_total_without_${without}`,
+                      baseTotal,
+                      displayUnits,
+                  ),
+                  ...totalFact(
+                      `day_total_with_${withKind}`,
+                      affectedTotal,
+                      displayUnits,
+                  ),
+              ];
+          })();
     const made = plantMoment(madeAt, plant.timezone);
-    if (made)
-        facts.push([
-            "made_at",
-            { kind: "moment", wall: made.wall, offset: null },
-        ]);
+    const facts: ExportFact[] = [
+        ["plant", plant.name],
+        ...(date
+            ? ([["date", { kind: "day", day: date }]] as ExportFact[])
+            : []),
+        ...totalFacts,
+        [
+            "time_zone",
+            timeZoneCell(plant.timezone, {
+                date,
+                instants: rows.flatMap((r) => [r.start, r.end]),
+            }),
+        ],
+        ...(made
+            ? ([
+                  [
+                      "made_at",
+                      {
+                          kind: "moment",
+                          wall: made.wall,
+                          offset: made.repeated ? made.offset : null,
+                      },
+                  ],
+              ] as ExportFact[])
+            : []),
+    ];
 
     return table<ForecastRow>(
         workspacePlantFilename(
@@ -485,8 +517,8 @@ export function forecastExport(
         [
             ...dayTimeColumns<ForecastRow>(
                 plant,
-                (row) => row.start,
-                (row) => row.end,
+                (r) => r.start,
+                (r) => r.end,
             ),
             ...forecastValues(scenario, displayUnits, resolutionMinutes),
         ],
@@ -495,21 +527,6 @@ export function forecastExport(
         facts,
     );
 }
-
-export type HourEnergy = {
-    start: string;
-    end: string;
-    energy_mwh: number | null;
-    without_outage_mwh: number | null;
-    sunlit: boolean;
-};
-
-export type PlantHours = {
-    name: string;
-    displayUnits: DisplayUnits;
-    hours: readonly HourEnergy[] | "no_forecast" | "unreadable_forecast";
-    provisional?: boolean;
-};
 
 type EnergyCell = { kind: "number"; value: number; decimals: number };
 
@@ -569,10 +586,12 @@ export function plantsForecastExport(
     const isListed = ({ start }: HourEnergy) =>
         plants.some(({ hours, displayUnits }, index) => {
             if (typeof hours === "string") return false;
-            const energy = forecasts[index]!.get(start)?.without_outage_mwh;
+            const hour = forecasts[index]!.get(start);
             return (
-                energy == null ||
-                energyCell(energy, displayUnits, units).value !== 0
+                hour?.energy_mwh == null ||
+                hour.without_outage_mwh == null ||
+                energyCell(hour.without_outage_mwh, displayUnits, units)
+                    .value !== 0
             );
         });
     const byTime = [...sunlit.values()].sort(
@@ -595,36 +614,43 @@ export function plantsForecastExport(
     const facts: ExportFact[] = [
         ["workspace", workspace.workspaceName],
         ["date", { kind: "day", day: date }],
-        ["time_zone", workspace.timezone],
+        ["time_zone", timeZoneCell(workspace.timezone, { date })],
     ];
     let combinedMwh = 0;
-    let allComplete = plants.length > 0 && listed.length > 0;
+    let totalDecimals = 0;
+    let allComplete = plants.length > 0;
     for (const [index, item] of plants.entries()) {
-        if (typeof item.hours === "string" || listed.length === 0) {
+        const plantTotal =
+            typeof item.hours === "string"
+                ? null
+                : item.dayTotalMwh !== undefined
+                  ? item.dayTotalMwh
+                  : dayTotalOf(
+                        listed.map(
+                            ({ start }) =>
+                                forecasts[index]!.get(start)?.energy_mwh,
+                        ),
+                        listed.length > 0,
+                    );
+        if (plantTotal === null) {
             allComplete = false;
             continue;
         }
-        const plantSum = sumComplete(
-            listed.map(({ start }) => forecasts[index]!.get(start)?.energy_mwh),
-        );
-        if (plantSum === null) {
-            allComplete = false;
-            continue;
-        }
-        combinedMwh += plantSum;
+        combinedMwh += plantTotal;
         const decimals =
             item.displayUnits.scale === units.scale
                 ? item.displayUnits.summary_decimals
                 : item.displayUnits.summary_decimals + 3;
+        totalDecimals = Math.max(totalDecimals, decimals);
         facts.push([
             { plant: item.name },
-            measuredCell(plantSum, units.scale, decimals),
+            measuredCell(plantTotal, units.scale, decimals),
         ]);
     }
     if (allComplete)
         facts.push([
             provisional ? "all_plants_provisional_total" : "all_plants_total",
-            measuredCell(combinedMwh, units.scale, units.summary_decimals),
+            measuredCell(combinedMwh, units.scale, totalDecimals),
         ]);
 
     return table<Row>(
@@ -633,8 +659,8 @@ export function plantsForecastExport(
         [
             ...dayTimeColumns<Row>(
                 workspace,
-                (row) => row.start,
-                (row) => row.end,
+                (r) => r.start,
+                (r) => r.end,
             ),
             ...plants.map(({ name }, index): Column<Row> => [
                 { plant: name },
@@ -656,7 +682,7 @@ export function plantsForecastExport(
 export function retrospectiveExport(
     plant: PlantRef,
     date: string,
-    rows: readonly RetrospectiveRow[],
+    rows: readonly Schemas["RetrospectiveIntervalOutput"][],
     file: string,
     resolutionMinutes?: number | null,
     {
@@ -664,56 +690,51 @@ export function retrospectiveExport(
         dayTotalMwh,
     }: { complete?: boolean; dayTotalMwh?: number | null } = {},
 ): ExportFile {
+    type Row = Schemas["RetrospectiveIntervalOutput"];
     const { displayUnits } = plant;
-    const rawSum = sumComplete(
+    const total = dayTotalOf(
         rows.map((row) => row.energy_mwh),
         complete,
+        dayTotalMwh,
     );
-    const totalMwh = rawSum === null ? null : (dayTotalMwh ?? rawSum);
-    const facts: ExportFact[] = [
-        ["plant", plant.name],
-        ["date", { kind: "day", day: date }],
-    ];
-    if (totalMwh !== null)
-        facts.push([
-            "day_total",
-            measuredCell(
-                totalMwh,
-                displayUnits.scale,
-                displayUnits.summary_decimals,
-            ),
-        ]);
-    facts.push(
-        ["time_zone", plant.timezone],
-        ["note", word("retrospective_note")],
-    );
-
-    return table<RetrospectiveRow>(
+    return table<Row>(
         workspacePlantFilename(plant, file, date),
         "model_forecast",
         [
-            ...dayTimeColumns<RetrospectiveRow>(
+            ...dayTimeColumns<Row>(
                 plant,
                 (row) => row.start,
                 (row) => row.end,
             ),
-            energyColumn(
+            energyCol(
                 "model_forecast_mwh",
                 (row) => row.energy_mwh,
                 displayUnits,
             ),
-            ...powerColumn(
+            ...powerCol(
                 "power_mw",
-                (row: RetrospectiveRow) => row.mean_power_mw,
+                (row: Row) => row.mean_power_mw,
                 displayUnits,
                 resolutionMinutes,
             ),
         ],
         rows,
         displayUnits,
-        facts,
+        [
+            ["plant", plant.name],
+            ["date", { kind: "day", day: date }],
+            ...totalFact("day_total", total, displayUnits),
+            ["time_zone", timeZoneCell(plant.timezone, { date })],
+            ["note", word("retrospective_note")],
+        ],
     );
 }
+
+const MOUNT_WORDS: Readonly<Record<string, ExportWord>> = {
+    single_axis: "tracking",
+    fixed: "fixed",
+    dual_axis: "dual_axis",
+};
 
 function mountingWord(
     settings: Schemas["PlantParametersOutput"] | null,
@@ -721,13 +742,12 @@ function mountingWord(
 ): ExportCell {
     if (settings?.mounting_type) return word(settings.mounting_type);
     const arrays = current?.arrays;
-    if (!arrays || arrays.length === 0) return null;
-    if (arrays.length > 1) return word("multiple_arrays");
-    const mount = arrays[0]!.mount;
-    if (mount === "single_axis") return word("tracking");
-    if (mount === "fixed") return word("fixed");
-    if (mount === "dual_axis") return word("dual_axis");
-    return word("other");
+    if (!arrays?.length) return null;
+    return word(
+        arrays.length > 1
+            ? "multiple_arrays"
+            : (MOUNT_WORDS[arrays[0]!.mount] ?? "other"),
+    );
 }
 
 export function plantExport(
@@ -741,27 +761,22 @@ export function plantExport(
 ): ExportFile {
     const current = capacity.rows.find((row) => row.state === "current");
     const { displayUnits } = plant;
+    const scaled = (value: number | null | undefined) =>
+        recordedCell(value, displayUnits.scale);
     type SettingRow = readonly [field: ExportColumn, value: ExportCell];
     const settingsRows: SettingRow[] = [
         ["plant", plant.name],
         ["latitude", recordedCell(location.latitude)],
         ["longitude", recordedCell(location.longitude)],
-        ["time_zone", plant.timezone],
-        [
-            "panel_capacity_mwp",
-            recordedCell(current?.dc_capacity_mw, displayUnits.scale),
-        ],
+        ["time_zone", timeZoneCell(plant.timezone)],
+        ["panel_capacity_mwp", scaled(current?.dc_capacity_mw)],
         [
             "inverter_capacity_mw",
-            recordedCell(
+            scaled(
                 current?.inverter_capacity_mw ?? settings?.inverter_capacity_mw,
-                displayUnits.scale,
             ),
         ],
-        [
-            "export_limit_mw",
-            recordedCell(current?.export_limit_mw, displayUnits.scale),
-        ],
+        ["export_limit_mw", scaled(current?.export_limit_mw)],
         ["meter_point", settings && word(settings.measurement_basis)],
         ["mounting", mountingWord(settings, current)],
         [

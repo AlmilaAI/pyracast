@@ -37,8 +37,10 @@ const COLUMN_UNITS = {
     power_with_outage_mw: "power",
     without_full_outage_mwh: "energy",
     with_full_outage_mwh: "energy",
+    with_planned_full_outage_mwh: "energy",
     power_without_full_outage_mw: "power",
     power_with_full_outage_mw: "power",
+    power_with_planned_full_outage_mw: "power",
     actual_mwh: null,
     actual_kwh: null,
     status: null,
@@ -84,6 +86,7 @@ const FACT_UNITS = {
     day_total_with_outage: "energy",
     day_total_without_full_outage: "energy",
     day_total_with_full_outage: "energy",
+    day_total_with_planned_full_outage: "energy",
     all_plants_total: "energy",
     all_plants_provisional_total: "energy",
     note: null,
@@ -114,7 +117,8 @@ export type ExportWord =
     | "multiple_arrays"
     | "no_forecast"
     | "unreadable_forecast"
-    | "retrospective_note";
+    | "retrospective_note"
+    | "turkiye_time";
 
 type Group = keyof Vocabulary;
 type Label = { [G in Group]: { group: G; value: Vocabulary[G] } }[Group];

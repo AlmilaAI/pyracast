@@ -539,7 +539,7 @@ const forecastRow = {
 };
 
 const generation = (
-    scenario: "estimated" | "unknown_impact" | null,
+    scenario: "estimated" | "planned" | "unknown_impact" | null,
     resolutionMinutes?: number,
     row = forecastRow,
     units = plant,
@@ -567,20 +567,33 @@ test("an hourly generation file holds the date, times and forecast energy only",
     ]);
 });
 
-for (const [scenario, en, tr] of [
-    ["unknown_impact", "outage", "Kesinti"],
-    ["estimated", "full outage", "Tam kesinti"],
+for (const [scenario, withoutEn, withEn, withoutTr, withTr] of [
+    ["unknown_impact", "outage", "outage", "Kesinti", "Kesinti"],
+    ["estimated", "full outage", "full outage", "Tam kesinti", "Tam kesinti"],
+    [
+        "planned",
+        "full outage",
+        "planned full outage",
+        "Tam kesinti",
+        "Planlı tam kesinti",
+    ],
 ] as const)
-    test(`the generation file with ${scenario} outages holds both figures and names the ${en}`, () => {
+    test(`the generation file with ${scenario} outages holds both figures and names the ${withEn}`, () => {
         expect(lines(generation(scenario, 60))).toEqual([
-            ["Date", "Start", "End", `Without ${en} (MWh)`, `With ${en} (MWh)`],
+            [
+                "Date",
+                "Start",
+                "End",
+                `Without ${withoutEn} (MWh)`,
+                `With ${withEn} (MWh)`,
+            ],
             ["2026-11-12", "11:00", "12:00", 2, 0],
         ]);
         expect(lines(generation(scenario, 15), "tr")[0]?.slice(3)).toEqual([
-            `${tr} olmadan (MWh)`,
-            `${tr} dahil (MWh)`,
-            `${tr} olmadan ortalama güç (MW)`,
-            `${tr} dahil ortalama güç (MW)`,
+            `${withoutTr} olmadan (MWh)`,
+            `${withTr} dahil (MWh)`,
+            `${withoutTr} olmadan ortalama güç (MW)`,
+            `${withTr} dahil ortalama güç (MW)`,
         ]);
     });
 
@@ -858,7 +871,7 @@ test("the technical details file names the location and technical details as the
         ["Plant", "Doğu: array"],
         ["Latitude (°)", 36.9],
         ["Longitude (°)", 30.7],
-        ["Time zone", "Europe/Istanbul"],
+        ["Time zone", "Türkiye time (UTC+3)"],
         ["Panel power (DC, MWp)", 5],
         ["Inverter capacity (MW AC)", 4],
         ["Grid export limit (MW)", 4],
@@ -882,6 +895,7 @@ test("the technical details file names the location and technical details as the
         "Üretime başlama tarihi",
         "EIC kodu",
     ]);
+    expect(trRows[4]).toEqual(["Saat dilimi", "Türkiye saati (UTC+3)"]);
     expect(trRows.slice(8, 10).map(([, value]) => value)).toEqual([
         "Şebekeye verilen enerji",
         "Sabit",
@@ -936,6 +950,113 @@ test("an unlicensed plant's technical details are in kWp, kW AC and kW", () => {
         ["Inverter capacity (kW AC)", 700],
         ["Grid export limit (kW)", 600],
         ["Meter point", "Inverter output"],
+    ]);
+});
+
+test("About keeps polar-night zero, repeated made-at offsets, customer time zones and exact all-plants totals", () => {
+    const polar = forecastExport(plant, "2026-12-21", [], {
+        scenario: null,
+        file: "generation",
+        complete: true,
+        dayTotalMwh: 0,
+    });
+    expect(readable(polar, fileTexts("en")).facts?.rows).toEqual([
+        ["Plant", "Doğu: array"],
+        ["Date", { kind: "day", day: "2026-12-21" }],
+        ["Daily total (MWh)", { kind: "number", value: 0, decimals: 2 }],
+        ["Time zone", "Türkiye time (UTC+3)"],
+    ]);
+
+    const dst = forecastExport(
+        { ...plant, timezone: "Europe/Berlin" },
+        "2026-10-25",
+        [forecastRow],
+        {
+            scenario: null,
+            file: "generation",
+            madeAt: "2026-10-25T00:30:00Z",
+        },
+    );
+    expect(readable(dst, fileTexts("en")).facts?.rows.slice(-2)).toEqual([
+        ["Time zone", "UTC+2 / UTC+1"],
+        [
+            "Forecast made",
+            {
+                kind: "moment",
+                wall: "2026-10-25T02:30:00",
+                offset: "+02:00",
+            },
+        ],
+    ]);
+
+    const berlinPlant = plantExport(
+        { ...plant, timezone: "Europe/Berlin" },
+        { latitude: 52.5, longitude: 13.4 },
+        null,
+        { revision: 1, rows: [] },
+        "technical-details",
+    );
+    expect(lines(berlinPlant)[4]).toEqual(["Time zone", "UTC+1 / UTC+2"]);
+
+    const hour = (energy: number | null, without = energy) => [
+        {
+            start: "2026-08-06T05:00:00Z",
+            end: "2026-08-06T06:00:00Z",
+            energy_mwh: energy,
+            without_outage_mwh: without,
+            sunlit: true,
+        },
+    ];
+    const combined = plantsForecastExport(
+        plant,
+        "2026-08-06",
+        [
+            {
+                name: "Doğu",
+                displayUnits: defaultDisplayUnits,
+                hours: hour(10),
+                dayTotalMwh: 10.005,
+            },
+            {
+                name: "Çatı",
+                displayUnits: unlicensed800KwUnits,
+                hours: hour(0.123),
+                dayTotalMwh: 0.123,
+            },
+        ],
+        "all-plants",
+    );
+    expect(readable(combined, fileTexts("en")).facts?.rows.slice(3)).toEqual([
+        ["Doğu (MWh)", { kind: "number", value: 10.01, decimals: 2 }],
+        ["Çatı (MWh)", { kind: "number", value: 0.123, decimals: 3 }],
+        [
+            "All plants total (MWh)",
+            { kind: "number", value: 10.128, decimals: 3 },
+        ],
+    ]);
+
+    const edgeGap = plantsForecastExport(
+        plant,
+        "2026-08-06",
+        [
+            {
+                name: "Doğu",
+                displayUnits: defaultDisplayUnits,
+                hours: hour(null, 0),
+                dayTotalMwh: null,
+            },
+            {
+                name: "Kuzey",
+                displayUnits: defaultDisplayUnits,
+                hours: hour(2, 2),
+                dayTotalMwh: 2,
+            },
+        ],
+        "all-plants",
+    );
+    expect(edgeGap.rows).toHaveLength(1);
+    expect(readable(edgeGap, fileTexts("en")).facts?.rows.slice(3)).toEqual([
+        ["Kuzey (MWh)", { kind: "number", value: 2, decimals: 2 }],
     ]);
 });
 

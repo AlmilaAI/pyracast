@@ -24,7 +24,8 @@ foreach (var path in args)
     }
     catch (Exception ex)
     {
-        Console.WriteLine($"{path}\t<open>\t{ex.Message}");
+        var message = ex.Message.Replace("\r", " ").Replace("\n", " ");
+        Console.WriteLine($"{path}\t<open>\t{message}");
         failed = true;
     }
 }

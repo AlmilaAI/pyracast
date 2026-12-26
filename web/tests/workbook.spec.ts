@@ -174,8 +174,14 @@ for (const language of ["tr", "en"] as const) {
             "Doğu",
         ]);
         expect(about[3]).toEqual([
-            language === "tr" ? "Gün toplamı (MWh)" : "Day total (MWh)",
+            language === "tr" ? "Günlük toplam (MWh)" : "Daily total (MWh)",
             78.5,
+        ]);
+        expect(about[4]).toEqual([
+            language === "tr" ? "Saat dilimi" : "Time zone",
+            language === "tr"
+                ? "Türkiye saati (UTC+3)"
+                : "Türkiye time (UTC+3)",
         ]);
     });
 
@@ -551,6 +557,71 @@ for (const [label, broken] of [
     test(`the writer refuses ${label} before writing`, () => {
         expect(() => workbookBlob(broken)).toThrow();
     });
+
+test("the writer handles an empty day, a 200-char plant name and 300 outages", async () => {
+    const empty = await workbookBlob(
+        readable(
+            forecastExport(plant, "2026-12-21", [], {
+                scenario: null,
+                file: "generation",
+                complete: true,
+                dayTotalMwh: 0,
+            }),
+            fileTexts("en"),
+        ),
+    );
+    expect(await sheetRows(Buffer.from(await empty.arrayBuffer()))).toEqual([
+        ["Date", "Start", "End", "Forecast (MWh)"],
+    ]);
+
+    const longName = "A".repeat(200);
+    const longBook = await workbookBlob(
+        readable(
+            plantsForecastExport(
+                plant,
+                "2026-08-06",
+                [
+                    {
+                        name: longName,
+                        displayUnits: defaultDisplayUnits,
+                        hours: [
+                            {
+                                start: "2026-08-06T05:00:00Z",
+                                end: "2026-08-06T06:00:00Z",
+                                energy_mwh: 1,
+                                without_outage_mwh: 1,
+                                sunlit: true,
+                            },
+                        ],
+                    },
+                ],
+                "all-plants",
+            ),
+            fileTexts("en"),
+        ),
+    );
+    expect(
+        (await sheetRows(Buffer.from(await longBook.arrayBuffer())))[0]?.[3],
+    ).toBe(`${longName} (MWh)`);
+
+    const manyOutages = Array.from({ length: 300 }, (_, i) => ({
+        kind: "inverter",
+        title: `Outage ${i + 1}`,
+        notes: "",
+        starts_at: "2026-08-06T08:00:00Z",
+        ends_at: "2026-08-06T09:00:00Z",
+        effect: "reduced_capacity",
+        stations_out: [],
+        available_dc_mw: null,
+        status: "resolved",
+    })) as unknown as Schemas["IncidentOutput"][];
+    const outagesBlob = await workbookBlob(
+        readable(outagesExport(plant, manyOutages, "outages"), fileTexts("en")),
+    );
+    expect(
+        await sheetRows(Buffer.from(await outagesBlob.arrayBuffer())),
+    ).toHaveLength(301);
+});
 
 test("the writer accepts text of exactly 32,767 characters", async () => {
     const blob = await workbookBlob(
