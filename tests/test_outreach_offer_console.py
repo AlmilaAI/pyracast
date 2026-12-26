@@ -13,14 +13,32 @@ from django.urls import reverse
 from django.utils import timezone
 from pypdf import PdfReader
 
-from pyracast.outreach import queue
-from pyracast.outreach.models import Contact, Offer, OfferState, OutreachMail, SenderDetails
-from pyracast.outreach.people import Firm, team
+from pyracast.accounts.authorization import Platform
+from pyracast.outreach import offer_operations, queue, refusals
+from pyracast.outreach.models import (
+    Contact,
+    Offer,
+    OfferState,
+    OutreachMail,
+    RecipientRole,
+    RefusalSource,
+    SenderDetails,
+)
+from pyracast.outreach.people import Addressee, Firm, offered, team
 from pyracast.platform_admin.outreach_forms import SenderForm
 from pyracast.platform_admin.outreach_offer_forms import LiraField, OfferForm
 from tests.support.api import verified_admin
-from tests.support.offers import SENTENCE, planned_offer, plant_of, typed_firm
-from tests.support.outreach import CONNECTED, NOON, Mailbox, firm_with_team, local, sender
+from tests.support.offers import SENTENCE, planned_offer, plant_of, terms_for, typed_firm
+from tests.support.outreach import (
+    CONNECTED,
+    NOON,
+    Mailbox,
+    add_contact,
+    firm_with_team,
+    local,
+    plan,
+    sender,
+)
 from tests.support.passkeys import PasskeyDevice
 from tests.support.step_up import with_proof
 
@@ -519,3 +537,44 @@ def test_undrawable_pdf_characters_are_refused_at_the_form(console: Client, firm
     assert response.status_code == 400
     assert "Ⅱ" in response.content.decode()
     assert not Offer.objects.exists()
+
+
+def test_confirmation_recipients_leave_out_who_refuses_company_mail(
+    console: Client, firm: Firm
+) -> None:
+    operator = User.objects.get(is_superuser=True)
+    add_contact(operator, firm, "bob@ornek.example", name="Bob Signer")
+    by_addr = {person.address: person for person in offered(firm).everyone}
+    alice = team(firm)[0]
+    bob = by_addr["bob@ornek.example"]
+
+    sub = uuid4()
+    offer_operations.write_offer(
+        Platform(operator),
+        sub,
+        [Addressee(alice, RecipientRole.TO), Addressee(bob, RecipientRole.TO)],
+        terms_for(firm),
+    )
+    (mail,) = plan(operator, sub, NOON)
+    queue.send_outreach_mail(mail.pk, LEAVES)
+
+    # Alice refuses company mail; Bob accepts.
+    refusals.record_recipient_refusals(
+        [mail.recipients.get(address=alice.address)], RefusalSource.LINK, LEAVES
+    )
+    offer_operations.record_answer(
+        Platform(operator),
+        mail.pk,
+        mail.revision,
+        offer_operations.OfferAnswer.ACCEPTED,
+        offer_operations.Acceptance("Bob Signer", "Director", date(2026, 12, 24), SENTENCE),
+        "",
+    )
+    page = console.get(reverse("admin:workspace_email_offer_answer", args=(mail.pk,)))
+    assert [p.address for p in page.context["confirmation_to"]] == ["bob@ornek.example"]
+    assert page.context["acceptor_in_to"] is True
+    confirmation_section = (
+        page.content.decode().split("Confirmation to send", 1)[1].split("</section>", 1)[0]
+    )
+    assert "bob@ornek.example" in confirmation_section
+    assert alice.address not in confirmation_section

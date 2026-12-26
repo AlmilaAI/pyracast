@@ -293,6 +293,7 @@ def offer_response(
     """The offer's page, with the form that was refused, if any."""
     mail, firm = offer.mail, firm_of(offer.mail)
     row = emails._rows([mail])[0]
+    confirmation_to = [person for person in row.to if person.address not in row.refused]
     form = form or _answer_form(offer)
     return site.workspace_response(
         request,
@@ -300,8 +301,9 @@ def offer_response(
         _("Offer %(number)s") % {"number": offer.number},
         {
             "row": row,
+            "confirmation_to": confirmation_to,
             "acceptor_in_to": any(
-                person.name == offer.accepted_by for person in row.to if person.name
+                person.name == offer.accepted_by for person in confirmation_to if person.name
             ),
             "offer": OfferRow(offer, timezone.now()),
             "firm": firm,
