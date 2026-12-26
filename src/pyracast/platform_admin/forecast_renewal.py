@@ -34,6 +34,7 @@ from pyracast.method_forecasts.renewal_inputs import (
     Point,
     days_with_a_forecast,
     earlier_weather_is_in,
+    region_point,
     weather_points,
 )
 from pyracast.method_forecasts.retrospective import (
@@ -237,7 +238,7 @@ def all_plants(now: datetime) -> list[PlantDays]:
     left = other_version_days(ids)
     runs, busy = _latest_runs(left)
     empty = _empty_days(runs, left)
-    weather = weather_points()
+    weather = weather_points(now)
     rows = []
     for plant in plants:
         if not left[plant.pk] and plant.pk not in runs:
@@ -262,7 +263,10 @@ def all_plants(now: datetime) -> list[PlantDays]:
 def one_plant(plant: Plant, selection: Selection | None) -> PlantDays:
     left = other_version_days([plant.pk])
     runs, busy = _latest_runs(left)
-    block = _block(selection, weather_points())
+    block = _block(
+        selection,
+        weather_points(selection.as_of, point=region_point(plant.region)) if selection else {},
+    )
     days = left[plant.pk]
     return PlantDays(
         plant,

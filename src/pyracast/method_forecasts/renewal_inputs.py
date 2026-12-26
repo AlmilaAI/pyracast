@@ -1,7 +1,7 @@
 """The stored weather and forecasts that decide which past days can be renewed."""
 
 from collections.abc import Collection, Mapping
-from datetime import date
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from django.db.models import Q
@@ -10,25 +10,43 @@ from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueStatus
 from pyracast.plants.present_version import of_the_morning
 from pyracast.regions.models import Region
+from pyracast.weather_centres.point_history import missing_history_points
 
 from .weather_history_state import active_feeds
 
 type Point = tuple[Decimal, Decimal]
 
 
-def weather_points() -> dict[Point, bool]:
-    """The points with weather, and whether their earlier days are in."""
-    return {
-        (latitude, longitude): complete is not None
-        for latitude, longitude, complete in active_feeds().values_list(
+def weather_points(now: datetime, *, point: Point | None = None) -> dict[Point, bool]:
+    feeds = active_feeds()
+    if point is not None:
+        feeds = feeds.filter(latitude=point[0], longitude=point[1])
+    entered = {
+        (latitude, longitude): complete
+        for latitude, longitude, complete in feeds.values_list(
             "latitude", "longitude", "entry_complete_at"
         )
     }
+    waiting = {
+        (float(latitude), float(longitude))
+        for (latitude, longitude), complete in entered.items()
+        if complete is not None and now < complete + timedelta(days=2)
+    }
+    missing = missing_history_points(now, waiting)
+    return {
+        (latitude, longitude): complete is not None
+        and (float(latitude), float(longitude)) not in missing
+        for (latitude, longitude), complete in entered.items()
+    }
+
+
+def region_point(region: Region) -> Point:
+    return coordinate_decimal(region.latitude), coordinate_decimal(region.longitude)
 
 
 def earlier_weather_is_in(region: Region, points: Mapping[Point, bool]) -> bool | None:
     """None where the location has no weather."""
-    return points.get((coordinate_decimal(region.latitude), coordinate_decimal(region.longitude)))
+    return points.get(region_point(region))
 
 
 def days_with_a_forecast(

@@ -20,8 +20,8 @@ A plant can have one open request.
 - No unit starts between 08:30 and 10:00 plant time (`past_days_rest` in `src/pyracast/update_clock.py`);
   a running one may end.
 - Missing days are queued newest first, after estimates an outage or capacity edit made stale, once the
-  weather point's first history is
-  complete, no confirmed production file is still being saved, no market reading older than the two-day
+  point's [weather history](weather-centres.md) is complete, no confirmed production file is still being
+  saved, no market reading older than the two-day
   meter lag is owed, and 60 days with production the calculation can use lie before the day
   (`missing_work` in `src/pyracast/method_forecasts/retrospective.py`). A day with an estimate of the
   present version from any morning time is not missing; unless it is stale, the console leaves it off
