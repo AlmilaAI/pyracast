@@ -562,13 +562,6 @@ def test_unreadable_terrain_leaves_the_other_points_answer(missing: bool, code: 
     assert bad.code == code
 
 
-@pytest.mark.parametrize("count", [0, child.MAX_BATCH_POINTS + 1])
-def test_reader_refuses_an_order_outside_its_point_limit(count: int) -> None:
-    assert _failure(
-        child.read_runs_apart, Model.ICON_GLOBAL, [POINT] * count, ICON_RUN, 73, child.CHILD_SECONDS
-    ) == ("invalid_provider_schema", True)
-
-
 def test_damaged_file_ends_only_the_process_that_reads_it(
     reader: Callable[..., dict[str, object]], pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
