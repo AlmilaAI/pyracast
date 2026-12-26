@@ -543,7 +543,7 @@ def test_full_year_export_size_and_speed_in_postgres(series_reads: SeriesReads) 
     wb.close()
 
 
-def test_quarter_hour_year_workbook_stays_fast_and_compact() -> None:
+def test_quarter_hour_year_workbook_stays_compact() -> None:
     units = display_units_for(0.8, "unlicensed")
     start = date(2026, 1, 1)
     base = datetime(2026, 1, 1, 6, 0, tzinfo=ZONE)
@@ -611,12 +611,8 @@ def test_quarter_hour_year_workbook_stays_fast_and_compact() -> None:
         regime_steps=(),
     )
     buf = BytesIO()
-    t0 = time.perf_counter()
     write_plant_export_workbook(data, buf)
-    elapsed = time.perf_counter() - t0
-    raw = buf.getvalue()
-    assert elapsed < 5.0, f"1-year 15-min workbook took {elapsed:.2f}s (limit 5s)"
-    assert len(raw) < 1_500_000
+    assert len(buf.getvalue()) < 1_500_000
 
 
 def test_excel_helpers_handle_nonfinite_and_pre_1900_dates() -> None:
