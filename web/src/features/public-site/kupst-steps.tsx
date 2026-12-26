@@ -1,7 +1,13 @@
 import type { ReactNode } from "react";
 import type { MarketRule } from "@/lib/market-rules";
-import { decimal, energy, energyPrice, money, percent } from "./figures";
-import type { Charge, KupstRules } from "./kupst";
+import {
+    decimal,
+    energy,
+    energyPrice,
+    money,
+    percent,
+} from "@/lib/content/figures";
+import type { Charge, KupstRules } from "@/lib/kupst";
 import copy from "./kupst-calculator.tr.json";
 import styles from "./market-page.module.css";
 import { RuleSource } from "./rule-source";

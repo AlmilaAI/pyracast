@@ -1,7 +1,12 @@
 import { test, expect } from "@playwright/test";
 import calculator from "../src/features/public-site/kupst-calculator.tr.json";
-import guide from "../src/features/public-site/kupst-guide.tr.json";
-import { withFigures } from "../src/features/public-site/figures";
+import {
+    articleLocalData,
+    MISSING_RULE_NOTICE,
+    withFigures,
+} from "../src/lib/content/figures";
+import { checkProseFigures } from "../src/lib/content/prose-check";
+import { readBundle } from "../src/lib/content/store";
 import {
     exampleHour,
     kupstOfHour,
@@ -9,19 +14,24 @@ import {
     plantKinds,
     type Hour,
     type PlantKind,
-} from "../src/features/public-site/kupst";
+} from "../src/lib/kupst";
 import {
     hourName,
     readDay,
     readHour,
 } from "../src/features/public-site/kupst-input";
 import {
-    marketRules,
+    checkedOnDay,
+    marketRules as repoMarketRules,
     ruleOn,
-    type MarketRuleId,
 } from "../src/lib/market-rules";
 import { marketPages } from "../src/lib/public-metadata";
 import { plantDay, shiftDay } from "../src/lib/format/time";
+
+const bundle = readBundle();
+const { ruleData } = bundle;
+const kupstGuide = bundle.articles.find((a) => a.meta.slug === "kupst-nedir")!;
+const marketRules = ruleData.rules;
 
 const lastOf2026 = "2026-12-31";
 const firstOf2027 = "2027-01-01";
@@ -33,7 +43,7 @@ function amount(
 ) {
     return kupstOfHour(
         { ...exampleHour, ...hour },
-        kupstRules(kind, manyFaults, day)!,
+        kupstRules(marketRules, kind, manyFaults, day)!,
     ).amount;
 }
 
@@ -83,8 +93,8 @@ test("an unplanned hour has no tolerance", () => {
 });
 
 test("the first hour of 2027 takes the floor of the text in force from that day", () => {
-    const before = ruleOn("kupst.priceFloor", lastOf2026)!;
-    const after = ruleOn("kupst.priceFloor", firstOf2027)!;
+    const before = ruleOn(marketRules, "kupst.priceFloor", lastOf2026)!;
+    const after = ruleOn(marketRules, "kupst.priceFloor", firstOf2027)!;
     expect(before.source.url).toContain("20241217");
     expect(after.source.url).toContain("20250121");
     expect(amount({}, "licensed", { day: lastOf2026 })).toBe(45);
@@ -94,9 +104,9 @@ test("the solar figures stay the same on 1 January 2027, as the guide says", () 
     for (const kind of plantKinds)
         for (const manyFaults of [false, true]) {
             const values = [lastOf2026, firstOf2027].map((day) =>
-                Object.values(kupstRules(kind, manyFaults, day)!).map(
-                    ({ value }) => value,
-                ),
+                Object.values(
+                    kupstRules(marketRules, kind, manyFaults, day)!,
+                ).map(({ value }) => value),
             );
             expect(values[0], kind).toEqual(values[1]);
         }
@@ -104,9 +114,56 @@ test("the solar figures stay the same on 1 January 2027, as the guide says", () 
 
 test("a day outside the rules has no calculation", () => {
     for (const day of ["2026-10-31", "2028-01-01", "20270-01-01", ""])
-        expect(kupstRules("licensed", false, day), day).toBeUndefined();
-    expect(kupstRules("licensed", false, "2026-11-01")).toBeDefined();
-    expect(kupstRules("licensed", false, "2027-12-31")).toBeDefined();
+        expect(
+            kupstRules(marketRules, "licensed", false, day),
+            day,
+        ).toBeUndefined();
+    expect(
+        kupstRules(marketRules, "licensed", false, "2026-11-01"),
+    ).toBeDefined();
+    expect(
+        kupstRules(marketRules, "licensed", false, "2027-12-31"),
+    ).toBeDefined();
+});
+
+test("the page comparison date takes the earliest active readOn across the register", () => {
+    const updated = {
+        ...marketRules,
+        "kupst.priceFloor": [
+            {
+                ...marketRules["kupst.priceFloor"]![0],
+                source: {
+                    ...marketRules["kupst.priceFloor"]![0].source,
+                    readOn: "2026-06-01",
+                },
+            },
+            {
+                ...marketRules["kupst.priceFloor"]![1]!,
+                source: {
+                    ...marketRules["kupst.priceFloor"]![1]!.source,
+                    readOn: "2027-02-01",
+                },
+            },
+        ],
+        "kupst.tolerance.licensed": [
+            {
+                ...marketRules["kupst.tolerance.licensed"]![0],
+                source: {
+                    ...marketRules["kupst.tolerance.licensed"]![0].source,
+                    readOn: "2026-11-15",
+                },
+            },
+        ],
+    } as const;
+    expect(checkedOnDay(lastOf2026, updated)).toBe("2026-06-01");
+    expect(checkedOnDay(firstOf2027, updated)).toBe("2026-11-15");
+    expect(checkedOnDay("2026-12-26", {})).toBe("2026-12-26");
+    expect(Object.keys(repoMarketRules).sort()).toEqual(
+        Object.keys(marketRules).sort(),
+    );
+    expect(repoMarketRules["kupst.priceFloor"]?.[0]?.source.url).toContain(
+        "resmigazete.gov.tr",
+    );
 });
 
 test("every rule has a version that has not ended, and its versions follow each other", () => {
@@ -143,30 +200,49 @@ const citation =
     /\d+ sayılı|madde \d+(?:\/\d+)?(?: \([a-zçğıöşü]\)(?:(?:,| ve) \([a-zçğıöşü]\))*)?/gi;
 
 test("no text of a market page holds a figure of its own", () => {
-    for (const text of texts([guide, calculator, marketPages])) {
+    for (const text of texts([calculator, marketPages])) {
         if (/^(?:\/tr\/\S+|\d{4}-\d{2}-\d{2})$/.test(text)) continue;
         const words = text
-            .replaceAll(/\{\w+:[\w.]+\}/g, "")
+            .replaceAll(/\{\w+:[\w.]+(?:@[^}]+)?\}/g, "")
             .replaceAll(citation, "");
         expect(words, text).not.toMatch(/\d|yüzde |[{}]/i);
-        expect(withFigures(text, firstOf2027), text).not.toMatch(/[{}]/);
+        expect(withFigures(text, ruleData, firstOf2027), text).not.toMatch(
+            /[{}]/,
+        );
     }
 });
 
-test("a text that names an unknown rule, example or observation is refused", () => {
-    expect(() => withFigures("{rule:kupst.none}", firstOf2027)).toThrow(
-        "kupst.none",
-    );
-    expect(() => withFigures("{example:none}", firstOf2027)).toThrow("none");
-    expect(() => withFigures("{obs:none}", firstOf2027)).toThrow("none");
+test("validation refuses unknown placeholders while runtime renders a marked notice instead of throwing", () => {
+    for (const [text, code] of [
+        ["{rule:kupst.none}", "unknown-rule"],
+        ["{example:none}", "unknown-example"],
+        ["{obs:none}", "unknown-observation"],
+    ] as const) {
+        const issues: {
+            file: string;
+            line: number;
+            code: string;
+            message: string;
+        }[] = [];
+        checkProseFigures(text, "test.md", 1, ruleData, firstOf2027, issues);
+        expect(
+            issues.some((i) => i.code === code),
+            text,
+        ).toBe(true);
+        expect(withFigures(text, ruleData, firstOf2027), text).toBe(
+            MISSING_RULE_NOTICE,
+        );
+    }
 });
 
 test("a text takes its figures from the rule of the day", () => {
-    const id: MarketRuleId = "kupst.coefficient.consumption";
+    const id = "kupst.coefficient.consumption";
     expect(
         withFigures(
-            `{rule:kupst.priceFloor}, {rule:${id}}, {from:${id}}, {before:balancing.quarterHour}, {rule:kupst.manyFaults}, {example:amount}, {example:amountWithoutFloor}, {example:intradayClose}, {example:lastPlanUpdate}, {example:deliveryHour}, {obs:noonFloorPeriod}, {obs:noonFloorDays}, {obs:noonFloorBelow}`,
+            `{rule:kupst.priceFloor}, {rule:${id}@2027-01-01}, {from:${id}}, {before:balancing.quarterHour}, {rule:kupst.manyFaults}, {example:hour.amount}, {example:hour.amountWithoutFloor}, {example:hour.intradayClose}, {example:hour.lastPlanUpdate}, {example:hour.deliveryHour}, {obs:noonFloor.period}, {obs:noonFloor.days}, {obs:noonFloor.below}`,
+            ruleData,
             lastOf2026,
+            articleLocalData(kupstGuide.meta),
         ).replaceAll("\u00a0", " "),
     ).toBe(
         "750 TL/MWh, %1, 1 Ocak 2027, 31 Aralık 2027, 30, 45 TL, 36 TL, 13:00, 13:30, 14:00, 1 Ocak–21 Aralık 2026, 355, 132",

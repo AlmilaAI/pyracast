@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
     defineConfig,
     devices,
@@ -5,6 +6,17 @@ import {
 } from "@playwright/test";
 import { partIdentity } from "./testing/merge-coverage";
 import { coverageRun, serverOrigin, webServer } from "./tests/support/server";
+
+// bundle.json is never committed; compile it once in the coordinator process before workers load specs.
+if (!process.env.PYRACAST_CONTENT_DIR && !process.env.TEST_WORKER_INDEX) {
+    const built = spawnSync("npm", ["run", "--silent", "content:build"], {
+        cwd: __dirname,
+        stdio: "inherit",
+    });
+    if (built.status !== 0) {
+        throw new Error("Failed to build local content bundle for Playwright");
+    }
+}
 
 const run = coverageRun();
 const coverage = !!run;

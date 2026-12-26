@@ -1,287 +1,236 @@
-// The figures of market law that pages and calculators may state, each read from its primary text.
-// A changed figure is a new version beside the old one: a past day keeps the rule it was settled by.
+export type MarketCode = "TR";
 
-type Source = {
+export const ruleUnits = [
+    "TL/MWh",
+    "TL",
+    "ratio",
+    "count",
+    "minutes",
+    "hours",
+    "days",
+    "MWh",
+    "MW",
+] as const;
+export type RuleUnit = (typeof ruleUnits)[number];
+
+export type RuleSource = {
     title: string;
     url: string;
     readOn: string;
 };
 
-type Citation = {
-    source: Source;
+export type RuleReview = {
+    since: string;
+    gazetteUrl: string;
+    note?: string;
+};
+
+export type Citation = {
+    sourceId: string;
+    source: RuleSource;
     article: string;
 };
 
 export type MarketRule = {
-    market: "TR";
+    market: MarketCode;
     value: number;
-    unit: "TL/MWh" | "ratio" | "count" | "minutes";
+    unit: RuleUnit;
     appliesTo: string;
     validFrom: string;
     validUntil?: string;
-    source: Source;
+    sourceId: string;
+    source: RuleSource;
     article: string;
+    underReview?: RuleReview;
     also?: readonly Citation[];
 };
 
-const gazette = "https://www.resmigazete.gov.tr/eskiler";
-const readOn = "2026-12-25";
-const epiasReadOn = "2026-12-26";
+export type FigureScalar = string | number | { value: number; unit: RuleUnit };
 
-const amendmentMarch2015: Source = {
-    title: "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 28.03.2015, 29309)",
-    url: `${gazette}/2015/03/20150328-7.htm`,
-    readOn: epiasReadOn,
-};
-const epiasIntradayGate: Source = {
-    title: "EPİAŞ Gün İçi Piyasası duyurusu (1 Ekim 2018)",
-    url: "https://www.epias.com.tr/tum-duyurular/piyasa-duyurulari/elektrik/gip/gun-ici-piyasasinda-fiziki-teslimattan-once-islem-yapilma-suresi-1-ekim-2018-pazartesi-gunu-saat-1500-itibariyle-60-dakikaya-dusurulecektir/",
-    readOn: epiasReadOn,
+type ObservationGroup = {
+    from?: string;
+    until?: string;
+    [key: string]: FigureScalar | undefined;
 };
 
-const amendment2024: Source = {
-    title: "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 17.12.2024, 32755)",
-    url: `${gazette}/2024/12/20241217-22.htm`,
-    readOn,
-};
-const amendment2025: Source = {
-    title: "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 21.01.2025, 32789)",
-    url: `${gazette}/2025/01/20250121-3.htm`,
-    readOn,
-};
-const amendmentOctober2026: Source = {
-    title: "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 19.10.2026, 33405)",
-    url: `${gazette}/2026/10/20261019-2.pdf`,
-    readOn,
-};
-const amendmentDecember2026: Source = {
-    title: "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 05.12.2026, 33451)",
-    url: `${gazette}/2026/12/20261205-10.htm`,
-    readOn,
-};
-export const deviationDecision: Source = {
-    title: "14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
-    url: `${gazette}/2026/10/20261019-9.pdf`,
-    readOn,
+export type ObservationEntry = FigureScalar | ObservationGroup;
+
+export type KupstExampleData = {
+    kind: "kupst";
+    plant:
+        | "licensed"
+        | "storage"
+        | "unlicensedTransmission"
+        | "unlicensedDistribution";
+    plan: number;
+    actual: number;
+    ptf: number;
+    smf: number;
 };
 
-// Article 7: in force from the billing period after the day of publication, 19 October 2026.
-const decided = {
-    market: "TR",
-    unit: "ratio",
-    validFrom: "2026-11-01",
-    source: deviationDecision,
-} as const;
+export type ExampleEntry =
+    FigureScalar | KupstExampleData | Record<string, FigureScalar>;
 
-const consumption = { ...decided, validFrom: "2027-01-01" } as const;
+// Typed subset required by the KÜPST calculator; guides may use any rule id in rules.json.
+export const kupstCalculatorRuleIds = [
+    "kupst.priceFloor",
+    "kupst.tolerance.licensed",
+    "kupst.tolerance.storage",
+    "kupst.tolerance.unlicensedTransmission",
+    "kupst.tolerance.unlicensedDistribution",
+    "kupst.coefficient.licensed",
+    "kupst.coefficient.licensedManyFaults",
+    "kupst.manyFaults",
+    "kupst.coefficient.storage",
+    "kupst.coefficient.unlicensedTransmission",
+    "kupst.coefficient.unlicensedDistribution",
+    "balancing.quarterHour",
+] as const;
 
-const registered = {
-    "kupst.priceFloor": [
-        {
-            market: "TR",
-            value: 750,
-            unit: "TL/MWh",
-            appliesTo: "KÜPST hesaplanan bütün birimler",
-            validFrom: "2025-01-01",
-            validUntil: "2026-12-31",
-            source: amendment2024,
-            article: "madde 23 (Yönetmelik 110/3, formül 17a)",
-        },
-        {
-            market: "TR",
-            value: 750,
-            unit: "TL/MWh",
-            appliesTo: "KÜPST hesaplanan bütün birimler",
-            validFrom: "2027-01-01",
-            source: amendment2025,
-            article: "madde 13 (Yönetmelik 110/3, formül 17a)",
-        },
-    ],
-    "kupst.tolerance.licensed": [
-        {
-            ...decided,
-            value: 0.08,
-            appliesTo: "Güneş",
-            article: "madde 3/1 (b)",
-        },
-    ],
-    "kupst.tolerance.storage": [
-        {
-            ...decided,
-            value: 0.05,
-            appliesTo: "Depolamalı elektrik üretim tesisleri",
-            article: "madde 3/1 (c)",
-        },
-    ],
-    "kupst.tolerance.unlicensedTransmission": [
-        {
-            ...decided,
-            value: 0.2,
-            appliesTo: "İletim sisteminden bağlı lisanssız santraller",
-            article: "madde 3/1 (d)",
-        },
-    ],
-    "kupst.tolerance.unlicensedDistribution": [
-        {
-            ...decided,
-            value: 0.25,
-            appliesTo: "Dağıtım sisteminden bağlı lisanssız santraller",
-            article: "madde 3/1 (e)",
-        },
-    ],
-    "kupst.tolerance.consumptionOfCategories": [
-        {
-            ...consumption,
-            value: 0.75,
-            appliesTo:
-                "Yönetmeliğin 17/2 (a), (b), (c) ve (ç) bentleri kapsamındaki çekiş birimleri",
-            article: "madde 3/1 (g), geçici madde 1",
-        },
-    ],
-    "kupst.tolerance.otherConsumption": [
-        {
-            ...consumption,
-            value: 0.3,
-            appliesTo: "Diğer tüketimlere ilişkin çekiş birimleri",
-            article: "madde 3/1 (ğ), geçici madde 1",
-        },
-    ],
-    "kupst.coefficient.licensed": [
-        {
-            ...decided,
-            value: 0.05,
-            appliesTo:
-                "Yenilenebilir kaynaklı diğer üretim tesisleri, arıza adedi sınırın altında",
-            article: "madde 2/1 (f)",
-        },
-    ],
-    "kupst.coefficient.licensedManyFaults": [
-        {
-            ...decided,
-            value: 0.08,
-            appliesTo:
-                "Yenilenebilir kaynaklı diğer üretim tesisleri, arıza adedi sınırda veya üstünde",
-            article: "madde 2/1 (f)",
-        },
-    ],
-    "kupst.manyFaults": [
-        {
-            ...decided,
-            value: 30,
-            unit: "count",
-            appliesTo:
-                "Yenilenebilir kaynaklı birim için bir fatura döneminde girilen arıza adedi",
-            article: "madde 2/1 (f)",
-        },
-    ],
-    "kupst.coefficient.storage": [
-        {
-            ...decided,
-            value: 0.1,
-            appliesTo: "Depolamalı elektrik üretim tesisleri",
-            article: "madde 2/1 (a)",
-        },
-    ],
-    "kupst.coefficient.unlicensedTransmission": [
-        {
-            ...decided,
-            value: 0.02,
-            appliesTo:
-                "İletim sisteminden bağlı lisanssız santraller, santral bazlı",
-            article: "madde 2/1 (c)",
-        },
-    ],
-    "kupst.coefficient.unlicensedDistribution": [
-        {
-            ...decided,
-            value: 0.01,
-            appliesTo:
-                "Dağıtım sisteminden bağlı lisanssız santraller, piyasa katılımcısı bazlı",
-            article: "madde 2/1 (ç)",
-        },
-    ],
-    "kupst.coefficient.aggregatorGroup": [
-        {
-            ...decided,
-            value: 0.05,
-            appliesTo: "Dengeleme birimi olmak üzere oluşturulan topluluklar",
-            article: "madde 2/1 (b)",
-        },
-    ],
-    "kupst.coefficient.consumption": [
-        {
-            ...consumption,
-            value: 0.01,
-            appliesTo: "Tüketim kapsamındaki birimler",
-            article: "madde 2/1 (e), geçici madde 1",
-        },
-    ],
-    "plan.intradayGateBeforeDelivery": [
-        {
-            market: "TR",
-            value: 60,
-            unit: "minutes",
-            appliesTo: "Gün içi piyasası katılımcıları",
-            validFrom: "2018-10-01",
-            source: epiasIntradayGate,
-            article: "kapı kapanış süresi",
-            also: [
-                {
-                    source: amendmentMarch2015,
-                    article: "madde 30 (Yönetmelik 66/A-1 (f))",
-                },
-            ],
-        },
-    ],
-    "plan.updateAfterIntradayGate": [
-        {
-            market: "TR",
-            value: 30,
-            unit: "minutes",
-            appliesTo: "KGÜP bildiren bütün piyasa katılımcıları",
-            validFrom: "2026-10-19",
-            source: amendmentOctober2026,
-            article: "Yönetmelik 69/1",
-        },
-    ],
-    "balancing.quarterHour": [
-        {
-            market: "TR",
-            value: 15,
-            unit: "minutes",
-            appliesTo: "Dengeleme güç piyasasında uzlaştırma dönemi",
-            validFrom: "2028-01-01",
-            source: amendmentDecember2026,
-            article: "madde 5 (geçici madde 40)",
-            also: [
-                {
-                    source: amendment2025,
-                    article:
-                        "madde 12 ve 19 (Yönetmelik 91/2 ve geçici madde 40)",
-                },
-            ],
-        },
-    ],
-} satisfies Record<string, readonly [MarketRule, ...MarketRule[]]>;
-
-export type MarketRuleId = keyof typeof registered;
-export const marketRules: Record<
-    MarketRuleId,
+export type KupstRuleId = (typeof kupstCalculatorRuleIds)[number];
+export type MarketRuleBook = Record<
+    string,
     readonly [MarketRule, ...MarketRule[]]
-> = registered;
+>;
 
-// Days are compared as text, and a date field also accepts the year 20270.
-const isDay = (day: string) => /^\d{4}-\d{2}-\d{2}$/.test(day);
+export type RuleData = {
+    market: MarketCode;
+    sources: Record<string, RuleSource>;
+    rules: MarketRuleBook;
+    observations: Record<string, ObservationEntry>;
+    examples?: Record<string, ExampleEntry>;
+};
 
-export function ruleOn(id: MarketRuleId, day: string): MarketRule | undefined {
-    if (!isDay(day)) return undefined;
-    return marketRules[id].find(
+export function isIsoDay(day: string): boolean {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+    const [year = 0, month = 0, date = 0] = day.split("-").map(Number);
+    const parsed = new Date(Date.UTC(year, month - 1, date));
+    return (
+        parsed.getUTCFullYear() === year &&
+        parsed.getUTCMonth() === month - 1 &&
+        parsed.getUTCDate() === date
+    );
+}
+
+export function ruleOn(
+    rules: MarketRuleBook,
+    id: string,
+    day: string,
+): MarketRule | undefined {
+    if (!isIsoDay(day) || !Object.hasOwn(rules, id)) return undefined;
+    return rules[id]?.find(
         ({ validFrom, validUntil }) =>
             validFrom <= day && (!validUntil || day <= validUntil),
     );
 }
 
-// The version in force on the day, or the one still to come.
-export function ruleOnOrAfter(id: MarketRuleId, day: string): MarketRule {
-    return ruleOn(id, day) ?? marketRules[id].at(-1)!;
+// Active on the day, or the earliest future version; undefined if every version has expired.
+export function ruleOnOrAfter(
+    rules: MarketRuleBook,
+    id: string,
+    day: string,
+): MarketRule | undefined {
+    if (!isIsoDay(day) || !Object.hasOwn(rules, id)) return undefined;
+    return (
+        ruleOn(rules, id, day) ??
+        rules[id]?.find(({ validFrom }) => validFrom > day)
+    );
+}
+
+type BuiltinProcess = {
+    cwd?: () => string;
+    getBuiltinModule?: (id: string) => unknown;
+};
+
+type RawRuleVersion = Omit<
+    MarketRule,
+    "market" | "sourceId" | "source" | "also"
+> & {
+    source: string;
+    also?: readonly { source: string; article: string }[];
+};
+
+type RawRuleFile = {
+    market: MarketCode;
+    sources: Record<string, RuleSource>;
+    rules: Record<string, readonly RawRuleVersion[]>;
+};
+
+// Loads content/rules/TR/rules.json in Node checkouts (e.g. scripts/watch_market_rules.py)
+// without bundling a second copy of the rules into the web image or browser chunks.
+function loadRepoMarketRules(): MarketRuleBook {
+    const proc = (globalThis as { process?: BuiltinProcess }).process;
+    const fs = proc?.getBuiltinModule?.("node:fs") as
+        | {
+              existsSync(path: string): boolean;
+              readFileSync(path: string, encoding: "utf8"): string;
+          }
+        | undefined;
+    const pathMod = proc?.getBuiltinModule?.("node:path") as
+        { resolve(...parts: string[]): string } | undefined;
+    if (!fs || !pathMod || !proc?.cwd) return {};
+    const cwd = proc.cwd();
+    const candidates = [
+        pathMod.resolve(cwd, "content", "rules", "TR", "rules.json"),
+        pathMod.resolve(cwd, "..", "content", "rules", "TR", "rules.json"),
+    ];
+    const filePath = candidates.find((candidate) => fs.existsSync(candidate));
+    if (!filePath) return {};
+    const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as RawRuleFile;
+    const resolved: Record<string, [MarketRule, ...MarketRule[]]> = {};
+    for (const [id, versions] of Object.entries(raw.rules)) {
+        const mapped = versions.map((version): MarketRule => {
+            const { source: sourceId, also: rawAlso, ...fields } = version;
+            const source = raw.sources[sourceId];
+            if (!source) {
+                throw new Error(
+                    `Rule ${id} references unknown source ${sourceId}`,
+                );
+            }
+            const also = rawAlso?.map((citation) => {
+                const cited = raw.sources[citation.source];
+                if (!cited) {
+                    throw new Error(
+                        `Rule ${id} citation references unknown source ${citation.source}`,
+                    );
+                }
+                return {
+                    sourceId: citation.source,
+                    source: cited,
+                    article: citation.article,
+                };
+            });
+            return {
+                ...fields,
+                market: raw.market,
+                sourceId,
+                source,
+                ...(also ? { also } : {}),
+            };
+        });
+        const [first, ...rest] = mapped;
+        if (first) resolved[id] = [first, ...rest];
+    }
+    return resolved;
+}
+
+export const marketRules: MarketRuleBook = loadRepoMarketRules();
+
+// Earliest primary-text comparison date across active or upcoming versions of the register.
+export function checkedOnDay(
+    day: string,
+    rules: MarketRuleBook = marketRules,
+): string {
+    const dates = Object.values(rules).flatMap((versions) => {
+        const current = versions.filter(
+            ({ validUntil }) => !validUntil || validUntil >= day,
+        );
+        const last = versions[versions.length - 1];
+        const relevant = current.length > 0 ? current : last ? [last] : [];
+        return relevant.map(({ source }) => source.readOn);
+    });
+    return dates.reduce(
+        (earliest, current) => (current < earliest ? current : earliest),
+        day,
+    );
 }

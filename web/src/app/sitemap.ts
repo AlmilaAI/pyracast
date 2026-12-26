@@ -1,12 +1,16 @@
 import type { MetadataRoute } from "next";
 import { languages } from "@/i18n/language";
 import { legalCopy } from "@/features/public-site/legal-copy";
+import { latestGuideUpdate, tryReadBundle } from "@/lib/content/store";
 import {
+    guideListPath,
     marketPages,
     publicPages,
     publicPath,
     siteOrigin,
 } from "@/lib/public-metadata";
+
+export const dynamic = "force-dynamic";
 
 export default function sitemap(): MetadataRoute.Sitemap {
     const translated = publicPages.flatMap((page) =>
@@ -24,9 +28,18 @@ export default function sitemap(): MetadataRoute.Sitemap {
             },
         })),
     );
-    const ofOneMarket = Object.values(marketPages).map(({ path, updated }) => ({
+    const articles = tryReadBundle()?.articles ?? [];
+    const indexUpdated = latestGuideUpdate(
+        articles,
+        marketPages.guideIndex.updated,
+    );
+    const market = Object.values(marketPages).map(({ path, updated }) => ({
         url: `${siteOrigin}${path}`,
-        lastModified: updated,
+        lastModified: path === guideListPath ? indexUpdated : updated,
     }));
-    return [...translated, ...ofOneMarket];
+    const guides = articles.map(({ meta }) => ({
+        url: `${siteOrigin}${meta.path}`,
+        lastModified: meta.updated,
+    }));
+    return [...translated, ...market, ...guides];
 }

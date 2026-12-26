@@ -21,7 +21,7 @@ function expectLanguageRedirect(response: APIResponse, location: string) {
     const headers = response.headers();
     expect(headers.location).toBe(location);
     expect(headers["cache-control"]).toBe("private, no-store");
-    expect(headers.vary).toBe("Accept-Language, Cookie, CF-IPCountry");
+    expect(headers.vary).toBe("Accept-Language, Cookie");
 }
 
 test("the English front page opens the Turkish one, query kept, for a visitor who reads Turkish", async ({
@@ -43,22 +43,17 @@ test("the English front page opens the Turkish one, query kept, for a visitor wh
     );
 });
 
-test("without a browser language the country decides the front page: Turkey opens Turkish, elsewhere English", async ({
+test("without a named language the front page keeps the address asked for regardless of country", async ({
     request,
 }) => {
-    expectLanguageRedirect(
-        await request.get("/", {
-            headers: { "CF-IPCountry": "TR" },
+    for (const country of ["TR", "DE"]) {
+        const response = await request.get("/", {
+            headers: { "CF-IPCountry": country },
             maxRedirects: 0,
-        }),
-        "/tr/",
-    );
-    const elsewhere = await request.get("/", {
-        headers: { "CF-IPCountry": "DE" },
-        maxRedirects: 0,
-    });
-    expect(elsewhere.status()).toBe(200);
-    expect(await elsewhere.text()).toMatch(/<html lang="en"/);
+        });
+        expect(response.status(), country).toBe(200);
+        expect(await response.text(), country).toMatch(/<html lang="en"/);
+    }
 });
 
 for (const [visitor, headers] of [

@@ -488,11 +488,7 @@
     }
 }
 @media (prefers-color-scheme: dark) {
-    .site:is(
-        [data-page="kupstGuide"],
-        [data-page="guideIndex"],
-        [data-page="kupstCalculator"]
-    ) {
+    .site[data-surface="adaptive"] {
         color-scheme: dark;
         --paper: var(--forest);
         --ink: var(--cream);
@@ -501,28 +497,16 @@
         --line: var(--rule);
         --article-link: var(--amber);
     }
-    .site:is(
-            [data-page="kupstGuide"],
-            [data-page="guideIndex"],
-            [data-page="kupstCalculator"]
-        )
-        a:focus-visible {
+    .site[data-surface="adaptive"]
+        :is(a, button, summary, input, select, textarea):focus-visible {
         outline-color: var(--amber);
     }
-    .site:is(
-            [data-page="kupstGuide"],
-            [data-page="guideIndex"],
-            [data-page="kupstCalculator"]
-        )
+    .site[data-surface="adaptive"]
         :is(.brand, .footerBrand)
         :is(g[fill], path:last-child[fill]) {
         fill: var(--ink);
     }
-    .site:is(
-            [data-page="kupstGuide"],
-            [data-page="guideIndex"],
-            [data-page="kupstCalculator"]
-        )
+    .site[data-surface="adaptive"]
         :is(.skipLink, .login:hover, tbody tr:hover) {
         background: var(--forest-822);
     }

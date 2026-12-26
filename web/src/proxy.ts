@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { isLanguage } from "@/i18n/language";
+import { isLanguage, type Language } from "@/i18n/language";
 import {
     defaultLanguage,
     languageCookie,
@@ -7,9 +7,10 @@ import {
     languageHeader,
     negotiatedLanguage,
 } from "@/i18n/request-language";
+import { tryReadBundle } from "@/lib/content/store";
 import { publicPath, publicRoute } from "@/lib/public-metadata";
 
-const languageInputs = "Accept-Language, Cookie, CF-IPCountry";
+const languageInputs = "Accept-Language, Cookie";
 
 function contentSecurityPolicy(nonce: string, development: boolean) {
     return [
@@ -46,26 +47,95 @@ function withoutChoice(search: string) {
     return query.size ? `?${query}` : "";
 }
 
+type ResolvedPublic = {
+    language: Language;
+    canonical: string;
+    isHome: boolean;
+    targetFor: (choice: Language) => string;
+};
+
+function isContentBackedPath(pathname: string): boolean {
+    return (
+        pathname === "/tr/rehber" ||
+        pathname.startsWith("/tr/rehber/") ||
+        pathname === "/tr/hesapla/kupst" ||
+        pathname.startsWith("/tr/hesapla/kupst/")
+    );
+}
+
+function resolvePublicPath(
+    pathname: string,
+    bundle: ReturnType<typeof tryReadBundle>,
+): ResolvedPublic | undefined {
+    const staticRoute = publicRoute(pathname);
+    if (staticRoute) {
+        return {
+            language: staticRoute.language,
+            canonical: publicPath(staticRoute.language, staticRoute.page),
+            isHome: staticRoute.page === "home",
+            targetFor: (choice) => publicPath(choice, staticRoute.page),
+        };
+    }
+
+    const withSlash = pathname.endsWith("/") ? pathname : `${pathname}/`;
+    const article = bundle?.articles.find(
+        (candidate) => candidate.meta.path === withSlash,
+    );
+    if (!article) return undefined;
+    return {
+        language: article.meta.language,
+        canonical: article.meta.path,
+        isHome: false,
+        targetFor: (choice) =>
+            choice === article.meta.language
+                ? article.meta.path
+                : publicPath(choice, "home"),
+    };
+}
+
 export function proxy(request: NextRequest) {
     const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
     const development = process.env.NODE_ENV === "development";
     const policy = contentSecurityPolicy(nonce, development);
-    const route = publicRoute(request.nextUrl.pathname);
+    const pathname = request.nextUrl.pathname;
+    const bundle = tryReadBundle();
+    if (isContentBackedPath(pathname)) {
+        if (!bundle) {
+            return new NextResponse("Content unavailable", {
+                status: 503,
+                headers: {
+                    "Content-Type": "text/plain; charset=utf-8",
+                    "Retry-After": "60",
+                    "Cache-Control": "no-store",
+                    "X-Robots-Tag": "noindex, nofollow",
+                },
+            });
+        }
+        const guideMatch = /^\/tr\/rehber\/([a-z0-9-]+)\/?$/.exec(pathname);
+        if (guideMatch?.[1] && bundle.withdrawn?.includes(guideMatch[1])) {
+            return new NextResponse("Withdrawn", {
+                status: 410,
+                headers: {
+                    "Content-Type": "text/plain; charset=utf-8",
+                    "Cache-Control": "private, no-store",
+                    "X-Robots-Tag": "noindex, nofollow",
+                },
+            });
+        }
+    }
+    const route = resolvePublicPath(pathname, bundle);
     // Read the slash from the raw URL: nextUrl may normalize it under trailingSlash.
     const requested = new URL(request.url);
     if (route && !requested.pathname.endsWith("/"))
         return NextResponse.redirect(
-            new URL(
-                `${publicPath(route.language, route.page)}${requested.search}`,
-                request.url,
-            ),
+            new URL(`${route.canonical}${requested.search}`, request.url),
             308,
         );
     const choice = requested.searchParams.get("language");
     if (route && isLanguage(choice)) {
         const response = languageRedirect(
             request,
-            publicPath(choice, route.page),
+            route.targetFor(choice),
             withoutChoice(requested.search),
         );
         response.cookies.set(
@@ -75,19 +145,26 @@ export function proxy(request: NextRequest) {
         );
         return response;
     }
+    const cookieLanguage = request.cookies.get(languageCookie)?.value;
+    const acceptLanguage = request.headers.get("accept-language") ?? "";
+    const explicitLanguage = negotiatedLanguage(
+        cookieLanguage,
+        acceptLanguage,
+        undefined,
+    );
     const language = negotiatedLanguage(
-        request.cookies.get(languageCookie)?.value,
-        request.headers.get("accept-language") ?? "",
+        cookieLanguage,
+        acceptLanguage,
         request.headers.get("cf-ipcountry"),
     );
     if (
-        route?.page === "home" &&
+        route?.isHome &&
         route.language === defaultLanguage &&
-        language !== defaultLanguage
+        explicitLanguage !== defaultLanguage
     )
         return languageRedirect(
             request,
-            publicPath(language, route.page),
+            route.targetFor(explicitLanguage),
             requested.search,
         );
     const headers = new Headers(request.headers);
@@ -103,6 +180,6 @@ export function proxy(request: NextRequest) {
 
 export const config = {
     matcher: [
-        "/((?!api/|admin(?:/|$)|static/|_next/static|_next/image|favicon.ico|robots\\.txt$|sitemap\\.xml$|icon\\.svg$|(?:tr/)?opengraph-image|identity/|app/(?:manifest\\.webmanifest|sw\\.js|icons/(?:(?:any|maskable)-(?:192|512)|apple-touch-icon)\\.png)$).*)",
+        "/((?!api/|admin(?:/|$)|static/|content-media/|_next/static|_next/image|favicon.ico|robots\\.txt$|sitemap\\.xml$|indexnow-key\\.txt$|tr/rehber/feed\\.xml$|icon\\.svg$|(?:tr/)?opengraph-image|identity/|app/(?:manifest\\.webmanifest|sw\\.js|icons/(?:(?:any|maskable)-(?:192|512)|apple-touch-icon)\\.png)$).*)",
     ],
 };

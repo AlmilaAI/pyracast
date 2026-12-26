@@ -1,0 +1,18 @@
+extends: existence
+message: "Ölçümsüz övgü veya iddia: '%s' -> Sıfatı silin ya da kendi ölçümümüzü dönem ve kaynakla yazın"
+level: error
+ignorecase: true
+tokens:
+  - en iyi
+  - en doğru
+  - yüksek doğruluk
+  - kusursuz
+  - mükemmel
+  - rakipsiz
+  - piyasa lideri
+  - üstün performans
+  - üstün tahmin
+  - garanti ederiz
+  - garanti ediyoruz
+  - kesin tahmin
+  - sıfır hata
