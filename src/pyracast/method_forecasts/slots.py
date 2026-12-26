@@ -60,20 +60,20 @@ def plant_morning_to_open(plant_id: int, now: datetime) -> datetime | None:
     return morning_to_open(facts, now)
 
 
-def claimable_slots(now: datetime, *, include_bid: bool = False) -> QuerySet[MethodSlotJob]:
-    slot_filter = live_slot(now) if include_bid else at_the_morning("slot_at")
+def claimable_slots(now: datetime, *, include_refresh: bool = False) -> QuerySet[MethodSlotJob]:
+    slot_filter = live_slot(now) if include_refresh else at_the_morning("slot_at")
     return MethodSlotJob.objects.filter(morning_phase(), available_slots(now), slot_filter)
 
 
-def due_slot_jobs(now: datetime, *, include_bid: bool = False) -> QuerySet[MethodSlotJob]:
-    return claimable_slots(now, include_bid=include_bid).filter(issuable())
+def due_slot_jobs(now: datetime, *, include_refresh: bool = False) -> QuerySet[MethodSlotJob]:
+    return claimable_slots(now, include_refresh=include_refresh).filter(issuable())
 
 
 def open_method_slots(now: datetime, lookahead: datetime) -> QuerySet[MethodSlotJob]:
     return MethodSlotJob.objects.filter(
         morning_phase(),
         holding(SlotStatus.RUNNING, now)
-        | Q(pk__in=due_slot_jobs(now, include_bid=True).values("pk"))
-        | Q(pk__in=due_slot_jobs(lookahead, include_bid=True).values("pk")),
+        | Q(pk__in=due_slot_jobs(now, include_refresh=True).values("pk"))
+        | Q(pk__in=due_slot_jobs(lookahead, include_refresh=True).values("pk")),
         plant__region__tenant__is_internal=False,
     )

@@ -23,6 +23,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.present_version import at_the_morning
 from pyracast.regions.customer_order import CustomerRank, plant_rank
+from pyracast.update_clock import morning_of
 
 from .feed_ranks import point_rank
 from .fetching import LAST_REQUEST_START
@@ -30,6 +31,7 @@ from .forecast_update_runtime import deliver_forecast_update
 from .models import MethodSlotJob
 from .morning_opportunities import deliver_morning_opportunity
 from .morning_schedule import pending_morning_opportunity_ids
+from .refresh import bid_round_pending_plant_ids
 from .runtime import deliver_method_issue
 from .scheduler import pending_method_job_ids
 
@@ -76,12 +78,15 @@ def _ranked(
 
 
 def waiting_turns(now: datetime) -> list[tuple[int, Delivery, int]]:
-    """By customer rank (weather, forecasts, updates); pre-bid refreshes follow every morning."""
+    """By customer rank (weather, morning forecasts, outage updates); pre-bid refreshes follow
+    every morning and outage update, and ordinary refreshes follow pre-bid refreshes."""
     checks = MorningOpportunity.objects.all()
+    pre_bid_plants = bid_round_pending_plant_ids(morning_of(now), now)
     slot_rank = plant_rank("plant")
     job_rank = Case(
         When(at_the_morning("slot_at"), then=slot_rank),
-        default=slot_rank + len(CustomerRank),
+        When(plant_id__in=pre_bid_plants, then=slot_rank + len(CustomerRank)),
+        default=slot_rank + 2 * len(CustomerRank),
     )
     return sorted(
         (

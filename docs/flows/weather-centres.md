@@ -38,9 +38,10 @@ ECMWF 9 km model and the mean of Google's WeatherNext 3.
   stand in once the paid service has failed for long.
 - WeatherNext's pre-bid run (`BID_RUN_HOURS_BEFORE_DAY` in `src/pyracast/weather_centres/runs.py`, 00 UTC)
   comes after the morning's forecast. The files are asked first, then the paid service, only with every
-  point, until 14:40 local. Only the pre-bid round reads it for tomorrow (`runs_by_day` with
-  `include_bid=True` in `src/pyracast/weather_centres/reads.py`); morning forecasts, correction history,
-  silence alarms and console counts keep `_runs_of_the_morning()`.
+  point, until 14:40 local. Refresh rounds and the next morning's `today` forecast read it for its
+  target day (`runs_by_day` with `include_bid=True` in `src/pyracast/weather_centres/reads.py`);
+  morning day-ahead forecasts, correction history, silence alarms and console counts keep
+  `_runs_of_the_morning()`.
 - A WeatherNext run that was replaced, or not read in its time, is a gap at once.
 - The paid requests are metered as morning work. A refusal, limit or price of its address stays on the receipt
   and never closes the paid road; while the account itself is refused or paused it is not asked.

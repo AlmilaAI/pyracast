@@ -290,6 +290,24 @@ export function formatUpdateTime(
     return `${calendarDate(locale, date, timeZone, "short", !sameYear)}, ${clockOf(date, timeZone)}`;
 }
 
+export function formatWeatherRange(
+    locale: string,
+    start: Instant,
+    end: Instant,
+    timeZone: string,
+    today?: string,
+): string {
+    const first = instant(start);
+    if (!first) return MISSING;
+    const last = instant(end) ?? first;
+    const referenceDay = today ?? plantDay(timeZone);
+    if (first.getTime() === last.getTime())
+        return formatUpdateTime(locale, first, timeZone, referenceDay);
+    if (plantDay(timeZone, 0, first) === plantDay(timeZone, 0, last))
+        return `${formatUpdateTime(locale, first, timeZone, referenceDay)}–${clockOf(last, timeZone)}`;
+    return `${formatUpdateTime(locale, first, timeZone, referenceDay)} – ${formatUpdateTime(locale, last, timeZone, referenceDay)}`;
+}
+
 export function formatZonedClock(value: Instant, timeZone: string): string {
     const date = instant(value);
     return date ? zoned(clockOf(date, timeZone), date, timeZone) : MISSING;

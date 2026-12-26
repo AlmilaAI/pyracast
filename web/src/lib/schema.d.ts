@@ -2301,6 +2301,10 @@ export interface components {
             slot_at: string;
             /** Format: date-time */
             issued_at: string;
+            /** Format: date-time */
+            weather_from?: string | null;
+            /** Format: date-time */
+            weather_through?: string | null;
         };
         /**
          * @description * `en` - English
@@ -3145,6 +3149,8 @@ export interface components {
              */
             readings_unavailable?: boolean;
             forecast_update: components["schemas"]["ForecastUpdateOutput"];
+            /** @default none */
+            refresh_state?: components["schemas"]["RefreshStateEnum"];
             forecast_reasons: components["schemas"]["ForecastReasonOutput"][];
             plant_id: number;
             /** Format: date-time */
@@ -3774,6 +3780,13 @@ export interface components {
          * @enum {string}
          */
         RecipientRoleEnum: "to" | "cc" | "bcc";
+        /**
+         * @description * `none` - none
+         *     * `calculating` - calculating
+         *     * `failed` - failed
+         * @enum {string}
+         */
+        RefreshStateEnum: "none" | "calculating" | "failed";
         RegimeOperationInput: {
             operation: components["schemas"]["DatedRowOperationEnum"];
             revision?: number | null;

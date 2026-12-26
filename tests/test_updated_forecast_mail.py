@@ -59,6 +59,7 @@ from pyracast.plants.models import (
 from pyracast.plants.operations import set_plant_forecast_interval
 from pyracast.regions.models import Region
 from pyracast.update_clock import morning_of
+from pyracast.weather_centres.runs import bid_run
 from tests.support.admin_setup import setup_url
 from tests.support.api import verified_admin
 from tests.support.delivery_health import health_count
@@ -202,7 +203,18 @@ def test_only_a_forecast_that_the_customer_sees_sends_an_update(morning: Morning
 
 
 def _later_round(morning: Morning, at: datetime, power: float = 20) -> MethodIssue:
-    return issue(morning.facts, TOMORROW, at, power, reference=at)
+    return issue(
+        morning.facts,
+        TOMORROW,
+        at,
+        power,
+        reference=at,
+        inputs={
+            "centre_runs": {
+                "target": {"weathernext": {"starts_at": bid_run(TOMORROW).starts_at.isoformat()}}
+            }
+        },
+    )
 
 
 def test_the_daily_email_keeps_the_forecast_of_its_send_time_and_the_update_takes_the_newest(

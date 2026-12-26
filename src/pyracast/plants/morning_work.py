@@ -1,32 +1,31 @@
 from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 from django.db import models
 from django.db.models import Q
 from django.db.models.functions import TruncTime
-from django.db.models.lookups import GreaterThanOrEqual, LessThanOrEqual
+from django.db.models.lookups import GreaterThanOrEqual
 from django.utils.translation import gettext_lazy
 
 from pyracast.background.deadlines import LEASE
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant, active_plant
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import (
-    BID_RECOVERY_END_UTC,
     MORNING_UTC,
     ONE_REFERENCE_FROM,
     QUALIFIED_ZONES,
     ROUND_PROTECT_AFTER,
-    bid_finish_end,
     in_bid_closing_quiet,
     in_morning_protection,
     morning_of,
 )
 
-_BID_EARLIEST_UTC = (
+_REFRESH_EARLIEST_UTC = (
     (datetime.combine(date(2000, 1, 1), MORNING_UTC) + ROUND_PROTECT_AFTER)
     .time()
     .replace(tzinfo=None)
 )
-_BID_LATEST_UTC = BID_RECOVERY_END_UTC.replace(tzinfo=None)
 
 
 class SlotStatus(models.TextChoices):
@@ -52,26 +51,24 @@ def morning_phase(path: str = "") -> Q:
     return Q(**{f"{path}phase__in": MORNING_PHASES})
 
 
-def at_a_bid_slot(path: str = "") -> Q:
-    """Slot timestamps belonging to a pre-bid round (06:20-11:40 UTC from ONE_REFERENCE_FROM)."""
+def at_a_refresh_slot(path: str = "") -> Q:
+    """Slot timestamps belonging to a post-morning refresh (from 06:20 UTC)."""
     slot_time = TruncTime(f"{path}slot_at", tzinfo=UTC)
-    return (
-        Q(**{f"{path}slot_at__gte": ONE_REFERENCE_FROM})
-        & Q(GreaterThanOrEqual(slot_time, _BID_EARLIEST_UTC))
-        & Q(LessThanOrEqual(slot_time, _BID_LATEST_UTC))
+    return Q(**{f"{path}slot_at__gte": ONE_REFERENCE_FROM}) & Q(
+        GreaterThanOrEqual(slot_time, _REFRESH_EARLIEST_UTC)
     )
 
 
 def live_slot(at: datetime, path: str = "") -> Q:
-    """Every non-bid slot, plus today's pre-bid slots while they may still run."""
+    """Every morning slot, plus today's refresh slots while they may run."""
     morning = morning_of(at)
-    if (
-        in_morning_protection(at, LEASE)
-        or in_bid_closing_quiet(at, LEASE)
-        or at >= bid_finish_end(morning)
-    ):
-        return ~at_a_bid_slot(path)
-    return ~at_a_bid_slot(path) | Q(**{f"{path}slot_at__gte": morning})
+    day_ends = max(
+        local_day_bounds(morning.astimezone(ZoneInfo(zone)).date(), zone)[1]
+        for zone in QUALIFIED_ZONES
+    )
+    if in_morning_protection(at, LEASE) or in_bid_closing_quiet(at, LEASE) or at >= day_ends:
+        return ~at_a_refresh_slot(path)
+    return ~at_a_refresh_slot(path) | Q(**{f"{path}slot_at__gte": morning})
 
 
 def issuable_plant(path: str = "") -> Q:

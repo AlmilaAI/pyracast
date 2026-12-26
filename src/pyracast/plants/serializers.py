@@ -866,6 +866,8 @@ class PerformanceQuery(InputSerializer):
 class IssueOutput(serializers.Serializer[Any]):
     slot_at = serializers.DateTimeField()
     issued_at = serializers.DateTimeField()
+    weather_from = serializers.DateTimeField(allow_null=True, required=False, default=None)
+    weather_through = serializers.DateTimeField(allow_null=True, required=False, default=None)
 
 
 class PerformanceHour(serializers.Serializer[dict[str, Any]]):
@@ -1301,6 +1303,9 @@ class PlantForecastOutput(SelectedForecastEnvelope):
         "(old production, latest usable day, reasons for the wait) is unknown.",
     )
     forecast_update = ForecastUpdateOutput()
+    refresh_state = serializers.ChoiceField(
+        choices=("none", "calculating", "failed"), default="none"
+    )
     forecast_reasons = ForecastReasonOutput(many=True)
     plant_id = serializers.IntegerField()
     as_of = serializers.DateTimeField()

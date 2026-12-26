@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -64,6 +64,38 @@ _COUNTED_RECORD_SERIES = (
 class Issue:
     slot_at: datetime
     issued_at: datetime
+    weather_from: datetime | None = None
+    weather_through: datetime | None = None
+
+
+def weather_start_range(
+    inputs: Mapping[str, Any] | None,
+) -> tuple[datetime | None, datetime | None]:
+    """Oldest and newest weather model start times recorded on an issue; none if unrecorded."""
+    if not isinstance(inputs, Mapping):
+        return None, None
+    starts: list[datetime] = []
+    for runs, key in (
+        (inputs.get("target_runs"), "initialised_at"),
+        (
+            (inputs.get("centre_runs") or {}).get("target")
+            if isinstance(inputs.get("centre_runs"), Mapping)
+            else None,
+            "starts_at",
+        ),
+    ):
+        if not isinstance(runs, Mapping):
+            continue
+        for entry in runs.values():
+            raw = entry.get(key) if isinstance(entry, Mapping) else None
+            if isinstance(raw, str):
+                try:
+                    starts.append(datetime.fromisoformat(raw))
+                except ValueError:
+                    continue
+    if not starts:
+        return None, None
+    return min(starts), max(starts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +108,8 @@ class IssueFigureSource:
     outage_scenarios: Any
     capacity_row: Row | None = None
     version_id: int | None = None
+    weather_from: datetime | None = None
+    weather_through: datetime | None = None
 
 
 def issue_figure_source(
@@ -87,6 +121,7 @@ def issue_figure_source(
 ) -> IssueFigureSource:
     issue_id = 0 if issue.pk is None else issue.pk
     issued_at = issue.slot_at if issue.issued_at is None else issue.issued_at
+    weather_from, weather_through = weather_start_range(issue.inputs)
     if version is None:
         return IssueFigureSource(
             issue_id=issue_id,
@@ -95,6 +130,8 @@ def issue_figure_source(
             payloads=issue.payloads,
             steps=issue.steps if include_steps else None,
             outage_scenarios=issue.outage_scenarios if include_outage_scenarios else None,
+            weather_from=weather_from,
+            weather_through=weather_through,
         )
     return IssueFigureSource(
         issue_id=issue_id,
@@ -104,6 +141,8 @@ def issue_figure_source(
         steps=version.steps if include_steps else None,
         outage_scenarios=None,
         version_id=version.pk,
+        weather_from=weather_from,
+        weather_through=weather_through,
     )
 
 
@@ -231,7 +270,11 @@ def _issue_result(
     source: IssueFigureSource, resolution_minutes: int
 ) -> tuple[int, dict[str, Any], Issue]:
     served_minutes, result = _decode_issue_result(source, resolution_minutes)
-    return served_minutes, result, Issue(source.slot_at, source.issued_at)
+    return (
+        served_minutes,
+        result,
+        Issue(source.slot_at, source.issued_at, source.weather_from, source.weather_through),
+    )
 
 
 def retrospective_value(

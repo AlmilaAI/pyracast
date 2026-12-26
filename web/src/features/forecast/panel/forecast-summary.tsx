@@ -131,6 +131,30 @@ export function ForecastSummary({
     const exportsWaiting = awaitingRefresh || (waitingForUpdate && !unlocked);
     const formatWhen = (at: string) =>
         format.updateTime(at, plant.timezone, today);
+    const weatherFrom = forecast.issue?.weather_from ?? null;
+    const weatherThrough = forecast.issue?.weather_through ?? weatherFrom;
+    const productionDay = forecast.forecast_basis?.latest_usable_production_day;
+    const weatherLine = weatherFrom
+        ? productionDay
+            ? t("weatherAndProduction", {
+                  weather: format.weatherRange(
+                      weatherFrom,
+                      weatherThrough,
+                      plant.timezone,
+                      today,
+                  ),
+                  day: format.shortDay(productionDay, today),
+              })
+            : t("weatherModels", {
+                  weather: format.weatherRange(
+                      weatherFrom,
+                      weatherThrough,
+                      plant.timezone,
+                      today,
+                  ),
+              })
+        : null;
+    const refreshState = !isPast ? (forecast.refresh_state ?? "none") : "none";
     const previousAt =
         version.time.kind !== "none"
             ? version.time.at
@@ -228,12 +252,16 @@ export function ForecastSummary({
                         })}
                     </span>
                 )}
-                {version.time.kind === "prepared" && (
-                    <span className="fine">
-                        {t("preparedAt", {
-                            when: formatWhen(version.time.at),
-                        })}
-                    </span>
+                {weatherLine ? (
+                    <span className="fine">{weatherLine}</span>
+                ) : (
+                    version.time.kind === "prepared" && (
+                        <span className="fine">
+                            {t("preparedAt", {
+                                when: formatWhen(version.time.at),
+                            })}
+                        </span>
+                    )
                 )}
                 {version.time.kind === "updated" && (
                     <Tag tone="success">
@@ -241,6 +269,13 @@ export function ForecastSummary({
                     </Tag>
                 )}
                 {version.updating && <Tag tone="neutral">{t("updating")}</Tag>}
+                {!version.updating && refreshState === "calculating" && (
+                    <Tag tone="neutral">{t("refreshCalculating")}</Tag>
+                )}
+                {version.time.kind !== "warning" &&
+                    refreshState === "failed" && (
+                        <span className="fine">{t("refreshFailed")}</span>
+                    )}
             </DayTotals>
             {awaitingRefresh || (waitingForUpdate && !late) ? (
                 <Notice>

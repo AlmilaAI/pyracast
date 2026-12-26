@@ -42,7 +42,9 @@ Who gets the daily forecast, when, and what it says (`src/pyracast/notifications
   the last email that carried today.
 - Three windows take updates, in Turkish market time (`src/pyracast/plants/plan_source.py`); last starts
   12:25, 15:25 and 19:55. Each takes one for the weather and one whenever a compared day's outage records
-  change.
+  change. A weather-only change from an early refresh before the sale gate is held while the pre-bid
+  round is still to come, and judged once that round is done or given up, at the latest at 12:10 in
+  time for 12:25.
 - An unfinished email is completed under every answer. The evening window is only for all day and
   completing emails due from 15:30.
 - An open or skipped update holds its window; a failed, cancelled or recipientless one gives way to a newer

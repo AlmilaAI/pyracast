@@ -71,7 +71,8 @@ export function ForecastSection({
         poll:
             date >= plantDay(timezone, -1)
                 ? (data) =>
-                      data?.forecast_update?.state === "updating"
+                      data?.forecast_update?.state === "updating" ||
+                      data?.refresh_state === "calculating"
                           ? UPDATING_POLL_MS
                           : cadence.live
                 : false,

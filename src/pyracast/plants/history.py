@@ -183,6 +183,7 @@ def plant_outlook(
     readings: OutlookReadingsReader | None = None,
     pending_calls: PendingCallsReader | None = None,
     official_plan_read: OfficialPlanRead | None = None,
+    refresh_state: Callable[[Plant, date, datetime], str] | None = None,
 ) -> dict[str, object]:
     with read_snapshot():
         authorize(access, tenant_id)
@@ -267,6 +268,11 @@ def plant_outlook(
                     as_issued=as_issued,
                     extra_pending=extra_pending,
                 ),
+                refresh_state=(
+                    refresh_state(plant, target_date, now)
+                    if refresh_state is not None and chosen.issue is not None
+                    else "none"
+                ),
             )
             outlook["assumed_state"] = assumed_state(effective_chosen) if assumed_state else None
             outlook["retrospective"] = None
@@ -312,6 +318,7 @@ def _closed_day(plant: Plant, target_date: date, now: datetime) -> dict[str, obj
         "forecasts_off_since": forecasts_off_since(plant.region, now),
         "forecast_basis": None,
         "forecast_update": NO_FORECAST_UPDATE,
+        "refresh_state": "none",
         "forecast_reasons": (),
     }
 

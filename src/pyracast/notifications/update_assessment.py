@@ -22,6 +22,7 @@ from pyracast.method_forecasts.issued_days import (
     forward_identity,
     pinned_days,
 )
+from pyracast.method_forecasts.refresh import bid_round_settled
 from pyracast.plants.display_units import DisplayUnits, plant_display_units, round_energy_decimal
 from pyracast.plants.incident_forecasts import overlay_records
 from pyracast.plants.method_outlook import overlay_method_figure
@@ -31,7 +32,8 @@ from pyracast.plants.models import (
     MethodIssueVersion,
     Plant,
 )
-from pyracast.plants.plan_source import GateWindow
+from pyracast.plants.plan_source import GateWindow, MarketGate
+from pyracast.update_clock import QUALIFIED_ZONES, is_morning, morning_of
 
 from .delivery_ends import MAY_HAVE_ARRIVED, last_told_of_today
 from .models import (
@@ -106,6 +108,7 @@ class UpdateAssessmentKey:
     zone: str
     # Only for a firm that wants updates throughout the day.
     today: TodayKey | None = None
+    awaiting_bid_round: bool = False
 
     @property
     def completes_only(self) -> bool:
@@ -306,6 +309,13 @@ def current_assessment_key(
     zone = plant.current_configuration.timezone
     identity = forward_identity(plant.pk, day, at)
     today_mail = last_told_of_today(anchor) if schedule.updates == ForecastUpdates.DAY else None
+    awaiting_bid_round = (
+        window.gate == MarketGate.SALE
+        and identity is not None
+        and not is_morning(identity.issue.reference_at)
+        and zone in QUALIFIED_ZONES
+        and not bid_round_settled(plant, day, morning_of(at), at)
+    )
     key = UpdateAssessmentKey(
         window.gate,
         schedule.updates,
@@ -324,6 +334,7 @@ def current_assessment_key(
         plant_display_units(plant, today=day - DAY),
         zone,
         _today_key(today_mail, plant.pk, day - DAY, zone, at) if today_mail else None,
+        awaiting_bid_round=awaiting_bid_round,
     )
     return Evidence(key, plant, anchor, at, today_mail)
 
@@ -651,5 +662,12 @@ def compare_tomorrow_figure(evidence: Evidence) -> Assessment:
             ):
                 return Assessment(key)
     if _covered_by_gate(evidence, change):
+        return Assessment(key)
+    if (
+        key.awaiting_bid_round
+        and not unavailable
+        and not _left_unfinished(evidence)
+        and not _outages_changed(plant.pk, change)
+    ):
         return Assessment(key)
     return Assessment(key, derive_source_changed_at(evidence, change))

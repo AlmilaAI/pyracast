@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from typing import TypedDict
+from zoneinfo import ZoneInfo
 
 from django.db import close_old_connections
 from django.db.models import Case, Count, Exists, OuterRef, Q, QuerySet, When
@@ -26,6 +27,7 @@ from pyracast.background.failures import (
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import MorningOpportunity, MorningOpportunityStatus
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.layout import (
     layout_filters,
     with_latest_capacity_id,
@@ -40,7 +42,7 @@ from pyracast.plants.models import (
     PlantMethodFacts,
     active_plant,
 )
-from pyracast.plants.morning_work import at_a_bid_slot, issuable_plant, morning_phase
+from pyracast.plants.morning_work import at_a_refresh_slot, morning_phase
 from pyracast.plants.present_version import at_the_morning, of_the_morning
 from pyracast.regions.customer_order import (
     plant_rank,
@@ -52,20 +54,18 @@ from pyracast.regions.models import Region, RegionStatus, approved_at_current_re
 from pyracast.update_clock import (
     QUALIFIED_ZONES,
     ROUND_PROTECT_AFTER,
-    bid_finish_end,
-    bid_slot_at,
     morning_of,
     window_checks,
 )
 
 from .assemble import slot_day
-from .bid_round import bid_round_paused, kept_bid_run, morning_tomorrow_issues
 from .fetching import LATE, RunOutcome
 from .gate import gate_run
 from .inputs import site_epoch_facts_queryset, valid_site_facts_queryset
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_schedule import pending_morning_opportunity_ids, schedule_morning_opportunities
 from .readiness import ever_issued_live_paid, issued_as_the_plant_is_now
+from .refresh import bid_round_pending_plant_ids, due_refreshes, refresh_paused
 from .slots import (
     WAITING,
     claimable_slots,
@@ -111,44 +111,28 @@ def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
     )
 
 
-def _schedule_bid_round(now: datetime) -> None:
+def _schedule_refreshes(now: datetime) -> None:
     morning = morning_of(now)
+    day_ends = max(
+        local_day_bounds(morning.astimezone(ZoneInfo(zone)).date(), zone)[1]
+        for zone in QUALIFIED_ZONES
+    )
     expired = Q(slot_at__lt=morning)
-    if now >= bid_finish_end(morning):
+    if now >= day_ends:
         expired |= Q(slot_at__gt=morning, slot_at__lt=morning + timedelta(days=1))
-    _supersede(MethodSlotJob.objects.filter(morning_phase(), at_a_bid_slot(), expired), now)
-    if (
-        now < morning + ROUND_PROTECT_AFTER
-        or now >= bid_finish_end(morning)
-        or bid_round_paused(now)
-    ):
+    _supersede(MethodSlotJob.objects.filter(morning_phase(), at_a_refresh_slot(), expired), now)
+    if now < morning + ROUND_PROTECT_AFTER or now >= day_ends or refresh_paused(now):
         return
-    tomorrow = morning.date() + timedelta(days=1)
-    if (kept := kept_bid_run(tomorrow, morning, now)) is None:
-        return
-    slot = bid_slot_at(morning, kept.read_at)
-    had_morning = morning_tomorrow_issues(morning, tomorrow).filter(plant_id=OuterRef("pk"))
-    opened = MethodSlotJob.objects.filter(
-        morning_phase(),
-        plant_id=OuterRef("pk"),
-        slot_at__gt=morning,
-        slot_at__lt=morning + timedelta(days=1),
-    )
-    eligible = list(
-        Plant.objects.filter(issuable_plant(), Exists(had_morning), ~Exists(opened))
-        .exclude(pk__in=DEFERRED.active(now))
-        .values_list("pk", flat=True)
-    )
-    available_at = max(slot, now)
+    due = due_refreshes(morning, now, exclude_plant_ids=DEFERRED.active(now))
     isolate(
-        eligible,
-        lambda plant_id: MethodSlotJob.objects.get_or_create(
-            plant_id=plant_id, slot_at=slot, defaults={"available_at": available_at}
+        due,
+        lambda item: MethodSlotJob.objects.get_or_create(
+            plant_id=item[0], slot_at=item[1], defaults={"available_at": max(item[1], now)}
         ),
         logger=logger,
-        event="method_bid_plant_failed",
-        name=str,
-        back_off=lambda plant_id: DEFERRED.defer(plant_id, now),
+        event="method_refresh_plant_failed",
+        name=lambda item: str(item[0]),
+        back_off=lambda item: DEFERRED.defer(item[0], now),
     )
 
 
@@ -171,7 +155,7 @@ def _schedule_enrolled(now: datetime) -> None:
         name=lambda facts: str(facts.plant_id),
         back_off=lambda facts: DEFERRED.defer(facts.plant_id, now),
     )
-    _schedule_bid_round(now)
+    _schedule_refreshes(now)
 
 
 def morning_goes_on(now: datetime) -> Q:
@@ -431,11 +415,16 @@ def _changed_region() -> Q:
 
 
 def pending_method_job_ids(now: datetime) -> list[int]:
+    pre_bid_plants = bid_round_pending_plant_ids(morning_of(now), now)
     due = (
-        claimable_slots(now, include_bid=True)
+        claimable_slots(now, include_refresh=True)
         .filter(issuable() | _changed_region())
         .alias(
-            round_rank=Case(When(at_the_morning("slot_at"), then=0), default=1),
+            round_rank=Case(
+                When(at_the_morning("slot_at"), then=0),
+                When(plant_id__in=pre_bid_plants, then=1),
+                default=2,
+            ),
             customer_rank=plant_rank("plant"),
             phase_rank=Case(When(phase=SlotPhase.WINDOW, then=0), default=1),
         )

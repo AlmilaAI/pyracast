@@ -28,6 +28,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_discovery import actionable_discovery_jobs
 from pyracast.metering.official_schedule_runtime import actionable_official_collection_jobs
+from pyracast.plants.present_version import at_the_morning
 from pyracast.regions.customer_order import plant_rank
 from pyracast.update_clock import in_pre_morning_quiet, in_update_window
 
@@ -192,7 +193,11 @@ def customer_work_held(now: datetime, rank: int) -> bool:
     its forecast recorded, so nothing collected later changes it."""
     if in_pre_morning_quiet(now):
         return True
-    forecasts = open_method_slots(now, now).alias(rank=plant_rank("plant"))
+    forecasts = (
+        open_method_slots(now, now)
+        .filter(at_the_morning("slot_at"))
+        .alias(rank=plant_rank("plant"))
+    )
     looks = open_morning_opportunities(now, now).alias(
         rank=point_rank(MorningOpportunity.objects.all())
     )

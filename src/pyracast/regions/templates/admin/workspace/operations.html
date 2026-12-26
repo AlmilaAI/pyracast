@@ -11,6 +11,14 @@
       <a class="text-link" href="{% url 'admin:workspace_weather_grid' %}">{% translate "Weather grid review" %}</a>
     </div>
     {% include "admin/workspace/health.html" %}
+    {% if refreshes.expected %}
+      <p class="row-meta">
+        {% translate "Refreshes" %}: {{ refreshes.done }}/{{ refreshes.expected }} {% translate "done" %}
+        {% if refreshes.refused %} · {{ refreshes.refused }} {% translate "refused" %} ({% for reason, count in refreshes.refused_reasons %}{{ reason }}: {{ count }}{% if not forloop.last %}, {% endif %}{% endfor %}){% endif %}
+        {% if refreshes.failed %} · {{ refreshes.failed }} {% translate "failed" %}{% endif %}
+        {% if refreshes.median_minutes is not None %} · {{ refreshes.median_minutes }} {% translate "min median" %} ({{ refreshes.max_minutes }} {% translate "min max" %}){% endif %}
+      </p>
+    {% endif %}
   </section>
 
   {% if health_filter %}<div class="panel-head"><p>{{ health_filter.label }}</p><a class="text-link" href="{% url 'admin:workspace_operations' %}">{% translate "Show all operations" %}</a></div>{% endif %}

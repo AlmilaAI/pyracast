@@ -4709,6 +4709,9 @@ msgstr "Yenile"
 msgid "Refresh progress"
 msgstr "İlerlemeyi yenile"
 
+msgid "Refreshes"
+msgstr "Yenilemeler"
+
 msgid "Refused"
 msgstr "Reddedildi"
 
@@ -7592,6 +7595,12 @@ msgstr "%(end)s öncesi"
 msgid "days held: %(days)s · late: %(late)s · missing: %(missing)s"
 msgstr "eldeki gün: %(days)s · geç gelen: %(late)s · eksik: %(missing)s"
 
+msgid "done"
+msgstr "tamamlandı"
+
+msgid "failed"
+msgstr "başarısız"
+
 msgid "leaves %(time)s"
 msgstr "gidiş: %(time)s"
 
@@ -7600,6 +7609,12 @@ msgstr "şu an gidiyor"
 
 msgid "location change"
 msgstr "konum değişikliği"
+
+msgid "min max"
+msgstr "dk en çok"
+
+msgid "min median"
+msgstr "dk ortanca"
 
 msgid "no forecast: %(missing)s"
 msgstr "tahmin yok: %(missing)s"
@@ -7618,6 +7633,9 @@ msgstr "kısmen veya tümüyle eski hava verisiyle: %(older)s"
 
 msgid "plant"
 msgstr "santral"
+
+msgid "refused"
+msgstr "reddedildi"
 
 #, python-format
 msgid "since %(day)s"

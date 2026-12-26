@@ -110,6 +110,7 @@ def issue(
     stages: dict[str, object] | None = None,
     version: str = METHOD.value,
     diagnostics: dict[str, object] | None = None,
+    inputs: dict[str, object] | None = None,
 ) -> MethodIssue:
     start, end = local_day_bounds(day, "Europe/Istanbul")
     rises, sets = daylight_hours
@@ -177,6 +178,7 @@ def issue(
             "as_of": (slot + delay).isoformat(),
             "weather_ids": [],
             "meter_snapshot_ids": [],
+            **(inputs or {}),
         },
         diagnostics=diagnostics or {},
         **({"stages": stages} if stages is not None else {}),
