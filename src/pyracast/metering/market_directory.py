@@ -44,6 +44,8 @@ NEGATIVE_RECHECK = timedelta(minutes=5)
 FAILED_REFRESH_COOLDOWN = timedelta(hours=1)
 RETRY_MINIMUM = timedelta(minutes=5)
 MAX_ATTEMPTS = 5
+# EPİAŞ lists thousands of plants; more than this many gone at once can be an incomplete answer.
+ORDINARY_LOSS = 20
 logger = logging.getLogger(__name__)
 INVALID_TEXT = re.compile(r"[\x00\ud800-\udfff]")
 
@@ -315,8 +317,10 @@ def _finish(claim: Claim, clock: Clock, result: Download | Exception) -> bool:
     if isinstance(result, Download):
         head, _ = DirectoryHead.objects.select_for_update().get_or_create(scope=claim.scope)
         previous = head.current_edition
-        if previous is not None and 2 * result.keyed_count < previous.content.keyed_entry_count:
-            result = EpiasError(EpiasJobError.PARTIAL_DATA)
+        if previous is not None:
+            lost = previous.content.keyed_entry_count - result.keyed_count
+            if lost > max(ORDINARY_LOSS, result.keyed_count):
+                result = EpiasError(EpiasJobError.PARTIAL_DATA)
     refresh = (
         DirectoryRefresh.objects.select_for_update()
         .filter(

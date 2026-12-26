@@ -255,7 +255,7 @@ def test_a_directory_with_under_half_the_keyed_plants_retries(
     from pyracast.metering.market_directory import request_directory_refresh
 
     scope = DirectoryScope(scope_name)
-    plants = [row(71, CODE), row(72, SECOND), row(73, THIRD), row(74, "40W0000000000030")]
+    plants = [row(100 + n, f"40W{n:013d}") for n in range(44)]
     answer = plants
     market.answer = lambda: httpx.Response(200, json={"items": answer})
     request_directory_refresh([scope], market.now)
@@ -264,7 +264,7 @@ def test_a_directory_with_under_half_the_keyed_plants_retries(
     assert first.status == "succeeded"
 
     market.now += LIFETIME
-    answer = [plants[0], row(72, None), row(73, None), row(74, None)]
+    answer = [*plants[:21], *(row(100 + n, None) for n in range(21, 44))]
     request_directory_refresh([scope], market.now)
     market.cycle(1)
     refresh = DirectoryRefresh.objects.exclude(pk=first.pk).get(scope=scope)
@@ -274,7 +274,7 @@ def test_a_directory_with_under_half_the_keyed_plants_retries(
     assert DirectoryContent.objects.filter(scope=scope).count() == 1
 
     market.now = refresh.available_at
-    answer = plants[:2]
+    answer = plants[:22]
     market.cycle(1)
     refresh.refresh_from_db()
     assert (refresh.status, refresh.attempts) == ("succeeded", 2)
@@ -1128,8 +1128,7 @@ def test_withdrawn_manual_choice_is_rechecked_once_per_change(market: Market, ab
 
     system, plant = market.site("manual")
     attach(market.patch, plant, system.admin, NOW, Meter(71, 91, CODE))
-    other = row(74, THIRD)
-    market.realtime.extend([row(73, CODE), other])
+    market.realtime.append(row(73, CODE))
     assert connect_epias(
         plant.pk,
         access=Platform(system.admin),
@@ -1150,7 +1149,7 @@ def test_withdrawn_manual_choice_is_rechecked_once_per_change(market: Market, ab
     market.now += LIFETIME
     market.realtime[1] = row(72, SECOND, "Unrelated")
     if absent:
-        market.realtime = [market.realtime[1], other]
+        market.realtime = [market.realtime[1]]
     request_directory_refresh([DirectoryScope.REALTIME], market.now)
     market.cycle(1)
     reconcile_market_directory(market.now)

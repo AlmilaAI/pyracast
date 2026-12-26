@@ -6,8 +6,8 @@
 - Plants sharing codes retain separate connections, approval, consent, restrictions and history.
 - One shared directory per source serves workspaces: positives last six hours from retrieval;
   absence needs retrieval since request; misses share five-minute rechecks; new codes check
-  settlement. Incomplete replies decide nothing, including directories with fewer than half
-  the active edition's keyed plants. Blank codes and names are accepted.
+  settlement. Incomplete replies decide nothing, including directories that lost over 20 keyed
+  plants and more than half. Blank codes and names are accepted.
 - Activation needs approval and fresh matches each 30s cycle (Settings polls), rechecking identity
   and consent under both edition locks; unverifiable receipts need reconfirmation
   ([plant-onboarding-and-approval](plant-onboarding-and-approval.md),
