@@ -27,18 +27,15 @@ YEK_XLSX_RE = re.compile(
     r"\s*<img[^>]*excel\.png",
     re.I,
 )
-MONTH_RE = re.compile(
-    r"(ocak|subat|mart|nisan|mayis|haziran|temmuz|agustos|eylul|ekim|kasim|aralik)"
-)
-MONTH_INDEX = {m: i for i, m in enumerate(MONTH_RE.pattern[1:-1].split("|"), 1)}
-type YekRow = tuple[bool, str, str, str, Any, Any, str, Any]
+MONTHS = "ocak|subat|mart|nisan|mayis|haziran|temmuz|agustos|eylul|ekim|kasim|aralik"
+MONTH_RE = re.compile(rf"({MONTHS})")
+MONTH_INDEX = {m: i for i, m in enumerate(MONTHS.split("|"), 1)}
+type YekRow = tuple[bool, bool, str, str, str, Any, Any, Any, str, Any]
 
 
 def _norm(text: str) -> str:
-    folded = text.replace("\u0130", "I").replace("\u0131", "i").lower()
-    plain = "".join(
-        c for c in unicodedata.normalize("NFKD", folded) if not unicodedata.combining(c)
-    )
+    s = unicodedata.normalize("NFKD", text.replace("\u0130", "I").replace("\u0131", "i").lower())
+    plain = "".join(c for c in s if not unicodedata.combining(c))
     plain = re.sub(r"\b(depolamali|dges|ges|res|bes|ve|elektrik|uretim)\b", " ", plain)
     return re.sub(r"[^a-z0-9]+", " ", plain).strip()
 
@@ -47,37 +44,37 @@ def _parse_yekdem(raw: bytes) -> list[YekRow]:
     wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
     rows: list[YekRow] = []
     for sheet in wb.sheetnames:
+        is_dep = "Depolama" in sheet
         for r in wb[sheet].iter_rows(min_row=3, values_only=True):
             if not r or not any(r):
                 continue
             main_src, aux_src = str(r[5] or ""), str(r[6] or "")
             if "Güneş" not in main_src and "Güneş" not in aux_src:
                 continue
-            start = str(r[14])[:10] if r[14] else ""
+            s = [str(r[i] or "").strip() for i in (1, 2, 4)]
             rows.append(
                 (
                     "Güneş" in main_src,
-                    str(r[1] or "").strip(),
-                    str(r[2] or "").strip(),
-                    str(r[4] or "").strip(),
+                    is_dep,
+                    s[0],
+                    s[1],
+                    s[2],
                     r[8],
                     r[10],
-                    start,
+                    r[11],
+                    str(r[14])[:10] if r[14] else "",
                     r[15],
                 )
             )
     return rows
 
 
-def _month_rank(url: str) -> int:
-    m = MONTH_RE.search(_norm(url))
-    return MONTH_INDEX[m.group(1)] if m else 0
-
-
 def _latest_etkb_pdfs(client: httpx.Client, year: int, limit: int) -> list[str]:
     found = re.findall(rf'href="([^"]*EYÖRA/{year}/[^"]+\.pdf)"', client.get(ETKB_REPORTS_URL).text)
     urls = {urljoin(ETKB_REPORTS_URL, u.replace(" ", "%20")) for u in found}
-    return sorted(urls, key=_month_rank)[-limit:]
+    return sorted(
+        urls, key=lambda u: MONTH_INDEX[m.group(1)] if (m := MONTH_RE.search(_norm(u))) else 0
+    )[-limit:]
 
 
 def _parse_acceptance_pdf(raw: bytes) -> list[tuple[str, str, str, float, str]]:
@@ -99,28 +96,35 @@ def _parse_acceptance_pdf(raw: bytes) -> list[tuple[str, str, str, float, str]]:
 def _diff_yekdem(known: list[dict[str, Any]], yek_rows: list[YekRow]) -> list[str]:
     by_eic, by_norm = {p["eic"]: p for p in known}, {_norm(p["name"]): p for p in known}
     diffs: list[str] = []
-    for main_solar, lic, eic, name, mwm, mwe, start, end_year in yek_rows:
+    for main_solar, is_dep, lic, eic, name, mwm, mwe, yek_mwe, start, end_year in yek_rows:
         match = by_eic.get(eic) or by_norm.get(_norm(name))
         if match is None:
             if main_solar:
                 diffs.append(
                     f"NEW YEKDEM: {name} | eic={eic or '-'} | lic={lic}"
-                    f" | MWm={mwm} MWe={mwe} start={start} end={end_year}"
+                    f" | MWm={mwm} MWe={mwe}/{yek_mwe} start={start} end={end_year}"
                 )
             continue
+        if is_dep and "site_equipment" in match:
+            diffs.append(f"STORAGE:    {match['eic']} {match['name']} on Depolama sheet")
         if isinstance(end_year, int) and match.get("scheme_ends_on") != (
             expected := f"{end_year}-12-31"
         ):
             diffs.append(f"SCHEME END: {match['eic']} {match['name']} -> {expected}")
-        if (
+        partial = (
             isinstance(mwe, int | float)
-            and "permitted_power_mw" in match
-            and abs(float(mwe) - float(match["permitted_power_mw"])) > 0.05
+            and isinstance(yek_mwe, int | float)
+            and 0 < float(mwe) < 0.95 * float(yek_mwe)
+        )
+        if (
+            not partial
+            and isinstance(mwe, int | float)
+            and (cur := match.get("permitted_power_mw")) is not None
+            and abs(float(mwe) - float(cur)) > 0.05
         ):
-            diffs.append(
-                f"MWe DIFF:   {match['eic']} {match['name']} "
-                f"file={match['permitted_power_mw']} yekdem={mwe}"
-            )
+            diffs.append(f"MWe DIFF:   {match['eic']} {match['name']} {cur} vs {mwe}")
+        elif partial and ("permitted_power_mw" in match or "dc_capacity_mw" in match):
+            diffs.append(f"PARTIAL:    {match['eic']} {match['name']} {mwe}/{yek_mwe} MWe")
     return diffs
 
 
@@ -134,8 +138,13 @@ def main() -> int:
         if match := YEK_XLSX_RE.search(client.get(EPDK_YEKDEM_URL).text):
             yek_url = urljoin(EPDK_YEKDEM_URL, str(match.group(1)).replace("&amp;", "&"))
             print(f"EPDK YEKDEM: {yek_url}")
-            for line in _diff_yekdem(known, _parse_yekdem(client.get(yek_url).content)):
-                print(" ", line)
+            print(
+                *(
+                    "  " + line
+                    for line in _diff_yekdem(known, _parse_yekdem(client.get(yek_url).content))
+                ),
+                sep="\n",
+            )
         for url in _latest_etkb_pdfs(client, args.year, args.months):
             hits = _parse_acceptance_pdf(client.get(url).content)
             print(f"\nETKB {url.rsplit('/', 1)[-1]} ({len(hits)} solar rows):")

@@ -29,6 +29,7 @@ ALLOWED_KEYS = frozenset(
         "dc_capacity_mw",
         "permitted_power_mw",
         "production_start",
+        "site_equipment",
         "seller",
         "scheme",
         "scheme_ends_on",
@@ -37,7 +38,15 @@ ALLOWED_KEYS = frozenset(
 )
 REQUIRED_KEYS = frozenset({"eic", "name", "sources"})
 REGISTRATION_KEYS = frozenset(
-    {"name", "latitude", "longitude", "mount_card", "dc_capacity_mw", "production_start"}
+    {
+        "name",
+        "latitude",
+        "longitude",
+        "mount_card",
+        "dc_capacity_mw",
+        "production_start",
+        "site_equipment",
+    }
 )
 
 
@@ -123,6 +132,9 @@ def test_every_entry_follows_schema_and_domain_invariants() -> None:
         if "production_start" in plant:
             check_production_start(date.fromisoformat(plant["production_start"]), as_of)
 
+        if "site_equipment" in plant:
+            assert plant["site_equipment"] in SiteEquipmentChoice.values
+
         if "seller" in plant:
             assert plant["seller"] in LICENSED_SELLERS
 
@@ -148,7 +160,7 @@ def test_complete_entries_pass_registration_serializer_and_rules() -> None:
             "eic": plant["eic"],
             "dc_capacity_mw": plant["dc_capacity_mw"],
             "production_start": plant["production_start"],
-            "site_equipment": SiteEquipmentChoice.NONE,
+            "site_equipment": plant["site_equipment"],
         }
         if "direction" in plant:
             payload["direction"] = plant["direction"]
