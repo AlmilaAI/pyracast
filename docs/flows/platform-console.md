@@ -37,10 +37,10 @@ review plants and workspaces, change settings and read records.
   (`src/pyracast/platform_admin/last_mail_day.py`); the workspace's page gives several plants a trial.
 - An approved plant of an internal workspace can be
   [emptied](plant-trash-and-restore.md#emptying-a-test-plant).
-- Emails writes to chosen people: a text, a plant's hourly error beside its first KGÜP
-  ([email-transport](email-transport.md#emails-to-companies)) or an [offer](company-offers.md) to one person.
-  Several companies get one email per person: their plant's comparison, sent only after each was opened,
-  or one text naming no customer.
+- Emails writes one email per company with chosen recipients in To, Cc and Bcc: a text, a plant's
+  hourly error beside its first KGÜP ([email-transport](email-transport.md#emails-to-companies)) or an
+  [offer](company-offers.md) to one company. Several companies get one email each: their plant's comparison,
+  sent only after each was opened, or one text naming no customer.
 - "Which company first?" lists the plants whose comparison may go to a stranger, largest lead first.
 
 ## Weather grid review

@@ -14,12 +14,14 @@ from pyracast.outreach.models import (
     OfferState,
     OutreachKind,
     OutreachMail,
+    OutreachRecipient,
     OutreachStatus,
+    RecipientRole,
 )
 from pyracast.outreach.offer_document import OfferDocument, Seller
 from pyracast.outreach.offer_operations import Acceptance, OfferAnswer, OfferTerms
 from pyracast.outreach.offer_terms import TERMS_VERSION
-from pyracast.outreach.people import Firm, outsiders, team
+from pyracast.outreach.people import Addressee, Firm, outsiders, team
 from pyracast.outreach.wording import name_key
 from pyracast.plants.models import (
     LicenceKind,
@@ -112,7 +114,12 @@ def write_offer(
 ) -> UUID:
     submission = submission or uuid4()
     person = [*team(firm), *outsiders(firm, [])][0]
-    offer_operations.write_offer(Platform(operator), submission, person, terms_for(firm, **changes))
+    offer_operations.write_offer(
+        Platform(operator),
+        submission,
+        [Addressee(person, RecipientRole.TO)],
+        terms_for(firm, **changes),
+    )
     return submission
 
 
@@ -155,8 +162,6 @@ def sent_offer(
         tenant=None if typed else tenant,
         of_workspace=not typed,
         firm_name=tenant.name.upper(),
-        recipient_name="Ayşe Gök",
-        address="plan@santral.example",
         subject="Teklif",
         text="Teklif",
         html="<p>Teklif</p>",
@@ -166,6 +171,9 @@ def sent_offer(
         finished_at=left_at,
         author=author,
         created_at=left_at,
+    )
+    OutreachRecipient.objects.create(
+        mail=mail, role=RecipientRole.TO, name="Ayşe Gök", address="plan@santral.example"
     )
     offer = Offer(
         year=2026,

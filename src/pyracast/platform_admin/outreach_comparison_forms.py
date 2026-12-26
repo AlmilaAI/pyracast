@@ -15,22 +15,20 @@ from pyracast.platform_admin.outreach_forms import LineField, TextForm
 _NAME_LENGTH = 70
 
 
-def introduction(greeting: str, plant_name: str, *, reads_plan: bool) -> dict[str, str]:
+def introduction(plant_name: str, *, reads_plan: bool) -> dict[str, str]:
     """For a plant whose figures say nothing yet; it names none."""
     name = truncate_label(plant_name, _NAME_LENGTH)
     beside = "KGÜP’ünüzle" if reads_plan else "gerçekleşen üretimle"  # noqa: RUF001 -- Turkish copy.
     return {
         "subject": f"{name}: ertesi günün üretim tahmini",
-        "message": f"{greeting}\n\nPyracast, güneş santrallerinin ertesi günkü üretimini saat "
+        "message": "Pyracast, güneş santrallerinin ertesi günkü üretimini saat "
         "saat tahmin eder ve her sabah e-postayla gönderir.\n\n"
         f"{name} için tahminimizi 30 gün ücretsiz deneyip {beside} kendiniz karşılaştırmak "  # noqa: RUF001 -- Turkish copy.
         "ister misiniz? Deneme kendiliğinden ücretli hizmete dönüşmez; size borç doğurmaz.",
     }
 
 
-def comparison_text(
-    greeting: str, plant_name: str, period: str, *, to_a_user: bool
-) -> tuple[str, str]:
+def comparison_text(plant_name: str, period: str, *, to_a_user: bool) -> tuple[str, str]:
     name = truncate_label(plant_name, _NAME_LENGTH)
     we = (
         ""
@@ -39,16 +37,16 @@ def comparison_text(
     )
     return (
         f"{name}: {period} tahmin karşılaştırması",  # noqa: RUF001 -- Turkish copy.
-        f"{greeting}\n\n{we}{name} için KGÜP’ü ve bizim tahminimizi, gerçekleşen üretimle saat "  # noqa: RUF001 -- Turkish copy.
+        f"{we}{name} için KGÜP’ü ve bizim tahminimizi, gerçekleşen üretimle saat "  # noqa: RUF001 -- Turkish copy.
         "saat karşılaştırdım.",  # noqa: RUF001 -- Turkish copy.
     )
 
 
-def table_text(greeting: str, plant_name: str) -> tuple[str, str]:
+def table_text(plant_name: str) -> tuple[str, str]:
     name = truncate_label(plant_name, _NAME_LENGTH)
     return (
         f"{name}: saatlik karşılaştırma tablosu",  # noqa: RUF001 -- Turkish copy.
-        f"{greeting}\n\n{name} için istediğiniz saatlik tablo ekte. Her saatin üretimi, "
+        f"{name} için istediğiniz saatlik tablo ekte. Her saatin üretimi, "
         "ilk KGÜP’ü ve bizim tahminimiz içindedir.",  # noqa: RUF001 -- Turkish copy.
     )
 

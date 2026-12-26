@@ -3,15 +3,15 @@ import { useTranslations } from "next-intl";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
-import type { components } from "@/lib/schema";
 import { Brand } from "@/ui/brand";
-import { AsyncButton, useErrorMessage } from "@/ui/form";
+import { ActionForm, AsyncButton, Field, useErrorMessage } from "@/ui/form";
 import { usePageTitle } from "@/ui/page-title";
 import { Notice, ReadFailed } from "@/ui/ui";
 
-type Refusal = components["schemas"]["MailRefusalOutput"];
 type State =
-    | { status: "ready"; refusal: Refusal }
+    | { status: "single"; address: string; refused: boolean }
+    | { status: "shared" }
+    | { status: "received"; address: string }
     | { status: "unavailable" }
     | { status: "failed"; error: unknown };
 
@@ -37,6 +37,7 @@ function Question({ token }: { token: string }) {
     const bootstrap = useTranslations("Bootstrap");
     const errorMessage = useErrorMessage();
     const [attempt, setAttempt] = useState(0);
+    const [address, setAddress] = useState("");
     const [state, setState] = useState<State | undefined>(
         token ? undefined : { status: "unavailable" },
     );
@@ -44,8 +45,17 @@ function Question({ token }: { token: string }) {
         if (!token) return;
         let active = true;
         api.post("/api/email-refusals/preview/", { body: { token } }).then(
-            (refusal) => {
-                if (active) setState({ status: "ready", refusal });
+            (preview) => {
+                if (!active) return;
+                setState(
+                    preview.address
+                        ? {
+                              status: "single",
+                              address: preview.address,
+                              refused: preview.refused,
+                          }
+                        : { status: "shared" },
+                );
             },
             (error: unknown) => {
                 if (!active) return;
@@ -62,14 +72,51 @@ function Question({ token }: { token: string }) {
             active = false;
         };
     }, [token, attempt]);
-    const refuse = async () => {
-        const refusal = await api.post("/api/email-refusals/", {
+    const refuseSingle = async () => {
+        const result = await api.post("/api/email-refusals/", {
             body: { token },
         });
-        setState({ status: "ready", refusal });
+        if (result.address) {
+            setState({
+                status: "single",
+                address: result.address,
+                refused: result.refused,
+            });
+        }
     };
-    const refused = state?.status === "ready" && state.refusal.refused;
-    const heading = t(refused ? "stopped" : "question");
+    const refuseTyped = async () => {
+        const cleaned = address.trim();
+        await api.post("/api/email-refusals/", {
+            body: { token, address: cleaned },
+        });
+        setState({ status: "received", address: cleaned });
+    };
+    const typedForm = (
+        <ActionForm
+            permitted
+            submit={t("confirm")}
+            success={null}
+            onSubmit={refuseTyped}
+        >
+            <Field
+                label={t("addressLabel")}
+                name="address"
+                type="email"
+                autoComplete="email"
+                autoCapitalize="none"
+                autoCorrect="off"
+                value={address}
+                onChange={(event) => setAddress(event.currentTarget.value)}
+                required
+            />
+        </ActionForm>
+    );
+    const heading =
+        state?.status === "single" && state.refused
+            ? t("stopped")
+            : state?.status === "received"
+              ? t("receivedTitle")
+              : t("question");
     usePageTitle(heading);
     return (
         <main className="auth-page">
@@ -93,19 +140,36 @@ function Question({ token }: { token: string }) {
                         }}
                     />
                 )}
-                {state?.status === "ready" && (
+                {state?.status === "single" && (
                     <>
-                        <p role={refused ? "status" : undefined}>
-                            {t("noMoreTo", {
-                                address: state.refusal.address,
-                            })}
+                        <p role={state.refused ? "status" : undefined}>
+                            {t("noMoreTo", { address: state.address })}
                         </p>
                         <p>{t("forecastGoesOn")}</p>
-                        {!refused && (
-                            <AsyncButton permitted onClick={refuse}>
+                        {!state.refused && (
+                            <AsyncButton permitted onClick={refuseSingle}>
                                 {t("confirm")}
                             </AsyncButton>
                         )}
+                        <details>
+                            <summary>{t("otherAddress")}</summary>
+                            {typedForm}
+                        </details>
+                    </>
+                )}
+                {state?.status === "shared" && (
+                    <>
+                        <p>{t("enterOwnAddress")}</p>
+                        <p>{t("forecastGoesOn")}</p>
+                        {typedForm}
+                    </>
+                )}
+                {state?.status === "received" && (
+                    <>
+                        <p role="status">
+                            {t("receivedNote", { address: state.address })}
+                        </p>
+                        <p>{t("forecastGoesOn")}</p>
                     </>
                 )}
             </section>

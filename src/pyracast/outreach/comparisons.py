@@ -13,7 +13,7 @@ from pyracast.outreach.comparison_table import comparison_table, table_name
 from pyracast.outreach.evidence import read_evidence
 from pyracast.outreach.figures import Figures, LeftOut, Period, Reason, compare
 from pyracast.outreach.models import COMMITTED, Comparison, OutreachMail
-from pyracast.outreach.people import Firm, NotWritten, Person, not_written, team
+from pyracast.outreach.people import Addressee, Firm, NotWritten, has_company_to, not_written, team
 from pyracast.outreach.statement import Statement, shown_periods, write_statement
 from pyracast.plants.models import Plant
 
@@ -56,14 +56,18 @@ class Compared:
             return ""
         return _("This plant's production is not public. Only people of the team may get it.")
 
-    def readers(self, people: Sequence[Person]) -> tuple[list[Person], list[NotWritten]]:
-        """Of one firm: production nobody else can read stays in the team of its plant."""
-        outside = [] if self.public else [person for person in people if person.member_id is None]
+    def readers(self, addressees: Sequence[Addressee]) -> tuple[list[Addressee], list[NotWritten]]:
+        """Of one firm: production nobody else can read stays in the team of its plant (also in Cc
+        and Bcc, and never to our own addresses). Never silently promotes Cc/Bcc to To."""
+        if self.public:
+            return list(addressees), []
+        outside = [item for item in addressees if not item.person.is_team_member]
         if not outside:
-            return list(people), []
-        return [person for person in people if person not in outside], [
-            not_written(outside, self.restriction)
-        ]
+            return list(addressees), []
+        kept = [item for item in addressees if item.person.is_team_member]
+        if not has_company_to(kept):
+            return [], [not_written([item.person for item in addressees], self.restriction)]
+        return kept, [not_written([item.person for item in outside], self.restriction)]
 
     def _statement(self, period: Period) -> Statement:
         return write_statement(self.plant.name, period, self.figures.longest, public=self.public)

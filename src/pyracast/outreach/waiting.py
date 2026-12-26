@@ -37,7 +37,11 @@ from pyracast.outreach.offers import (
     names_the_firm,
     open_offers,
 )
-from pyracast.outreach.people import regions_mailing_their_firm
+from pyracast.outreach.people import (
+    own_addresses,
+    recipients_of,
+    regions_mailing_their_firm,
+)
 from pyracast.outreach.refusals import refused_among
 from pyracast.outreach.wording import name_key
 from pyracast.plants.capacity import local_day
@@ -187,15 +191,21 @@ def _accepted_lines(
             yield WaitingLine(Task.INVOICE, since, _("Confirmed: write the invoice"), offer)
 
 
-def _unsettled_line(offer: Offer, now: datetime, refusing: set[str]) -> WaitingLine | None:
+def _unsettled_line(
+    offer: Offer, now: datetime, refusing: set[str], ours: set[str]
+) -> WaitingLine | None:
     """The telephone takes the place of a reminder that would come too late."""
-    if offer.last_day < istanbul_day(now) or offer.mail.address in refusing:
+    if offer.last_day < istanbul_day(now):
+        return None
+    rows = recipients_of(offer.mail)
+    company = [row.address for row in rows if row.address not in ours]
+    if company and all(address in refusing for address in company):
         return None
     telephone = departure.workday_before(offer.last_day, TELEPHONE_WORKDAYS)
     if telephone <= istanbul_day(now):
         text = _("The offer ends on %(day)s: telephone") % {"day": _day(offer.last_day)}
         return WaitingLine(Task.TELEPHONE, telephone, text, offer)
-    if not reminder_due(offer, now):
+    if not reminder_due(offer, now, refusing=refusing):
         return None
     assert offer.mail.finished_at is not None  # noqa: S101 -- the offer was sent.
     since = istanbul_day(offer.mail.finished_at + REMIND_AFTER)
@@ -340,6 +350,7 @@ def _offers() -> list[Offer]:
     return list(
         Offer.objects.filter(mail__status__in=TRANSMITTED)
         .select_related("mail", "plant__region")
+        .prefetch_related("mail__recipients")
         .defer(*MAIL_BODY)
         .order_by("pk")
     )
@@ -350,10 +361,12 @@ def _offer_lines(offers: Sequence[Offer], now: datetime) -> list[WaitingLine]:
     unsettled = [offer for offer in offers if offer.state in UNSETTLED]
     accepted = [offer for offer in offers if offer.state == OfferState.ACCEPTED]
     invoices = every_invoice() if accepted else []
-    refusing = refused_among({offer.mail.address for offer in unsettled}) if unsettled else set()
+    addresses = {row.address for offer in unsettled for row in recipients_of(offer.mail)}
+    refusing = refused_among(addresses) if addresses else set()
+    ours = own_addresses(addresses) if addresses else set()
     found = [
         *(line for offer in accepted for line in _accepted_lines(offer, invoices, today)),
-        *(_unsettled_line(offer, now, refusing) for offer in unsettled),
+        *(_unsettled_line(offer, now, refusing, ours) for offer in unsettled),
         *(_renewal_line(offer, offers, today) for offer in accepted),
     ]
     return sorted((line for line in found if line is not None), key=lambda line: line.since)
