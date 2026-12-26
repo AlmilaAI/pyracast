@@ -16,7 +16,7 @@
   <form method="post" class="panel form" data-compared-figures>{% csrf_token %}
     {{ form.submission }}{{ form.seen }}
     {% if sendable %}<h2>{% translate "These companies get their comparison" %}</h2>
-      <ul class="rows">{% for row in sendable %}<li class="row"><div class="row-main"><p class="row-title-plain">{{ row.firm.name }}</p><p class="row-meta">{{ row.plant.name }}, {{ row.span }}: {{ row.verdict }}</p><p class="row-meta">{% for person in row.people %}{{ person.label }}{% if not forloop.last %}, {% endif %}{% endfor %}</p></div></li>{% endfor %}</ul>{% endif %}
+      <ul class="rows">{% for row in sendable %}<li class="row"><div class="row-main"><p class="row-title-plain">{{ row.firm.name }}</p><p class="row-meta">{{ row.plant.name }}, {{ row.span }}: {{ row.verdict }}</p><p class="row-meta">{% for item in row.addressees %}{{ item.person.label }}{% if item.role == "cc" %} ({% translate "Cc" context "email recipient" %}){% elif item.role == "bcc" %} ({% translate "Bcc" context "email recipient" %}){% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</p></div></li>{% endfor %}</ul>{% endif %}
     {% if left %}{% include "admin/workspace/email_left.html" %}{% endif %}
     {% if sendable %}{% include "admin/workspace/field.html" with field=form.closing %}
       <div class="form-actions"><button type="submit" class="btn btn--primary">{% blocktranslate count counter=mails %}Continue: {{ counter }} email{% plural %}Continue: {{ counter }} emails{% endblocktranslate %}</button>

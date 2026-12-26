@@ -2,6 +2,7 @@
 other (operations.py, queue.py)."""
 
 import uuid
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -24,17 +25,24 @@ from pyracast.outreach.models import (
     OutreachKind,
     OutreachMail,
     OutreachOutcome,
+    OutreachRecipient,
     OutreachStatus,
-    RefusalSource,
+    RecipientRole,
 )
 from pyracast.outreach.offer_document import VAT_RATE, total_with_vat
 from pyracast.outreach.offer_mail import document_of
 from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.offers import istanbul_day, refuse_second_offer, take_number
-from pyracast.outreach.operations import _log, _operator
-from pyracast.outreach.people import Person, firm_of
-from pyracast.outreach.queue import lock_day
-from pyracast.outreach.refusals import record_mail_refusal, refused
+from pyracast.outreach.operations import _log, _operator, validate_addressees
+from pyracast.outreach.people import (
+    Addressee,
+    firm_of,
+    recipient_signature,
+    recipients_of,
+    save_recipients,
+)
+from pyracast.outreach.queue import invalid_recipient_ids, lock_day
+from pyracast.outreach.refusals import record_told_refusals, refused_among
 from pyracast.outreach.wording import name_key, one_line
 from pyracast.plants.models import Plant
 from pyracast.regions.models import active_region
@@ -77,13 +85,25 @@ def _fill(offer: Offer, mail: OutreachMail, terms: OfferTerms) -> None:
 
 
 @transaction.atomic
-def write_offer(access: Platform, submission: uuid.UUID, person: Person, terms: OfferTerms) -> None:
+def write_offer(
+    access: Platform,
+    submission: uuid.UUID,
+    addressees: Sequence[Addressee],
+    terms: OfferTerms,
+) -> None:
     """The same form sent again only changes its draft."""
     operator = _operator(access)
     lock_day()
+    if not addressees:
+        raise DomainError(ErrorCode.INVALID_REQUEST, _("Choose at least one person."))
+    firm = addressees[0].person.firm
+    validated = validate_addressees(firm, addressees)
     mail = OutreachMail.objects.select_for_update().filter(submission=submission, copy_of=None)
     if written := mail.first():
-        if (firm_of(written), written.address) != (person.firm, person.address):
+        if (firm_of(written), recipient_signature(recipients_of(written))) != (
+            firm,
+            recipient_signature(validated),
+        ):
             raise ConflictError(
                 ErrorCode.CONFLICT, _("This page already wrote to other people. Start a new email.")
             )
@@ -92,13 +112,9 @@ def write_offer(access: Platform, submission: uuid.UUID, person: Person, terms: 
     draft = OutreachMail(
         kind=OutreachKind.OFFER,
         submission=submission,
-        tenant_id=person.firm.tenant_id,
-        of_workspace=person.firm.tenant_id is not None,
-        firm_name=person.firm.name,
-        contact=person.contact,
-        member_id=person.member_id,
-        recipient_name=person.name,
-        address=person.address,
+        tenant_id=firm.tenant_id,
+        of_workspace=firm.tenant_id is not None,
+        firm_name=firm.name,
         author=operator,
         created_at=timezone.now(),
     )
@@ -106,6 +122,7 @@ def write_offer(access: Platform, submission: uuid.UUID, person: Person, terms: 
     offer = Offer(year=year, counter=counter, mail=draft)
     _fill(offer, draft, terms)
     draft.save()
+    save_recipients(draft, validated)
     offer.save()
     _log(operator, draft, ADDITION, f"Wrote offer {offer.number}.")
 
@@ -114,6 +131,10 @@ def _rewrite(mail: OutreachMail, terms: OfferTerms) -> None:
     if mail.status != OutreachStatus.DRAFT or mail.kind != OutreachKind.OFFER:
         raise ConflictError(
             ErrorCode.CONFLICT, _("This offer was sent; it can no longer be changed.")
+        )
+    if mail.workspace_deleted:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST, _("This workspace was deleted. Delete the draft instead.")
         )
     offer = Offer.objects.select_for_update().get(mail=mail)
     _fill(offer, mail, terms)
@@ -261,6 +282,8 @@ def record_answer(
     note: str,
     open_until: date | None = None,
     end: EarlyEnd | None = None,
+    *,
+    refused_ids: Collection[int] = (),
 ) -> None:
     """Every answer ends a reminder that has not left, and a yes turns the forecasts on again."""
     operator = _operator(access)
@@ -282,7 +305,11 @@ def record_answer(
     mail.revision += 1
     now = timezone.now()
     last_day, confirmed = offer.last_day, _confirmed_facts(offer)
-    state, mail.outcome = _RESULTS[answer]
+    state, outcome = _RESULTS[answer]
+    if answer == OfferAnswer.NO_MORE_MAIL:
+        record_told_refusals(mail, refused_ids, now, operator.pk)
+    else:
+        mail.outcome = outcome
     if state is not None:
         if state != OfferState.ACCEPTED and (invoice := valid_invoice(offer)) is not None:
             raise DomainError(
@@ -328,8 +355,6 @@ def record_answer(
     if answer == OfferAnswer.ENDED:
         turn_on_for_later_end(operator, offer)
     follow_offer(operator, offer, open_longer=offer.last_day > last_day)
-    if answer == OfferAnswer.NO_MORE_MAIL:
-        record_mail_refusal(mail, RefusalSource.TOLD, now, recorded_by=operator.pk)
     evidence = {
         OfferAnswer.ACCEPTED: f" {offer.accepted_by}, {offer.accepted_role}, "
         f"{offer.accepted_on}: {offer.acceptance}",
@@ -338,8 +363,11 @@ def record_answer(
     extended = f" Open until {offer.last_day}." if offer.last_day != last_day else ""
     message = f"Offer {offer.number}: {answer or 'no answer'}.{extended}{evidence}"
     _log(operator, mail, CHANGE, message)
+    ends_reminder = answer not in (OfferAnswer.NONE, OfferAnswer.NO_MORE_MAIL) or (
+        answer == OfferAnswer.NO_MORE_MAIL and mail.outcome == OutreachOutcome.NO_MORE_MAIL
+    )
     for reminder in pair.values():
-        if answer != OfferAnswer.NONE and reminder.transmit_started_at is None:
+        if ends_reminder and reminder.transmit_started_at is None:
             _log(operator, reminder, DELETION, "Deleted the reminder of an answered offer.")
             reminder.delete()
 
@@ -357,7 +385,16 @@ def record_confirmation(access: Platform, mail_id: int, revision: int) -> None:
     _log(operator, mail, CHANGE, f"Confirmed the acceptance of offer {offer.number}.")
 
 
-def reminder_due(offer: Offer, now: datetime) -> bool:
+def _reminder_recipients(
+    mail: OutreachMail, *, refusing: Collection[str] | None = None
+) -> list[OutreachRecipient]:
+    rows = recipients_of(mail)
+    blocked = refused_among([row.address for row in rows]) if refusing is None else refusing
+    invalid = invalid_recipient_ids(mail)
+    return [row for row in rows if row.address not in blocked and row.pk not in invalid]
+
+
+def _reminder_window_open(offer: Offer, now: datetime) -> bool:
     mail = offer.mail
     return (
         offer.reminder_id is None
@@ -370,6 +407,32 @@ def reminder_due(offer: Offer, now: datetime) -> bool:
     )
 
 
+def reminder_due(offer: Offer, now: datetime, *, refusing: Collection[str] | None = None) -> bool:
+    if not _reminder_window_open(offer, now):
+        return False
+    return any(
+        row.role == RecipientRole.TO for row in _reminder_recipients(offer.mail, refusing=refusing)
+    )
+
+
+def reminder_blocked_reason(offer: Offer, now: datetime) -> str:
+    """Why an open offer past day 7 cannot be reminded of, or empty when due or not in window."""
+    if not _reminder_window_open(offer, now):
+        return ""
+    rows = recipients_of(offer.mail)
+    to_rows = [row for row in rows if row.role == RecipientRole.TO]
+    blocked = refused_among([row.address for row in to_rows])
+    invalid = invalid_recipient_ids(offer.mail)
+    if any(row.address not in blocked and row.pk not in invalid for row in to_rows):
+        return ""
+    if to_rows and all(row.address in blocked for row in to_rows):
+        return _("No reminder can be sent: everyone in To does not want our emails.")
+    return _(
+        "No reminder can be sent: nobody in To still belongs to the company's people. "
+        "Write a new email if someone else should hear from us."
+    )
+
+
 @transaction.atomic
 def write_reminder(access: Platform, mail_id: int) -> uuid.UUID:
     operator = _operator(access)
@@ -378,10 +441,17 @@ def write_reminder(access: Platform, mail_id: int) -> uuid.UUID:
     if offer.reminder is not None:
         return offer.reminder.submission
     now = timezone.now()
-    if not reminder_due(offer, now) or refused(sent.address):
+    remaining = _reminder_recipients(sent)
+    if not _reminder_window_open(offer, now):
         raise DomainError(
             ErrorCode.INVALID_REQUEST,
             _("A reminder is written once, seven days after an offer without an answer."),
+            status=409,
+        )
+    if not any(row.role == RecipientRole.TO for row in remaining):
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            reminder_blocked_reason(offer, now),
             status=409,
         )
     offer.reminder = OutreachMail.objects.create(
@@ -390,14 +460,11 @@ def write_reminder(access: Platform, mail_id: int) -> uuid.UUID:
         tenant_id=sent.tenant_id,
         of_workspace=sent.of_workspace,
         firm_name=sent.firm_name,
-        contact_id=sent.contact_id,
-        member_id=sent.member_id,
-        recipient_name=sent.recipient_name,
-        address=sent.address,
         subject=f"Re: {sent.subject}"[:120],
         author=operator,
         created_at=now,
     )
+    save_recipients(offer.reminder, remaining)
     offer.save(update_fields=["reminder"])
     _log(operator, offer.reminder, ADDITION, f"Wrote a reminder of offer {offer.number}.")
     return offer.reminder.submission

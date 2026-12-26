@@ -38,7 +38,9 @@ from pyracast.outreach.models import (
     Comparison,
     OutreachKind,
     OutreachMail,
+    OutreachRecipient,
     OutreachStatus,
+    RecipientRole,
 )
 from pyracast.plant_reset import last_reset, reset_plant
 from pyracast.plants.models import MethodIssue, Plant, ProductionObservation
@@ -378,12 +380,11 @@ def _compared(m: Morning, status: OutreachStatus = OutreachStatus.PLANNED) -> No
         table_name="table.xlsx",
         created_at=NOW,
     )
-    OutreachMail.objects.create(
+    mail = OutreachMail.objects.create(
         kind=OutreachKind.COMPARISON,
         submission="0" * 32,
         tenant=m.system.tenant,
         firm_name="Firm",
-        address="plan@santral.example",
         subject="Comparison",
         text="Comparison",
         html="<p>Comparison</p>",
@@ -392,6 +393,9 @@ def _compared(m: Morning, status: OutreachStatus = OutreachStatus.PLANNED) -> No
         planned_at=None if status == OutreachStatus.DRAFT else SLOT,
         author=m.system.admin,
         created_at=NOW,
+    )
+    OutreachRecipient.objects.create(
+        mail=mail, role=RecipientRole.TO, address="plan@santral.example"
     )
 
 

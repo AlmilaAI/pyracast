@@ -7,7 +7,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.addresses import plain_address
-from pyracast.outreach.models import ContactReason, OutreachOutcome
+from pyracast.outreach.models import OutreachOutcome, OutreachRecipient
 from pyracast.outreach.operations import NewContact, Signature, When
 from pyracast.outreach.wording import one_line, refuse_figures_and_verdicts
 
@@ -24,74 +24,26 @@ class FirmForm(forms.Form):
 
 
 class ContactForm(forms.Form):
-    name = LineField(max_length=120, label=gettext_lazy("Full name"))
     address = forms.EmailField(max_length=254, label=gettext_lazy("Email address"))
+    name = LineField(max_length=120, required=False, label=gettext_lazy("Full name (optional)"))
     domain_confirmed = forms.BooleanField(
         required=False, label=gettext_lazy("This address belongs to this company")
     )
-    reason = forms.ChoiceField(
-        choices=(
-            (ContactReason.ASKED, gettext_lazy("They asked us to write")),
-            (
-                ContactReason.GENERAL_ADDRESS,
-                gettext_lazy("The company's general address, such as info@, not a person's name"),
-            ),
-        ),
-        widget=forms.RadioSelect,
-        label=gettext_lazy("Why do we write to this address?"),
-    )
-    request = LineField(
-        max_length=200,
-        required=False,
-        label=gettext_lazy("What did they ask, and when?"),
-        help_text=gettext_lazy("Needed if they asked us to write."),
-    )
 
-    source = LineField(
-        max_length=120,
-        required=False,
-        label=gettext_lazy("Where did you get the address?"),
-        help_text=gettext_lazy(
-            "If you fill it in, the first email says: “Adresinizi … üzerinden aldık.”"  # noqa: RUF001 -- Turkish copy.
-        ),
-    )
-
-    def __init__(self, *args: Any, firms: Sequence[str], **kwargs: Any) -> None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.fields["company"] = forms.TypedChoiceField(
-            choices=[*enumerate(firms)],
-            coerce=int,
-            required=len(firms) > 1,
-            label=gettext_lazy("Company"),
-        )
         # Only an address unlike the company's others raises the question.
         self.asks_about_domain = False
 
     def clean_address(self) -> str:
         return plain_address(self.cleaned_data["address"].strip().lower())
 
-    def clean_source(self) -> str:
-        source: str = self.cleaned_data["source"]
-        refuse_figures_and_verdicts(source)
-        return source
-
-    def clean(self) -> dict[str, Any] | None:
-        data = super().clean()
-        if self.cleaned_data.get("reason") == ContactReason.ASKED and not self.cleaned_data.get(
-            "request"
-        ):
-            self.add_error("request", _("Write what they asked and when."))
-        return data
-
     def entry(self) -> NewContact:
         data = self.cleaned_data
         return NewContact(
-            name=data["name"],
             address=data["address"],
-            reason=ContactReason(data["reason"]),
-            request=data["request"],
-            source=data["source"],
-            domain_confirmed=data["domain_confirmed"],
+            name=data.get("name") or "",
+            domain_confirmed=bool(data.get("domain_confirmed")),
         )
 
 
@@ -102,7 +54,7 @@ class TextForm(forms.Form):
         max_length=4000,
         widget=forms.Textarea(attrs={"rows": 13}),
         label=gettext_lazy("Text"),
-        help_text=gettext_lazy("Your signature and address are added."),
+        help_text=gettext_lazy("The greeting, your signature and address are added."),
     )
 
     def clean_subject(self) -> str:
@@ -128,6 +80,13 @@ class SendForm(SeenForm):
     when = forms.ChoiceField(choices=[(when.value, when.name) for when in When])
 
 
+def refusal_choices(recipients: Sequence[OutreachRecipient]) -> list[tuple[str, str]]:
+    return [
+        (str(row.pk), f"{row.name} ({row.address})" if row.name else row.address)
+        for row in recipients
+    ]
+
+
 class OutcomeForm(forms.Form):
     outcome = forms.ChoiceField(
         required=False,
@@ -140,12 +99,53 @@ class OutcomeForm(forms.Form):
         widget=forms.RadioSelect,
         label=gettext_lazy("What happened?"),
     )
+    refused_recipients = forms.MultipleChoiceField(
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        label=gettext_lazy("Who does not want our emails?"),
+    )
     note = forms.CharField(
         required=False,
         max_length=2000,
         widget=forms.Textarea(attrs={"rows": 3}),
         label=gettext_lazy("Note"),
         help_text=gettext_lazy("Only you see it."),
+    )
+
+    def __init__(
+        self,
+        *args: Any,
+        recipients: Sequence[OutreachRecipient] = (),
+        unrefused: Sequence[OutreachRecipient] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        valid = refusal_choices(recipients)
+        pending = refusal_choices(recipients if unrefused is None else unrefused)
+        field = self.fields["refused_recipients"]
+        field.choices = valid  # type: ignore[attr-defined]
+        field.widget.choices = pending
+        self.asks_who_refused = len(valid) > 1 and bool(pending)
+
+    def clean(self) -> dict[str, Any] | None:
+        data = super().clean()
+        if (
+            self.asks_who_refused
+            and self.cleaned_data.get("outcome") == OutreachOutcome.NO_MORE_MAIL
+            and not self.cleaned_data.get("refused_recipients")
+        ):
+            self.add_error("refused_recipients", _("Choose who does not want our emails."))
+        return data
+
+    def refused_ids(self) -> list[int]:
+        return [int(value) for value in self.cleaned_data.get("refused_recipients") or ()]
+
+
+class RefusalWithdrawalForm(forms.Form):
+    note = LineField(
+        max_length=300,
+        label=gettext_lazy("Who asked, and when?"),
+        error_messages={"required": gettext_lazy("Write who asked us to write again and when.")},
     )
 
 

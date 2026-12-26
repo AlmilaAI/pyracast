@@ -2399,10 +2399,14 @@ export interface components {
         };
         MailRefusalInput: {
             token: string;
+            address?: string;
         };
         MailRefusalOutput: {
-            address: string;
+            address: string | null;
             refused: boolean;
+        };
+        MailRefusalPreviewInput: {
+            token: string;
         };
         MarketCodeOutput: {
             code: string;
@@ -4709,7 +4713,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MailRefusalInput"];
+                "application/json": components["schemas"]["MailRefusalPreviewInput"];
             };
         };
         responses: {

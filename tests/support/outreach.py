@@ -14,9 +14,21 @@ from django.test import Client
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.outreach import operations
-from pyracast.outreach.models import ContactReason, OutreachMail, SenderDetails
+from pyracast.outreach.models import (
+    ContactReason,
+    OutreachMail,
+    RecipientRole,
+    SenderDetails,
+)
 from pyracast.outreach.operations import NewContact, Signature, When
-from pyracast.outreach.people import Firm, chosen, outsiders, team
+from pyracast.outreach.people import (
+    Addressee,
+    Firm,
+    Person,
+    outsiders,
+    picked_with_roles,
+    team,
+)
 
 ZONE = ZoneInfo("Europe/Istanbul")
 MAILBOX = "deniz@posta.example"
@@ -85,28 +97,38 @@ def firm_with_team(name: str = "Örnek Enerji") -> tuple[Firm, User]:
     return Firm(tenant.name, tenant.pk), user
 
 
-def add_contact(operator: User, firm: Firm, address: str) -> None:
+def add_contact(operator: User, firm: Firm, address: str, name: str = "Mehmet Demir") -> None:
     operations.add_contact(
         Platform(operator),
         firm,
         NewContact(
-            "Mehmet Demir",
-            address,
-            ContactReason.ASKED,
-            "Telefonda istedi, 21.12",
+            address=address,
+            name=name,
+            reason=ContactReason.ASKED,
+            request="Telefonda istedi, 21.12",
             domain_confirmed=True,
         ),
     )
+
+
+def as_to(people: Sequence[Person]) -> list[Addressee]:
+    return [Addressee(person, RecipientRole.TO) for person in people]
 
 
 def draft(operator: User, firm: Firm, keys: Sequence[str] = ()) -> UUID:
     submission = uuid4()
     members = team(firm)
     everyone = [person.key for person in [*members, *outsiders(firm, members)]]
+    roles = dict.fromkeys(keys or everyone, RecipientRole.TO)
+    addressees = [
+        item
+        for item in picked_with_roles(firm, roles)
+        if not item.person.own and not item.person.refused
+    ]
     operations.write_drafts(
         Platform(operator),
         submission,
-        chosen(firm, keys or everyone),
+        addressees,
         "Örnek GES: 30 günlük deneme",
         MESSAGE,
     )

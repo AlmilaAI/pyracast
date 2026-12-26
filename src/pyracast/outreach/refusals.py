@@ -1,14 +1,24 @@
 import hashlib
 import secrets
-from collections.abc import Collection
+from collections.abc import Collection, Iterable, Sequence
 from datetime import datetime
 
 from django.db import connection, transaction
+from django.utils.translation import gettext as _
 from django.views.decorators.debug import sensitive_variables
 
+from pyracast.accounts.addresses import plain_address
 from pyracast.accounts.invitations import invitation_digest
 from pyracast.errors import DomainError, ErrorCode
-from pyracast.outreach.models import MailRefusal, OutreachMail, OutreachOutcome, RefusalSource
+from pyracast.outreach.mailbox import own_addresses
+from pyracast.outreach.models import (
+    MailRefusal,
+    OutreachMail,
+    OutreachOutcome,
+    OutreachRecipient,
+    RecipientRole,
+    RefusalSource,
+)
 
 # Two-key advisory lock ("PYOR", address): a refusal and a transmission to one address take turns.
 _REFUSAL_LOCK = 0x50594F52
@@ -18,43 +28,114 @@ def address_digest(address: str) -> str:
     return hashlib.sha256(address.strip().lower().encode()).hexdigest()
 
 
-def lock_address(address: str) -> None:
+def lock_addresses(addresses: Iterable[str]) -> None:
+    """Lock digests in sorted order so concurrent mails sharing two addresses cannot deadlock."""
+    digests = sorted({address_digest(address) for address in addresses})
     with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT pg_advisory_xact_lock(%s, hashtext(%s))",
-            [_REFUSAL_LOCK, address_digest(address)],
-        )
+        for digest in digests:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(%s, hashtext(%s))", [_REFUSAL_LOCK, digest]
+            )
 
 
 def refused(address: str) -> bool:
-    return MailRefusal.objects.filter(address_digest=address_digest(address)).exists()
+    return MailRefusal.objects.filter(
+        address_digest=address_digest(address), withdrawn_at__isnull=True
+    ).exists()
 
 
 def refused_among(addresses: Collection[str]) -> set[str]:
     digests = {address: address_digest(address) for address in addresses}
     refusals = set(
-        MailRefusal.objects.filter(address_digest__in=digests.values()).values_list(
-            "address_digest", flat=True
-        )
+        MailRefusal.objects.filter(
+            address_digest__in=digests.values(), withdrawn_at__isnull=True
+        ).values_list("address_digest", flat=True)
     )
     return {address for address, digest in digests.items() if digest in refusals}
 
 
-def record_mail_refusal(
-    mail: OutreachMail, source: RefusalSource, now: datetime, *, recorded_by: int | None = None
-) -> bool:
-    """False when the address had refused before."""
-    lock_address(mail.address)
-    _, created = MailRefusal.objects.get_or_create(
-        address_digest=address_digest(mail.address),
-        defaults={
-            "mail": mail,
-            "source": source,
-            "recorded_by_id": recorded_by,
-            "refused_at": now,
-        },
+@transaction.atomic
+def record_recipient_refusals(
+    recipients: Sequence[OutreachRecipient],
+    source: RefusalSource,
+    now: datetime,
+    *,
+    recorded_by: int | None = None,
+) -> int:
+    """Record refusal for each non-own recipient (reopening withdrawn rows), returning new count."""
+    ours = own_addresses([row.address for row in recipients])
+    eligible = [row for row in recipients if row.address not in ours]
+    if not eligible:
+        return 0
+    lock_addresses(row.address for row in eligible)
+    recorded_count = 0
+    for row in eligible:
+        digest = address_digest(row.address)
+        existing = MailRefusal.objects.select_for_update().filter(address_digest=digest).first()
+        if existing is None:
+            MailRefusal.objects.create(
+                address_digest=digest,
+                recipient=row,
+                source=source,
+                recorded_by_id=recorded_by,
+                refused_at=now,
+            )
+            recorded_count += 1
+        elif existing.withdrawn_at is not None:
+            existing.recipient = row
+            existing.source = source
+            existing.recorded_by_id = recorded_by
+            existing.refused_at = now
+            existing.withdrawn_at = None
+            existing.withdrawn_by = None
+            existing.withdrawal_note = ""
+            existing.save(
+                update_fields=[
+                    "recipient",
+                    "source",
+                    "recorded_by",
+                    "refused_at",
+                    "withdrawn_at",
+                    "withdrawn_by",
+                    "withdrawal_note",
+                ]
+            )
+            recorded_count += 1
+    return recorded_count
+
+
+def company_recipients(mail: OutreachMail) -> list[OutreachRecipient]:
+    rows = list(mail.recipients.order_by("pk"))
+    ours = own_addresses([row.address for row in rows])
+    return [row for row in rows if row.address not in ours]
+
+
+def visible_company_recipients(mail: OutreachMail) -> list[OutreachRecipient]:
+    """Non-own To and Cc recipients only; Bcc never alters the refusal page's shape."""
+    return [row for row in company_recipients(mail) if row.role != RecipientRole.BCC]
+
+
+def record_told_refusals(
+    mail: OutreachMail, refused_ids: Collection[int], now: datetime, recorded_by: int
+) -> None:
+    candidates = company_recipients(mail)
+    targets = [row for row in candidates if row.pk in refused_ids] if refused_ids else candidates
+    if refused_ids and not targets:
+        raise DomainError(
+            ErrorCode.INVALID_REQUEST,
+            _("Choose who does not want our emails."),
+            field="refused_recipients",
+        )
+    record_recipient_refusals(targets, RefusalSource.TOLD, now, recorded_by=recorded_by)
+    if all_company_recipients_refused(mail):
+        mail.outcome = OutreachOutcome.NO_MORE_MAIL
+
+
+def all_company_recipients_refused(mail: OutreachMail) -> bool:
+    recipients = company_recipients(mail)
+    return bool(recipients) and len(refused_among([row.address for row in recipients])) == len(
+        recipients
     )
-    return created
 
 
 @sensitive_variables("token")
@@ -79,20 +160,40 @@ def masked(address: str) -> str:
 
 
 @sensitive_variables("token")
-def refusal_preview(token: str) -> tuple[str, bool]:
-    """The masked address, and whether it has refused already."""
-    mail = _mail_of(token)
-    return masked(mail.address), refused(mail.address)
+def refusal_preview(token: str) -> tuple[str | None, bool]:
+    """Decide solely by visible company recipients (To, Cc) so Bcc stays hidden; mask any
+    returned address because a link may be opened by someone the email was forwarded to."""
+    visible = visible_company_recipients(_mail_of(token))
+    if len(visible) == 1:
+        address = visible[0].address
+        return masked(address), refused(address)
+    return None, False
 
 
 @sensitive_variables("token")
 @transaction.atomic
-def refuse_by_link(token: str, now: datetime) -> str:
-    # The mail before its address, as the worker and the operator lock them.
+def refuse_by_link(token: str, address: str, now: datetime) -> tuple[str | None, bool]:
+    """One press refuses the sole visible company recipient; a typed address works on any mail
+    (including for Bcc recipients), returning the same neutral answer for a hit and a miss."""
     mail = _mail_of(token, locked=True)
-    record_mail_refusal(mail, RefusalSource.LINK, now)
-    if not mail.outcome:
-        mail.outcome = OutreachOutcome.NO_MORE_MAIL
-        mail.revision += 1
-        mail.save(update_fields=["outcome", "revision"])
-    return masked(mail.address)
+    company = company_recipients(mail)
+    visible = [row for row in company if row.role != RecipientRole.BCC]
+    cleaned = plain_address(address.strip().lower()) if address.strip() else ""
+    if not cleaned:
+        if len(visible) != 1:
+            raise DomainError(ErrorCode.INVALID_REQUEST, field="address")
+        only = visible[0]
+        record_recipient_refusals([only], RefusalSource.LINK, now)
+        if not mail.outcome and all_company_recipients_refused(mail):
+            mail.outcome = OutreachOutcome.NO_MORE_MAIL
+            mail.revision += 1
+            mail.save(update_fields=["outcome", "revision"])
+        return masked(only.address), True
+    recipient = next((row for row in company if row.address.lower() == cleaned), None)
+    if recipient is not None:
+        record_recipient_refusals([recipient], RefusalSource.LINK, now)
+        if not mail.outcome and all_company_recipients_refused(mail):
+            mail.outcome = OutreachOutcome.NO_MORE_MAIL
+            mail.revision += 1
+            mail.save(update_fields=["outcome", "revision"])
+    return None, False
