@@ -38,6 +38,10 @@ export function RetrospectiveSummary({
                                     rows,
                                     t("model_forecast_file"),
                                     value.resolution_minutes,
+                                    {
+                                        complete: !figure.partial,
+                                        dayTotalMwh: figure.energy,
+                                    },
                                 )
                             }
                         />

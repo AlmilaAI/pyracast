@@ -15,7 +15,7 @@ import {
     sessionIdentity,
     tenantRow,
 } from "./support/workspace";
-import { downloadedRecords } from "./support/workbook";
+import { downloadedPairs } from "./support/workbook";
 
 type Schemas = components["schemas"];
 type Row = Schemas["CapacityRowOutput"];
@@ -1330,13 +1330,13 @@ test("the technical details download contains the current capacities and the dec
     await page
         .getByRole("button", { name: "Download technical details (Excel)" })
         .click();
-    const [record] = await downloadedRecords(await download);
-    expect(Object.keys(record!).join(" ")).not.toMatch(/tilt|azimuth/i);
+    const record = await downloadedPairs(await download);
+    expect(Object.keys(record).join(" ")).not.toMatch(/tilt|azimuth/i);
     expect(record).toMatchObject({
         "Panel power (DC, MWp)": 130.48,
         "Inverter capacity (MW AC)": 4,
         "Grid export limit (MW)": 100,
-        "Production start date": "2025-10-01 00:00",
+        "Production start date": "2025-10-01",
         "EIC code": "48W0000000001234",
     });
 });

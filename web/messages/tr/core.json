@@ -284,10 +284,23 @@
         "changedField": "{field}: {before} → {after}"
     },
     "ExportFile": {
+        "sheets": {
+            "forecast": "Tahmin",
+            "model_forecast": "Model tahmini",
+            "production": "Üretim",
+            "outages": "Kesintiler",
+            "technical_details": "Teknik bilgiler",
+            "all_plants": "Tüm santraller",
+            "about": "Bilgi"
+        },
         "columns": {
             "plant": "Santral",
+            "date": "Tarih",
             "start": "Başlangıç",
             "end": "Bitiş",
+            "setting": "Alan",
+            "about_item": "Bilgi",
+            "value": "Değer",
             "forecast_mwh": "Tahmin ({unit})",
             "model_forecast_mwh": "Model tahmini ({unit})",
             "power_mw": "Ortalama güç ({unit})",
@@ -337,7 +350,23 @@
             "multiple_arrays": "Çoklu dizi",
             "uploaded": "Yüklenen dosya",
             "no_forecast": "Tahmin yok",
-            "unreadable_forecast": "Okunamadı"
+            "unreadable_forecast": "Okunamadı",
+            "retrospective_note": "Geçmiş hava verileriyle sonradan hesaplandı."
+        },
+        "facts": {
+            "plant": "Santral",
+            "workspace": "Çalışma alanı",
+            "date": "Tarih",
+            "time_zone": "Saat dilimi",
+            "made_at": "Tahmin zamanı",
+            "day_total": "Gün toplamı ({unit})",
+            "day_total_without_outage": "Gün toplamı, kesinti olmadan ({unit})",
+            "day_total_with_outage": "Gün toplamı, kesinti dahil ({unit})",
+            "day_total_without_full_outage": "Gün toplamı, tam kesinti olmadan ({unit})",
+            "day_total_with_full_outage": "Gün toplamı, tam kesinti dahil ({unit})",
+            "all_plants_total": "Tüm santraller toplamı ({unit})",
+            "all_plants_provisional_total": "Tüm santraller toplamı · geçici ({unit})",
+            "note": "Not"
         },
         "files": {
             "outages": "kesintiler",

@@ -284,10 +284,23 @@
         "changedField": "{field}: {before} → {after}"
     },
     "ExportFile": {
+        "sheets": {
+            "forecast": "Forecast",
+            "model_forecast": "Model forecast",
+            "production": "Production",
+            "outages": "Outages",
+            "technical_details": "Technical details",
+            "all_plants": "All plants",
+            "about": "About"
+        },
         "columns": {
             "plant": "Plant",
+            "date": "Date",
             "start": "Start",
             "end": "End",
+            "setting": "Field",
+            "about_item": "Detail",
+            "value": "Value",
             "forecast_mwh": "Forecast ({unit})",
             "model_forecast_mwh": "Model forecast ({unit})",
             "power_mw": "Average power ({unit})",
@@ -337,7 +350,23 @@
             "multiple_arrays": "Multiple arrays",
             "uploaded": "Uploaded file",
             "no_forecast": "No forecast",
-            "unreadable_forecast": "Could not be read"
+            "unreadable_forecast": "Could not be read",
+            "retrospective_note": "Calculated afterwards from past weather."
+        },
+        "facts": {
+            "plant": "Plant",
+            "workspace": "Workspace",
+            "date": "Date",
+            "time_zone": "Time zone",
+            "made_at": "Forecast made",
+            "day_total": "Day total ({unit})",
+            "day_total_without_outage": "Day total without outage ({unit})",
+            "day_total_with_outage": "Day total with outage ({unit})",
+            "day_total_without_full_outage": "Day total without full outage ({unit})",
+            "day_total_with_full_outage": "Day total with full outage ({unit})",
+            "all_plants_total": "All plants total ({unit})",
+            "all_plants_provisional_total": "All plants total · provisional ({unit})",
+            "note": "Note"
         },
         "files": {
             "outages": "outages",

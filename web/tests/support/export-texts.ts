@@ -1,5 +1,9 @@
 import { createTranslator } from "next-intl";
-import { columnUnit, type ExportTexts } from "../../src/lib/export-file";
+import {
+    columnUnit,
+    factUnit,
+    type ExportTexts,
+} from "../../src/lib/export-file";
 import type { Language } from "../../src/i18n/language";
 import { messages } from "../../src/i18n/messages";
 
@@ -7,16 +11,26 @@ export function fileTexts(locale: Language = "en"): ExportTexts {
     const catalogue = messages[locale];
     const file = createTranslator({ locale, messages: catalogue.ExportFile });
     const labels = createTranslator({ locale, messages: catalogue.Enums });
+    const column: ExportTexts["column"] = (name, units) => {
+        const unit = columnUnit(name, units);
+        return unit
+            ? file(`columns.${name}`, { unit })
+            : file(`columns.${name}`);
+    };
     return {
-        column: (column, units) => {
-            const unit = columnUnit(column, units);
+        sheet: (name) => file(`sheets.${name}`),
+        column,
+        fact: (name, units) => {
+            const unit = factUnit(name, units);
             return unit
-                ? file(`columns.${column}`, { unit })
-                : file(`columns.${column}`);
+                ? file(`facts.${name}`, { unit })
+                : file(`facts.${name}`);
         },
-        text: (text) =>
+        text: (text, units) =>
             text.kind === "word"
                 ? file(`words.${text.word}`)
-                : labels(`${text.group}.${text.value}` as never),
+                : text.kind === "column"
+                  ? column(text.column, units)
+                  : labels(`${text.group}.${text.value}` as never),
     };
 }
