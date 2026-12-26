@@ -1,5 +1,4 @@
-from io import BytesIO
-from typing import Any, cast
+from typing import Any
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -7,22 +6,26 @@ from django.core.mail import EmailMultiAlternatives
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.core.validators import validate_email
 from django.template.loader import render_to_string
-from openpyxl import Workbook
-from openpyxl.worksheet.worksheet import Worksheet
 
 from pyracast.mail.errors import DeliveryUncertainError, MailFailure, NotSentError
 from pyracast.mail.send import probe, send
-from pyracast.notifications.mail import XLSX_MIME
+from pyracast.xlsx import XLSX_MIME, Column, ColumnKind, TableSheet, Workbook, render
 
 
 def sample_workbook() -> bytes:
-    workbook = Workbook()
-    sheet = cast(Worksheet, workbook.active)
-    sheet.title = "Pyracast"
-    sheet["A1"] = "Pyracast mail test"
-    buffer = BytesIO()
-    workbook.save(buffer)
-    return buffer.getvalue()
+    return render(
+        Workbook(
+            title="Pyracast mail test",
+            constant_memory=False,
+            sheets=(
+                TableSheet(
+                    name="Pyracast",
+                    columns=(Column("Pyracast mail test", ColumnKind.TEXT),),
+                    rows=(),
+                ),
+            ),
+        )
+    )
 
 
 def sample_message(recipient: str) -> EmailMultiAlternatives:

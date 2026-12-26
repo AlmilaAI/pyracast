@@ -10,7 +10,6 @@ import pytest
 import xlsxwriter.workbook
 from django.conf import LazySettings
 from django.db import transaction
-from openpyxl.writer import excel
 
 from pyracast.accounts.authorization import Member
 from pyracast.local_time import local_day_bounds
@@ -223,19 +222,11 @@ class WorkbookZip(ZipFile):
 
 @pytest.fixture
 def stable_workbook(monkeypatch: pytest.MonkeyPatch) -> None:
-    write_data = excel.ExcelWriter.write_data
     set_properties = xlsxwriter.workbook.Workbook.set_properties
 
-    def write(writer: excel.ExcelWriter) -> None:
-        writer.workbook.properties.created = datetime(2026, 11, 10, 7)
-        writer.workbook.properties.modified = datetime(2026, 11, 10, 7)
-        write_data(writer)
-
     def write_properties(workbook: Any, properties: dict[str, Any]) -> None:
-        set_properties(workbook, {**properties, "created": datetime(2026, 11, 10, 7)})
+        set_properties(workbook, {"created": datetime(2026, 11, 10, 7), **properties})
 
-    monkeypatch.setattr(excel, "ZipFile", WorkbookZip)
-    monkeypatch.setattr(excel.ExcelWriter, "write_data", write)
     monkeypatch.setattr(xlsxwriter.workbook, "ZipFile", WorkbookZip)
     monkeypatch.setattr(xlsxwriter.workbook.Workbook, "set_properties", write_properties)
 

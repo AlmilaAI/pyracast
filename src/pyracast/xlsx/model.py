@@ -12,7 +12,7 @@ MAX_CELL_CHARS = 32_767
 MAX_SHEET_NAME = 31
 EXCEL_EPOCH_YEAR = 1900
 
-_INVALID_XML_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+_INVALID_XML_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 _INVALID_SHEET_CHARS = re.compile(r"[\\/?*\[\]:]")
 _VALID_UTC_OFFSET = re.compile(r"^UTC[+-]\d\d:\d\d$")
 
@@ -219,7 +219,56 @@ class FactsSheet:
     tables: tuple[TableBlock, ...] = ()
 
 
-type Sheet = TableSheet | FactsSheet
+@dataclass(frozen=True, slots=True)
+class DocumentColumn:
+    heading: str
+    span: int = 1
+
+    def __post_init__(self) -> None:
+        if self.span < 1:
+            raise ValueError(f"span must be >= 1, got {self.span}")
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentBlock:
+    columns: tuple[DocumentColumn, ...]
+    rows: tuple[tuple[CellValue, ...], ...]
+    banner: CellValue | None = None
+
+    def __post_init__(self) -> None:
+        if not self.columns:
+            raise ValueError("DocumentBlock requires at least one column")
+        expected = len(self.columns)
+        for row in self.rows:
+            if len(row) != expected:
+                raise ValueError(f"Row has {len(row)} cells, expected {expected}")
+
+    @property
+    def column_count(self) -> int:
+        return sum(column.span for column in self.columns)
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentSection:
+    heading: str
+    blocks: tuple[DocumentBlock, ...]
+    notes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentSheet:
+    name: str
+    title: str
+    subtitles: tuple[str, ...]
+    sections: tuple[DocumentSection, ...]
+
+    def __post_init__(self) -> None:
+        counts = {block.column_count for section in self.sections for block in section.blocks}
+        if len(counts) > 1:
+            raise ValueError(f"Inconsistent DocumentBlock column counts: {sorted(counts)}")
+
+
+type Sheet = TableSheet | FactsSheet | DocumentSheet
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,3 +276,4 @@ class Workbook:
     sheets: tuple[Sheet, ...]
     title: str = ""
     constant_memory: bool = True
+    created: datetime | None = None

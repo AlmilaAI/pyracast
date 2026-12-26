@@ -26,7 +26,11 @@ ZONE = ZoneInfo("Europe/Berlin")
 
 
 DAY_THREE = date(2026, 10, 28)
-INK, TINT, WHITE, NOTE = "09383A", "DDEBEA", "FFFFFF", "F1F5F9"
+INK, TINT, WHITE, NOTE, BODY = "09383A", "DDEBEA", "FFFFFF", "F1F5F9", "000000"
+
+
+def _snapped(points: int) -> float:
+    return round(points / 0.75) * 0.75
 
 
 def _book(report: ForecastReport, language: str = "en") -> Workbook:
@@ -85,8 +89,14 @@ def _merged(sheet: Worksheet) -> set[str]:
     return {str(merged) for merged in sheet.merged_cells.ranges}
 
 
-def _widths(sheet: Worksheet) -> list[float]:
-    return [sheet.column_dimensions[letter].width for letter in sorted(sheet.column_dimensions)]
+def _widths(sheet: Worksheet) -> list[int]:
+    expanded: dict[int, float] = {}
+    for dim in sheet.column_dimensions.values():
+        start = dim.min or 1
+        end = dim.max or start
+        for col in range(start, end + 1):
+            expanded[col] = float(dim.width or 0)
+    return [round(expanded[col] - 0.7109375) for col in sorted(expanded)]
 
 
 @pytest.mark.parametrize(
@@ -123,7 +133,7 @@ def test_one_sheet_shows_the_daily_totals_and_under_them_a_block_per_day(
 ) -> None:
     book = _book(forecast_report(), language)
     sheet = cast(Worksheet, book.active)
-    day_format = "dd.mm.yyyy" if language == "tr" else "dd mmm yyyy"
+    day_format = "dd mmm yyyy"
     assert book.sheetnames == [name]
     assert book.properties.creator == "Pyracast"
     assert book.properties.title.startswith("=unsafe ")
@@ -218,7 +228,7 @@ def test_a_calculated_full_outage_adds_the_figure_without_it_and_says_so() -> No
     assert without_outage == [2.0, 3.0]
     assert sheet.auto_filter.ref is None
     assert _widths(sheet) == [11, 11, 10, 10]
-    assert sheet.row_dimensions[14].height == 70
+    assert sheet.row_dimensions[14].height == _snapped(70)
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
@@ -271,14 +281,18 @@ def test_the_sheet_reads_at_a_glance_without_grid_filter_or_frozen_rows() -> Non
     assert sheet.auto_filter.ref is None
     assert sheet.print_title_rows is None
     assert sheet.print_area == "'Forecast'!$A$1:$C$18"
-    assert sheet.page_setup.fitToWidth == 1
+    assert sheet.sheet_properties.pageSetUpPr is not None
+    assert sheet.sheet_properties.pageSetUpPr.fitToPage is True
+    assert sheet.page_setup.paperSize == 9
+    assert sheet.page_setup.fitToWidth in (None, 1)
     assert sheet.page_setup.fitToHeight == 0
     assert sheet.sheet_view.showGridLines is False
     assert sheet.sheet_view.showRowColHeaders is False
-    assert sheet.sheet_view.zoomScale == 100
+    assert sheet.sheet_view.zoomScale in (None, 100)
     assert _widths(sheet) == [11, 11, 20]
     for header in (sheet["A6"], sheet["A12"], sheet["A13"]):
         assert header.font.b
+        assert header.font.name == "Arial"
         assert header.font.color.rgb.endswith(WHITE)
         assert header.fill.fgColor.rgb.endswith(INK)
     fills = [_fill(sheet, row) for row in (5, 6, 8, 10, 12, 13)]
@@ -298,7 +312,9 @@ def test_the_sheet_reads_at_a_glance_without_grid_filter_or_frozen_rows() -> Non
     assert sheet["C17"].value == 0.5
     assert sheet["C17"].data_type == "n"
     assert sheet["C17"].number_format == "#,##0.000"
-    assert sheet["C17"].font.color.rgb.endswith(INK)
+    assert sheet["C17"].font.name == "Arial"
+    assert sheet["C17"].font.sz == 12
+    assert sheet["C17"].font.color.rgb.endswith(BODY)
     assert sheet["C18"].value is None
     for cell in (sheet["A3"], sheet["A7"], sheet["C7"], sheet["A17"], sheet["C17"]):
         assert cell.alignment.horizontal == "center"
@@ -329,20 +345,21 @@ def test_a_clock_change_day_shows_each_times_utc_offset_inside_the_time_cells() 
     assert sheet["A18"].value == sheet["A19"].value == datetime(2026, 10, 25, 2)
     formats = [sheet.cell(row, column).number_format for row in (18, 19) for column in (1, 2)]
     assert formats == [
-        'hh:mm"\nUTC+2"',
-        'hh:mm"\nUTC+1"',
-        'hh:mm"\nUTC+1"',
-        'hh:mm"\nUTC+1"',
+        'hh:mm" (UTC+02:00)"',
+        'hh:mm" (UTC+01:00)"',
+        'hh:mm" (UTC+01:00)"',
+        'hh:mm" (UTC+01:00)"',
     ]
-    assert sheet.row_dimensions[18].height == 40
+    assert sheet.row_dimensions[18].height == _snapped(25)
     assert sheet.max_column == 3
-    assert _widths(sheet) == [11, 11, 20]
+    # Time columns widen on a clock-change day so "02:00 (UTC+02:00)" never displays ###.
+    assert _widths(sheet) == [22, 22, 20]
     assert _sheet(forecast_report()).max_column == 3
 
 
 @pytest.mark.parametrize(
     ("day", "offset"),
-    [(date(2026, 10, 25), "UTC+1"), (date(2026, 3, 29), "UTC+2")],
+    [(date(2026, 10, 25), "UTC+01:00"), (date(2026, 3, 29), "UTC+02:00")],
 )
 def test_a_clock_change_day_shows_the_offset_even_when_only_daylight_rows_are_exported(
     day: date, offset: str
@@ -352,7 +369,7 @@ def test_a_clock_change_day_shows_the_offset_even_when_only_daylight_rows_are_ex
     )
     sheet = _sheet(report)
     formats = [sheet.cell(row, 1).number_format for row in (17, 18)]
-    assert formats == [f'hh:mm"\n{offset}"'] * 2
+    assert formats == [f'hh:mm" ({offset})"'] * 2
 
 
 def _title_height(name: str, workspace: str = "Delta") -> float:
@@ -377,7 +394,7 @@ def test_a_long_plant_name_wraps_in_a_row_tall_enough_to_show_it(name: str, line
     assert sheet["A1"].value == " ".join(name.split()) + " · Delta"
     assert sheet["A1"].alignment.wrap_text
     assert "A1:C1" in _merged(sheet)
-    assert sheet.row_dimensions[1].height == lines * 19 + 4
+    assert sheet.row_dimensions[1].height == _snapped(lines * 19 + 4)
 
 
 def test_a_name_of_wide_letters_gets_a_taller_title_row_than_one_of_narrow_letters() -> None:
@@ -398,7 +415,7 @@ def test_a_long_name_in_capitals_gets_the_lines_it_needs(name: str, lines: int) 
 
 
 def test_a_long_word_in_capitals_breaks_between_whole_letters() -> None:
-    assert _title_height("KARAMANMERKEZGÜNEŞENERJİSİGENELSANTRAL") == 3 * 19 + 4
+    assert _title_height("KARAMANMERKEZGÜNEŞENERJİSİGENELSANTRAL") == _snapped(3 * 19 + 4)
 
 
 @pytest.mark.parametrize(
@@ -407,7 +424,7 @@ def test_a_long_word_in_capitals_breaks_between_whole_letters() -> None:
     ids=["one letter", "an abbreviation"],
 )
 def test_an_overlong_word_after_a_short_word_starts_on_a_new_line(name: str, lines: int) -> None:
-    assert _title_height(name) == lines * 19 + 4
+    assert _title_height(name) == _snapped(lines * 19 + 4)
 
 
 @pytest.mark.parametrize(
@@ -416,28 +433,45 @@ def test_an_overlong_word_after_a_short_word_starts_on_a_new_line(name: str, lin
     ids=["a trailing space", "a leading space", "two inner spaces"],
 )
 def test_spaces_at_the_ends_of_a_line_add_no_line(name: str, lines: int) -> None:
-    assert _title_height(name) == lines * 19 + 4
+    assert _title_height(name) == _snapped(lines * 19 + 4)
 
 
 def test_a_full_body_row_ending_in_a_space_stays_one_line_high() -> None:
-    from openpyxl import Workbook as OpenpyxlWorkbook
+    from pyracast.xlsx.widths import document_row_height
 
-    from pyracast.notifications.workbook import _row
-
-    sheet = cast(Worksheet, OpenpyxlWorkbook().active)
-    _row(sheet, 1, (11, 11, 20), WHITE, [("k" * 40 + " ", 3, "")])
-    assert sheet.row_dimensions[1].height == 25
+    assert document_row_height([("k" * 40 + " ", 42.0)]) == 25
 
 
 def test_a_body_row_is_measured_by_the_text_written_to_its_cell() -> None:
-    from openpyxl import Workbook as OpenpyxlWorkbook
+    from pyracast.xlsx import DocumentBlock, DocumentColumn, DocumentSection, DocumentSheet, render
+    from pyracast.xlsx import Workbook as XlsxWorkbook
 
-    from pyracast.notifications.workbook import _row
-
-    sheet = cast(Worksheet, OpenpyxlWorkbook().active)
-    _row(sheet, 1, (11, 11, 20), WHITE, [("k" * 40 + "\x01" * 5, 3, "")])
-    assert sheet["A1"].value == "k" * 40
-    assert sheet.row_dimensions[1].height == 25
+    raw = render(
+        XlsxWorkbook(
+            sheets=(
+                DocumentSheet(
+                    "S",
+                    "Title",
+                    ("k" * 40 + "\x01" * 5,),
+                    (
+                        DocumentSection(
+                            "Sec",
+                            (
+                                DocumentBlock(
+                                    (DocumentColumn("A"), DocumentColumn("B"), DocumentColumn("C")),
+                                    (),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            constant_memory=False,
+        )
+    )
+    sheet = cast(Worksheet, load_workbook(BytesIO(raw)).active)
+    assert sheet["A2"].value == "k" * 40
+    assert sheet.row_dimensions[2].height == _snapped(25)
 
 
 def test_turkish_subtitle_and_missing_data_note_rows_stay_one_line_high() -> None:
@@ -445,19 +479,19 @@ def test_turkish_subtitle_and_missing_data_note_rows_stay_one_line_high() -> Non
     sheet = _sheet(forecast_report(report_day(date(2026, 5, 9)), missing), "tr")
     assert sheet["A2"].value == "Üretim tahmini"
     assert sheet["A9"].value == "10 May\u0131s 2026 Pazar: tahmin verisi yok."
-    assert sheet.row_dimensions[2].height == sheet.row_dimensions[9].height == 25
+    assert sheet.row_dimensions[2].height == sheet.row_dimensions[9].height == _snapped(25)
 
 
 def test_a_short_name_keeps_a_one_line_title_row() -> None:
-    assert _title_height("Ova") == 23
-    assert _title_height("OVA") == 23
-    assert _title_height("North plant") == 23
-    assert _title_height("NORTH PLANT") == 23
+    assert _title_height("Ova") == _snapped(23)
+    assert _title_height("OVA") == _snapped(23)
+    assert _title_height("North plant") == _snapped(23)
+    assert _title_height("NORTH PLANT") == _snapped(23)
 
 
 def test_a_very_long_name_of_wide_letters_stops_at_the_tallest_row() -> None:
-    assert _title_height("W" * 2000) == 409
-    assert _title_height("Ova", "W" * 2000) == 409
+    assert _title_height("W" * 2000) == _snapped(409)
+    assert _title_height("Ova", "W" * 2000) == _snapped(409)
 
 
 def test_workbook_cells_round_to_display_decimals_and_a_missing_value_is_never_zero() -> None:
@@ -480,14 +514,12 @@ def test_workbook_cells_round_to_display_decimals_and_a_missing_value_is_never_z
             report_day(TODAY, intervals=_hours(10)),
             report_day(TOMORROW, outage_total=4.25, outage=True, intervals=_hours(10, outage=0.5)),
         ),
-        (
-            report_day(date(2026, 10, 25), intervals=_clock_change_rows(date(2026, 10, 25), 0)),
-            report_day(TODAY, intervals=_hours(10)),
-        ),
     ],
-    ids=["plain", "with the outage column", "with a clock change"],
+    ids=["plain", "with the outage column"],
 )
-def test_the_sheet_is_42_characters_wide_in_every_variant(days: tuple[ReportDay, ...]) -> None:
+def test_the_sheet_is_42_characters_wide_in_every_standard_variant(
+    days: tuple[ReportDay, ...],
+) -> None:
     sheet = _sheet(forecast_report(*days))
     assert sum(_widths(sheet)) == 42
     assert len(_widths(sheet)) == sheet.max_column
@@ -575,8 +607,8 @@ def test_the_report_title_keeps_literal_names_and_shows_plant_id_only_on_duplica
 @pytest.mark.parametrize(
     ("day", "quarters", "expected_offsets"),
     [
-        (date(2026, 3, 29), 92, {"UTC+1", "UTC+2"}),
-        (date(2026, 10, 25), 100, {"UTC+2", "UTC+1"}),
+        (date(2026, 3, 29), 92, {"UTC+01:00", "UTC+02:00"}),
+        (date(2026, 10, 25), 100, {"UTC+02:00", "UTC+01:00"}),
     ],
 )
 def test_dst_quarter_intervals_render_92_and_100_rows_with_utc_offsets(
@@ -611,7 +643,7 @@ def test_dst_quarter_intervals_render_92_and_100_rows_with_utc_offsets(
     assert len(interval_rows) == quarters
     formats = {sheet.cell(row, 1).number_format for row in interval_rows}
     for offset in expected_offsets:
-        assert f'hh:mm"\n{offset}"' in formats
+        assert f'hh:mm" ({offset})"' in formats
 
 
 @pytest.mark.parametrize("invalid", [30, True])
@@ -889,8 +921,8 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
 @pytest.mark.parametrize(
     ("dst_day", "expected_hours", "expected_quarters", "expected_offsets"),
     [
-        (date(2026, 3, 29), 23, 92, ("UTC+1", "UTC+2")),
-        (date(2026, 10, 25), 25, 100, ("UTC+2", "UTC+1")),
+        (date(2026, 3, 29), 23, 92, ("UTC+01:00", "UTC+02:00")),
+        (date(2026, 10, 25), 25, 100, ("UTC+02:00", "UTC+01:00")),
     ],
 )
 def test_quarter_workbook_and_days_handle_europe_berlin_dst_transitions(
@@ -974,4 +1006,28 @@ def test_quarter_workbook_and_days_handle_europe_berlin_dst_transitions(
     assert len(quarter_rows) == expected_quarters
     formats = {sheet.cell(r, 1).number_format for r in quarter_rows}
     for offset in expected_offsets:
-        assert f'hh:mm"\n{offset}"' in formats
+        assert f'hh:mm" ({offset})"' in formats
+
+
+def test_same_report_always_renders_identical_bytes() -> None:
+    report = forecast_report()
+    with translation.override("tr"):
+        first = build_workbook(report)
+        second = build_workbook(report)
+    assert second == first
+
+
+def test_details_to_check_appears_as_a_note_row() -> None:
+    from pyracast.notifications.event_messages import Step
+
+    report = replace(
+        forecast_report(),
+        details_to_check=Step(
+            text="Check the plant details before relying on this forecast.",
+            link_label="Open plant",
+            link="https://example.invalid/plant",
+        ),
+    )
+    sheet = _sheet(report)
+    assert sheet["A9"].value == "Check the plant details before relying on this forecast."
+    assert _fill(sheet, 9) == NOTE

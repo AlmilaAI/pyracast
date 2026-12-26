@@ -1416,8 +1416,8 @@ def test_plant_days_serves_plant_quarter_interval_with_fallback_and_schema_bound
 @pytest.mark.parametrize(
     ("timezone_name", "dst_day", "expected_hours", "expected_quarters", "expected_offsets"),
     [
-        ("Europe/Berlin", date(2026, 3, 29), 23, 92, ("UTC+1", "UTC+2")),
-        ("Europe/Berlin", date(2026, 10, 25), 25, 100, ("UTC+2", "UTC+1")),
+        ("Europe/Berlin", date(2026, 3, 29), 23, 92, ("UTC+01:00", "UTC+02:00")),
+        ("Europe/Berlin", date(2026, 10, 25), 25, 100, ("UTC+02:00", "UTC+01:00")),
         ("Antarctica/Troll", date(2026, 10, 25), 26, 104, None),
     ],
 )
@@ -1652,14 +1652,14 @@ def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
         assert len(quarter_sheet_rows) == expected_quarters
         formats = {sheet.cell(r, 1).number_format for r in quarter_sheet_rows}
         for offset in expected_offsets:
-            assert f'hh:mm"\n{offset}"' in formats
+            assert f'hh:mm" ({offset})"' in formats
         if expected_quarters == 100:
             two_am_formats = [
                 sheet.cell(r, 1).number_format
                 for r in quarter_sheet_rows
                 if cast(datetime, sheet.cell(r, 1).value).hour == 2
             ]
-            assert two_am_formats == ['hh:mm"\nUTC+2"'] * 4 + ['hh:mm"\nUTC+1"'] * 4
+            assert two_am_formats == ['hh:mm" (UTC+02:00)"'] * 4 + ['hh:mm" (UTC+01:00)"'] * 4
 
 
 def test_linked_licensed_plant_tomorrow_keeps_post_1530_updates_on_forecast_and_saved_days(

@@ -11,6 +11,8 @@ from pyracast.xlsx.model import (
     Column,
     ColumnKind,
     DayCell,
+    DocumentBlock,
+    DocumentSheet,
     EmptyCell,
     FactsSheet,
     NumberCell,
@@ -21,8 +23,26 @@ from pyracast.xlsx.model import (
     sanitize_sheet_name,
     sanitize_text,
 )
-from pyracast.xlsx.styles import StyleRegistry
-from pyracast.xlsx.widths import LANDSCAPE_WIDTH, WidthTracker, header_height
+from pyracast.xlsx.styles import (
+    DATE_FORMAT,
+    DOC_NOTE_BG,
+    DOC_TINT_BG,
+    DOC_WHITE_BG,
+    TEXT_FORMAT,
+    StyleRegistry,
+    moment_format,
+    number_format,
+    time_format,
+)
+from pyracast.xlsx.widths import (
+    LANDSCAPE_WIDTH,
+    WidthTracker,
+    document_base_widths,
+    document_row_height,
+    document_title_height,
+    document_widen,
+    header_height,
+)
 
 _PAPER_A4 = 9
 
@@ -191,6 +211,166 @@ def _write_facts_sheet(wb: Any, spec: FactsSheet, name: str, styles: StyleRegist
     _configure_print(sheet, total_width=tracker.total_width())
 
 
+def _doc_cell_value_and_format(cell: CellValue) -> tuple[Any, str]:
+    if isinstance(cell, EmptyCell):
+        return None, TEXT_FORMAT
+    if isinstance(cell, TextCell):
+        return sanitize_text(cell.value), TEXT_FORMAT
+    if isinstance(cell, NumberCell):
+        return cell.value, number_format(cell.decimals)
+    if isinstance(cell, DayCell):
+        if cell.value.year < EXCEL_EPOCH_YEAR:
+            return cell.value.isoformat(), TEXT_FORMAT
+        return cell.value, DATE_FORMAT
+    if isinstance(cell, TimeCell):
+        if isinstance(cell.value, datetime) and cell.value.year < EXCEL_EPOCH_YEAR:
+            return cell.value.isoformat(sep=" ", timespec="minutes"), TEXT_FORMAT
+        return cell.value, time_format(cell.utc_offset)
+    if cell.value.year < EXCEL_EPOCH_YEAR:
+        return cell.value.isoformat(sep=" ", timespec="minutes"), TEXT_FORMAT
+    return cell.value, moment_format(cell.utc_offset)
+
+
+def _write_doc_cell(
+    sheet: Any,
+    row: int,
+    col: int,
+    span: int,
+    fmt: Any,
+    value: Any,
+) -> None:
+    if span > 1:
+        sheet.merge_range(row, col, row, col + span - 1, value, fmt)
+        return
+    if value is None:
+        sheet.write_blank(row, col, None, fmt)
+    elif isinstance(value, str):
+        sheet.write_string(row, col, value, fmt)
+    elif isinstance(value, (int, float)):
+        sheet.write_number(row, col, value, fmt)
+    else:
+        sheet.write_datetime(row, col, value, fmt)
+
+
+def _write_doc_row(
+    sheet: Any,
+    row_idx: int,
+    cells: Sequence[tuple[CellValue, int]],
+    widths: Sequence[float],
+    styles: StyleRegistry,
+    *,
+    dark: bool = False,
+    bg: str = DOC_WHITE_BG,
+    style: Any = None,
+    height: int | None = None,
+) -> None:
+    col = 0
+    measured: list[tuple[str, float]] = []
+    for cell, span in cells:
+        value, num_format = _doc_cell_value_and_format(cell)
+        fmt = (
+            style
+            if style is not None
+            else (styles.doc_header(num_format) if dark else styles.doc_cell(num_format, bg=bg))
+        )
+        _write_doc_cell(sheet, row_idx, col, span, fmt, value)
+        if isinstance(value, str):
+            measured.append((value, sum(widths[col : col + span])))
+        col += span
+    sheet.set_row(row_idx, height if height is not None else document_row_height(measured))
+
+
+def _document_widths(spec: DocumentSheet) -> list[float]:
+    col_count = next(
+        (block.column_count for section in spec.sections for block in section.blocks),
+        1,
+    )
+    widths = document_base_widths(col_count)
+    for section in spec.sections:
+        for block in section.blocks:
+            if block.banner is not None:
+                document_widen(widths, 0, col_count, block.banner)
+            for row in block.rows:
+                col = 0
+                for cell, column in zip(row, block.columns, strict=True):
+                    document_widen(widths, col, column.span, cell)
+                    col += column.span
+    return widths
+
+
+def _write_document_block(
+    sheet: Any,
+    row_idx: int,
+    block: DocumentBlock,
+    block_idx: int,
+    widths: Sequence[float],
+    styles: StyleRegistry,
+) -> int:
+    full = len(widths)
+    if block.banner is not None:
+        row_idx += 1
+        _write_doc_row(sheet, row_idx, [(block.banner, full)], widths, styles, dark=True)
+        row_idx += 1
+    header_cells = [(TextCell(column.heading), column.span) for column in block.columns]
+    _write_doc_row(sheet, row_idx, header_cells, widths, styles, dark=True)
+    row_idx += 1
+    for pos, row in enumerate(block.rows):
+        tinted = (block_idx % 2 == 1) if block.banner is not None else (pos % 2 == 1)
+        bg = DOC_TINT_BG if tinted else DOC_WHITE_BG
+        row_cells = [(cell, column.span) for cell, column in zip(row, block.columns, strict=True)]
+        _write_doc_row(sheet, row_idx, row_cells, widths, styles, bg=bg)
+        row_idx += 1
+    return row_idx
+
+
+def _write_document_sheet(wb: Any, spec: DocumentSheet, name: str, styles: StyleRegistry) -> None:
+    sheet = wb.add_worksheet(name)
+    widths = _document_widths(spec)
+    full = len(widths)
+    for col, width in enumerate(widths):
+        sheet.set_column(col, col, width)
+
+    row_idx = 0
+    _write_doc_row(
+        sheet,
+        row_idx,
+        [(TextCell(spec.title), full)],
+        widths,
+        styles,
+        style=styles.doc_title(),
+        height=document_title_height(spec.title),
+    )
+    row_idx += 1
+    for subtitle in spec.subtitles:
+        _write_doc_row(sheet, row_idx, [(TextCell(subtitle), full)], widths, styles)
+        row_idx += 1
+
+    for section in spec.sections:
+        row_idx += 1
+        _write_doc_row(
+            sheet,
+            row_idx,
+            [(TextCell(section.heading), full)],
+            widths,
+            styles,
+            style=styles.doc_heading(),
+        )
+        row_idx += 1
+        for block_idx, block in enumerate(section.blocks):
+            row_idx = _write_document_block(sheet, row_idx, block, block_idx, widths, styles)
+        for note in section.notes:
+            _write_doc_row(sheet, row_idx, [(TextCell(note), full)], widths, styles, bg=DOC_NOTE_BG)
+            row_idx += 1
+
+    sheet.hide_gridlines(2)
+    sheet.hide_row_col_headers()
+    sheet.set_zoom(100)
+    sheet.set_paper(_PAPER_A4)
+    sheet.fit_to_pages(1, 0)
+    sheet.center_horizontally()
+    sheet.print_area(0, 0, max(0, row_idx - 1), full - 1)
+
+
 def render_to(workbook: Workbook, target: IO[bytes]) -> None:
     options: dict[str, Any] = {
         "strings_to_formulas": False,
@@ -203,7 +383,10 @@ def render_to(workbook: Workbook, target: IO[bytes]) -> None:
     else:
         options["in_memory"] = True
     wb = xlsxwriter.Workbook(target, options)
-    wb.set_properties({"author": "Pyracast", "title": workbook.title})
+    properties: dict[str, Any] = {"author": "Pyracast", "title": workbook.title}
+    if workbook.created is not None:
+        properties["created"] = workbook.created
+    wb.set_properties(properties)
     styles = StyleRegistry(wb)
     used_names: set[str] = set()
     try:
@@ -211,8 +394,10 @@ def render_to(workbook: Workbook, target: IO[bytes]) -> None:
             name = sanitize_sheet_name(spec.name, used_names)
             if isinstance(spec, TableSheet):
                 _write_table_sheet(wb, spec, name, styles)
-            else:
+            elif isinstance(spec, FactsSheet):
                 _write_facts_sheet(wb, spec, name, styles)
+            else:
+                _write_document_sheet(wb, spec, name, styles)
     finally:
         wb.close()
 

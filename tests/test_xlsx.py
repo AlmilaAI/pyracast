@@ -13,6 +13,10 @@ from pyracast.xlsx import (
     Column,
     ColumnKind,
     DayCell,
+    DocumentBlock,
+    DocumentColumn,
+    DocumentSection,
+    DocumentSheet,
     FactRow,
     FactsSheet,
     MomentCell,
@@ -35,6 +39,8 @@ from pyracast.xlsx.model import MAX_CELL_CHARS, sanitize_sheet_name, sanitize_te
 from pyracast.xlsx.widths import (
     WidthTracker,
     cell_display_width,
+    document_base_widths,
+    document_widen,
     header_height,
     wrapped_lines,
 )
@@ -274,3 +280,96 @@ def test_widths_wrapping_and_browser_look_rules() -> None:
     assert facts["B10"].alignment.horizontal == "left"
     assert facts["B10"].alignment.indent == 1
     assert facts["B11"].alignment.indent == 1
+
+
+def test_document_sheet_validation_widening_pre_epoch_and_deterministic_created() -> None:
+    with pytest.raises(ValueError, match="span"):
+        DocumentColumn("Bad", span=0)
+    with pytest.raises(ValueError, match="at least one column"):
+        DocumentBlock(columns=(), rows=())
+    with pytest.raises(ValueError, match="expected 1"):
+        DocumentBlock(columns=(DocumentColumn("A"),), rows=((text("x"), text("y")),))
+    with pytest.raises(ValueError, match="Inconsistent"):
+        DocumentSheet(
+            name="Bad",
+            title="Title",
+            subtitles=(),
+            sections=(
+                DocumentSection(
+                    heading="S1",
+                    blocks=(DocumentBlock(columns=(DocumentColumn("A", span=3),), rows=()),),
+                ),
+                DocumentSection(
+                    heading="S2",
+                    blocks=(DocumentBlock(columns=(DocumentColumn("A", span=4),), rows=()),),
+                ),
+            ),
+        )
+
+    assert document_base_widths(2) == [21.0, 21.0]
+    span_widths = [8.0, 8.0]
+    document_widen(
+        span_widths, 0, 2, MomentCell(datetime(2026, 9, 28, 8, 0), utc_offset="UTC+02:00")
+    )
+    assert sum(span_widths) >= 30.0
+    already_wide = [20.0, 20.0]
+    document_widen(already_wide, 0, 2, DayCell(date(2026, 9, 28)))
+    assert already_wide == [20.0, 20.0]
+
+    fixed = datetime(2026, 11, 10, 7, 0, tzinfo=UTC)
+    doc = Workbook(
+        title="Doc",
+        constant_memory=False,
+        created=fixed,
+        sheets=(
+            DocumentSheet(
+                name="Doc",
+                title="Title",
+                subtitles=("Sub",),
+                sections=(
+                    DocumentSection(
+                        heading="Edge",
+                        blocks=(
+                            DocumentBlock(
+                                banner=DayCell(date(1890, 1, 1)),
+                                columns=(
+                                    DocumentColumn("Day"),
+                                    DocumentColumn("Time"),
+                                    DocumentColumn("Moment"),
+                                    DocumentColumn("Pre"),
+                                ),
+                                rows=(
+                                    (
+                                        DayCell(date(1890, 1, 1)),
+                                        TimeCell(datetime(1890, 1, 1, 8, 0)),
+                                        MomentCell(datetime(2026, 9, 28, 8, 0)),
+                                        MomentCell(datetime(1890, 1, 1, 8, 0)),
+                                    ),
+                                    (
+                                        EMPTY,
+                                        text("note"),
+                                        number(1234567.89, decimals=2),
+                                        EMPTY,
+                                    ),
+                                ),
+                            ),
+                        ),
+                        notes=("A note.",),
+                    ),
+                ),
+            ),
+        ),
+    )
+    first, second = render(doc), render(doc)
+    assert first == second
+    loaded = load_workbook(BytesIO(first))
+    sheet = loaded["Doc"]
+    assert sheet["A6"].value == "1890-01-01"
+    assert sheet["A8"].value == "1890-01-01"
+    assert sheet["B8"].value == "1890-01-01 08:00"
+    assert sheet["C8"].value == datetime(2026, 9, 28, 8, 0)
+    assert sheet["D8"].value == "1890-01-01 08:00"
+    assert sheet["A9"].value is None
+    assert sheet["B9"].value == "note"
+    assert sheet["C9"].value == 1234567.89
+    assert sheet["A10"].value == "A note."

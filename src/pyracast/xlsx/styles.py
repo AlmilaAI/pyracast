@@ -2,10 +2,15 @@ from typing import Any
 
 FONT_NAME = "Arial"
 FONT_SIZE = 11
+DOC_BODY_FONT_SIZE = 12
+DOC_TITLE_FONT_SIZE = 14
 TEXT_COLOR = "#000000"
 HEADER_BG = "#09383A"
 HEADER_FG = "#FFFFFF"
 SECTION_FG = "#09383A"
+DOC_WHITE_BG = "#FFFFFF"
+DOC_TINT_BG = "#DDEBEA"
+DOC_NOTE_BG = "#F1F5F9"
 
 DATE_FORMAT = "dd mmm yyyy"
 TIME_FORMAT = "hh:mm"
@@ -106,4 +111,55 @@ class StyleRegistry:
         return self._get(
             ("moment", utc_offset, align, indent),
             {"num_format": moment_format(utc_offset), **_layout(align, indent)},
+        )
+
+    def doc_title(self) -> Any:
+        return self._get(
+            ("doc_title",),
+            {
+                "font_size": DOC_TITLE_FONT_SIZE,
+                "bold": True,
+                "font_color": SECTION_FG,
+                "bg_color": DOC_WHITE_BG,
+                "num_format": TEXT_FORMAT,
+                **_layout("center", 0, valign="vcenter", wrap=True),
+            },
+        )
+
+    def doc_heading(self) -> Any:
+        return self._get(
+            ("doc_heading",),
+            {
+                "font_size": DOC_BODY_FONT_SIZE,
+                "bold": True,
+                "font_color": SECTION_FG,
+                "bg_color": DOC_WHITE_BG,
+                "num_format": TEXT_FORMAT,
+                **_layout("center", 0, valign="vcenter", wrap=True),
+            },
+        )
+
+    def doc_header(self, num_format: str = TEXT_FORMAT) -> Any:
+        return self._get(
+            ("doc_header", num_format),
+            {
+                "font_size": FONT_SIZE,
+                "bold": True,
+                "font_color": HEADER_FG,
+                "bg_color": HEADER_BG,
+                "num_format": num_format,
+                **_layout("center", 0, valign="vcenter", wrap=True),
+            },
+        )
+
+    def doc_cell(self, num_format: str = TEXT_FORMAT, *, bg: str = DOC_WHITE_BG) -> Any:
+        return self._get(
+            ("doc_cell", num_format, bg),
+            {
+                "font_size": DOC_BODY_FONT_SIZE,
+                "font_color": TEXT_COLOR,
+                "bg_color": bg,
+                "num_format": num_format,
+                **_layout("center", 0, valign="vcenter", wrap=True),
+            },
         )

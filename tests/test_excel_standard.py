@@ -110,6 +110,39 @@ def _build_server_mail() -> bytes:
         return build_workbook(forecast_report())
 
 
+def _build_server_mail_variants() -> list[tuple[str, bytes]]:
+    from dataclasses import replace
+
+    from tests.support.forecast_report import TODAY, TOMORROW, report_day, report_interval
+
+    outage_day = report_day(
+        TOMORROW,
+        outage_total=4.25,
+        outage=True,
+        status="estimated",
+        intervals=(report_interval(10, 2.0, 1.0), report_interval(11, 3.0, None)),
+    )
+    dst_start = datetime(2026, 10, 25, 0, tzinfo=UTC)
+    dst_rows = tuple(
+        replace(
+            report_interval(10, 1.0),
+            start=dst_start + timedelta(hours=h),
+            end=dst_start + timedelta(hours=h + 1),
+        )
+        for h in range(3)
+    )
+    dst_report = forecast_report(
+        report_day(date(2026, 10, 25), intervals=dst_rows),
+        report_day(TODAY),
+    )
+    outage_report = forecast_report(report_day(TODAY), outage_day)
+    with translation.override("tr"):
+        return [
+            ("outage-tr", build_workbook(outage_report)),
+            ("dst-tr", build_workbook(dst_report)),
+        ]
+
+
 def _build_server_offer_table() -> bytes:
     period = compare([month(date(2026, m, 1)) for m in (9, 10, 11)]).month
     return comparison_table("Doğu", [period], NOW, public=True)
@@ -239,21 +272,8 @@ SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
     "server:mail_probe": (
         "src/pyracast/accounts/management/commands/check_mail.py",
         sample_workbook,
-        Profile(
-            header_sheets=frozenset(),
-            repeat_header_sheets=frozenset(),
-            check_widths=False,
-            check_print=False,
-        ),
+        Profile(),
     ),
-}
-
-# Known faults in the remaining openpyxl mail builders; step 4 empties this table.
-KNOWN_SERVER_FAULTS: dict[str, frozenset[str]] = {
-    "server:mail": frozenset(
-        {"sdk", "fonts", "text_cells_are_text", "number_formats", "print_setup"}
-    ),
-    "server:mail_probe": frozenset({"sdk", "fonts"}),
 }
 
 
@@ -296,12 +316,7 @@ def test_every_workbook_passes_the_sdk_validator_and_standard_rules(
         faults = evaluate_own_rules(path.read_bytes(), profile)
         if sdk_errors[path]:
             faults["sdk"] = sdk_errors[path]
-        expected, actual = KNOWN_SERVER_FAULTS.get(kind, frozenset()), frozenset(faults)
-        unexpected, fixed = actual - expected, expected - actual
-        assert not unexpected, (
-            f"{kind} ({label}) unexpected: { {k: faults[k] for k in sorted(unexpected)} }"
-        )
-        assert not fixed, f"{kind} ({label}) fixed {sorted(fixed)}: drop from KNOWN_SERVER_FAULTS"
+        assert not faults, f"{kind} ({label}) faults: {dict(faults)}"
 
 
 type Patch = tuple[str, str] | bytes
@@ -413,3 +428,15 @@ def test_missing_dotnet_skips_locally_and_fails_in_ci(
     monkeypatch.setenv("CI", "true")
     with pytest.raises(pytest.fail.Exception):
         run_sdk_validator([], tmp_path)
+
+
+def test_mail_outage_and_clock_change_variants_pass_the_standard_rules(tmp_path: Path) -> None:
+    profile = SERVER_BUILDERS["server:mail"][2]
+    paths: list[Path] = []
+    for label, raw in _build_server_mail_variants():
+        assert evaluate_own_rules(raw, profile) == {}, label
+        path = tmp_path / f"mail_{label}.xlsx"
+        path.write_bytes(raw)
+        paths.append(path)
+    sdk_errors = run_sdk_validator(paths, tmp_path / "validator")
+    assert all(not errs for errs in sdk_errors.values()), sdk_errors
