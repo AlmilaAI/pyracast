@@ -510,11 +510,11 @@ msgstr "Bu yapılmadan günlük tahmin e-postası başlamaz."
 msgid "The forecast could not be updated."
 msgstr "Tahmin güncellenemedi."
 
-msgid "The forecast email is switched on for the person who added each plant."
-msgstr "Tahmin e-postası her santral için onu ekleyen kişiye açıldı."
+msgid "The forecast email is switched on for each plant."
+msgstr "Tahmin e-postası her santral için açıldı."
 
-msgid "The forecast email is switched on for the person who added the plant."
-msgstr "Tahmin e-postası santrali ekleyen kişiye açıldı."
+msgid "The forecast email is switched on."
+msgstr "Tahmin e-postası açıldı."
 
 #, python-format
 msgid "The forecast emails will keep coming after %(day)s."

@@ -59,7 +59,7 @@ from pyracast.method_forecasts.weather_extension_preview import (
 )
 from pyracast.method_forecasts.weather_feeds import open_feeds_for_approval
 from pyracast.method_forecasts.weather_history_eligibility import method_served_at_approved_location
-from pyracast.notifications.first_schedule import start_forecast_email
+from pyracast.notifications.first_schedule import nobody_to_mail, start_forecast_email
 from pyracast.outreach.forecast_delivery import (
     back_again_letter,
     first_email_at,
@@ -1072,6 +1072,7 @@ def _approval_card(
     return {
         "administrator": membership.user if membership is not None else None,
         "checked_document_form": form if evidence_missing or form.errors else None,
+        "nobody_to_mail": nobody_to_mail(page.region),
     }
 
 

@@ -3502,6 +3502,14 @@ msgstr "Hesaplanacak gün kalmadı."
 msgid "No emails yet."
 msgstr "Henüz e-posta yok."
 
+msgid ""
+"No forecast email will start. Make someone of the company the workspace "
+"administrator before approving, or turn it on afterwards on the company's "
+"page."
+msgstr ""
+"Tahmin e-postası başlamayacak. Onaydan önce firmadan birini çalışma alanı "
+"yöneticisi yapın ya da sonra firmanın sayfasından açın."
+
 msgid "No forecast emails yet."
 msgstr "Henüz tahmin e-postası yok."
 
