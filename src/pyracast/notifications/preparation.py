@@ -942,20 +942,33 @@ def _prompt_key(item: Mapping[str, Any]) -> tuple[object, ...]:
 
 
 def _remaining_open_losses(
-    context: Mapping[str, Any], frozen_losses: list[dict[str, Any]], now: datetime
+    context: Mapping[str, Any],
+    frozen_losses: list[dict[str, Any]],
+    now: datetime,
+    contradictions: ContradictionRead | None,
 ) -> list[dict[str, Any]]:
+    """Without `contradictions`, read before the locks, they are read here; those that could not
+    be read stay in the email as it was drawn up."""
     plant_id = context["plant_id"]
     if isinstance(plant_id, bool) or not isinstance(plant_id, int):
         raise ValueError("Frozen report context is missing plant_id.")
     fresh = [
         serialize_open_loss_prompt(prompt)
-        for prompt in open_loss_prompts_known_at(plant_id, now, cast(str, context["timezone"]))
+        for prompt in open_loss_prompts_known_at(
+            plant_id,
+            now,
+            cast(str, context["timezone"]),
+            contradictions=contradictions.items if contradictions else None,
+        )
     ]
+    unread = contradictions is not None and not contradictions.read
     available = Counter(_prompt_key(item) for item in fresh)
     kept: list[dict[str, Any]] = []
     for item in frozen_losses:
         key = _prompt_key(item)
-        if available[key] > 0:
+        if unread and item.get("contradiction") is not None:
+            kept.append(item)
+        elif available[key] > 0:
             available[key] -= 1
             kept.append(item)
     return kept
@@ -966,6 +979,7 @@ def _refresh_open_losses(
     payload: dict[str, Any],
     now: datetime,
     reading: AbstractContextManager[None] | None = None,
+    contradictions: ContradictionRead | None = None,
 ) -> None:
     context = payload.get("report_context")
     if not isinstance(context, dict):
@@ -979,7 +993,7 @@ def _refresh_open_losses(
         return
     try:
         with reading or nullcontext():
-            kept = _remaining_open_losses(context, frozen_losses, now)
+            kept = _remaining_open_losses(context, frozen_losses, now, contradictions)
         if len(kept) == len(frozen_losses):
             return
         updated_context: dict[str, object] = {**context, "open_losses": kept}
@@ -1067,7 +1081,12 @@ def prepare_delivery(
         if _outages_were_read(delivery) == _outages_read(production) and _message_matches_live(
             delivery, plant, now, production
         ):
-            _refresh_open_losses(delivery, delivery.prepared_message, now)
+            _refresh_open_losses(
+                delivery,
+                delivery.prepared_message,
+                now,
+                contradictions=production.contradictions if production else None,
+            )
         else:
             _recompose(delivery, plant, now, production)
 
