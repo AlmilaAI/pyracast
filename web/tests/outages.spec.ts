@@ -611,7 +611,9 @@ test("a full outage's lifecycle names the full outage in both figures and restor
     ).toBeVisible();
     const accessibility = await accessibilityViolations(page);
     expect(accessibility).toEqual([]);
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Production resumed", exact: true })
+        .click();
     await page.getByLabel("End", { exact: true }).fill("2026-11-11T14:00");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Ended", { exact: true })).toBeVisible();
@@ -1299,7 +1301,9 @@ test("an emptied resolution is refused before it is sent", async ({ page }) => {
         if (request.url().endsWith("/resolve/"))
             resolutions.push(request.url());
     });
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Production resumed", exact: true })
+        .click();
     const resolvedAt = page.getByLabel("End", {
         exact: true,
     });
@@ -1322,7 +1326,9 @@ test("an ongoing outage is tagged as a warning and a resolved one is labelled", 
     const tag = page.locator("article.provenance .tag");
     await expect(tag).toHaveText("Ongoing");
     await expect(tag).toHaveClass(/tag-warning/);
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Production resumed", exact: true })
+        .click();
     await page.getByLabel("End", { exact: true }).fill("2026-11-11T14:00");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(tag).toHaveText("Ended");
@@ -1536,7 +1542,7 @@ test("while a resolution is sent and the list reloads after it, no other proposa
     const inverter = outageCard(page, "Inverter offline");
     const other = outageCard(page, "Export limited");
     await inverter
-        .getByRole("button", { name: "End outage", exact: true })
+        .getByRole("button", { name: "Back in service", exact: true })
         .click();
     await inverter
         .getByRole("button", { name: "Send for approval", exact: true })
@@ -1556,7 +1562,7 @@ test("while a resolution is sent and the list reloads after it, no other proposa
         await expect(
             inverter.getByText("Cancel this record", { exact: true }),
         ).toHaveCount(0);
-        for (const name of ["Edit outage", "End outage"])
+        for (const name of ["Edit outage", "Back in service"])
             await expect(
                 other.getByRole("button", { name, exact: true }),
             ).toBeDisabled();
@@ -1631,7 +1637,7 @@ test("a resolution form whose outage comes to wait for the member's own request 
     await openOutages(page);
     const inverter = outageCard(page, "Inverter offline");
     await inverter
-        .getByRole("button", { name: "End outage", exact: true })
+        .getByRole("button", { name: "Back in service", exact: true })
         .click();
     const resolvedAt = inverter.getByLabel("End", { exact: true });
     await resolvedAt.fill("2026-11-10T14:00");
@@ -1670,7 +1676,7 @@ test("a resolution form whose outage comes to wait for the member's own request 
     await readOnFocus(page);
     await expect(
         inverter.getByRole("button", {
-            name: "End outage",
+            name: "Back in service",
             exact: true,
         }),
     ).toBeVisible();
@@ -1706,7 +1712,7 @@ test("a confirmed resolution that was recorded although its answer was lost offe
     await openOutages(page);
     const inverter = outageCard(page, "Inverter offline");
     await inverter
-        .getByRole("button", { name: "End outage", exact: true })
+        .getByRole("button", { name: "Back in service", exact: true })
         .click();
     const resolvedAt = inverter.getByLabel("End", { exact: true });
     await resolvedAt.fill("2026-11-10T14:00");
@@ -1852,7 +1858,7 @@ test("a language change keeps what was typed into an open resolution and where t
     await openOutages(page);
     const inverter = outageCard(page, "Inverter offline");
     await inverter
-        .getByRole("button", { name: "End outage", exact: true })
+        .getByRole("button", { name: "Back in service", exact: true })
         .click();
     await inverter.getByLabel("End", { exact: true }).fill("2026-11-10T14:00");
 
@@ -1879,7 +1885,7 @@ test("a language change while a resolution is sent keeps it sending, sends it on
     await openOutages(page);
     const inverter = outageCard(page, "Inverter offline");
     await inverter
-        .getByRole("button", { name: "End outage", exact: true })
+        .getByRole("button", { name: "Back in service", exact: true })
         .click();
     await inverter
         .getByRole("button", { name: "Send for approval", exact: true })
@@ -1915,7 +1921,7 @@ test("an open resolution whose outage someone else cancels stays in view, held, 
     await openOutages(page);
     const inverter = outageCard(page, "Inverter offline");
     await inverter
-        .getByRole("button", { name: "End outage", exact: true })
+        .getByRole("button", { name: "Back in service", exact: true })
         .click();
     const resolvedAt = inverter.getByLabel("End", { exact: true });
     await resolvedAt.fill("2026-11-10T14:00");
@@ -1986,7 +1992,7 @@ test("an open resolution whose outage leaves the list stays in view, held, until
     await openOutages(page);
     const inverter = outageCard(page, "Inverter offline");
     await inverter
-        .getByRole("button", { name: "End outage", exact: true })
+        .getByRole("button", { name: "Back in service", exact: true })
         .click();
     const resolvedAt = inverter.getByLabel("End", { exact: true });
     await resolvedAt.fill("2026-11-10T14:00");
@@ -2079,7 +2085,7 @@ test("closing or sending a workflow returns the focus to the control that opened
     const inverter = outageCard(page, "Inverter offline");
     const other = outageCard(page, "Export limited");
     const resolve = inverter.getByRole("button", {
-        name: "End outage",
+        name: "Back in service",
         exact: true,
     });
     await resolve.click();
@@ -2207,7 +2213,7 @@ test("a resolution whose outage someone else cancels while it is sent stays held
     await openOutages(page);
     const inverter = outageCard(page, "Inverter offline");
     await inverter
-        .getByRole("button", { name: "End outage", exact: true })
+        .getByRole("button", { name: "Back in service", exact: true })
         .click();
     const resolvedAt = inverter.getByLabel("End", { exact: true });
     await resolvedAt.fill("2026-11-10T14:00");
@@ -3094,7 +3100,9 @@ test("outage card toggles cancel disclosure closed and validates resolution end 
         }),
     ).toHaveCount(0);
 
-    await card.getByRole("button", { name: "End outage", exact: true }).click();
+    await card
+        .getByRole("button", { name: "Production resumed", exact: true })
+        .click();
     const resolveForm = card.locator("form");
     const endedInput = resolveForm.getByLabel("End", { exact: true });
     await resolveForm.evaluate((form: HTMLFormElement) => {

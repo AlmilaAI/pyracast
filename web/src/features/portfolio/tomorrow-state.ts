@@ -1,3 +1,4 @@
+import { dayTotal } from "@/features/forecast/day-forecast";
 import type { Forecast } from "@/lib/api";
 import type { TurnRead } from "@/lib/api/reads-in-turn";
 
@@ -27,3 +28,12 @@ export function tomorrowReadState(
         ? "superseded"
         : "settled";
 }
+
+/** Whether the file of all plants holds figures for this plant that are known to be superseded. */
+export const hasPreviousForecast = (
+    read: TurnRead<Forecast> | undefined,
+    stalled: boolean,
+): boolean =>
+    !!read?.data &&
+    dayTotal(read.data).kind !== "none" &&
+    tomorrowReadState(read, stalled) === "superseded";

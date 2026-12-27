@@ -690,7 +690,9 @@ test("member outage reports remain proposals and use explicit action envelopes",
             expected_revision: 2,
             values: { title: "Corrected title" },
         });
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Back in service", exact: true })
+        .click();
     await page
         .getByRole("button", { name: "Send for approval", exact: true })
         .click();
@@ -2975,7 +2977,7 @@ function proposalControls(page: Page, title: string) {
     });
     return [
         card.getByRole("button", { name: "Edit outage", exact: true }),
-        card.getByRole("button", { name: "End outage", exact: true }),
+        card.getByRole("button", { name: "Back in service", exact: true }),
         card.getByText("Cancel this record", { exact: true }),
     ] as const;
 }
@@ -3089,7 +3091,9 @@ test("the sent notice of an outage proposal clears on the next action", async ({
     const sent = page.getByText(/^Sent for approval\./);
     await expect(sent).toBeVisible();
 
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Back in service", exact: true })
+        .click();
     await expect(sent).toHaveCount(0);
 });
 

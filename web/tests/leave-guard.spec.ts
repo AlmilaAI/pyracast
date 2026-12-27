@@ -316,7 +316,9 @@ test("an outage form asks until it is closed, and a resolution time until it is 
     expect(await asks(page)).toBe(true);
     await page.getByRole("button", { name: "Close" }).click();
     expect(await asks(page)).toBe(false);
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Production resumed", exact: true })
+        .click();
     await page.getByLabel("End", { exact: true }).fill("2026-11-10T13:00");
     expect(await asks(page)).toBe(true);
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -337,7 +339,9 @@ test("a form whose submission is running asks until it is answered", async ({
         await route.fallback();
     });
     await openPlant(page, "Outages");
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Production resumed", exact: true })
+        .click();
     expect(await asks(page)).toBe(false);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
@@ -401,7 +405,9 @@ test("a resolution whose save was answered while its follow-up reads run asks no
     const reads = await holdWorkspaceReads(page);
     await openPlant(page);
     await page.getByRole("button", { name: "Outages", exact: true }).click();
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Production resumed", exact: true })
+        .click();
     await page.getByLabel("End", { exact: true }).fill("2026-11-10T13:00");
     await markDocument(page);
     reads.arm();
@@ -461,7 +467,9 @@ test("a resolution whose save is unanswered loads another plant tab as a documen
         await route.fallback();
     });
     await openPlant(page, "Outages");
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Production resumed", exact: true })
+        .click();
     await page.getByLabel("End", { exact: true }).fill("2026-11-10T13:00");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
@@ -489,7 +497,9 @@ const saving = (page: Page) =>
     page.getByRole("button", { name: "Saving…", exact: true });
 
 async function enterResolution(page: Page) {
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Production resumed", exact: true })
+        .click();
     await page.getByLabel("End", { exact: true }).fill("2026-11-10T13:00");
 }
 
