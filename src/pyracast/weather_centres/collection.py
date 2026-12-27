@@ -3,6 +3,7 @@
 No forecast waits for it: a failure leaves a line in the log and the run is asked for again.
 """
 
+import json
 import logging
 from abc import abstractmethod
 from collections.abc import Collection, Iterator, Mapping, Sequence
@@ -57,11 +58,12 @@ from .reading.light import RefusedLightError
 from .reading.paid_clouds import read_paid_clouds
 from .reading.weathernext import RunReplacedError, read_weathernext
 from .reading.weathernext_files import WRITTEN_LATE
-from .reads import CAME_IN_TIME, FOR_TODAY, habits_by_cycle, same_at_every_shared_point
+from .reads import habits_by_cycle, same_at_every_shared_point
 from .runs import (
     DAY,
     FIRST_WEATHERNEXT_DAY,
     HISTORY_DAYS,
+    LAST_LOOK_BEFORE_DAY,
     ROADS,
     Road,
     Run,
@@ -259,52 +261,69 @@ def _load_centre_runs(
     now: datetime, first: date
 ) -> tuple[dict[Run, bool], dict[Run, Coverage], dict[Run, Coverage]]:
     today_start = morning_of(now).date()
-    rows = (
-        CentreRun.objects.filter(Q(day__gte=first) & (~FOR_TODAY | Q(day__gte=today_start)))
-        .annotate(in_time=CAME_IN_TIME)
-        .values_list(
-            "source",
-            "starts_at",
-            "gap",
-            "layout__points",
-            "layout__archive_gap",
-            "in_time",
-            "part",
-            "day",
-            "road",
+    point_ids = [int(source) for source in POINT_SOURCES]
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT
+                source,
+                starts_at,
+                gap,
+                CASE WHEN source = ANY(%s::smallint[]) THEN layout->>'points' END,
+                CASE WHEN source = ANY(%s::smallint[]) THEN (layout->>'archive_gap')::boolean END,
+                published_at IS NOT NULL
+                    AND published_at <= (day::timestamp AT TIME ZONE 'UTC')
+                        - make_interval(secs => %s),
+                part,
+                day,
+                road
+            FROM weather_centres_centrerun
+            WHERE day >= %s
+              AND (
+                  NOT (
+                      source = %s
+                      AND starts_at > (day::timestamp AT TIME ZONE 'UTC') - INTERVAL '1 day'
+                  )
+                  OR day >= %s
+              )
+            """,
+            [
+                point_ids,
+                point_ids,
+                int(LAST_LOOK_BEFORE_DAY.total_seconds()),
+                first,
+                int(Source.WEATHERNEXT),
+                today_start,
+            ],
         )
-    )
+        rows = cursor.fetchall()
     on_record: dict[Run, bool] = {}
     primary: dict[Run, Coverage] = {}
     earlier: dict[Run, Coverage] = {}
-    for (
-        source_id,
-        starts_at,
-        gap,
-        points,
-        archive_gap,
-        in_time,
-        part,
-        target,
-        road,
-    ) in rows.iterator():
-        source = Source(source_id)
+    sources_by_id = {int(source): source for source in Source}
+    parsed_points: dict[str | None, tuple[WeatherPoint, ...]] = {None: ()}
+    for source_id, starts_at, gap, raw_points, archive_gap, in_time, part, target, road in rows:
+        source = sources_by_id[source_id]
         run = Run(source, starts_at)
         if source not in POINT_SOURCES:
             on_record[run] = on_record.get(run, False) or bool(in_time)
             continue
+        pts = parsed_points.get(raw_points)
+        if pts is None:
+            pts = tuple(point_pairs(json.loads(raw_points)))
+            parsed_points[raw_points] = pts
         held = primary if target == run.day else earlier
         cover = held.setdefault(run, Coverage())
         cover.last_part = max(cover.last_part, part)
         if gap:
-            cover.gaps.update(point_pairs(points or []))
-            cover.archive_gap |= bool(archive_gap) or points is None
+            cover.gaps.update(pts)
+            cover.archive_gap |= bool(archive_gap) or raw_points is None
         else:
-            cover.points.update(point_pairs(points or []))
+            cover.points.update(pts)
             if road == Road.GOOGLE and run == bid_run(target):
-                cover.public_bid.update(point_pairs(points or []))
+                cover.public_bid.update(pts)
             if in_time:
-                cover.in_time.update(point_pairs(points or []))
+                cover.in_time.update(pts)
     return on_record, primary, earlier
 
 

@@ -109,7 +109,7 @@ def _public_token(address: str, seconds: float) -> httpx.QueryParams:
         ):
             if response.status_code in {429, 503}:
                 retry_after = retry_after_within_a_day(
-                    response.headers.get("Retry-After"), "weather_token"
+                    response.headers.get("Retry-After"), "weather_store"
                 )
                 raise OpenMeteoError(
                     "provider_request_failed",
