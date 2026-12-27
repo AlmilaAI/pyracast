@@ -1150,7 +1150,6 @@ class EpiasClient:
         deadline: float | None,
         evidence: list[EpiasPageEvidence],
     ) -> Iterator[list[object]]:
-        settlement = call == EpiasCall.SETTLEMENT_INJECTION
         seen = 0
         number = 1
         total: int | None = None
@@ -1172,11 +1171,7 @@ class EpiasClient:
                     raise EpiasError("invalid_epias_pagination")
                 current_total = (
                     0
-                    if settlement
-                    and number == 1
-                    and "total" in page
-                    and page["total"] is None
-                    and items == []
+                    if number == 1 and "total" in page and page["total"] is None and items == []
                     else _integer(page.get("total"))
                 )
                 if current_total > expected_hours or (total is not None and current_total != total):

@@ -144,19 +144,13 @@ export function verdict({ sale, plan, gates, at }: Reading, plant: Plant) {
     const until = (close: number) => timeLeft(close - at) + " kaldı";
     type GateLabel = [label: string, status: string, minute: number];
     const trade: GateLabel =
-        sale.step === "bilateral"
-            ? ["İkili anlaşma", until(sale.close), sale.close]
-            : sale.step === "wait"
-              ? [
-                    "GİP açılışı",
-                    timeLeft(sale.opens - at) + " sonra",
-                    sale.opens,
-                ]
-              : [
-                    sale.step === "offer" ? "GÖP teklifi" : "GİP",
-                    sale.open ? until(sale.close) : "Kapandı",
-                    sale.close,
-                ];
+        sale.step === "wait"
+            ? ["GİP açılışı", timeLeft(sale.opens - at) + " sonra", sale.opens]
+            : [
+                  sale.step === "offer" ? "GÖP teklifi" : "GİP",
+                  sale.open ? until(sale.close) : "Kapandı",
+                  sale.close,
+              ];
     const update: GateLabel = [
         plan.step === "first" ? "İlk bildirim" : "KGÜP",
         plan.open
@@ -219,7 +213,6 @@ function dailySteps(gates: Reading["gates"]): Step[] {
             "BYTM",
         ],
         ["plan", gates.plan, "KGÜP ve EAK", "TPYS"],
-        ["bilateral", gates.bilateral, "İkili anlaşma", "EPİAŞ"],
         ["instructions", gates.orders, "Talimat başlangıcı", "TEİAŞ"],
         ["intradayOpen", gates.intradayOpen, "GİP açılışı", "EPİAŞ GİP"],
     ];
