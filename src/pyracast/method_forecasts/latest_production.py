@@ -346,7 +346,7 @@ def _member_day_is_usable(
     return eligible >= MIN_DAY_HOURS
 
 
-def latest_usable_production_day(
+def latest_usable_production_day(  # noqa: C901
     issue: MethodIssue,
     *,
     version: MethodIssueVersion | None = None,

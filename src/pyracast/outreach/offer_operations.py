@@ -298,7 +298,7 @@ def _confirmed_facts(offer: Offer) -> tuple[object, ...]:
 
 
 @transaction.atomic
-def record_answer(
+def record_answer(  # noqa: C901
     access: Platform,
     mail_id: int,
     revision: int,

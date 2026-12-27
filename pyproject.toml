@@ -116,7 +116,10 @@ line-length = 100
 "scripts/watch_market_rules.py" = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "S", "PT", "RUF", "N", "ERA", "TID251"]
+select = ["E", "F", "I", "B", "UP", "SIM", "S", "PT", "RUF", "N", "ERA", "TID251", "C901"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "xlsxwriter".msg = "Build spreadsheets through pyracast.xlsx instead of calling xlsxwriter directly."
@@ -127,7 +130,7 @@ select = ["E", "F", "I", "B", "UP", "SIM", "S", "PT", "RUF", "N", "ERA", "TID251
 "openpyxl.worksheet".msg = "Build spreadsheets through pyracast.xlsx; openpyxl is only for reading uploads."
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["S101", "TID251"]
+"tests/**/*.py" = ["S101", "TID251", "C901"]
 "src/pyracast/xlsx/**/*.py" = ["TID251"]
 
 [tool.mypy]

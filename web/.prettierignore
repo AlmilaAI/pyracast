@@ -5,6 +5,7 @@ package-lock.json
 openapi.json
 src/lib/schema.d.ts
 next-env.d.ts
+eslint-suppressions.json
 playwright-report
 test-results
 test-results-*/
