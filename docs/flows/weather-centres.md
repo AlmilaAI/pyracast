@@ -6,7 +6,7 @@ and WeatherNext. [The forecast method](../FORECAST_METHOD.md#versions) describes
 - The German ICON run often reaches its public store before the hosted service. A forecast
   [asks for it](hosted-weather.md#access-and-requests) after the paid service.
 - Each stored run can have several immutable parts. Clouds and WeatherNext add parts for newly approved
-  points. The forecast reads the newest run that covers its point and keeps the part it used for replay.
+  points, WeatherNext also of its hours of the day under way. The forecast reads the newest run that covers its point and keeps the part it used for replay.
 - A run belongs to the day after its last look (`LAST_LOOK_UTC` in `src/pyracast/weather_centres/runs.py`). One
   that came later is kept with its time: its own day reads it from then on, while later days learn from the
   run that morning had, as the corrections did. An unreachable road is asked again after other old runs

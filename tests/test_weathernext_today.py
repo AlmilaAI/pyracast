@@ -2,6 +2,7 @@
 
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
+from uuid import uuid4
 
 import numpy as np
 import pytest
@@ -13,6 +14,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import Member, Site
+from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
@@ -25,6 +27,7 @@ from pyracast.method_forecasts.refresh_reads import refresh_plans
 from pyracast.method_forecasts.retrospective import day_ahead_slot
 from pyracast.method_forecasts.retrospective_runtime import compute_retrospective
 from pyracast.method_forecasts.runtime import deliver_method_issue
+from pyracast.method_forecasts.weather_requests import centre_run_meter
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
@@ -240,9 +243,9 @@ def test_two_valid_days_share_one_initialization(monkeypatch: pytest.MonkeyPatch
     assert any(path.endswith("/c/30/0/0") for path in requested_paths)
     assert any(path.endswith("/c/53/0/0") for path in requested_paths)
 
-    # Calling _deliver_today when today's row is already stored makes no extra request.
+    # Asking again when both days are stored makes no extra request.
     before_requests = len(files.requests)
-    collection._deliver_today(DAWN_TOMORROW, [point])
+    deliver(DAWN_TOMORROW)
     assert len(files.requests) == before_requests
 
     # Duplicate (source, starts_at, day, part) still violates centrerun_run_uniq.
@@ -255,6 +258,111 @@ def test_two_valid_days_share_one_initialization(monkeypatch: pytest.MonkeyPatch
             gap="missing",
             read_at=DAWN_TIME,
         )
+
+
+@pytest.mark.parametrize("asked_at", [DAWN_TIME, REFRESH_TIME])
+def test_a_point_that_comes_after_the_run_was_read_gets_today_too(
+    asked_at: datetime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, later = (39.0, 35.0), (38.29, 34.96)
+    cells = [_cell(*point) for point in (first, later)]
+    box_corners = (_cell(35.8, 25.6), _cell(42.3, 45.0))
+    clock = [DAWN_TIME]
+    monkeypatch.setattr(timezone, "now", lambda: clock[0])
+    monkeypatch.setattr(weathernext_files, "_now", lambda _: clock[0])
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 1)
+    open_point_feed(*first, "Europe/Istanbul", DAWN_TIME)
+    files = _both_day_files(
+        monkeypatch,
+        DAWN_TOMORROW,
+        dict.fromkeys((*box_corners, *cells), LIGHT),
+        dict.fromkeys(cells, LIGHT),
+        published_at=DAWN_TIME - 5 * MINUTE,
+    )
+    _run_child_in_process(monkeypatch)
+    deliver(DAWN_TOMORROW)
+    others = [run.job for run in collection._wanted(DAWN_TIME, set()) if run != DAWN_TOMORROW]
+
+    open_point_feed(*later, "Europe/Istanbul", asked_at)
+    clock[0] = asked_at
+    assert collection.next_run(asked_at, without=others) == DAWN_TOMORROW
+    collection.deliver_centre_run(DAWN_TOMORROW.job, paid_meter=centre_run_meter)
+
+    today = CentreRun.objects.filter(starts_at=DAWN_TOMORROW.starts_at, day=TODAY)
+    assert [row.layout["points"] for row in today.order_by("part")] == [[[*first]], [[*later]]]
+    reading = read_source(
+        Source.WEATHERNEXT,
+        Site(*later, 0.0),
+        TODAY,
+        TODAY,
+        known_at=asked_at,
+        include_bid=True,
+        include_today=True,
+    )
+    assert [run.starts_at for run in reading.runs] == [DAWN_TOMORROW.starts_at]
+
+    requests = len(files.requests)
+    assert collection.next_run(asked_at, without=others) != DAWN_TOMORROW
+    deliver(DAWN_TOMORROW)
+    assert len(files.requests) == requests
+
+
+def test_a_point_whose_past_is_being_loaded_gets_the_run_with_the_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    points = [(38.29, 34.96), (39.0, 35.0)]
+    cells = [_cell(*point) for point in points]
+    monkeypatch.setattr(timezone, "now", lambda: DAWN_TIME)
+    monkeypatch.setattr(weathernext_files, "_now", lambda _: DAWN_TIME)
+    for point in points:
+        open_point_feed(*point, "Europe/Istanbul", DAWN_TIME)
+    loading = WeatherFeed.objects.filter(latitude=coordinate_decimal(points[0][0]))
+    assert loading.update(
+        status=WeatherFeedStatus.COLLECTING,
+        lease_token=uuid4(),
+        lease_expires_at=DAWN_TIME + HOUR,
+    )
+    _both_day_files(
+        monkeypatch,
+        DAWN_TOMORROW,
+        dict.fromkeys((_cell(35.8, 25.6), *cells, _cell(42.3, 45.0)), LIGHT),
+        dict.fromkeys(cells, LIGHT),
+        published_at=DAWN_TIME - 5 * MINUTE,
+    )
+    _run_child_in_process(monkeypatch)
+
+    deliver(DAWN_TOMORROW)
+
+    kept = CentreRun.objects.filter(starts_at=DAWN_TOMORROW.starts_at).order_by("day")
+    assert [(row.day, row.layout["points"]) for row in kept] == [
+        (day, [[*point] for point in points]) for day in (TODAY, TOMORROW)
+    ]
+
+
+def test_a_point_refused_for_today_is_not_asked_for_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    point = (39.0, 35.0)
+    cell = _cell(*point)
+    monkeypatch.setattr(timezone, "now", lambda: DAWN_TIME)
+    monkeypatch.setattr(weathernext_files, "_now", lambda _: DAWN_TIME)
+    open_point_feed(*point, "Europe/Istanbul", DAWN_TIME)
+    files = _both_day_files(
+        monkeypatch,
+        DAWN_TOMORROW,
+        dict.fromkeys((_cell(35.8, 25.6), cell, _cell(42.3, 45.0)), LIGHT),
+        {cell: tuple(1600.0 if value else 0.0 for value in LIGHT)},
+        published_at=DAWN_TIME - 5 * MINUTE,
+    )
+    _run_child_in_process(monkeypatch)
+
+    deliver(DAWN_TOMORROW)
+    (refused,) = CentreRun.objects.filter(starts_at=DAWN_TOMORROW.starts_at, day=TODAY)
+    assert (refused.gap, refused.layout) == ("unreadable", {"points": [[*point]]})
+
+    requests = len(files.requests)
+    deliver(DAWN_TOMORROW)
+    assert len(files.requests) == requests
 
 
 @pytest.mark.parametrize(
@@ -384,7 +492,7 @@ def test_today_failure_preserves_tomorrow_bytes(
         tomorrow.part,
     ) == baseline_snapshot
     assert not CentreRun.objects.filter(
-        source=Source.WEATHERNEXT, starts_at=DAWN_TOMORROW.starts_at, day=TODAY
+        source=Source.WEATHERNEXT, starts_at=DAWN_TOMORROW.starts_at, day=TODAY, gap=""
     ).exists()
 
     # Today keeps reading the bid run; no silence alarm is raised.
