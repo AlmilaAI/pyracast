@@ -101,6 +101,7 @@ def test_a_schedule_job_observes_its_own_pause_on_dispatch_and_worker_delivery(
     monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
     deadline = NOW + timedelta(minutes=2)
     job: OfficialScheduleJob | ScheduleDiscoveryJob
+    run: Callable[..., bool]
     if kind == PLAN:
         mapping = manual_mapping(system, plant)
         job = OfficialScheduleJob.objects.create(

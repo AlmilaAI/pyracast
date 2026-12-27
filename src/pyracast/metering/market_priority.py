@@ -47,6 +47,7 @@ type ExtraLiveDue = Callable[[datetime, datetime], bool]
 CONSOLE = "manual_plan"
 DISCOVERY_PRIORITY = 2
 UNMATCHED_DISCOVERY_PRIORITY = 7
+HISTORY = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -434,6 +435,22 @@ def _past_readings_wait(now: datetime) -> bool:
     return due_requirements(now).filter(background=True).exists()
 
 
+def past_plan_turn(
+    plans: QuerySet[OfficialScheduleJob], now: datetime, internal: bool
+) -> Candidate | None:
+    """The past plan to collect next, live work apart."""
+    # A forecast learns from past readings; past plans only serve the comparison.
+    if _past_readings_wait(now):
+        return None
+    # A plant can wait with a year of days: only its first one is ranked.
+    first_days = (
+        plans.order_by("mapping_id", "available_at", "pk").distinct("mapping_id").values("pk")
+    )
+    return _candidate(
+        OfficialScheduleJob.objects.filter(pk__in=first_days), PLAN, HISTORY, internal, now
+    )
+
+
 def _leading_band(
     now: datetime,
     plans: QuerySet[OfficialScheduleJob],
@@ -485,12 +502,7 @@ def _leading_band(
         )
         if directory:
             return Candidate(DIRECTORY, directory.pk, 3, directory.available_at)
-    # A forecast learns from past readings; past plans only serve the comparison.
-    if (
-        allowed
-        and (history := _candidate(plans, PLAN, 4, internal, now))
-        and not _past_readings_wait(now)
-    ):
+    if allowed and (history := past_plan_turn(plans, now, internal)):
         return history
     if allowed and not internal and (request := public.order_by("available_at", "pk").first()):
         return Candidate(PUBLICATION, request.pk, 4, request.available_at)

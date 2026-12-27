@@ -95,6 +95,7 @@ from pyracast.metering.plan_identity import (
     plan_identity,
     vetoed,
 )
+from pyracast.metering.plan_months import PlanMonths
 from pyracast.metering.plant_code_models import (
     EicVerification,
     PlantCodeProposal,
@@ -126,6 +127,7 @@ class SchedulePublication:
     refresh: bool = False
     repair: bool = False
     purpose: str = "daily"
+    months: PlanMonths | None = None
     retry_at: datetime | None = None
 
     def lock_permit(self) -> bool:
@@ -894,6 +896,7 @@ def collect_official_schedule(
         may_be_empty=frozenset({EpiasCall.UNITS_BY_PLANT})
         if mapping.source == OfficialScheduleSource.MANUAL
         else frozenset(),
+        months=publication.months if publication else None,
     )
     try:
         read = read_official_schedule(mapping, target_date, provider, deadline)
