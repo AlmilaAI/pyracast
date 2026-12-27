@@ -43,7 +43,7 @@ from .past_inputs import PastInputs
 
 logger = logging.getLogger(__name__)
 _JUDGED = "past:" + BUILD.hex()[:48]
-_STOPPED = "past_difference"
+PAST_DIFFERENCE = "past_difference"
 _SAMPLES = tuple(f"past_sample_{i}" for i in range(5))
 
 
@@ -127,14 +127,14 @@ def first_difference(left: Any, right: Any, path: str = "day") -> str:
 
 
 def approved() -> bool:
-    return bool(read_discovery_cursor(_JUDGED)) and not read_discovery_cursor(_STOPPED)
+    return bool(read_discovery_cursor(_JUDGED)) and not read_discovery_cursor(PAST_DIFFERENCE)
 
 
 def compare(plant: int, full: DayForecast, applied: DayForecast) -> str:
     difference = first_difference(full, applied)
     if difference:
         logger.critical("past_difference plant=%s day=%s field=%s", plant, full.day, difference)
-        advance_discovery_cursor(_STOPPED, plant, timezone.now())
+        advance_discovery_cursor(PAST_DIFFERENCE, plant, timezone.now())
     return difference
 
 

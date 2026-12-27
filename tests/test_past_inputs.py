@@ -99,6 +99,7 @@ def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(morning:
     from pyracast.forecast_method.contract import DayDiagnostics, DayForecast
     from pyracast.method_forecasts import kept_past
     from pyracast.method_forecasts.models import KeptPast
+    from tests.support.delivery_health import health_count
 
     first = DayForecast(TOMORROW, "issued", (), (), DayDiagnostics({}, {}, 0.0, 0, 0), None)
     other = replace(first, diagnostics=replace(first.diagnostics, blend_mwh=-0.0))
@@ -111,6 +112,7 @@ def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(morning:
     connection.close()
     kept_past.approve(morning.plant.pk + 1)
     assert not kept_past.approved()
+    assert health_count("past_difference", REFERENCE) == 1
 
 
 def test_a_replacement_under_the_same_identity_is_refused_before_publication(
@@ -142,7 +144,7 @@ def test_a_replacement_under_the_same_identity_is_refused_before_publication(
         body=b"original",
     )
     candidate = kept_past.Candidate(
-        source, fingerprint, row.selection, plant.region.tenant_id, ready=REFERENCE, used=row
+        source, fingerprint, bytes(row.selection), plant.region.tenant_id, ready=REFERENCE, used=row
     )
     kept_past.approve(plant.pk)
     assert candidate.current()

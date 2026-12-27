@@ -42,7 +42,7 @@ def _runs_of_the_morning() -> QuerySet[CentreRun]:
 
 def versioned_runs() -> QuerySet[CentreRun]:
     # A repair can replace a map without changing the source's identifier or declared digest.
-    return CentreRun.objects.annotate(row_version=RawSQL("ROW(xmin, ctid)::text", ()))
+    return CentreRun.objects.annotate(_map_version=RawSQL("ROW(xmin, ctid)::text", ()))
 
 
 def runs_by_day(
