@@ -47,8 +47,8 @@ from pyracast.plants.models import (
     MeasurementBasis,
     Plant,
 )
-from pyracast.platform_admin import read_models
-from pyracast.platform_admin.read_models import plant_list_context
+from pyracast.platform_admin import first_page, plant_list
+from pyracast.platform_admin.plant_list import plant_list_context
 from pyracast.regions.models import (
     AuditAction,
     AuditEvent,
@@ -266,14 +266,14 @@ def test_a_plant_with_two_steps_counts_once_and_shows_both_links_in_step_order(
     plant_code_unresolved(system, waiting)
     readings_missing(system, waiting)
     decided: list[int] = []
-    decide = read_models.__dict__.get("waiting_steps")
+    decide = plant_list.__dict__.get("waiting_steps")
 
     def spy(now: datetime, **kwargs: Any) -> Any:
         decided.append(1)
         assert decide is not None
         return decide(now, **kwargs)
 
-    monkeypatch.setattr(read_models, "waiting_steps", spy, raising=False)
+    monkeypatch.setattr(plant_list, "waiting_steps", spy, raising=False)
 
     assert waiting_count() == 1
     assert actions(waiting.region_id) == [
@@ -513,7 +513,7 @@ def test_review_steps_follow_local_identity_even_with_another_reader(
     assert WaitingStep.PLANT_CODE_UNRESOLVED not in waiting_steps(NOW).get(waiting.region_id, ())
     assert waiting_count() == 0
     assert listed_regions() == []
-    assert not read_models.waiting_step_actions(NOW).get(waiting.region_id)
+    assert not plant_list.waiting_step_actions(NOW).get(waiting.region_id)
 
     EpiasConnection.objects.filter(pk=other_conn.pk).update(enabled=False, reconnect_required=False)
     other_prop = PlantCodeProposal.objects.create(
@@ -610,7 +610,7 @@ def test_review_steps_follow_local_identity_even_with_another_reader(
     )
     assert listed_regions() == []
     assert waiting_count() == 0
-    assert not read_models.waiting_step_actions(NOW).get(waiting.region_id)
+    assert not plant_list.waiting_step_actions(NOW).get(waiting.region_id)
     PlantCodeProposal.objects.filter(pk=acc_prop.pk).update(retired_at=NOW, resolution="withdrawn")
     assert waiting_count() == 0
 
@@ -744,7 +744,7 @@ def test_unresolved_code_consumers_follow_the_same_decision(
     alarm = state in ("needs_review", "not_found")
     proposals = PlantCodeProposal.objects.open()
     assert list(proposals.needs_review()) == ([proposal] if alarm else [])
-    attention = read_models._production_attention(proposals)
+    attention = first_page._production_attention(proposals)
     expected = plant_page(target.region_id, "production-data-title")
     assert [item.review_url for item in attention] == ([expected] if alarm else [])
     if case == "not_found":
@@ -754,7 +754,7 @@ def test_unresolved_code_consumers_follow_the_same_decision(
     )
     assert waiting_count() == int(alarm)
     assert listed_regions() == ([target.region_id] if alarm else [])
-    links = read_models.waiting_step_actions(NOW).get(target.region_id, ())
+    links = plant_list.waiting_step_actions(NOW).get(target.region_id, ())
     assert [(link.label, link.url) for link in links] == (
         [("Check the plant code", expected)] if alarm else []
     )

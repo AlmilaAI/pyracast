@@ -29,7 +29,7 @@ from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.platform_admin import official_schedules
 from pyracast.platform_admin.plan_steps import PLAN_STEPS, read_plan_steps
-from pyracast.platform_admin.read_models import plant_list_context
+from pyracast.platform_admin.plant_list import plant_list_context
 from pyracast.regions.models import Region
 from pyracast.regions.operations import request_location_change, submit_region
 from tests.support.api import verified_admin

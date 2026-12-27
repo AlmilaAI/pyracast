@@ -46,6 +46,7 @@ from pyracast.platform_admin import (
     weather_withdrawal,
 )
 from pyracast.platform_admin.failures import contained
+from pyracast.platform_admin.first_page import overview_context
 from pyracast.platform_admin.forecast_renewal import renew_all, renew_plant
 from pyracast.platform_admin.forms import ConfirmationForm
 from pyracast.platform_admin.navigation import (
@@ -63,7 +64,6 @@ from pyracast.platform_admin.official_schedules import (
     retry_all_missed,
 )
 from pyracast.platform_admin.plants import new_plant, plant_details_page
-from pyracast.platform_admin.read_models import overview_context
 from pyracast.platform_admin.records import register_records
 from pyracast.platform_admin.retrospective import (
     retrospective,

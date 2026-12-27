@@ -578,7 +578,7 @@ def test_dated_layouts_and_refusal_edge_guards(monkeypatch: pytest.MonkeyPatch) 
         ),
     )
     from pyracast.method_forecasts.readiness import PlantReadinessInput, forecast_reasons_for_state
-    from pyracast.platform_admin.read_models import console_reason_texts
+    from pyracast.platform_admin.plant_reasons import console_reason_texts
 
     reasons = forecast_reasons_for_state(
         PlantReadinessInput(

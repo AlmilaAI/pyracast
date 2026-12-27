@@ -319,7 +319,6 @@ def test_approval_and_move_review_quote_extension_demand_and_reject_concealed_gr
     pending = weather.plant("Pending", approved=False)
     page = weather.page(pending)
     assert "weather_preview_token" in page
-    assert "0 additional initial calls" in page
     member = Membership.objects.get(tenant_id=plant.region.tenant_id)
     request_location_change(
         Member(member.user),
@@ -637,12 +636,10 @@ def test_approval_signs_spans_and_rejects_concealed_growth_while_permitting_redu
     assert waiting
     assert waiting.active
     token = sign_extension_preview(waiting)
-    assert "Earlier history is waiting for archive verification." in weather.page(plant)
     _verified(weather)
     quote = initial_requests(shown, AS_OF)
     assert quote
     assert quote.additional == 8
-    assert "8 additional calls" in weather.page(plant)
     with pytest.raises(ConflictError):
         verify_extension_preview(token, quote)
     token = sign_extension_preview(quote)

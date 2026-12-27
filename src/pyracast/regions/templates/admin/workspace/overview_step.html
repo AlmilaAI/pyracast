@@ -1,0 +1,10 @@
+{% load i18n %}
+<li class="row">
+  <div class="row-main">
+    <a class="row-title" href="{% url 'admin:workspace_plant' item.region_id %}">{{ item.name }}</a>
+    <p class="row-meta">{{ item.company }}{% if item.note %} · {{ item.note }}{% endif %}</p>
+  </div>
+  <div class="form-actions">
+    {% for action in item.actions %}<a class="btn btn--quiet" href="{{ action.url }}">{{ action.label }}<span class="visually-hidden"> {{ item.name }}</span></a>{% endfor %}
+  </div>
+</li>

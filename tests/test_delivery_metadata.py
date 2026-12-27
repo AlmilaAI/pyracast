@@ -12,7 +12,7 @@ from pyracast.notifications.models import (
     ReminderSchedule,
 )
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
-from pyracast.platform_admin.read_models import recent_work_context
+from pyracast.platform_admin.operations_page import recent_work_context
 from tests.support.domain import NOW
 from tests.support.notifications import SLOT, configured, ready, reminder_schedule_payload
 

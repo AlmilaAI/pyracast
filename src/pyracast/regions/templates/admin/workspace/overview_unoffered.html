@@ -1,0 +1,7 @@
+{% load i18n %}
+<li class="row">
+  <div class="row-main">
+    <a class="row-title" href="{% url 'admin:workspace_plant_last_mail' item.region_id %}">{{ item.name }}: {% translate "give a trial or end it" %}</a>
+    <p class="row-meta">{{ item.region.tenant.name }} · {% translate "Gets our forecast without an accepted offer" %}</p>
+  </div>
+</li>

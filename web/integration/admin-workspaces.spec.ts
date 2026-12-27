@@ -155,6 +155,7 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
     await page.getByRole("button", { name: "English", exact: true }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
 
+    await page.getByText("All plant details and actions").click();
     await page.getByRole("link", { name: "Edit plant" }).click();
     await expect(
         page.getByRole("heading", { name: "Edit plant", exact: true }),

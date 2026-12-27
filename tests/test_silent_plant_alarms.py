@@ -18,7 +18,7 @@ from pyracast.metering.models import (
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.models import FAILED_VERSIONS, Plant, PlantMethodFacts
 from pyracast.platform_admin.health import HealthCheck
-from pyracast.platform_admin.read_models import operations_context
+from pyracast.platform_admin.operations_page import operations_context
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.api import verified_admin
 from tests.support.customer_ranks import mail_to, only_pyracast_looks

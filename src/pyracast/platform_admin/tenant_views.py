@@ -36,13 +36,13 @@ from pyracast.platform_admin.forms import (
     form_page,
     submitted,
 )
+from pyracast.platform_admin.member_labels import member_label
 from pyracast.platform_admin.tenants import (
     InvitationForm,
     WorkspaceAdministratorForm,
     WorkspaceDesignationForm,
     WorkspaceForm,
     WorkspaceRenameForm,
-    member_label,
     pending_invitations,
     reassignment_impact,
     report_invitation,

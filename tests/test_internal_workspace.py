@@ -20,7 +20,7 @@ from pyracast.method_forecasts.weather_history_progress import weather_history_p
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.approval import declarations
 from pyracast.plants.morning_work import method_work_due
-from pyracast.platform_admin.read_models import overview_context
+from pyracast.platform_admin.first_page import overview_context
 from pyracast.platform_admin.weather_history import approval_estimate
 from pyracast.regions.models import RegionLocationChangeRequest
 from tests.support.api import expired_admin, verified_admin
@@ -200,7 +200,7 @@ def test_internal_workspace_never_opens_reopens_or_quotes_shared_weather_during_
     assert not WeatherFeed.objects.exists()
     quote = approval_estimate(declarations(plant.region_id), AS_OF)
     assert quote
-    assert "We hold no weather data for this location." in quote.notice
+    assert "We hold no weather data for this location." in quote.limit
     assert weather_history_progress(plant, AS_OF).state == "not_needed"
     feed = weather_feed(plant, status="stopped")
     weather.reconcile()

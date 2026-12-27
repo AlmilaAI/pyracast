@@ -751,12 +751,12 @@ def test_connected_e1_grounds_approval_while_pending_e2_is_shown_separately(
     for language, basis, pending in (
         (
             "en",
-            "Connected market identity (rev. 1)",
+            "Connected to EPİAŞ",
             "Pending replacement (not part of this approval)",
         ),
         (
             "tr",
-            "Bağl\u0131 piyasa kimliği (sürüm 1)",
+            "EPİAŞ'a bağl\u0131",
             "Bekleyen değişiklik (bu onay\u0131n parças\u0131 değil)",
         ),
     ):
@@ -765,9 +765,8 @@ def test_connected_e1_grounds_approval_while_pending_e2_is_shown_separately(
         summary = html.split('value="approve"')[0].split("production-state--approval")[-1]
         assert basis in summary
         assert live.eic in summary
-        assert live.name in summary
-        assert "· 71" in summary
-        assert "· 81" in summary
+        assert live.name not in summary.split("</a>")[0]
+        assert f"{live.name} · " in html
         assert pending in summary
         assert html.count(pending) == 2
         assert other.eic in summary

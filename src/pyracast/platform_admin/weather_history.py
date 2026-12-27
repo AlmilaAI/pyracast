@@ -116,27 +116,60 @@ def set_aside_rows(spans: list[SetAsideSpan]) -> list[dict[str, object]]:
     ]
 
 
+NO_WEATHER_HERE = gettext_lazy(
+    "We hold no weather data for this location. Use the location of a registered plant."
+)
+ALREADY_COLLECTED = gettext_lazy(
+    "Weather collection is already active at the requested location (0 additional calls)."
+)
+
+
 @dataclass(frozen=True)
 class ApprovalEstimate:
-    notice: str
+    notice: str = ""
     limit: str = ""
     token: str = ""
 
 
 def approval_estimate(shown: Declarations, now: datetime) -> ApprovalEstimate | None:
+    """What an approval confirms; a sentence only when weather data would refuse or delay it."""
     estimate = initial_requests(shown, now)
     if not estimate:
         return None
-    if isinstance(estimate, WeatherEstimate) and not estimate.available:
-        return ApprovalEstimate(_("Estimate unavailable"))
-    ordinary = _initial_notice(estimate, now)
     if isinstance(estimate, InternalWeatherEstimate):
-        return ordinary
-    extra = _extension_notice(estimate)
-    notice = (
-        extra if estimate.active and extra else " ".join(filter(None, (ordinary.notice, extra)))
+        return ApprovalEstimate(limit="" if estimate.active else str(NO_WEATHER_HERE))
+    if not estimate.available:
+        return ApprovalEstimate(
+            limit=_(
+                "Weather needs cannot be estimated, so approval is refused. "
+                "Check the weather account in Settings."
+            )
+        )
+    return ApprovalEstimate(
+        limit=_loading_limit(estimate, now), token=sign_extension_preview(estimate)
     )
-    return ApprovalEstimate(notice, ordinary.limit, sign_extension_preview(estimate))
+
+
+def _loading_limit(estimate: WeatherEstimate, now: datetime) -> str:
+    calls = estimate.calls
+    if estimate.active or not calls:
+        return ""
+    if estimate.notice:
+        return _("Weather requests are stopped (%(reason)s): clear this in Settings.") % {
+            "reason": STOP_REASONS[estimate.notice]
+        }
+    budget = history_budget(now)
+    later = _("Approve as usual: past weather still missing loads from %(date)s.") % {
+        "date": date_format(budget.resets_at, "j M Y")
+    }
+    if not budget.remaining:
+        return later
+    if calls + estimate.spent > budget.calls_per_point_entry:
+        return _(
+            "Past weather stops at %(limit)s calls per location: raise that limit in Settings "
+            "to load all of it."
+        ) % {"limit": number_format(budget.calls_per_point_entry, force_grouping=True)}
+    return later if calls > budget.remaining else ""
 
 
 def _extension_notice(estimate: WeatherEstimate) -> str:
@@ -161,7 +194,7 @@ def move_estimate(
 ) -> ApprovalEstimate:
     estimate = initial_requests(shown, now, move=change)
     if isinstance(estimate, InternalWeatherEstimate):
-        return _initial_notice(estimate, now)
+        return ApprovalEstimate(str(ALREADY_COLLECTED if estimate.active else NO_WEATHER_HERE))
     if estimate and not estimate.available:
         return ApprovalEstimate(_("Estimate unavailable"))
     notice = ""
@@ -178,70 +211,8 @@ def move_estimate(
                 + notice
             ).strip()
         elif not notice:
-            notice = _(
-                "Weather collection is already active at the requested location (0 "
-                "additional calls)."
-            )
+            notice = str(ALREADY_COLLECTED)
     return ApprovalEstimate(notice, token=sign_extension_preview(estimate))
-
-
-def _initial_notice(
-    estimate: WeatherEstimate | InternalWeatherEstimate, now: datetime
-) -> ApprovalEstimate:
-    if estimate.active:
-        return ApprovalEstimate(
-            _(
-                "Weather collection is already active for this location "
-                "(0 additional initial calls)."
-            ),
-        )
-    if isinstance(estimate, InternalWeatherEstimate):
-        return ApprovalEstimate(
-            _("We hold no weather data for this location. Use the location of a registered plant.")
-        )
-    calls = estimate.calls
-    if not calls:
-        return ApprovalEstimate(
-            _(
-                "Approving opens ongoing weather collection for this location: "
-                "0 initial weather requests, then daily published runs."
-            ),
-        )
-    budget = history_budget(now)
-    date = date_format(budget.resets_at, "j M Y")
-    notice = _(
-        "Approving opens ongoing weather collection for this location: "
-        "about %(calls)s initial weather requests, then daily published runs."
-    ) % {"calls": number_format(calls, force_grouping=True)}
-    if estimate.weight != calls:
-        notice += " " + _("They count as %(weight)s calls.") % {
-            "weight": number_format(estimate.weight.normalize(), force_grouping=True)
-        }
-    if estimate.rolling:
-        notice += " " + _("Rolling usage limit applies.")
-    if estimate.protected:
-        notice += " " + _("Some requests must wait to protect capacity for operations.")
-    if estimate.notice:
-        return ApprovalEstimate(notice, stopped_reason(estimate.notice))
-    if not budget.remaining:
-        return ApprovalEstimate(
-            notice,
-            _("This month\u2019s call limit has been reached. Loading can start from %(date)s.")
-            % {"date": date},
-        )
-    if calls + estimate.spent > budget.calls_per_point_entry:
-        return ApprovalEstimate(
-            notice,
-            _("Initial limit per point: %(limit)s calls.")
-            % {"limit": number_format(budget.calls_per_point_entry, force_grouping=True)},
-        )
-    if calls > budget.remaining:
-        return ApprovalEstimate(
-            notice,
-            _("%(remaining)s calls are left this month; the rest loads from %(date)s.")
-            % {"remaining": number_format(budget.remaining, force_grouping=True), "date": date},
-        )
-    return ApprovalEstimate(notice)
 
 
 def preparation_detail(progress: WeatherHistoryProgress) -> str:

@@ -13,7 +13,7 @@
     </div>
     {% if mail.missing %}
       <p>{% blocktranslate with missing=mail.missing|length planned=mail.planned %}Did not get today's email: {{ missing }} of {{ planned }}.{% endblocktranslate %}</p>
-      <ul class="plain-list">{% for plant in mail.missing %}<li><a class="text-link" href="{{ plant.url }}">{{ plant.name }}</a> · {{ plant.note }}</li>{% endfor %}</ul>
+      {% include "admin/workspace/folded_names.html" with plants=mail.missing %}
     {% endif %}
     {% if mail.due_at %}
       <p>{% blocktranslate with time=mail.due_at|date:"H:i" %}Email time: {{ time }}.{% endblocktranslate %}{% if mail.gone %} {% blocktranslate with gone=mail.gone planned=mail.planned %}Sent so far: {{ gone }} of {{ planned }}.{% endblocktranslate %}{% endif %}</p>
@@ -22,8 +22,8 @@
     {% elif not mail.missing %}
       <p>{% translate "No customer email is due today." %}</p>
     {% endif %}
-    {% if mail.without_forecast %}<p class="callout callout--warn">{% translate "Sent without a forecast:" %} {% for plant in mail.without_forecast %}<a class="text-link" href="{{ plant.url }}">{{ plant.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
-    {% if mail.partial %}<p class="callout callout--warn">{% translate "Sent with part of the forecast missing:" %} {% for plant in mail.partial %}<a class="text-link" href="{{ plant.url }}">{{ plant.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+    {% if mail.without_forecast %}<div class="callout callout--warn">{% translate "Sent without a forecast:" %}{% include "admin/workspace/folded_names.html" with plants=mail.without_forecast %}</div>{% endif %}
+    {% if mail.partial %}<div class="callout callout--warn">{% translate "Sent with part of the forecast missing:" %}{% include "admin/workspace/folded_names.html" with plants=mail.partial %}</div>{% endif %}
   </section>
 
   <section class="panel" aria-labelledby="waiting-title">
@@ -46,33 +46,9 @@
             </div>
           </li>
         {% endfor %}
-        {% for plant in without_an_offer %}
-          <li class="row">
-            <div class="row-main">
-              <a class="row-title" href="{% url 'admin:workspace_plant_last_mail' plant.region_id %}">{{ plant.name }}: {% translate "give a trial or end it" %}</a>
-              <p class="row-meta">{{ plant.region.tenant.name }} · {% translate "Gets our forecast without an accepted offer" %}</p>
-            </div>
-          </li>
-        {% endfor %}
-        {% for plant in plant_steps %}
-          <li class="row">
-            <div class="row-main">
-              <a class="row-title" href="{% url 'admin:workspace_plant' plant.region_id %}">{{ plant.name }}</a>
-              <p class="row-meta">{{ plant.company }}{% if plant.note %} · {{ plant.note }}{% endif %}</p>
-            </div>
-            <div class="form-actions">
-              {% for action in plant.actions %}<a class="btn btn--quiet" href="{{ action.url }}">{{ action.label }}<span class="visually-hidden"> {{ plant.name }}</span></a>{% endfor %}
-            </div>
-          </li>
-        {% endfor %}
-        {% for file in ended_files %}
-          <li class="row">
-            <div class="row-main">
-              <a class="row-title" href="{{ file.review_url }}">{{ file.plant_name }}: {% translate "ask for a new production file" %}</a>
-              <p class="row-meta">{% blocktranslate with day=file.last_day|date:"j M Y" %}The last production record is from {{ day }}.{% endblocktranslate %}</p>
-            </div>
-          </li>
-        {% endfor %}
+        {% include "admin/workspace/folded_rows.html" with rows=without_an_offer row="admin/workspace/overview_unoffered.html" %}
+        {% include "admin/workspace/folded_rows.html" with rows=plant_steps row="admin/workspace/overview_step.html" %}
+        {% include "admin/workspace/folded_rows.html" with rows=ended_files row="admin/workspace/overview_ended_file.html" %}
         {% for item in attention %}
           <li class="row">
             <div class="row-main">
@@ -147,7 +123,6 @@
   {% if ending %}
     <section class="panel" aria-labelledby="endings-title">
       <div class="panel-head"><h2 id="endings-title">{% translate "Ends by itself" %}</h2></div>
-      {% if not ending.warning %}<p class="row-meta">{% translate "Nothing to do." %}</p>{% endif %}
       <ul class="rows">
         <li class="row">
           <div class="row-main">

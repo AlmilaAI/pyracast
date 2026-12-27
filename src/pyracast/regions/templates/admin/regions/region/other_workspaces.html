@@ -1,0 +1,16 @@
+{% load i18n %}
+  {% if other_code_workspaces %}
+    <div class="callout callout--warn" data-other-workspaces>
+      <p>
+        {% blocktranslate count counter=other_code_workspaces|length %}Another workspace already has this code:{% plural %}Other workspaces already have this code:{% endblocktranslate %}
+        {% for other in other_code_workspaces|slice:":3" %}{% if not forloop.first %}, {% endif %}<a href="{{ other.plant_url }}">{{ other.workspace }}</a> ({{ other.status_label }}){% endfor %}
+      </p>
+      {% if other_code_workspaces|length > 3 %}
+        <details class="disclosure">
+          <summary>{% blocktranslate count count=other_code_workspaces|length|add:"-3" context "firms" %}and {{ count }} more{% plural %}and {{ count }} more{% endblocktranslate %}</summary>
+          <p>{% for other in other_code_workspaces|slice:"3:" %}{% if not forloop.first %}, {% endif %}<a href="{{ other.plant_url }}">{{ other.workspace }}</a> ({{ other.status_label }}){% endfor %}</p>
+        </details>
+      {% endif %}
+      <p>{% translate "Both workspaces keep a plant of their own and neither sees the other's. Never name that firm to the asking firm." %}</p>
+    </div>
+  {% endif %}

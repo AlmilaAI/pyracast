@@ -91,6 +91,7 @@ test("an MFA administrator reviews plants and operations on desktop and mobile u
     await expect(
         page.getByText("Confirm the revised survey coordinates."),
     ).toBeVisible();
+    await page.getByText("All plant details and actions").click();
     const production = page.getByRole("region", { name: "Production data" });
     await expect(
         production.getByText("Not connected", { exact: true }),

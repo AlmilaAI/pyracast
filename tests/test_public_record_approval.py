@@ -159,7 +159,7 @@ def test_agrees_with_public_record_approves_in_one_press_and_audits_comparison()
     assert "Kamusal kay\u0131tla uyumlu" in page_tr
     assert page_tr.count('value="approve"') == 1
     assert ">Onayla</button>" in page_tr
-    assert "Onaylay\u0131nca hava verisi ve tahmin başlar." in page_tr
+    assert 'id="weather-approval-estimate"' not in page_tr
     assert "Üretim verisi EPİAŞ'tan kendiliğinden gelir." in page_tr
     assert "Sahadaki ekipman" not in page_tr
     assert "Tüm santral bilgileri ve işlemler" in page_tr
@@ -169,7 +169,7 @@ def test_agrees_with_public_record_approves_in_one_press_and_audits_comparison()
     assert "Agrees with the public record" in page_en
     assert page_en.count('value="approve"') == 1
     assert ">Approve</button>" in page_en
-    assert "Approving starts weather data and forecasts." in page_en
+    assert 'id="weather-approval-estimate"' not in page_en
     assert "Production data comes automatically from EPİAŞ." in page_en
     assert 'class="record-diff-list"' not in page_en
 

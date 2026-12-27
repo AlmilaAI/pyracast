@@ -1,0 +1,49 @@
+{% load i18n l10n capacity_format %}
+<section class="panel" aria-labelledby="decision-title">
+  <div class="panel-head"><h2 id="decision-title">{% translate "Decision" %}</h2></div>
+  {% if approves_here %}
+    <dl class="facts record-compact">
+      <div><dt>{% translate "Meter point" %}</dt><dd>{{ approval_record.get_measurement_basis_display }}</dd></div>
+      <div><dt>{% translate "Production start date" %}</dt><dd>{{ approval_record.production_start|date:"j F Y" }}</dd></div>
+    </dl>
+    {% for row in approval_capacities %}
+      <dl class="facts record-compact">
+        {% if row.first_day > today %}<div class="facts-wide"><dt>{% translate "Applies from" %}</dt><dd>{{ row.first_day|date:"j F Y" }}</dd></div>{% endif %}
+        <div><dt>{% translate "Panel capacity (MWp)" %}</dt><dd>{{ row.dc_capacity_mw|capacity_number }}</dd></div>
+        <div><dt>{% translate "Grid export limit (MW)" %}</dt><dd>{{ row.export_limit_mw|capacity_number }}</dd></div>
+        <div><dt>{% translate "Layout" %}</dt><dd>{{ row|layout_summary }}</dd></div>
+      </dl>
+    {% endfor %}
+    <dl class="facts record-compact">
+      {% for row in approval_regimes %}
+        <div class="facts-wide"><dt>{% translate "Licence and sales" %}{% if row.first_day > today %} · {% translate "Applies from" %} {{ row.first_day|date:"j F Y" }}{% endif %}</dt><dd>{{ row.label }}</dd></div>
+      {% empty %}
+        <div class="facts-wide"><dt>{% translate "Licence and sales" %}</dt><dd>{% translate "Not declared yet." %}</dd></div>
+      {% endfor %}
+    </dl>
+    <div class="record-decision-block">
+      {% if layout_refusal_reason %}<p class="callout callout--warn" id="layout-forecast-hint">{{ layout_refusal_reason }}</p>{% endif %}
+      {% if weather_approval.limit %}<p class="callout callout--warn" id="weather-approval-estimate">{{ weather_approval.limit }}</p>{% endif %}
+      {% if production.approval_market_code or production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
+      {% translate "Approve plant" as button %}
+      {% include "admin/regions/region/approval_form.html" %}
+    </div>
+  {% endif %}
+  {% if region.status == "pending" %}
+    <details class="disclosure">
+      <summary>{% translate "Reject this plant" %}</summary>
+      <p>{% translate "Rejecting closes this review without approval." %}</p>
+      <form method="post" action="{% url 'admin:workspace_decision' region.pk %}" class="form">
+        {% csrf_token %}
+        <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
+        <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
+        <input type="hidden" name="declaration" value="{{ action_form.declaration.value|default:'' }}">
+        <input type="hidden" name="public_record" value="{{ action_form.public_record.value|default:'' }}">
+        <input type="hidden" name="{{ review_form.action.html_name }}" value="reject">
+        <label class="field" for="reject-reason">{% translate "Reason shown to the customer" %}</label>
+        <textarea id="reject-reason" name="{{ review_form.decision_reason.html_name }}" required rows="3" maxlength="500"></textarea>
+        <div class="form-actions"><button type="submit" class="btn btn--danger">{% translate "Reject plant" %}</button></div>
+      </form>
+    </details>
+  {% endif %}
+</section>

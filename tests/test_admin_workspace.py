@@ -26,18 +26,15 @@ from pyracast.orchestration.models import DispatcherStatus
 from pyracast.plants.models import Plant, PlantSubmission
 from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.platform_admin.read_models import (
-    MEAN_EARTH_RADIUS_KM,
-    distance_km,
-    operations_context,
-    overview_context,
+from pyracast.platform_admin.activity import recent_activity_context
+from pyracast.platform_admin.first_page import overview_context
+from pyracast.platform_admin.operations_page import operations_context, recent_work_context
+from pyracast.platform_admin.plant_list import (
     plant_list_context,
-    recent_activity_context,
-    recent_work_context,
-    review_context,
     summarize_plant,
     workspace_regions,
 )
+from pyracast.platform_admin.review import MEAN_EARTH_RADIUS_KM, distance_km, review_context
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from pyracast.regions.operations import request_location_change
 from pyracast.regions.review import set_review_status
@@ -813,7 +810,7 @@ def test_the_console_shows_an_action_of_a_later_version_by_its_own_name(
     system = make_system()
     client, _operator = verified_admin()
     earlier = models.TextChoices("AuditAction", "REGION_RESUBMITTED")
-    monkeypatch.setattr("pyracast.platform_admin.read_models.AuditAction", earlier)
+    monkeypatch.setattr("pyracast.platform_admin.activity.AuditAction", earlier)
 
     page = client.get(reverse("admin:workspace_plant", args=(system.region.pk,)))
     assert page.status_code == 200
