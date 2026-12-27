@@ -72,7 +72,7 @@ DGP (Dengeleme Güç Piyasası), TEİAŞ'ın üretimle tüketimi gerçek zamanda
 
 ## Arıza kaçta DBP'de olmalı? {% #dbp %}
 
-EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklama yükümlülüğü {from:dbp.reportWindow} tarihinde başlar. Arıza veya bakım kaynaklı güç değişimini en geç {rule:dbp.reportWindow@2027-01-01} içinde açıklayın. **Arıza 10:15'teyse en geç 11:15.**
+EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklama yükümlülüğü {from:dbp.reportWindow} tarihinde başlar. Arıza veya bakım kaynaklı güç değişimini en geç {rule:dbp.reportWindow@2027-01-01} içinde açıklayın. Süre olay anında başlar: **arıza 10:15'teyse en geç 11:15.** Değişiklikleri gecikmeden güncelleyin.
 
 - Henüz kamuya açıklanmamış değişim tesiste {rule:dbp.plantThreshold@2027-01-01}, portföyde {rule:dbp.portfolioThreshold@2027-01-01} veya üzerindeyse açıklama gerekir.
 - Fiyatları önemli ölçüde etkileyebilecekse daha küçük değişimi de açıklayın.
@@ -82,7 +82,7 @@ EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklama yükümlülüğü {from:dbp
 
 Santraliniz bir toplayıcının portföyündeyse bir saati beklemeyin: dâhilî bilgiyi derhâl toplayıcınıza bildirin. Açıklamayı toplayıcı yapar.
 
-Açıklamadan enerji veya çevre ürünlerinde emir vermeyin, değiştirmeyin ya da iptal etmeyin.
+Dâhilî bilgiyi açıklamadan enerji veya çevre ürünlerinde işlem yapmayın, emir değiştirmeyin ya da iptal etmeyin.
 
 {% source rule="dbp.reportWindow" /%}
 {% source rule="dbp.plantThreshold" /%}

@@ -64,9 +64,9 @@ Enerji dengesizliği, bir saatteki net üretiminiz ile net satışınız arasın
 
 ## Eksik ve fazla üretim hangi fiyattan uzlaşır? {% #nasil-hesaplanir %}
 
-**Eksik üretimi** piyasa takas fiyatı (PTF) ile sistem marjinal fiyatının (SMF) yüksek olanından geri alır, üstüne sistem yönüne göre ek bedel ödersiniz. **Fazla üretime** EPİAŞ düşük olanı kesintiyle öder.
+**Eksik üretimi** piyasa takas fiyatı (PTF) ile sistem marjinal fiyatının (SMF) yüksek olanından geri alır, üstüne sistem yönüne göre ek bedel ödersiniz. **Fazla üretime** EPİAŞ düşük olanı kesintiyle öder. Hesap, satışı PTF'den yaptığınızı varsayar.
 
-2026'nın son iki ayında iki fiyat da {rule:imbalance.lowPriceThreshold@2026-12-31} altındaysa eksiğin hesabı bu eşikten başlar. Yüksek fiyat {rule:market.priceCeiling@2026-12-31} tavanına ulaşırsa önce {rule:imbalance.ceilingStep@2026-12-31} artar. Fiyatlardan biri bile eşiğin altındaysa fazlaya borç yazılır: {rule:imbalance.lowPriceBase@2026-12-31} ve kesinti oranı. Aynı fatura dönemindeki dengesizlik alacaklarınız bu borcu karşılayabilir.
+2026'nın son iki ayında iki fiyat da {rule:imbalance.lowPriceThreshold@2026-12-31} altındaysa eksiğin hesabı bu eşikten başlar. Yüksek fiyat {rule:market.priceCeiling@2026-12-31} tavanına ulaşırsa önce {rule:imbalance.ceilingStep@2026-12-31} artar, ek bedel sonra eklenir. Fiyatlardan biri bile eşiğin altındaysa fazlaya borç yazılır: {rule:imbalance.lowPriceBase@2026-12-31} ve kesinti oranı. Aynı fatura dönemindeki dengesizlik alacaklarınız bu borcu karşılayabilir.
 
 {% source doc="consolidatedDuy" article="madde 109, 110/1–2 ve 111/1–2" /%}
 {% source doc="amendmentDecember2025" article="madde 17" /%}
@@ -78,7 +78,7 @@ Enerji dengesizliği, bir saatteki net üretiminiz ile net satışınız arasın
 
 ## Dengesizlik ile KÜPST arasındaki fark nedir? {% #kupst-farki %}
 
-**Dengesizlik satışa bakar.** Net satışınızla üretiminiz arasındaki farkın tamamı sayılır, tolerans yoktur. **KÜPST plana bakar.** Talimatlarla düzeltilen KGÜP'ten sapmanın yalnız toleransı aşan kısmı sayılır. [Türe göre oranlar](/tr/hesapla/kupst/#oranlar)
+**Dengesizlik satışa bakar.** Net satışınızla üretiminiz arasındaki farkın tamamı sayılır, tolerans yoktur. **KÜPST plana bakar.** Talimatlarla ve varsa frekans hizmetleriyle düzeltilen KGÜP'ten sapmanın, aşağı ya da yukarı, yalnız toleransı aşan kısmı sayılır. [Türe göre oranlar](/tr/hesapla/kupst/#oranlar)
 
 Kesin tutarları EPİAŞ'ın aylık uzlaştırma bildiriminde ayrı ayrı görürsünüz. Bir saatin fazlası başka saatin eksiğini kapatmaz.
 
@@ -92,11 +92,11 @@ Satışı gün içi piyasasında (GİP) teslimden {rule:plan.intradayGateBeforeD
 
 **EPİAŞ → siz.** Dengeden sorumlu taraf sizseniz bedel size yazılır.
 
-**EPİAŞ → grup sorumlusu → siz.** Dengeden sorumlu grupta (DSG) üyelerin ters yönlü farkları birbirini kapatabilir. Sınırı aşan kısım bireysel fiyattan grup sorumlusuna yazılır. KÜPST mahsuplaşmaz.
+**EPİAŞ → grup sorumlusu → siz.** Dengeden sorumlu grupta (DSG) üyelerin ters yönlü farkları birbirini kapatabilir. Alışı ve çekişi olmayan bir GES'te piyasa hacmi, üretim ile net satışın büyük olanıdır. Bu hacme uygulanan grup sınırını aşan kısım bireysel fiyattan grup sorumlusuna yazılır. KÜPST mahsuplaşmaz.
 
 **EPİAŞ → toplayıcı → siz.** Piyasaya karşı toplayıcı sorumludur, DSG'ye giremez. Lisanssız GES kendisi satış yapamaz. Grupta da toplayıcıda da payınızı sözleşmeniz belirler.
 
-**Lisanslı YEKDEM santralinde** planı aşan üretimin desteği kesilebilir: yük atma talimatı gelince veya sistem enerji fazlasındayken fiyat eşiğin altına inince.
+**Lisanslı YEKDEM santralinde** yük atma talimatı gelir veya sistem enerji fazlasındayken PTF ya da SMF eşiğin altına inerse düzeltilmiş planı aşan üretime dikkat edin. PTF, varsa yerli aksam desteği dâhil YEK fiyatının altındaysa bu üretimin desteği kesilebilir. Toplayıcıdaki lisanslı santraller de kapsamdadır.
 
 {% source doc="consolidatedDuy" article="madde 20/4–5 ve 111/3–5" /%}
 {% source rule="imbalance.groupLimit" /%}
@@ -109,11 +109,11 @@ Satışı gün içi piyasasında (GİP) teslimden {rule:plan.intradayGateBeforeD
 | Kural               | 2026                                          | 2027                                   |
 | ------------------- | --------------------------------------------- | -------------------------------------- |
 | Genel DSG sınırı    | {rule:imbalance.groupLimit@2026-12-31}        | {rule:imbalance.groupLimit@2027-01-01} |
-| Eksik üretim tabanı | {rule:imbalance.lowPriceThreshold@2026-12-31} | Yok                                    |
-| Ucuz saatte fazlaya | Borç                                          | Yok                                    |
-| Tavanda ek artış    | {rule:imbalance.ceilingStep@2026-12-31}       | Yok                                    |
+| Eksik üretim tabanı | {rule:imbalance.lowPriceThreshold@2026-12-31} | Metinde yok                            |
+| Ucuz saatte fazlaya | Borç                                          | Metinde yok                            |
+| Tavanda ek artış    | {rule:imbalance.ceilingStep@2026-12-31}       | Metinde yok                            |
 
-DSG sınırı kesinleşti (RG 33451). Diğer satırlar yayımlanan 2027 metnindendir (RG 32789). EPDK'nın sonraki kararı eşiği hâlâ andığı için uç fiyatlarda sonuç değişebilir. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
+DSG sınırı kesinleşti (RG 33451). Diğer satırlar kesinleşmedi; yayımlanan 2027 metnine göredir (RG 32789). EPDK'nın sonraki kararı eşiği hâlâ andığı için uç fiyatlarda sonuç değişebilir. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
 
 {% source doc="groupLimit2026Decision" article="13869 sayılı karar" /%}
 {% source doc="groupLimit2027Decision" article="15046 sayılı karar" /%}

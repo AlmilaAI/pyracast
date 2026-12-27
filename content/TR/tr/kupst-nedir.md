@@ -65,6 +65,8 @@ Bir saatin fazlası diğerinin eksiğini kapatmaz. KÜPST dengeden sorumlu grup 
 
 Lisanslı santralleri tek dengeleme biriminde toplayan toplayıcıda tolerans, işletmedeki elektriksel kurulu güçle ağırlıklandırılır. Katsayı {rule:kupst.coefficient.aggregatorGroup}, arızalar artırmaz. Arıza kayıtlarınızı PYS'de görürsünüz.
 
+**Depolamalı GES,** depolama taahhüdüyle kurulan santraldir. Mevcut santralde depolama şartıyla kapasite artırdıysanız yalnız yeni ünitelerin plan ve üretimini girin. **Lisanssız GES:** ürettiği elektriğin tamamını şebekeye vermeden aynı ölçüm noktasında kullanan (Lisanssız Elektrik Üretim Yönetmeliği madde 5/1 (ç)) ile aynı maddenin (d) ve (e) bentlerindeki tesisler muaftır.
+
 {% source doc="deviationDecision" article="madde 1/3 ve 2-5, LÜY 5/1 (ç), (d), (e)" /%}
 
 ## Aynı eksik, iki kalem: KÜPST ve dengesizlik {% #iki-kalem %}
