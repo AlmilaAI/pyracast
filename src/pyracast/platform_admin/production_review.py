@@ -186,7 +186,7 @@ def _imported_text(days: list[date]) -> str:
     ) % {"count": len(days), "last": date_format(days[-1], "j M Y")}
 
 
-def _unread_text(plant: Plant, now: datetime) -> str:
+def _unread_text(plant: Plant) -> str:
     """The days EPİAŞ answered for with values that could not be used."""
     return ", ".join(
         date_format(first, "j M Y")
@@ -664,7 +664,7 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
         pending_replacement_data=pending_data,
         recovery=recovery,
         imported=_imported_text(_imported_days(plant)),
-        unread=_unread_text(plant, now),
+        unread=_unread_text(plant),
         contradiction=hold,
         notice=notice,
         can_recheck=can_recheck,
