@@ -1302,11 +1302,11 @@ def _refresh_days(
     retry = ""
     # Publish the bid before work on another day can fail or exhaust the lease.
     for day in sorted(plan.pending, key=lambda d: (d == today, d)):
-        refused = refusal(lease.configuration, lease.capacity, lease.facts, region, day)
-        if refused:
-            reason = refused
-            continue
         try:
+            refused = refusal(lease.configuration, lease.capacity, lease.facts, region, day)
+            if refused:
+                reason = refused
+                continue
             result = _compute_refresh(lease, site, plan, elapsed, day, shared)
             with transaction.atomic():
                 if not (current := lease.current(result.weather_ids)):
@@ -1316,7 +1316,11 @@ def _refresh_days(
                 if result.rows:
                     published = True
                     job.save(update_fields=("check_retry",))
-        except ComputationError:
+        except (ComputationError, ValueError) as error:
+            if isinstance(error, ValueError):
+                log_failure(
+                    logger, "refresh_method_inputs_failed", error, plant_id=lease.facts.plant_id
+                )
             retry = "method_error"
         except WeatherChangedError:
             retry = "weather_withdrawn"

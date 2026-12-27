@@ -31,6 +31,7 @@ from pyracast.hosted_weather.models import (
     HostedRunWithdrawal,
     WithdrawalReplacementState,
 )
+from pyracast.incidents.models import OutageEffect, PlantIncident
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection, MeterEdition
@@ -38,8 +39,10 @@ from pyracast.metering.periods import withdraw_meter_edition
 from pyracast.method_forecasts import runtime as method_runtime
 from pyracast.method_forecasts import scheduler
 from pyracast.method_forecasts.capacity_save import save_capacity
+from pyracast.method_forecasts.forecast_update_impact import incident_impact_for_write
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import _claim_state, deliver_forecast_update
+from pyracast.method_forecasts.forecast_update_scope import recorded_meter_window_end
 from pyracast.method_forecasts.gate import target_candidates
 from pyracast.method_forecasts.inputs import prepare, recorded_call, recorded_inputs_match
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
@@ -74,6 +77,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.regions.models import Region
+from pyracast.stored_data import DamagedStoredDataError
 from pyracast.update_clock import morning_of
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
@@ -1603,6 +1607,26 @@ def test_night_uses_the_evenings_training_and_only_renews_the_open_day(
         earlier["provenance"].update(slot_at=start.isoformat(), issued_at=start.isoformat())
         assert after.payloads[interval] == earlier
     assert recorded_inputs_match(after, recorded_call(after).prepare())
+    window_end = recorded_meter_window_end(
+        after.reference_at, after.inputs, (TOMORROW,), plant.region.timezone
+    )
+    assert window_end == recorded_call(after).window.end == recorded_call(before).window.end
+    yesterday, midnight = local_day_bounds(TODAY, plant.region.timezone)
+    stop = PlantIncident(
+        plant=plant,
+        declared_configuration=after.configuration,
+        kind="inverter",
+        title="Stopped yesterday",
+        starts_at=yesterday + 10 * HOUR,
+        ends_at=midnight - HOUR,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+    )
+    impact = incident_impact_for_write(plant, stop, start)
+    assert not impact.updates(TOMORROW)
+    stop.starts_at -= DAY
+    stop.ends_at = midnight - DAY - HOUR
+    assert incident_impact_for_write(plant, stop, start).updates(TOMORROW)
     old, new = (recorded_call(issue).prepare().inputs for issue in (before, after))
     assert old.history
     assert old.history == new.history
@@ -1755,6 +1779,9 @@ def test_the_night_yields_to_the_morning_and_the_nine_oclock_mail(
     _dawn(stop - 3 * MINUTE)
     assert _dispatch_method(stop - MINUTE, monkeypatch) == 1
     _, job = _refresh_jobs(plant)
+    assert day_refresh_state(plant, TOMORROW, REFERENCE, stop - MINUTE) == "calculating"
+    for at in (stop, stop + 5 * MINUTE, morning - SECOND):
+        assert day_refresh_state(plant, TOMORROW, REFERENCE, at) == "none"
     assert not _dispatch_method(stop, monkeypatch)
     assert not deliver_method_issue(job.pk)
     for pk in enqueue_due(stop):
@@ -1881,24 +1908,28 @@ def test_a_missing_direction_from_tomorrow_does_not_refuse_today(
     assert renewed.capacity_id == capacity.pk
 
 
-def test_todays_calculation_failure_keeps_tomorrows_finished_bid(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+@pytest.mark.parametrize("damaged_tomorrow", [False, True])
+def test_a_failed_day_keeps_the_other_days_forecast(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, damaged_tomorrow: bool
 ) -> None:
     _, plant = _setup_morning(monkeypatch, settings, late_today=True)
     _keep_at(morning_run(TODAY), bid_run(TOMORROW), at=BID_TIME)
     assert _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch) == 1
     (job,) = _refresh_jobs(plant)
 
-    def fail_today(*args: object, **kwargs: object) -> object:
-        if kwargs["target_days"] == (TODAY,):
+    def fail_one(*args: object, **kwargs: object) -> object:
+        if damaged_tomorrow and kwargs["target_days"] == (TOMORROW,):
+            raise DamagedStoredDataError("capacity", plant.pk, "ValueError")
+        if not damaged_tomorrow and kwargs["target_days"] == (TODAY,):
             raise method_runtime.ComputationError
         return prepare(*args, **kwargs)  # type: ignore[arg-type]
 
-    with patch.object(method_runtime, "prepare", side_effect=fail_today):
+    with patch.object(method_runtime, "prepare", side_effect=fail_one):
         assert deliver_method_issue(job.pk)
     job.refresh_from_db()
     assert job.status == SlotStatus.RETRY
-    assert [len(_day_issues(plant, day)) for day in (TODAY, TOMORROW)] == [1, 2]
+    expected = [2, 1] if damaged_tomorrow else [1, 2]
+    assert [len(_day_issues(plant, day)) for day in (TODAY, TOMORROW)] == expected
     monkeypatch.setattr(timezone, "now", lambda: job.available_at)
     assert deliver_method_issue(job.pk)
     assert [len(_day_issues(plant, day)) for day in (TODAY, TOMORROW)] == [2, 2]

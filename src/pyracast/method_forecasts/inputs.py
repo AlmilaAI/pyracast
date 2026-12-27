@@ -460,6 +460,11 @@ class SharedWork:
         return [self._weather[pk] for pk in wanted if pk in self._weather]
 
 
+def meter_window_end(slot: datetime, zone: str, *, has_meter_cutoff: bool) -> datetime:
+    start, end = local_day_bounds(slot_day(morning_reference(slot), zone), zone)
+    return start if has_meter_cutoff else end
+
+
 def meter_window(
     site: WeatherSite, meter_known_by: datetime | None, *, rows: Sequence[Row] | None = None
 ) -> MeterWindow:
@@ -467,10 +472,8 @@ def meter_window(
     start, _ = local_day_bounds(
         history_start(site.facts.history_from, site.capacity, rows=rows), zone
     )
-    slot_start, slot_end = local_day_bounds(slot_day(morning_reference(site.slot), zone), zone)
-    if meter_known_by is None:
-        return MeterWindow(start, slot_end, site.slot)
-    return MeterWindow(start, slot_start, meter_known_by)
+    end = meter_window_end(site.slot, zone, has_meter_cutoff=meter_known_by is not None)
+    return MeterWindow(start, end, meter_known_by or site.slot)
 
 
 def _outages_read(
