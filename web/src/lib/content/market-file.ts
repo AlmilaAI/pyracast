@@ -95,7 +95,7 @@ export function marketRates(input: unknown): MarketRuleBook {
     }
     const rules: MarketRuleBook = {};
     for (const [code, dates] of lines) {
-        const days = [...dates.keys()].sort();
+        const days = [...dates.keys()].sort((a, b) => a.localeCompare(b));
         const [first, ...rest] = days.flatMap((date, index) => {
             const row = dates.get(date);
             const next = days[index + 1];

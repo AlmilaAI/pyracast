@@ -3,7 +3,7 @@
 .rates .btn{justify-self:start}
 .rate-actions,.rate-alert,.rate-pair,.rate-entry,.rates .rate-end{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
 .rate-alert,.rate-pair{justify-content:space-between}
-.rate-alert{padding:1rem 1.25rem;background:#fff1d9;border:1px solid #f5cf90;border-radius:.8rem}
+.rate-alert{padding:1rem 1.25rem;background:var(--amber-65);border:1px solid var(--amber-220);border-radius:.8rem}
 .rates small,.rate-head,.rates .rate-end{display:block;color:var(--muted);font-size:.875rem}
 .rate-head{font-weight:600}
 .rate-line,.rate-input,.rate-fields{display:grid;grid-template-columns:1.15fr .85fr .85fr 1.6fr;gap:1rem;align-items:center;overflow-wrap:anywhere}

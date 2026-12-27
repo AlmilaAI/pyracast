@@ -28,6 +28,7 @@ x-process: &process
     PGHOST: postgres
     PGPORT: "5432"
     PGDATABASE: pyracast
+    PYRACAST_MARKET_RULES_DIR: /market-rules
     # PID 1 (docker-init) holds the container stream; `exec` commands log there too.
     PYRACAST_SECURITY_LOG_PATH: /proc/1/fd/1
   networks: [application]
@@ -135,9 +136,6 @@ services:
     <<: *process
     volumes:
       - ${DATA_ROOT:-/var/lib/pyracast}/market-rules:/market-rules:ro
-    environment:
-      <<: *application-environment
-      PYRACAST_MARKET_RULES_DIR: /market-rules
     # Blocking removes Docker's dropping ring buffer for the security lines; the gcplogs client
     # can still drop entries when its own buffer overflows.
     logging:
@@ -232,9 +230,6 @@ services:
     <<: *process
     volumes:
       - ${DATA_ROOT:-/var/lib/pyracast}/market-rules:/market-rules:rw
-    environment:
-      <<: *application-environment
-      PYRACAST_MARKET_RULES_DIR: /market-rules
     command: [pyracast, dispatch, --loop, --poll-seconds, "30", --heartbeat-file, /tmp/dispatcher-heartbeat]
     stop_grace_period: 660s
     mem_limit: 384m

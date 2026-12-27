@@ -5,6 +5,8 @@ from decimal import Decimal
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from django.conf import settings
+
 from pyracast.market_rules.catalog import RULES
 from pyracast.market_rules.register import Entry, active, history, revision
 
@@ -28,7 +30,7 @@ def public_decision(entry: Entry) -> dict[str, object]:
 
 
 def destination() -> Path | None:
-    root = os.environ.get("PYRACAST_MARKET_RULES_DIR")
+    root = settings.PYRACAST_MARKET_RULES_DIR
     return Path(root) / "TR.json" if root else None
 
 

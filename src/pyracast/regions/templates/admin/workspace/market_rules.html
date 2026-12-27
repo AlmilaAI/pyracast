@@ -70,7 +70,7 @@
         <div class="rate-input">
           <div class="field">{{ field.label_tag }}<small>{% translate "Now" %} · {{ now }}</small>{% if code == "imbalance.groupLimit" %}<small>{% translate "Only used by the public calculator." %}</small>{% endif %}</div>
           <div><div class="rate-entry field">{{ field }} {{ unit }}</div>{{ field.errors }}</div>
-          <label class="rate-end">{{ end }} {{ end.label }}</label>
+          <label class="rate-end" for="{{ end.id_for_label }}">{{ end }} {{ end.label }}</label>
         </div>
       {% endfor %}
     </section>

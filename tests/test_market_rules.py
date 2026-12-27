@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from django.apps import apps
+from django.conf import settings
 from django.core.management import CommandError, call_command
 from django.db import DatabaseError, connection, connections, transaction
 from django.test import Client
@@ -88,7 +89,7 @@ def test_seed_and_daily_costs(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_publication_is_private_atomic_and_recovers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("PYRACAST_MARKET_RULES_DIR", str(tmp_path))
+    monkeypatch.setattr(settings, "PYRACAST_MARKET_RULES_DIR", str(tmp_path))
     file = tmp_path / "TR.json"
     publish()
     snapshot = json.loads(file.read_text())
@@ -295,10 +296,10 @@ def test_simultaneous_confirmation_only_appends_once() -> None:
 def test_launch_rebuilds_a_damaged_export_and_refuses_an_empty_register(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("PYRACAST_MARKET_RULES_DIR", raising=False)
+    monkeypatch.setattr(settings, "PYRACAST_MARKET_RULES_DIR", "")
     with pytest.raises(CommandError, match="PYRACAST_MARKET_RULES_DIR"):
         call_command("publish_market_rules")
-    monkeypatch.setenv("PYRACAST_MARKET_RULES_DIR", str(tmp_path))
+    monkeypatch.setattr(settings, "PYRACAST_MARKET_RULES_DIR", str(tmp_path))
     call_command("publish_market_rules")
     path = reverse("admin:workspace_market_rules")
     client, _ = verified_admin()
