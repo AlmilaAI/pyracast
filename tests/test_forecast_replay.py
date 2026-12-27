@@ -1773,3 +1773,60 @@ def test_an_issued_partial_meter_selection_replays_after_the_full_day_arrives(
     rows, _ = select_plant_meter(replay.plant, start, start + DAY, LIVE_SLOT)
     assert len(rows) == 24
     assert all(r.snapshot == full for r in rows)
+
+
+@pytest.mark.parametrize("state", ["whole", "open", "three hours", "several"])
+def test_target_outages_keep_the_issued_figures_and_replay_pins(
+    replay: ReplayPlant, state: str
+) -> None:
+    if state in ("open", "several"):
+        replay.outage(
+            local_hour(FIRST - DAY, 0),
+            None,
+            recorded_at=LIVE_SLOT - HOUR,
+            effect="reduced_capacity",
+            panels_mw=12,
+        )
+    if state in ("three hours", "several"):
+        replay.outage(local_hour(FIRST, 10), local_hour(FIRST, 13), recorded_at=LIVE_SLOT - HOUR)
+    _seed_real_history_for_replay(
+        replay, export_limit_mw=14.0, dc_mw=16.0, use_roof=True, record_version=None
+    )
+    row = replay.issue_on(FIRST)
+    assert row.version == VERSION
+    assert row.inputs["calculation"] == {"corrected": False}
+    assert set(row.inputs["target_runs"]) == set(Member)
+    pins = list(
+        IncidentRevision.objects.filter(incident__plant=replay.plant)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )
+    assert row.inputs["incident_revision_ids"] == pins
+    assert row.diagnostics["method"]["analog_history_hours"] == 823
+    partial = state in ("open", "several")
+    stopped = state in ("three hours", "several")
+    assert len(pins) == int(partial) + int(stopped)
+    assert row.steps is not None
+    assert row.steps[12]["power_mw"] == pytest.approx(
+        2.2221766057671077 if partial else 2.9629021410228105, abs=1e-12
+    )
+    assert row.payloads is not None
+    assert row.outage_scenarios is not None
+    for interval, count in (("60", 24), ("15", 96)):
+        payload = row.payloads[interval]
+        assert len(payload["intervals"]) == count
+        assert payload["energy_mwh"] == pytest.approx(
+            15.748062745175753 if partial else 21.002930486073566, abs=1e-11
+        )
+        scenario = row.outage_scenarios[interval]
+        if stopped:
+            assert scenario["status"] == "planned"
+            for index, step in enumerate(scenario["result"]["intervals"]):
+                power = payload["intervals"][index]["mean_power_mw"]
+                assert step["mean_power_mw"] == (0 if 10 <= index * 24 // count < 13 else power)
+        else:
+            assert scenario is None
+    document = replay.replay_json(
+        FIRST, FIRST, "--records-known-at", (LIVE_SLOT + HOUR).isoformat()
+    )
+    assert document["replay_check"] == {"recorded": 1, "equal": 1, "mismatches": []}

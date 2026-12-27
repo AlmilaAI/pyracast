@@ -34,7 +34,7 @@ from .as_issued_reads import (
     span_truth,
 )
 from .as_issued_scores import CountedIssue, DayEvidence, score_day
-from .computed_day import ComputedDay
+from .computed_day import ComputedDay, hourly_power
 from .inputs import (
     Prepared,
     RecordedCall,
@@ -46,7 +46,7 @@ from .inputs import (
     recorded_inputs_match,
 )
 from .issue import UnknownVersionError
-from .payloads import hourly_power, power_payload, recorded_steps
+from .payloads import power_payload, recorded_steps
 from .replay_hours import ReplayedHours, hourly_report, pair_hours
 from .replay_scores import (
     ArmDay,
