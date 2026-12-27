@@ -2,40 +2,19 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { authUrl } from "@/lib/auth-api";
 import { routes } from "@/lib/routes";
 import { useSessionState } from "@/lib/session-client";
+import {
+    answeredSocialProviders,
+    readSocialProviders,
+} from "@/lib/social-providers";
 import { rememberProviderReturn } from "./provider-return";
-
-type SocialProvider = "google" | "microsoft";
-type SignInOptions = {
-    data?: { socialaccount?: { providers?: { id: string }[] } };
-};
-const READ_TIMEOUT_MS = 10_000;
-
-// Read beside the queue of session requests, so a slow answer never holds a sign-in back. Without
-// cookies: a late answer would otherwise restore the CSRF cookie the sign-in replaced.
-async function readSocialProviders(signal: AbortSignal) {
-    const response = await fetch(authUrl("config"), {
-        cache: "no-store",
-        credentials: "omit",
-        redirect: "error",
-        signal: AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)]),
-    });
-    if (!response.ok)
-        throw new Error(`Sign-in options answered ${response.status}.`);
-    const { data } = (await response.json()) as SignInOptions;
-    return (data?.socialaccount?.providers ?? [])
-        .map(({ id }) => id)
-        .filter(
-            (id): id is SocialProvider => id === "google" || id === "microsoft",
-        );
-}
 
 export function useSocialProviders() {
     const { data, failureCount } = useQuery({
         queryKey: ["socialProviders"],
         queryFn: ({ signal }) => readSocialProviders(signal),
+        initialData: answeredSocialProviders,
         retry: true,
         staleTime: Infinity,
     });

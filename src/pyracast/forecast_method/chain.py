@@ -2,6 +2,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import reduce
+from typing import Self
 
 import numpy as np
 
@@ -90,22 +91,6 @@ def _components_on(light: Components, hours: slice) -> Components:
     return Components(light.ghi[hours], light.dni[hours], light.dhi[hours])
 
 
-def _sky_on(sky: HourSky, hours: slice) -> HourSky:
-    position = sky.position
-    return HourSky(
-        sun.SolarPositions(
-            position.zenith[hours],
-            position.azimuth[hours],
-            position.apparent_zenith[hours],
-            position.apparent_elevation[hours],
-            position.shape_zenith[hours],
-        ),
-        sky.extra[hours],
-        _components_on(sky.clear, hours),
-        _components_on(sky.shaped, hours),
-    )
-
-
 def _weather_on(weather: HourlyWeather, hours: slice) -> HourlyWeather:
     return HourlyWeather(
         weather.starts[hours],
@@ -140,44 +125,56 @@ def _validate_layouts(layouts: Sequence[LayoutInService], hours: int) -> None:
         raise ValueError("Layout spans must tile the hours in order")
 
 
-def _array_power(
-    in_service: ArrayInService, sky: HourSky, weather: HourlyWeather, missing: BoolArray
-) -> ChainMatrices:
-    array = in_service.array
-    plane = irradiance.mount_plane(array.mount, sky.position.apparent_zenith, sky.position.azimuth)
+@dataclass(frozen=True, slots=True)
+class _Span:
+    hours: slice
+    weather: HourlyWeather
+    extra: FloatArray
+    arrays: tuple[tuple[ArrayInService, irradiance.Plane], ...]
 
-    def power(light: Components) -> FloatArray:
-        effective = irradiance.effective_irradiance(plane, light, sky.extra)
-        cell = cell_temperature(weather, effective, array.u_c, array.u_v)
-        mw = in_service.dc_mw[:, None] * effective / 1000 * (1 + array.gamma_pdc * (cell - 25))
-        return np.where(missing[:, None], np.nan, np.maximum(mw, 0))
-
-    return ChainMatrices(power(sky.shaped), power(sky.clear))
-
-
-def _layout_power(
-    layout: LayoutInService, sky: HourSky, weather: HourlyWeather, missing: BoolArray
-) -> ChainMatrices:
-    hours = layout.hours
-    span_sky, span_weather = _sky_on(sky, hours), _weather_on(weather, hours)
-    arrays = [
-        _array_power(array, span_sky, span_weather, missing[hours]) for array in layout.arrays
-    ]
-    return ChainMatrices(
-        reduce(np.add, (matrices.power_mw for matrices in arrays)),
-        reduce(np.add, (matrices.clear_mw for matrices in arrays)),
-    )
+    def power(self, light: Components, missing: BoolArray) -> FloatArray:
+        span = _components_on(light, self.hours)
+        absent = missing[self.hours, None]
+        powers = []
+        for active, plane in self.arrays:
+            array = active.array
+            effective = irradiance.effective_irradiance(plane, span, self.extra)
+            cell = cell_temperature(self.weather, effective, array.u_c, array.u_v)
+            mw = active.dc_mw[:, None] * effective / 1000 * (1 + array.gamma_pdc * (cell - 25))
+            powers.append(np.where(absent, np.nan, np.maximum(mw, 0)))
+        return reduce(np.add, powers)
 
 
-def _joined(spans: list[ChainMatrices]) -> ChainMatrices:
-    if len(spans) == 1:
-        return spans[0]
-    if not spans:
-        return ChainMatrices(np.empty((0, SUB_STEPS)), np.empty((0, SUB_STEPS)))
-    return ChainMatrices(
-        np.concatenate([matrices.power_mw for matrices in spans]),
-        np.concatenate([matrices.clear_mw for matrices in spans]),
-    )
+@dataclass(frozen=True, slots=True)
+class ArrayPower:
+    """The arrays under one sun, at the same air temperature and wind."""
+
+    sky: HourSky
+    spans: tuple[_Span, ...]
+
+    @classmethod
+    def under(
+        cls, layouts: Sequence[LayoutInService], sky: HourSky, weather: HourlyWeather
+    ) -> Self:
+        spans = []
+        for layout in layouts:
+            hours = layout.hours
+            zenith, azimuth = sky.position.apparent_zenith[hours], sky.position.azimuth[hours]
+            arrays = tuple(
+                (active, irradiance.mount_plane(active.array.mount, zenith, azimuth))
+                for active in layout.arrays
+            )
+            spans.append(_Span(hours, _weather_on(weather, hours), sky.extra[hours], arrays))
+        return cls(sky, tuple(spans))
+
+    def clear(self, missing: BoolArray) -> FloatArray:
+        return self.at(self.sky.clear, missing)
+
+    def at(self, light: Components, missing: BoolArray) -> FloatArray:
+        if not self.spans:
+            return np.empty((0, SUB_STEPS))
+        parts = [span.power(light, missing) for span in self.spans]
+        return parts[0] if len(parts) == 1 else np.concatenate(parts)
 
 
 def hourly_chain(
@@ -205,4 +202,5 @@ def hourly_chain(
         | np.isnan(weather.temperature_c)
     )
     sky = hour_sky(site, weather, path)
-    return _joined([_layout_power(layout, sky, weather, missing) for layout in layouts])
+    arrays = ArrayPower.under(layouts, sky, weather)
+    return ChainMatrices(arrays.at(sky.shaped, missing), arrays.clear(missing))

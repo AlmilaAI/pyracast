@@ -52,8 +52,8 @@ from .slots import open_method_slots
 LIVE_WORK_LOOKAHEAD = ACTORS["compute_retrospective_unit"].longest_run
 _LIVE_HIT = 1
 _PROJECTION_HIT = 2
-# Judging one reading loads its values, so a question judges the newest and leaves a backlog.
-READINGS_JUDGED = 20
+# Judging loads a reading's values, so these go first; what covers yesterday, always urgent, leads.
+READINGS_JUDGED_FIRST = 20
 # A no stands this long from its question, so a slow answer does not delay live work, and at least a
 # second from its answer, so a slow question is not repeated by everybody.
 QUIET_KEPT = timedelta(seconds=5)
@@ -114,10 +114,15 @@ def _foreground_projection_open(
             "plant__region",
             "requirement",
         )
-        .order_by("-target_date", "pk")[:READINGS_JUDGED]
+        .order_by("-last_day", "pk")
     )
     if not candidates:
         return False
+    if len(candidates) > READINGS_JUDGED_FIRST:
+        first = classify(candidates[:READINGS_JUDGED_FIRST], now)
+        if any(priority.foreground for priority in first.values()):
+            return True
+        candidates = candidates[READINGS_JUDGED_FIRST:]
     return any(priority.foreground for priority in classify(candidates, now).values())
 
 

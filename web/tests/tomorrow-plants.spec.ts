@@ -24,6 +24,7 @@ type Result = NonNullable<Forecast["result"]>;
 
 const TOMORROW = "2026-11-11";
 const BEAT_MS = 30_000;
+const SETTLED_BEAT_MS = 120_000;
 const FILE = "Tomorrow, all plants (Excel)";
 
 function site(id: number, name: string, change: Partial<Site> = {}): Site {
@@ -288,7 +289,7 @@ test("eight plants are read one after the other, and a gap keeps its column in t
     );
     replies.set(18, forecast([1, 2.5]));
     listed.sites = sites.filter(({ id }) => id !== 14);
-    await page.clock.fastForward(BEAT_MS);
+    await page.clock.fastForward(SETTLED_BEAT_MS);
     await expect(line(page, "Fidan")).toHaveText("Tomorrow 3.50 MWh · 09:15");
     await expect(line(page, "Çam")).toHaveText("Tomorrow 4.50 MWh · 15:00");
     expect(reads.slice(8)).toEqual([13, 18]);
@@ -301,7 +302,7 @@ test("eight plants are read one after the other, and a gap keeps its column in t
     );
 
     replies.set(18, 503);
-    await page.clock.fastForward(11 * BEAT_MS);
+    await page.clock.fastForward(3 * SETTLED_BEAT_MS);
     await expect(line(page, "Fidan")).toContainText("Could not refresh.");
     const afterFailedReread = await saved();
     const failedRows = await downloadedRows(afterFailedReread);
@@ -445,7 +446,7 @@ test("without a line the last figure stays with its age, and an answer over five
         /^Yarın 1,00\sMWh · 09:15 Yenilenemedi\. Son yükleme: \d\d:\d\d\.$/,
     );
     replies.set(11, forecast([2]));
-    await page.clock.fastForward(BEAT_MS);
+    await page.clock.fastForward(SETTLED_BEAT_MS);
     await expect(line(page, "East")).toHaveText("Yarın 2,00 MWh · 09:15");
 });
 
@@ -708,7 +709,7 @@ test("all-plants tomorrow Excel stays disabled while a plant updates and marks a
             },
         }),
     );
-    await page.clock.fastForward(BEAT_MS);
+    await page.clock.fastForward(SETTLED_BEAT_MS);
     await expect(button).toBeDisabled();
     await expect(notice).toBeVisible();
     await page.context().setOffline(true);
@@ -757,7 +758,7 @@ for (const language of ["en", "tr"] as const)
         );
 
         replies.set(13, forecast([3]));
-        await page.clock.fastForward(BEAT_MS);
+        await page.clock.fastForward(SETTLED_BEAT_MS);
         await expect(previousLine).toHaveText(
             tr
                 ? "Dosyada 1 santral için önceki tahmin var."
@@ -765,6 +766,6 @@ for (const language of ["en", "tr"] as const)
         );
 
         replies.set(12, forecast([2]));
-        await page.clock.fastForward(BEAT_MS);
+        await page.clock.fastForward(SETTLED_BEAT_MS);
         await expect(previousLine).toHaveCount(0);
     });

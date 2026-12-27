@@ -2,7 +2,7 @@
 import { notifyManager, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { useParams, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import {
     Suspense,
     useCallback,
@@ -14,7 +14,7 @@ import { keys } from "@/lib/api/keys";
 import { cadence, useApiList, useOwner, useRefresh } from "@/lib/api/query";
 import { useNavigate } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
-import { isPlantSection, plantAddress, routes } from "@/lib/routes";
+import { plantAddress, plantSectionOf, routes } from "@/lib/routes";
 import { PlantWorkspace, prepareSection } from "./plant-workspace";
 import { ReviewNotice } from "./review-notice";
 import { Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
@@ -42,10 +42,7 @@ export function PlantSite({
     const canManage = useCanManageWorkspace();
     const label = useLabel();
     const { tenant } = useWorkspace();
-    const params = useParams<{ section?: string }>();
-    const section = isPlantSection(params.section)
-        ? params.section
-        : "forecast";
+    const section = plantSectionOf(usePathname());
     useEffect(() => prepareSection(section), [section]);
     const address = plantAddress(section, useSearchParams());
     const client = useQueryClient();

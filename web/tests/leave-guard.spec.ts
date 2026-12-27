@@ -1434,14 +1434,14 @@ const unavailable = {
     body: "<p>Unavailable</p>",
 };
 
-test("a clean switch to the comparison answered by a server failure loads its document without a question", async ({
+test("a clean switch answered by a server failure loads its document without a question", async ({
     page,
 }) => {
     await page.clock.setFixedTime(now);
     await signIn(page);
     await serveProduction(page, [{ can_edit: true }]);
     await page.route(
-        (url) => url.searchParams.get("view") === "comparison",
+        (url) => url.pathname === "/app/w/1/",
         (route) =>
             route.request().headers()["rsc"]
                 ? route.fulfill(unavailable)
@@ -1450,9 +1450,11 @@ test("a clean switch to the comparison answered by a server failure loads its do
     await openPlant(page, "Production");
     await markDocument(page);
     const asked = questions(page);
-    await page.getByRole("button", { name: "Comparison", exact: true }).click();
+    await page
+        .getByRole("button", { name: "← All plants", exact: true })
+        .click();
     await expectReloaded(page);
-    await expect(page).toHaveURL(/view=comparison/);
+    await expect(page).toHaveURL(/\/app\/w\/1\/$/);
     expect(asked).toEqual([]);
 });
 

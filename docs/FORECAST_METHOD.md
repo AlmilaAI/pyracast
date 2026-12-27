@@ -7,8 +7,10 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 ## Conventions
 - The method is a pure calculation: it imports no other part of Pyracast, reads no clock and gives the same
   result for the same inputs. A change to a released method registers a new version in
-  `pyracast.forecast_method.method.VERSIONS`; past issues keep theirs. A version
-  under evaluation goes in `pyracast.forecast_method.candidates.CANDIDATES`, which only the replay imports.
+  `pyracast.forecast_method.method.VERSIONS`; past issues keep theirs.
+  A change that leaves every figure bit for bit equal registers no version.
+  A version under evaluation goes in `pyracast.forecast_method.candidates.CANDIDATES`, which only the
+  replay imports.
 - It computes the plant's declared arrays (`pyracast.forecast_method.contract.PanelArray`), fixed or on a
   horizontal single axis, in dated layouts (`pyracast.forecast_method.contract.DatedLayout`).
   `open-blend-v4` stays registered to replay recorded issues, as do `open-blend-v3` and `open-blend-v2` (single

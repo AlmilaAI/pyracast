@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
     calculatedAfterwardsRange,
     comparedQuarterHours,
+    comparisonForecastTotal,
     provisionalRange,
     type ComparisonDayData,
 } from "../src/features/forecast/comparison-figures";
@@ -170,4 +171,26 @@ test("an hour with a curtailed quarter keeps its production and has no error", (
         outage: false,
         scored: false,
     });
+});
+
+test("comparisonForecastTotal sums in whole watt-hours and returns null when empty or missing a value", () => {
+    expect(comparisonForecastTotal([])).toBeNull();
+    expect(
+        comparisonForecastTotal([
+            { forecast_energy_mwh: 0.1 },
+            { forecast_energy_mwh: 0.2 },
+        ]),
+    ).toBe(0.3);
+    expect(
+        comparisonForecastTotal([
+            { forecast_energy_mwh: 0 },
+            { forecast_energy_mwh: 0 },
+        ]),
+    ).toBe(0);
+    expect(
+        comparisonForecastTotal([
+            { forecast_energy_mwh: 1.5 },
+            { forecast_energy_mwh: null },
+        ]),
+    ).toBeNull();
 });

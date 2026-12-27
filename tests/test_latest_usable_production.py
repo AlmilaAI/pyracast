@@ -14,6 +14,7 @@ from pyracast.forecast_method.contract import Member
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.local_time import local_day_bounds
+from pyracast.method_forecasts import issue_basis
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.plants.models import (
@@ -33,6 +34,7 @@ from tests.support.forecast_replay import (
 )
 from tests.support.hosted_weather import seed_hosted_runs
 from tests.support.method_issues import LIVE_SLOT
+from tests.support.production_changes import edit, revert_token, write
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -383,6 +385,135 @@ def test_single_run_target_day_legacy_and_edge_cases_for_latest_usable_productio
     assert (
         latest_usable_production_day(empty_issue, rows=capacity_rows(empty_issue.capacity)) is None
     )
+
+
+def _count_weather_queries(
+    run: Callable[[], tuple[int, dict[str, Any]]],
+) -> tuple[int, dict[str, Any], int]:
+    weather_queries = 0
+
+    def watch(
+        execute: Callable[..., Any],
+        sql: str,
+        params: Any,
+        many: bool,
+        context: dict[str, Any],
+    ) -> Any:
+        nonlocal weather_queries
+        if "hosted_weather_hostedrun" in sql:
+            weather_queries += 1
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(watch):
+        status, payload = run()
+    return status, payload, weather_queries
+
+
+def test_kept_day_is_what_a_new_calculation_gives_after_readings_change(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    rp = replay_plant(monkeypatch, settings)
+    rp.register()
+    fixed_history(date(2026, 11, 20), 8)
+    before_slot = LIVE_SLOT - timedelta(hours=2)
+    rp.at(before_slot)
+
+    rp.meters(date(2026, 11, 23), kind="realtime_generation", value="18", collected_at=before_slot)
+    corrected_slots = tuple(local_hour(date(2026, 11, 24), hour) for hour in (9, 10, 11, 12))
+    corrected_ids = write(
+        rp.system,
+        rp.plant,
+        [edit(slot, Decimal("15.0")) for slot in corrected_slots],
+    )["ids"]
+    withdrawn_slots = tuple(local_hour(date(2026, 11, 25), hour) for hour in (9, 10, 11, 12))
+    withdrawn_ids = write(
+        rp.system,
+        rp.plant,
+        [edit(slot, Decimal("16.0")) for slot in withdrawn_slots],
+    )["ids"]
+
+    rp.morning(LIVE_SLOT)
+
+    rp.at(LIVE_SLOT + timedelta(hours=1))
+    status, first_days, first_weather_queries = _count_weather_queries(
+        lambda: _api_get(rp, "days/")
+    )
+    assert status == 200
+    assert first_weather_queries > 0
+    first_latest = {
+        day["date"]: day["forecast_basis"]["latest_usable_production_day"]
+        for day in first_days["forecast"]
+        if day["forecast_basis"] is not None
+    }
+    assert first_latest[FIRST.isoformat()] == "2026-11-25"
+
+    # After the first read: withdraw 2026-11-25 manual readings, correct 2026-11-24 manual readings,
+    # add late manual readings on 2026-11-26, and land better settlement snapshots late.
+    after_read = LIVE_SLOT + timedelta(hours=2)
+    rp.at(after_read)
+    write(
+        rp.system,
+        rp.plant,
+        [
+            edit(
+                slot,
+                revision_id=rev,
+                action="revert",
+                expected_revert_token=revert_token(rp.plant, slot),
+            )
+            for slot, rev in zip(withdrawn_slots, withdrawn_ids, strict=True)
+        ],
+    )
+    write(
+        rp.system,
+        rp.plant,
+        [
+            edit(slot, Decimal("18.5"), revision_id=rev)
+            for slot, rev in zip(corrected_slots, corrected_ids, strict=True)
+        ],
+    )
+    write(
+        rp.system,
+        rp.plant,
+        [edit(local_hour(date(2026, 11, 26), hour), Decimal("17.0")) for hour in (9, 10, 11, 12)],
+    )
+    rp.meters(date(2026, 11, 23), kind="settlement_injection", value="20", collected_at=after_read)
+    rp.meters(date(2026, 11, 26), kind="settlement_injection", value="21", collected_at=after_read)
+
+    status, cached_days, cached_weather_queries = _count_weather_queries(
+        lambda: _api_get(rp, "days/")
+    )
+    assert status == 200
+    assert cached_weather_queries == 0
+    assert cached_days["forecast"] == first_days["forecast"]
+
+    issue_basis._latest_days.clear()
+    status, recalculated_days, recalc_weather_queries = _count_weather_queries(
+        lambda: _api_get(rp, "days/")
+    )
+    assert status == 200
+    assert recalc_weather_queries > 0
+    assert recalculated_days["forecast"] == first_days["forecast"]
+
+
+def test_kept_days_stop_at_their_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    rp = replay_plant(monkeypatch, settings)
+    rp.register()
+    fixed_history(date(2026, 11, 20), 8)
+    rp.meters(date(2026, 11, 25), kind="realtime_generation", value="20")
+    rp.morning(LIVE_SLOT)
+    rp.at(LIVE_SLOT + timedelta(hours=1))
+    monkeypatch.setattr(issue_basis, "_KEPT_LATEST_DAYS", 2)
+
+    status, days = _api_get(rp, "days/")
+
+    assert status == 200
+    assert sum(day["forecast_basis"] is not None for day in days["forecast"]) > 2
+    assert len(issue_basis._latest_days) == 2
 
 
 def test_saved_days_read_bounds_queries_and_rows_with_year_of_quarter_hour_production(

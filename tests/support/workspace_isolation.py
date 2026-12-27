@@ -1365,10 +1365,6 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     (INVITATIONS + "<int:invitation_id>/resend/", "POST"): write(
         INVITATION_SLOTS, no_input, CREATED, INVITATION_UNAVAILABLE
     ),
-    (TENANT + "terms/", "GET"): read(
-        TENANT_SLOTS,
-        OK,
-    ),
     (TENANT + "terms/", "POST"): write(
         TENANT_SLOTS,
         empty_body,

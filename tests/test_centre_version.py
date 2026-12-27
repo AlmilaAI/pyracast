@@ -6,27 +6,34 @@ from datetime import date
 from hashlib import sha256
 from importlib.resources import files
 from typing import Any
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 
-from pyracast.forecast_method import spa
+from pyracast.forecast_method import chain, irradiance, spa
 from pyracast.forecast_method.chain import _MIDPOINT_OFFSETS, sun_path
 from pyracast.forecast_method.contract import (
     SUB_STEPS,
+    DatedFacts,
+    DatedLayout,
     DayForecast,
+    FixedMount,
     FloatArray,
+    HourlyWeather,
     Member,
     MethodInput,
 )
+from pyracast.forecast_method.open_blend import layouts_in_service
 from pyracast.shared_correction import day_net
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
-from pyracast.shared_correction.centre_base import CentreBase
+from pyracast.shared_correction.centre_base import CentreBase, _Recent
 from pyracast.shared_correction.centre_light import (
     CentreWeather,
     HourSky,
     MetOfficeLight,
     ensemble_shares,
+    hours_of,
     light_of_share,
     met_office_light,
 )
@@ -265,6 +272,62 @@ def test_the_american_model_stays_on_days_without_the_other_run(
 
     assert Member.GFS in base.levelled(days.index(gap))
     assert Member.GFS not in base.levelled(days.index(gap + DAY))
+
+
+def test_every_share_gives_the_hourly_chain_with_one_clear_sky_per_array() -> None:
+    inputs = invented_plant((TOMORROW,), 3)
+    first = inputs.plant.facts_by_date[0]
+    tracker = replace(inputs.plant.layouts_by_date[0].arrays[0], dc_share=0.6)
+    east = replace(tracker, dc_share=0.4, mount=FixedMount(25, 90))
+    west = replace(east, mount=FixedMount(35, 270), u_c=15)
+    plant = replace(
+        inputs.plant,
+        facts_by_date=(first, DatedFacts(TOMORROW - 2 * DAY, 83, AC_MW)),
+        layouts_by_date=(
+            DatedLayout(first.first_day, (tracker, east)),
+            DatedLayout(TOMORROW - DAY, (west, tracker)),
+        ),
+    )
+    record = BaseRecord(replace(inputs, plant=plant))
+    world = record.world
+    days = np.array([day for day in world.days if day != TOMORROW - 2 * DAY], "datetime64[s]")
+    sky = HourSky.over(SITE, days)
+    direct = np.linspace(0.01, 0.93, 70 * 21).reshape(70, 21)
+    with (
+        patch.object(irradiance, "mount_plane", wraps=irradiance.mount_plane) as planes,
+        patch.object(
+            irradiance, "effective_irradiance", wraps=irradiance.effective_irradiance
+        ) as effective,
+    ):
+        table, clear = _Recent(record, 0).power_by_share(days, sky, direct)
+
+    air = record.weather[Member.IFS025]
+    hours = hours_of(days)
+    covered = np.isin(world.starts, hours)
+
+    def placed(values: FloatArray) -> FloatArray:
+        result = np.full(len(world.starts), np.nan)
+        result[covered] = values[np.isin(hours, world.starts)]
+        return result
+
+    layouts = layouts_in_service(world, record.layouts)
+    assert len(table) == 28
+    for index, share in enumerate(np.linspace(0, 1.35, 28)):
+        light = light_of_share(np.full(len(hours), share), sky, direct)
+        dni, dhi = sky.beam_and_diffuse(light)
+        weather = HourlyWeather(
+            world.starts,
+            placed(light.total),
+            placed(dni),
+            placed(dhi),
+            air.temperature_c,
+            air.wind_ms,
+        )
+        expected = chain.hourly_chain(SITE, layouts, weather)
+        np.testing.assert_array_equal(table[index], expected.power_mw)
+        np.testing.assert_array_equal(clear, expected.clear_mw)
+    assert planes.call_count == 4
+    assert effective.call_count == 4 * (28 + 1)
 
 
 def test_one_forecast_computes_no_position_of_the_sun_twice(

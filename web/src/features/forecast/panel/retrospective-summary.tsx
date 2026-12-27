@@ -4,26 +4,34 @@ import type { components } from "@/lib/schema";
 import { ExportDownload } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { Tag } from "@/ui/ui";
+import type { PastDayComparison } from "../past-day-comparison";
 import { DayFigureNotice, DayTotals } from "./day-total";
 import { AssumedPlantState } from "./forecast-basis";
 import { ForecastHeading } from "./forecast-summary";
 import { LatestUsableProductionNotice } from "./latest-usable-production";
-import { dayFigure, type RetrospectiveValue } from "./model";
+import { dayFigure, summaryTotals, type RetrospectiveValue } from "./model";
 
 export function RetrospectiveSummary({
     date,
     value,
     rows,
     productionFromFiles = false,
+    pastDay,
 }: {
     date: string;
     value: RetrospectiveValue;
     rows: readonly components["schemas"]["RetrospectiveIntervalOutput"][];
     productionFromFiles?: boolean;
+    pastDay?: PastDayComparison;
 }) {
     const t = useTranslations("Forecast");
     const plant = useExportPlant();
     const figure = dayFigure(value);
+    const { totals, notice } = summaryTotals({
+        figure,
+        estimatedLabel: t("estimated_energy"),
+        pastDay,
+    });
     return (
         <>
             <ForecastHeading
@@ -48,18 +56,7 @@ export function RetrospectiveSummary({
                     </div>
                 }
             />
-            <DayTotals
-                totals={
-                    figure.energy == null
-                        ? []
-                        : [
-                              {
-                                  label: t("estimated_energy"),
-                                  value: figure.energy,
-                              },
-                          ]
-                }
-            >
+            <DayTotals totals={totals}>
                 <Tag tone="neutral">{t("calculated_afterwards")}</Tag>
             </DayTotals>
             {value.assumed_state && (
@@ -75,7 +72,7 @@ export function RetrospectiveSummary({
                 }
                 productionFromFiles={productionFromFiles}
             />
-            <DayFigureNotice {...figure} />
+            <DayFigureNotice {...notice} />
         </>
     );
 }

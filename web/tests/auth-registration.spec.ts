@@ -5,6 +5,8 @@ import {
     adminUser,
     firstAccount,
     mockApi,
+    paged,
+    tenantRow,
 } from "./support/workspace";
 import { allauthErrorBody, errorBody } from "./support/errors";
 
@@ -1238,14 +1240,21 @@ test("a workspace administrator can read and accept the current terms on a phone
     await page.setViewportSize({ width: 390, height: 844 });
     await mockApi(page);
     let version: string | null = "2026-12-26";
+    await page.route("**/api/tenants/", (route) =>
+        route.fulfill({
+            json: paged([
+                tenantRow(
+                    { id: 1, name: "Sunfield Energy", role: "admin" },
+                    { terms_to_accept: version },
+                ),
+            ]),
+        }),
+    );
     await page.route("**/api/tenants/1/terms/", async (route) => {
-        if (route.request().method() === "POST") {
-            expect(route.request().postDataJSON()).toEqual({ version });
-            version = null;
-            await route.fulfill({ status: 204 });
-        } else {
-            await route.fulfill({ json: { version } });
-        }
+        expect(route.request().method()).toBe("POST");
+        expect(route.request().postDataJSON()).toEqual({ version });
+        version = null;
+        await route.fulfill({ status: 204 });
     });
     await page.goto("/app/w/1/");
     const notice = page.getByRole("region", {

@@ -122,6 +122,7 @@ def test_signup_requires_verification_before_tenant_access() -> None:
             "pending_review_count": 0,
             "unread_outcome_count": 0,
             "support_changed_at": None,
+            "terms_to_accept": None,
         }
     ]
     assert client.get(f"/api/tenants/{other.pk}/sites/").status_code == 403

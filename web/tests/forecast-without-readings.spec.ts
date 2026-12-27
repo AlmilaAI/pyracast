@@ -133,7 +133,7 @@ for (const [language, line, download] of [
         await fitsThePhone(page);
 
         readings = true;
-        await page.clock.runFor(30_000);
+        await page.clock.runFor(120_000);
         await expect(notice).toHaveCount(0);
         await expect(total).toHaveText(shown!);
     });

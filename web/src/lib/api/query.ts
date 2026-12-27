@@ -26,6 +26,7 @@ export const cadence = {
     live: 30_000,
     steady: 60_000,
     background: 120_000,
+    slow: 300_000,
 } as const;
 
 // A list read over several pages polls that many times less often, so its request rate stays one per period.

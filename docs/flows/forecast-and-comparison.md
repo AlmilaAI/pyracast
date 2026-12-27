@@ -20,7 +20,7 @@
   selection (`past_days` in `src/pyracast/plants/issue_choice.py`): only
   the [morning's](forecast-issuance.md) day-before forecasts (slot date `>= D − 1` in plant time, before first
   daylight) covering every scored interval at the day's resolution compete, ranked by smallest absolute energy error sum (1 Wh precision; newest wins
-  ties; no older-forecast fallback; manual reads offer later rounds too).
+  ties; no older-forecast fallback; manual reads offer later rounds too). The automatic view of a past day on Forecast shows Comparison's hours and totals them; chosen and as-issued versions keep their own table.
 - Past plan days (`Europe/Istanbul`, licensed on `D` or covered by an official KGÜP link span on `D`;
   `src/pyracast/plants/plan_source.py`) compare hourly, using only day-before forecasts whose update time and
   committed version precede 15:30 on D−1, without fallback (Comparison reports `no_forecast_before_1530`;

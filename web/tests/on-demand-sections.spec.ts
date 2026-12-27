@@ -396,75 +396,6 @@ async function routeTurkishSession(page: Page, account: AccountState) {
     );
 }
 
-test("loading the terms notice leaves the email change ready to submit", async ({
-    page,
-}) => {
-    await mockApi(page);
-    await page.route("**/api/auth/browser/v1/account/authenticators", (route) =>
-        route.fulfill({
-            json: {
-                status: 200,
-                data: [{ type: "totp" }, { type: "recovery_codes" }],
-            },
-        }),
-    );
-    const workspaces = Promise.withResolvers<void>();
-    await page.route("**/api/tenants/", async (route) => {
-        await workspaces.promise;
-        await route.fallback();
-    });
-    await page.route("**/api/auth/browser/v1/account/email", (route) => {
-        if (route.request().method() === "GET") return route.fallback();
-        expect(route.request().postDataJSON()).toEqual({
-            email: "new@example.test",
-        });
-        return route.fulfill({
-            status: 401,
-            json: {
-                status: 401,
-                meta: { is_authenticated: true },
-                data: {
-                    flows: [
-                        {
-                            id: "mfa_reauthenticate",
-                            types: ["totp", "recovery_codes"],
-                        },
-                    ],
-                },
-            },
-        });
-    });
-    const terms = await interceptScript(
-        page,
-        readingTexts("TermsNotice"),
-        "held",
-    );
-    try {
-        await page.goto("/app/account/", { waitUntil: "commit" });
-        const change = page.locator("details").filter({
-            has: page.getByText("Change email", { exact: true }),
-        });
-        await change.getByText("Change email", { exact: true }).click();
-        const address = change.getByLabel("New email address");
-        await address.focus();
-        await expect(address).toBeFocused();
-        workspaces.resolve();
-        await terms.reached;
-        await expect(
-            page.getByRole("button", { name: "Members", exact: true }),
-        ).toBeVisible();
-        await expect(address).toBeFocused();
-        await page.keyboard.insertText("new@example.test");
-        await change.getByRole("button", { name: "Send email code" }).click();
-        await expect(
-            change.getByLabel("Authenticator code or recovery code"),
-        ).toBeVisible();
-    } finally {
-        workspaces.resolve();
-        terms.release();
-    }
-});
-
 test("the plant forecast stays usable while the export dialog loads", async ({
     page,
 }) => {
@@ -1086,4 +1017,147 @@ test("a failed on-demand section stays on the error screen until the reader relo
     await expect(
         page.getByRole("button", { name: "Reload page", exact: true }),
     ).toBeVisible();
+});
+
+test("changing plant tabs uses browser history without a server page, supports back and forward, and still guards unsaved input", async ({
+    page,
+}) => {
+    await openForecast(page);
+    const rscRequests: string[] = [];
+    page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (request.headers().rsc === "1" || url.searchParams.has("_rsc"))
+            rscRequests.push(request.url());
+    });
+    await tab(page, "Production").click();
+    await expect(page).toHaveURL("/app/w/1/plants/11/production/");
+    await expect(tab(page, "Production")).toHaveAttribute(
+        "aria-current",
+        "page",
+    );
+    await tab(page, "Outages").click();
+    await expect(page).toHaveURL("/app/w/1/plants/11/outages/");
+    await expect(
+        page.getByRole("heading", { name: "Outages", exact: true }),
+    ).toBeVisible();
+    await tab(page, "Settings").click();
+    await expect(page).toHaveURL("/app/w/1/plants/11/settings/");
+    await expect(
+        page.getByRole("navigation", { name: "Plant settings" }),
+    ).toBeVisible();
+    expect(rscRequests).toEqual([]);
+
+    await page.goBack();
+    await expect(page).toHaveURL("/app/w/1/plants/11/outages/");
+    await expect(tab(page, "Outages")).toHaveAttribute("aria-current", "page");
+    await expect(
+        page.getByRole("heading", { name: "Outages", exact: true }),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL("/app/w/1/plants/11/production/");
+    await expect(tab(page, "Production")).toHaveAttribute(
+        "aria-current",
+        "page",
+    );
+    await page.goForward();
+    await expect(page).toHaveURL("/app/w/1/plants/11/outages/");
+    await expect(tab(page, "Outages")).toHaveAttribute("aria-current", "page");
+    expect(rscRequests).toEqual([]);
+
+    await page
+        .getByRole("button", { name: "Report outage", exact: true })
+        .click();
+    await page.getByLabel("Title").fill("Unsaved fault");
+    const asked: string[] = [];
+    page.once("dialog", (dialog) => {
+        asked.push(dialog.type());
+        void dialog.dismiss();
+    });
+    await tab(page, "Forecast").click();
+    await expect.poll(() => asked).toEqual(["beforeunload"]);
+    await expect(page).toHaveURL("/app/w/1/plants/11/outages/");
+    await expect(page.getByLabel("Title")).toHaveValue("Unsaved fault");
+});
+
+test("a section chunk that fails while a newer release is served reloads onto that section, and hovering never reloads", async ({
+    page,
+}) => {
+    await openForecast(page);
+    await markDocument(page);
+    let failChunk = true;
+    await page.route("**/app/version/", (route) =>
+        route.fulfill({
+            status: 200,
+            headers: { "Cache-Control": "private, no-store" },
+            json: { build: "next-release-build" },
+        }),
+    );
+    const hoverChunkFailed = Promise.withResolvers<void>();
+    await page.route(chunks, async (route) => {
+        if (!failChunk) return route.fallback();
+        const response = await route.fetch();
+        const body = await response.text();
+        if (readingTexts("Outages")(body)) {
+            hoverChunkFailed.resolve();
+            return route.fulfill({ status: 404, body: "Not found" });
+        }
+        return route.fulfill({ response, body });
+    });
+    await tab(page, "Outages").hover();
+    await hoverChunkFailed.promise;
+    await expect(page).toHaveURL("/app/w/1/plants/11/forecast/");
+    expect(await isMarked(page)).toBe(true);
+
+    page.once("request", (request) => {
+        if (
+            request.isNavigationRequest() &&
+            new URL(request.url()).pathname === "/app/w/1/plants/11/outages/"
+        )
+            failChunk = false;
+    });
+    await page.route("**/app/w/1/plants/11/outages/", (route) => {
+        if (route.request().isNavigationRequest()) failChunk = false;
+        return route.fallback();
+    });
+    await tab(page, "Outages").click();
+    await expect(
+        page.getByRole("heading", { name: "Outages", exact: true }),
+    ).toBeVisible();
+    await expect(page).toHaveURL("/app/w/1/plants/11/outages/");
+    expect(await isMarked(page)).toBe(false);
+});
+
+test("a section left while its release check runs does not reload the screen now open", async ({
+    page,
+}) => {
+    await openForecast(page);
+    await markDocument(page);
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<void>();
+    await page.route("**/app/version/", async (route) => {
+        asked.resolve();
+        await answer.promise;
+        await route.fulfill({
+            status: 200,
+            headers: { "Cache-Control": "private, no-store" },
+            json: { build: "next-release-build" },
+        });
+    });
+    await page.route(chunks, async (route) => {
+        const response = await route.fetch();
+        const body = await response.text();
+        return readingTexts("Outages")(body)
+            ? route.fulfill({ status: 404, body: "Not found" })
+            : route.fulfill({ response, body });
+    });
+    await tab(page, "Outages").click();
+    await asked.promise;
+    await page.goBack();
+    await expect(page).toHaveURL("/app/w/1/plants/11/forecast/");
+    const served = page.waitForResponse("**/app/version/");
+    answer.resolve();
+    await (await served).finished();
+    await page.waitForTimeout(500);
+    await expect(page).toHaveURL("/app/w/1/plants/11/forecast/");
+    expect(await isMarked(page)).toBe(true);
 });

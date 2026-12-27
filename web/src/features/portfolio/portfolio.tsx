@@ -16,6 +16,7 @@ import { PlantList } from "./plant-list";
 import { matchesSearch } from "./portfolio-search";
 import { useTomorrow } from "./tomorrow";
 import { TomorrowFile } from "./tomorrow-file";
+import { tomorrowReadState } from "./tomorrow-state";
 import {
     clearDraft,
     holdsDraft,
@@ -109,15 +110,23 @@ export function Portfolio() {
                   policy: draftPolicy,
               })
             : null;
+    // Plants whose figures for tomorrow are still on their way are read on the quicker beat.
+    const [awaited, setAwaited] = useState(false);
     const sites = useApiList(
         "/api/tenants/{tenant_id}/sites/",
         { path: { tenant_id: tenant.id } },
-        { poll: cadence.live },
+        { poll: awaited ? cadence.live : cadence.background },
     );
     const rows = sites.data?.results ?? [];
     const tomorrow = useTomorrow(tenant.id, rows, sites.updatedAt);
     // Read here, so the file renders only with its figures: a press after midnight saves their day.
     const offline = useOffline();
+    const awaiting = [...tomorrow.values()].some(
+        (read) =>
+            tomorrowReadState(read, offline || Boolean(sites.error)) ===
+            "waiting",
+    );
+    if (awaiting !== awaited) setAwaited(awaiting);
     const offerCreate = canManage && !creating && !savedDraft && !!sites.data;
     const openRef = useRef(true);
     useEffect(() => {
