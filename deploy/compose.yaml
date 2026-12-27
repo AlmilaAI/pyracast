@@ -85,7 +85,8 @@ services:
       TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_STORAGE: /data/acme.json
       TRAEFIK_CERTIFICATESRESOLVERS_LETSENCRYPT_ACME_HTTPCHALLENGE_ENTRYPOINT: web
       ORIGIN_PULL: ${ORIGIN_PULL:-off}
-      # The 32 MiB /tmp tmpfs counts against mem_limit (128 MiB), leaving headroom above 64 + 32 MiB.
+      # mem_limit also holds the /tmp tmpfs and, after a reboot, the program's own file pages: with less
+      # room the kernel reads them from disk again and again and the check times out.
       GOMEMLIMIT: 64MiB
     volumes:
       - ${GATEWAY_ROUTES:-./routes.yml}:/etc/traefik/dynamic/routes.yml:ro
@@ -94,7 +95,7 @@ services:
     tmpfs: ["/tmp:uid=10001,gid=10001,mode=0700,size=32m"]
     networks:
       application: {ipv4_address: 172.30.80.2}
-    mem_limit: 128m
+    mem_limit: 320m
     pids_limit: 100
     logging: *logs
     stop_grace_period: 40s
@@ -103,7 +104,8 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 10s
+      start_period: 60s
+      start_interval: 5s
     depends_on:
       maintenance: {condition: service_healthy}
 
