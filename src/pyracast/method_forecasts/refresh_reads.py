@@ -293,7 +293,7 @@ def _weather(
     plant: Plant,
     day: date,
     candidates: dict[Member, tuple[datetime, ...]],
-    shown: Shown,
+    daylight: frozenset[datetime],
     runs: list[CentreRun],
     coverage: CoverageIndex | None,
 ) -> dict[str, Run]:
@@ -305,14 +305,6 @@ def _weather(
         if covers(r, point)
     }
     if coverage:
-        pinned = shown.inputs.get("daylight")
-        daylight = (
-            frozenset(map(datetime.fromisoformat, pinned))
-            if pinned is not None
-            else daylight_starts(
-                Site(point.latitude, point.longitude, 0.0), hours_on(day, region.timezone)
-            )
-        )
         for member, cycles in candidates.items():
             if best := next(coverage.complete(member, cycles, daylight), None):
                 weather[member.value] = Run(best.first_hour, best.id, best.available_at)
@@ -338,13 +330,15 @@ def _next_gate(shown: Shown, now: datetime) -> datetime | None:
     )
 
 
-def refresh_open(day: date, shown: Shown, now: datetime) -> bool:
+def refresh_open(
+    day: date, now: datetime, daylight: frozenset[datetime], meter_changed: bool
+) -> bool:
     local_day = now.astimezone(MARKET_ZONE).date()
     if local_day > morning_of(now).date() and day != local_day:
         return False
     return day > local_day or (
         day == local_day
-        and (shown.inputs.get("daylight") is None or _next_gate(shown, now) is not None)
+        and (meter_changed or any(start > now + _GATE_LEADS[-1] for start in daylight))
     )
 
 
@@ -367,6 +361,7 @@ def refresh_plans(
         p.pk: p
         for p in plants.select_related("region").annotate(
             cap=db.Subquery(latest.values("pk")[:1]),
+            altitude=db.Subquery(facts.values("altitude_m")[:1]),
             facts_from=db.Subquery(facts.values("history_from")[:1]),
             capacity_from=db.Subquery(
                 latest.order_by("-revision", "rows__first_day").values("rows__first_day")[:1]
@@ -422,10 +417,17 @@ def refresh_plans(
     for (pk, day), row in shown.items():
         p, point, plan, meter = sites[pk], points[pk], plans[pk], meters[pk]
         try:
-            if not refresh_open(day, row, now):
-                continue
-            weather = _weather(p, day, candidates[day], row, centres[day], hosted.get(point))
-            plan.days[day] = newer_for_day(
+            stored_hours = row.inputs.get("daylight")
+            daylight = (
+                frozenset(map(datetime.fromisoformat, stored_hours))
+                if stored_hours is not None
+                else daylight_starts(
+                    Site(p.region.latitude, p.region.longitude, p.altitude),
+                    hours_on(day, p.region.timezone),
+                )
+            )
+            weather = _weather(p, day, candidates[day], daylight, centres[day], hosted.get(point))
+            change = newer_for_day(
                 day,
                 tomorrow,
                 row,
@@ -436,6 +438,8 @@ def refresh_plans(
                 withdrawn=withdrawn,
                 revisions=(p.forecast_incident_revision_id or 0, p.cap or 0),
             )
+            if refresh_open(day, now, daylight, change.meter_changed):
+                plan.days[day] = change
         except (LookupError, AttributeError, TypeError, ValueError, ArithmeticError) as error:
             log_fault("plant", pk, day, "refresh", error)
     return plans

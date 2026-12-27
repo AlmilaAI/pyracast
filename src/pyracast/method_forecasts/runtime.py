@@ -686,10 +686,6 @@ def _publish(
                 reason = row.status if prior else "no_morning_forecast"
             continue
         try:
-            if plan and not refresh_open(row.target_date, prior, now):
-                rows.remove(row)
-                reason = "gate_closed"
-                continue
             change = newer_for_day(
                 row.target_date,
                 morning_reference(job.slot_at).date() + DAY,
@@ -700,7 +696,15 @@ def _publish(
                 withdrawn=withdrawn,
                 morning=None if plan else job.slot_at,
             )
-            if change.reason:
+            if plan and not refresh_open(
+                row.target_date,
+                now,
+                frozenset(map(datetime.fromisoformat, row.inputs["daylight"])),
+                change.meter_changed,
+            ):
+                rows.remove(row)
+                reason = "gate_closed"
+            elif change.reason:
                 rows.remove(row)
                 reason = change.reason
                 if plan and reason == "not_newer" and row.target_date in plan.missing:

@@ -13,8 +13,10 @@ from .runs import (
     DAY,
     FIRST_WEATHERNEXT_DAY,
     HISTORY_DAYS,
+    Road,
     Run,
     Source,
+    bid_run,
     cloud_run,
     last_look,
     weathernext_runs,
@@ -35,6 +37,7 @@ def points_in_box(points: Collection[WeatherPoint]) -> set[WeatherPoint]:
 @dataclass
 class Coverage:
     points: set[WeatherPoint] = field(default_factory=set)
+    public_bid: set[WeatherPoint] = field(default_factory=set)
     in_time: set[WeatherPoint] = field(default_factory=set)
     gaps: set[WeatherPoint] = field(default_factory=set)
     archive_gap: bool = False
@@ -65,10 +68,11 @@ def collected_points(
         "in_time",
         "part",
         "day",
+        "road",
     )
     primary: dict[Run, Coverage] = {}
     earlier: dict[Run, Coverage] = {}
-    for source, starts_at, gap, points, archive_gap, in_time, part, target in rows.iterator():
+    for source, starts_at, gap, points, archive_gap, in_time, part, target, road in rows.iterator():
         run = Run(Source(source), starts_at)
         held = primary if target == run.day else earlier
         cover = held.setdefault(run, Coverage())
@@ -78,6 +82,8 @@ def collected_points(
             cover.archive_gap |= bool(archive_gap) or points is None
         else:
             cover.points.update(point_pairs(points or []))
+            if road == Road.GOOGLE and run == bid_run(target):
+                cover.public_bid.update(point_pairs(points or []))
             if in_time:
                 cover.in_time.update(point_pairs(points or []))
     return primary, earlier

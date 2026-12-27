@@ -298,6 +298,65 @@ def test_clouds_of_another_run_give_no_values(
     assert _failure(CLOUD_RUN) == UNREADABLE
 
 
+def test_first_cloud_version_to_72_hours_is_taken_and_48_hours_waits(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full = _read(CLOUD_RUN, points=CLOUD_POINTS)
+    real_init = StoredArray.__init__
+    real_times = StoredArray.times
+
+    def with_steps(hours: int, *, only_last: bool = False) -> None:
+        count = hours + 1
+        seen = 0
+
+        def init(
+            self: StoredArray, objects: StoreObjects, path: str, grid: tuple[int, int]
+        ) -> None:
+            nonlocal seen
+            real_init(self, objects, path, grid)
+            if path.endswith(".om") and "cloud_cover_" in path:
+                seen += 1
+                if not only_last or seen == len(cloud_layers.LAYERS):
+                    self.shape = (*self.shape[:2], count)
+
+        def times(self: StoredArray) -> npt.NDArray[np.int64]:
+            return real_times(self)[: self.shape[2]]
+
+        monkeypatch.setattr(StoredArray, "__init__", init)
+        monkeypatch.setattr(StoredArray, "times", times)
+
+    # First shorter version (+72 h) covers every hour of day+2 (+33..+57 h) and equals the full run.
+    with_steps(72)
+    short_72 = _read(CLOUD_RUN, points=CLOUD_POINTS)
+    assert np.array_equal(short_72.values, full.values)
+    assert short_72.layout == full.layout
+
+    # Shorter version to +48 h does not reach +57 h and is treated as not ready, never stored.
+    with_steps(48)
+    assert _failure(CLOUD_RUN) == NOT_READY
+
+    # One layer still at +48 h while earlier layers reached +72 h also waits as not ready.
+    with_steps(48, only_last=True)
+    assert _failure(CLOUD_RUN) == NOT_READY
+
+    # Corrupt time axes (shape mismatch, empty, or wrong step) remain unreadable.
+    monkeypatch.undo()
+    monkeypatch.setattr(StoredArray, "times", lambda self: real_times(self)[:49])
+    assert _failure(CLOUD_RUN) == UNREADABLE
+
+    monkeypatch.setattr(StoredArray, "times", lambda _self: np.array([], dtype=np.int64))
+    with_steps(-1)
+    assert _failure(CLOUD_RUN) == UNREADABLE
+
+    monkeypatch.undo()
+    monkeypatch.setattr(
+        StoredArray,
+        "times",
+        lambda self: real_times(self) + np.where(np.arange(len(real_times(self))) == 10, 60, 0),
+    )
+    assert _failure(CLOUD_RUN) == UNREADABLE
+
+
 def test_clouds_beyond_the_whole_sky_give_no_values(
     stores: CentreStores, monkeypatch: pytest.MonkeyPatch
 ) -> None:

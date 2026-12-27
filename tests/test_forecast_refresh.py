@@ -2200,3 +2200,32 @@ def test_damaged_refresh_plan_retries_without_exposing_stored_values(
     monkeypatch.setattr(timezone, "now", lambda: job.available_at)
     assert deliver_method_issue(job.pk)
     assert len(_day_issues(plant, TOMORROW)) == 2
+
+
+def test_a_meter_correction_still_reaches_today_after_the_last_plan_gate(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, plant = _setup_morning(monkeypatch, settings, late_today=True)
+    (shown,) = _day_issues(plant, TODAY)
+    last = datetime.fromisoformat(shown.inputs["daylight"][-1]) - 30 * MINUTE
+    _keep_at(morning_run(TODAY), at=last - 3 * MINUTE)
+    stored_again(shown, inputs={k: v for k, v in shown.inputs.items() if k != "daylight"})
+    with patch(
+        "pyracast.method_forecasts.refresh_reads.daylight_starts", wraps=daylight_starts
+    ) as sun:
+        assert TODAY in refresh_plans(REFERENCE, last - MINUTE)[plant.pk].pending
+        assert sun.call_args.args[0].altitude_m == shown.facts.altitude_m
+    assert TODAY not in refresh_plans(REFERENCE, last)[plant.pk].pending
+    monkeypatch.setattr(timezone, "now", lambda: last)
+    reading = ProductionObservation.objects.filter(
+        plant=plant, is_current=True, energy_mwh__gt=20, starts_at__lt=REFERENCE - 3 * DAY
+    ).latest("starts_at")
+    ProductionObservation.objects.filter(pk=reading.pk).update(is_current=False)
+    reading.supersedes_id, reading.pk = reading.pk, None
+    reading.energy_mwh /= 2
+    reading.save()
+    assert _dispatch_method(last + 2 * MINUTE, monkeypatch) == 1
+    (job,) = _refresh_jobs(plant)
+    assert deliver_method_issue(job.pk)
+    before, after = _day_issues(plant, TODAY)
+    assert before.inputs["meter_sha256"] != after.inputs["meter_sha256"]
