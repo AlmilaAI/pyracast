@@ -1027,19 +1027,21 @@ def test_only_the_deploy_job_is_serialized_and_no_waiting_release_is_cancelled()
     assert "cancelWorkflowRun" not in release_text()
 
 
+RECORD_END = "Record how the deployment of this commit ended"
+
+
 def test_the_deployment_record_names_the_released_commit_and_how_its_deployment_ended() -> None:
     deploy = release_jobs()["deploy"]
     steps = deploy["steps"]
     start = step(deploy, "Record that this commit is being deployed")
     transfer = step(deploy, TRANSFER)
-    end = steps[-1]
+    end = step(deploy, RECORD_END)
     script = " ".join((ROOT / DEPLOYMENT_RECORD).read_text(encoding="utf-8").split())
 
     assert deploy["environment"] == {"name": "production", "deployment": False}
     assert "startDeployment({ github, context }, process.env.RELEASE_SHA)" in str(start["with"])
     assert "ref: sha, environment: 'production', auto_merge: false, required_contexts: []" in script
     assert steps.index(start) + 1 == steps.index(transfer)
-    assert end["name"] == "Record how the deployment of this commit ended"
     assert end["if"] == "always() && steps.deployment.outputs.id != ''"
     assert end["env"]["STATE"] == (
         "${{ job.status != 'success' && 'failure' || "
@@ -1126,6 +1128,7 @@ FIND_BEFORE_DOWNLOAD = "Find the other releases before the download"
 DECIDE_BEFORE_DOWNLOAD = "Decide before the download whether this release is still needed"
 NEEDED = "steps.before.outputs.current == 'true'"
 INSTALLED = "steps.transfer.outputs.installed == 'true'"
+COLLECTED = "steps.support.outcome == 'success'"
 # True after a failed or superseded transfer as well, so a skipped release stays untouched.
 ATTEMPTED = "${{ !cancelled() && steps.transfer.outcome != 'skipped' }}"
 CURRENT_WITH_RECORDS = (
@@ -1172,6 +1175,7 @@ def test_a_contained_release_skips_every_later_step_of_the_deploy_job_and_ends_g
     steps = release_jobs()["deploy"]["steps"]
     names = [candidate.get("name") for candidate in steps]
     before, transfer = names.index(DECIDE_BEFORE_DOWNLOAD), names.index(TRANSFER)
+    recorded = names.index(RECORD_END)
     explained = (
         "failure() && steps.download.outcome == 'failure' && "
         "steps.before.outputs.deployments == 'unknown'"
@@ -1181,7 +1185,37 @@ def test_a_contained_release_skips_every_later_step_of_the_deploy_job_and_ends_g
         NEEDED,
         explained,
     }
-    assert [candidate["if"] for candidate in steps[transfer + 1 : -1]] == [ATTEMPTED, INSTALLED]
+    assert [candidate["if"] for candidate in steps[transfer + 1 : recorded]] == [
+        ATTEMPTED,
+        INSTALLED,
+    ]
+    assert {candidate["if"] for candidate in steps[recorded + 1 :]} == {INSTALLED, COLLECTED}
+
+
+def test_a_live_release_leaves_its_support_images_without_being_able_to_fail_by_it() -> None:
+    deploy = release_jobs()["deploy"]
+    after = deploy["steps"][deploy["steps"].index(step(deploy, RECORD_END)) + 1 :]
+    collect, *left = after
+
+    assert collect["if"] == INSTALLED
+    assert collect["id"] == "support"
+    assert collect["run"] == (
+        'bash deploy/oci-images.sh keep "$RUNNER_TEMP/release-images" "$RELEASE_SHA" '
+        '"$GCP_ARTIFACT_REPOSITORY" < "$RUNNER_TEMP/running-images"'
+    )
+    assert all(candidate["continue-on-error"] is True for candidate in after)
+    assert [candidate["if"] for candidate in left] == [COLLECTED] * len(ci_images.SUPPORT_IMAGES)
+    assert [candidate["with"] for candidate in left] == [
+        {
+            "name": f"${{{{ steps.support.outputs.{image} }}}}",
+            "path": f"${{{{ runner.temp }}}}/release-images/kept/{image}/",
+            "compression-level": 0,
+            "if-no-files-found": "error",
+            "overwrite": True,
+            "retention-days": 14,
+        }
+        for image in ci_images.SUPPORT_IMAGES
+    ]
 
 
 def test_a_release_that_took_its_turn_never_gives_way_to_one_that_begins_to_wait() -> None:
@@ -1253,7 +1287,7 @@ def test_each_image_check_runs_once_on_the_five_images_the_run_bound() -> None:
     assert load["run"].splitlines() == [
         "uv run --no-project --python 3.15.2 python deploy/ci_images.py verify "
         '"$RUNNER_TEMP/release-images" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$IMAGES_ATTEMPT"',
-        'bash deploy/oci-images.sh load "$RUNNER_TEMP/release-images" "$GITHUB_SHA"',
+        'bash deploy/oci-images.sh load "$RUNNER_TEMP/release-images"',
         *SUPPORT_IMAGE_IDENTITIES,
         *HANDED_TO_SMOKE,
     ]
@@ -1274,6 +1308,10 @@ def test_the_broker_rehearsal_builds_with_the_pinned_builder_of_the_release_imag
     assert checks["steps"].index(builder) < step_index(checks, IMAGE_CHECKS["broker-rollback"])
 
 
+FIND_RUNNING = "Find the support image that production runs"
+TAKE_RUNNING = "Take it from the release that left it"
+
+
 def test_a_failed_deployment_check_image_build_or_image_check_fails_the_run() -> None:
     jobs = ci_jobs()
 
@@ -1281,7 +1319,10 @@ def test_a_failed_deployment_check_image_build_or_image_check_fails_the_run() ->
         job = jobs[identifier]
         assert identifier in needed_jobs(jobs["ci_result"])
         assert "continue-on-error" not in job
-        assert all("continue-on-error" not in candidate for candidate in job["steps"])
+        excused = [
+            candidate["name"] for candidate in job["steps"] if "continue-on-error" in candidate
+        ]
+        assert excused == ([FIND_RUNNING, TAKE_RUNNING] if identifier == "image_build" else [])
 
 
 def image_build() -> dict[str, Any]:
@@ -1421,32 +1462,158 @@ def builder_setups(job: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def test_only_a_queue_runs_gateway_imports_the_cache_of_main_into_a_release() -> None:
+def test_no_image_build_reads_or_writes_a_shared_cache() -> None:
+    (rescan,) = workflow("image-rescan.yml")["jobs"].values()
+
+    for job in (ci_jobs()["image_build"], rescan):
+        assert [setup.get("cache-binary") for setup in builder_setups(job)] == [False]
+        for build in image_builds(job):
+            assert "cache-from" not in build
+            assert "cache-to" not in build
+
+
+def test_a_support_image_is_taken_from_the_release_that_left_it_or_built() -> None:
     job = ci_jobs()["image_build"]
-    build = image_build()
-    scope = "type=gha,scope={0}-linux-amd64"
+    name = step(job, "Name the support image by the git tree of its folder")
+    find = step(job, FIND_RUNNING)
+    take = step(job, TAKE_RUNNING)
+    script = " ".join(find["with"]["script"].split())
+    building = job["steps"][job["steps"].index(take) + 1 : step_index(job, "docker/build-push") + 1]
 
-    assert job["env"]["RELEASE_BUILD"] == f"${{{{ {RELEASABLE_RUN} }}}}"
-    assert [setup.get("cache-binary") for setup in builder_setups(job)] == [False]
-    assert build["cache-from"] == (
-        "${{ (env.RELEASE_BUILD != 'true' || (github.event_name == 'merge_group' && "
-        """matrix.image == 'gateway')) && """
-        f"format('{scope},timeout=2m', matrix.image) || '' }}}}"
+    assert {name for name, context in CONTEXTS.items() if context.startswith("deploy/")} == set(
+        ci_images.SUPPORT_IMAGES
     )
-    assert build["cache-to"] == (
-        "${{ github.ref == 'refs/heads/main' && "
-        f"format('{scope},mode=max,ignore-error=true,timeout=2m', matrix.image) || '' }}}}"
+    assert name["if"] == find["if"] == "startsWith(matrix.context, 'deploy/')"
+    assert name["env"] == {"IMAGE": "${{ matrix.image }}"}
+    assert name["run"].splitlines() == [
+        'tree=$(git rev-parse --verify "HEAD:deploy/$IMAGE")',
+        'echo "name=support-image-$IMAGE-$tree" >> "$GITHUB_OUTPUT"',
+    ]
+    assert find["env"] == {"NAME": f"${{{{ steps.{name['id']}.outputs.name }}}}"}
+    assert script == (
+        f"const runningImage = require('./{SUPPORT_IMAGE}'); "
+        "await runningImage({ github, context, core }, process.env.NAME);"
     )
-    assert "no-cache" not in build
+    assert take["if"] == "steps.running.outputs.artifact != ''"
+    assert take["with"] == {
+        "artifact-ids": "${{ steps.running.outputs.artifact }}",
+        "path": "${{ runner.temp }}/image",
+        "github-token": "${{ github.token }}",
+        "run-id": "${{ steps.running.outputs.run }}",
+        "digest-mismatch": "error",
+    }
+    assert [candidate["if"] for candidate in building] == [
+        f"steps.{take['id']}.outcome != 'success'"
+    ] * 3
 
 
-def test_the_image_rescan_builds_without_the_shared_cache() -> None:
-    (job,) = workflow("image-rescan.yml")["jobs"].values()
+SUPPORT_IMAGE = ".github/scripts/support_image.cjs"
+SUPPORT_LOOKUP = """
+const { releases, left } = JSON.parse(process.env.FACTS);
+const asked = [];
+const outputs = {};
+const log = [];
+const github = { rest: { actions: {
+  listWorkflowRuns: async options => {
+    asked.push(options);
+    return { data: { workflow_runs: releases } };
+  },
+  listWorkflowRunArtifacts: async ({ run_id: run }) => ({ data: { artifacts: left[run] ?? [] } }),
+} } };
+const core = {
+  info: line => log.push(line), notice: line => log.push(line),
+  setOutput: (name, value) => { outputs[name] = value; },
+};
+const context = { repo: { owner: 'AlmilaAI', repo: 'pyracast' } };
+require(process.env.SCRIPT)({ github, context, core }, process.env.NAME)
+  .then(() => console.log(JSON.stringify({ asked, outputs, log })));
+"""
 
-    assert [setup.get("cache-binary") for setup in builder_setups(job)] == [False]
-    for build in image_builds(job):
-        assert "cache-from" not in build
-        assert "cache-to" not in build
+
+def release_run(identifier: int, **changes: object) -> dict[str, object]:
+    return {
+        "id": identifier,
+        "path": ".github/workflows/release.yml",
+        "event": "workflow_run",
+        "head_branch": "main",
+        "head_repository": {"full_name": "AlmilaAI/pyracast"},
+        "conclusion": "success",
+        **changes,
+    }
+
+
+@pytest.mark.parametrize(
+    ("releases", "left", "found"),
+    [
+        ([release_run(3), release_run(2)], {3: {}, 2: {}}, 3),
+        ([release_run(3), release_run(2)], {2: {}}, 2),
+        ([release_run(3, event="workflow_dispatch")], {3: {}}, 3),
+        ([release_run(3), release_run(2)], {3: {"expired": True}, 2: {}}, 2),
+        ([release_run(3)], {3: {"name": "support-image-gateway-" + "0" * 40}}, None),
+        ([release_run(3, event="pull_request")], {3: {}}, None),
+        ([release_run(3, head_repository={"full_name": "stranger/pyracast"})], {3: {}}, None),
+        ([release_run(3, head_repository=None)], {3: {}}, None),
+        ([release_run(3, path=".github/workflows/ci.yml")], {3: {}}, None),
+        ([release_run(3, head_branch="pr/other")], {3: {}}, None),
+        ([release_run(3, conclusion="failure")], {3: {}}, None),
+        ([], {}, None),
+    ],
+    ids=[
+        "newest",
+        "newest that left one",
+        "dispatched",
+        "expired",
+        "another folder",
+        "pull request",
+        "fork",
+        "deleted fork",
+        "another workflow",
+        "another branch",
+        "failed",
+        "no release",
+    ],
+)
+def test_only_a_successful_release_from_main_hands_ci_the_image_of_the_same_folder(
+    tmp_path: Path,
+    releases: list[dict[str, object]],
+    left: dict[int, dict[str, object]],
+    found: int | None,
+) -> None:
+    name = "support-image-gateway-" + "1" * 40
+    facts = {
+        "releases": releases,
+        "left": {
+            run: [{"id": run * 10, "name": name, "expired": False, **artifact}]
+            for run, artifact in left.items()
+        },
+    }
+
+    result = run_command(
+        ["node", "-e", SUPPORT_LOOKUP],
+        tmp_path,
+        os.environ
+        | {"FACTS": json.dumps(facts), "SCRIPT": str(ROOT / SUPPORT_IMAGE), "NAME": name},
+        capture=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    answer = json.loads(result.stdout)
+    assert answer["asked"] == [
+        {
+            "owner": "AlmilaAI",
+            "repo": "pyracast",
+            "workflow_id": "release.yml",
+            "branch": "main",
+            "status": "success",
+            "per_page": 20,
+        }
+    ]
+    assert answer["outputs"] == ({} if found is None else {"run": found, "artifact": found * 10})
+    assert answer["log"][-1] == (
+        f"None of the last 20 releases left {name}: building it."
+        if found is None
+        else f"Release run {found} left {name}."
+    )
 
 
 def triggers(name: str) -> dict[str, Any]:
@@ -1804,6 +1971,7 @@ def test_the_release_tags_and_records_the_digests_that_run_not_those_just_built(
     assert commands(release_jobs()["deploy"]).count("pin_release_images.py") == 1
     assert record["run"].splitlines() == [
         "images=$(python3 deploy/pin_release_images.py)",
+        r'''printf '%s\n' "$images" > "$RUNNER_TEMP/running-images"''',
         (
             r"printf 'Production runs after the release of %s\n\n%s\n' "
             '"$RELEASE_SHA" "$images" >> "$GITHUB_STEP_SUMMARY"'
@@ -2317,10 +2485,6 @@ def test_every_slim_job_fits_the_slim_runner_and_its_python() -> None:
 
 SHIPPED_BUILD_SUITE = "Run the mocked browser suite against the production web build"
 SHIPPED_BUILD_SHARD_COMMAND = "npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }}"
-RELEASABLE_RUN = (
-    "github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && "
-    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch'))"
-)
 SHIPPED_WEB_CONDITION = (
     "${{ !cancelled() && (github.event_name == 'merge_group' || "
     "(needs.merge_proof.outputs.proven != 'true' && github.ref == 'refs/heads/main' && "
@@ -2414,7 +2578,6 @@ def test_the_mocked_browser_suite_runs_against_the_shipped_web_build_in_releasab
     config = (ROOT / "web" / "playwright.config.ts").read_text(encoding="utf-8")
 
     assert shipped_build_suite_problems(document) == []
-    assert document["jobs"]["image_build"]["env"]["RELEASE_BUILD"] == f"${{{{ {RELEASABLE_RUN} }}}}"
     assert f"process.env.{next(iter(PASS_ON_RETRY))}" in config
     assert traces["if"] == NOT_CANCELLED
     assert traces["with"]["path"].split() == [
@@ -3641,6 +3804,7 @@ def test_ci_jobs_keep_their_runner_limits_and_own_token_scopes() -> None:
     } == {
         **dict.fromkeys(
             (
+                "image_build",
                 "images",
                 "image_checks",
                 "python_coverage",

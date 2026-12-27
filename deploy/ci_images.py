@@ -5,7 +5,8 @@ import re
 import tarfile
 from pathlib import Path
 
-IMAGES = ("backend", "web", "gateway", "postgres", "rabbitmq")
+SUPPORT_IMAGES = ("gateway", "postgres", "rabbitmq")
+IMAGES = ("backend", "web", *SUPPORT_IMAGES)
 INDEX = "application/vnd.oci.image.index.v1+json"
 MANIFEST = "application/vnd.oci.image.manifest.v1+json"
 PROVENANCE = {"https://slsa.dev/provenance/v0.2", "https://slsa.dev/provenance/v1"}
@@ -132,7 +133,7 @@ def _check_attestations(
         raise ValueError("Missing provenance or SBOM attestation")
 
 
-def inspect_archive(path: Path, sha: str, expected_digest: str) -> dict[str, str]:
+def inspect_archive(path: Path, sha: str | None, expected_digest: str) -> dict[str, str]:
     with path.open("rb") as archive_stream:
         archive_sha256 = hashlib.file_digest(archive_stream, "sha256").hexdigest()
     with tarfile.open(path, "r:") as archive:
@@ -163,7 +164,7 @@ def inspect_archive(path: Path, sha: str, expected_digest: str) -> dict[str, str
         config_descriptor = _object(image["config"])
         config = _json(archive, _blob(archive, config_descriptor))
         labels = _object(_object(config.get("config")).get("Labels"))
-        if labels.get("org.opencontainers.image.revision") != sha:
+        if sha is not None and labels.get("org.opencontainers.image.revision") != sha:
             raise ValueError("Runtime revision mismatch")
         if config.get("os") != "linux" or config.get("architecture") != "amd64":
             raise ValueError("Runtime configuration platform mismatch")
@@ -178,9 +179,12 @@ def inspect_archive(path: Path, sha: str, expected_digest: str) -> dict[str, str
 def record(directory: Path, sha: str, run_id: int, run_attempt: int) -> dict[str, object]:
     if not re.fullmatch(r"[0-9a-f]{40}", sha) or run_id < 1 or run_attempt < 1:
         raise ValueError("Invalid CI identity")
+    # Production's support images carry the commit that built them: their digest alone names them.
     images = {
         name: inspect_archive(
-            directory / f"{name}.oci.tar", sha, (directory / f"{name}.digest").read_text().strip()
+            directory / f"{name}.oci.tar",
+            None if name in SUPPORT_IMAGES else sha,
+            (directory / f"{name}.digest").read_text().strip(),
         )
         for name in IMAGES
     }

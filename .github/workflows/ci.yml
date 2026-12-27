@@ -214,6 +214,9 @@ jobs:
       (github.event_name == 'merge_group' || needs.merge_proof.outputs.proven != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions: &read-artifacts
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -241,20 +244,55 @@ jobs:
       rabbitmq-digest: ${{ steps.made.outputs.rabbitmq-digest }}
     env:
       DOCKER_BUILD_RECORD_UPLOAD: 'false'
-      RELEASE_BUILD: ${{ github.event_name == 'merge_group' || (github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) }}
     steps:
       - *checkout-shipped
+      - name: Name the support image by the git tree of its folder
+        id: folder
+        if: &support-image startsWith(matrix.context, 'deploy/')
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          tree=$(git rev-parse --verify "HEAD:deploy/$IMAGE")
+          echo "name=support-image-$IMAGE-$tree" >> "$GITHUB_OUTPUT"
+      # Whatever keeps the image from being found or fetched, this run then builds it.
+      - name: Find the support image that production runs
+        id: running
+        if: *support-image
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          NAME: ${{ steps.folder.outputs.name }}
+        with:
+          retries: 3
+          script: |
+            const runningImage = require('./.github/scripts/support_image.cjs');
+            await runningImage({ github, context, core }, process.env.NAME);
+      - name: Take it from the release that left it
+        id: taken
+        if: steps.running.outputs.artifact != ''
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.running.outputs.artifact }}
+          path: ${{ runner.temp }}/image
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.running.outputs.run }}
+          digest-mismatch: error
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: &not-taken steps.taken.outcome != 'success'
         timeout-minutes: 3
         with: &pinned-builder
           version: v0.39.0
           cache-binary: false
           driver-opts: image=moby/buildkit:v0.35.0@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
-      - run: mkdir "$RUNNER_TEMP/image"
-      # Only main writes the shared cache. Of the builds that may be released, only a queue run's gateway
-      # reads it: a cached package layer of another image would outlive its upstream fixes.
+      - run: mkdir -p "$RUNNER_TEMP/image"
+        if: *not-taken
+      # No cache: a run of a pull request could have written into the one it reads.
       - name: Build the production image without cloud credentials
         id: build
+        if: *not-taken
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
@@ -264,8 +302,6 @@ jobs:
           provenance: mode=max
           sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
           labels: org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: ${{ (env.RELEASE_BUILD != 'true' || (github.event_name == 'merge_group' && matrix.image == 'gateway')) && format('type=gha,scope={0}-linux-amd64,timeout=2m', matrix.image) || '' }}
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=gha,scope={0}-linux-amd64,mode=max,ignore-error=true,timeout=2m', matrix.image) || '' }}
       - name: Hand the image archive to the job that binds all five
         id: handed
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -276,13 +312,15 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 1
-      - name: Name the archive and the digest this job made
+      - name: Name the archive and its digest
         id: made
         env:
           IMAGE: ${{ matrix.image }}
           ARTIFACT: ${{ steps.handed.outputs.artifact-id }}
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: printf '%s\n' "$IMAGE=$ARTIFACT" "$IMAGE-digest=$DIGEST" >> "$GITHUB_OUTPUT"
+        run: |
+          digest=${DIGEST:-$(cat "$RUNNER_TEMP/image/$IMAGE.digest")}
+          printf '%s\n' "$IMAGE=$ARTIFACT" "$IMAGE-digest=$digest" >> "$GITHUB_OUTPUT"
 
   images:
     name: Production images
@@ -290,9 +328,7 @@ jobs:
     if: ${{ !cancelled() && needs.image_build.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions: &read-artifacts
-      contents: read
-      actions: read
+    permissions: *read-artifacts
     outputs:
       artifact: ${{ steps.retain.outputs.artifact-id }}
       attempt: ${{ steps.bind.outputs.attempt }}
@@ -368,7 +404,7 @@ jobs:
       - name: Load the images this run built
         run: |
           uv run --no-project --python 3.15.2 python deploy/ci_images.py verify "$RUNNER_TEMP/release-images" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$IMAGES_ATTEMPT"
-          bash deploy/oci-images.sh load "$RUNNER_TEMP/release-images" "$GITHUB_SHA"
+          bash deploy/oci-images.sh load "$RUNNER_TEMP/release-images"
           POSTGRES_IMAGE=$(docker image inspect pyracast-postgres:ci --format '{{.Id}}')
           RABBITMQ_IMAGE=$(docker image inspect pyracast-rabbitmq:ci --format '{{.Id}}')
           [[ "$POSTGRES_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]

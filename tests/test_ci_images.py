@@ -66,7 +66,7 @@ esac
     assert bash is not None
 
     outcome = subprocess.run(  # noqa: S603
-        [bash, "deploy/oci-images.sh", "load", str(tmp_path), SHA],
+        [bash, "deploy/oci-images.sh", "load", str(tmp_path)],
         check=False,
         capture_output=True,
         text=True,
@@ -185,6 +185,86 @@ def test_images_are_copied_side_by_side_and_named_only_when_every_one_is_in_the_
         assert sorted(named.read_text(encoding="utf-8").splitlines()) == sorted(
             f"{image.upper()}_IMAGE={REGISTRY}/{image}@{digests[image]}" for image in digests
         )
+
+
+FAKE_COPY = """
+import os
+import sys
+from pathlib import Path
+
+arguments = sys.argv[1:]
+if arguments[0] == "run" and "copy" in arguments:
+    volume = next(a for a in arguments if a.endswith(":/kept"))
+    target = arguments[-1].removeprefix("oci-archive:/kept/")
+    Path(volume.removesuffix(":/kept"), target).write_text(arguments[-2])
+    raise SystemExit(int(os.environ["COPY_STATUS"]))
+"""
+
+
+@pytest.mark.parametrize("problem", ["", "copy fails", "image unnamed"])
+def test_a_release_leaves_the_support_images_that_run_under_the_tree_of_their_folder(
+    tmp_path: Path, problem: str
+) -> None:
+    fakes, directory = tmp_path / "bin", tmp_path / "images"
+    fakes.mkdir()
+    directory.mkdir()
+    docker = fakes / "docker"
+    docker.write_text(f"#!{sys.executable}\n{FAKE_COPY}", encoding="utf-8")
+    docker.chmod(0o755)
+    built, serving = ("sha256:" + digit * 64 for digit in "12")
+    (directory / "images.json").write_text(
+        json.dumps({"images": {image: {"digest": built} for image in ci_images.IMAGES}}),
+        encoding="utf-8",
+    )
+    for image in ci_images.IMAGES:
+        (directory / f"{image}.oci.tar").write_text(f"built {image}", encoding="utf-8")
+    running = dict.fromkeys(ci_images.IMAGES, built) | {"postgres": serving}
+    if problem == "image unnamed":
+        del running["rabbitmq"]
+    bash, git = shutil.which("bash"), shutil.which("git")
+    assert bash is not None
+    assert git is not None
+    commit, *trees = subprocess.run(  # noqa: S603 -- Resolved git with fixed arguments.
+        [git, "rev-parse", "HEAD", *(f"HEAD:deploy/{name}" for name in ci_images.SUPPORT_IMAGES)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+
+    outcome = subprocess.run(  # noqa: S603 -- Resolved bash on the tracked script.
+        [bash, "deploy/oci-images.sh", "keep", str(directory), commit, REGISTRY],
+        check=False,
+        capture_output=True,
+        text=True,
+        input="\n\n".join(f"{REGISTRY}/{image}@{digest}" for image, digest in running.items()),
+        env={
+            "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
+            "TMPDIR": str(tmp_path),
+            "GITHUB_OUTPUT": str(tmp_path / "outputs"),
+            "REGISTRY_ACCESS_TOKEN": "token",
+            "COPY_STATUS": str(int(problem == "copy fails")),
+        },
+    )
+
+    assert (outcome.returncode == 0) is (problem == ""), outcome.stderr
+    if problem:
+        return
+    kept = {
+        path.relative_to(directory / "kept").as_posix(): path.read_text(encoding="utf-8")
+        for path in (directory / "kept").glob("*/*")
+    }
+    assert kept == {
+        "gateway/gateway.oci.tar": "built gateway",
+        "gateway/gateway.digest": f"{built}\n",
+        "postgres/postgres.oci.tar": f"docker://{REGISTRY}/postgres@{serving}",
+        "postgres/postgres.digest": f"{serving}\n",
+        "rabbitmq/rabbitmq.oci.tar": "built rabbitmq",
+        "rabbitmq/rabbitmq.digest": f"{built}\n",
+    }
+    assert (tmp_path / "outputs").read_text(encoding="utf-8").splitlines() == [
+        f"{image}=support-image-{image}-{tree}"
+        for image, tree in zip(ci_images.SUPPORT_IMAGES, trees, strict=True)
+    ]
 
 
 def test_json_object_rejects_non_string_keys() -> None:
@@ -450,6 +530,22 @@ def test_the_ci_image_record_needs_a_full_commit_and_positive_run_identity(tmp_p
     for sha, run_id, run_attempt in [("1" * 39, 1, 1), (SHA, 0, 1), (SHA, 1, 0)]:
         with pytest.raises(ValueError, match="Invalid CI identity"):
             ci_images.record(tmp_path, sha, run_id, run_attempt)
+
+
+@pytest.mark.parametrize("name", ci_images.IMAGES)
+def test_only_a_support_image_may_come_from_an_earlier_commit(tmp_path: Path, name: str) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    for image in ci_images.IMAGES:
+        path, digest, _ = _archive(source, revision="2" * 40 if image == name else SHA)
+        (tmp_path / f"{image}.oci.tar").write_bytes(path.read_bytes())
+        (tmp_path / f"{image}.digest").write_text(digest + "\n")
+
+    if name in ci_images.SUPPORT_IMAGES:
+        assert ci_images.record(tmp_path, SHA, 42, 3)["sha"] == SHA
+    else:
+        with pytest.raises(ValueError, match="Runtime revision mismatch"):
+            ci_images.record(tmp_path, SHA, 42, 3)
 
 
 def test_verify_accepts_only_the_record_that_prepare_wrote(
