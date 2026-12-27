@@ -29,7 +29,7 @@ from pyracast.epias import (
     response_changed,
 )
 from pyracast.metering.client import build_epias_client
-from pyracast.metering.market_admission import manual_request
+from pyracast.metering.market_admission import OUTAGE_PAUSE, account_paused, manual_request
 from pyracast.metering.market_priority import leading
 from pyracast.metering.meter_periods import meter_period_jobs, settlement_collection_eligible
 from pyracast.metering.models import (
@@ -59,6 +59,7 @@ from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.provider_readings import decode_provider_hour
 
 WAIT_LIMIT_SECONDS = 600
+SHORT_PAUSE = 2 * OUTAGE_PAUSE
 BUSY = "market account busy"
 RESCALE_FACTOR = 10
 CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -234,13 +235,10 @@ class MarketSession:
         started = monotonic()
         while True:
             now = timezone.now()
-            account = MarketAccount.objects.filter(pk=1).first()
-            if account is not None and any(
-                held is not None and held > now
-                for held in (account.lease_expires_at, account.provider_pause_until)
-            ):
+            running = MarketAccount.objects.filter(pk=1, lease_expires_at__gt=now).exists()
+            if running or account_paused(now + SHORT_PAUSE):
                 raise MarketBusyError
-            if leading(now) is None:
+            if not account_paused(now) and leading(now) is None:
                 return
             if monotonic() - started >= WAIT_LIMIT_SECONDS:
                 raise MarketBusyError

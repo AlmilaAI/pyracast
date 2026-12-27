@@ -23,7 +23,7 @@ from pyracast.epias import (
     EpiasError,
     EpiasPlant,
 )
-from pyracast.metering import official_schedule_scheduler, official_schedules
+from pyracast.metering import market_admission, official_schedule_scheduler, official_schedules
 from pyracast.metering.jobs import pending_epias_ids
 from pyracast.metering.market_admission import SOURCE_LOCK, finish_permit, grant, may_claim, reserve
 from pyracast.metering.market_priority import CONSOLE, METER, PLAN
@@ -423,8 +423,13 @@ def test_manual_plan_checks_honor_the_market_account_pause(
     ],
 )
 def test_busy_worker_leaves_manual_plan_verification_available_to_retry(
-    setup: tuple[System, Plant, JobProvider], language: str, message: str, button: str
+    setup: tuple[System, Plant, JobProvider],
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    message: str,
+    button: str,
 ) -> None:
+    monkeypatch.setattr(market_admission, "PERSON_WAIT_SECONDS", 0.5)
     system, plant, provider = setup
     mapping = manual_mapping(system, plant)
     job = OfficialScheduleJob.objects.create(mapping=mapping, target_date=TODAY, available_at=NOW)

@@ -1,6 +1,5 @@
 from contextlib import suppress
 from datetime import date, datetime
-from time import monotonic
 from typing import TYPE_CHECKING, cast
 
 from django import forms
@@ -433,7 +432,7 @@ def official_schedules(
                         *data["additional_units"],
                     ),
                     measurement_basis=MeasurementBasis(data["basis"]) if data["basis"] else None,
-                    deadline=monotonic() + 12,
+                    seconds=12,
                 )
             except EpiasError as error:
                 mapping_form.add_error(None, _mapping_error(error))

@@ -330,7 +330,8 @@ def test_live_work_open_consolidates_probes_and_agrees_across_every_branch(
         background=False,
     )
     monkeypatch.setattr(period_store, "store", object())
-    assert live_work_open(at) is True
+    assert live_work_open(lookahead - timedelta(seconds=1)) is False
+    assert live_work_open(lookahead) is True
     monkeypatch.setattr(period_store, "store", None)
     assert live_work_open(at) is False
     req.status = "running"
@@ -1730,7 +1731,7 @@ def test_idle_one_plant_quiet_cycle_stays_within_statement_budget(
     broker.close()
     assert first <= 144, (first, first_phases)
     assert first_phases["reconcile"] <= 20, first_phases
-    assert first_phases["metering"] <= 53, first_phases
+    assert first_phases["metering"] <= 55, first_phases
     assert ordinary <= 142, (ordinary, ordinary_phases)
     assert ordinary_phases["reconcile"] <= 18, ordinary_phases
 
