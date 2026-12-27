@@ -104,7 +104,7 @@
 .field input::placeholder {
     color: var(--neutral-624);
 }
-.home button {
+:is(.home, .close) button {
     background: none;
     color: inherit;
     border: none;
@@ -122,11 +122,11 @@
     margin-top: var(--space-2);
     color: var(--muted);
 }
-.home .elsewhere {
+:is(.home, .close) .elsewhere {
     margin-top: var(--space-1);
 }
-.home .elsewhere a,
-.home .results a {
+:is(.home, .close) .elsewhere a,
+:is(.home, .close) .results a {
     text-decoration: underline;
     text-underline-offset: 4px;
 }
@@ -144,11 +144,11 @@
     overflow: auto;
     overscroll-behavior: contain;
 }
-.home .results [role="option"] {
+:is(.home, .close) .results [role="option"] {
     width: 100%;
     text-align: left;
 }
-.home .results [role="option"],
+:is(.home, .close) .results [role="option"],
 .results a {
     display: block;
     cursor: pointer;

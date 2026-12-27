@@ -78,6 +78,25 @@
     border-block-end: 1px solid var(--rule);
 }
 
+.steps td a {
+    color: var(--article-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.manual {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-block-size: 8rem;
+    padding: var(--space-2);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius);
+    color: var(--ink);
+    background: var(--paper);
+    font: inherit;
+}
+
 .clockDigits {
     display: inline-grid;
     grid-template-columns: repeat(2, 1ch) 0.55ch repeat(2, 1ch);

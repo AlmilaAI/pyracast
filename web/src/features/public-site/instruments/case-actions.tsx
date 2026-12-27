@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { useClientEnabled } from "../calculator-parts";
 import {
     caseFragment,
@@ -45,6 +45,13 @@ export function CaseActions({
 }) {
     const enabled = useClientEnabled();
     const [result, setResult] = useState<CopyResult>();
+    const [printing, setPrinting] = useState(false);
+
+    useEffect(() => {
+        const done = () => setPrinting(false);
+        window.addEventListener("afterprint", done);
+        return () => window.removeEventListener("afterprint", done);
+    }, []);
 
     async function copy(text: string) {
         setResult({ type: "copying" });
@@ -81,25 +88,29 @@ export function CaseActions({
                 <button
                     type="button"
                     disabled={!enabled}
-                    onClick={() => window.print()}
+                    onClick={() => {
+                        flushSync(() => setPrinting(true));
+                        window.print();
+                    }}
                 >
                     Yazdır
                 </button>
             </div>
             <div role="status">
                 {result?.type === "copied" && "Kopyalandı."}
-                {result?.type === "failed" && (
-                    <label>
-                        Kopyalamak için seçin
-                        <textarea
-                            readOnly
-                            value={result.text}
-                            onFocus={(event) => event.currentTarget.select()}
-                        />
-                    </label>
-                )}
+                {result?.type === "failed" &&
+                    "Kopyalanamadı. Metni seçip kopyalayın."}
             </div>
-            {enabled &&
+            {result?.type === "failed" && (
+                <textarea
+                    className={styles.manual}
+                    aria-label="Kopyalanacak metin"
+                    readOnly
+                    value={result.text}
+                    onFocus={(event) => event.currentTarget.select()}
+                />
+            )}
+            {printing &&
                 createPortal(
                     <div className={styles.sheet} lang="tr">
                         <h1>{title}</h1>

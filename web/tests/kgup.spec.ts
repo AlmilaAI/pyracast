@@ -300,6 +300,10 @@ test("KGÜP board applies plant authority, delayed prices and a freeze only to t
     await expect(root.getByLabel("Teslim saati")).toHaveValue("14");
     await expect(freeze).toBeChecked();
     await expect(plant).toHaveValue("aggregator");
+    await page.evaluate(() => {
+        window.print = () => {};
+    });
+    await root.getByRole("button", { name: "Yazdır" }).click();
     await page.emulateMedia({ media: "print" });
     await expect(
         page.getByRole("heading", { name: "KGÜP ve satış saatleri" }),
