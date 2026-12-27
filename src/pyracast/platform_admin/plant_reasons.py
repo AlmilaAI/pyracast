@@ -73,11 +73,14 @@ def unreadable_reasons(window: Window) -> dict[int, tuple[str, ...]]:
 
 
 def silent_model_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+    silent = silent_models(window.now)
+    regions = listed(check("weather_model_silent"), window).values_list("pk", flat=True)
     return {
         region_id: (
-            _("No weather for three mornings: %(models)s") % {"models": ", ".join(members)},
+            _("No weather for three mornings: %(models)s")
+            % {"models": ", ".join(silent.get(region_id, ()))},
         )
-        for region_id, members in silent_models(window.now).items()
+        for region_id in regions
     }
 
 
