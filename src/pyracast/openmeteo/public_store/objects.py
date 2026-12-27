@@ -72,7 +72,8 @@ class Limits:
     # A pause before a busy store is asked again, while the time lasts; without it a refusal stands.
     pause: Callable[[], None] | None = None
     # For a store whose connections can sink to a trickle: the time of one part, before it is
-    # asked for again on a new connection. Each further try of the part has as much more.
+    # asked for again on a new connection. Each further try of the part has as much more; without
+    # a pause there is one.
     stalled_after_seconds: float | None = None
     # How long one part is asked for again, so that a store that is down does not take all the time.
     part_seconds: float = math.inf
@@ -174,17 +175,18 @@ class StoreObjects:
                 return self._read_once(path, span, version, attempt)
             except OpenMeteoError as error:
                 if (
-                    self._limits.pause is None
-                    or not self._may_pass(error)
+                    not self._may_pass(error)
                     or monotonic() - asked > self._limits.part_seconds
+                    or (self._limits.pause is None and attempt > 1)
                 ):
                     raise
-            self._limits.pause()
+            if self._limits.pause is not None:
+                self._limits.pause()
 
     def _may_pass(self, error: OpenMeteoError) -> bool:
         if error.status_code is None:
             return error.retryable and self._limits.stalled_after_seconds is not None
-        return error.status_code >= 500
+        return error.status_code >= 500 and self._limits.pause is not None
 
     def _count_request(self) -> None:
         with self._counting:
