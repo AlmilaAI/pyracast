@@ -9,7 +9,7 @@
   <section class="panel">
     <div class="panel-head">
       <h2>{{ change.model }} · {{ change.kind }} · {{ change.mode }}</h2>
-      {% if change.disposition %}<span class="badge badge--healthy">{% translate "Reviewed" %}</span>{% else %}<span class="badge badge--needs-attention">{% translate "Open" context "grid status" %}</span>{% endif %}
+      {% if change.disposition %}<span class="badge badge--healthy">{% translate "Reviewed" %}</span>{% elif change.change_kind != "cell" %}<span class="badge badge--needs-attention">{% translate "Open" context "grid status" %}</span>{% endif %}
     </div>
     <dl class="facts">
       <div><dt>{% translate "Request point" %}</dt><dd>{{ change.latitude|unlocalize }}, {{ change.longitude|unlocalize }}</dd></div>

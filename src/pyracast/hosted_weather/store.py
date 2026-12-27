@@ -24,8 +24,8 @@ __all__ = ["SeriesMismatch", "store_series"]
 type Clock = Callable[[], datetime]
 
 
-# Four plants' past weather arrives side by side, one answer a second each at most
-# (WEATHER_POINTS, PACE_SECONDS): these runs reach about four minutes back.
+# Two points' past weather arrives side by side, about four answers a second each: these runs reach
+# about two minutes back, further than one dispatcher cycle.
 NEWEST_RUNS = 1000
 WHOLE_SEARCH_INTERVAL = timedelta(hours=1)
 

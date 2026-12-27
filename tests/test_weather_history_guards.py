@@ -138,17 +138,19 @@ def test_last_history_unit_goes_to_a_feed_with_an_affordable_request(
     assert WeatherReceipt.objects.get().billed_weight == 1
 
 
-def test_a_pause_while_dispatch_waits_for_the_account_preserves_the_turn(
+def test_dispatch_does_not_wait_for_the_account_and_a_pause_preserves_the_turn(
     weather: WeatherScenario,
 ) -> None:
     feed = weather.feeds(weather.plant()).get()
     _, messages = behind_open_transaction(
         lambda: change_weather_credential(Platform(weather.admin), "pause", ""),
         weather.publish,
-        expect_waiter="blocks",
+        expect_waiter="returns",
     )
+    assert [message.args[0] for message in messages] == [feed.pk]
+    weather.deliver(feed.pk)
     feed.refresh_from_db()
-    assert messages == []
+    assert not weather.requests
     assert feed.dispatched_at is feed.last_served_at is None
     assert charged(feed) == history_calls() == 0
     assert not WeatherReceipt.objects.exists()

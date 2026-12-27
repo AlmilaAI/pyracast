@@ -5,6 +5,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from re import DOTALL, findall, search
 from typing import TYPE_CHECKING
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -29,9 +30,10 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedule_scheduler import DAY
 from pyracast.metering.official_schedules import official_schedule_hours, revoke_official_schedule
 from pyracast.plants.capacity import current_capacity
-from pyracast.plants.models import MeasurementBasis
+from pyracast.plants.models import MeasurementBasis, ProductionImport, ProductionImportUnit
 from tests.support.api import verified_admin
 from tests.support.budgets import captured_statements
+from tests.support.customer_ranks import only_pyracast_looks
 from tests.support.domain import NOW
 from tests.support.metering import connected
 from tests.support.official_schedule import (
@@ -789,3 +791,27 @@ def test_only_active_refusals_are_shown_with_capacity_first(
         capacity_refused_capacity=None,
     )
     assert refusal() == ""
+
+
+@pytest.mark.parametrize("seen", [True, False])
+def test_a_plant_fed_by_file_that_nobody_outside_sees_is_not_told_to_connect(
+    monkeypatch: pytest.MonkeyPatch, seen: bool
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    ProductionImport.objects.create(
+        plant=plant,
+        import_key=uuid4(),
+        file_sha256="a" * 64,
+        file_name="meter.csv",
+        unit=ProductionImportUnit.MWH,
+        interval_minutes=60,
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+        imported_by=system.member,
+    )
+    if not seen:
+        only_pyracast_looks(system)
+    client, _ = verified_admin()
+
+    page = _page(client.get(reverse("admin:workspace_official_schedules", args=(plant.region_id,))))
+
+    assert ("No active EPİAŞ connection." in page) is seen

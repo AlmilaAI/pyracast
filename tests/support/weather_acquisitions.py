@@ -136,7 +136,7 @@ def grid_run(
 def grid_change() -> WeatherGridChange:
     first = START + timedelta(hours=6)
     grid_run(first, fetched_at=AT)
-    after = grid_run(first + DAY, fetched_at=LATER, cell_latitude=39.1)
+    after = grid_run(first + DAY, fetched_at=LATER, cell_latitude=39.1, elevation_m=1050)
     return WeatherGridChange.objects.get(after_id=after.pk)
 
 
