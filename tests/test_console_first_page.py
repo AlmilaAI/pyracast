@@ -134,14 +134,14 @@ def loaded_runs(latitude: Decimal, longitude: Decimal, count: int) -> None:
     )
 
 
-def year_of_history(plant: Plant) -> PlantMethodFacts:
+def history(plant: Plant, days: int = 365) -> PlantMethodFacts:
     return PlantMethodFacts.objects.create(
         plant=plant,
         revision=1,
         altitude_m=750,
         latitude=plant.region.latitude,
         longitude=plant.region.longitude,
-        history_from=NOW.date() - timedelta(days=365),
+        history_from=NOW.date() - timedelta(days=days),
         recorded_at=NOW,
         actor=User.objects.earliest("pk"),
         reason="test",
@@ -181,7 +181,7 @@ def test_past_days_being_loaded_end_by_themselves_and_are_dated_by_their_pace(
     answering_broker(monkeypatch)
     dispatched()
     feed = weather_feed(plant, entry_remaining_items=200, opened_at=NOW - timedelta(hours=1))
-    facts = year_of_history(plant)
+    facts = history(plant)
     Region.objects.filter(pk=system.region.pk).update(approved_at=NOW - timedelta(days=2))
 
     young = first_page()
@@ -222,7 +222,7 @@ def test_past_days_are_counted_until_the_last_is_calculated(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     linked = link_settlement(monkeypatch)
-    facts = year_of_history(linked.plant)
+    facts = history(linked.plant)
     Region.objects.filter(pk=linked.plant.region_id).update(approved_at=NOW)
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
     jobs.update(background=True, status="pending", created_at=NOW - timedelta(hours=14))
@@ -253,6 +253,17 @@ def test_past_days_are_counted_until_the_last_is_calculated(
     assert "About 11 November, Wednesday." in section(first_page(), "endings-title")
 
     RetrospectiveUnit.objects.update(status="done", outcome="computed", finished_at=NOW)
+    assert 'id="endings-title"' not in first_page()
+
+
+def test_a_plant_without_past_days_is_not_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    linked = link_settlement(monkeypatch)
+    history(linked.plant, days=30)
+    Region.objects.filter(pk=linked.plant.region_id).update(approved_at=NOW)
+    EpiasCollectionJob.objects.filter(connection=linked).update(
+        background=True, status="pending", created_at=NOW - timedelta(hours=14)
+    )
+
     assert 'id="endings-title"' not in first_page()
 
 
