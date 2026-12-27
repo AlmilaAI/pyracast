@@ -46,6 +46,8 @@ KGÜP (kesinleşmiş gün öncesi üretim/tüketim programı), santralinizin yar
 
 GÖP (Gün Öncesi Piyasası), yarının elektriğini bugünden alıp sattığınız piyasadır. EAK (emre amade kapasite); arıza, bakım ve havayı hesaba kattığınızda kullanabileceğiniz güçtür, MW olarak bildirilir. PYS (Piyasa Yönetim Sistemi) erişiminiz yoksa ikisini de Bölgesel Yük Tevzi Merkezine (BYTM) bildirin.
 
+İkili anlaşmayla satıyorsanız saatlik miktarları bir gün önce {rule:market.bilateralNoticeClose}'ye kadar iki taraf da bildirir. Miktarlar tutmazsa bildirim geçersiz olur. Pazartesi günkü miktarları cuma günü onaylatın.
+
 TEİAŞ sistemleri nedeniyle frekans rezervi alımı 10:30'a kadar bitmezse GÖP ertelenebilir. Bu kural {from:market.dayAheadMaxDelay} tarihinde başlar. Yeni saatler PYS'de duyurulur, plan sınırı değişmez.
 
 ## KGÜP'ü kim bildirir? {% #kim-bildirir %}
@@ -53,7 +55,7 @@ TEİAŞ sistemleri nedeniyle frekans rezervi alımı 10:30'a kadar bitmezse GÖP
 - **Lisanslı:** Kendiniz bildirirsiniz.
 - **Toplayıcıya bağlı:** Toplayıcınız bildirir. Tahmin değişince ona haber verin.
 - **Lisanssız, dağıtıma bağlı:** Görevli tedarik şirketi toplu bildirir. On yıllık alım süresi bitince katıldığınız toplayıcı bildirir.
-- **Lisanssız, iletime bağlı:** Görevli tedarik şirketi veya toplayıcı size sistemde yetki verir. Bildirimi kendiniz yaparsınız.
+- **Lisanssız, iletime bağlı:** Görevli tedarik şirketi veya toplayıcı size sistemde yetki verir. Bildirimi kendiniz yaparsınız. Yönetmelik sonradan güncellemeyi lisans sahiplerine tanıyor. Siz de güncelleyebilir misiniz, TEİAŞ'a sorun.
 
 ## Satış ve plan sonradan nasıl düzeltilir? {% #gip %}
 
