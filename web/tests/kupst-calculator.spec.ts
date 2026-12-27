@@ -267,6 +267,16 @@ test("a shared hour opens as it was sent and a broken link opens the example", a
 }) => {
     const link =
         "#case=day=2027-01-01&hour=22&plan=10&actual=8&ptf=2500&smf=400&kind=licensed&faults=1";
+    for (const broken of [
+        "#case=kind=licensed",
+        link.replace("hour=22", "hour=24"),
+        link.replace("actual=8", "actual=x"),
+    ]) {
+        await page.goto("about:blank");
+        await page.goto(guide.path + broken);
+        await expect(result(page)).toHaveText(/^45,00\sTL$/);
+    }
+    await page.goto("about:blank");
     await page.goto(guide.path + link);
     await expect(result(page)).toHaveText(/^240,00\sTL$/);
     await expect(hours(page)).toHaveValue("22");
@@ -287,15 +297,11 @@ test("a shared hour opens as it was sent and a broken link opens the example", a
     await page.goto(guide.path + link.replace("licensed", "storage"));
     await expect(result(page)).toHaveText(/^375,00\sTL$/);
     await expect(own).toHaveAttribute("href", /faults=0/);
-    for (const broken of [
-        "#case=kind=licensed",
-        link.replace("hour=22", "hour=24"),
-        link.replace("actual=8", "actual=x"),
-    ]) {
-        await page.goto("about:blank");
-        await page.goto(guide.path + broken);
-        await expect(result(page)).toHaveText(/^45,00\sTL$/);
-    }
+    // A link that cannot be read leaves the page as it is.
+    await page.goto(guide.path + link.replace("actual=8", "actual=x"));
+    await page.goto(guide.path + "#case=kind=licensed");
+    await page.goto(guide.path + link.replace("hour=22", "hour=24"));
+    await expect(result(page)).toHaveText(/^375,00\sTL$/);
 });
 
 test("unclear numbers are explained and the last figures stay until they are read", async ({
@@ -370,6 +376,24 @@ test("a day brings its prices and an unknown day or hour asks for them", async (
     await hours(page).selectOption("6");
     await expect(result(page)).toHaveText("—");
     await expect(column(page, "06")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("the later of two quick days wins", async ({ page }) => {
+    await page.goto(guide.path);
+    await page.waitForLoadState("networkidle");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/*.js*", async (route) => {
+        await held;
+        await route.continue();
+    });
+    await fold(page, settings);
+    const day = instrument(page).getByLabel("Tarih");
+    await day.fill("2026-12-10");
+    await day.fill("2026-12-11");
+    release();
+    await expect(caption(page)).toContainText("11 Aralık 2026 fiyatları");
+    await expect(day).toHaveValue("2026-12-11");
 });
 
 test("prices that cannot be loaded are asked for", async ({ page }) => {
