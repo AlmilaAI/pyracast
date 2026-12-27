@@ -19,12 +19,8 @@
 - PostgreSQL locks connections at read committed; knowledge advances per connection.
 
 ## The shared market account
-- One account serializes workspace requests. A refusal pauses all of them when the answer arrives
-  (`refusal_pause` in `src/pyracast/metering/market_admission.py`): missing/invalid credentials, 403 and
-  answers that are not the service's own 15 minutes, 429 for Retry-After (default 15 minutes, ≥30
-  seconds), 5xx, timeouts and lost connections 60 seconds or a longer Retry-After. Revocation keeps
-  pauses. 429 and credentials cost a piece no attempt. A console check waits up to ten seconds for the
-  running request, never for a pause.
+- One account serializes workspace requests. A refusal or outage pauses all at the answer
+  (`refusal_pause` in `src/pyracast/metering/market_admission.py`); revocation keeps pauses.
 - **Refusals:** a stated absence answers the current request. Refused readings, empty lists and
   answers declaring errors are tried again within the job's window unless the response changed.
   A refused sign-in is tried again after 15 minutes, doubling to two hours.
@@ -42,9 +38,8 @@
   three charged nights without valid replies open an incident; valid incomplete replies leave gaps
   (empty means unpublished, never zero). Ordinary checks get three attempts; yesterday retries half-hourly
   until 08:55, older rolling days get three publication checks and
-  settlement waits for scheduled runs. The first try of a settled month asks for one page; an answer
-  that does not hold up is tried again in pages of 100, and so is every month after it until the worker
-  restarts.
+  settlement waits for scheduled runs. A month asks for one page, then
+  smaller ones.
 - Acquisition commits whole periods and recovers missing stamps/settlements without resending. Identical replies share an
   edition; conflicting revisions/lost hours quarantine while last admitted receipt stays
   projectable. Directory omissions/ambiguities/contradictions pause feeds until newer verified

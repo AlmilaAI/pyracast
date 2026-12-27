@@ -252,7 +252,8 @@ def _finish_private(
         return False
     job.last_call, job.last_call_status = refused_call(error)
     job.provider_pause_until, rate_limited = provider_cooldown(now, error)
-    job.attempts -= int(rate_limited or isinstance(error, EpiasCredentialsError))
+    yielded = isinstance(error, EpiasError) and str(error) == "market_account_unavailable"
+    job.attempts -= int(rate_limited or yielded or isinstance(error, EpiasCredentialsError))
     if not _available(job) or (
         isinstance(error, EpiasError) and str(error) == "epias_schedule_mapping_unavailable"
     ):

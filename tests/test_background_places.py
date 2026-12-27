@@ -230,7 +230,7 @@ def test_past_readings_follow_each_other_between_cycles_until_none_is_left(
         return [message.args[0] for message in weather.messages("epias")]
 
     def ends(reading: int) -> None:
-        MeterRequirement.objects.filter(pk=reading).update(status="completed", dispatched_at=None)
+        MeterRequirement.objects.filter(pk=reading).update(status="superseded", dispatched_at=None)
         MarketAccount.objects.update(kind="", work_id=None, reserved_until=None)
 
     assert sent() == [first]

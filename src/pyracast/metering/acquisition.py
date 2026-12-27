@@ -57,6 +57,7 @@ from pyracast.metering.market_admission import (
     owns_permit,
     probe_reserved,
     provider_cooldown,
+    release_reservation,
     request_scope,
 )
 from pyracast.metering.market_priority import METER, ExtraLiveDue, meter_priority
@@ -273,6 +274,7 @@ def claim_requirement(
     extra_live_due: ExtraLiveDue | None = None,
 ) -> Claim | None:
     if not MeterRequirement.objects.filter(pk=identifier, status=RequirementState.PENDING).exists():
+        release_reservation(METER, identifier)
         return None
     skipped = probe_reserved(METER, identifier, clock.now(), extra_live_due=extra_live_due)
     with transaction.atomic():

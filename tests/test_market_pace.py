@@ -157,6 +157,9 @@ REFUSALS = [
     pytest.param(
         lambda _: httpx.Response(503, headers={"Retry-After": "300"}), 5, 1, id="503-with-a-time"
     ),
+    pytest.param(
+        lambda _: httpx.Response(502, headers={"Retry-After": "600"}), 10, 1, id="502-with-a-time"
+    ),
     pytest.param(timed_out, 1, 1, id="timeout"),
 ]
 
@@ -335,6 +338,21 @@ def test_a_month_refused_in_one_answer_comes_in_pages_from_then_on(
     assert source.ask(month, AT + 5 * MINUTE).status == "completed"
     assert source.ask(earlier, AT + 6 * MINUTE).status == "completed"
     assert source.sizes == [1000] + [100] * 16
+
+
+def test_work_that_ended_before_its_message_came_gives_the_account_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = Source(monkeypatch)
+    ended = reading(AT.date() - timedelta(days=1), background=False)
+    assert reserve(AT) == (METER, ended.pk)
+    MeterRequirement.objects.filter(pk=ended.pk).update(status="superseded")
+    tonight = reading(AT.date() - timedelta(days=2), background=False)
+
+    source.ask(ended)
+
+    assert source.sizes == []
+    assert reserve(AT) == (METER, tonight.pk)
 
 
 def test_live_work_takes_the_place_between_cycles_before_a_past_reading(

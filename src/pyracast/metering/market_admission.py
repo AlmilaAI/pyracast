@@ -428,6 +428,13 @@ def _claim_has_priority(
     return candidate_outranks(job, ahead, now, continuation=continuation)
 
 
+def release_reservation(kind: str, work_id: int) -> None:
+    """For work that ended while its message waited: the account would rest for minutes."""
+    MarketAccount.objects.filter(
+        pk=1, kind=kind, work_id=work_id, reserved_until__isnull=False
+    ).update(kind="", work_id=None, reserved_until=None)
+
+
 def grant(kind: str, work_id: int, token: UUID, expires_at: datetime) -> None:
     MarketAccount.objects.filter(pk=1).update(
         kind=kind,
@@ -462,7 +469,9 @@ def claim_schedule[T](
             finish_permit(token, now)
 
 
+@transaction.atomic
 def next_unit_turn(token: UUID, now: datetime) -> None:
+    """Keeps the permit unless more urgent work is due; then the caller still holds it to finish."""
     account = MarketAccount.objects.filter(pk=1, lease_token=token).first()
     if (
         not account
@@ -471,17 +480,9 @@ def next_unit_turn(token: UUID, now: datetime) -> None:
         or not finish_permit(token, now)
     ):
         raise EpiasError("market_request_cancelled", retryable=False)
-    skipped = probe_reserved(account.kind, account.work_id, now)
-    with transaction.atomic():
-        if not may_claim(
-            account.kind,
-            account.work_id,
-            now,
-            skipped=skipped,
-            continuation=True,
-        ):
-            raise EpiasError("market_account_unavailable")
-        grant(account.kind, account.work_id, token, account.lease_expires_at)
+    if not may_claim(account.kind, account.work_id, now, skipped={}, continuation=True):
+        raise EpiasError("market_account_unavailable")
+    grant(account.kind, account.work_id, token, account.lease_expires_at)
 
 
 def owns_permit(token: UUID, now: datetime, *, lock: bool = False) -> bool:

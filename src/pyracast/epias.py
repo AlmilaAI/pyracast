@@ -12,6 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from hashlib import sha256
+from http import HTTPStatus
 from math import isfinite
 from threading import Lock
 from typing import Literal, NoReturn, Protocol
@@ -37,6 +38,12 @@ TIMEZONE = ZoneInfo("Europe/Istanbul")
 FIRST_KGUP_ENDPOINT = "dpp-first-version"
 # A month has at most 744 hours.
 WHOLE_PERIOD_ROWS = 1000
+SIZE_REFUSALS = (
+    HTTPStatus.BAD_REQUEST,
+    HTTPStatus.CONTENT_TOO_LARGE,
+    HTTPStatus.UNPROCESSABLE_CONTENT,
+    HTTPStatus.INTERNAL_SERVER_ERROR,
+)
 SourceKind = Literal["realtime_generation", "settlement_injection"]
 Transport = Literal["timeout", "network", "too_large", "slow_body"]
 CREDENTIALS_MISSING = "epias_credentials_missing"
@@ -824,12 +831,8 @@ class EpiasClient:
             or barred_status(response.status_code),
             http_status=response.status_code,
             call=call,
-            retry_after_seconds=(
-                provider_retry.retry_after_within_a_day(
-                    response.headers.get("Retry-After"), "market"
-                )
-                if response.status_code in (429, 503)
-                else None
+            retry_after_seconds=provider_retry.retry_after_within_a_day(
+                response.headers.get("Retry-After"), "market"
             ),
         )
 
@@ -1233,12 +1236,15 @@ class EpiasClient:
                 if 0 < total < expected_hours and total % 100 == 0:
                     raise EpiasError("invalid_epias_pagination")
         except EpiasError as error:
-            if not error.received and error.http_status not in (400, 413, 422, 500):
+            limited = error.http_status == HTTPStatus.TOO_MANY_REQUESTS
+            if not (error.received or limited or error.http_status in SIZE_REFUSALS):
                 raise
             self._whole_months = False
             logger.warning(
                 "epias_whole_period_refused code=%s status=%s", error.args[0], error.http_status
             )
+            if limited:
+                raise
             raise EpiasError(
                 "epias_request_failed", http_status=error.http_status, call=call
             ) from None

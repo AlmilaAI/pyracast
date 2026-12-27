@@ -1441,7 +1441,7 @@ def _run_history(
             )
             assert edition.period_complete
             assert len(edition.readings) == 744
-            assert edition.receipts.filter(page_count=8, received_item_count=744).exists()
+            assert edition.receipts.filter(page_count=1, received_item_count=744).exists()
             withdrawn_hour = edition.period_start + timedelta(days=10, hours=12)
             withdraw_meter_edition(
                 operator.pk,
