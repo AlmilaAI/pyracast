@@ -95,12 +95,11 @@ export function GuideRoute({
     const { rules } = ruleData;
     const available =
         !Frame ||
-        (!!rules["balancing.quarterHour"] &&
-            (path === kupstPath
-                ? canPriceKupst(rules, sampleDay)
-                : marketSample.dates.every((date) =>
-                      canPriceImbalance(rules, date),
-                  )));
+        (path === kupstPath
+            ? canPriceKupst(rules, sampleDay)
+            : marketSample.dates.every((date) =>
+                  canPriceImbalance(rules, date),
+              ));
     const page = (
         <GuidePage
             article={article}

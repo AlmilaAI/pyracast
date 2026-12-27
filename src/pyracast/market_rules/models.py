@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
@@ -10,7 +11,9 @@ class MarketDecision(models.Model):
     is_final = models.BooleanField()
     note = models.CharField(max_length=500, blank=True)
     recorded_at = models.DateTimeField(default=timezone.now)
-    recorded_by = models.PositiveBigIntegerField(null=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
+    )
     undoes = models.ForeignKey("self", null=True, on_delete=models.PROTECT)
     source_id = models.CharField(max_length=80, blank=True)
     read_on = models.DateField()
@@ -24,8 +27,9 @@ class MarketRuleValue(models.Model):
 
     class Meta:
         constraints = (
-            models.UniqueConstraint(fields=("decision", "code"), name="market_rule_once"),
+            models.UniqueConstraint(fields=("decision", "code"), name="marketrulevalue_code_uniq"),
             models.CheckConstraint(
-                condition=models.Q(number=None) | models.Q(choice=None), name="market_rule_one_kind"
+                condition=models.Q(number=None) | models.Q(choice=None),
+                name="marketrulevalue_one_kind_chk",
             ),
         )

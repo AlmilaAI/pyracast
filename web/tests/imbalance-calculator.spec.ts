@@ -311,6 +311,8 @@ test("the plant and its plan change the KÜPST and a plant that cannot sell sees
     await expect(sun(page)).toHaveAttribute("max", "33.8");
     await kind.selectOption("licensed");
     await form(page).getByLabel("Tarih").fill("2026-10-31");
+    // The day arrives with its prices; figures typed before that are replaced.
+    await expect(cost(page)).toHaveText("—");
     await field(page, "PTF (TL/MWh)").fill("2450");
     await field(page, "SMF (TL/MWh)").fill("3200");
     await expect(cost(page)).not.toHaveText("—");

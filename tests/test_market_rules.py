@@ -51,7 +51,6 @@ def proposal(value: int) -> Entry:
             gazette_url=URL,
             title="Test",
             is_final=True,
-            recorded_by=1,
             read_on=DAY,
         ),
         {KEY: Decimal(value)},
@@ -141,6 +140,8 @@ def test_review_move_and_undo_preserve_source_and_reject_stale_forms() -> None:
         assert field in client.post(path, {**data, field: invalid}).context["form"].errors
     ticket = client.post(path, data).context["ticket"]
     assert revision() == first
+    other, _ = verified_admin()
+    assert other.post(path, {"ticket": ticket, "confirm": "yes"}).status_code == 400
     assert client.post(path, {"ticket": ticket}).status_code == 400
     save = {"ticket": ticket, "confirm": "yes"}
     assert client.post(path, save).status_code == 403
@@ -161,6 +162,107 @@ def test_review_move_and_undo_preserve_source_and_reject_stale_forms() -> None:
         assert client.post(path, {**save, "ticket": review.context["ticket"]}).status_code == 302
     assert on_day(timeline(history()), DAY)[code].decision.source_id == "groupLimit2026Decision"
     assert MarketDecision.objects.filter(pk=latest).exists()
+
+
+def moved(entry: Entry, day: date | None) -> Entry:
+    """The entry on another first day; without a day, taken back."""
+    row = entry.decision
+    return Entry(
+        MarketDecision(
+            first_day=day or row.first_day,
+            title=row.title,
+            gazette_url=row.gazette_url,
+            article=row.article,
+            is_final=row.is_final,
+            read_on=row.read_on,
+            undoes=row,
+        ),
+        entry.values if day else {},
+    )
+
+
+def test_a_first_day_moved_twice_keeps_only_the_last_and_each_undo_goes_back_one_step() -> None:
+    february, march, april = date(2027, 2, 1), date(2027, 3, 1), date(2027, 4, 1)
+    first = proposal(120)
+    first.decision.first_day = february
+    second = moved(first, march)
+    third = moved(second, april)
+
+    def days() -> list[date]:
+        return [
+            entry.decision.first_day
+            for entry in timeline(history())[KEY]
+            if entry.values[KEY] == 120
+        ]
+
+    for entry, expected in (
+        (first, [february]),
+        (second, [march]),
+        (third, [april]),
+        (moved(third, None), [march]),
+        (moved(second, None), [february]),
+        (moved(first, None), []),
+    ):
+        assert record(entry, revision())
+        assert days() == expected
+    assert on_day(timeline(history()), april)[KEY].values[KEY] == 100
+
+
+def test_moving_shows_both_days_and_keeps_the_source() -> None:
+    path = reverse("admin:workspace_market_rules")
+    client, user = verified_admin()
+    key = PasskeyDevice().seed(user, "Console")
+    with_proof(client, user, "mfa", age=0, reauthenticated=True, type=key.type, id=key.pk)
+    seeded = next(e.decision for e in history() if e.decision.source_id == "groupLimit2027Decision")
+    move = {"move": seeded.pk, "revision": revision(), "first_day": "2027-03-01"}
+    review = client.post(path, move).context
+    code = "imbalance.groupLimit"
+    assert [
+        (day, [(change["before"], change["after"]) for change in changes])
+        for day, changes in review["days"]
+    ] == [(date(2027, 1, 1), [("%4.9", "%5")]), (date(2027, 3, 1), [("%4.9", "%4.9")])]
+    assert client.post(path, {"ticket": review["ticket"], "confirm": "yes"}).status_code == 302
+    row = on_day(timeline(history()), date(2027, 3, 1))[code].decision
+    assert (row.source_id, row.read_on, row.recorded_by) == (
+        seeded.source_id,
+        seeded.read_on,
+        user,
+    )
+    assert client.get(path + "?history").status_code == 200
+    review = client.post(path, {"undo": row.pk, "revision": revision()}).context
+    assert [day for day, _ in review["days"]] == [date(2027, 1, 1), date(2027, 3, 1)]
+
+
+def test_a_review_names_the_later_value_and_reopens_with_everything_typed() -> None:
+    path = reverse("admin:workspace_market_rules")
+    client, _ = verified_admin()
+    floor = "kupst.priceFloor"
+    data = {
+        "group": "kupst",
+        "revision": revision(),
+        "title": "Change",
+        "article": "17",
+        "first_day": "2026-12-29",
+        "gazette_url": URL,
+        "final": "no",
+        floor: "900",
+    }
+    review = client.post(path, data)
+    ((_, (change,)),) = review.context["days"]
+    assert change["later"].decision.first_day == date(2027, 1, 1)
+    assert "1 January 2027: 750 TL/MWh" in review.text
+    reopened = client.post(path, {"ticket": review.context["ticket"], "edit": "yes"})
+    form = reopened.context["form"]
+    assert not form.is_bound
+    assert {name: form[name].value() for name in (floor, "title", "final", "first_day")} == {
+        floor: "900",
+        "title": "Change",
+        "final": "no",
+        "first_day": "2026-12-29",
+    }
+    wrong = client.post(path, {**data, floor: "4.500"})
+    assert "data-error-summary" in wrong.text
+    assert "Write decimals with a comma" in wrong.text
 
 
 def test_an_end_never_falls_back_and_rows_cannot_change() -> None:
@@ -268,6 +370,7 @@ def test_rejected_changes_do_not_overwrite_a_new_decision(monkeypatch: pytest.Mo
     key = PasskeyDevice().seed(user, "Console")
     with_proof(client, user, "mfa", age=0, reauthenticated=True, type=key.type, id=key.pk)
     row = proposal(0)
+    row.decision.recorded_by = user
     row.values.clear()
     row.values["market.priceFloor"] = Decimal(4000)
     assert record(row, revision())

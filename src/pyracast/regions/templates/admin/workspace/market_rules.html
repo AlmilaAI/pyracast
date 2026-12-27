@@ -2,24 +2,23 @@
 {% load i18n l10n static %}
 {% block title %}{{ title }}{% endblock %}
 {% block extrahead %}<link rel="stylesheet" href="{% static 'pyracast/market-rules.css' %}">{% endblock %}
-{% block heading %}{% if mode == "add" %}{% translate "Add decision" %}{% elif mode == "check" %}{% translate "Review decision" %}{% elif mode == "history" %}{% translate "History" %}{% else %}{{ title }}{% endif %}{% endblock %}
+{% block heading %}{% if mode == "add" %}{% translate "Add decision" %} · {{ group_name }}{% elif mode == "check" %}{% translate "Review decision" %}{% elif mode == "history" %}{% translate "History" %}{% else %}{{ title }}{% endif %}{% endblock %}
 {% block backlink %}{% if mode != "list" %}<a class="text-link" href="{% url 'admin:workspace_market_rules' %}">← {{ title }}</a>{% endif %}{% endblock %}
 {% block content %}
 <div class="rates">
 {% if mode == "list" %}
   <div class="rate-actions">
-    {% if can_change %}<a class="btn btn--primary" href="?add=imbalance">{% translate "Add decision" %}</a>{% endif %}
     <a class="text-link" href="?history">{% translate "History" %}</a>
   </div>
   {% for label, first, group, code, action in alerts %}
     <div class="rate-alert">
       <strong>{{ first|date:"j F Y" }} · {{ label }} {% if action == "confirm" %}{% translate "is not final" %}{% else %}{% translate "ends without a successor" %}{% endif %}</strong>
-      {% if can_change %}<a class="btn" href="?add={{ group }}&amp;day={{ first|date:'Y-m-d' }}&amp;code={{ code }}#id_{{ code }}">{% if action == "confirm" %}{% translate "Finalize" %}{% else %}{% translate "Add decision" %}{% endif %}</a>{% endif %}
+      {% if can_change %}<a class="btn" href="?add={{ group }}&amp;day={{ first|date:'Y-m-d' }}&amp;code={{ code }}">{% if action == "confirm" %}{% translate "Finalize" %}{% else %}{% translate "Add decision" %}{% endif %}</a>{% endif %}
     </div>
   {% endfor %}
-  {% for group, rows in sections %}
+  {% for key, group, rows in sections %}
     <section class="panel">
-      <h2>{{ group }}</h2>
+      <div class="panel-head"><h2>{{ group }}</h2>{% if can_change %}<a class="btn btn--primary" href="?add={{ key }}" aria-label="{{ group }}: {% translate "Add decision" %}">{% translate "Add decision" %}</a>{% endif %}</div>
       <div class="rate-line rate-head"><span>{% translate "Rate" %}</span><span>{% translate "Now" %}</span><span>{% translate "Next" %}</span><span>{% translate "Source" %}</span></div>
       {% for item in rows %}
         <div class="rate-line">
@@ -38,7 +37,7 @@
 {% elif mode == "history" %}
   {% for item in decisions %}
     <section class="panel">
-      <div class="panel-head"><h2>{{ item.row.first_day|date:"j F Y" }}{% if item.row.undoes_id and item.values %} · {% translate "Move first day" %}{% elif item.row.undoes_id %} · {% translate "Reversal" %}{% endif %}</h2>
+      <div class="panel-head"><h2>{{ item.row.first_day|date:"j F Y" }}{% if item.row.undoes_id and item.values %} · {% translate "First day moved" %}{% elif item.row.undoes_id %} · {% translate "Reversal" %}{% endif %}</h2>
       {% if item.can_undo and can_change %}
         <form method="post">{% csrf_token %}<input type="hidden" name="revision" value="{{ revision|unlocalize }}"><button class="btn" name="undo" value="{{ item.row.pk|unlocalize }}">{% translate "Undo" %}</button></form>
       {% endif %}</div>
@@ -54,14 +53,13 @@
         </details>
       {% endif %}
       {% if item.row.note %}<p>{{ item.row.note }}</p>{% endif %}
-      <small>{{ item.row.recorded_at|date:"j M Y H:i" }} · {% if item.user %}{{ item.user.username }}{% elif item.row.recorded_by %}#{{ item.row.recorded_by }}{% else %}{% translate "Initial register" %}{% endif %}</small>
+      <small>{{ item.row.recorded_at|date:"j M Y H:i" }} · {% if item.row.recorded_by %}{{ item.row.recorded_by.username }}{% else %}{% translate "Initial register" %}{% endif %}</small>
     </section>
   {% endfor %}
 {% elif mode == "add" %}
-  <nav class="rate-actions">{% for key, label in groups.items %}<a class="btn{% if key == group %} btn--primary{% endif %}" href="?add={{ key }}">{{ label }}</a>{% endfor %}</nav>
+  {% if form.errors %}<section class="notice notice--error" role="alert" tabindex="-1" data-error-summary>{% include "admin/workspace/form_errors.html" %}</section>{% endif %}
   <form class="form" method="post">
     {% csrf_token %}{{ form.revision }}<input type="hidden" name="group" value="{{ group }}">
-    {{ form.non_field_errors }}
     <section class="panel rate-fields">
       {% for field in form.visible_fields %}{% if forloop.counter <= 6 %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endif %}{% endfor %}
     </section>
@@ -83,9 +81,13 @@
     <h2>{% if moved %}{{ decision.undoes.first_day|date:"j F Y" }} → {% endif %}{{ decision.first_day|date:"j F Y" }}{% if decision.undoes_id and not moved %} · {% translate "Undo" %}{% elif not decision.is_final %} · {% translate "Not final" %}{% endif %}</h2>
     {% include "admin/workspace/rate_source.html" with row=decision %}
     {% if decision.note %}<p>{{ decision.note }}</p>{% endif %}
-    {% for name, old, new, rate in changes %}
-      <div class="rate-pair">{{ name }} <b>{{ old }} → {{ new }}</b></div>
-      {% if decision.undoes_id and rate %}<small>{{ rate.decision.first_day|date:"j F Y" }} · {% include "admin/workspace/rate_source.html" with row=rate.decision %}{% if not rate.decision.is_final %} · {% translate "Not final" %}{% endif %}</small>{% endif %}
+    {% for day, changes in days %}
+      {% if days|length > 1 %}<h3>{{ day|date:"j F Y" }}</h3>{% endif %}
+      {% for change in changes %}
+        <div class="rate-pair">{{ change.title }} <b>{% if change.before != change.after %}{{ change.before }} → {% endif %}{{ change.after }}</b></div>
+        {% if decision.undoes_id and change.rate %}<small>{{ change.rate.decision.first_day|date:"j F Y" }} · {% include "admin/workspace/rate_source.html" with row=change.rate.decision %}{% if not change.rate.decision.is_final %} · {% translate "Not final" %}{% endif %}</small>{% endif %}
+        {% if change.later and forloop.parentloop.last %}<small>{% translate "Next" %} · {{ change.later.decision.first_day|date:"j F Y" }}: {{ change.later_value }}</small>{% endif %}
+      {% endfor %}
     {% endfor %}
   </section>
   <section class="panel rate-review">
@@ -103,7 +105,10 @@
   <form class="form" method="post">{% csrf_token %}
     <input type="hidden" name="ticket" value="{{ ticket }}">
     <label class="rate-end"><input type="checkbox" name="confirm" value="yes" required> {% translate "I checked the first day, source and rates." %}</label>
-    <button type="submit" class="btn btn--primary">{% translate "Save" %}</button>
+    <div class="rate-actions">
+      <button type="submit" class="btn btn--primary">{% translate "Save" %}</button>
+      {% if not decision.undoes_id %}<button class="btn" name="edit" value="yes" formnovalidate>{% translate "Edit" %}</button>{% endif %}
+    </div>
   </form>
   {% endif %}
 {% endif %}

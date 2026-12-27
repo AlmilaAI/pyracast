@@ -1940,6 +1940,9 @@ msgstr ""
 msgid "Early end"
 msgstr "Erken bitiş"
 
+msgid "Edit"
+msgstr "Düzenle"
+
 msgid "Edit forecast details"
 msgstr "Tahmin bilgilerini düzenle"
 
@@ -2072,12 +2075,6 @@ msgstr "%(limit)s değerinden büyük bir sayı girin."
 msgid "Enter a number greater than zero."
 msgstr "Sıfırdan büyük bir sayı girin."
 
-#, python-format
-msgid "Enter a number without grouping. Maximum decimal places: %(places)s."
-msgstr ""
-"Binlik ayırıcı kullanmayın. Virgülden sonra en fazla %(places)s basamak "
-"girin."
-
 msgid "Enter a plant name of at most 200 characters."
 msgstr "En fazla 200 karakterlik bir santral adı girin."
 
@@ -2120,6 +2117,9 @@ msgstr "%(low)s ile %(high)s arasında bir değer girin."
 
 msgid "Enter a value."
 msgstr "Bir değer girin."
+
+msgid "Enter a whole number."
+msgstr "Tam sayı girin."
 
 msgid "Enter an axis direction from 0 to under 360 degrees."
 msgstr "0 ile 360 derece arasında bir eksen yönü girin."
@@ -2347,6 +2347,9 @@ msgstr "Eşleme kapsamı dışındaki ilk tarih"
 
 msgid "First day"
 msgstr "İlk gün"
+
+msgid "First day moved"
+msgstr "İlk gün değişikliği"
 
 msgid "First effective date"
 msgstr "İlk geçerlilik tarihi"
@@ -8150,6 +8153,12 @@ msgstr "Zaman gerekiyorsa daha geç bir gün yazın."
 
 msgid "Write an introduction without figures"
 msgstr "Rakamsız tanışma yazısı hazırla"
+
+#, python-format
+msgid "Write decimals with a comma, as in 4,5, at most %(places)s places."
+msgstr ""
+"Ondalığı virgülle yazın (4,5 gibi), en fazla %(places)s basamak. Binlik "
+"ayırıcı kullanmayın."
 
 msgid "Write the price like 84.000 or 84.000,50."
 msgstr "Bedeli 84.000 veya 84.000,50 gibi yazın."

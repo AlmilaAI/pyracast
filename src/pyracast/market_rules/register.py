@@ -18,20 +18,27 @@ def history() -> list[Entry]:
         Entry(
             row, {v.code: v.choice if v.choice is not None else v.number for v in row.rates.all()}
         )
-        for row in MarketDecision.objects.order_by("-pk").prefetch_related("rates")
+        for row in MarketDecision.objects.order_by("-pk")
+        .select_related("recorded_by")
+        .prefetch_related("rates")
     ]
 
 
 def active(entries: list[Entry]) -> list[Entry]:
-    # Newest first. Undoing a move restores the original first day and citation.
+    # Newest first. A move stands for its target and all the target stood for; undoing it
+    # brings back only what its target had replaced.
+    targets = {entry.decision.pk: entry.decision.undoes_id for entry in entries}
     skipped = set[int]()
     result = []
     for entry in entries:
-        if entry.decision.pk not in skipped:
-            if entry.decision.undoes_id:
-                skipped.add(entry.decision.undoes_id)
-            if entry.values:
-                result.append(entry)
+        if entry.decision.pk in skipped:
+            continue
+        target = entry.decision.undoes_id
+        while target:
+            skipped.add(target)
+            target = targets[target] if entry.values else None
+        if entry.values:
+            result.append(entry)
     return result
 
 

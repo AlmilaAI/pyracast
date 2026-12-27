@@ -4,14 +4,11 @@ Guides, pictures and notice deadlines publish through the protected `content` br
 
 ## Market rates
 
-In **Piyasa oranları**, choose **Karar ekle** or **Kesinleştir**. Enter the first Istanbul day, decision, Gazette link and article. Enter only changed values (4,9 means 4.9%). Check the example and any retroactive effect, then confirm with a passkey. **Geçmiş** lets you correct the first day or reverse an entry. Both append decisions. Verify publication time and the affected calculator.
+In **Piyasa oranları**, choose **Karar ekle** or **Kesinleştir**. Enter the first Istanbul day, decision, Gazette link and article, and only the values that change (4,9 means 4.9 %). Check the effect, then confirm with a passkey. **Geçmiş** moves a first day or reverses an entry; each appends a decision, and nothing is overwritten.
 
-The console owns kupst.*, imbalance.*, market.priceFloor/Ceiling, yekdem.solarJ and balancing.quarterHour. Each dispatcher cycle (30 seconds) replaces TR.json atomically on change. The web server reads it independently of the API. The content check and watcher read [the public register](https://pyracast.app/market-rules.json). Missing or damaged rates suppress results. For local previews set PYRACAST_MARKET_RULES_DIR to the absolute path of `src/pyracast/market_rules/migrations` or a local export.
+The console owns `kupst.*`, `imbalance.*`, `market.priceFloor`, `market.priceCeiling`, `yekdem.solarJ` and `balancing.quarterHour`; the content check refuses them in `rules.json`. The dispatcher replaces `TR.json` within 30 seconds of a new decision, and a release or a restore writes it before the site opens. The web server reads that file without the API, and the content check and the watcher read [its public copy](https://pyracast.app/market-rules.json). A missing or damaged file hides the affected results instead of showing an old figure. A local preview needs `PYRACAST_MARKET_RULES_DIR` set to the absolute path of `src/pyracast/market_rules/migrations` or of a local export.
 
-1. Create the persistent market-rules directory, stop the dispatcher, drain and migrate. The migration seeds the dated decisions once.
-2. After grants, run `pyracast publish_market_rules` as the dispatcher before opening web, including on restores. Verify the public revision and calculator with the previous guide bundle. The reader discards embedded rates.
-3. Only then remove console rates from the content branch and publish. Resume edits after verification.
-4. Roll back guides independently. Keep the register, mount and compatible reader and writer through application rollbacks. For older code, port the fix forward. Reversing a rate belongs in **Geçmiş**.
+Guides roll back without touching a rate. An app release from before the register takes its rates from the guide bundle: going back to one also needs the host content rollback below, to a package that still holds them.
 
 ## Files on the `content` branch
 

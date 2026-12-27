@@ -59,7 +59,9 @@ class RateField(forms.CharField):
         places = {"ratio": 4, "TL/MWh": 6}.get(self.rule.unit, 0)
         if not re.fullmatch(r"[0-9]+(?:,[0-9]+)?", text) or len(text.partition(",")[2]) > places:
             raise ValidationError(
-                _("Enter a number without grouping. Maximum decimal places: %(places)s."),
+                _("Write decimals with a comma, as in 4,5, at most %(places)s places.")
+                if places
+                else _("Enter a whole number."),
                 params={"places": places},
             )
         amount = Decimal(text.replace(",", "."))
@@ -106,7 +108,11 @@ class DecisionForm(forms.Form):
                 else RateField(rule)
             )
             self.fields["end_" + code] = forms.BooleanField(
-                required=False, label=_("End this rate")
+                required=False,
+                label=_("End this rate"),
+                widget=forms.CheckboxInput(
+                    attrs={"aria-label": f"{_('End this rate')}: {_(rule.title)}"}
+                ),
             )
             unit = {"ratio": "%", "choice": "", "count": _("entries"), "minutes": _("minutes")}.get(
                 rule.unit, rule.unit
@@ -150,7 +156,7 @@ class DecisionForm(forms.Form):
                 article=data["article"],
                 is_final=data["final"] == "yes",
                 note=data["note"],
-                recorded_by=operator,
+                recorded_by_id=operator,
                 read_on=today,
             ),
             self.values,

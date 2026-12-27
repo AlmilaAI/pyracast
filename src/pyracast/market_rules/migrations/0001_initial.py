@@ -2,13 +2,14 @@ from typing import ClassVar
 
 import django.db.models.deletion
 import django.utils.timezone
+from django.conf import settings
 from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
     initial = True
 
-    dependencies: ClassVar[list[tuple[str, str]]] = []
+    dependencies: ClassVar = [migrations.swappable_dependency(settings.AUTH_USER_MODEL)]
 
     operations: ClassVar[list[migrations.operations.base.Operation]] = [
         migrations.CreateModel(
@@ -27,9 +28,17 @@ class Migration(migrations.Migration):
                 ("is_final", models.BooleanField()),
                 ("note", models.CharField(blank=True, max_length=500)),
                 ("recorded_at", models.DateTimeField(default=django.utils.timezone.now)),
-                ("recorded_by", models.PositiveBigIntegerField(null=True)),
                 ("source_id", models.CharField(blank=True, max_length=80)),
                 ("read_on", models.DateField()),
+                (
+                    "recorded_by",
+                    models.ForeignKey(
+                        null=True,
+                        on_delete=django.db.models.deletion.PROTECT,
+                        related_name="+",
+                        to=settings.AUTH_USER_MODEL,
+                    ),
+                ),
                 (
                     "undoes",
                     models.ForeignKey(
@@ -63,10 +72,12 @@ class Migration(migrations.Migration):
             ],
             options={
                 "constraints": [
-                    models.UniqueConstraint(fields=("decision", "code"), name="market_rule_once"),
+                    models.UniqueConstraint(
+                        fields=("decision", "code"), name="marketrulevalue_code_uniq"
+                    ),
                     models.CheckConstraint(
                         condition=models.Q(("number", None), ("choice", None), _connector="OR"),
-                        name="market_rule_one_kind",
+                        name="marketrulevalue_one_kind_chk",
                     ),
                 ],
             },

@@ -1651,4 +1651,18 @@ SCHEMA_OBJECTS: tuple[SchemaObject, ...] = (
         "guard_methodissuerefusal",
         _METHOD_ISSUE_REFUSAL_GUARD,
     ),
+    *(
+        RowTrigger(
+            f"{table}_append_only",
+            f"market_rules_{table}",
+            "BEFORE DELETE OR UPDATE",
+            f"refuse_{table}_change",
+            """
+            BEGIN
+                RAISE EXCEPTION 'Market decisions are append-only' USING ERRCODE = '23514';
+            END;
+            """,
+        )
+        for table in ("marketdecision", "marketrulevalue")
+    ),
 )

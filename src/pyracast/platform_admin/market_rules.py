@@ -1,3 +1,5 @@
+from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, cast
@@ -20,7 +22,6 @@ from pyracast.market_rules.preview import preview
 from pyracast.market_rules.publication import destination, published_revision
 from pyracast.market_rules.register import (
     Entry,
-    active,
     history,
     on_day,
     record,
@@ -76,7 +77,7 @@ def _list(entries: list[Entry], today: date) -> dict[str, Any]:
             ):
                 alerts.append((_(rule.title), day, group_of(code), code, "end"))
     return {
-        "sections": [(GROUPS[g], rows) for g, rows in groups.items()],
+        "sections": [(g, GROUPS[g], rows) for g, rows in groups.items()],
         "alerts": alerts,
         "published": _published(entries[0].decision.pk if entries else 0),
     }
@@ -88,198 +89,224 @@ def effective_ids(entries: list[Entry]) -> set[int]:
 
 def _history(entries: list[Entry]) -> list[dict[str, Any]]:
     visible = effective_ids(entries)
-    users = User.objects.in_bulk(
-        [e.decision.recorded_by for e in entries if e.decision.recorded_by]
-    )
     return [
         {
             "row": e.decision,
             "values": [(_(RULES[k].title), display(k, e)) for k in e.values],
-            "user": users.get(e.decision.recorded_by or 0),
             "can_move": e.decision.pk in visible,
-            "can_undo": e.decision.pk in visible and e.decision.recorded_by is not None,
+            "can_undo": e.decision.pk in visible and e.decision.recorded_by_id is not None,
         }
         for e in entries
     ]
 
 
-def _undo(target: Entry, operator: int, today: date) -> Entry:
-    row = target.decision
+def _replacement(data: dict[str, str], entries: list[Entry], operator: int) -> Entry | None:
+    """The decision that takes back or moves an earlier one."""
+    moving = "move" in data
+    if moving and "undo" in data:
+        return None
+    target = data["move"] if moving else data["undo"]
+    shown = effective_ids(entries)
+    found = next(
+        (e for e in entries if e.decision.pk in shown and str(e.decision.pk) == target), None
+    )
+    if not found or not (moving or found.decision.recorded_by_id):
+        return None
+    row = found.decision
+    day = row.first_day
+    if moving:
+        try:
+            day = forms.DateField().clean(data.get("first_day"))
+        except forms.ValidationError:
+            return None
+        if day == row.first_day:
+            return None
     return Entry(
         MarketDecision(
-            first_day=row.first_day,
+            first_day=day,
             title=row.title,
             gazette_url=row.gazette_url,
             article=row.article,
-            read_on=today,
-            recorded_by=operator,
+            source_id=row.source_id or f"decision{row.pk}",
+            note=row.note,
+            read_on=row.read_on,
+            recorded_by_id=operator,
             is_final=row.is_final,
             undoes=row,
         ),
-        {},
+        found.values if moving else {},
     )
 
 
-def _check(entries: list[Entry], proposal: Entry, today: date, group: str) -> dict[str, Any]:
-    first = proposal.decision.first_day
-    previous = proposal.decision.undoes
-    moved = previous and first != previous.first_day
-    if moved and previous:
-        first = min(first, previous.first_day)
-    if previous and not proposal.values and previous.undoes_id:
-        original = next(e.decision for e in entries if e.decision.pk == previous.undoes_id)
-        first = min(first, original.first_day)
-    before = on_day(timeline(entries), first)
-    after = on_day(timeline([proposal, *entries]), first)
-    codes = proposal.values or next(
-        e.values for e in entries if e.decision.pk == proposal.decision.undoes_id
-    )
-    changes = [
-        (_(RULES[k].title), display(k, before.get(k)), display(k, after.get(k)), after.get(k))
-        for k in codes
-    ]
+def _affected_days(proposal: Entry) -> list[date]:
+    days = {proposal.decision.first_day}
+    if target := proposal.decision.undoes:
+        days.add(target.first_day)
+        if not proposal.values and target.undoes:
+            days.add(target.undoes.first_day)
+    return sorted(days)
+
+
+def _check(entries: list[Entry], proposal: Entry, today: date) -> dict[str, Any]:
+    old, new = timeline(entries), timeline([proposal, *entries])
+    target = proposal.decision.undoes_id
+    codes = proposal.values or next(e.values for e in entries if e.decision.pk == target)
+    days = _affected_days(proposal)
+
+    def changes(day: date) -> Iterator[dict[str, Any]]:
+        before, after = on_day(old, day), on_day(new, day)
+        for code in codes:
+            later = next((v for v in new.get(code, []) if v.decision.first_day > day), None)
+            yield {
+                "title": _(RULES[code].title),
+                "before": display(code, before.get(code)),
+                "after": display(code, after.get(code)),
+                "rate": after.get(code),
+                "later": later,
+                "later_value": display(code, later),
+            }
+
     return {
         "decision": proposal.decision,
-        "moved": moved,
-        "changes": changes,
-        "past": first < today,
-        "effect": preview(before, after, group, today),
-        "group": group,
+        "moved": bool(target and proposal.values),
+        "days": [(day, list(changes(day))) for day in days],
+        "past": days[0] < today,
+        "effect": preview(
+            on_day(old, days[0]), on_day(new, days[0]), group_of(next(iter(codes))), today
+        ),
     }
 
 
-def _proposal(
-    data: dict[str, str], entries: list[Entry], operator: int, today: date
-) -> tuple[Entry | None, DecisionForm | None, str]:
-    if "undo" in data and "move" in data:
-        return None, None, ""
-    if target := data.get("undo") or data.get("move"):
-        row = next(
-            (e for e in active(entries) if str(e.decision.pk) == target),
-            None,
+@dataclass(frozen=True)
+class RatesPage:
+    request: HttpRequest
+    site: PlatformAdminSite
+    entries: list[Entry]
+    today: date
+
+    @property
+    def operator(self) -> int:
+        return cast(User, self.request.user).pk
+
+    @property
+    def latest(self) -> int:
+        return self.entries[0].decision.pk if self.entries else 0
+
+    def render(self, mode: str, **values: Any) -> HttpResponse:
+        return self.site.workspace_response(
+            self.request,
+            "market_rules",
+            _("Market rates"),
+            {
+                "revision": self.latest,
+                "can_change": not has_live_support_visit(self.operator),
+                "mode": mode,
+                **values,
+            },
         )
-        if (
-            not row
-            or row.decision.pk not in effective_ids(entries)
-            or ("undo" in data and not row.decision.recorded_by)
-        ):
-            return None, None, ""
-        change = _undo(row, operator, today)
-        if "move" in data:
+
+    def refuse(self, message: str) -> HttpResponse:
+        messages.error(self.request, message)
+        return redirect("admin:workspace_market_rules")
+
+    def stale(self) -> HttpResponse:
+        return self.refuse(_("Rates changed. Review the latest decision and try again."))
+
+    def form(self, group: str, **kwargs: Any) -> DecisionForm:
+        return DecisionForm(group, on_day(timeline(self.entries), self.today), **kwargs)
+
+    def write(self, group: str, form: DecisionForm) -> HttpResponse:
+        return self.render("add", group=group, group_name=GROUPS[group], form=form)
+
+    def prefilled(self) -> dict[str, Any]:
+        day = self.request.GET.get("day")
+        code = self.request.GET.get("code", "")
+        initial: dict[str, Any] = {"revision": self.latest, "first_day": day or self.today}
+        versions = timeline(self.entries).get(code, [])
+        source = next((v for v in versions if str(v.decision.first_day) == day), None)
+        if source and (value := source.values[code]) is not None:
+            row = source.decision
+            initial.update(title=row.title, gazette_url=row.gazette_url, article=row.article)
+            if isinstance(value, Decimal):
+                scale = 100 if RULES[code].unit == "ratio" else 1
+                initial[code] = format((value * scale).normalize(), "f").replace(".", ",")
+            else:
+                initial[code] = value
+        return initial
+
+    def show(self) -> HttpResponse:
+        if "history" in self.request.GET:
+            return self.render("history", decisions=_history(self.entries))
+        group = self.request.GET.get("add", "")
+        if group in GROUPS:
+            return self.write(group, self.form(group, initial=self.prefilled()))
+        return self.render("list", **_list(self.entries, self.today))
+
+    def submit(self) -> HttpResponse:
+        data = self.request.POST.dict()
+        data.pop("csrfmiddlewaretoken", None)
+        editing = data.pop("edit", "")
+        if ticket := data.get("ticket"):
             try:
-                day = forms.DateField().clean(data.get("first_day"))
-            except forms.ValidationError:
-                return None, None, ""
-            if day == row.decision.first_day:
-                return None, None, ""
-            change.decision.first_day = day
-            change = Entry(change.decision, row.values)
-        return change, None, group_of(next(iter(row.values)))
-    group = data.get("group", "")
-    if group not in GROUPS:
-        return None, None, ""
-    form = DecisionForm(group, on_day(timeline(entries), today), data=data)
-    if not form.is_valid():
-        return None, form, group
-    proposal = form.proposal(operator, today)
-    return proposal, form, group
+                owner, data = signing.loads(ticket, salt=SALT, max_age=1800)
+            except signing.BadSignature:
+                return self.stale()
+            if owner != self.operator:
+                return HttpResponseBadRequest()
+        group = data.get("group", "")
+        if editing and group in GROUPS:
+            initial = {**data, "revision": self.latest}
+            return self.write(group, self.form(group, initial=initial))
+        if data.get("revision") != str(self.latest):
+            return self.stale()
+        read = self.replacement if "undo" in data or "move" in data else self.decision
+        proposal = read(data)
+        if isinstance(proposal, HttpResponse):
+            return proposal
+        if ticket:
+            return self.save(proposal)
+        return self.render(
+            "check",
+            ticket=signing.dumps((self.operator, data), salt=SALT),
+            **_check(self.entries, proposal, self.today),
+        )
 
+    def replacement(self, data: dict[str, str]) -> Entry | HttpResponse:
+        proposal = _replacement(data, self.entries, self.operator)
+        if not proposal:
+            return HttpResponseBadRequest()
+        if not valid_prices([proposal, *self.entries]):
+            return self.refuse(_("The ceiling must exceed the minimum price."))
+        return proposal
 
-def _initial(
-    request: HttpRequest, entries: list[Entry], today: date, latest: int
-) -> dict[str, Any]:
-    day = request.GET.get("day")
-    code = request.GET.get("code", "")
-    initial: dict[str, Any] = {"revision": latest, "first_day": day or today}
-    source = next(
-        (v for v in timeline(entries).get(code, []) if str(v.decision.first_day) == day), None
-    )
-    if source and (value := source.values[code]) is not None:
-        row = source.decision
-        initial.update(title=row.title, gazette_url=row.gazette_url, article=row.article)
-        if isinstance(value, Decimal):
-            scale = 100 if RULES[code].unit == "ratio" else 1
-            initial[code] = format((value * scale).normalize(), "f").replace(".", ",")
-        else:
-            initial[code] = value
-    return initial
+    def decision(self, data: dict[str, str]) -> Entry | HttpResponse:
+        group = data.get("group", "")
+        if group not in GROUPS:
+            return HttpResponseBadRequest()
+        form = self.form(group, data=data)
+        if form.is_valid():
+            proposal = form.proposal(self.operator, self.today)
+            if valid_prices([proposal, *self.entries]):
+                return proposal
+            form.add_error(None, _("The ceiling must exceed the minimum price."))
+        return self.write(group, form)
 
-
-def _save(
-    request: HttpRequest, site: PlatformAdminSite, proposal: Entry, latest: int
-) -> HttpResponse:
-    if not has_console_passkey_proof(request):
-        return site.demand_confirmation(request)
-    if record(proposal, latest):
-        messages.success(request, _("Decision recorded."))
-    else:
-        messages.error(request, _("Rates changed. Review the latest decision and try again."))
-    return redirect("admin:workspace_market_rules")
+    def save(self, proposal: Entry) -> HttpResponse:
+        if self.request.POST.get("confirm") != "yes":
+            return HttpResponseBadRequest()
+        if not has_console_passkey_proof(self.request):
+            return self.site.demand_confirmation(self.request)
+        if not record(proposal, self.latest):
+            return self.stale()
+        messages.success(self.request, _("Decision recorded."))
+        return redirect("admin:workspace_market_rules")
 
 
 @require_http_methods(["GET", "POST"])
 def index(request: HttpRequest, *, site: PlatformAdminSite) -> HttpResponse:
-    operator = cast(User, request.user).pk
-    entries = history()
-    latest = entries[0].decision.pk if entries else 0
-    today = timezone.localdate()
-    context: dict[str, Any] = {
-        "revision": latest,
-        "groups": GROUPS,
-        "today": today,
-        "can_change": not has_live_support_visit(operator),
-    }
-
-    def page(mode: str, **values: Any) -> HttpResponse:
-        return site.workspace_response(
-            request, "market_rules", _("Market rates"), {**context, "mode": mode, **values}
-        )
-
-    def stale() -> HttpResponse:
-        messages.error(request, _("Rates changed. Review the latest decision and try again."))
-        return redirect("admin:workspace_market_rules")
-
+    page = RatesPage(request, site, history(), timezone.localdate())
     if request.method == "GET":
-        if "history" in request.GET:
-            return page("history", decisions=_history(entries))
-        group = request.GET.get("add", "")
-        if group in GROUPS:
-            initial = _initial(request, entries, today, latest)
-            return page(
-                "add",
-                group=group,
-                form=DecisionForm(group, on_day(timeline(entries), today), initial=initial),
-            )
-        return page("list", **_list(entries, today))
-
-    if not context["can_change"]:
+        return page.show()
+    if has_live_support_visit(page.operator):
         return HttpResponseForbidden()
-    data = request.POST.dict()
-    data.pop("csrfmiddlewaretoken", None)
-    ticket = data.get("ticket")
-    if ticket:
-        try:
-            owner, data = signing.loads(ticket, salt=SALT, max_age=1800)
-        except signing.BadSignature:
-            return stale()
-        if owner != operator or request.POST.get("confirm") != "yes":
-            return HttpResponseBadRequest()
-    if data.get("revision") != str(latest):
-        return stale()
-    proposal, form, group = _proposal(data, entries, operator, today)
-    if not proposal:
-        return page("add", group=group, form=form) if form else HttpResponseBadRequest()
-    if not valid_prices([proposal, *entries]):
-        message = _("The ceiling must exceed the minimum price.")
-        if form:
-            form.add_error(None, message)
-            return page("add", group=group, form=form)
-        messages.error(request, message)
-        return redirect("admin:workspace_market_rules")
-    if ticket:
-        return _save(request, site, proposal, latest)
-    return page(
-        "check",
-        ticket=signing.dumps((operator, data), salt=SALT),
-        **_check(entries, proposal, today, group),
-    )
+    return page.submit()

@@ -611,11 +611,24 @@ test("a content rollback cannot change a rate or hide a damaged register", async
         expect(await guide()).toContain("1.948");
         writeFileSync(v1, JSON.stringify({ ...old, version: "legacy" }));
         expect(await guide()).toContain("1.948");
+        changed.decisions.push({
+            ...changed.decisions[0],
+            firstDay: "2028-01-01",
+            values: { "balancing.quarterHour": [null, "minutes"] },
+        });
+        changed.checksum = createHash("sha256")
+            .update(JSON.stringify(changed.decisions))
+            .digest("hex");
+        writeFileSync(file, JSON.stringify(changed));
+        const postponed = await guide();
+        expect(postponed).toContain("1.948");
+        expect(postponed).not.toContain("Bu dönemin oranı henüz açıklanmadı.");
         unlinkSync(file);
         expect((await rates()).status).toBe(503);
         const missing = await guide();
         expect(missing).not.toContain("1.948");
         expect(missing).toContain("Bu dönemin oranı henüz açıklanmadı.");
+        expect((await fetch(origin + "/tr/rehber/feed.xml")).status).toBe(503);
         writeFileSync(file, raw);
         expect(await guide()).toContain("1.884");
     });

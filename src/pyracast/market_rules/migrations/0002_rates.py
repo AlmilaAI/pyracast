@@ -41,16 +41,17 @@ class Migration(migrations.Migration):
     dependencies: ClassVar[list[tuple[str, str]]] = [("market_rules", "0001_initial")]
     operations: ClassVar[list[migrations.operations.base.Operation]] = [
         migrations.RunPython(seed),
-        migrations.RunSQL("""
-            CREATE FUNCTION refuse_market_revision() RETURNS trigger LANGUAGE plpgsql AS $$
+        *(
+            migrations.RunSQL(f"""
+CREATE FUNCTION refuse_{table}_change() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
-                RAISE EXCEPTION 'Market decisions are append-only';
-            END $$;
-            CREATE TRIGGER market_decision_history BEFORE UPDATE OR DELETE
-                ON market_rules_marketdecision
-                FOR EACH ROW EXECUTE FUNCTION refuse_market_revision();
-            CREATE TRIGGER market_value_history BEFORE UPDATE OR DELETE
-                ON market_rules_marketrulevalue
-                FOR EACH ROW EXECUTE FUNCTION refuse_market_revision();
-        """),
+                RAISE EXCEPTION 'Market decisions are append-only' USING ERRCODE = '23514';
+            END;
+            $$;
+CREATE TRIGGER {table}_append_only
+    BEFORE DELETE OR UPDATE ON market_rules_{table}
+    FOR EACH ROW EXECUTE FUNCTION refuse_{table}_change();
+""")
+            for table in ("marketdecision", "marketrulevalue")
+        ),
     ]

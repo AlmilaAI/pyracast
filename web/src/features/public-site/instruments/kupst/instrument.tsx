@@ -2,12 +2,13 @@ import type { ReactNode } from "react";
 import { requestBundle } from "@/lib/content/request";
 import { money, energy } from "@/lib/content/figures";
 import { guidePath, instrumentSlugs } from "@/lib/content/paths";
-import { formatDay, shiftDay } from "@/lib/format/time";
+import { formatDay } from "@/lib/format/time";
 import { imbalanceOfHour, imbalanceRules } from "@/lib/imbalance";
 import { kupstOfHour, kupstRules } from "@/lib/kupst";
 import { kupstCalculatorRuleIds, selectRules } from "@/lib/market-rules";
 import type { InstrumentProps } from "@/features/public-site/guide-route";
 import { caseFragment } from "../case-fragment";
+import { hourlyDays } from "../day-range";
 import { GateTrack } from "../gate-track";
 import { clock, gatesOf, hourSpan } from "../gates";
 import { marketHours, marketSample } from "../market-days";
@@ -41,10 +42,7 @@ export default function Instrument({ ruleData: { rules } }: InstrumentProps) {
     const { title, url } = source;
     return (
         <Stage
-            start={
-                rules["kupst.tolerance.unlicensedDistribution"]![0].validFrom
-            }
-            end={shiftDay(rules["balancing.quarterHour"]![0].validFrom, -1)}
+            days={hourlyDays(rules, "kupst.tolerance.unlicensedDistribution")}
             source={{ title, url }}
             period={`${formatDay("tr", period.from)} – ${formatDay("tr", period.through)}`}
         />

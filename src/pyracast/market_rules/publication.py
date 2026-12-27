@@ -66,6 +66,7 @@ def write_snapshot(file: Path) -> None:
     with NamedTemporaryFile(dir=file.parent, delete_on_close=False) as stream:
         stream.write(json.dumps(data, ensure_ascii=False).encode())
         stream.flush()
+        os.fsync(stream.fileno())
         temp = Path(stream.name)
         temp.chmod(0o644)
         temp.replace(file)

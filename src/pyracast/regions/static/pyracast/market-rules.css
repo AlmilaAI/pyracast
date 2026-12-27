@@ -13,7 +13,7 @@
 .rate-line b,.rate-pair b{color:var(--teal-824)}
 .rates .next-label{display:none}
 .rate-input{grid-template-columns:1fr 1fr auto}
-.rate-fields{grid-template-columns:1fr 2fr;align-items:start}
+.rate-fields{grid-template-columns:1fr 1fr;align-items:start}
 .rates .rate-end{display:flex;gap:.5rem;cursor:pointer}
 .rates input[type=checkbox]{width:1.1rem;height:1.1rem}
 .rate-entry input,.rate-entry select{min-width:0;flex:1}

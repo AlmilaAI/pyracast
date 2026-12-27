@@ -1,5 +1,5 @@
 {
-  "revision": 18,
+  "revision": 19,
   "decisions": [
     {
       "firstDay": "2018-02-06",
@@ -26,13 +26,26 @@
         "url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241217-22.htm",
         "readOn": "2026-12-26"
       },
-      "article": "DUY 110/3, 111/5",
+      "article": "madde 23 (Yönetmelik 110/3, formül 17a)",
       "isFinal": true,
       "values": {
         "kupst.priceFloor": [
           "750",
           "TL/MWh"
-        ],
+        ]
+      }
+    },
+    {
+      "firstDay": "2025-01-01",
+      "sourceId": "amendment2024",
+      "source": {
+        "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 17.12.2024, 32755)",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241217-22.htm",
+        "readOn": "2026-12-26"
+      },
+      "article": "madde 24 (Yönetmelik 111/3-5)",
+      "isFinal": true,
+      "values": {
         "imbalance.groupLimit": [
           "0.1",
           "ratio"
@@ -167,7 +180,7 @@
         "url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
         "readOn": "2026-12-26"
       },
-      "article": "Madde 17 · DUY 110/1–2",
+      "article": "madde 17 (Yönetmelik 110/1-2)",
       "isFinal": true,
       "values": {
         "imbalance.lowPriceThreshold": [
@@ -324,7 +337,7 @@
         "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
         "readOn": "2026-12-26"
       },
-      "article": "Madde 2–5",
+      "article": "Madde 2 ve 3",
       "isFinal": true,
       "values": {
         "kupst.tolerance.licensed": [
@@ -419,7 +432,7 @@
         "url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
         "readOn": "2026-12-26"
       },
-      "article": "Madde 17 · DUY 110/1–2",
+      "article": "madde 17 (Yönetmelik 110/1-2)",
       "isFinal": false,
       "values": {
         "imbalance.formula": [
@@ -436,7 +449,7 @@
         "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
         "readOn": "2026-12-26"
       },
-      "article": "Madde 2–5",
+      "article": "Madde 2 ve 3, geçici madde 1",
       "isFinal": true,
       "values": {
         "kupst.tolerance.consumptionOfCategories": [
@@ -488,5 +501,5 @@
       }
     }
   ],
-  "checksum": "f32d4553131a02f7ecf6a7403966e5f89f5ca404ca49bf8d92855216a970db3b"
+  "checksum": "e0856e02108109642bbe4226aa9b3d577093e3761426ca7461bc07e930fef867"
 }
