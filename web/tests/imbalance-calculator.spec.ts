@@ -509,6 +509,12 @@ test("a shared hour opens as it was sent and a broken link opens the example", a
         await expect(made(page)).toHaveValue("8");
         await expect(loss(page)).toHaveText(lira("1.884"));
     }
+    // A link followed on the open page needs no reload.
+    for (const link of [example, grouped]) {
+        await page.goto(link);
+        await expect(made(page)).toHaveValue("11,5");
+    }
+    await expect(total(page)).toHaveCount(0);
 });
 
 test("without scripts the example stands with its drawing and nothing jumps when they load", async ({

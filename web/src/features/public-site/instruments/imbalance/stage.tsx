@@ -49,7 +49,6 @@ export function Stage(props: StageProps) {
             aria-label="Bir saatin dengesizlik hesabı"
             className={shared.stage}
             data-stage=""
-            onSubmit={(event) => event.preventDefault()}
         >
             <Ask />
             <div className={shared.picture}>

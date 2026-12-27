@@ -45,7 +45,7 @@ export function Price() {
                 <p>
                     {baseOf(pricingCase, basePrice === ptf)}{" "}
                     {base && <Article rule={base} />}
-                    <strong>{decimal(basePrice)} TL</strong>
+                    <strong>{lira(basePrice)}</strong>
                 </p>
                 <Ruler
                     domain={domain}
@@ -88,7 +88,7 @@ export function Price() {
                           : "Fazlaya ödenen fiyat"}{" "}
                     ({short || owed ? "+" : "−"}
                     {percent(factor.value)}) <Article rule={factor} />
-                    <strong>{decimal(settled)} TL</strong>
+                    <strong>{lira(settled)}</strong>
                 </p>
                 <Ruler
                     domain={domain}
@@ -111,7 +111,7 @@ export function Price() {
                             at: ptf,
                             look: "stop",
                             label: {
-                                text: `${short ? "Sattınız" : "Satılsaydı"} ${decimal(ptf)}`,
+                                text: `${short ? "Sattınız" : "Satılsaydı"} ${lira(ptf)}`,
                                 lane: "below",
                             },
                         },
@@ -120,7 +120,7 @@ export function Price() {
                             at: settled,
                             look: "stop",
                             label: {
-                                text: `${short ? "Geri aldınız" : owed ? "Borcunuz" : "Aldığınız"} ${decimal(Math.abs(settled))}`,
+                                text: `${short ? "Geri aldınız" : owed ? "Borcunuz" : "Aldığınız"} ${lira(Math.abs(settled))}`,
                                 lane: "low",
                             },
                         },
