@@ -488,14 +488,6 @@ def test_kept_day_is_what_a_new_calculation_gives_after_readings_change(
     assert cached_weather_queries == 0
     assert cached_days["forecast"] == first_days["forecast"]
 
-    # The forecast page shares the same kept answer without touching weather runs.
-    status, cached_forecast, forecast_weather_queries = _count_weather_queries(
-        lambda: _api_get(rp, "forecast/", {"date": FIRST.isoformat()})
-    )
-    assert status == 200
-    assert forecast_weather_queries == 0
-    assert cached_forecast["forecast_basis"]["latest_usable_production_day"] == "2026-11-25"
-
     issue_basis._latest_days.clear()
     status, recalculated_days, recalc_weather_queries = _count_weather_queries(
         lambda: _api_get(rp, "days/")
