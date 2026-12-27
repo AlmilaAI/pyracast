@@ -143,7 +143,7 @@ def test_a_stop_after_a_small_update_reaches_the_plant_before_the_same_gate(
     assert day(m, "09:56", "10:11") == ["10:11"]
     m.outage(at("10:30"))
 
-    assert day(m, "10:30", "15:29") == ["11:00"]
+    assert day(m, "10:30", "15:29") == ["10:45"]
 
     body = str(mail.outbox[-1].body)
     assert " 0.00 MWh" in body
@@ -163,12 +163,12 @@ def test_each_change_of_the_outage_records_is_mailed_once(morning: Morning) -> N
     assert day(m, "10:40", "13:15") == ["10:55"]
     assert "100.00 MWh" in str(mail.outbox[-1].body)
     m.publish(at("13:20"), 40)
-    assert day(m, "13:20", "13:50") == ["13:50"]
+    assert day(m, "13:20", "13:50") == ["13:35"]
     m.publish(at("13:55"), 30)
     assert day(m, "13:55", "14:25") == []
     plan_stop(m, "14:30", (9, 12))
 
-    assert day(m, "14:30", "15:29") == ["15:00"]
+    assert day(m, "14:30", "15:29") == ["14:45"]
 
     assert rows() == [("", "sent", ""), *[("sale", "sent", "")] * 2, *[("plan", "sent", "")] * 2]
 
@@ -327,7 +327,7 @@ def test_a_stop_is_mailed_after_an_update_whose_morning_mail_was_refused_late(
     )
     m.outage(at("13:00"))
 
-    assert day(m, "13:00", "15:29") == ["13:30"]
+    assert day(m, "13:00", "15:29") == ["13:15"]
 
     assert rows()[0] == ("", "failed", "mail_rejected")
     assert "replaces the 10:15 email." in str(OpeningBackend.sent[-1].body)
@@ -391,7 +391,7 @@ def test_a_stop_is_mailed_after_an_update_skipped_for_its_recipients(morning: Mo
     assert day(m, "10:25", "10:55") == []
     m.outage(at("11:00"))
 
-    assert day(m, "11:00", "15:29") == ["11:30"]
+    assert day(m, "11:00", "15:29") == ["11:15"]
     assert " 0.00 MWh" in str(mail.outbox[-1].body)
 
 
@@ -493,7 +493,7 @@ def test_an_update_that_ended_unsent_gives_way_only_to_a_newer_change(
     assert cycles(m.at, DUE, DUE + 40 * MINUTE, 5 * MINUTE) == []
     m.outage(at("11:00"))
 
-    assert day(m, "11:00", "15:29") == ["11:30"]
+    assert day(m, "11:00", "15:29") == ["11:15"]
     assert "replaces the 09:00 email." in str(OpeningBackend.sent[-1].body)
 
 

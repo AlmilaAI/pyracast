@@ -56,6 +56,7 @@ from pyracast.notifications.preparation import (
     delivery_record,
     discard_freeze,
     freeze_outdated,
+    limited_contradictions,
     limited_last_mail,
     precompute_production,
     prepare_delivery,
@@ -575,9 +576,15 @@ def _claim_assessed(
 def _read_before_locks(
     delivery: NotificationDelivery, now: datetime, known: ProductionDays
 ) -> ProductionDays:
+    contradictions = (
+        limited_contradictions(delivery, now, known.contradictions)
+        if known.outages_read
+        else known.contradictions
+    )
     production = replace(
         precompute_production(delivery, now, known),
         last_mail=limited_last_mail(delivery, known.last_mail),
+        contradictions=contradictions,
     )
     if not delivery.is_update:
         return production

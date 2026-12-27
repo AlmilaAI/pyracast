@@ -29,6 +29,7 @@ from pyracast.incidents.models import (
     OutageCandidateKind,
     OutageEffect,
     OutageReviewStatus,
+    PartialLossContradiction,
     PlantIncident,
     StopDecision,
 )
@@ -48,6 +49,16 @@ class OpenLossQuestionKind(models.TextChoices):
     STILL_SO = "still_so", "Still so"
     EXPECTED_RETURN = "expected_return", "Expected return"
     RAN_OVER = "ran_over", "Ran over"
+    METER_CONTRADICTION = "meter_contradiction", "Meter contradicts outage"
+
+
+@dataclass(frozen=True)
+class ContradictionEvidence:
+    starts_at: datetime
+    ends_at: datetime
+    peak_mw: float
+    remaining_cap_mw: float
+    recorded_stations_out_count: int | None = None
 
 
 class StopQuestionKind(models.TextChoices):
@@ -66,6 +77,7 @@ class OpenLossQuestionState:
     latest_answer_on: date | None = None
     # Of an ended job, the stations the forecast counts on again; its record may name more.
     stations_back: tuple[int, ...] = ()
+    contradiction: ContradictionEvidence | None = None
 
 
 def decode_optional_day(value: object) -> date | None:
@@ -276,6 +288,54 @@ def evaluate_open_loss_question(
     return state(OpenLossQuestionKind.STILL_SO)
 
 
+def _contradiction_entry(
+    row: PartialLossContradiction,
+) -> tuple[int, ContradictionEvidence]:
+    return (
+        row.revision_id,
+        ContradictionEvidence(
+            starts_at=row.starts_at,
+            ends_at=row.ends_at,
+            peak_mw=row.peak_mw,
+            remaining_cap_mw=row.remaining_cap_mw,
+            recorded_stations_out_count=row.recorded_stations_out_count,
+        ),
+    )
+
+
+def open_contradictions_by_incident(
+    incident_ids: Sequence[int],
+    *,
+    known_at: datetime | None = None,
+) -> dict[int, tuple[int, ContradictionEvidence]]:
+    if not incident_ids:
+        return {}
+    rows = PartialLossContradiction.objects.filter(incident_id__in=incident_ids)
+    if known_at is None:
+        rows = rows.filter(resolved_at__isnull=True)
+    else:
+        rows = rows.filter(
+            Q(resolved_at__isnull=True) | Q(resolved_at__gt=known_at),
+            detected_at__lte=known_at,
+        )
+    return {
+        row.incident_id: _contradiction_entry(row)
+        for row in rows.order_by("incident_id", "detected_at", "pk")
+    }
+
+
+def open_contradictions_in(
+    region_id: int, known_at: datetime
+) -> dict[int, tuple[int, ContradictionEvidence]]:
+    """Open meter contradictions of the region's plant known at `known_at`, in one lookup."""
+    rows = PartialLossContradiction.objects.filter(
+        Q(resolved_at__isnull=True) | Q(resolved_at__gt=known_at),
+        plant__region_id=region_id,
+        detected_at__lte=known_at,
+    ).order_by("incident_id", "detected_at", "pk")
+    return {row.incident_id: _contradiction_entry(row) for row in rows}
+
+
 def _question_state(
     suffix: Sequence[IncidentRevision],
     suffix_answers: Sequence[OpenLossAnswer],
@@ -285,6 +345,7 @@ def _question_state(
     ends_at: datetime | None,
     today: date,
     zone: ZoneInfo,
+    contradiction: tuple[int, ContradictionEvidence] | None = None,
 ) -> OpenLossQuestionState | None:
     """None for a loss whose end a person reported."""
     if ends_at is not None:
@@ -303,6 +364,14 @@ def _question_state(
         latest_answer_id=None if latest is None else latest.pk,
         today=today,
     )
+    if contradiction is not None and any(rev.pk == contradiction[0] for rev in suffix):
+        # Meter contradiction overrides the 7-day rest and same-day hold until resolved.
+        return replace(
+            state,
+            kind=OpenLossQuestionKind.METER_CONTRADICTION,
+            next_ask_on=None,
+            contradiction=contradiction[1],
+        )
     if state.kind is not None and suffix[-1].created_at.astimezone(zone).date() == today:
         return replace(state, kind=None, next_ask_on=today + timedelta(days=1))
     return state
@@ -350,6 +419,7 @@ def current_open_loss_state(
     )
     suffix_by_incident, answers_by_incident = _load_suffix_answers({row.pk: revisions_desc})
     suffix = suffix_by_incident[row.pk]
+    contradictions = open_contradictions_by_incident([row.pk]) if row.ends_at is None else {}
     state = _question_state(
         suffix,
         answers_by_incident[row.pk],
@@ -358,6 +428,7 @@ def current_open_loss_state(
         ends_at=row.ends_at,
         today=today,
         zone=zone,
+        contradiction=contradictions.get(row.pk),
     )
     return None if state is None else (suffix[0], state)
 
@@ -395,6 +466,8 @@ def _open_loss_states(
         if revision.revision <= asked[revision.incident_id][0].revision:
             by_incident[revision.incident_id].append(revision)
     suffix_by_incident, answers_by_incident = _load_suffix_answers(by_incident)
+    open_ids = [pk for pk, (row, _) in asked.items() if row.ends_at is None]
+    contradictions = open_contradictions_by_incident(open_ids)
     states: dict[int, OpenLossQuestionState] = {}
     for incident_id, suffix_answers in answers_by_incident.items():
         row, back = asked[incident_id]
@@ -406,6 +479,7 @@ def _open_loss_states(
             ends_at=row.ends_at,
             today=now.astimezone(zones[row.plant_id]).date(),
             zone=zones[row.plant_id],
+            contradiction=contradictions.get(incident_id),
         )
         if state is not None:
             states[incident_id] = replace(state, stations_back=tuple(sorted(back)))
@@ -485,17 +559,22 @@ class OpenLossPrompt:
     stations_out_count: int | None = None
     stations_out: tuple[int, ...] = ()
     expected_return_on: date | None = None
+    contradiction: ContradictionEvidence | None = None
 
 
 def open_loss_prompts_known_at(
-    plant_id: int, known_at: datetime, timezone: str
+    plant_id: int,
+    known_at: datetime,
+    timezone: str,
+    *,
+    contradictions: Mapping[int, tuple[int, ContradictionEvidence]] | None = None,
 ) -> tuple[OpenLossPrompt, ...]:
     """What an email asks: nothing about a loss that a person stated the same plant day."""
     if known_at.utcoffset() is None:
         raise ValueError("An aware instant is required.")
     zone = ZoneInfo(timezone)
     return (
-        *_recorded_loss_prompts(plant_id, known_at, zone),
+        *_recorded_loss_prompts(plant_id, known_at, zone, contradictions=contradictions),
         *_unrecorded_stop_prompts(plant_id, known_at, zone),
     )
 
@@ -529,7 +608,11 @@ def _unrecorded_stop_prompts(
 
 
 def _recorded_loss_prompts(  # noqa: C901
-    plant_id: int, known_at: datetime, zone: ZoneInfo
+    plant_id: int,
+    known_at: datetime,
+    zone: ZoneInfo,
+    *,
+    contradictions: Mapping[int, tuple[int, ContradictionEvidence]] | None = None,
 ) -> tuple[OpenLossPrompt, ...]:
     today = known_at.astimezone(zone).date()
     midnight = local_day_bounds(today, zone.key)[0]
@@ -606,6 +689,12 @@ def _recorded_loss_prompts(  # noqa: C901
     ).order_by("incident_id", "-revision"):
         by_incident[revision.incident_id].append(revision)
     suffix_by_incident, answers_by_incident = _load_suffix_answers(by_incident, known_at=known_at)
+    open_ids = [item[1] for item in active if item[6] is None]
+    active_contradictions = (
+        open_contradictions_by_incident(open_ids, known_at=known_at)
+        if contradictions is None
+        else contradictions
+    )
     prompts: list[OpenLossPrompt] = []
     told_back: frozenset[int] = frozenset()
     for (
@@ -626,6 +715,7 @@ def _recorded_loss_prompts(  # noqa: C901
             ends_at=ends_at,
             today=today,
             zone=zone,
+            contradiction=active_contradictions.get(incident_id),
         )
         if state is not None and state.kind is not None:
             asked_stations = frozenset(stations)
@@ -653,6 +743,7 @@ def _recorded_loss_prompts(  # noqa: C901
                         if state.kind == OpenLossQuestionKind.EXPECTED_RETURN
                         else None
                     ),
+                    contradiction=state.contradiction,
                 )
             )
     return tuple(prompts)
