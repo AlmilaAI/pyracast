@@ -422,6 +422,13 @@ def _trusted_meter_revisions() -> QuerySet[EpiasConnectionRevision]:
     )
 
 
+class UnitsNotListedError(EpiasError):
+    """The day's organization lists name other units, but none of the plant's."""
+
+    def __init__(self) -> None:
+        super().__init__("epias_schedule_discovery_unmatched", retryable=False)
+
+
 def _pms_identity(
     provider: EpiasClient | OfficialPublications,
     plant_eic: str,
@@ -455,11 +462,13 @@ def _discover_units(
     expected_ids = {identifier for identifier, _ in identities}
     expected_eics = {eic for _, eic in identities}
     matches: dict[tuple[int, str], tuple[int, EpiasScheduleUnit]] = {}
+    any_listed = False
     for offset in range(0, len(organizations), SCHEDULE_ORG_BATCH):
         group = organizations[offset : offset + SCHEDULE_ORG_BATCH]
         for organization_id, unit in provider.bulk_schedule_units(
             group, target_date, deadline=deadline
         ):
+            any_listed = True
             if unit.id not in expected_ids and unit.eic not in expected_eics:
                 continue
             if unit.eic is None:
@@ -469,6 +478,8 @@ def _discover_units(
                 raise EpiasError("epias_schedule_discovery_ambiguous", retryable=False)
             matches[key] = (organization_id, unit)
     if matches.keys() != identities:
+        if any_listed and not matches:
+            raise UnitsNotListedError
         raise EpiasError("epias_schedule_discovery_unmatched", retryable=False)
     return {
         OfficialScheduleUnitInput(organization_id, identifier, eic): unit
