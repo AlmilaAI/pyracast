@@ -5,7 +5,6 @@ import pytest
 from pytest_django.fixtures import DjangoAssertNumQueries
 
 from pyracast.plants.models import (
-    ForecastSeries,
     MethodIssue,
     MethodIssueOrigin,
     PlantConfiguration,
@@ -18,8 +17,6 @@ from tests.support.series_reads import series_reads_fixture as series_reads_fixt
 from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-METHOD = ForecastSeries.OPEN_BLEND_V2
 
 
 def test_issue_options_and_pick_loading_use_a_statement_each(
@@ -66,7 +63,7 @@ def test_issue_options_and_pick_loading_use_a_statement_each(
         capacity=capacity_of(sibling),
         facts=facts,
         configuration_id=sibling.current_configuration_id,
-        version=METHOD,
+        version=VERSION,
         slot_at=live.slot_at,
         reference_at=live.slot_at,
         target_date=live.target_date,

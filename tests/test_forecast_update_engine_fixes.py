@@ -19,11 +19,13 @@ from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import canonical_json
+from pyracast.method_forecasts.calculation import Calculation
 from pyracast.method_forecasts.forecast_update_reconcile import (
     forecast_update_summary,
     reconcile_forecast_updates,
 )
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
+from pyracast.method_forecasts.inputs import Prepared
 from pyracast.plants.models import (
     ForecastUpdateLane,
     ForecastUpdateRefusalReason,
@@ -41,7 +43,7 @@ from tests.support.forecast_replay import (
     replay_plant,
     without_reconcile_time_budget,
 )
-from tests.support.method_issues import LIVE_SLOT, VERSION, count_stations, sample_stages
+from tests.support.method_issues import LIVE_SLOT, VERSION, count_stations, for_days, sample_stages
 
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 ZONE = "Europe/Istanbul"
@@ -699,8 +701,10 @@ def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
 
     real_forecast = issue_mod.forecast
 
-    def withdraw_approval_during_fit(version: str, inputs: MethodInput) -> MethodOutput:
-        result = real_forecast(version, inputs)
+    def withdraw_approval_during_fit(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        result = real_forecast(calculation, prepared, asked)
         Region.objects.filter(pk=rp_app.system.region.pk).update(status=RegionStatus.PENDING)
         return result
 
@@ -724,8 +728,10 @@ def test_eligibility_and_publication_recheck_location_approval_and_cutoff(
     reconcile_forecast_updates(t_loc + timedelta(minutes=1))
     state_loc = ForecastUpdateState.objects.get(plant=rp_loc.plant, call_scope="ahead")
 
-    def move_location_during_fit(version: str, inputs: MethodInput) -> MethodOutput:
-        result = real_forecast(version, inputs)
+    def move_location_during_fit(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        result = real_forecast(calculation, prepared, asked)
         Region.objects.filter(pk=rp_loc.system.region.pk).update(latitude=40.5, longitude=36.5)
         return result
 
@@ -1139,7 +1145,10 @@ def test_reverting_a_change_during_delivery_leaves_no_pending_figure(
 
     during_fit: list[str] = []
 
-    def revert(version: str, inputs: MethodInput) -> MethodOutput:
+    def revert(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         rp.cancel(loss, now + timedelta(seconds=1))
         reconcile_forecast_updates(now + timedelta(seconds=1))
         row.refresh_from_db()
@@ -1207,7 +1216,10 @@ def test_trash_during_fit_releases_only_the_lease(
     reconcile_forecast_updates(now)
     row = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
 
-    def suspend(version: str, inputs: MethodInput) -> MethodOutput:
+    def suspend(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         trash_region(WorkspaceMember(rp.system.member), rp.system.tenant.pk, rp.system.region.pk)
         return _dc_scaled_method(inputs)
 
@@ -1284,8 +1296,8 @@ def test_location_change_hiding_later_sibling_keeps_recorded_horizon_in_fingerpr
     rp.plant.refresh_from_db()
 
     key = call_key_for_issue(rp.issue_on(FIRST), ZONE)
-    when_second_hidden = assess_single_call(rp.plant, key, now, today_date=second)
-    when_both_past = assess_single_call(rp.plant, key, now, today_date=second + timedelta(days=1))
+    when_second_hidden = assess_single_call(rp.plant, key, now)
+    when_both_past = assess_single_call(rp.plant, key, now + timedelta(days=1))
     assert when_second_hidden is not None
     assert when_both_past is not None
     assert day2_rev_id in when_second_hidden.incident_revision_ids
@@ -1309,8 +1321,10 @@ def test_revert_during_fit_while_plant_is_dirty_refunds_claim_for_sweep_cleanup(
     t2 = t1 + timedelta(minutes=1)
     real_forecast = issue_mod.forecast
 
-    def cancel_during_fit(version: str, inputs: MethodInput) -> MethodOutput:
-        result = real_forecast(version, inputs)
+    def cancel_during_fit(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        result = real_forecast(calculation, prepared, asked)
         rp.cancel(loss, t2)
         return result
 

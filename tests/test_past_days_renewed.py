@@ -26,7 +26,6 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.orchestration.kinds import RETROSPECTIVE_UNIT
 from pyracast.plants.method_outlook import has_settled_forecast
 from pyracast.plants.models import (
-    ForecastSeries,
     ForecastUpdateState,
     IssueVersionReason,
     MethodIssue,
@@ -38,6 +37,8 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.platform_admin.forecast_renewal import all_plants, one_plant
+from pyracast.shared_correction import centre_version
+from pyracast.shared_correction.centre_version import OPEN_BLEND_V6, OPEN_BLEND_V7
 from tests.support.api import verified_admin
 from tests.support.concurrency import committed_elsewhere
 from tests.support.incidents import incident
@@ -46,6 +47,7 @@ from tests.support.method_issues import (
     capacity_of,
     count_stations,
     fake_version,
+    issue_only_by,
     present_version,
 )
 from tests.support.morning import DAY as STEP
@@ -63,12 +65,10 @@ from tests.support.past_days import (
 )
 from tests.support.past_days import site as site
 from tests.support.retrospective import TIMES, held_issue
-from tests.support.series_reads import METHOD, SeriesReads, local_day
+from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
-OLDER = ForecastSeries.OPEN_BLEND_V3
-OLDEST = ForecastSeries.OPEN_BLEND_V2
 RESERVE = {"reserve_for": VERSION}
 MORNING = time(8, 40)
 
@@ -77,7 +77,7 @@ def live(
     site: Morning,
     day: date,
     *,
-    version: str = OLDER,
+    version: str = OPEN_BLEND_V6,
     days_before: int = 1,
     later: timedelta = timedelta(0),
     origin: MethodIssueOrigin = MethodIssueOrigin.LIVE,
@@ -96,7 +96,7 @@ def live(
     )
 
 
-def calculated(site: Morning, day: date, version: str = OLDEST) -> MethodIssue:
+def calculated(site: Morning, day: date, version: str = OPEN_BLEND_V6) -> MethodIssue:
     return held_issue(
         site.facts,
         day=day,
@@ -187,10 +187,10 @@ def ready(site: Morning) -> Morning:
 
 def test_the_version_that_holds_a_day_is_the_first_that_makes_one() -> None:
     assert SERVED[0] == Calculation(PRESENT_VERSION)
-    turned_back = calculations_in_turn(ForecastSeries.OPEN_BLEND_V6)
+    turned_back = calculations_in_turn(OPEN_BLEND_V6)
     assert turned_back == (
-        Calculation(ForecastSeries.OPEN_BLEND_V6),
-        Calculation(ForecastSeries.OPEN_BLEND_V6, corrected=False),
+        Calculation(OPEN_BLEND_V6),
+        Calculation(OPEN_BLEND_V6, corrected=False),
     )
 
 
@@ -198,7 +198,7 @@ def test_a_press_leaves_one_forecast_a_day_and_the_mails_as_they_were(ready: Mor
     last, middle, first = QUALIFYING
     calculated(ready, first)
     early = live(ready, middle, days_before=2)
-    old = live(ready, middle, version=OLDEST)
+    old = live(ready, middle, version=OPEN_BLEND_V6)
     version = updated(ready, old)
     reserve = live(ready, last, diagnostics=RESERVE)
     coming = live(ready, last + STEP, version=VERSION)
@@ -278,7 +278,7 @@ def test_a_press_asks_for_the_days_that_are_left_and_leaves_none(ready: Morning)
     for day in left:
         assert bool(forecasts(ready, day)) == (day not in named.out_of_reach)
     assert forecasts(ready, gap) == []
-    assert forecasts(ready, LAST + STEP) == [(OLDER, "live")]
+    assert forecasts(ready, LAST + STEP) == [(OPEN_BLEND_V6, "live")]
 
 
 def test_an_interrupted_renewal_leaves_every_forecast_and_link(ready: Morning) -> None:
@@ -310,7 +310,7 @@ def test_an_interrupted_renewal_leaves_every_forecast_and_link(ready: Morning) -
     ("status", "reason", "left"),
     [
         ("missing_hours", "missing_hours", []),
-        ("method_error", "method_error", [(OLDER, "live")]),
+        ("method_error", "method_error", [(OPEN_BLEND_V6, "live")]),
     ],
 )
 def test_a_day_keeps_its_old_forecast_after_a_fault_and_not_without_data(
@@ -343,7 +343,7 @@ def test_only_a_press_takes_an_outdated_estimate_whose_day_lacks_data(ready: Mor
     fake_version(ready.monkeypatch, status="missing_hours")
     assert planned_days(ready) == [LAST]
     assert deliver(ready) == [(LAST, "not_computed", "missing_hours")]
-    assert forecasts(ready, LAST) == [(OLDEST, "retrospective")]
+    assert forecasts(ready, LAST) == [(OPEN_BLEND_V6, "retrospective")]
     assert finish(press(ready, LAST)) == [("not_computed", "missing_hours")]
     assert forecasts(ready, LAST) == []
 
@@ -359,16 +359,31 @@ def test_older_days_wait_for_the_press_and_later_ones_renew_themselves(ready: Mo
     assert deliver(ready) == [(LAST, "replaced", ""), (QUALIFYING[1], "already_there", "")]
     assert forecasts(ready, LAST) == [(VERSION, "retrospective")]
     assert forecasts(ready, QUALIFYING[1]) == [(VERSION, "live")]
-    assert forecasts(ready, QUALIFYING[2]) == [(OLDER, "live")]
+    assert forecasts(ready, QUALIFYING[2]) == [(OPEN_BLEND_V6, "live")]
     plans_nothing(ready)
 
 
-@pytest.mark.parametrize("later", [ForecastSeries.OPEN_BLEND_V7, "of-a-later-release"])
-def test_days_of_a_version_turned_back_from_wait_for_the_press(ready: Morning, later: str) -> None:
+def test_a_new_present_version_renews_the_one_it_follows(ready: Morning) -> None:
+    versions = centre_version.CENTRE_VERSIONS
+    newest = "next-release"
+    ready.monkeypatch.setattr(
+        centre_version, "CENTRE_VERSIONS", {**versions, newest: versions[OPEN_BLEND_V7]}
+    )
+    issue_only_by(ready.monkeypatch, newest)
     last, middle, first = QUALIFYING
-    live(ready, first, version=VERSION)
+    live(ready, first, version=newest)
+    live(ready, middle, version=OPEN_BLEND_V7)
+    live(ready, last, version="unknown-release")
+    assert planned_days(ready) == [middle]
+
+
+@pytest.mark.parametrize("later", [OPEN_BLEND_V7, "of-a-later-release"])
+def test_days_of_a_version_turned_back_from_wait_for_the_press(ready: Morning, later: str) -> None:
+    issue_only_by(ready.monkeypatch, OPEN_BLEND_V6)
+    last, middle, first = QUALIFYING
+    live(ready, first, version=OPEN_BLEND_V6)
     live(ready, middle, version=later)
-    live(ready, last, version=VERSION)
+    live(ready, last, version=OPEN_BLEND_V6)
     live(ready, last, version=later, later=HOUR)
     plans_nothing(ready)
     assert forecasts(ready, middle) == [(later, "live")]
@@ -377,8 +392,8 @@ def test_days_of_a_version_turned_back_from_wait_for_the_press(ready: Morning, l
         ("replaced", ""),
         ("already_there", ""),
     ]
-    assert forecasts(ready, middle) == [(VERSION, "retrospective")]
-    assert forecasts(ready, last) == [(VERSION, "live")]
+    assert forecasts(ready, middle) == [(OPEN_BLEND_V6, "retrospective")]
+    assert forecasts(ready, last) == [(OPEN_BLEND_V6, "live")]
 
 
 @pytest.mark.parametrize("shown_before", [True, False])
@@ -560,14 +575,14 @@ def test_a_calculation_of_another_version_is_never_stored(
 
     def by_another(*args: Any) -> retrospective_runtime.RetrospectiveResult:
         result = compute(*args)
-        result.rows[0].version = OLDEST
+        result.rows[0].version = OPEN_BLEND_V6
         return result
 
     ready.monkeypatch.setattr(retrospective_runtime, "compute_retrospective", by_another)
     deliver_retrospective_unit(unit.pk)
     unit.refresh_from_db()
     assert unit.reason == "method_error"
-    assert forecasts(ready, LAST) == ([(OLDER, "live")] if held_before else [])
+    assert forecasts(ready, LAST) == ([(OPEN_BLEND_V6, "live")] if held_before else [])
 
 
 @pytest.mark.parametrize("status", ["sent", "uncertain"])
@@ -610,9 +625,11 @@ def test_a_day_shows_a_figure_before_during_and_after_its_renewal(
     read.meter(-3)
     held = local_day(-3)
     slot = datetime.combine(held - STEP, time(7, 40), ZoneInfo("Europe/Istanbul"))
-    old = read.issue(-3, slot_at=slot, issued_at=slot, power_mw=10)
-    holding = shown(read, -3)
-    present_version(monkeypatch, VERSION)
+    with monkeypatch.context() as earlier:
+        earlier.setattr("tests.support.series_reads.METHOD", OPEN_BLEND_V6)
+        present_version(earlier, OPEN_BLEND_V6)
+        old = read.issue(-3, slot_at=slot, issued_at=slot, power_mw=10)
+        holding = shown(read, -3)
     assert shown(read, -3) == holding == (False, holding[1], True)
     read.retrospective(-3, MORNING, power_mw=20)
     renewed = shown(read, -3)
@@ -621,12 +638,11 @@ def test_a_day_shows_a_figure_before_during_and_after_its_renewal(
     assert renewed[2]
     old.delete()
     assert shown(read, -3) == renewed
-    present_version(monkeypatch, METHOD)
     read.issue(-3, slot_at=slot, issued_at=slot, power_mw=10)
     assert shown(read, -3) == holding
 
 
-@pytest.mark.parametrize("changes", [{"version": OLDER}, {"diagnostics": RESERVE}])
+@pytest.mark.parametrize("changes", [{"version": OPEN_BLEND_V6}, {"diagnostics": RESERVE}])
 def test_a_held_day_offers_only_what_may_hold_it_however_close_another_came(
     series_reads: SeriesReads, changes: dict[str, Any]
 ) -> None:
@@ -881,7 +897,7 @@ def test_old_morning_with_present_later_round_shows_morning_then_renews_to_estim
     ready: Morning,
 ) -> None:
     site = _december_ready(ready)
-    old_morning = _make_readable_live(site, DEC_DAY, MORNING, version=OLDER, power_mw=10.0)
+    old_morning = _make_readable_live(site, DEC_DAY, MORNING, version=OPEN_BLEND_V6, power_mw=10.0)
     _make_readable_live(site, DEC_DAY, LATER_ROUND, version=VERSION, power_mw=20.0)
     _make_readable_live(site, DEC_NOW.date() + STEP, MORNING, version=VERSION, power_mw=10.0)
 
@@ -925,7 +941,7 @@ def test_old_morning_with_present_later_round_shows_morning_then_renews_to_estim
 
 def test_refused_old_morning_with_present_later_round_lists_day_as_empty(ready: Morning) -> None:
     site = _december_ready(ready)
-    _make_readable_live(site, DEC_DAY, MORNING, version=OLDER, power_mw=10.0)
+    _make_readable_live(site, DEC_DAY, MORNING, version=OPEN_BLEND_V6, power_mw=10.0)
     _make_readable_live(site, DEC_DAY, LATER_ROUND, version=VERSION, power_mw=20.0)
     fake_version(site.monkeypatch, status="missing_hours")
 

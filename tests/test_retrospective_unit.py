@@ -130,7 +130,6 @@ def test_a_retrospective_day_matches_the_real_live_method_for_tomorrow(
     (row,) = result.rows
     assert (row.status, row.target_date) == (live.status, DAY) == ("issued", DAY)
     assert row.steps == live.steps
-    assert row.stages is not None
     assert row.stages == live.stages
     assert row.diagnostics["members"] == live.diagnostics["members"]
     assert row.diagnostics["method"] == live.diagnostics["method"]

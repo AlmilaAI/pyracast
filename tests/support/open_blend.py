@@ -1,4 +1,5 @@
 import json
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from math import cos, pi
@@ -15,6 +16,7 @@ from pyracast.forecast_method.contract import (
     ChainMatrices,
     DatedFacts,
     DatedLayout,
+    DayForecast,
     DayStatus,
     FloatArray,
     HourSource,
@@ -22,14 +24,16 @@ from pyracast.forecast_method.contract import (
     MemberRun,
     MeterHour,
     MethodInput,
+    MethodOutput,
     PanelArray,
     PlantFacts,
     Site,
     TimeArray,
     WeatherHour,
 )
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+from pyracast.forecast_method.method import DEFAULT_TRACKER
 from pyracast.forecast_method.open_blend import world_hours
+from pyracast.shared_correction.base_record import InverterAcInService
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "forecast_method"
 FIRST_DAY = date(2026, 1, 1)
@@ -96,7 +100,7 @@ class ParityFixture(TypedDict):
 
 
 def tracker_layouts(first_day: date) -> tuple[DatedLayout, ...]:
-    return (DatedLayout(first_day, (OPEN_BLEND_V2_TRACKER,)),)
+    return (DatedLayout(first_day, (DEFAULT_TRACKER,)),)
 
 
 def with_layouts(inputs: MethodInput, *layouts: DatedLayout) -> MethodInput:
@@ -293,3 +297,24 @@ def fixed_weather_inputs(
         tuple(history),
         tuple(meter),
     )
+
+
+def base_output(
+    inputs: MethodInput, inverter_ac: Sequence[InverterAcInService] = ()
+) -> MethodOutput:
+    from pyracast.shared_correction.base_record import BaseRecord
+    from pyracast.shared_correction.centre_version import OPEN_BLEND_V7
+    from pyracast.shared_correction.version import base_forecast
+
+    record = BaseRecord(inputs, inverter_ac)
+    return MethodOutput(
+        OPEN_BLEND_V7, tuple(base_forecast(record, day) for day in inputs.target_days)
+    )
+
+
+def fallback_days(inputs: MethodInput) -> tuple[DayForecast, ...]:
+    from pyracast.forecast_method.open_blend import issue_day
+    from pyracast.shared_correction.base_record import BaseRecord
+
+    record = BaseRecord(inputs)
+    return tuple(issue_day(record.world, record.chains, day) for day in inputs.target_days)

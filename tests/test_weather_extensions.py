@@ -1820,7 +1820,6 @@ def test_unpaired_earlier_weather_and_a_neighbor_change_no_issued_or_future_fore
 
     from openpyxl import load_workbook
 
-    from pyracast.forecast_method.method import choose_version, forecast
     from pyracast.method_forecasts.inputs import Prepared, prepare
     from pyracast.method_forecasts.retrospective_runtime import past_weather_site
     from pyracast.method_forecasts.status import export_inputs
@@ -1838,6 +1837,7 @@ def test_unpaired_earlier_weather_and_a_neighbor_change_no_issued_or_future_fore
         neutral_plant,
     )
     from tests.support.morning import MINUTE, REFERENCE, TICK
+    from tests.support.open_blend import base_output
 
     a = morning.plant
     morning.hold_previous()
@@ -1873,14 +1873,13 @@ def test_unpaired_earlier_weather_and_a_neighbor_change_no_issued_or_future_fore
         assert len(rows) == 3
         figures = [comparison_figure(row, context="comparison") for row in rows]
         future = prepare(site, when, {}, meter_known_by=when)
-        version = choose_version(future.inputs.plant.layouts_by_date)
         return future, (
             list(morning.rows().values()),
             export_inputs(a, rows[0].slot_at),
             figures,
             delivery.prepared_message,
             messages,
-            forecast(version, future.inputs).days,
+            base_output(future.inputs).days,
         )
 
     ordinary, unchanged = results()

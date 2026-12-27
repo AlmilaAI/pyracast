@@ -225,7 +225,7 @@ def test_a_weather_point_without_a_plant_still_raises_the_alarm(
     assert alarm_count("weather_history_stopped", NOW) == 1
 
 
-OLDER, NEWEST = "open-blend-v5-shared", "open-blend-v6"
+OLDER, NEWEST = "open-blend-v6", "open-blend-v7"
 
 
 def _forecast_plant(

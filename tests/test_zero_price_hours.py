@@ -515,7 +515,7 @@ def test_forecast_email_turned_off_during_the_check_asks_nobody(
 def test_a_provisional_forecast_asks_on_the_page_and_not_by_email(plant: Morning) -> None:
     stored_again(
         publish_forecast(plant, at("13:00")),
-        version="open-blend-v5",
+        version="open-blend-v7",
         diagnostics={"method": {"record_days": 13}},
     )
     publish_prices(LUNCH_PAID)

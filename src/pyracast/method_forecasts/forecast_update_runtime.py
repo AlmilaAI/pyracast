@@ -1,6 +1,6 @@
 import logging
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -39,7 +39,7 @@ from pyracast.plants.models import (
     plant_is_update_eligible,
 )
 from pyracast.regions.customer_order import plant_rank
-from pyracast.shared_correction.centre_version import WithheldError
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS, WithheldError
 from pyracast.shared_correction.correction_file import DamagedCorrectionFileError
 from pyracast.stored_data import DamagedStoredDataError
 
@@ -532,12 +532,10 @@ def _record_transient_failure(
     log_failure(logger, "forecast_update_failed", error, plant_id=plant.pk, state_id=state_id)
 
 
-def _days_by_version(
-    call_issues: list[MethodIssue], versions: Mapping[int, str]
-) -> dict[str, tuple[date, ...]]:
+def _days_by_version(call_issues: list[MethodIssue]) -> dict[str, tuple[date, ...]]:
     days: dict[str, set[date]] = {}
     for row in call_issues:
-        days.setdefault(versions[row.pk], set()).add(row.target_date)
+        days.setdefault(row.version, set()).add(row.target_date)
     return {version: tuple(sorted(days[version])) for version in sorted(days)}
 
 
@@ -590,17 +588,13 @@ def _computed_days(
     call_issues: list[MethodIssue], prepared: Prepared
 ) -> dict[int, tuple[_Answer, DayForecast]]:
     """The day of each issue, as it was issued where that still answers."""
-    versions = {
-        row.pk: issue.version_on_record(row.version, row.target_date, prepared)
-        for row in call_issues
-    }
     by_version = {
         version: _by_version(version, days, prepared)
-        for version, days in _days_by_version(call_issues, versions).items()
+        for version, days in _days_by_version(call_issues).items()
     }
     computed = {}
     for row in call_issues:
-        answer = by_version[versions[row.pk]].get(row.target_date)
+        answer = by_version[row.version].get(row.target_date)
         if answer is None:
             raise _PermanentRefusalError(ForecastUpdateRefusalReason.METHOD_ERROR, "missing_day")
         day = answer.day
@@ -641,13 +635,18 @@ class _Recalculated:
 def _uncorrected(row: MethodIssue, answer: _Answer) -> dict[str, object]:
     if answer.calculation.corrected:
         return {}
-    return issue.uncorrected(answer.withheld or row.diagnostics["correction_withheld"])
+    reason = answer.withheld or getattr(row, "correction_withheld", None)
+    if reason is None:
+        if "diagnostics" in row.get_deferred_fields():
+            raise KeyError("correction_withheld")
+        reason = row.diagnostics["correction_withheld"]
+    return issue.uncorrected(reason)
 
 
 def _centre_runs_match(row: MethodIssue, prepared: Prepared) -> bool:
     """How a version unknown here records the runs is unknown too: the one that answers for it
     reads those that had come by then. Where they cannot be read the base answers without."""
-    if row.version not in issue.VERSIONS:
+    if row.version not in CENTRE_VERSIONS:
         return True
     try:
         return recorded_centre_runs_match(row, prepared)

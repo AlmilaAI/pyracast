@@ -17,11 +17,13 @@ from pyracast import provider_retry
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.authorization import Platform
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.forecast_method.contract import MethodInput, MethodOutput
+from pyracast.forecast_method.contract import MethodOutput
 from pyracast.incidents.operations import finish_incident
 from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import issue, runtime
+from pyracast.method_forecasts.calculation import Calculation
 from pyracast.method_forecasts.forecast_update_scope import eligible_live_issues
+from pyracast.method_forecasts.inputs import Prepared
 from pyracast.method_forecasts.issued_days import forward_identity
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.readiness import issued_as_the_plant_is_now
@@ -40,11 +42,12 @@ from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.issued_forecasts import day_ahead_issues
 from pyracast.plants.method_outlook import has_settled_forecast
 from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from tests.support.api import verified_admin
 from tests.support.deferrals import reset_deferrals
 from tests.support.invariants import stored_again
 from tests.support.late_morning import plant_at_the_same_point
-from tests.support.method_issues import VERSION, enrol_capacity, issue_only_by
+from tests.support.method_issues import VERSION, enrol_capacity, for_days, issue_only_by
 from tests.support.morning import (
     AFTER,
     DAY,
@@ -169,11 +172,14 @@ def newest_forecast_has_the_icon_run(morning: Morning) -> bool:
 def lower_without_the_icon_run(morning: Morning, share: float) -> None:
     fake = issue.forecast
 
-    def forecast(version: str, inputs: MethodInput) -> MethodOutput:
+    def forecast(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         complete = {
             run.day for run in inputs.runs if run.member == ICON and run.initialised_at == GATE_ICON
         }
-        output = fake(version, inputs)
+        output = fake(calculation, prepared, asked)
         days = tuple(
             day
             if day.day in complete
@@ -188,19 +194,19 @@ def lower_without_the_icon_run(morning: Morning, share: float) -> None:
         return replace(output, days=days)
 
     morning.monkeypatch.setattr(issue, "forecast", forecast)
-    morning.monkeypatch.setattr(issue, "VERSIONS", {VERSION: forecast})
 
 
 def calculation_fails_until(morning: Morning, clock: str) -> None:
     fake = issue.forecast
 
-    def forecast(version: str, inputs: MethodInput) -> MethodOutput:
+    def forecast(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
         if morning.now < at(clock):
             raise ValueError("Forecast calculation failed")
-        return fake(version, inputs)
+        return fake(calculation, prepared, asked)
 
     morning.monkeypatch.setattr(issue, "forecast", forecast)
-    morning.monkeypatch.setattr(issue, "VERSIONS", {VERSION: forecast})
 
 
 @pytest.mark.parametrize(
@@ -574,8 +580,12 @@ SHARE = {VERSION: 0.5, LATER: 0.6}
 def _by_panels(morning: Morning) -> None:
     fake = issue.forecast
 
-    def forecast(version: str, inputs: MethodInput) -> MethodOutput:
-        output = fake(version, inputs)
+    def forecast(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
+        version = calculation.version
+        output = fake(calculation, prepared, asked)
         days = []
         for day in output.days:
             facts = [fact for fact in inputs.plant.facts_by_date if fact.first_day <= day.day]
@@ -585,14 +595,13 @@ def _by_panels(morning: Morning) -> None:
         return replace(output, days=tuple(days))
 
     morning.monkeypatch.setattr(issue, "forecast", forecast)
-    morning.monkeypatch.setattr(issue, "VERSIONS", {VERSION: forecast})
 
 
 @contextmanager
 def _later_release(morning: Morning) -> Iterator[None]:
     with morning.monkeypatch.context() as patch:
         issue_only_by(patch, LATER)
-        patch.setattr(issue, "VERSIONS", {LATER: issue.forecast})
+        patch.setattr(issue, "CENTRE_VERSIONS", {LATER: CENTRE_VERSIONS[VERSION]})
         yield
 
 

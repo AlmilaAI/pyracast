@@ -1,16 +1,13 @@
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from itertools import pairwise
 from math import fsum, isfinite
-from types import MappingProxyType
 from typing import cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import numpy as np
 
-from . import chain, sun
-from .analog import LEGACY_MIN_REFERENCE_MW
 from .contract import (
     DatedFacts,
     DatedLayout,
@@ -20,32 +17,25 @@ from .contract import (
     MemberRun,
     MeterHour,
     MethodInput,
-    MethodOutput,
     PanelArray,
     SingleAxisMount,
     TimeArray,
 )
 from .open_blend import (
     _world_days,
-    build_world,
     in_force_on,
-    issue_day,
-    layouts_in_service,
-    world_hours,
 )
 
-OPEN_BLEND_V2 = "open-blend-v2"
-OPEN_BLEND_V3 = "open-blend-v3"
-OPEN_BLEND_V4 = "open-blend-v4"
 _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
 _SHARE_SUM_TOLERANCE = 1e-9
 
-# The geometry every plant was assumed to have before arrays could be declared.
-OPEN_BLEND_V2_MOUNT = SingleAxisMount(axis_azimuth=180.0, gcr=0.45, max_angle=55.0, backtrack=True)
-OPEN_BLEND_V2_TRACKER = PanelArray(
+DEFAULT_TRACKER_MOUNT = SingleAxisMount(
+    axis_azimuth=180.0, gcr=0.45, max_angle=55.0, backtrack=True
+)
+DEFAULT_TRACKER = PanelArray(
     1.0,
-    OPEN_BLEND_V2_MOUNT,
+    DEFAULT_TRACKER_MOUNT,
     gamma_pdc=-0.0035,
     u_c=29.0,
     u_v=0.0,
@@ -232,62 +222,3 @@ def _member_weather(
         values[:, first : first + len(rows)] = rows.reshape(-1, 5).T
     ghi, dni, dhi, temperature, wind = values
     return HourlyWeather(starts, ghi, dni, dhi, temperature, wind)
-
-
-def _open_blend(
-    version: str, inputs: MethodInput, *, minimum_reference_mw: float | None = None
-) -> MethodOutput:
-    inputs, day_starts = _validated_inputs(inputs)
-    site = inputs.plant.site
-    hours = world_hours(inputs)
-    world = build_world(
-        inputs, sun.daylight_hours(site, hours), sun.hour_mid_elevation(site, hours)
-    )
-    layouts = layouts_in_service(world, inputs.plant.layouts_by_date)
-    by_member: dict[Member, list[MemberRun]] = {run.member: [] for run in inputs.runs}
-    for run in (*inputs.history, *inputs.runs):
-        if run.member in by_member:
-            by_member[run.member].append(run)
-    chains = {
-        member: chain.hourly_chain(site, layouts, _member_weather(hours, runs, day_starts))
-        for member, runs in by_member.items()
-    }
-    days = tuple(
-        issue_day(world, chains, day, minimum_reference_mw=minimum_reference_mw)
-        for day in inputs.target_days
-    )
-    return MethodOutput(version, days)
-
-
-def open_blend_v2(inputs: MethodInput) -> MethodOutput:
-    if any(layout.arrays != (OPEN_BLEND_V2_TRACKER,) for layout in inputs.plant.layouts_by_date):
-        raise ValueError(f"{OPEN_BLEND_V2} computes only its single-axis tracker")
-    return _open_blend(OPEN_BLEND_V2, inputs, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW)
-
-
-def open_blend_v3(inputs: MethodInput) -> MethodOutput:
-    return _open_blend(OPEN_BLEND_V3, inputs, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW)
-
-
-def open_blend_v4(inputs: MethodInput) -> MethodOutput:
-    return _open_blend(OPEN_BLEND_V4, inputs)
-
-
-VERSIONS: Mapping[str, Callable[[MethodInput], MethodOutput]] = MappingProxyType(
-    {
-        OPEN_BLEND_V2: open_blend_v2,
-        OPEN_BLEND_V3: open_blend_v3,
-        OPEN_BLEND_V4: open_blend_v4,
-    }
-)
-
-
-def choose_version(layouts: Sequence[DatedLayout]) -> str:
-    return OPEN_BLEND_V4
-
-
-def forecast(version: str, inputs: MethodInput) -> MethodOutput:
-    method = VERSIONS.get(version)
-    if method is None:
-        raise ValueError(f"Unknown forecast version: {version}")
-    return method(inputs)

@@ -936,7 +936,7 @@ def test_console_plant_pages_label_the_latest_forecast(
     assert f"<dt>{label}</dt>" in review
 
 
-@pytest.mark.parametrize("series", ["open-blend-v2", "open-blend-v3", "open-blend-v4"])
+@pytest.mark.parametrize("series", ["open-blend-v6", "open-blend-v7"])
 def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_missing(
     monkeypatch: pytest.MonkeyPatch, series: str
 ) -> None:
@@ -999,7 +999,7 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
         )
 
     system, plant = neutral_plant(monkeypatch)
-    if series == "open-blend-v3":
+    if series == "open-blend-v7":
         served_arrays = (
             CapacityArray(
                 dc_share=Decimal("1.000000"),

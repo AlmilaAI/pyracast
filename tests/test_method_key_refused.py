@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 
 import httpx
 import pytest
@@ -7,7 +7,10 @@ from django.urls import reverse
 
 from pyracast.background.deadlines import LEASE
 from pyracast.hosted_weather.models import HostedRun, WeatherIncident
+from pyracast.method_forecasts.calculation import Calculation
+from pyracast.method_forecasts.inputs import Prepared
 from tests.support.api import verified_admin
+from tests.support.method_issues import for_days
 from tests.support.morning import (
     CATCH_UP,
     DAY,
@@ -105,7 +108,7 @@ def test_a_development_run_without_a_key_says_once_that_the_free_service_refused
 
 
 def test_redelivery_keeps_a_recorded_key_refusal_across_stages(morning: Morning) -> None:
-    from pyracast.forecast_method.contract import MethodInput, MethodOutput
+    from pyracast.forecast_method.contract import MethodOutput
     from pyracast.method_forecasts import issue
 
     morning.hold_previous()
@@ -113,10 +116,13 @@ def test_redelivery_keeps_a_recorded_key_refusal_across_stages(morning: Morning)
     morning_version(morning)
     run = issue.forecast
 
-    def interrupt_today(version: str, inputs: MethodInput) -> MethodOutput:
+    def interrupt_today(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         if inputs.target_days == (TODAY,):
             raise SystemExit
-        return run(version, inputs)
+        return run(calculation, prepared, asked)
 
     morning.monkeypatch.setattr(issue, "forecast", interrupt_today)
     with pytest.raises(SystemExit):

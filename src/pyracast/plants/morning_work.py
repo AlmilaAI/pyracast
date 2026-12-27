@@ -41,7 +41,7 @@ class SlotStatus(models.TextChoices):
 class SlotPhase(models.TextChoices):
     WINDOW = "window", "Window"
     CATCH_UP = "catch_up", "Catch-up"
-    SHADOW = "shadow", gettext_lazy("Shadow")
+    SHADOW = "shadow", gettext_lazy("Shadow")  # Historical jobs still carry this phase.
 
 
 MORNING_PHASES = (SlotPhase.WINDOW, SlotPhase.CATCH_UP)

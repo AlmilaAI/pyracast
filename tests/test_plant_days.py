@@ -36,6 +36,7 @@ from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.plant_days import plant_days
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
+from pyracast.shared_correction.centre_version import OPEN_BLEND_V7
 from tests.support.domain import NOW, System, plant_today
 from tests.support.incidents import incident
 from tests.support.invariants import stored_again
@@ -1408,7 +1409,7 @@ def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
     from pyracast.notifications.scheduler import enqueue_due
     from pyracast.notifications.send_window import regular_slot
     from pyracast.notifications.workbook import build_workbook
-    from pyracast.plants.models import ForecastSeries, MethodIssue, MethodIssueOrigin
+    from pyracast.plants.models import MethodIssue, MethodIssueOrigin
     from pyracast.plants.operations import set_plant_forecast_interval
     from tests.support.method_issues import capacity_of, enroll
     from tests.support.notifications import member_set
@@ -1476,11 +1477,11 @@ def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
         "complete": True,
         "energy_mwh": total_energy,
         "daylight": daylight,
-        "provenance": {"series": ForecastSeries.OPEN_BLEND_V2.value},
+        "provenance": {"series": OPEN_BLEND_V7},
         "limit_mw": 100.0,
         "factor": 1.0,
         "configuration": {},
-        "model_version": ForecastSeries.OPEN_BLEND_V2.value,
+        "model_version": OPEN_BLEND_V7,
         "quality_flags": [],
     }
     slot_at = start - timedelta(hours=3)
@@ -1494,7 +1495,7 @@ def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
         reference_at=slot_at,
         issued_at=slot_at,
         cutoff_at=start + timedelta(hours=16),
-        version=ForecastSeries.OPEN_BLEND_V2,
+        version=OPEN_BLEND_V7,
         mode="paid",
         status="issued",
         origin=MethodIssueOrigin.LIVE,

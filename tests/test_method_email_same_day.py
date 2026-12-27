@@ -1,13 +1,15 @@
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Literal
 
 import httpx
 import pytest
 from django.core import mail
 
-from pyracast.forecast_method.contract import MethodInput, MethodOutput
+from pyracast.forecast_method.contract import MethodOutput
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue as method_issue
+from pyracast.method_forecasts.calculation import Calculation
+from pyracast.method_forecasts.inputs import Prepared
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.mail import message_id
 from pyracast.notifications.models import NotificationDelivery
@@ -22,6 +24,7 @@ from tests.support.method_email import local_mail as local_mail
 from tests.support.method_email import method_email as method_email
 from tests.support.method_issues import (
     fake_version,
+    for_days,
 )
 from tests.support.morning import GFS, REFERENCE, TICK, WINDOW, Morning, is_gate, weather
 from tests.support.morning import morning as morning
@@ -76,10 +79,13 @@ def test_the_email_keeps_a_tomorrow_issued_in_the_morning_window(
     fake_version(morning.monkeypatch)
     compute = method_issue.forecast
 
-    def calculate(version: str, inputs: MethodInput) -> MethodOutput:
+    def calculate(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         if failure == "calculation" and inputs.target_days == (REFERENCE.date(),):
             raise ValueError("Calculation failed")
-        return compute(version, inputs)
+        return compute(calculation, prepared, asked)
 
     def provider(request: httpx.Request) -> httpx.Response:
         if is_gate(request, GFS):

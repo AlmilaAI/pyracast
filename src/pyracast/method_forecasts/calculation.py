@@ -12,7 +12,7 @@ from pyracast.shared_correction.old_readings import OldReadings
 @dataclass(frozen=True)
 class Calculation:
     version: str
-    # A version with the weather centres' runs also stands for its base alone, without them.
+    # A version can also issue its base without a correction.
     corrected: bool = True
     # The digests of the recorded fit; without them the target day chooses.
     fit: Mapping[str, str] | None = None

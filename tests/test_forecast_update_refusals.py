@@ -15,6 +15,8 @@ from pyracast.hosted_weather.models import (
     WeatherPointSpend,
 )
 from pyracast.local_time import local_day_bounds
+from pyracast.method_forecasts.calculation import Calculation
+from pyracast.method_forecasts.inputs import Prepared
 from pyracast.orchestration.dispatcher import dispatch_cycle
 from pyracast.orchestration.kinds import register_actors
 from tests.support.forecast_replay import FIRST, replay_plant, without_reconcile_time_budget
@@ -171,7 +173,7 @@ def test_concurrent_outage_edit_during_replay_discards_stale_and_requeues(
     monkeypatch: pytest.MonkeyPatch,
     settings: LazySettings,
 ) -> None:
-    from pyracast.forecast_method.contract import MethodInput, MethodOutput
+    from pyracast.forecast_method.contract import MethodOutput
     from pyracast.method_forecasts import issue as issue_mod
     from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
     from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
@@ -199,9 +201,11 @@ def test_concurrent_outage_edit_during_replay_discards_stale_and_requeues(
     real_forecast = issue_mod.forecast
     mutated = False
 
-    def racing_forecast(version: str, inputs: MethodInput) -> MethodOutput:
+    def racing_forecast(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
         nonlocal mutated
-        result = real_forecast(version, inputs)
+        result = real_forecast(calculation, prepared, asked)
         if not mutated:
             mutated = True
             # Concurrent edit arrives before conditional publish locks the plant.

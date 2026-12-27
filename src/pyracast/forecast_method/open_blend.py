@@ -194,8 +194,6 @@ def issue_day(
     world: World,
     chains: Mapping[Member, ChainMatrices],
     day: date,
-    *,
-    minimum_reference_mw: float | None = None,
 ) -> DayForecast:
     day_index = world.days.index(day)
     target = world.day_index == day_index
@@ -232,11 +230,7 @@ def issue_day(
         )
 
     blend = blend_members(chains, levels, world.day_index, world.cap_mw)
-    boundary = (
-        reference_boundary_mw(float(world.cap_mw[target][0]))
-        if minimum_reference_mw is None
-        else minimum_reference_mw
-    )
+    boundary = reference_boundary_mw(float(world.cap_mw[target][0]))
     analog = analog_day(world, blend, target, meter, minimum_reference_mw=boundary)
     daylight = world.daylight[target]
     hard = blend.hard_mw[target]

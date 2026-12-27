@@ -303,7 +303,3 @@ BASE_CASES: Mapping[str, Callable[[], BaseCase]] = {
     "hours_23": _clock_change(date(2026, 3, 29)),
     "hours_25": _clock_change(date(2026, 10, 25)),
 }
-CORRECTED_CASES: Mapping[str, Callable[[], BaseCase]] = {
-    "three_days": BASE_CASES["three_days"],
-    "out_since_ten_days": lambda: _summer_outage(-10, 11, 0.3),
-}

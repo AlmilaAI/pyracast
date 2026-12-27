@@ -9,7 +9,7 @@ from pyracast.forecast_method import chain
 from pyracast.forecast_method.chain import ArrayInService, LayoutInService
 from pyracast.forecast_method.contract import HourlyWeather, Member, WeatherHour
 from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_DAY_HOURS
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+from pyracast.forecast_method.method import DEFAULT_TRACKER
 from pyracast.forecast_method.weather_selection import RunSummary, daylight_starts, hours_on
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
@@ -315,7 +315,7 @@ def _hourly_weather(starts: tuple[datetime, ...], hours: tuple[WeatherHour, ...]
 
 
 def _layout_for_day(rows: Sequence[Row], day: date, hour_count: int) -> LayoutInService:
-    arrays = dated_layouts(begun_by(rows, day))[-1].arrays or (OPEN_BLEND_V2_TRACKER,)
+    arrays = dated_layouts(begun_by(rows, day))[-1].arrays or (DEFAULT_TRACKER,)
     row = covering(rows, day)
     dc_mw = float(row.dc_capacity_mw)
     return LayoutInService(

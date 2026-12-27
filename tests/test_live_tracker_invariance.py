@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -10,8 +10,8 @@ from django.core.serializers.json import DjangoJSONEncoder
 from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
-from pyracast.forecast_method.contract import DatedFacts, DatedLayout, Member, Site
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER, open_blend_v2, open_blend_v3
+from pyracast.forecast_method.contract import DatedFacts, DatedLayout
+from pyracast.forecast_method.method import DEFAULT_TRACKER
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
@@ -39,65 +39,10 @@ from tests.support.morning import (
 )
 from tests.support.morning import morning as morning
 from tests.support.notifications import attached_sheet
-from tests.support.open_blend import fixed_weather_inputs
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
 GOLDEN = Path(__file__).parent / "fixtures" / "method_issues" / "live_tracker_invariance.json"
-
-# Expected open-blend-v2 figures for fixed_weather_inputs on 2026-11-30 and 2026-12-01.
-# Compared with tight float tolerances because NumPy SIMD (AVX-512 SVML) and glibc libm
-# differ by up to a few ULPs on transcendental ufuncs across Linux runners.
-REAL_V2_EXPECTED_DAYS: tuple[
-    tuple[date, datetime, float, float, int, int, tuple[tuple[str, float], ...]], ...
-] = (
-    (
-        date(2026, 11, 30),
-        datetime(2026, 11, 29, 21, tzinfo=UTC),
-        0.6925575073,
-        388.57349659,
-        4429,
-        395,
-        (
-            *(("blend", 0.0),) * 7,
-            ("low_sun", 2.647004366),
-            ("analog", 40.806105667),
-            ("analog", 46.763304173),
-            ("analog", 52.11047343),
-            ("analog", 52.85706255),
-            ("analog", 49.948014323),
-            ("analog", 50.38670288),
-            ("analog", 45.68919084),
-            ("analog", 35.542260434),
-            ("analog", 23.574385934),
-            ("low_sun", 0.924986968),
-            *(("blend", 0.0),) * 6,
-        ),
-    ),
-    (
-        date(2026, 12, 1),
-        datetime(2026, 11, 30, 21, tzinfo=UTC),
-        0.6925575073,
-        389.159015913,
-        4429,
-        395,
-        (
-            *(("blend", 0.0),) * 7,
-            ("low_sun", 2.619242802),
-            ("analog", 41.004280716),
-            ("analog", 47.369705862),
-            ("analog", 52.192910163),
-            ("analog", 53.24995719),
-            ("analog", 50.18899777),
-            ("analog", 50.711670704),
-            ("analog", 45.708917268),
-            ("analog", 35.778646566),
-            ("analog", 23.683787997),
-            ("low_sun", 0.923706871),
-            *(("blend", 0.0),) * 6,
-        ),
-    ),
-)
 
 
 def _normalized_issue(row: MethodIssue, weather_ranks: dict[int, int]) -> dict[str, Any]:
@@ -157,7 +102,7 @@ def _sent_email(when: datetime, region_id: int) -> dict[str, Any]:
 
 
 @pytest.mark.django_db(transaction=True, reset_sequences=True)
-def test_live_tracker_morning_issue_email_and_shadow_stay_unchanged(
+def test_live_tracker_morning_issue_and_email_stay_unchanged(
     fixed_stop_token: None,
     morning: Morning,
 ) -> None:
@@ -198,16 +143,14 @@ def test_live_tracker_morning_issue_email_and_shadow_stay_unchanged(
     issued_rows = list(morning.rows())
     assert len(issued_rows) == 3
     assert [(row.target_date, row.version, row.status) for row in issued_rows] == [
-        (TODAY, "open-blend-v4", "issued"),
-        (TOMORROW, "open-blend-v4", "issued"),
-        (AFTER, "open-blend-v4", "issued"),
+        (TODAY, "open-blend-v7", "issued"),
+        (TOMORROW, "open-blend-v7", "issued"),
+        (AFTER, "open-blend-v7", "issued"),
     ]
     tomorrow_row = issued_rows[1]
     prepared = prepare_recorded_issue(tomorrow_row)
     assert recorded_inputs_match(tomorrow_row, prepared)
-    assert prepared.inputs.plant.layouts_by_date == (
-        DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),
-    )
+    assert prepared.inputs.plant.layouts_by_date == (DatedLayout(HISTORY_FROM, (DEFAULT_TRACKER,)),)
     assert prepared.inputs.plant.facts_by_date == (
         DatedFacts(HISTORY_FROM, 92.0, 70.0),
         DatedFacts(date(2026, 11, 30), 100.0, 76.0),
@@ -237,45 +180,6 @@ def test_live_tracker_morning_issue_email_and_shadow_stay_unchanged(
         + "\n"
     )
     assert actual == GOLDEN.read_text(encoding="utf-8")
-
-
-def test_live_tracker_real_open_blend_v2_output_and_digests_stay_unchanged() -> None:
-    targets = (date(2026, 11, 30), date(2026, 12, 1))
-    inputs = fixed_weather_inputs(targets, 395, Site(39, 35, 1000), "Europe/Istanbul")
-    output = open_blend_v2(inputs)
-    assert output.version == "open-blend-v2"
-    assert len(output.days) == len(REAL_V2_EXPECTED_DAYS)
-    for actual, (
-        expected_day,
-        first_hour,
-        expected_level,
-        expected_blend_mwh,
-        expected_history_hours,
-        expected_meter_days,
-        expected_hours,
-    ) in zip(output.days, REAL_V2_EXPECTED_DAYS, strict=True):
-        assert actual.day == expected_day
-        assert actual.status == "issued"
-        assert actual.members_used == tuple(Member)
-        assert dict(actual.diagnostics.levels) == pytest.approx(
-            dict.fromkeys(Member, expected_level), rel=0, abs=1e-9
-        )
-        assert actual.diagnostics.blend_mwh == pytest.approx(expected_blend_mwh, rel=0, abs=1e-6)
-        assert actual.diagnostics.analog_history_hours == expected_history_hours
-        assert actual.diagnostics.meter_days == expected_meter_days
-        assert len(actual.hours) == len(expected_hours)
-        for offset, (hour, (expected_source, expected_power)) in enumerate(
-            zip(actual.hours, expected_hours, strict=True)
-        ):
-            assert hour.start == first_hour + timedelta(hours=offset)
-            assert hour.source == expected_source
-            if expected_source == "blend":
-                assert hour.power_mw == 0.0
-            else:
-                assert hour.power_mw == pytest.approx(expected_power, rel=0, abs=1e-6)
-    v3_output = open_blend_v3(inputs)
-    assert v3_output.version == "open-blend-v3"
-    assert repr(v3_output.days) == repr(output.days)
 
 
 def test_reconcile_leaves_enrolled_live_tracker_revisions_and_replay_digests_unchanged(

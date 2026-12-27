@@ -525,7 +525,7 @@ def test_quarter_payload_handles_polar_night_incomplete_flags_and_rejects_bad_ho
         daylight=polar_night,
     )
     hourly_polar["configuration"] = {"id": 1}
-    hourly_polar["provenance"] = {"series": "open-blend-v4"}
+    hourly_polar["provenance"] = {"series": "open-blend-v7"}
     hourly_polar["quality_flags"] = []
     q_polar = quarter_payload(
         hourly_polar,

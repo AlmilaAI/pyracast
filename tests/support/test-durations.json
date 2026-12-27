@@ -713,7 +713,7 @@
   "tests/test_unequal_station_out.py": 3.722,
   "tests/test_update_clock.py": 0.046,
   "tests/test_updated_forecast_mail.py": 76.666,
-  "tests/test_v3_readers_and_replay.py": 12.092,
+  "tests/test_forecast_version_readers.py": 12.092,
   "tests/test_version_pins.py": 2.41,
   "tests/test_vocabularies.py": 56.295,
   "tests/test_waiting_steps.py": 75.82,

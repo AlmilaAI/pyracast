@@ -48,7 +48,7 @@ def weather_issue(plant: Plant, facts: PlantMethodFacts, at: datetime) -> Method
         capacity=capacity_of(plant),
         facts=facts,
         configuration_id=plant.current_configuration_id,
-        version="open-blend-v2",
+        version="open-blend-v7",
         slot_at=at,
         reference_at=at,
         target_date=at.date() + timedelta(days=1),

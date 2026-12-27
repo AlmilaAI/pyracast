@@ -22,6 +22,7 @@ from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue as issue_mod
 from pyracast.method_forecasts.assemble import canonical_json
+from pyracast.method_forecasts.calculation import Calculation
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import (
     MAX_ATTEMPTS,
@@ -30,6 +31,7 @@ from pyracast.method_forecasts.forecast_update_runtime import (
     deliver_forecast_update,
 )
 from pyracast.method_forecasts.forecast_update_scope import assess_plant_calls
+from pyracast.method_forecasts.inputs import Prepared
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.plants.models import (
     ForecastUpdateLane,
@@ -51,6 +53,7 @@ from tests.support.method_issues import (
     LIVE_SLOT,
     VERSION,
     count_stations,
+    for_days,
     pending_slot,
     sample_stages,
 )
@@ -154,9 +157,12 @@ def test_morning_issue_publishing_behind_late_outage_wakes_reconciliation(
     real_forecast = issue_mod.forecast
     triggered = False
 
-    def racing_forecast(version: str, inputs: MethodInput) -> MethodOutput:
+    def racing_forecast(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         nonlocal triggered
-        result = real_forecast(version, inputs)
+        result = real_forecast(calculation, prepared, asked)
         if not triggered and FIRST in inputs.target_days:
             triggered = True
             fit_entered.set()
@@ -235,9 +241,12 @@ def test_morning_issue_publishing_behind_late_outage_wakes_reconciliation(
     fit_seen_b: list[bool] = []
     triggered_b = False
 
-    def racing_forecast_b(version: str, inputs: MethodInput) -> MethodOutput:
+    def racing_forecast_b(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         nonlocal triggered_b
-        result = real_forecast(version, inputs)
+        result = real_forecast(calculation, prepared, asked)
         if not triggered_b and FIRST in inputs.target_days:
             triggered_b = True
             fit_b.set()
@@ -299,9 +308,11 @@ def test_concurrent_stop_changing_sibling_day_fingerprint_discards_publish_and_r
     real_forecast = issue_mod.forecast
     added_stop = False
 
-    def add_stop_on_day1_during_fit(version: str, inputs: MethodInput) -> MethodOutput:
+    def add_stop_on_day1_during_fit(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
         nonlocal added_stop
-        result = real_forecast(version, inputs)
+        result = real_forecast(calculation, prepared, asked)
         if not added_stop:
             added_stop = True
             stop_at = run_at + timedelta(seconds=5)
@@ -345,7 +356,10 @@ def test_concurrent_stop_changing_sibling_day_fingerprint_discards_publish_and_r
     ref_state = ForecastUpdateState.objects.get(plant=rp_ref.plant, call_scope="ahead")
     added_ref_stop = False
 
-    def short_history_with_concurrent_stop(version: str, inputs: MethodInput) -> MethodOutput:
+    def short_history_with_concurrent_stop(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         nonlocal added_ref_stop
         if not added_ref_stop:
             added_ref_stop = True
@@ -690,7 +704,9 @@ def test_forward_lane_serializes_concurrent_worker_claims_across_connections(
     worker2_errors: list[Exception] = []
     lease_seen: list[bool] = []
 
-    def synchronized_forecast(version: str, inputs: MethodInput) -> MethodOutput:
+    def synchronized_forecast(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
         nonlocal active_fits, max_concurrent_fits
         with fit_lock:
             active_fits += 1
@@ -699,7 +715,7 @@ def test_forward_lane_serializes_concurrent_worker_claims_across_connections(
             in_fit.set()
             assert release_fit.wait(timeout=10), "Timed out waiting for second worker attempt"
         try:
-            return real_forecast(version, inputs)
+            return real_forecast(calculation, prepared, asked)
         finally:
             with fit_lock:
                 active_fits -= 1
@@ -1227,9 +1243,11 @@ def test_retargeting_to_older_revision_uses_activation_time_in_reconcile_and_wor
     real_forecast = issue_mod.forecast
     cancelled = False
 
-    def cancel_during_fit(version: str, inputs: MethodInput) -> MethodOutput:
+    def cancel_during_fit(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
         nonlocal cancelled
-        result = real_forecast(version, inputs)
+        result = real_forecast(calculation, prepared, asked)
         if not cancelled:
             cancelled = True
             rp_b.cancel(second_b, t3)

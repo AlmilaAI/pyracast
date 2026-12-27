@@ -1009,34 +1009,6 @@ class PlantProductionPlanHour(models.Model):
         )
 
 
-class ForecastSeries(models.TextChoices):
-    OPEN_BLEND_V2 = "open-blend-v2", "Open Blend v2"
-    OPEN_BLEND_V3 = "open-blend-v3", "Open Blend v3"
-    OPEN_BLEND_V4 = "open-blend-v4", "Open Blend v4"
-    OPEN_BLEND_V5 = "open-blend-v5", "Open Blend v5"
-    OPEN_BLEND_V5_SHARED = "open-blend-v5-shared", "Open Blend v5 shared"
-    OPEN_BLEND_V6 = "open-blend-v6", "Open Blend v6"
-    OPEN_BLEND_V7 = "open-blend-v7", "Open Blend v7"
-
-
-METHOD_SERIES = (
-    ForecastSeries.OPEN_BLEND_V2,
-    ForecastSeries.OPEN_BLEND_V3,
-    ForecastSeries.OPEN_BLEND_V4,
-    ForecastSeries.OPEN_BLEND_V5,
-    ForecastSeries.OPEN_BLEND_V5_SHARED,
-    ForecastSeries.OPEN_BLEND_V6,
-    ForecastSeries.OPEN_BLEND_V7,
-)
-# These keep the whole cap in a recorded partial outage. Every other version lowers it, also one
-# that only a later release knows.
-WHOLE_CAP_SERIES = (
-    ForecastSeries.OPEN_BLEND_V2,
-    ForecastSeries.OPEN_BLEND_V3,
-    ForecastSeries.OPEN_BLEND_V4,
-)
-
-
 class MethodIssueOrigin(models.TextChoices):
     LIVE = "live", "Live"
     RETROSPECTIVE = "retrospective", "Retrospective"

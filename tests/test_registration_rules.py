@@ -7,7 +7,7 @@ from django.contrib.auth.models import User
 from django.test import Client
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
-from pyracast.forecast_method.method import OPEN_BLEND_V2_MOUNT, OPEN_BLEND_V2_TRACKER
+from pyracast.forecast_method.method import DEFAULT_TRACKER, DEFAULT_TRACKER_MOUNT
 from pyracast.plants.models import (
     MethodIssueStatus,
     MountKind,
@@ -162,7 +162,7 @@ def test_mount_card_rules_and_overrides() -> None:
         assert arr["field_sources"]["gamma_pdc"] == "assumed"
     assert layout_codes(ew_body) == []
 
-    # Tracker matches OPEN_BLEND_V2_TRACKER with all tracker parameters assumed and eligible.
+    # Tracker matches DEFAULT_TRACKER with all tracker parameters assumed and eligible.
     tracker = post_preview(mount_card="tracker", direction=None)
     assert tracker.status_code == 200, tracker.content
     tracker_body = tracker.json()
@@ -170,11 +170,11 @@ def test_mount_card_rules_and_overrides() -> None:
     t_arr = tracker_body["arrays"][0]
     assert t_arr["mount"] == MountKind.SINGLE_AXIS
     assert t_arr["placement"] == "ground"
-    assert t_arr["axis_azimuth"] == OPEN_BLEND_V2_MOUNT.axis_azimuth
-    assert t_arr["gcr"] == OPEN_BLEND_V2_MOUNT.gcr
-    assert t_arr["max_angle"] == OPEN_BLEND_V2_MOUNT.max_angle
-    assert t_arr["backtrack"] == OPEN_BLEND_V2_MOUNT.backtrack
-    assert t_arr["gamma_pdc"] == OPEN_BLEND_V2_TRACKER.gamma_pdc
+    assert t_arr["axis_azimuth"] == DEFAULT_TRACKER_MOUNT.axis_azimuth
+    assert t_arr["gcr"] == DEFAULT_TRACKER_MOUNT.gcr
+    assert t_arr["max_angle"] == DEFAULT_TRACKER_MOUNT.max_angle
+    assert t_arr["backtrack"] == DEFAULT_TRACKER_MOUNT.backtrack
+    assert t_arr["gamma_pdc"] == DEFAULT_TRACKER.gamma_pdc
     assert t_arr["thermal_class"] == "freestanding"
     for key in (
         "placement",
