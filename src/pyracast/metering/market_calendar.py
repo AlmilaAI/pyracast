@@ -17,6 +17,10 @@ GIVEN_DAY_HOURS = 12
 # deterministic failure ends visibly; each repair job ends after three requests.
 REPAIR_NIGHTS = 3
 REPAIRS_PER_NIGHT = 31
+# No plant produces from this hour on. The market has a day's hour 23:00 about two hours after
+# midnight, so the night's first answer usually lacks just that hour.
+FIRST_DARK_HOUR = 21
+LAST_HOUR_PUBLISHED = time(2)
 # The next day's prices become final at 14:00; the first try follows shortly after.
 PRICES_FINAL = time(14, 2)
 # Prices wait until the plan and meter collection due at 09:00 has ended.

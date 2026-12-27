@@ -7,10 +7,10 @@ from pyracast.outreach import mailbox
 from pyracast.outreach.composition import AttachedFile, Composed, compose
 from pyracast.outreach.models import Offer, OutreachKind, OutreachMail, SenderDetails
 from pyracast.outreach.offer_document import OfferDocument, Seller, day
-from pyracast.outreach.offer_pdf import draw
 from pyracast.outreach.offer_terms import TERMS_VERSION
 from pyracast.outreach.offers import istanbul_day, offer_to_replace
 from pyracast.outreach.plans import reads_plan
+lazy from pyracast.outreach.offer_pdf import draw
 
 
 def seller_of(sender: SenderDetails | None) -> Seller:
