@@ -21,7 +21,8 @@ from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import local_day
 from pyracast.shared_correction.part_out import PartInService, WholePlantDay, with_part_out
 
-_WHOLE_PLANT = "whole_plant"
+# In the stored stages of a forecast that a loss came near.
+WHOLE_PLANT = "whole_plant"
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,7 @@ class DayWithoutLosses:
     @classmethod
     def recorded(cls, stages: Mapping[str, Any] | None) -> Self | None:
         """None where no loss came near the day, and for a forecast that kept no whole day."""
-        stored = (stages or {}).get(_WHOLE_PLANT)
+        stored = (stages or {}).get(WHOLE_PLANT)
         if stored is None:
             return None
         return cls(
@@ -88,7 +89,7 @@ def limits_mw(parts: Iterable[PartInService | None], cap_mw: float) -> FloatArra
 def recorded_stages(day: DayForecast) -> dict[str, object] | None:
     stages = {} if day.stages is None else asdict(day.stages)
     if isinstance(day, PartOutDay):
-        stages[_WHOLE_PLANT] = day.without_losses.as_dict()
+        stages[WHOLE_PLANT] = day.without_losses.as_dict()
     return stages or None
 
 
