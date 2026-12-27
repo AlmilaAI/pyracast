@@ -243,8 +243,9 @@ test("inbox auto-opens a single waiting edited outage and shows only the changed
     // Single waiting request is auto-opened and shows only the changed field in short style.
     const rows = card.locator("dl.incident-proposal-values > div");
     await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText("End");
-    await expect(rows.first()).toContainText("16 Dec, 00:00 → 20 Dec, 00:00");
+    await expect(rows.first()).toContainText(
+        /End.*16 Dec, 00:00.* → 20 Dec, 00:00/,
+    );
     await expect(
         card.getByRole("button", { name: "Approve", exact: true }),
     ).toBeVisible();
