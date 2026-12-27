@@ -1038,7 +1038,6 @@ def test_warmup_and_refused_plants_do_not_alarm_while_issued_plants_alarm_when_m
     assert report.healthy is True
     html = client.get("/admin/plants/", {"issue": "plants_not_forecast_yet"}).content.decode()
     assert "No production data yet." in html
-    assert "Downloading weather history." not in html
 
     # (1b) Load finished; live rows are still short_meter_history / short_analog_history.
     load.entry_complete_at = load.recent_entry_complete_at = DUE

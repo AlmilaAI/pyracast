@@ -331,8 +331,8 @@ for (const language of ["en", "tr"] as const)
             await page.setViewportSize({ width, height: 844 });
             const show = await workspace(page, language, false);
             const plain = tr
-                ? "İlk tahmin için geçmiş veriler toplanıyor."
-                : "Gathering history before the first forecast.";
+                ? "7 günlük üretim verisi gelince ertesi sabah tahmin hazırlanır."
+                : "A forecast is made the morning after 7 days of production are in.";
             const history = { code: "gathering_history", actor: "none" };
             const preliminary = (meter_days: number) => ({
                 ...progress,
@@ -349,7 +349,7 @@ for (const language of ["en", "tr"] as const)
                 await show([{ ...history, progress: counts }], plain);
                 await expect(
                     page.locator("section.panel .section-heading p:not(.fine)"),
-                ).not.toContainText(/\d/);
+                ).not.toContainText(/\b0\b/);
             }
         });
         test(`a file of three days asks for a longer one in ${language} at ${width}`, async ({
@@ -531,12 +531,6 @@ for (const language of ["en", "tr"] as const)
                 tr
                     ? "Bağlı piyasa sayacından üretim verileri bekleniyor."
                     : "Waiting for production readings from the connected market meter.",
-            );
-            await show(
-                [{ code: "downloading_weather_history" }],
-                tr
-                    ? "Santralin konumu için geçmiş hava verileri indiriliyor."
-                    : "Downloading weather history for the plant's location.",
             );
             await show(
                 [{ code: "export_limit_zero", first_day: "2025-10-01" }],

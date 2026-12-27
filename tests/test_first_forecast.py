@@ -310,7 +310,6 @@ def test_only_a_plant_fed_by_files_is_told_its_file_is_short(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch, days: int, metered: bool
 ) -> None:
     member, _, plant = seeded(days)
-    _weather_history_downloaded()
     if metered:
         meter_source(plant, member)
     run_morning_schedule(plant, monkeypatch)
@@ -340,7 +339,6 @@ def test_a_meter_without_a_counted_day_names_no_first_email_day(
     member, _, plant = seeded(1)
     midnight = local_day_bounds(TODAY, plant.region.timezone)[0]
     ProductionObservation.objects.filter(starts_at__lt=midnight - 2 * HOUR).delete()
-    _weather_history_downloaded()
     meter_source(plant, member)
     run_morning_schedule(plant, monkeypatch)
 
@@ -353,7 +351,6 @@ def test_a_meter_without_a_counted_day_names_no_first_email_day(
 
 def test_a_meter_before_its_first_forecast_names_no_first_email_day(seeded: Seed) -> None:
     member, _, plant = seeded(9)
-    _weather_history_downloaded()
     meter_source(plant, member)
 
     wait = first_email_wait(plant, timezone.now())
@@ -425,24 +422,26 @@ def _reasons(member: User, plant: Plant, day: date) -> list[dict[str, Any]]:
     return reasons
 
 
-def _weather_history_downloaded() -> None:
-    WeatherFeed.objects.update(
-        entry_complete_at=REFERENCE - HOUR,
-        entry_remaining_items=0,
-        recent_entry_complete_at=REFERENCE - HOUR,
-    )
+def test_a_first_forecast_does_not_wait_for_the_whole_weather_history(
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member, _, plant = seeded(20)
+    WeatherFeed.objects.update(entry_complete_at=None, entry_remaining_items=1400)
+    (reason,) = _reasons(member, plant, TOMORROW)
+    assert (reason["code"], reason["progress"]) == ("gathering_history", None)
+
+    run_morning_schedule(plant, monkeypatch)
+
+    assert [row.status for row in _issued(plant)] == ["issued"] * 3
+    answer = _forecast(member, plant, TOMORROW)
+    assert answer["result"] is not None
+    assert answer["forecast_reasons"] == []
 
 
-@pytest.mark.parametrize(
-    ("downloaded", "otherwise"),
-    [(True, "gathering_history"), (False, "downloading_weather_history")],
-)
 def test_production_above_the_declared_power_asks_for_the_power(
-    seeded: Seed, monkeypatch: pytest.MonkeyPatch, downloaded: bool, otherwise: str
+    seeded: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     member, admin, plant = seeded(20)
-    if downloaded:
-        _weather_history_downloaded()
     enrol_capacity(
         plant,
         admin,
@@ -470,7 +469,7 @@ def test_production_above_the_declared_power_asks_for_the_power(
         (Row(1, date(2026, 11, 1), 80, 100, arrays=TRACKING_ARRAYS),),
     )
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE + 2 * HOUR)
-    assert [reason["code"] for reason in _reasons(member, plant, TOMORROW)] == [otherwise]
+    assert [reason["code"] for reason in _reasons(member, plant, TOMORROW)] == ["gathering_history"]
 
 
 def test_a_corrected_power_brings_the_forecast_with_the_next_catch_up(
@@ -591,7 +590,6 @@ def test_a_refused_day_shows_its_reason_beside_a_later_day_that_is_issued(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     member, _, plant = seeded(20)
-    _weather_history_downloaded()
     _base_at_level(monkeypatch, lambda day: 1.6 if day == TOMORROW else 1.0)
 
     run_morning_schedule(plant, monkeypatch)
