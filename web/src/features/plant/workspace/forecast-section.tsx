@@ -68,18 +68,19 @@ export function ForecastSection({
     const inRange = clampDate(date, bounds) === date;
     const isPast = date < today;
     const chosen = isPast ? forecast : undefined;
+    // Yesterday's meter still arrives, and the forecast shown beside it follows.
+    const followsArrivals = date >= plantDay(timezone, -1);
     const read: ForecastQuery = {
         scope,
         date,
         forecastInterval,
-        poll:
-            date >= plantDay(timezone, -1)
-                ? (data) =>
-                      data?.forecast_update?.state === "updating" ||
-                      data?.refresh_state === "calculating"
-                          ? UPDATING_POLL_MS
-                          : cadence.live
-                : false,
+        poll: followsArrivals
+            ? (data) =>
+                  data?.forecast_update?.state === "updating" ||
+                  data?.refresh_state === "calculating"
+                      ? UPDATING_POLL_MS
+                      : cadence.live
+            : false,
     };
     const forecastId = typeof chosen === "number" ? chosen : undefined;
     const best = chosen === "best";
@@ -96,6 +97,7 @@ export function ForecastSection({
         date,
         forecastInterval,
         automaticPast,
+        followsArrivals && cadence.live,
     );
     const query: ForecastQuery = { ...read, forecastId, best };
     const current = useForecastRead(query, inRange && !asIssued);

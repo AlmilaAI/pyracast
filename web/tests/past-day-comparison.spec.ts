@@ -209,7 +209,7 @@ test("past day with a full stop totals the compared hours with it and keeps the 
             provisional_production: "none",
             hours: [
                 comparisonHour(methodDate, 10, 5, 4.5),
-                comparisonHour(methodDate, 11, 7.5, 7),
+                comparisonHour(methodDate, 11, 4, 3.5),
             ],
         }),
     );
@@ -236,7 +236,7 @@ test("past day with a full stop totals the compared hours with it and keeps the 
     await page.goto(`${forecastPath}?date=${methodDate}`);
 
     await expect(page.locator(".day-total")).toContainText([
-        /Tam kesinti dahil\s*12,50/,
+        /Tam kesinti dahil\s*9,00/,
         /Tam kesinti olmadan\s*12,00/,
     ]);
 });
@@ -372,6 +372,59 @@ test("failed comparison read keeps the forecast table and retries cleanly", asyn
         "Fark",
     ]);
     expect(attempts).toBe(2);
+});
+
+test("yesterday's compared hours are read again with the forecast, and a failed re-read says so", async ({
+    page,
+}) => {
+    await page.clock.install({ time: clockNow });
+    await mockPublishedForecast(page, "tr");
+    await routeHourlyForecast(page, (query) => ({
+        ...publishedForecast(60),
+        date: query.get("date") ?? methodDate,
+    }));
+    let forecast = 9;
+    let fails = false;
+    const reads: string[] = [];
+    await page.route("**/plants/21/performance/**", (route) => {
+        const day = new URL(route.request().url()).searchParams.get(
+            "start_date",
+        )!;
+        reads.push(day);
+        return fails
+            ? route.fulfill({
+                  status: 503,
+                  json: errorBody("busy", "Sunucu meşgul."),
+              })
+            : route.fulfill({
+                  json: singleDayComparison(day, {
+                      hours: [comparisonHour(day, 10, forecast, 8)],
+                  }),
+              });
+    });
+    await page.goto(`${forecastPath}?date=${methodDate}`);
+    await expect(page.locator(".day-total")).toContainText("9,00");
+
+    forecast = 7;
+    await page.clock.fastForward(31_000);
+    await expect(page.locator(".day-total")).toContainText("7,00");
+
+    fails = true;
+    await page.clock.fastForward(31_000);
+    await expect(page.locator(".notice.error[role='alert']")).toContainText(
+        "Sunucu meşgul.",
+    );
+    await expect(page.locator(".day-total")).toContainText("7,00");
+
+    // An older day's meter is settled: it is read once.
+    fails = false;
+    await page.getByRole("button", { name: "Önceki gün" }).click();
+    await expect(page).toHaveURL(/date=2026-11-10$/);
+    await expect.poll(() => reads).toContain("2026-11-10");
+    reads.length = 0;
+    await page.clock.fastForward(61_000);
+    await expect(page.locator(".day-total")).toContainText("7,00");
+    expect(reads).toEqual([]);
 });
 
 test("quarter-hour past day shows collapsed hour rows that open to quarters", async ({

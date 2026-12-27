@@ -5,7 +5,7 @@ import type { PlantScope } from "@/lib/api";
 import { useApiQuery, type Loaded } from "@/lib/api/query";
 import { PlantUnits } from "@/ui/plant-units";
 import { resourceState } from "@/ui/resource-state";
-import { Notice, ReadFailed } from "@/ui/ui";
+import { Notice, ReadFailed, RefreshFailed } from "@/ui/ui";
 import { useComparisonReason } from "./comparison-day";
 import {
     comparisonForecastTotal,
@@ -23,6 +23,7 @@ export type PastDayComparison =
           day: ComparisonDayData;
           forecastTotal: number | null;
           reason: ComparisonDayData["reason"];
+          resource: Loaded<Performance>;
       }
     | {
           kind: "no_hours";
@@ -38,6 +39,7 @@ export function usePastDayComparison(
     date: string,
     forecastInterval: number,
     enabled: boolean,
+    poll: number | false,
 ): Loaded<Performance> | undefined {
     const resource = useApiQuery(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/performance/",
@@ -45,7 +47,7 @@ export function usePastDayComparison(
             path: scope,
             query: { start_date: date, end_date: date },
         },
-        { enabled, cacheKey: [forecastInterval] },
+        { enabled, poll, cacheKey: [forecastInterval] },
     );
     // A disabled query still hands out its stored answer; a chosen version must not be given it.
     return enabled ? resource : undefined;
@@ -67,6 +69,7 @@ export function resolvePastDayComparison(
             day,
             forecastTotal: comparisonForecastTotal(day.hours),
             reason: day.compared_intervals === 0 ? day.reason : null,
+            resource,
         };
     }
     return {
@@ -110,6 +113,7 @@ export function PastDayHours({
             return (
                 <PlantUnits value={state.data.display_units}>
                     <div className="comparison-results interval-section">
+                        <RefreshFailed resource={state.resource} />
                         {reasonText && <Notice>{reasonText}</Notice>}
                         {state.day.provisional_production !== "none" && (
                             <p className="fine">
