@@ -141,7 +141,8 @@ services:
         mode: blocking
         cache-max-size: 10m
         cache-max-file: "5"
-    mem_limit: 512m
+    # A release's checks and a support shell run in here too, about 100 MB each.
+    mem_limit: 640m
     cpus: 1.0
     pids_limit: 100
     stop_grace_period: 100s
@@ -181,7 +182,7 @@ services:
     <<: *process
     command: [pyracast, worker, --threads, "1", --liveness-dir, /tmp/worker-liveness, --queues, epias, method, outages, outreach]
     stop_grace_period: 660s
-    mem_limit: 768m
+    mem_limit: 640m
     cpus: 1.0
     pids_limit: 100
     healthcheck: &busy-thread-check
@@ -225,7 +226,7 @@ services:
     command: [pyracast, dispatch, --loop, --poll-seconds, "30", --heartbeat-file, /tmp/dispatcher-heartbeat]
     stop_grace_period: 660s
     mem_limit: 384m
-    cpus: 0.5
+    cpus: 1.0
     pids_limit: 100
     # 300 s is check_delivery_health's default lag.
     healthcheck:
