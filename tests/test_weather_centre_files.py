@@ -1,7 +1,9 @@
 import json
+import logging
 import resource
 import runpy
 import sys
+import traceback
 from base64 import b64decode
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +13,7 @@ from io import StringIO
 from threading import Barrier, Event
 from time import monotonic
 from typing import Any, cast
+from urllib.parse import quote
 
 import httpx
 import numpy as np
@@ -185,7 +188,11 @@ def _short_messages(stores: CentreStores) -> None:
 
 
 def _messages_of_another_step(stores: CentreStores) -> None:
-    for road in ("storage.googleapis.com", "ecmwf-forecasts"):
+    for road in (
+        "ai4edataeuwest.blob.core.windows.net",
+        "storage.googleapis.com",
+        "ecmwf-forecasts",
+    ):
         first, second = (
             next(key for key in stores.named(f"{step}h-enfo-ef.{ending}") if road in key)
             for step, ending in ((36, "index"), (39, "index"))
@@ -511,8 +518,13 @@ def test_busy_store_is_asked_again_and_a_refusal_ends_the_road(
     stores.busy = 5
     assert _read(ENSEMBLE_RUN).values.shape == (2, 2, 25, 77)
 
-    stores.down = {"storage.googleapis.com", "planetarycomputer.microsoft.com"}
-    assert _failure(ENSEMBLE_RUN) == FAILED
+    stores.down = {
+        "ai4edataeuwest.blob.core.windows.net",
+        "storage.googleapis.com",
+        "planetarycomputer.microsoft.com",
+    }
+    assert _failure(ENSEMBLE_RUN, Road.AZURE) == FAILED
+    assert _failure(ENSEMBLE_RUN, Road.GOOGLE) == FAILED
     assert _failure(MET_OFFICE_RUN, Road.AZURE) == FAILED
 
 
@@ -660,3 +672,316 @@ def test_values_come_back_as_they_were_packed() -> None:
     for spoilt, shape in ((content, (3, 2)), (content[:-6], (2, 2)), (b"no values", (1,))):
         with pytest.raises(ValuesError):
             unpacked(spoilt, shape, 16)
+
+
+def _token_requests(stores: CentreStores) -> list[httpx.Request]:
+    return [
+        request
+        for request in stores.requests
+        if request.url.path.startswith("/planetarycomputer.microsoft.com/")
+    ]
+
+
+def _blob_requests(stores: CentreStores, host: str) -> list[httpx.Request]:
+    return [request for request in stores.requests if request.url.path.startswith(f"/{host}/")]
+
+
+def test_ensemble_gives_one_digest_across_all_three_roads(stores: CentreStores) -> None:
+    digests = {
+        road: digest(packed(_read(ENSEMBLE_RUN, road).values, 16))
+        for road in ROADS[Source.ENSEMBLE]
+    }
+
+    assert list(digests) == [Road.AZURE, Road.GOOGLE, Road.AWS]
+    assert len(set(digests.values())) == 1
+
+
+def test_azure_token_is_fetched_when_needed_cached_and_renewed_before_expiry(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 12, 27, 19, 0, tzinfo=UTC)
+    monkeypatch.setattr(roads, "_now", lambda: now)
+
+    _read(ENSEMBLE_RUN, Road.GOOGLE)
+    _read(ENSEMBLE_RUN, Road.AWS)
+    assert _token_requests(stores) == []
+
+    _read(ENSEMBLE_RUN, Road.AZURE)
+    assert len(_token_requests(stores)) == 1
+    assert _token_requests(stores)[0].url.path.endswith("/ai4edataeuwest/ecmwf")
+
+    # Met Office uses its own container token and never reuses the ensemble token.
+    _read(MET_OFFICE_RUN, Road.AZURE)
+    assert len(_token_requests(stores)) == 2
+    assert _token_requests(stores)[1].url.path.endswith("/ukmoeuwest/deterministic")
+
+    # Within its lifetime, the cached ensemble token is reused without another token request.
+    now += timedelta(minutes=30)
+    _read(ENSEMBLE_RUN, Road.AZURE)
+    assert len(_token_requests(stores)) == 2
+
+    # Entering the renewal margin renews the token before it expires.
+    now += timedelta(minutes=25)
+    _read(ENSEMBLE_RUN, Road.AZURE)
+    assert len(_token_requests(stores)) == 3
+
+    # A cached token revoked early is renewed once and succeeds.
+    stores.revoke_tokens("ai4edataeuwest.blob.core.windows.net")
+    _read(ENSEMBLE_RUN, Road.AZURE)
+    assert len(_token_requests(stores)) == 4
+
+
+def test_short_lived_azure_token_is_reused_and_renewed_before_expiry(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 12, 27, 19, 0, tzinfo=UTC)
+    monkeypatch.setattr(roads, "_now", lambda: now)
+    stores.token_lifetime = timedelta(minutes=2)
+
+    _read(ENSEMBLE_RUN, Road.AZURE)
+    assert len(_token_requests(stores)) == 1
+
+    now += timedelta(seconds=30)
+    _read(ENSEMBLE_RUN, Road.AZURE)
+    assert len(_token_requests(stores)) == 1
+
+    now += timedelta(seconds=35)
+    _read(ENSEMBLE_RUN, Road.AZURE)
+    assert len(_token_requests(stores)) == 2
+
+
+def test_freshly_fetched_token_refused_by_azure_ends_the_road_at_once(
+    stores: CentreStores,
+) -> None:
+    def already_revoked(host: str) -> httpx.Response:
+        response = stores._issue_token(host)
+        stores.revoke_tokens(host)
+        return response
+
+    stores.token_answer = already_revoked
+
+    assert _failure(ENSEMBLE_RUN, Road.AZURE) == FAILED
+    assert len(_token_requests(stores)) == 1
+    assert len(_blob_requests(stores, "ai4edataeuwest.blob.core.windows.net")) == 1
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "status_503",
+        "redirect",
+        "not_json",
+        "not_dict",
+        "missing_token",
+        "fragment",
+        "control_char",
+        "missing_sig",
+        "missing_expiry",
+        "naive_expiry",
+        "bad_expiry",
+        "bad_se",
+        "ended_expiry",
+        "ended_se",
+        "too_large",
+    ],
+)
+def test_bad_or_ended_azure_token_answers_fail_without_calling_the_blob_store(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    now = datetime(2026, 12, 27, 19, 0, tzinfo=UTC)
+    monkeypatch.setattr(roads, "_now", lambda: now)
+    future = (now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    past = (now - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def respond(_host: str) -> httpx.Response:
+        match case:
+            case "status_503":
+                return httpx.Response(503)
+            case "redirect":
+                return httpx.Response(302, headers={"Location": "https://evil.example/token"})
+            case "not_json":
+                return httpx.Response(200, content=b"<html>")
+            case "not_dict":
+                return httpx.Response(200, json=["not-a-dict"])
+            case "missing_token":
+                return httpx.Response(200, json={"msft:expiry": future})
+            case "fragment":
+                return httpx.Response(200, json={"token": "sig=ok#frag", "msft:expiry": future})
+            case "control_char":
+                return httpx.Response(200, json={"token": "sig=ok\r\n", "msft:expiry": future})
+            case "missing_sig":
+                return httpx.Response(200, json={"token": "sv=2021-06-08", "msft:expiry": future})
+            case "missing_expiry":
+                return httpx.Response(200, json={"token": "sv=2021-06-08&sig=ok"})
+            case "naive_expiry":
+                return httpx.Response(
+                    200,
+                    json={"token": "sv=2021-06-08&sig=ok", "msft:expiry": "2026-12-27T20:00:00"},
+                )
+            case "bad_expiry":
+                return httpx.Response(
+                    200, json={"token": "sv=2021-06-08&sig=ok", "msft:expiry": "tomorrow"}
+                )
+            case "bad_se":
+                return httpx.Response(
+                    200, json={"token": "se=tomorrow&sig=ok", "msft:expiry": future}
+                )
+            case "ended_expiry":
+                return httpx.Response(200, json={"token": "sig=ok", "msft:expiry": past})
+            case "ended_se":
+                return httpx.Response(
+                    200,
+                    json={
+                        "token": f"se={quote(past, safe='')}&sig=ok",
+                        "msft:expiry": future,
+                    },
+                )
+            case "too_large":
+                return httpx.Response(200, content=b"{" + b" " * (20 * 1024) + b"}")
+            case _:
+                raise AssertionError(case)
+
+    stores.token_answer = respond
+
+    with pytest.raises(OpenMeteoError) as caught:
+        roads.read_run(ENSEMBLE_RUN, Road.AZURE, [], seconds=20)
+    assert caught.value.code == FAILED
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+    assert len(_token_requests(stores)) == 1
+    assert _blob_requests(stores, "ai4edataeuwest.blob.core.windows.net") == []
+
+
+def test_exhausted_budget_fetches_no_azure_token(stores: CentreStores) -> None:
+    with pytest.raises(OpenMeteoError, match=FAILED) as caught:
+        roads.read_run(ENSEMBLE_RUN, Road.AZURE, [], seconds=0)
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+    with pytest.raises(OpenMeteoError, match=FAILED) as direct:
+        roads._fetch_token(roads.TOKEN_ADDRESSES[Source.ENSEMBLE, Road.AZURE], 0)
+    assert direct.value.__cause__ is None
+    assert direct.value.__context__ is None
+    assert _token_requests(stores) == []
+
+
+def test_refused_403_does_not_evict_a_newer_token_from_cache(
+    stores: CentreStores,
+) -> None:
+    address = roads.TOKEN_ADDRESSES[Source.ENSEMBLE, Road.AZURE]
+    auth = roads._SasTokenAuth(address, monotonic() + 20)
+    request = httpx.Request("GET", f"{roads.ADDRESSES[Source.ENSEMBLE, Road.AZURE]}/index")
+    flow = auth.sync_auth_flow(request)
+    signed = next(flow)
+    first = roads._tokens[address]
+    # Another thread replaces the cached token before this 403 completes.
+    newer = replace(first, expires_at=first.expires_at + timedelta(minutes=10))
+    roads._tokens[address] = newer
+    with pytest.raises(StopIteration):
+        flow.send(httpx.Response(403, request=signed))
+    assert roads._tokens[address] is newer
+
+
+def test_persistent_azure_503_stops_at_its_part_limit(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(roads, "_BUSY_PAUSE_SECONDS", 0.01)
+    monkeypatch.setattr(roads, "_AZURE_PART_SECONDS", 0.05)
+    stores.status_by_host["ai4edataeuwest.blob.core.windows.net"] = 503
+
+    started = monotonic()
+    assert _failure(ENSEMBLE_RUN, Road.AZURE) == FAILED
+    assert monotonic() - started < 2.0
+
+
+def test_azure_token_never_reaches_logs_errors_or_traces(
+    stores: CentreStores,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("pyracast", "httpx", "httpcore", *roads._WIRE_LOGGERS):
+        caplog.set_level(logging.DEBUG, logger=name)
+
+    _read(ENSEMBLE_RUN, Road.AZURE)
+    cached = next(iter(roads._tokens.values()))
+    secrets = tuple(cached.secrets)
+    assert secrets
+    assert all(secret not in repr(cached) for secret in secrets)
+
+    # Simulate an httpcore header trace echoing the raw signature.
+    sig = cached.params["sig"]
+    logging.getLogger("httpcore.http11").debug("header=%r", [(b"x-echo", sig.encode())])
+
+    # Transport error carrying the signed request URL must detach __cause__ and __context__.
+    def failing_client(
+        address: str = "", auth: httpx.Auth | None = None, **kw: Any
+    ) -> httpx.Client:
+        def boom(request: httpx.Request) -> httpx.Response:
+            raise httpx.ReadTimeout(f"timeout for {request.url}", request=request)
+
+        return httpx.Client(base_url=address, auth=auth, transport=httpx.MockTransport(boom))
+
+    monkeypatch.setattr(roads, "store_client", failing_client)
+    with pytest.raises(OpenMeteoError) as caught:
+        roads.read_run(ENSEMBLE_RUN, Road.AZURE, [], seconds=20)
+
+    error = caught.value
+    assert error.code == FAILED
+    assert error.__cause__ is None
+    assert error.__context__ is None
+    rendered_error = "".join(traceback.format_exception(error)) + repr(vars(error))
+    for secret in secrets:
+        assert secret not in rendered_error
+        assert secret not in caplog.text
+        for record in caplog.records:
+            assert secret not in record.getMessage()
+            assert secret not in repr(record.args)
+    assert "sig=" not in caplog.text
+    assert "?***" in caplog.text
+
+
+def test_outgoing_weather_centre_addresses_stay_strict(
+    stores: CentreStores,
+) -> None:
+    # A redirect on the blob endpoint is never followed.
+    stores.status_by_host["ai4edataeuwest.blob.core.windows.net"] = 302
+    assert _failure(ENSEMBLE_RUN, Road.AZURE) == FAILED
+    assert len(_blob_requests(stores, "ai4edataeuwest.blob.core.windows.net")) == 1
+
+
+def test_production_weather_centre_addresses_are_pinned_https_hosts() -> None:
+    expected_hosts = {
+        (Source.ENSEMBLE, Road.AZURE): "ai4edataeuwest.blob.core.windows.net",
+        (Source.ENSEMBLE, Road.GOOGLE): "storage.googleapis.com",
+        (Source.ENSEMBLE, Road.AWS): "ecmwf-forecasts.s3.eu-central-1.amazonaws.com",
+        (
+            Source.MET_OFFICE,
+            Road.AWS,
+        ): "met-office-atmospheric-model-data.s3.eu-west-2.amazonaws.com",
+        (Source.MET_OFFICE, Road.AZURE): "ukmoeuwest.blob.core.windows.net",
+        (Source.CLOUD_LAYERS, Road.AWS): "openmeteo.s3.amazonaws.com",
+        (Source.ICON, Road.DWD): "opendata.dwd.de",
+        (Source.WEATHERNEXT, Road.GOOGLE): "wn.dynamical.org",
+    }
+    assert set(roads.ADDRESSES) == set(expected_hosts)
+    for place, expected_host in expected_hosts.items():
+        url = httpx.URL(roads.ADDRESSES[place])
+        assert (url.scheme, url.host, url.query, url.fragment, url.userinfo) == (
+            "https",
+            expected_host,
+            b"",
+            "",
+            b"",
+        )
+    assert set(roads.TOKEN_ADDRESSES) == {
+        (Source.ENSEMBLE, Road.AZURE),
+        (Source.MET_OFFICE, Road.AZURE),
+    }
+    for token_url in roads.TOKEN_ADDRESSES.values():
+        url = httpx.URL(token_url)
+        assert (url.scheme, url.host, url.query, url.fragment, url.userinfo) == (
+            "https",
+            "planetarycomputer.microsoft.com",
+            b"",
+            "",
+            b"",
+        )

@@ -2,13 +2,14 @@ import gzip
 import json
 import sys
 from base64 import b64decode
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from itertools import chain
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -43,15 +44,23 @@ HELD_HOURS = (
     "met_office.HOURS = (5,); ensemble.MEMBERS = (1, 2); ensemble.ENDS = range(6, 13, 3); "
     f"icon.STAMPS = {ICON['runs'][0]['stamps']}"
 )
-_SECOND_ROADS = {
-    roads.ADDRESSES[Source.ENSEMBLE, Road.GOOGLE]: roads.ADDRESSES[Source.ENSEMBLE, Road.AWS],
+_OTHER_ROADS: dict[str, tuple[str, ...]] = {
+    roads.ADDRESSES[Source.ENSEMBLE, Road.GOOGLE]: (
+        roads.ADDRESSES[Source.ENSEMBLE, Road.AWS],
+        roads.ADDRESSES[Source.ENSEMBLE, Road.AZURE],
+    ),
     f"{roads.ADDRESSES[Source.MET_OFFICE, Road.AWS]}/global-deterministic-10km": (
-        f"{roads.ADDRESSES[Source.MET_OFFICE, Road.AZURE]}/global/near-surface"
+        f"{roads.ADDRESSES[Source.MET_OFFICE, Road.AZURE]}/global/near-surface",
     ),
 }
-_TOKEN = "sv=2026&sig=anybody"  # noqa: S105
-_AZURE = httpx.URL(roads.ADDRESSES[Source.MET_OFFICE, Road.AZURE]).host
-_TOKEN_ADDRESS = roads.TOKEN_ADDRESS.removeprefix("https://")
+_AZURE_HOSTS = {
+    httpx.URL(roads.ADDRESSES[source, road]).host: (source, road)
+    for source, road in roads.TOKEN_ADDRESSES
+}
+_TOKEN_HOSTS = {
+    url.removeprefix("https://"): httpx.URL(roads.ADDRESSES[place]).host
+    for place, url in roads.TOKEN_ADDRESSES.items()
+}
 
 
 def deliver(run: Run) -> None:
@@ -81,14 +90,21 @@ def paid_cloud_answer(run: Run, points: Sequence[tuple[float, float]]) -> httpx.
 
 
 class CentreStores:
-    """The sources' stores with the same files on both roads, each with its own refusals."""
+    """The sources' stores with the same files on every road, each with its own refusals."""
 
     def __init__(self) -> None:
         self.objects: dict[str, StoredObject] = {}
         self.requests: list[httpx.Request] = []
         self.busy = 0
         self.down: set[str] = set()
+        self.status_by_host: dict[str, int] = {}
         self.most_requests = 10_000
+        self.token_lifetime = timedelta(hours=1)
+        self.token_answer: Callable[[str], httpx.Response] | None = None
+        self.refused_tokens: set[str] = set()
+        self.clock: Callable[[], datetime] = lambda: roads._now()
+        self._issued_tokens: dict[str, dict[str, datetime]] = {host: {} for host in _AZURE_HOSTS}
+        self._token_serial = 0
         for url, held in chain(
             json.loads(gzip.decompress(FIXTURE.read_bytes())).items(), ICON["objects"].items()
         ):
@@ -96,10 +112,26 @@ class CentreStores:
             if same := self.objects.get(_key(url)):
                 pieces += same.pieces
             stored = StoredObject(held["size"], pieces, held["etag"], held["changed"])
-            for first, second in _SECOND_ROADS.items():
+            for first, others in _OTHER_ROADS.items():
                 if url.startswith(first):
-                    self.objects[_key(url.replace(first, second))] = stored
+                    for other in others:
+                        self.objects[_key(url.replace(first, other))] = stored
             self.objects[_key(url)] = stored
+
+    def _issue_token(self, host: str) -> httpx.Response:
+        self._token_serial += 1
+        now = self.clock().astimezone(UTC)
+        expiry = (now + self.token_lifetime).replace(microsecond=0)
+        expiry_text = expiry.strftime("%Y-%m-%dT%H:%M:%SZ")
+        sig = f"sig-{host.split('.')[0]}-{self._token_serial}+secret="
+        token = f"sv=2021-06-08&se={quote(expiry_text, safe='')}&sig={quote(sig, safe='')}"
+        self._issued_tokens[host][token] = expiry
+        return httpx.Response(200, json={"token": token, "msft:expiry": expiry_text})
+
+    def revoke_tokens(self, host: str | None = None) -> None:
+        targets = (host,) if host is not None else tuple(self._issued_tokens)
+        for target in targets:
+            self.refused_tokens.update(self._issued_tokens[target])
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -107,14 +139,24 @@ class CentreStores:
         host = key.partition("/")[0]
         if host in self.down or len(self.requests) > self.most_requests:
             return refusal(403, "AccessDenied")
-        if key == _TOKEN_ADDRESS:
-            return httpx.Response(200, json={"token": _TOKEN})
+        if status := self.status_by_host.get(host):
+            if status == 302:
+                return httpx.Response(302, headers={"Location": "https://evil.example/redirected"})
+            return refusal(status, "ServiceUnavailable" if status == 503 else "Error")
+        if token_host := _TOKEN_HOSTS.get(key):
+            if self.token_answer is not None:
+                return self.token_answer(token_host)
+            return self._issue_token(token_host)
         if self.busy:
             self.busy -= 1
             return refusal(503, "SlowDown")
-        if host == _AZURE:
-            if request.url.query.decode() != _TOKEN:
+        if host in _AZURE_HOSTS:
+            query = request.url.query.decode()
+            if not query:
                 return refusal(409, "PublicAccessNotPermitted")
+            expiry = self._issued_tokens[host].get(query)
+            if expiry is None or query in self.refused_tokens or self.clock() >= expiry:
+                return refusal(403, "AuthenticationFailed")
             if request.headers["Range"].startswith("bytes=-"):
                 return refusal(400, "UnsupportedHeader")
         if host == "storage.googleapis.com":
@@ -147,8 +189,10 @@ def _key(url: str) -> str:
     return url.removeprefix("https://")
 
 
-def _addresses(address: str) -> dict[tuple[Source, Road], str]:
-    return {place: f"{address}/{_key(url)}" for place, url in roads.ADDRESSES.items()}
+def _addresses(
+    address: str, mapping: dict[tuple[Source, Road], str]
+) -> dict[tuple[Source, Road], str]:
+    return {place: f"{address}/{_key(url)}" for place, url in mapping.items()}
 
 
 def hold_few_hours(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -163,12 +207,18 @@ def opened(stores: CentreStores, monkeypatch: pytest.MonkeyPatch) -> Iterator[No
     """The stores on a loopback address, for a reader in this process and for one of its own."""
     package = "pyracast.weather_centres.reading"
     with served(stores) as address, monkeypatch.context() as patch:
-        addresses, token = _addresses(address), f"{address}/{_TOKEN_ADDRESS}"
-        plain = {(int(source), str(road)): url for (source, road), url in addresses.items()}
+        addresses = _addresses(address, roads.ADDRESSES)
+        tokens = _addresses(address, roads.TOKEN_ADDRESSES)
+        plain_addresses = {
+            (int(source), str(road)): url for (source, road), url in addresses.items()
+        }
+        plain_tokens = {(int(source), str(road)): url for (source, road), url in tokens.items()}
         hold_few_hours(patch)
         patch.setattr(cloud_layers, "STREAMS", 1)
         patch.setattr(roads, "ADDRESSES", addresses)
-        patch.setattr(roads, "TOKEN_ADDRESS", token)
+        patch.setattr(roads, "TOKEN_ADDRESSES", tokens)
+        patch.setattr(roads, "_tokens", {})
+        patch.setattr(roads, "_active_secrets", {})
         patch.setattr(
             child,
             "PROGRAM",
@@ -178,7 +228,8 @@ def opened(stores: CentreStores, monkeypatch: pytest.MonkeyPatch) -> Iterator[No
                 "-c",
                 f"import runpy; from {package} import ensemble, icon, met_office, roads; "
                 f"{HELD_HOURS}; "
-                f"roads.ADDRESSES = {plain!r}; roads.TOKEN_ADDRESS = {token!r}; "
+                f"roads.ADDRESSES = {plain_addresses!r}; "
+                f"roads.TOKEN_ADDRESSES = {plain_tokens!r}; "
                 f"runpy.run_module({package!r}, run_name='__main__')",
             ),
         )

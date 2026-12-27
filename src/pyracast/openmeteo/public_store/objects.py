@@ -1,7 +1,7 @@
 import json
 import math
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -46,11 +46,11 @@ def _unreachable(status: int | None = None) -> OpenMeteoError:
 
 
 def store_client(
-    address: str = "", params: Mapping[str, str] | None = None, *, connections: int = 20
+    address: str = "", auth: httpx.Auth | None = None, *, connections: int = 20
 ) -> httpx.Client:
     return httpx.Client(
         base_url=address or STORE_ADDRESS,
-        params=params,
+        auth=auth,
         timeout=TIMEOUT,
         follow_redirects=False,
         trust_env=False,
@@ -208,6 +208,7 @@ class StoreObjects:
         if version:
             # An object replaced between two reads answers 412 instead of mixing both versions.
             headers["If-Match"] = version
+        failed: OpenMeteoError | None = None
         try:
             with self._client.stream(
                 "GET", f"/{path}", headers=headers, timeout=timeout
@@ -221,8 +222,10 @@ class StoreObjects:
                     until - HTTP_BODY_SECONDS,
                     limit=self._limits.part_bytes,
                 )
-        except httpx.HTTPError, UnboundedResponseError:
-            raise _unreachable() from None
+        except httpx.HTTPError, httpx.InvalidURL, UnboundedResponseError:
+            failed = _unreachable()
+        if failed is not None:
+            raise failed
         changed = _changed_at(response)
         with self._counting:
             self.bytes += len(body)
