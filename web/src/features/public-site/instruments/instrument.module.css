@@ -19,6 +19,8 @@
 }
 
 .range:focus-visible::-webkit-slider-thumb {
+    width: 16px;
+    height: 16px;
     appearance: none;
 }
 
