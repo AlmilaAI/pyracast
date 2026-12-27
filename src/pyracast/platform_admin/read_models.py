@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypedDict, cast
@@ -895,7 +895,7 @@ def _plant_steps(
     yours, ours = [], {}
     # `by_customer` annotates the rank.
     for plant in sorted(
-        cast("Iterable[Any]", plants.values()),
+        cast("dict[int, Any]", plants).values(),
         key=lambda row: (row.rank, row.region.tenant.name, row.name, row.pk),
     ):
         if plant.rank == CustomerRank.SILENT:

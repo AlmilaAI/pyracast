@@ -19,6 +19,7 @@ DRAIN_MILLISECONDS = round(DRAIN.total_seconds() * 1000)
 
 class Command(BaseCommand):
     help = "Run threaded RabbitMQ forecast, production and notification workers."
+    requires_system_checks = ()
 
     def add_arguments(self, parser: Any) -> None:
         parser.add_argument("--threads", type=int, default=4)

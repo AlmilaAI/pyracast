@@ -1,4 +1,8 @@
 import ast
+import json
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from sys import stdlib_module_names
@@ -648,3 +652,43 @@ def test_the_entropy_guard_catches_hidden_sources_and_boundary_bypasses() -> Non
     )
     assert benign_calls == []
     assert benign_violations == []
+
+
+def test_starting_a_process_loads_no_pdf_workbook_or_web_layer(tmp_path: Path) -> None:
+    stop = tmp_path / "stop"
+    stop.touch()
+    probe = f"""
+import json, sys
+from django.core.management import execute_from_command_line, load_command_class
+for command in ("dispatch", "worker"):
+    execute_from_command_line(["pyracast", command, "--stop-file", {str(stop)!r}])
+from dramatiq.brokers.stub import StubBroker
+from pyracast.orchestration.kinds import register_actors
+register_actors(StubBroker())
+watched = (
+    load_command_class("pyracast.orchestration", "check_delivery_health"),
+    load_command_class("pyracast.notifications", "transmitting_mail"),
+)
+def loaded(*names):
+    return [name for name in names if name in sys.modules]
+background = loaded("fpdf", "fontTools", "openpyxl", "pyracast.urls")
+import pyracast.urls
+print(json.dumps({{
+    "background": background,
+    "web": loaded("fpdf", "fontTools", "openpyxl"),
+    "watchdog_checks": [list(command.requires_system_checks) for command in watched],
+}}))
+"""
+    completed = subprocess.run(  # noqa: S603 -- runs this interpreter with an inline probe.
+        [sys.executable, "-c", probe],
+        check=True,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "DJANGO_SETTINGS_MODULE": "tests.settings"},
+        timeout=60,
+    )
+    assert json.loads(completed.stdout) == {
+        "background": [],
+        "web": [],
+        "watchdog_checks": [[], []],
+    }

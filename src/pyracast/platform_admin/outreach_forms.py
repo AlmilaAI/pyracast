@@ -8,9 +8,9 @@ from django.utils.translation import gettext_lazy
 
 from pyracast.accounts.addresses import plain_address
 from pyracast.outreach.models import OutreachOutcome, OutreachRecipient
-from pyracast.outreach.offer_pdf import refuse_undrawable
 from pyracast.outreach.operations import NewContact, Signature, When
 from pyracast.outreach.wording import one_line, refuse_figures_and_verdicts
+lazy from pyracast.outreach.offer_pdf import refuse_undrawable
 
 
 class LineField(forms.CharField):

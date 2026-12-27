@@ -76,6 +76,8 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant, _ = connected(monkeypatch, mounting_type="tracking")
+    # Approved before the last morning forecasts, so it has had its turn.
+    Region.objects.filter(pk=system.region.pk).update(approved_at=NOW - timedelta(days=30))
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
     EpiasCollectionJob.objects.update(status="succeeded")

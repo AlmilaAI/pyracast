@@ -10,6 +10,7 @@ class Command(BaseCommand):
     help = (
         "Print how many mails a restart could cut and how long the oldest sender has been at work."
     )
+    requires_system_checks = ()
 
     def handle(self, *args: Any, **options: Any) -> None:
         mail = transmitting_mail()
