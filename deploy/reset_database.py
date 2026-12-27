@@ -69,7 +69,7 @@ RELEASE_FORWARD = (
 )
 BUCKET_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]")
 COUNT_SQL = (
-    f"SELECT c.relname || ' ' || {ROW_COUNT} "
+    f"SELECT c.relname || ' ' || {ROW_COUNT} "  # noqa: S608 -- Fixed archive query.
     "FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace "
     "WHERE s.nspname = 'public' AND c.relkind = 'r' ORDER BY c.relname"
 )

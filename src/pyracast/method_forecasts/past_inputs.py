@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from hashlib import sha256
 
 from django.db import connection
@@ -48,7 +49,8 @@ _SOURCES = (
     """r.* FROM metering_epiasconnectionrevision r
        JOIN metering_epiasconnection c ON c.id=r.connection_id
        WHERE c.plant_id=%(plant)s AND r.connected_at<=%(cutoff)s""",
-    """e.* FROM metering_epiasmeterevidence e JOIN metering_epiasconnection c ON c.id=e.connection_id
+    """e.* FROM metering_epiasmeterevidence e
+       JOIN metering_epiasconnection c ON c.id=e.connection_id
        WHERE c.plant_id=%(plant)s AND e.effective_at<=%(cutoff)s AND e.known_at<=%(cutoff)s""",
     """s.id, s.attempt, s.target_date, s.source_kind, s.provider_plant, s.endpoint,
        s.normalization_policy, s.collected_at, s.available_at, s.content_sha256,
@@ -98,11 +100,11 @@ def _statement() -> str:
     for index, source in enumerate(_SOURCES):
         columns, tables = " ".join(source.split()).split(" FROM ", 1)
         selects.append(
-            f"SELECT {index} AS source, encode(sha256(record_send(ROW({columns}))), 'hex') AS h "
+            f"SELECT {index} AS source, encode(sha256(record_send(ROW({columns}))), 'hex') AS h "  # noqa: S608
             f"FROM {tables}"
         )
     return (
-        "WITH hashes AS MATERIALIZED ("
+        "WITH hashes AS MATERIALIZED ("  # noqa: S608 -- Only fixed projections above.
         + " UNION ALL ".join(selects)
         + """)
         SELECT source, count(*), sum(('x'||left(h,16))::bit(64)::bigint),
@@ -121,7 +123,7 @@ class PastInputs:
     known: datetime
     cutoff: datetime
 
-    def parameters(self) -> dict[str, object]:
+    def parameters(self) -> dict[str, int | str | Decimal | date]:
         site = self.site
         tomorrow = horizons(site.slot, site.plant.timezone)[0]
         first = site.facts.history_from
