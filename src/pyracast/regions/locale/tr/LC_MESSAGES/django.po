@@ -3391,11 +3391,11 @@ msgstr "Taban fiyat"
 msgid "Missed schedule"
 msgstr "Planlanan zaman kaçırıldı"
 
-msgid "Missing day-ahead prices"
-msgstr "Eksik gün öncesi fiyatları"
-
 msgid "Missing forecasts"
 msgstr "Eksik tahminler"
+
+msgid "Missing market prices"
+msgstr "Eksik piyasa fiyatları"
 
 msgid "Missing message queues"
 msgstr "Eksik mesaj kuyrukları"

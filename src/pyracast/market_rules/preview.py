@@ -2,8 +2,6 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
-from django.apps import apps
-
 from pyracast.epias import TIMEZONE
 from pyracast.error_cost import (
     DeviationTerms,
@@ -15,7 +13,7 @@ from pyracast.error_cost import (
     imbalance_amount,
 )
 from pyracast.market_rules.register import Entry
-from pyracast.metering.market_price_models import MarketPrice
+from pyracast.metering.market_price_models import MarketPrice, PriceSeries, SystemDirection
 
 
 @dataclass(frozen=True)
@@ -28,35 +26,29 @@ class Effect:
 
 
 def month_prices(month: date, until: date) -> list[HourPrices]:
-    # The marginal price and direction feed can be deployed independently.
-    try:
-        directions = apps.get_app_config("metering").get_model("SystemDirection")
-    except LookupError:
-        return []
     start = datetime.combine(month, time(), TIMEZONE)
     stop = datetime.combine(until, time(), TIMEZONE)
-    rows = (
-        MarketPrice.objects.filter(starts_at__gte=start, starts_at__lt=stop)
+    prices = {
+        (row.series, row.starts_at): row.price
+        for row in MarketPrice.objects.filter(starts_at__gte=start, starts_at__lt=stop)
         .order_by("series", "starts_at", "-publication")
         .distinct("series", "starts_at")
-    )
-    prices = {(row.series, row.starts_at): row for row in rows}
-    system = {
-        (hour, pub): direction
-        for hour, pub, direction in (
-            directions._default_manager.filter(
-                starts_at__gte=start, starts_at__lt=stop
-            ).values_list("starts_at", "publication", "direction")
-        )
+    }
+    directions = {
+        row.starts_at: row.direction
+        for row in SystemDirection.objects.filter(starts_at__gte=start, starts_at__lt=stop)
+        .order_by("starts_at", "-publication")
+        .distinct("starts_at")
     }
     result = []
     for offset in range((until - month).days * 24):
         hour = start + timedelta(hours=offset)
-        ptf = prices.get(("day_ahead", hour))
-        smf = prices.get(("system_marginal", hour))
-        if ptf is None or smf is None or (hour, smf.publication) not in system:
+        ptf = prices.get((PriceSeries.DAY_AHEAD, hour))
+        smf = prices.get((PriceSeries.SYSTEM_MARGINAL, hour))
+        direction = directions.get(hour)
+        if ptf is None or smf is None or direction is None:
             return []
-        result.append(HourPrices(ptf.price, smf.price, Direction(system[hour, smf.publication])))
+        result.append(HourPrices(ptf, smf, Direction(direction)))
     return result
 
 

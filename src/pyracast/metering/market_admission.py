@@ -424,12 +424,9 @@ def _claim_has_priority(
     if kind == CONSOLE:
         return True
     job = candidate_for(kind, work_id, now)
-    if (
-        job.internal
-        or job.priority >= 5
-        or kind == DIRECTORY
-        or (kind in (PLAN, PUBLICATION) and job.priority == 4)
-    ) and not history_allowed(now, extra_live_due=extra_live_due):
+    if (job.internal or job.priority >= 4 or kind == DIRECTORY) and not history_allowed(
+        now, extra_live_due=extra_live_due
+    ):
         return False
     if reserved and skipped is None:
         ahead = _unlocked_leader(now, extra_live_due, reserved=(kind, work_id))

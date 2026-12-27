@@ -6,6 +6,12 @@ import pytest
 from pyracast.epias import TIMEZONE
 from pyracast.orchestration import dispatcher
 
+DIRECTIONS: Mapping[str, tuple[str, int]] = {
+    "short": ("Enerji Aç\u0131ğ\u0131", 1),
+    "balanced": ("Dengede", 2),
+    "surplus": ("Enerji Fazlas\u0131", 3),
+}
+
 
 def price_row(day: date, hour: int, price: object) -> dict[str, object]:
     return {
@@ -27,6 +33,60 @@ def price_rows(
     days = (first + timedelta(days=offset) for offset in range((last - first).days + 1))
     return [
         price_row(day, hour, price(day, hour))
+        for day in days
+        if day <= published_through
+        for hour in range(24)
+    ]
+
+
+def marginal_price_row(day: date, hour: int, price: object) -> dict[str, object]:
+    stamp = datetime.combine(day, time(hour), TIMEZONE).isoformat()
+    return {
+        "date": stamp,
+        "hour": stamp,
+        "systemMarginalPrice": price,
+    }
+
+
+def marginal_price_rows(
+    body: Mapping[str, str],
+    *,
+    published_through: date = date.max,
+    price: Callable[[date, int], object] = lambda _day, hour: 2800.25 + hour,
+) -> list[dict[str, object]]:
+    first, last = (datetime.fromisoformat(body[key]).date() for key in ("startDate", "endDate"))
+    days = (first + timedelta(days=offset) for offset in range((last - first).days + 1))
+    return [
+        marginal_price_row(day, hour, price(day, hour))
+        for day in days
+        if day <= published_through
+        for hour in range(24)
+    ]
+
+
+def direction_row(
+    day: date, hour: int, direction: object, direction_id: object
+) -> dict[str, object]:
+    return {
+        "date": datetime.combine(day, time(hour), TIMEZONE).isoformat(),
+        "hour": f"{hour:02}:00",
+        "systemDirection": direction,
+        "smpDirectionId": direction_id,
+    }
+
+
+def direction_rows(
+    body: Mapping[str, str],
+    *,
+    published_through: date = date.max,
+    direction: Callable[[date, int], tuple[object, object]] = lambda _day, hour: DIRECTIONS[
+        ("short", "balanced", "surplus")[hour % 3]
+    ],
+) -> list[dict[str, object]]:
+    first, last = (datetime.fromisoformat(body[key]).date() for key in ("startDate", "endDate"))
+    days = (first + timedelta(days=offset) for offset in range((last - first).days + 1))
+    return [
+        direction_row(day, hour, *direction(day, hour))
         for day in days
         if day <= published_through
         for hour in range(24)

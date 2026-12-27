@@ -22,7 +22,7 @@ from pyracast.market_rules import preview
 from pyracast.market_rules.models import MarketDecision, MarketRuleValue
 from pyracast.market_rules.publication import publish
 from pyracast.market_rules.register import Entry, history, on_day, record, revision, timeline
-from pyracast.metering.market_price_models import MarketPrice
+from pyracast.metering.market_price_models import MarketPrice, SystemDirection
 from pyracast.platform_admin import market_rules as console
 from tests.support.api import expired_admin, verified_admin
 from tests.support.passkeys import PasskeyDevice
@@ -387,31 +387,40 @@ def test_rejected_changes_do_not_overwrite_a_new_decision(monkeypatch: pytest.Mo
     assert revision() == latest
 
 
-def test_effect_requires_every_hour_and_the_matching_publication() -> None:
+def test_effect_reads_the_latest_price_and_direction_of_every_hour() -> None:
     start = datetime.combine(DAY, time(), TIMEZONE)
     stop = DAY + timedelta(days=1)
     hours = [start + timedelta(hours=i) for i in range(24)]
-    rows = [
-        MarketPrice(
-            series=series, starts_at=hour, publication=2, price=Decimal(4500), first_seen_at=start
+
+    def price(series: str, hour: datetime, publication: int, value: int) -> MarketPrice:
+        return MarketPrice(
+            series=series,
+            starts_at=hour,
+            publication=publication,
+            price=Decimal(value),
+            first_seen_at=start,
         )
+
+    def direction(hour: datetime, publication: int, value: str) -> SystemDirection:
+        return SystemDirection(
+            starts_at=hour, publication=publication, direction=value, first_seen_at=start
+        )
+
+    MarketPrice.objects.bulk_create(
+        price(series, hour, 1, 4500)
         for hour in hours
         for series in ("day_ahead", "system_marginal")
-    ]
-    directions = [(hour, 2, "short") for hour in hours]
-    with (
-        patch.object(preview, "apps") as registry,
-        patch.object(MarketPrice.objects, "filter") as prices,
-    ):
-        model = registry.get_app_config.return_value.get_model.return_value
-        model._default_manager.filter.return_value.values_list.return_value = directions
-        prices.return_value.order_by.return_value.distinct.return_value = rows
-        month = preview.month_prices(DAY, stop)
-        assert len(month) == 24
-        directions[-1] = (hours[-1], 1, "balanced")
-        assert preview.month_prices(DAY, stop) == []
-        registry.get_app_config.side_effect = LookupError
-        assert preview.month_prices(DAY, stop) == []
+    )
+    SystemDirection.objects.bulk_create(direction(hour, 1, "short") for hour in hours[:-1])
+    assert preview.month_prices(DAY, stop) == []
+    direction(hours[-1], 1, "short").save()
+    price("system_marginal", hours[1], 2, 4400).save()
+    direction(hours[2], 2, "surplus").save()
+    month = preview.month_prices(DAY, stop)
+    assert len(month) == 24
+    assert month[0] == HourPrices(Decimal(4500), Decimal(4500), Direction.SHORT)
+    assert month[1] == HourPrices(Decimal(4500), Decimal(4400), Direction.SHORT)
+    assert month[2] == HourPrices(Decimal(4500), Decimal(4500), Direction.SURPLUS)
     rates = on_day(timeline(history()), DAY)
     assert preview.example(rates, month[0], "imbalance")[0] == 1017
     rates[KEY].values[KEY] = None
