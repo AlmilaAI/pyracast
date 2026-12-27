@@ -452,3 +452,23 @@ test("changing plant type points back to a previously edited negative hour", asy
     await field(page, "Üretim (MWh)").fill("10");
     await expect(total(page)).toHaveText(/^0,00\sTL$/);
 });
+
+test("a pasted day keeps the system direction on its way to the imbalance page", async ({
+    page,
+}) => {
+    await page.goto(calculator.path);
+    const rows = Array.from({ length: 24 }, (_, hour) =>
+        hour === 12 ? "10;8;2450;3200" : "0;0;750;750",
+    );
+    await page.getByLabel("Saatlik veriler").fill(rows.join("\n"));
+    await expect(page.getByText("Sistem dengede varsayılır.")).toHaveCount(0);
+    const href = await page
+        .getByRole("link", {
+            name: "Satış plana eşitse dengesizliği hesaplayın →",
+        })
+        .getAttribute("href");
+    await page.goto(href!, { waitUntil: "networkidle" });
+    await expect(
+        page.getByRole("status", { name: "Net dengesizlik kaybı" }),
+    ).toHaveText(/^1\.884\sTL$/);
+});

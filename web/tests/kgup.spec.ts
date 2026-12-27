@@ -24,7 +24,6 @@ test("KGÜP changes each daily step at its own minute, including the first legal
                 ["results", delayed ? -495 : -600],
                 ["planWithoutAccess", -570],
                 ["plan", -510],
-                ["bilateral", -420],
                 ["instructions", -420],
                 ["intradayOpen", -360],
                 ["intradayGate", 660],
@@ -52,11 +51,9 @@ test("KGÜP changes each daily step at its own minute, including the first legal
                     expect(trade[0]).toBe(
                         at < (delayed ? -585 : -690)
                             ? "GÖP teklifi"
-                            : at < -420
-                              ? "İkili anlaşma"
-                              : at < -360
-                                ? "GİP açılışı"
-                                : "GİP",
+                            : at < -360
+                              ? "GİP açılışı"
+                              : "GİP",
                     );
                     expect(update[0]).toBe(at < -510 ? "İlk bildirim" : "KGÜP");
                     expect(reading.sale.open).toBe(
@@ -228,7 +225,7 @@ test("KGÜP board applies plant authority, delayed prices and a freeze only to t
     await expect(root).toContainText("Satış ve plan açık");
     await expect(root).toContainText("13:00–14:00");
     await root.getByRole("button", { name: /16:10/ }).click();
-    await expect(root).toContainText("İkili anlaşma");
+    await expect(root).toContainText("GİP açılışı");
     await root.getByLabel(/GÖP \+/).check();
     await expect(rows.getByRole("row", { name: /GÖP teklifi/ })).toContainText(
         "14:15",
@@ -432,6 +429,21 @@ test("KGÜP keeps the answer, legal references and snapshot without scripts", as
     }
 });
 
+test("KGÜP shows no bilateral countdown on a Sunday and sends an aggregated plant to its aggregator at once", async ({
+    page,
+}) => {
+    await open(page);
+    await page.evaluate(() => {
+        location.hash =
+            "case=day=2026-12-28&hour=12&plant=licensed&frozen=0&delayed=0&at=-600";
+    });
+    await expect(board(page)).toContainText("GİP açılışı");
+    await expect(board(page)).not.toContainText("İkili anlaşma");
+    await expect(board(page)).toContainText(
+        "Toplayıcıdaysanız bu süreyi beklemeyin: arızayı derhâl toplayıcınıza bildirin",
+    );
+});
+
 test("KGÜP rejects invalid shares and resumes the live clock after a past or delayed case", async ({
     page,
 }) => {
@@ -444,9 +456,7 @@ test("KGÜP rejects invalid shares and resumes the live clock after a past or de
     const root = board(page);
     const link = "day=2027-01-01&hour=12&plant=licensed&frozen=0&delayed=0&at=";
     await setCase(link + "-421");
-    await expect(root).toContainText("İkili anlaşma · 17:00 · 1 dk kaldı");
-    await range(page).press("ArrowRight");
-    await expect(root).toContainText("GİP açılışı");
+    await expect(root).toContainText("GİP açılışı1 sa 1 dk sonra18:00");
     await root.getByRole("button", { name: "13:00–14:00" }).click();
     await range(page).press("Home");
     await expect(root).toContainText("Teklifinizi hazırlayın");
