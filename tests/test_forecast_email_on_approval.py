@@ -154,16 +154,18 @@ def test_a_plant_we_added_for_the_company_mails_its_administrator() -> None:
     assert list(ReminderRecipient.objects.values_list("address", flat=True)) == [CREATOR]
 
 
-def test_the_approval_mail_says_the_administrator_gets_the_email() -> None:
-    system = registered_in_a_support_visit()
-    approve(system, entered=DOCUMENT)
+def test_a_plant_our_office_added_mails_the_administrator_it_was_handed_to(
+    settings: LazySettings,
+) -> None:
+    settings.DEFAULT_FROM_EMAIL = "Pyracast <noreply@office.example>"
+    system = registered(address="info@office.example")
+    Membership.objects.filter(user=system.member).update(role=WorkspaceRole.VIEWER)
+    firm = member(system, "firm@example.com")
+    Membership.objects.filter(user=firm).update(role=WorkspaceRole.ADMIN)
 
-    mail = compose_event_mail(OutboundMail.objects.get(kind=OutboundMailKind.PLANT_APPROVED))
+    assert approve(system, entered=DOCUMENT) == 302
 
-    assert isinstance(mail, EmailMultiAlternatives)
-    assert (
-        "Tahmin e-postas\u0131 çal\u0131şma alan\u0131 yöneticisine aç\u0131ld\u0131." in mail.body
-    )
+    assert list(ReminderRecipient.objects.values_list("address", flat=True)) == [firm.email]
 
 
 @pytest.mark.parametrize("case", ["no_administrator", "ours", "unverified"])
@@ -461,9 +463,9 @@ def test_the_approval_mail_says_the_one_next_step(
     assert isinstance(message, EmailMultiAlternatives)
     link = f"{ORIGIN}/app/w/{system.tenant.pk}/plants/{system.region.pk}/{page}"
     switched_on = (
-        "Tahmin e-postas\u0131 santrali ekleyen kişiye aç\u0131ld\u0131."
+        "Tahmin e-postas\u0131 aç\u0131ld\u0131."
         if language == "tr"
-        else "The forecast email is switched on for the person who added the plant."
+        else "The forecast email is switched on."
     )
     assert message.body.endswith(f"\n\n{text}\n\n{label}: {link}")
     assert message.body.count("https://") == 1
@@ -490,7 +492,7 @@ def test_the_approval_mail_of_a_plant_without_a_plan_asks_for_nobody_who_files_i
 
     assert isinstance(message, EmailMultiAlternatives)
     assert "There is nothing for you to do." in message.body
-    assert "switched on for the person who added the plant" in message.body
+    assert "The forecast email is switched on." in message.body
 
 
 @pytest.mark.parametrize("creator_left", [False, True])

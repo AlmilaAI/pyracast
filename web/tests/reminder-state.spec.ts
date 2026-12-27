@@ -813,7 +813,7 @@ for (const [to, sentence] of [
     ],
     [
         null,
-        "Once the plant is approved, you can choose here who receives the forecast email.",
+        "Once the plant is approved, the recipients of the forecast email can be chosen here.",
     ],
 ] as const) {
     test(`before the first approval the screen says who the email starts for (${to ?? "nobody"})`, async ({

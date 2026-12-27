@@ -40,7 +40,7 @@ from pyracast.notifications.first_email import (
     mailing_their_firm,
     told_schedules,
 )
-from pyracast.notifications.first_schedule import is_first_approval, mails_its_creator
+from pyracast.notifications.first_schedule import is_first_approval
 from pyracast.notifications.links import (
     outages_url,
     plant_code_url,
@@ -313,10 +313,7 @@ def missing_forecast_step(plant: Plant, day: date, now: datetime) -> Step | None
     return replace(steps[0], text=text) if only_short else steps[0]
 
 
-SWITCHED_ON = _("The forecast email is switched on for the person who added the plant.")
-SWITCHED_ON_FOR_ADMINISTRATOR = _(
-    "The forecast email is switched on for the workspace administrator."
-)
+SWITCHED_ON = _("The forecast email is switched on.")
 
 
 def _after_approval(region: Region, plant: Plant) -> tuple[StrPromise | str, tuple[Step, ...]]:
@@ -326,9 +323,7 @@ def _after_approval(region: Region, plant: Plant) -> tuple[StrPromise | str, tup
     if schedule is None or not effective_recipients(schedule):
         return "", (*steps, _step(region, CHOOSE_RECIPIENTS))
     switched_on = schedule.configured_by_id is None and is_first_approval(region)
-    if not switched_on:
-        return "", steps
-    return (SWITCHED_ON if mails_its_creator(schedule) else SWITCHED_ON_FOR_ADMINISTRATOR), steps
+    return (SWITCHED_ON if switched_on else ""), steps
 
 
 def _review(mail: OutboundMail) -> EventMessage | None:
@@ -382,9 +377,7 @@ def _approvals(mails: Sequence[OutboundMail]) -> EventMessage:
         plants.setdefault(region.tenant_id, []).append(plant.name)
         sentences.append(sentence)
         steps.extend(replace(step, text=f"{plant.name}: {step.text}") for step in asked)
-    if all(sentence == SWITCHED_ON for sentence in sentences):
-        sentence = _("The forecast email is switched on for the person who added each plant.")
-    elif all(sentences):
+    if all(sentences):
         sentence = _("The forecast email is switched on for each plant.")
     else:
         sentence = "" if steps else _("There is nothing for you to do.")
