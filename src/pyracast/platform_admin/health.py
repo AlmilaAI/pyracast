@@ -9,7 +9,7 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext, override
 
 from pyracast.orchestration import waiting_steps as waiting
-from pyracast.orchestration.delivery_health import HealthReport, check
+from pyracast.orchestration.delivery_health import Check, HealthReport, Scope, check
 from pyracast.orchestration.standing_faults import Notice
 
 if TYPE_CHECKING:
@@ -715,3 +715,10 @@ def titled(checks: list[HealthCheck], checked_at: datetime) -> HealthSummary:
     if "review" in categories:
         return HealthSummary(_("Outcomes need review"), "review", ordered, checked_at)
     return HealthSummary(_("Healthy"), "healthy", (), checked_at)
+
+
+def own_check(issue: str, scopes: frozenset[Scope]) -> Check | None:
+    """The console check a page filters by; a page ignores the other pages' keys."""
+    if issue not in PRESENTATION or (selected := check(issue)).scope not in scopes:
+        return None
+    return selected

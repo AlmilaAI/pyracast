@@ -70,7 +70,7 @@ from pyracast.plants.models import (
 from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ObservationInput
-from pyracast.platform_admin.read_models import not_forecast_yet_reasons
+from pyracast.platform_admin.plant_reasons import not_forecast_yet_reasons
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.regions.operations import (
     approve_location_change,

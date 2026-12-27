@@ -37,6 +37,7 @@ from pyracast.plants.models import (
     PlantEvent,
     active_plant,
 )
+from pyracast.platform_admin.member_labels import member_label
 from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.regions.models import AuditEvent, Region, RegionLocationChangeRequest, active_region
 
@@ -287,7 +288,7 @@ class RegionAdmin(ReadOnlyAdmin):
 
 
 class AuditEventAdmin(ReadOnlyAdmin):
-    list_display = ("created_at", "action", "region", "actor", "revision")
+    list_display = ("created_at", "action", "region", "actor_label")
     list_filter = ("action", region_filter("region"))
     list_select_related = ("region", "actor")
     search_fields = ("region__name",)
@@ -295,9 +296,13 @@ class AuditEventAdmin(ReadOnlyAdmin):
     ordering = ("-created_at", "-pk")
     show_full_result_count = False
 
+    @admin.display(description=gettext_lazy("Person"), ordering="actor__email")
+    def actor_label(self, obj: AuditEvent) -> str:
+        return member_label(obj.actor)
+
 
 class PlantEventAdmin(ReadOnlyAdmin):
-    list_display = ("created_at", "action", "plant", "actor")
+    list_display = ("created_at", "action", "plant", "actor_label")
     fields = ("plant", "action", "actor", "created_at", "console_details")
     readonly_fields = ("console_details",)
     list_filter = ("action", region_filter("plant__region"))
@@ -306,6 +311,10 @@ class PlantEventAdmin(ReadOnlyAdmin):
     date_hierarchy = "created_at"
     ordering = ("-created_at", "-pk")
     show_full_result_count = False
+
+    @admin.display(description=gettext_lazy("Person"), ordering="actor__email")
+    def actor_label(self, obj: PlantEvent) -> str:
+        return member_label(obj.actor) if obj.actor is not None else _("Automatic")
 
     @admin.display(description=gettext_lazy("Details"))
     def console_details(self, obj: PlantEvent) -> str:

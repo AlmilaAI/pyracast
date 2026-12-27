@@ -108,7 +108,7 @@ def test_local_limits_cannot_supply_missing_terms_for_approval(weather: WeatherS
     )
     assert WeatherHistorySettings.objects.get().calls_per_month == 8000
     page = weather.page(pending)
-    assert "Estimate unavailable" in page
+    assert "Weather needs cannot be estimated, so approval is refused." in page
     assert not weather.requests
 
 
@@ -117,9 +117,7 @@ def test_approval_shows_the_refusal_even_with_verified_capacity(weather: Weather
     _verified_period(weather, spent=0)
     deny_access(AS_OF)
     page = weather.page(pending)
-    assert "initial weather requests" in page
-    assert "Rolling usage limit applies." not in page
-    assert "Stopped: The weather service refused access" in page
+    assert "Weather requests are stopped (The weather service refused access)" in page
     assert not weather.requests
 
 
@@ -502,3 +500,23 @@ def test_rehearsal_reports_seeded_defaults_and_blocks_on_open_unknown_denial_inc
     assert incident["kind"] == "unknown_denial"
     assert incident["id"] == opened.pk
     assert weather.requests == []
+
+
+def test_a_move_review_names_the_earlier_weather_it_would_buy_and_wait_for(
+    weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.method_forecasts.weather_extension_preview import WeatherEstimate
+    from pyracast.plants.approval import declarations
+    from pyracast.platform_admin import weather_history
+    from pyracast.regions.models import RegionLocationChangeRequest
+
+    plant = weather.plant()
+    estimate = WeatherEstimate(True, 0, 0, 8, 6, 2, 0, {})
+    monkeypatch.setattr(weather_history, "initial_requests", lambda *_, **__: estimate)
+
+    notice = weather_history.move_estimate(
+        declarations(plant.region_id), RegionLocationChangeRequest(), AS_OF
+    ).notice
+
+    assert "8 additional calls (6 within limits)" in notice
+    assert "waiting for archive verification" in notice

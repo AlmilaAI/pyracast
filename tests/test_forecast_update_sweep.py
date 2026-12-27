@@ -197,7 +197,7 @@ def test_reconcile_reclaims_expired_lease_updates_running_and_clears_reverted_wo
         reconcile_forecast_updates,
     )
     from pyracast.plants.models import ForecastUpdateState, ForecastUpdateStatus
-    from pyracast.platform_admin.read_models import _forecast_updates_panel
+    from pyracast.platform_admin.operations_page import _forecast_updates_panel
 
     rp = _setup(monkeypatch, settings)
     save_at = LIVE_SLOT + timedelta(hours=1)

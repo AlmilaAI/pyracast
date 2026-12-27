@@ -2,22 +2,27 @@
 <p class="production-state{% if approval_summary %} production-state--approval{% endif %}">
   {% if approval_summary %}
     {% with basis=production.approval_market_code %}
-      <a href="#production-data-title">{% translate "Production data" %}: {% if basis %}
-        {% if basis.kind == "connection" %}
-          {% blocktranslate with revision=basis.connection_revision|unlocalize %}Connected market identity (rev. {{ revision }}){% endblocktranslate %}
-        {% elif basis.proposal_state == "accepted" %}
-          {% translate "Accepted market proposal" %}
-        {% else %}
-          {% translate "Matched market proposal" %}
-        {% endif %}
-        · {{ basis.code }} · {{ basis.registered_name }} · {% translate "Real-time" %} · {{ basis.realtime_id|unlocalize }}
-        · {% translate "Settlement" %} · {{ basis.settlement_id|default_if_none:"—"|unlocalize }}
-      {% else %}{{ production.state }}{% endif %}</a>
+      <a href="#production-data-title">{% translate "Production data" %}: {% if basis.kind == "connection" %}{% translate "Connected to EPİAŞ" %}{% else %}{% translate "Not connected" %}{% endif %} · EIC {% firstof basis.code production.eic %}</a>
     {% endwith %}
   {% else %}
     {{ production.state }}
   {% endif %}
 </p>
+{% if not approval_summary and production.approval_market_code %}
+  {% with basis=production.approval_market_code %}
+    <p class="row-meta">
+      {% if basis.kind == "connection" %}
+        {% blocktranslate with revision=basis.connection_revision|unlocalize %}Connected market identity (rev. {{ revision }}){% endblocktranslate %}
+      {% elif basis.proposal_state == "accepted" %}
+        {% translate "Accepted market proposal" %}
+      {% else %}
+        {% translate "Matched market proposal" %}
+      {% endif %}
+      · {{ basis.code }} · {{ basis.registered_name }} · {% translate "Real-time" %} · {{ basis.realtime_id|unlocalize }}
+      · {% translate "Settlement" %} · {{ basis.settlement_id|default_if_none:"—"|unlocalize }}
+    </p>
+  {% endwith %}
+{% endif %}
 {% with pending=production.pending_replacement %}
   {% if pending %}
     <p class="row-meta">

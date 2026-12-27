@@ -25,20 +25,18 @@ from pyracast.method_forecasts.weather_history_progress import (
     weather_counts,
 )
 from pyracast.method_forecasts.weather_resumption import PASSING_STOPS, is_probing
-from pyracast.notifications.operations import set_recipient_limit
+from pyracast.notifications.operations import recipient_limit, set_recipient_limit
 from pyracast.orchestration.delivery_health import check
 from pyracast.platform_admin.forms import (
     WeatherFeedRetryForm,
     WeatherHistorySettingsForm,
+    WorkspaceSettingsForm,
     add_refusal,
     form_data,
 )
 from pyracast.platform_admin.health import presented_with_silent
-from pyracast.platform_admin.read_models import (
-    operations_context,
-    plant_list_context,
-    settings_context,
-)
+from pyracast.platform_admin.operations_page import operations_context
+from pyracast.platform_admin.plant_list import plant_list_context
 from pyracast.platform_admin.recipient_limit import crowded_plants, newly_paused
 from pyracast.platform_admin.weather_history import (
     HISTORY_ANCHOR,
@@ -175,6 +173,16 @@ def _retry_weather(request: HttpRequest) -> HttpResponse:
     else:
         messages.info(request, _("Nothing to retry."), extra_tags=HISTORY_ANCHOR)
     return redirect(reverse("admin:workspace_settings", fragment=HISTORY_ANCHOR))
+
+
+def settings_context(data: Any = None) -> dict[str, Any]:
+    limit = recipient_limit()
+    return {
+        "recipient_limit": limit,
+        "settings_form": WorkspaceSettingsForm(
+            data, initial={"max_recipients": limit, "expected_max_recipients": limit}
+        ),
+    }
 
 
 @require_http_methods(["GET", "POST"])

@@ -71,7 +71,7 @@ from pyracast.orchestration.fault_observation import observation
 from pyracast.orchestration.standing_faults import State
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.official_schedule_catalog import ScheduleCatalogForm
-from pyracast.platform_admin.read_models import operations_context
+from pyracast.platform_admin.operations_page import operations_context
 from tests.support.concurrency import (
     behind_open_transaction,
     row_locked_elsewhere,

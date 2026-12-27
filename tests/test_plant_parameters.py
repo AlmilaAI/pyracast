@@ -42,7 +42,7 @@ from pyracast.plants.operations import create_plant, revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.serializers import PlantInput, PlantParametersInput, PlantRevisionInput
 from pyracast.plants.site_api import SiteInput
-from pyracast.platform_admin.read_models import recent_activity_context
+from pyracast.platform_admin.activity import recent_activity_context
 from pyracast.regions.models import AuditEvent, Region
 from pyracast.regions.operations import approve_location_change, request_location_change
 from tests.support.approvals import approve_region

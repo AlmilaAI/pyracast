@@ -3,16 +3,21 @@ by itself and about when."""
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
-from typing import Any
+from datetime import date, datetime, timedelta
+from typing import Any, cast
 
 from django.db.models import BooleanField, ExpressionWrapper, Q, Value
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 
 from pyracast.local_time import local_day_bounds
+from pyracast.metering.models import LookupOutcome, PlantCodeProposal
+from pyracast.metering.official_schedule_status import ScheduleSteps
+from pyracast.metering.plant_code_models import PlantCodeProposalQuerySet
 from pyracast.method_forecasts.history_loading import history_loading
+from pyracast.method_forecasts.production_record import old_upload_days
 from pyracast.notifications.models import (
     NotificationDelivery,
     NotificationDeliveryError,
@@ -22,9 +27,19 @@ from pyracast.notifications.models import (
 from pyracast.notifications.regular_plan import sending_since
 from pyracast.notifications.scheduler import running_schedules
 from pyracast.notifications.send_window import regular_slot
-from pyracast.orchestration.delivery_health import Window, check, listed
-from pyracast.orchestration.waiting_steps import CHECK_KEY
+from pyracast.orchestration.delivery_health import (
+    DISPATCH_LAG,
+    Window,
+    check,
+    delivery_health,
+    listed,
+    read_broker,
+)
+from pyracast.orchestration.waiting_steps import CHECK_KEY, WaitingStep, waiting_steps
+from pyracast.outreach.waiting import waiting
 from pyracast.plants.capacity import local_day
+from pyracast.plants.models import Plant, active_plant
+from pyracast.platform_admin.forecast_renewal import days_left
 from pyracast.platform_admin.health import (
     MACHINERY,
     MARKET_UNREAD,
@@ -32,12 +47,32 @@ from pyracast.platform_admin.health import (
     HealthSummary,
     PlantLink,
     presented_with_silent,
+    summarize_health,
     titled,
 )
-from pyracast.platform_admin.plan_steps import PLAN_STEPS
+from pyracast.platform_admin.plan_steps import (
+    PLAN_STEPS,
+    IssueAction,
+    by_customer,
+    plan_step_rows,
+    read_plan_steps,
+)
+from pyracast.platform_admin.plant_list import (
+    pending_record_verdicts,
+    production_review_url,
+    summarize_plant,
+    waiting_step_action,
+    workspace_regions,
+)
 from pyracast.platform_admin.plant_names import first_plant_name
-from pyracast.regions.customer_order import mailed_regions
-from pyracast.regions.models import active_region
+from pyracast.platform_admin.waiting_rows import WaitingRow
+from pyracast.regions.customer_order import CustomerRank, mailed_regions
+from pyracast.regions.models import (
+    LocationChangeStatus,
+    RegionLocationChangeRequest,
+    RegionStatus,
+    active_region,
+)
 from pyracast.regions.zones import ISTANBUL_ZONE
 from pyracast.update_clock import QUIET_AFTER, update_times
 
@@ -306,3 +341,190 @@ def problems(
         ours = replace(ours, action_url=plan_list) if our_missed else ours
         shown.append(_named(ours, [(False, name, pk) for pk, name in our_steps.items()]))
     return titled(shown, summary.checked_at)
+
+
+@dataclass(frozen=True, slots=True)
+class MarketProductionAttention:
+    plant_name: str
+    review_url: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class EndedProductionFile:
+    plant_name: str
+    review_url: str
+    last_day: date
+
+
+def _production_attention(
+    lookups: PlantCodeProposalQuerySet[PlantCodeProposal],
+) -> tuple[MarketProductionAttention, ...]:
+    reasons: dict[str, str] = {
+        LookupOutcome.NOT_FOUND: _("EIC not found"),
+        LookupOutcome.AMBIGUOUS: _("EIC matches several plants"),
+        LookupOutcome.MATCHED: _("EIC needs review"),
+        LookupOutcome.PENDING: _("EIC needs review"),
+    }
+    needs_attention = (
+        lookups.needs_review()
+        .order_by("plant__name", "plant_id")
+        .values_list("plant__name", "plant__region_id", "outcome", "manual_error")[:10]
+    )
+    return tuple(
+        MarketProductionAttention(
+            name,
+            production_review_url(region_id),
+            _("EIC verification failed") if manual_error else reasons[outcome],
+        )
+        for name, region_id, outcome, manual_error in needs_attention
+    )
+
+
+def _ended_production_files(now: datetime) -> tuple[EndedProductionFile, ...]:
+    mailed = Plant.objects.active().filter(
+        region__in=mailed_regions().filter(
+            status=RegionStatus.APPROVED, tenant__is_internal=False, delivery_ends_at=None
+        )
+    )
+    return tuple(
+        EndedProductionFile(plant.name, production_review_url(plant.region_id), last_day)
+        for plant, last_day in old_upload_days(mailed.order_by("name", "pk"), now).items()
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class PlantStep:
+    region_id: int
+    name: str
+    company: str
+    actions: tuple[IssueAction, ...]
+    note: str = ""
+
+
+# The review of a plant and of its new location have their own lists on the page.
+_LISTED_APART = frozenset({WaitingStep.PLANT_REVIEW, WaitingStep.LOCATION_CHANGE_REVIEW})
+_PLAN_STEPS = frozenset({WaitingStep.PLAN_LINK_REVIEW, WaitingStep.PLAN_BASIS_UNCONFIRMED})
+
+
+def _plant_steps(
+    plan_steps: Mapping[int, ScheduleSteps],
+    waiting_at: Mapping[int, tuple[WaitingStep, ...]],
+) -> tuple[list[PlantStep], dict[int, str], int, bool]:
+    """The open steps at customers' plants; the names of our own plants with one, by region; how
+    many plants have missed plan days, and whether one of ours does."""
+    rows = plan_step_rows(plan_steps)
+    plants = {plant.region_id: plant for plant, _actions in rows}
+    actions = {plant.region_id: list(found) for plant, found in rows}
+    others = {
+        region_id: rest
+        for region_id, steps in waiting_at.items()
+        if (rest := [step for step in steps if step not in _LISTED_APART | _PLAN_STEPS])
+    }
+    if missing := others.keys() - plants.keys():
+        found = by_customer(Plant.objects.active().filter(region_id__in=missing))
+        plants |= {plant.region_id: plant for plant in found}
+    for region_id, rest in others.items():
+        actions.setdefault(region_id, []).extend(
+            waiting_step_action(step, region_id, None) for step in rest
+        )
+    yours, ours = [], {}
+    # `by_customer` annotates the rank.
+    for plant in sorted(
+        cast("dict[int, Any]", plants).values(),
+        key=lambda row: (row.rank, row.region.tenant.name, row.name, row.pk),
+    ):
+        if plant.rank == CustomerRank.SILENT:
+            ours[plant.region_id] = plant.name
+        else:
+            company = plant.region.tenant.name
+            step = PlantStep(plant.region_id, plant.name, company, tuple(actions[plant.region_id]))
+            yours.append(step)
+    late = [plant for plant, _actions in rows if plan_steps[plant.pk].missed]
+    return yours, ours, len(late), any(plant.region_id in ours for plant in late)
+
+
+def overview_context() -> dict[str, Any]:
+    now = timezone.now()
+    regions = workspace_regions().filter(tenant__is_internal=False)
+    location_changes = RegionLocationChangeRequest.objects.filter(
+        status=LocationChangeStatus.PENDING
+    )
+    plan_steps = read_plan_steps(now)
+    steps = waiting_steps(now, plan_steps=plan_steps)
+    window = Window(now, DISPATCH_LAG, plan_steps, steps)
+    health = delivery_health(now, broker=read_broker(), window=window)
+    waits = waiting(now)
+    plant_steps, our_steps, missed, our_missed = _plant_steps(plan_steps, steps)
+    production_lookups = PlantCodeProposal.objects.open().filter(
+        active_plant("plant__"), plant__region__tenant__is_internal=False
+    )
+    pending_review = list(
+        regions.filter(status=RegionStatus.PENDING).order_by("created_at", "pk")[:6]
+    )
+    review_verdicts = pending_record_verdicts(pending_review)
+    past_days_left = days_left()
+    ending = past_days(now)
+    reasons = {item.review_url: item for item in _production_attention(production_lookups)}
+    plant_steps = [
+        replace(step, note=found.reason)
+        if (found := reasons.pop(production_review_url(step.region_id), None))
+        else step
+        for step in plant_steps
+    ]
+    attention = tuple(reasons.values())
+    ended_files = _ended_production_files(now)
+    location_change_rows = [
+        {
+            "id": change.pk,
+            "name": change.region.name,
+            "company": change.region.tenant.name,
+            "created_at": change.created_at,
+            "review_url": reverse("admin:workspace_plant", args=(change.region_id,)),
+        }
+        for change in location_changes.filter(
+            active_region("region__"), region__tenant__is_internal=False
+        )
+        .select_related("region__tenant")
+        .order_by("created_at", "pk")[:6]
+    ]
+    return {
+        "mail": mail_today(now),
+        "waiting": [WaitingRow(line) for line in waits.lines],
+        "without_an_offer": waits.unanswered,
+        "plant_steps": plant_steps,
+        "retried_together": missed if missed > 1 else 0,
+        "attention": attention,
+        "ended_files": ended_files,
+        "nothing_for_you": not any(
+            (
+                waits.lines,
+                waits.unanswered,
+                plant_steps,
+                attention,
+                ended_files,
+                pending_review,
+                location_change_rows,
+                past_days_left,
+                missed > 1,
+            )
+        ),
+        "ending": ending,
+        "past_days_left": past_days_left,
+        "stopped_plants": waits.stopped,
+        "review_plants": [
+            summarize_plant(
+                region,
+                record_verdict=review_verdicts.get(region.pk, ("", "", False)),
+            )
+            for region in pending_review
+        ],
+        "health": health,
+        "health_summary": problems(
+            summarize_health(health),
+            window,
+            our_steps=our_steps,
+            our_missed=our_missed,
+        ),
+        "location_change_plants": location_change_rows,
+    }

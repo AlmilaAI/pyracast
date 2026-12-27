@@ -22,7 +22,7 @@ from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus
 from pyracast.plants.models import Plant, ProductionImportJob
-from pyracast.platform_admin import read_models
+from pyracast.platform_admin import operations_page
 from tests.support.api import verified_admin
 from tests.support.budgets import assert_scale_invariant
 from tests.support.delivery_health import NOW
@@ -384,7 +384,7 @@ def test_a_filtered_operations_page_reads_only_the_list_it_shows(
         paged.append(object_list.model)
         return Paginator(object_list, *args)
 
-    monkeypatch.setattr(read_models, "Paginator", recorded)
+    monkeypatch.setattr(operations_page, "Paginator", recorded)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=False)
     make_system(approved=True)

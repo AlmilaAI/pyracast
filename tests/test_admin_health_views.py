@@ -23,15 +23,11 @@ from pyracast.orchestration.models import DispatcherPhase
 from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import Plant
-from pyracast.platform_admin import read_models
+from pyracast.platform_admin import plant_list, plant_reasons
 from pyracast.platform_admin.health import action_url
-from pyracast.platform_admin.read_models import (
-    PLANT_SCOPES,
-    failed_morning_reasons,
-    operations_context,
-    plant_list_context,
-    recent_work_context,
-)
+from pyracast.platform_admin.operations_page import operations_context, recent_work_context
+from pyracast.platform_admin.plant_list import PLANT_SCOPES, plant_list_context
+from pyracast.platform_admin.plant_reasons import failed_morning_reasons
 from pyracast.regions.models import Region, RegionStatus
 from pyracast.update_clock import morning_of
 from tests.support.api import expired_admin, verified_admin
@@ -183,7 +179,8 @@ def test_the_page_behind_every_plant_alarm_opens_and_says_why_a_plant_is_listed(
 ) -> None:
     system, _ = make_plant(monkeypatch)
     region = system.region
-    monkeypatch.setattr(read_models, "listed", lambda *_: Region.objects.filter(pk=region.pk))
+    monkeypatch.setattr(plant_list, "listed", lambda *_: Region.objects.filter(pk=region.pk))
+    monkeypatch.setattr(plant_reasons, "listed", lambda *_: Region.objects.filter(pk=region.pk))
     if issue == waiting_steps.CHECK_KEY:
         Region.objects.filter(pk=region.pk).update(status=RegionStatus.PENDING)
     client, _ = verified_admin()
@@ -211,7 +208,7 @@ def test_a_late_or_failed_forecast_update_is_explained_at_its_plant(
 ) -> None:
     system, _ = make_plant(monkeypatch)
     region = system.region
-    monkeypatch.setattr(read_models, "listed", lambda *_: Region.objects.filter(pk=region.pk))
+    monkeypatch.setattr(plant_list, "listed", lambda *_: Region.objects.filter(pk=region.pk))
     client, _ = verified_admin()
 
     page = client.get(action_url(issue), headers={"Accept-Language": language})

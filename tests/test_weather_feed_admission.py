@@ -8,6 +8,7 @@ import httpx
 import pytest
 from django.contrib.admin.models import LogEntry
 from django.core.management import call_command
+from django.core.signing import Signer
 from django.test import Client
 
 from pyracast.accounts.authorization import Member
@@ -304,6 +305,13 @@ def test_stale_access_refusal_retry_cannot_clear_a_later_refusal(weather: Weathe
     assert weather.publish() == []
 
 
+def quoted_calls(page: str) -> int:
+    token = re.search(r'name="weather_preview_token" value="([^"]+)"', page)
+    assert token
+    preview = Signer(salt="weather-extension-preview").unsign_object(token[1])
+    return int(preview["entry"])
+
+
 def test_approval_estimate_quotes_marginal_point_calls_without_meter_data(
     weather: WeatherScenario,
 ) -> None:
@@ -313,8 +321,8 @@ def test_approval_estimate_quotes_marginal_point_calls_without_meter_data(
     cold = weather.page(pending)
     weather.plant("Second workspace")
     warm = weather.page(pending)
-    assert "1,992 initial weather requests" in cold
-    assert "0 additional initial calls" in warm
+    assert quoted_calls(cold) == 1992
+    assert quoted_calls(warm) == 0
     assert not weather.requests
 
 

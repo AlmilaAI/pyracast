@@ -4456,7 +4456,7 @@ def exercise_plan_decisions(
         listed,
     )
     from pyracast.orchestration.onboarding import reconcile_production
-    from pyracast.platform_admin.read_models import PLANT_SCOPES
+    from pyracast.platform_admin.plant_list import PLANT_SCOPES
     from tests.support.plan_link import OTHER_UNIT, UNIT
 
     catalogue = MarketServer(catalogue={})

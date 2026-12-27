@@ -1,0 +1,10 @@
+{% load i18n %}
+{% for item in rows|slice:":5" %}{% include row %}{% endfor %}
+{% if rows|length > 5 %}
+  <li class="row row--block">
+    <details class="disclosure">
+      <summary>{% blocktranslate count count=rows|length|add:"-5" %}and {{ count }} more plant{% plural %}and {{ count }} more plants{% endblocktranslate %}</summary>
+      <ul class="rows">{% for item in rows|slice:"5:" %}{% include row %}{% endfor %}</ul>
+    </details>
+  </li>
+{% endif %}

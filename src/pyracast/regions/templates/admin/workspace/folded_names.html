@@ -1,0 +1,8 @@
+{% load i18n %}
+<ul class="plain-list">{% for plant in plants|slice:":3" %}{% include "admin/workspace/named_plant.html" %}{% endfor %}</ul>
+{% if plants|length > 3 %}
+  <details class="disclosure">
+    <summary>{% blocktranslate count count=plants|length|add:"-3" %}and {{ count }} more plant{% plural %}and {{ count }} more plants{% endblocktranslate %}</summary>
+    <ul class="plain-list">{% for plant in plants|slice:"3:" %}{% include "admin/workspace/named_plant.html" %}{% endfor %}</ul>
+  </details>
+{% endif %}

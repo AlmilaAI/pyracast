@@ -17,7 +17,7 @@ from pyracast.accounts.adapters import AccountAdapter
 from pyracast.accounts.language import RequestLanguage, save_user_language
 from pyracast.accounts.models import UserLanguagePreference
 from pyracast.languages import LANGUAGE_COOKIE, Language, browser_language, negotiated_language
-from pyracast.platform_admin.read_models import recent_activity_context
+from pyracast.platform_admin.activity import recent_activity_context
 from pyracast.regions.models import AuditEvent
 from tests.support.api import verified_admin
 from tests.support.company_registration import signup

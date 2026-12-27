@@ -86,7 +86,7 @@ from pyracast.plants.approval import (
     public_record_from_records,
     regime_evidence_missing,
 )
-from pyracast.plants.capacity import in_force, local_day, plant_capacity, row_state
+from pyracast.plants.capacity import Row, in_force, local_day, plant_capacity, row_state
 from pyracast.plants.known_plants.review import (
     ComparedFact,
     EpiasCardState,
@@ -99,6 +99,7 @@ from pyracast.plants.models import (
     MeasurementBasis,
     MountKind,
     Plant,
+    PlantConfiguration,
     PlantRegimeEvidence,
     PlantSubmission,
     RegimeEvidenceKind,
@@ -132,14 +133,11 @@ from pyracast.platform_admin.forms import (
     form_data,
 )
 from pyracast.platform_admin.outreach import departure_text
+from pyracast.platform_admin.plant_list import production_review_url
+from pyracast.platform_admin.plant_reasons import asked_step_notes, console_reason_texts
 from pyracast.platform_admin.plants import ForecastDetailsForm, format_plain_decimal_value
 from pyracast.platform_admin.production_review import card_epias_state, production_review
-from pyracast.platform_admin.read_models import (
-    asked_step_notes,
-    console_reason_texts,
-    production_review_url,
-    review_context,
-)
+from pyracast.platform_admin.review import review_context
 from pyracast.platform_admin.silent_record import other_workspaces_with_code, silent_record_of
 from pyracast.platform_admin.weather_history import (
     HISTORY_ANCHOR,
@@ -1058,11 +1056,23 @@ def _regime_panel(
     }
 
 
+def _from_today[R: (Row, RegimeRow)](rows: tuple[R, ...], today: date) -> list[R]:
+    """The row in force and every later one: what an approval puts to use."""
+    current = in_force(rows, today)
+    return [row for row in rows if row is current or row.first_day > today]
+
+
 def _approval_card(
-    page: PlantPage, regime: RegimeRow | None, *, evidence_missing: bool
+    page: PlantPage,
+    record: PlantSubmission | PlantConfiguration,
+    *,
+    capacities: list[Row],
+    regimes: list[RegimeRow],
+    today: date,
+    evidence_missing: bool,
 ) -> dict[str, Any]:
     form = page.checked_document_form
-    unlicensed = regime is not None and regime.licence_kind == LicenceKind.UNLICENSED
+    unlicensed = bool(regimes) and regimes[0].licence_kind == LicenceKind.UNLICENSED
     form.initial["kind"] = (
         RegimeEvidenceKind.CALL_LETTER_OR_CONNECTION
         if unlicensed
@@ -1073,6 +1083,16 @@ def _approval_card(
         "administrator": membership.user if membership is not None else None,
         "checked_document_form": form if evidence_missing or form.errors else None,
         "nobody_to_mail": nobody_to_mail(page.region),
+        "today": today,
+        "approval_record": record,
+        "approval_capacities": capacities,
+        "approval_regimes": [
+            {
+                "first_day": row.first_day,
+                "label": f"{LicenceKind(row.licence_kind).label} · {SellerKind(row.seller).label}",
+            }
+            for row in regimes
+        ],
     }
 
 
@@ -1137,7 +1157,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     )
     notices += tuple(asked_step_notes([page.region.pk], now).values())
     approvable = (page.region.status, RegionStatus.APPROVED) in TRANSITIONS
-    has_declaration = any(record is not None for _plant, record in shown)
+    has_declaration = primary_record is not None
     production = production_review(primary_plant, now)
     market_code = production.approval_market_code
     silent_record = (
@@ -1180,7 +1200,8 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         [shown_plant.pk for shown_plant, _record in shown],
         verified_market_code=market_code is not None,
     )
-    approves_here = approvable and has_declaration and not stale_review
+    approvable_record = primary_record if approvable and not stale_review else None
+    approves_here = approvable_record is not None
     quote = approval_estimate(shown, now) if approves_here else None
     if quote:
         if page.action_form.is_bound:
@@ -1199,7 +1220,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         identifier
         for enabled, identifier in (
             (bool(layout_refusal_reason), "layout-forecast-hint"),
-            (quote is not None, "weather-approval-estimate"),
+            (bool(quote and quote.limit), "weather-approval-estimate"),
         )
         if enabled
     )
@@ -1311,8 +1332,15 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "approves_here": approves_here,
             **_regime_panel(primary_plant, regime_revision, regime_rows, current_regime, today),
             **(
-                _approval_card(page, current_regime, evidence_missing=evidence_missing)
-                if approves_here
+                _approval_card(
+                    page,
+                    approvable_record,
+                    capacities=_from_today(rows, today),
+                    regimes=_from_today(regime_rows, today),
+                    today=today,
+                    evidence_missing=evidence_missing,
+                )
+                if approvable_record is not None
                 else {}
             ),
             "regime_evidence_form": page.regime_evidence_form,

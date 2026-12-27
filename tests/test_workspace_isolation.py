@@ -95,7 +95,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.platform_admin import read_models
+from pyracast.platform_admin import first_page, plant_list
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from pyracast.xlsx import XLSX_MIME
 from tests.support.api import verified_admin
@@ -1170,20 +1170,20 @@ def _review(a: Applicant, admin: Client, operator: User) -> dict[str, Any]:
     alarms = tuple(
         item.key
         for item in CHECKS
-        if item.scope in read_models.PLANT_SCOPES
+        if item.scope in plant_list.PLANT_SCOPES
         and item.alarm
         and health_count(item.key, now)
         and listed(item, window).filter(pk=region).exists()
     )
     proposals = PlantCodeProposal.objects.open().filter(plant=a.plant)
-    attention = read_models._production_attention(proposals)
+    attention = first_page._production_attention(proposals)
     assert not attention
     result: dict[str, Any] = {
         "alarms": alarms,
         "waiting": waiting,
         "count": regions.count(region),
         "listed": region in regions,
-        "actions": read_models.waiting_step_actions(now).get(region, ()),
+        "actions": plant_list.waiting_step_actions(now).get(region, ()),
         "attention": attention,
     }
     for language in ("en", "tr"):
@@ -2161,48 +2161,17 @@ def _with_existing_feed(baseline: dict[str, Any], *, first_pending: int = 0) -> 
     # A purged first approval leaves a platform feed. Only the console estimate changes.
     from django.core.signing import Signer
 
-    from pyracast.hosted_weather.capacity import estimated_weight, item_spec
-    from pyracast.hosted_weather.models import WeatherTerms
     from pyracast.hosted_weather.plan import feed_entry_plan
 
     today = MORNING.date()
     plan = feed_entry_plan(today - timedelta(days=365), today, TIMEZONE, CONNECTION_TIME)
-    terms = WeatherTerms()
     calls = len(plan)
-    weight = sum((estimated_weight(terms, item_spec(item.kind)) for item in plan), Decimal(0))
-    en_calls = f"{calls:,}"
-    en_weight = f"{weight.normalize():,}"
-    tr_calls = en_calls.replace(",", ".")
-    tr_weight = en_weight.replace(",", ".")
-    counted = weight != calls
-    en_cost = f"They count as {en_weight} calls. " if counted else ""
-    tr_cost = f"Kotadan {tr_weight} çağr\u0131 düşer. " if counted else ""
     signer = Signer(salt="weather-extension-preview")
     token_pattern = re.compile(r'name="weather_preview_token" value="([^"]+)"')
     reviews = [page.copy() for page in baseline["reviews"]]
     for pending in reviews[first_pending:2]:
-        for language, cold, covered in (
-            (
-                "en",
-                "Approving opens ongoing weather collection for this location: "
-                f"about {en_calls} initial weather requests, then daily published runs. "
-                f"{en_cost}Rolling usage limit applies.",
-                "Weather collection is already active for this location "
-                "(0 additional initial calls).",
-            ),
-            (
-                "tr",
-                "Onaylama bu konum için sürekli hava verisi toplamay\u0131 başlat\u0131r: "
-                f"yaklaş\u0131k {tr_calls} başlang\u0131ç isteği ve ard\u0131ndan "
-                "günlük yay\u0131mlanan çal\u0131şmalar. "
-                f"{tr_cost}Kayan kullan\u0131m "
-                "s\u0131n\u0131r\u0131 geçerli.",
-                "Bu konum için hava verisi toplama zaten etkin "
-                "(0 ek başlang\u0131ç çağr\u0131s\u0131).",
-            ),
-        ):
-            assert pending[language].count(cold) == 1
-            html = pending[language].replace(cold, covered)
+        for language in ("en", "tr"):
+            html = pending[language]
             tokens = token_pattern.findall(html)
             assert len(tokens) == 1
             preview = signer.unsign_object(tokens[0])

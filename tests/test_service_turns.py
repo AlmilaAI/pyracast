@@ -622,7 +622,7 @@ def test_the_workspace_list_keeps_its_groups_after_a_noop(weather: WeatherScenar
     Tenant.objects.filter(pk=tid).update(is_internal=True)
     quote = approval_estimate(declarations(other.region_id), AS_OF)
     assert quote
-    assert "already active" in quote.notice
+    assert not quote.limit
     path = f"/admin/workspaces/{tid}/designation/"
     response = weather.client.post(path, {"is_internal": "1", "expected_revision": 1}, follow=True)
     assert b"Workspace type is already Internal" in response.content

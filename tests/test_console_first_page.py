@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from django.contrib.auth.models import User
+from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
 
@@ -14,7 +15,7 @@ from pyracast.metering.status import unread_market_days
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.plants.models import Plant, PlantMethodFacts
-from pyracast.platform_admin.read_models import overview_context
+from pyracast.platform_admin.first_page import overview_context
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
 from tests.support.customer_ranks import mail_to
@@ -314,3 +315,44 @@ def test_the_first_page_asks_for_an_offer_only_while_none_is_on_its_way(
 
     plant.lastmailday_set.create(day=date(2026, 12, 1), trial=True, set_by=system.admin, set_at=NOW)
     assert url not in section(first_page(), "waiting-title")
+
+
+@pytest.mark.parametrize(("plants", "shown", "folded"), [(5, 5, 0), (7, 5, 2)])
+def test_a_long_waiting_list_folds_after_five_rows(plants: int, shown: int, folded: int) -> None:
+    rows = [
+        {"name": f"Plant {index}", "review_url": "/x", "plant_name": f"Plant {index}"}
+        for index in range(plants)
+    ]
+
+    html = render_to_string(
+        "admin/workspace/folded_rows.html",
+        {"rows": rows, "row": "admin/workspace/overview_ended_file.html"},
+    )
+
+    above, _, below = html.partition("<details")
+    assert above.count("row-title") == shown
+    assert below.count("row-title") == folded
+    assert (f"and {folded} more plants" in below) == bool(folded)
+
+
+@pytest.mark.parametrize(("total", "open_names", "folded"), [(3, 3, 0), (5, 3, 2)])
+def test_a_long_list_of_names_folds_after_three(total: int, open_names: int, folded: int) -> None:
+    plants = [{"url": f"/p/{n}/", "name": f"Plant {n}"} for n in range(total)]
+    html = render_to_string("admin/workspace/folded_names.html", {"plants": plants})
+    shown, _, rest = html.partition("<details")
+    assert shown.count("<li>") == open_names
+    assert rest.count("<li>") == folded
+
+
+def test_other_workspaces_with_the_code_fold_after_three() -> None:
+    others = [
+        {"plant_url": f"/p/{n}/", "workspace": f"Firm {n}", "status_label": "Approved"}
+        for n in range(5)
+    ]
+    html = render_to_string(
+        "admin/regions/region/other_workspaces.html", {"other_code_workspaces": others}
+    )
+    shown, _, rest = html.partition("<details")
+    assert shown.count('<a href="/p/') == 3
+    assert rest.count('<a href="/p/') == 2
+    assert "and 2 more" in rest
