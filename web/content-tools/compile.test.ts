@@ -90,25 +90,29 @@ await test("validator catches rule, date, link, tag, attribute and multiline err
             [
                 "invalid date",
                 (s) =>
-                    s.replace('updated: "2026-12-25"', 'updated: "2026-02-30"'),
+                    s.replace('updated: "2026-12-27"', 'updated: "2026-02-30"'),
                 "invalid-date",
-                lineOf('updated: "2026-12-25"'),
+                lineOf('updated: "2026-12-27"'),
             ],
             [
                 "unknown tag",
                 (s) =>
                     s.replace(
-                        '{% chart name="kupst.hour" /%}',
+                        "{% kupst-instrument /%}",
                         '{% widget name="bar" /%}',
                     ),
                 "tag-undefined",
-                lineOf('{% chart name="kupst.hour" /%}'),
+                lineOf("{% kupst-instrument /%}"),
             ],
             [
                 "duplicate attr",
-                (s) => s.replace("plan=10 actual=8", "plan=10 plan=9 actual=8"),
+                (s) =>
+                    s.replace(
+                        "{% kupst-instrument /%}",
+                        '{% chart name="kupst.hour" name="kupst.floor" /%}',
+                    ),
                 "duplicate-attribute",
-                lineOf("plan=10 actual=8"),
+                lineOf("{% kupst-instrument /%}"),
             ],
         ];
         for (const [name, mutate, code, expectedLine] of cases) {
@@ -139,10 +143,7 @@ await test("validator catches rule, date, link, tag, attribute and multiline err
         const forbidden = compileArticle(
             "TR/tr/bad.md",
             "bad",
-            kupstRaw.replace(
-                '{% chart name="kupst.hour" /%}',
-                "```js\nalert(1)\n```",
-            ),
+            kupstRaw.replace("{% kupst-instrument /%}", "```js\nalert(1)\n```"),
             ruleData,
             checkDay,
         );

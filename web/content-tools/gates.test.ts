@@ -146,8 +146,7 @@ await test("the publisher can compile, validate, and identify the pages affected
     assert.ok(
         bySource.calculators.some(
             (calculator: { path: string; embedded: boolean }) =>
-                calculator.path === "/tr/hesapla/kupst/" &&
-                !calculator.embedded,
+                calculator.path === "/tr/hesapla/kupst/" && calculator.embedded,
         ),
     );
     assert.equal(

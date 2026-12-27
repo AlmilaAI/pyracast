@@ -37,7 +37,7 @@ const pages = [guideIndex, ...allGuides];
 const englishBrowser = { "Accept-Language": "en-US,en;q=0.9" };
 const plainSpaces = (text: string) => text.replaceAll("\u00a0", " ");
 const field = (page: Page, name: string) =>
-    page.locator("#gunluk-hesap").getByRole("textbox", { name, exact: true });
+    page.locator("#hesapla").getByRole("textbox", { name, exact: true });
 
 test("a market page exists in its own language only", async ({ request }) => {
     const xml = await (await request.get("/sitemap.xml")).text();
@@ -132,7 +132,11 @@ test("every link between public pages has a target", async ({ page }) => {
         if (pathname.startsWith("/app/") || pathname.endsWith("/feed.xml"))
             continue;
         expect(idsOf.has(pathname), `${from} links to ${pathname}`).toBe(true);
-        if (hash)
+        if (hash.startsWith("case=")) {
+            const values = new URLSearchParams(hash.slice(5));
+            expect(values.get("day")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+            expect(values.get("hour")).toMatch(/^(?:[0-9]|1[0-9]|2[0-3])$/);
+        } else if (hash)
             expect(idsOf.get(pathname), `${from} links to #${hash}`).toContain(
                 hash,
             );
@@ -143,10 +147,12 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     page,
 }) => {
     await page.goto(guide.path);
-    await expect(page.locator("h1")).toHaveText(guide.title);
+    await expect(page.locator("main h1")).toHaveText(
+        "KÜPST nedir, nasıl hesaplanır?",
+    );
     const main = page.locator("main");
     await expect(main.locator("header > p").first()).toHaveText(
-        /^Diyelim ki .*10\sMWh.*8\sMWh.*45\sTL/,
+        /^KÜPST .*10\sMWh.*8\sMWh.*45,00\sTL/,
     );
     const text = plainSpaces(await main.innerText());
     expect(text.split(/\s+/).length).toBeLessThanOrEqual(700);
@@ -158,7 +164,7 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     expect(stated.length).toBeGreaterThan(10);
     for (const figure of stated) expect(ratios).toContain(figure);
     const prices = [...text.matchAll(/([\d.,]*\d) TL\/MWh/g)].map(([, p]) => p);
-    expect(new Set(prices)).toEqual(new Set(["750", "600", "400"]));
+    expect(new Set(prices)).toEqual(new Set(["750", "610,11"]));
     await expect(main).toContainText("45,00");
     const calculation = main.locator("#nasil-hesaplanir");
     await calculation.getByText("Dayanak", { exact: true }).click();
@@ -171,7 +177,8 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     const schema = await page
         .locator('script[type="application/ld+json"]')
         .textContent();
-    const parsedSchema = JSON.parse(schema!);
+    const [parsedSchema, breadcrumbs] = JSON.parse(schema!)["@graph"];
+    expect(breadcrumbs["@type"]).toBe("BreadcrumbList");
     expect(parsedSchema).toMatchObject({
         "@type": "Article",
         headline: guide.title,
@@ -219,33 +226,18 @@ test("without scripts the figures and calculators show fixed examples without ed
         const page = await context.newPage();
         await page.goto(guide.path);
         const example = page.locator("#hesapla");
-        await expect(example).toContainText("Örnek hesap");
+        await expect(example).toContainText("Örnek santral");
         await expect(example.locator("output:visible")).toHaveText(
             /^45,00\sTL$/,
         );
         await expect(
-            page.locator("main :is(input, select, textarea)"),
+            example.locator(":is(input, select, textarea):visible"),
         ).toHaveCount(0);
-        await example
-            .getByText("Hesap adımları", { exact: true })
-            .first()
-            .click();
-        await expect(example.getByRole("list").first()).toBeVisible();
-        await expect(
-            page.getByRole("img", {
-                name: /Beklenen üretim 10\sMWh.*%8.*9,2–10,8\sMWh.*2\sMWh.*1,2\sMWh/,
-            }),
-        ).toContainText(/1,2\sMWh/);
-        await expect(
-            page.getByRole("img", {
-                name: /Taban fiyatı.*36,00\sTL.*45,00\sTL.*9,00\sTL/,
-            }),
-        ).toContainText(/\+9,00\sTL/);
-        await expect(
-            page.getByRole("img", {
-                name: /Saat 14:00.*13:00.*Talimat veya kısıt yoksa.*13:30.*30 dakika.*KGÜP güncellenmez/,
-            }),
-        ).toContainText("13:30");
+        const steps = example.getByRole("table", { name: "Hesap adımları" });
+        await expect(steps).toContainText(/1,2\sMWh/);
+        await expect(steps).toContainText(/PTF 610,11, SMF 1,28/);
+        await expect(example).toContainText(/36,61\sTL/);
+        await expect(page.locator("#hangi-plan")).toContainText(/30\sdakika/);
     } finally {
         await context.close();
     }
@@ -280,19 +272,18 @@ test("the guide, index and calculator fit light and dark viewports (320, 390, 12
         });
         if (path === guide.path) {
             await expect(
-                page.getByText(/Beklenen üretim 10\sMWh.*%8.*9,2–10,8/),
+                page.getByRole("table", { name: "Hesap adımları" }),
             ).toBeVisible();
-            await expect(page.getByRole("table")).toBeVisible();
+            await expect(page.locator("#oranlar table")).toBeVisible();
         }
         if (path === calculator.path) {
-            await page.locator("#gunluk-hesap > summary").click();
             await field(page, "PTF (TL/MWh)").fill("2450,50");
             const metrics = await page.evaluate(() => ({
                 bg: getComputedStyle(document.querySelector("[data-page]")!)
                     .backgroundColor,
                 boxes: [
                     ...document.querySelectorAll<HTMLInputElement>(
-                        '#gunluk-hesap form input[type="text"]',
+                        '#hesapla input[type="text"]',
                     ),
                 ].map((el) => ({
                     top: el.getBoundingClientRect().top,
@@ -323,7 +314,6 @@ test("the guide, index and calculator fit light and dark viewports (320, 390, 12
                 page.locator(`[data-page="${expectedPage}"]`),
             ).toHaveCount(1);
             if (path === calculator.path) {
-                await page.locator("#gunluk-hesap > summary").click();
                 const price = field(page, "PTF (TL/MWh)");
                 await price.fill("2.500");
                 expect(await accessibilityViolations(page)).toEqual([]);

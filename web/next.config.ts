@@ -66,8 +66,11 @@ const config = (phase: string): NextConfig => ({
             phase === PHASE_PRODUCTION_BUILD &&
             process.env.CI_WEB_TEST_BUILD === "1",
     },
-    // The minifier shapes one source differently per chunk, so the measured branches would follow unrelated changes.
-    ...(coverageBuild && { experimental: { turbopackMinify: false } }),
+    experimental: {
+        cssChunking: process.env.TURBOPACK ? "graph" : true,
+        // The minifier shapes one source differently per chunk, so the measured branches would follow unrelated changes.
+        ...(coverageBuild && { turbopackMinify: false }),
+    },
     poweredByHeader: false,
     trailingSlash: true,
     skipTrailingSlashRedirect: true,

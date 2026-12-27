@@ -9,6 +9,7 @@ export const instrumentRules: Readonly<
     Record<InstrumentName, readonly string[]>
 > = {
     "kupst-instrument": [
+        ...imbalanceCalculatorRuleIds,
         ...kupstCalculatorRuleIds,
         ...Object.values(gateRuleIds),
     ],

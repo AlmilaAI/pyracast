@@ -188,23 +188,18 @@ test("a running site keeps the last good package during a failed publication", a
         cpSync(v1, v2, { recursive: true });
         writeFileSync(
             path.join(v2, "TR/tr/kupst-nedir.md"),
-            guide
-                .replace(
-                    "[Enerji dengesizliğinden](/tr/rehber/enerji-dengesizligi/)",
-                    "Enerji dengesizliğinden",
-                )
-                .replace(
-                    " Diğer 2027 değişiklikleri için [1 Ocak 2027 rehberine](/tr/rehber/ges-2027-degisiklikleri/) bakın.",
-                    "",
-                ),
+            guide.replace(
+                "[1 Ocak 2027'deki diğer değişiklikler](/tr/rehber/ges-2027-degisiklikleri/)",
+                "",
+            ),
         );
         expect(writeContentBundle(v2, checkDay).issues).toEqual([]);
         unlinkSync(pointer);
         symlinkSync("releases/v2", pointer);
         const healthy = await (await fetch(feedPath)).text();
-        expect(healthy).toContain("<updated>2026-12-25T00:00:00Z</updated>");
+        expect(healthy).toContain("<updated>2026-12-27T00:00:00Z</updated>");
         expect(healthy).toContain("45,00");
-        expect(healthy).toContain("EPİAŞ nihai uzlaştırma");
+        expect(healthy).toContain("Başka bir saati hesaplayın");
         expect(healthy).not.toMatch(/\{%|%\}|\{rule:/);
         expect(await (await fetch(feedPath)).text()).toBe(healthy);
 
@@ -339,6 +334,7 @@ test("expired rule renders marked notice, and a newer review reaches the guide, 
         since: "2026-12-26",
         gazetteUrl: gazette,
     };
+    raw.rules["imbalance.k.deficit"][0].validUntil = "2026-12-09";
     raw.rules["kupst.coefficient.storage"][0].validUntil = "2026-12-24";
     raw.rules["plan.intradayGateBeforeDelivery"][0].validUntil = "2026-12-24";
     raw.rules["demo.expiredRate"] = [
@@ -393,6 +389,7 @@ test("expired rule renders marked notice, and a newer review reaches the guide, 
         const calcHtml = await (
             await fetch(`${origin}/tr/hesapla/kupst/`)
         ).text();
+        expect(calcHtml).not.toContain("Dengesizlik ayrı faturadır");
         expect(
             (
                 calcHtml.match(
