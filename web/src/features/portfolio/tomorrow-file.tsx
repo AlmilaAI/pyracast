@@ -1,7 +1,7 @@
 import { useLocale, useTranslations } from "next-intl";
 import { dayTotal } from "@/features/forecast/day-forecast";
 import type { Site, Tenant } from "@/lib/api";
-import { plantDay } from "@/lib/format/time";
+import { defaultForecastDay } from "@/lib/format/time";
 import { ExportDownload } from "@/ui/export-download";
 import type { TomorrowReads } from "./tomorrow";
 import type { RunningSite } from "./tomorrow-sheet";
@@ -17,11 +17,13 @@ const isRunning = (site: Site): site is RunningSite =>
     (site.status === "approved" || site.status === "suspended");
 
 export function TomorrowFile({
+    at,
     tenant,
     sites,
     tomorrow,
     stalled,
 }: {
+    at: Date;
     tenant: Pick<Tenant, "id" | "name">;
     sites: readonly Site[];
     tomorrow: TomorrowReads;
@@ -45,12 +47,12 @@ export function TomorrowFile({
         hasPreviousForecast(read, stalled),
     ).length;
     // Taken with the figures: a press just after midnight still saves the day the list shows.
-    const date = plantDay(first.timezone, 1);
+    const { date, today } = defaultForecastDay(first.timezone, at);
     return (
         <div className="portfolio-file">
             <div className="button-group">
                 <ExportDownload
-                    label={t("tomorrowAllPlants")}
+                    label={t(today ? "todayAllPlants" : "tomorrowAllPlants")}
                     pending={waiting}
                     build={async () => {
                         const { tomorrowSheet } =

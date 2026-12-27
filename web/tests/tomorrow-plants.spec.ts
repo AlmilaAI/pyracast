@@ -390,7 +390,11 @@ test("a file saved just after midnight carries the day of its figures", async ({
     expect((await download).suggestedFilename()).toBe(
         `pyracast-w1-sunfield-energy-${TOMORROW}-all-plants.xlsx`,
     );
-    // Offline the list moves to the next day, of which nothing is read: no file mixes the two days.
+    await page.clock.setSystemTime("2026-11-11T05:39:00Z");
+    await page.reload();
+    await expect(line(page, "East")).toContainText("Today 1.00 MWh");
+    // The next day starts showing with the morning round.
+    await page.clock.setSystemTime("2026-11-11T05:40:00Z");
     await page.route(
         (url) => url.searchParams.get("date") === "2026-11-12",
         () => {},
@@ -769,3 +773,30 @@ for (const language of ["en", "tr"] as const)
         await page.clock.fastForward(SETTLED_BEAT_MS);
         await expect(previousLine).toHaveCount(0);
     });
+
+test("overnight the list, workbook and plant open the renewed day", async ({
+    page,
+}) => {
+    await page.clock.setSystemTime("2026-11-11T01:30:00Z");
+    await serve(
+        page,
+        [site(11, "East"), site(12, "West")],
+        new Map<number, Reply>([
+            [11, forecast([1])],
+            [12, forecast([2])],
+        ]),
+    );
+    await page.goto("/app/w/1/");
+    await expect(line(page, "East")).toContainText("Today 1.00 MWh");
+    const download = page.waitForEvent("download");
+    await page
+        .getByRole("button", { name: "Today, all plants (Excel)" })
+        .click();
+    expect((await download).suggestedFilename()).toBe(
+        `pyracast-w1-sunfield-energy-${TOMORROW}-all-plants.xlsx`,
+    );
+    await page.locator(".plant-row", { hasText: "East" }).click();
+    await expect(page.locator(".day-total strong").first()).toHaveText(
+        "1.00 MWh",
+    );
+});

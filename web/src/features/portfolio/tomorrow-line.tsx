@@ -10,12 +10,18 @@ import {
     reasonsToShow,
 } from "@/features/plant/forecast-notice";
 import type { Forecast, Plant } from "@/lib/api";
-import type { TurnRead } from "@/lib/api/reads-in-turn";
 import { deviceZone } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
+import type { PortfolioRead } from "./tomorrow";
 
-function NoForecast({ forecast }: { forecast: Forecast }) {
+function NoForecast({
+    forecast,
+    today,
+}: {
+    forecast: Forecast;
+    today: boolean;
+}) {
     const t = useTranslations("Dashboard");
     const page = useTranslations("Forecast");
     const config = useTranslations("PlantConfiguration");
@@ -31,7 +37,7 @@ function NoForecast({ forecast }: { forecast: Forecast }) {
     );
     if (!reasons.length && forecast.readings_unavailable)
         reasons.push(page("waitUnavailable"));
-    return [t("tomorrowNone"), ...reasons].join(" ");
+    return [t(today ? "todayNone" : "tomorrowNone"), ...reasons].join(" ");
 }
 
 function MadeAt({
@@ -63,12 +69,14 @@ function MadeAt({
 }
 
 function Shown({
+    today,
     forecast,
     units,
     retrying,
 }: {
     forecast: Forecast;
     units: Plant["display_units"];
+    today: boolean;
     retrying: boolean;
 }) {
     const t = useTranslations("Dashboard");
@@ -76,12 +84,13 @@ function Shown({
     const canWrite = useWorkspaceCapabilities().write;
     const format = useFormat();
     const total = dayTotal(forecast);
-    if (total.kind === "none") return <NoForecast forecast={forecast} />;
+    if (total.kind === "none")
+        return <NoForecast today={today} forecast={forecast} />;
     return (
         <>
             {total.kind === "incomplete"
-                ? t("tomorrowIncomplete")
-                : t.rich("tomorrowTotal", {
+                ? t(today ? "todayIncomplete" : "tomorrowIncomplete")
+                : t.rich(today ? "todayTotal" : "tomorrowTotal", {
                       energy: format.summaryQuantity(total.energy, units),
                       strong: (chunks: ReactNode) => <strong>{chunks}</strong>,
                   })}
@@ -98,17 +107,21 @@ export function TomorrowLine({
     read,
     units,
 }: {
-    read: TurnRead<Forecast>;
+    read: PortfolioRead;
     units: Plant["display_units"];
 }) {
     const t = useTranslations("Dashboard");
     const common = useTranslations("Common");
     const format = useFormat();
-    if (!read.data)
-        return t(read.error ? "tomorrowUnreadable" : "tomorrowReading");
+    if (!read.data) {
+        if (read.error)
+            return t(read.today ? "todayUnreadable" : "tomorrowUnreadable");
+        return t(read.today ? "todayReading" : "tomorrowReading");
+    }
     return (
         <>
             <Shown
+                today={read.today}
                 forecast={read.data}
                 units={units}
                 retrying={Boolean(read.retryAfter)}
