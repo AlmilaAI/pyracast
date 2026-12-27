@@ -679,6 +679,33 @@ details + .toolbar {
 .outage-candidates {
     margin-bottom: var(--space-6-5);
 }
+.forecast-heading ~ .outage-candidates {
+    margin-top: var(--space-4-5);
+}
+/* Above the chart a loss with no question and no open form is one line, not a card. */
+.forecast-heading
+    ~ .outage-candidates
+    .outage-candidate:not(:has(.notice, form)) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+    padding: 0;
+    border: 0;
+    margin-top: var(--space-2-5);
+}
+.forecast-heading
+    ~ .outage-candidates
+    .outage-candidate:not(:has(.notice, form))
+    > * {
+    margin: 0;
+}
+.forecast-heading
+    ~ .outage-candidates
+    .outage-candidate:not(:has(.notice, form))
+    > h4 {
+    flex-basis: 100%;
+}
 
 .outage-candidate {
     min-width: 0;
@@ -2896,9 +2923,14 @@ details details {
     }
     .forecast-controls > .field:first-child,
     .forecast-controls > .fine,
+    .forecast-controls > .day-choice,
     .forecast-controls > .archive-date-nav,
     .forecast-controls > .forecast-time {
         grid-column: 1 / -1;
+    }
+    .day-choice .button {
+        flex: 1;
+        padding-inline: var(--space-2);
     }
     .review-grid {
         grid-template-columns: minmax(0, 1fr);
@@ -3327,7 +3359,8 @@ details details {
 .inbox-filters {
     margin-bottom: var(--space-5);
 }
-.inbox-filters .button[aria-pressed="true"] {
+.inbox-filters .button[aria-pressed="true"],
+.day-choice .button[aria-pressed="true"] {
     border-color: var(--green-267);
     background: var(--teal-65);
     color: var(--teal-824);

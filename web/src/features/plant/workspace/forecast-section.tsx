@@ -9,6 +9,7 @@ import { cadence, useApiList, type Loaded } from "@/lib/api/query";
 import type { PlantAddress } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { clampDate, dateBounds } from "@/features/forecast/date-bounds";
+import { DayChoice } from "@/features/forecast/day-choice";
 import {
     useForecastRead,
     type ForecastQuery,
@@ -210,20 +211,22 @@ export function ForecastSection({
         });
         show({ date, forecast: next });
     }
+    function selectDay(next: string) {
+        show({
+            date: next,
+            forecast: next < today && best ? "best" : undefined,
+        });
+    }
     return (
         <>
             <div className="forecast-controls">
+                <DayChoice day={baseDay} today={today} onSelect={selectDay} />
                 <DayNav
                     date={date}
                     stepFrom={baseDay}
                     first={bounds.min}
                     last={bounds.max}
-                    onSelect={(next) =>
-                        show({
-                            date: next,
-                            forecast: next < today && best ? "best" : undefined,
-                        })
-                    }
+                    onSelect={selectDay}
                 />
                 {isPast && times.length >= 2 && (
                     <ForecastTimeControl
@@ -293,19 +296,8 @@ function ForecastWithLosses({
             productionFromFiles={productionFromFiles}
             onToggleAsIssued={onToggleAsIssued}
             afterTotal={
-                ask &&
-                losses.data?.zero_price_hours && (
-                    <ZeroPriceLine
-                        zeroPrice={losses.data.zero_price_hours}
-                        scope={scope}
-                        timezone={timezone}
-                    />
-                )
-            }
-            afterHours={
                 ask && (
                     <>
-                        <StopNotice scope={scope} timezone={timezone} />
                         <LossQuestions
                             surface="forecast"
                             resource={losses}
@@ -315,6 +307,14 @@ function ForecastWithLosses({
                             returnOutcome={outcome}
                             onReturnOutcome={setOutcome}
                         />
+                        <StopNotice scope={scope} timezone={timezone} />
+                        {losses.data?.zero_price_hours && (
+                            <ZeroPriceLine
+                                zeroPrice={losses.data.zero_price_hours}
+                                scope={scope}
+                                timezone={timezone}
+                            />
+                        )}
                     </>
                 )
             }
