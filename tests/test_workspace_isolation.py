@@ -1223,8 +1223,9 @@ def _issued_manifest(plant: Plant, slot: datetime) -> dict[str, Any]:
     prepared = call.prepare()
     assert recorded_inputs_match(issue, prepared)
     output = run_arm(issue.version, prepared, call.site, issue.target_date)
+    assert output.day is not None, output.error
     assert output_reproduced(
-        issue.steps, issued_hourly_forecast(issue, context="replay"), output.days[issue.target_date]
+        issue.steps, issued_hourly_forecast(issue, context="replay"), output.day
     )
     assert (
         min(hour.start for hour in prepared.inputs.meter).astimezone(TIMEZONE).date()

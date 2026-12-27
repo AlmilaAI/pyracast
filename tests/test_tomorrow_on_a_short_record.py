@@ -287,9 +287,10 @@ def test_a_stored_forecast_of_an_earlier_version_is_computed_again_as_it_was(
     assert recorded_inputs_match(row, prepared)
     again, compared = (run_arm(version, prepared, site, TOMORROW) for version in (BEFORE, NEW))
 
-    assert (again.error, again.days[TOMORROW].steps) == (None, row.steps)
-    assert (compared.error, set(compared.days)) == (None, {TOMORROW})
-    assert compared.days[TOMORROW].steps != row.steps
+    assert again.day is not None, again.error
+    assert compared.day is not None, compared.error
+    assert again.day.steps == row.steps
+    assert compared.day.steps != row.steps
 
 
 def test_a_past_day_on_a_short_record_has_the_version_of_tomorrow(

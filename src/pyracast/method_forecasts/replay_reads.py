@@ -90,7 +90,7 @@ class DayOutput:
 @dataclass(frozen=True)
 class ArmOutput:
     error: str | None
-    days: Mapping[date, DayOutput]
+    day: DayOutput | None
 
 
 @dataclass(frozen=True)
@@ -150,13 +150,12 @@ def _day_output(day: ComputedDay, site: WeatherSite, rows: Sequence[Row]) -> Day
 
 
 def run_arm(version: str, prepared: Prepared, site: WeatherSite, day: date) -> ArmOutput:
-    """The morning's output contract: version, ordered target days and every issued day whole."""
     try:
         computed = replay_forecast(version, prepared, day)
         rows = capacity_rows(site.capacity)
-        return ArmOutput(None, {day.day: _day_output(day, site, rows) for day in computed})
+        return ArmOutput(None, _day_output(computed, site, rows))
     except Exception as error:  # The morning turns any failure of a version into method_error.
-        return ArmOutput(type(error).__name__, {})
+        return ArmOutput(type(error).__name__, None)
 
 
 def output_reproduced(steps: object, issued_figure: HourlyFigure, output: DayOutput) -> bool:
@@ -165,12 +164,11 @@ def output_reproduced(steps: object, issued_figure: HourlyFigure, output: DayOut
 
 def _from_output(
     output: ArmOutput,
-    day: date,
     capacity: PlantCapacity | None,
     capacity_known_at: datetime,
     outages_known_at: datetime,
 ) -> _Arm:
-    produced = output.days.get(day)
+    produced = output.day
     if produced is None:
         return _Arm(_METHOD_ERROR, output.error, capacity, capacity_known_at, outages_known_at)
     figure = produced.figure if produced.status == _ISSUED else None
@@ -261,7 +259,7 @@ def _recorded_counterfactual(
     except ValueError as error:
         return _Arm(_METHOD_ERROR, type(error).__name__, capacity, known_at, known_at)
     output = run_arm(_arm_b_version(span, row.version), prepared, changed.site, day)
-    return _from_output(output, day, capacity, known_at, known_at)
+    return _from_output(output, capacity, known_at, known_at)
 
 
 def _recorded_b(
@@ -271,7 +269,7 @@ def _recorded_b(
     if known_at is not None:
         return _recorded_counterfactual(span, row, call, day, known_at)
     output = run_arm(_arm_b_version(span, row.version), prepared, call.site, day)
-    return _from_output(output, day, row.capacity, row.reference_at, call.window.cutoff)
+    return _from_output(output, row.capacity, row.reference_at, call.window.cutoff)
 
 
 def _recorded_inputs(
@@ -334,9 +332,9 @@ def _recorded_day(span: _Span, day: date, counted: MethodIssue) -> _ReplayedDay:
         return _unreadable_day(span, day, counted, row, damaged.fault)
     stored = issued_hourly_forecast(counted, context=_CONTEXT)
     output = run_arm(row.version, prepared, call.site, day)
-    produced = output.days.get(day)
+    produced = output.day
     output_equal = produced is not None and output_reproduced(row.steps, stored, produced)
-    replayed = _from_output(output, day, row.capacity, row.reference_at, call.window.cutoff)
+    replayed = _from_output(output, row.capacity, row.reference_at, call.window.cutoff)
     equal = inputs_equal and output_equal
     return _replayed_day(
         span,
@@ -385,7 +383,7 @@ def _stand_in_arm(
             )
             return failed, None
     output = run_arm(version, prepared, site, day)
-    arm = _from_output(output, day, site.capacity, capacity_known_at, outages_known_at)
+    arm = _from_output(output, site.capacity, capacity_known_at, outages_known_at)
     return arm, prepared
 
 
@@ -402,7 +400,7 @@ def _stand_in_b(
             site,
             day,
         )
-        return _from_output(output, day, site.capacity, span.now, slot)
+        return _from_output(output, site.capacity, span.now, slot)
     capacity = span.records_capacity
     if capacity is None:
         return _Arm(RECORDS_UNAVAILABLE, None, None, known_at, known_at)

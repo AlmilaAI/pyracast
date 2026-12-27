@@ -10,16 +10,21 @@ from .inputs import Prepared
 from .issue import at_the_age_of_the_readings, compute
 
 
-def replay_forecast(version: str, prepared: Prepared, day: date) -> tuple[ComputedDay, ...]:
+def replay_forecast(version: str, prepared: Prepared, day: date) -> ComputedDay:
     """As the issue recorded it; beside another version's issue, as a past day is computed."""
     recorded = prepared.recorded
     if recorded is not None and recorded.version == version:
-        return compute(recorded, prepared, (day,))
+        return _only_day(recorded, prepared, day)
     try:
         calculation = at_the_age_of_the_readings(Calculation(version), prepared, day)
-        return compute(calculation, prepared, (day,))
+        return _only_day(calculation, prepared, day)
     except WithheldError:
-        return compute(Calculation(version, corrected=False), prepared, (day,))
+        return _only_day(Calculation(version, corrected=False), prepared, day)
+
+
+def _only_day(calculation: Calculation, prepared: Prepared, day: date) -> ComputedDay:
+    (computed,) = compute(calculation, prepared, (day,))
+    return computed
 
 
 def uncorrected_hours(day: DayForecast) -> int | None:

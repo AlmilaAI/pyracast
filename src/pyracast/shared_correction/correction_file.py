@@ -11,7 +11,6 @@ import numpy.typing as npt
 
 from pyracast.forecast_method.contract import BoolArray, FloatArray
 
-# One version keeps one file for good: a new fit is a new file under a new version.
 FORMAT = "pyracast-shared-correction/1"
 _KINDS = {
     "root": np.int32,

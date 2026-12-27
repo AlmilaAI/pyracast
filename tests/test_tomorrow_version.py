@@ -244,8 +244,8 @@ def test_an_issue_is_computed_again_from_the_runs_it_recorded(
     assert recorded_inputs_match(row, prepared)
     call = recorded_call(row)
     produced = run_arm(row.version, prepared, call.site, TOMORROW)
-    assert (produced.error, set(produced.days)) == (None, {TOMORROW})
-    assert produced.days[TOMORROW].steps == row.steps
+    assert produced.day is not None, produced.error
+    assert produced.day.steps == row.steps
 
     row.inputs["centre_runs"]["sha256"] = "0" * 64
     assert not recorded_inputs_match(row, prepared)
@@ -283,7 +283,8 @@ def test_every_day_reads_the_same_german_run_and_again_when_computed_anew(
         prepared = prepare_recorded_issue(row)
         assert recorded_inputs_match(row, prepared)
         produced = run_arm(row.version, prepared, recorded_call(row).site, row.target_date)
-        assert produced.days[row.target_date].steps == row.steps
+        assert produced.day is not None, produced.error
+        assert produced.day.steps == row.steps
 
 
 def _days_ahead() -> list[MethodIssue]:
@@ -540,17 +541,17 @@ def test_runs_of_weathernext_change_nothing_for_the_version_before(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _keep_tomorrow(ensemble_run, evening_run, cloud_run)
-    with monkeypatch.context() as before:
-        issue_only_by(before, BEFORE)
-        run_morning_schedule(plant, monkeypatch)
+    run_morning_schedule(plant, monkeypatch)
     row = _tomorrow(plant)
+    assert row.version == NEW
     call = recorded_call(row)
 
     def forecast() -> tuple[object, object]:
         prepared = prepare_recorded_issue(row)
         produced = run_arm(BEFORE, prepared, call.site, TOMORROW)
-        assert produced.error is None
-        return produced.days[TOMORROW], prepared.centre_pins(TOMORROW, BEFORE)
+        assert produced.day is not None, produced.error
+        assert produced.day.uncorrected_hours is not None
+        return produced.day, prepared.centre_pins(TOMORROW, BEFORE)
 
     without = forecast()
     keep(SITE, *weathernext_runs(TOMORROW), *weathernext_runs(TODAY))
@@ -645,7 +646,7 @@ def test_an_issue_without_runs_is_compared_on_what_had_come_by_then(
 
     compared = run_arm(NEW, prepared, recorded_call(row).site, TOMORROW)
 
-    assert (compared.error, set(compared.days)) == (None, {TOMORROW})
+    assert compared.error is None
     target = prepared.centre_pins(TOMORROW, NEW)["target"]
     assert isinstance(target, dict)
     assert target["met_office"]["starts_at"] == "2026-12-09T18:00:00+00:00"
@@ -1048,8 +1049,8 @@ def _refused(*_: object, **__: object) -> DayForecast:
 
 def _figures_of(version: str, prepared: inputs.Prepared, row: MethodIssue) -> object:
     produced = run_arm(version, prepared, recorded_call(row).site, row.target_date)
-    assert produced.error is None
-    return produced.days[row.target_date].steps
+    assert produced.day is not None, produced.error
+    return produced.day.steps
 
 
 def _figures(row: MethodIssue, version: str) -> object:

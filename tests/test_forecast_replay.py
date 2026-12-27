@@ -1271,10 +1271,10 @@ def test_the_released_method_reproduces_its_stored_rows_through_postgresql(
     ]
     for row in stored:
         replayed = run_arm(row.version, prepared, site, row.target_date)
-        assert replayed.error is None
+        assert replayed.day is not None, replayed.error
         figure = issued_hourly_forecast(row, context="replay_forecast_method")
         assert figure
-        assert output_reproduced(row.steps, figure, replayed.days[row.target_date])
+        assert output_reproduced(row.steps, figure, replayed.day)
 
 
 def test_the_command_offers_the_candidate_from_the_registry(replay: ReplayPlant) -> None:
