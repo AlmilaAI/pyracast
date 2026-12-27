@@ -141,17 +141,18 @@ def test_night_collects_the_day_ahead_first_and_then_the_days_before() -> None:
 
     found = runs_from(NIGHT)
 
-    assert found[:5] == [
+    assert found[:6] == [
         ensemble_run(DAY),
         evening_run(DAY),
         cloud_run(DAY),
+        weathernext_runs(DAY)[0],
         weathernext_runs(DAY)[1],
         Run(Source.WEATHERNEXT, datetime(2026, 12, 23, 6, tzinfo=UTC)),
     ]
-    assert found[5:8] == [morning_run(before), ensemble_run(before), evening_run(before)]
+    assert found[6:9] == [morning_run(before), ensemble_run(before), evening_run(before)]
     assert {run.day for run in found} == {DAY - timedelta(days=back) for back in range(4)}
     assert [run.source for run in found].count(Source.CLOUD_LAYERS) == 4
-    assert [run.source for run in found].count(Source.WEATHERNEXT) == 5
+    assert [run.source for run in found].count(Source.WEATHERNEXT) == 6
 
 
 @pytest.mark.usefixtures("feed")
@@ -525,6 +526,37 @@ def test_clouds_are_read_at_the_points_of_the_plants(
 
     assert asked.points == [(38.81, 29.94)]
     assert CentreRun.objects.get().source == Source.CLOUD_LAYERS
+
+
+@pytest.mark.usefixtures("feed")
+def test_clouds_of_12_utc_are_asked_from_five_hours_thirty_and_short_versions_wait(
+    roads: Callable[..., Roads], at: Callable[[datetime], None]
+) -> None:
+    run = cloud_run(DAY)
+    before = run.starts_at + timedelta(hours=5, minutes=29)
+    ready = run.starts_at + timedelta(hours=5, minutes=30)
+    assert run not in runs_from(before)
+    assert run in runs_from(ready)
+
+    # A preliminary +48 h cloud file returns NOT_READY: nothing is stored while live.
+    at(ready)
+    roads(aws=NOT_READY)
+    deliver(run)
+    assert not CentreRun.objects.filter(source=Source.CLOUD_LAYERS, day=DAY).exists()
+
+    # Once the +72 h first version is available, it is stored for day+2.
+    received = answer(run)
+    roads(
+        aws=ReadRun(
+            received.published_at,
+            received.first_seen_at,
+            received.downloaded_bytes,
+            {**received.layout, "points": [[38.81, 29.94]]},
+            received.content,
+        )
+    )
+    deliver(run)
+    assert CentreRun.objects.get(source=Source.CLOUD_LAYERS, day=DAY).gap == ""
 
 
 @pytest.mark.usefixtures("feed")

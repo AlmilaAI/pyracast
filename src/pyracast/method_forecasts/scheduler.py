@@ -57,9 +57,8 @@ from pyracast.update_clock import (
     window_checks,
 )
 
-from .assemble import slot_day
 from .fetching import COMPLETE, LATE, RunOutcome
-from .gate import gate_run
+from .gate import gate_run, slot_day
 from .inputs import site_epoch_facts_queryset, valid_site_facts_queryset
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_schedule import pending_morning_opportunity_ids, schedule_morning_opportunities

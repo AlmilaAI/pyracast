@@ -238,7 +238,7 @@ def test_issued_days_and_outage_scenarios_use_the_region_daylight(
 def test_issued_and_replayed_training_keep_hours_under_an_outage_of_unknown_capacity(
     monkeypatch: pytest.MonkeyPatch, effect: str, status: str
 ) -> None:
-    from pyracast.method_forecasts.assemble import slot_day
+    from pyracast.method_forecasts.gate import slot_day
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
 

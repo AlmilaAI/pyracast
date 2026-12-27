@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from django.db.models import Q
 
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts.assemble import morning_day_over
+from pyracast.method_forecasts.gate import morning_day_over
 from pyracast.method_forecasts.issued_days import forward_identity
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.slots import WAITING, plant_morning_to_open

@@ -30,8 +30,8 @@ from pyracast.regions.review import update_start
 from pyracast.update_clock import QUALIFIED_ZONES
 
 from . import retrospective
-from .assemble import horizons
 from .background_admission import CycleAdmission, QuietCheck, quiet_for_planning
+from .gate import horizons
 from .inputs import automatic_retrospective_facts_queryset, site_epoch_facts_queryset
 from .models import (
     RequestOrigin,

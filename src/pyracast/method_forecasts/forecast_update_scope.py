@@ -60,7 +60,8 @@ from pyracast.plants.models import (
 )
 from pyracast.stored_data import DamagedStoredDataError
 
-from .assemble import canonical_json, slot_day
+from .assemble import canonical_json
+from .gate import slot_day
 from .inputs import (
     RecordedCall,
     meter_window,
