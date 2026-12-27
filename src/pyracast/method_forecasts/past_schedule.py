@@ -2,7 +2,6 @@
 
 import logging
 from datetime import datetime, time, timedelta
-from zoneinfo import ZoneInfo
 
 from django.db import DatabaseError, connection
 from django.db.models import Q, QuerySet
@@ -14,11 +13,10 @@ from pyracast.shared_correction.centre_base import ENSEMBLE, MET_OFFICE, WEATHER
 from pyracast.shared_correction.centre_version import DayMembers
 from pyracast.update_clock import in_morning_protection
 
-from .kept_past import enabled, members_key, storage
+from .kept_past import FULL_LOOKS, ZONE, enabled, members_key, storage
 from .models import KeptPast
 
 logger = logging.getLogger(__name__)
-ZONE = ZoneInfo("Europe/Istanbul")
 DAY = timedelta(days=1)
 ORDINARY = tuple(Member)
 WITH_CENTRES = DayMembers(
@@ -112,7 +110,7 @@ def fleet_look(now: datetime, previous: datetime | None) -> None:
     today = local.date()
     since = previous or now
     look = previous is None or any(
-        since < datetime.combine(today, time(hour), ZONE) <= now for hour in (5, 8)
+        since < datetime.combine(today, time(hour), ZONE) <= now for hour in FULL_LOOKS
     )
     with connection.cursor() as cursor:
         cursor.execute(
@@ -122,7 +120,7 @@ def fleet_look(now: datetime, previous: datetime | None) -> None:
                 "yesterday": today - DAY,
                 "tomorrow": today + DAY,
                 "start": datetime.combine(today, time(), ZONE),
-                "late": local.hour >= 5,
+                "late": local.hour >= FULL_LOOKS[0],
                 "since": since,
                 "look": look,
                 "now": now,

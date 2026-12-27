@@ -35,11 +35,11 @@ from .inputs import (
     prepare,
     undated_plant_facts,
 )
-from .kept_past import Candidate, members_key, storage
+from .kept_past import ZONE, Candidate, members_key, storage
 from .models import KeptPast
 from .past_build import BUILD
 from .past_inputs import PastInputs
-from .past_schedule import DAY, ORDINARY, WITH_CENTRES, ZONE
+from .past_schedule import DAY, ORDINARY, WITH_CENTRES
 from .retrospective_throttle import live_priority
 
 logger = logging.getLogger(__name__)

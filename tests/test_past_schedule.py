@@ -35,7 +35,7 @@ def test_an_unavailable_past_costs_no_attempt_or_day(
     assert list(morning.rows().values_list("status", flat=True)) == ["issued"] * 3
 
 
-def test_one_statement_wakes_five_hundred_and_ten_plants(morning: Morning) -> None:
+def _add_plants(morning: Morning, count: int) -> list[Plant]:
     source = morning.plant.current_configuration
     assert source
     regions = Region.objects.bulk_create(
@@ -50,7 +50,7 @@ def test_one_statement_wakes_five_hundred_and_ten_plants(morning: Morning) -> No
                 approved_revision=1,
                 approved_at=REFERENCE,
             )
-            for i in range(509)
+            for i in range(count)
         ]
     )
     plants = Plant.objects.bulk_create([Plant(region=r, name=r.name) for r in regions])
@@ -73,6 +73,26 @@ def test_one_statement_wakes_five_hundred_and_ten_plants(morning: Morning) -> No
     for plant, configuration in zip(plants, configs, strict=True):
         plant.current_configuration = configuration
     Plant.objects.bulk_update(plants, ["current_configuration"])
+    return plants
+
+
+def test_early_readings_cannot_give_the_same_five_plants_every_turn(morning: Morning) -> None:
+    plants = [morning.plant, *_add_plants(morning, 5)]
+    now = REFERENCE.replace(hour=0, minute=0)
+    morning.monkeypatch.setattr(timezone, "now", lambda: now)
+    for plant in plants[:5]:
+        assert kept_past.judge_due(plant.pk, now)
+        kept_past.approve(plant.pk)
+    assert not kept_past.judge_due(plants[5].pk, now)
+    now += timedelta(days=1)
+    assert not kept_past.judge_due(plants[0].pk, now)
+    assert kept_past.judge_due(plants[5].pk, now)
+    kept_past.approve(plants[5].pk)
+    assert kept_past.judge_due(plants[0].pk, now)
+
+
+def test_one_statement_wakes_five_hundred_and_ten_plants(morning: Morning) -> None:
+    _add_plants(morning, 509)
     early = REFERENCE.replace(hour=2, minute=0)
     minute = timedelta(minutes=1)
     for now, expected in [(early, 510), (early + minute, 0), (early + timedelta(hours=3), 510)]:

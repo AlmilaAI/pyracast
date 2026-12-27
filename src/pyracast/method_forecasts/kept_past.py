@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import connection, transaction
-from django.db.models import QuerySet
+from django.db.models import Case, QuerySet, When
 from django.utils import timezone
 
 from pyracast.accounts.fairness import advance_discovery_cursor, read_discovery_cursor
@@ -21,6 +21,8 @@ from pyracast.accounts.models import ServiceCursor
 from pyracast.forecast_method.contract import DayForecast
 from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_METER_DAYS
 from pyracast.local_time import local_day_bounds
+from pyracast.plants.models import Plant
+from pyracast.plants.morning_work import issuable_plant
 from pyracast.shared_correction.centre_light import CentreWeather
 from pyracast.shared_correction.centre_version import (
     OPEN_BLEND_V7,
@@ -45,6 +47,8 @@ from .past_inputs import PastInputs
 logger = logging.getLogger(__name__)
 _JUDGED = "past:" + BUILD.hex()[:48]
 PAST_DIFFERENCE = "past_difference"
+ZONE = ZoneInfo("Europe/Istanbul")
+FULL_LOOKS = (5, 8)
 _SAMPLES = tuple(f"past_sample_{i}" for i in range(5))
 
 
@@ -153,9 +157,7 @@ def compare(plant: int, full: DayForecast, applied: DayForecast) -> str:
 
 
 def _samples(now: datetime) -> dict[str, int]:
-    start, _ = local_day_bounds(
-        now.astimezone(ZoneInfo("Europe/Istanbul")).date(), "Europe/Istanbul"
-    )
+    start, _ = local_day_bounds(now.astimezone(ZONE).date(), ZONE.key)
     return dict(
         ServiceCursor.objects.filter(
             scope__in=_SAMPLES, workspace_id=0, updated_at__gte=start
@@ -164,10 +166,24 @@ def _samples(now: datetime) -> dict[str, int]:
 
 
 def judge_due(plant: int, now: datetime) -> bool:
+    last = read_discovery_cursor(_JUDGED)
+    if not last:
+        return True
     checked = _samples(now)
-    return not read_discovery_cursor(_JUDGED) or (
-        len(checked) < len(_SAMPLES) and plant not in checked.values()
+    if len(checked) >= len(_SAMPLES) or plant in checked.values():
+        return False
+    # Staggered readings would give the earliest five every morning. At the full
+    # look the queue itself rotates and can replace plants without a usable day.
+    if now.astimezone(ZONE).hour >= FULL_LOOKS[0]:
+        return True
+    next_plant = (
+        Plant.objects.filter(issuable_plant())
+        .exclude(pk__in=checked.values())
+        .order_by(Case(When(pk__gt=last, then=0), default=1), "pk")
+        .values_list("pk", flat=True)
+        .first()
     )
+    return next_plant == plant
 
 
 def last_judged() -> int:
