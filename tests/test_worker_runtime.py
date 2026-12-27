@@ -149,7 +149,7 @@ def test_development_uses_the_local_broker_without_a_url(
     settings: LazySettings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     constructor = MagicMock()
-    monkeypatch.setattr(broker_module, "RabbitmqBroker", constructor)
+    monkeypatch.setattr(broker_module, "DeclareClosingBroker", constructor)
     monkeypatch.delenv("PYRACAST_RABBITMQ_URL", raising=False)
     settings.DEBUG = True
     settings.PYRACAST_RABBITMQ_URL = ""
