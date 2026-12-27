@@ -359,9 +359,9 @@ jobs:
           deploy_try() {
             local stage="$run_stage-$1" attempt=0 status=0
             stages+=("$stage")
-            # One connection carries the files on standard input and then runs the release; "&&" lets none
-            # start on a cut stream.
-            tar -C "$local_stage" -cf - release.tar.gz migration.json \
+            # One connection carries the files on standard input and then runs the release. The bundle goes
+            # last: tar takes a stream cut between two files as whole, and gzip notices a cut bundle.
+            tar -C "$local_stage" -cf - migration.json release.tar.gz \
               | "${ssh[@]}" --command="umask 077; { sudo install -d -m 0700 -o \"\$(id -u)\" -g \"\$(id -g)\" '$stage' < /dev/null && tar -xf - -C '$stage' && mkdir '$stage/bundle' && tar -xzf '$stage/release.tar.gz' -C '$stage/bundle'; } || exit 1; sudo python3 '$stage/bundle/deploy/release_unit.py' start $start_options '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' '$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'" || status=$?
             while (( status == 255 && attempt < 30 )); do
               attempt=$((attempt + 1))
