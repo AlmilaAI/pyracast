@@ -53,7 +53,7 @@ def test_every_compose_service_runs_an_image_the_release_names() -> None:
     ("script", "before", "after"),
     [
         ("scan-images.sh", "", ""),
-        ("smoke.sh", "", " service|recovery"),
+        ("smoke.sh", "", " service|reset|restore"),
         ("install-release.sh", "SHA ", " BUNDLE MIGRATION_JSON"),
     ],
 )
@@ -68,6 +68,23 @@ def test_each_script_given_the_release_images_takes_every_one_in_release_order(
     if not before:
         exported = " ".join(f"{key}=${index}" for index, key in enumerate(PACKAGES, start=1))
         assert f"export {exported}" in source
+
+
+def test_ci_runs_every_part_of_the_smoke_in_a_check_of_its_own() -> None:
+    script = (ROOT / "deploy/smoke.sh").read_text(encoding="utf-8")
+    accepted = re.search(r"\$6 =~ \^\(([a-z|]+)\)\$", script)
+    assert accepted
+    parts = accepted[1].split("|")
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    job = workflow["jobs"]["image_checks"]
+    run = {
+        step["if"]: step["run"].split()[-1]
+        for step in job["steps"]
+        if step.get("run", "").startswith("bash deploy/smoke.sh ")
+    }
+
+    assert run == {f"matrix.check == 'smoke-{part}'": part for part in parts}
+    assert {f"smoke-{part}" for part in parts} <= set(job["strategy"]["matrix"]["check"])
 
 
 def test_every_release_image_is_built_for_the_one_release_platform() -> None:
