@@ -157,10 +157,10 @@ def history_paused(now: datetime) -> bool:
 def history_allowed(now: datetime, extra_live_due: ExtraLiveDue | None = None) -> bool:
     duration = ACTORS[METER].longest_run
     return (
-        not history_paused(now)
-        and not update_windows(now, duration)
+        not update_windows(now, duration)
         and not method_work_due(now, now + duration)
         and (extra_live_due is None or not extra_live_due(now, now + duration))
+        and not history_paused(now)
     )
 
 
