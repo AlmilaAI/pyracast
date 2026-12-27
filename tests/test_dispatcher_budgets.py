@@ -1,4 +1,4 @@
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 from django.db import OperationalError, transaction
+from django.db import connection as database
 from django.test import override_settings
 from django.utils import timezone
 from dramatiq import Message
@@ -46,6 +47,7 @@ from pyracast.metering.models import (
     MeterRequest,
     MeterRequirement,
     MeterSubscription,
+    MeterWithdrawal,
     OfficialRequest,
     OfficialScheduleJob,
     ScheduleDiscoveryJob,
@@ -98,6 +100,8 @@ from pyracast.plants.models import (
     MeasurementBasis,
     MethodFactsOrigin,
     MethodIssueOrigin,
+    Plant,
+    PlantConfiguration,
     PlantMethodFacts,
     ProductionImportFormat,
     ProductionImportJob,
@@ -109,7 +113,8 @@ from tests.support.delivery_health import dispatched
 from tests.support.domain import System, make_system
 from tests.support.forecast_replay import without_reconcile_time_budget
 from tests.support.hosted_weather import seed_hosted_run
-from tests.support.meter_periods import seed_activation
+from tests.support.job_states import seed_completed_meter_history
+from tests.support.meter_periods import second_plant, seed_activation
 from tests.support.method_issues import capacity_of, enroll, neutral_plant
 from tests.support.notifications import store
 from tests.support.official_schedule import automatic_mapping
@@ -1355,17 +1360,15 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
     )
 
 
-@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
-def test_the_live_work_question_costs_no_more_with_400_readings_waiting(
+def _subscribed_meter(
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    at = QUIET_AT
+    at: datetime,
+    source_kind: EpiasSourceKind = EpiasSourceKind.REALTIME_GENERATION,
+) -> tuple[System, MeterSubscription]:
     system, plant = make_plant(monkeypatch)
-    assert plant.current_configuration is not None
     eic = "40X000000000001R"
-    identity = {"id": 701, "eic": eic}
     collection = MeterCollection.objects.create(
-        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        source_kind=source_kind,
         eic=eic,
         provider_plant_id=701,
         opened_at=at - 500 * DAY,
@@ -1389,26 +1392,62 @@ def test_the_live_work_question_costs_no_more_with_400_readings_waiting(
         entered_at=at - 500 * DAY,
         active=True,
     )
+    return system, subscription
+
+
+def _reading_job(
+    subscription: MeterSubscription, at: datetime, day: date, **values: Any
+) -> EpiasCollectionJob:
+    collection = subscription.collection
+    fields = {
+        "plant": subscription.plant,
+        "connection": subscription.connection,
+        "configuration": subscription.plant.current_configuration,
+        "connection_revision": subscription.connection.revision,
+    }
+    return EpiasCollectionJob(
+        subscription=subscription,
+        source_kind=collection.source_kind,
+        target_date=day,
+        scheduled_for=at,
+        available_at=at,
+        provider_plant={"id": collection.provider_plant_id, "eic": collection.eic},
+        **(fields | values),
+    )
+
+
+def _known_day(job: EpiasCollectionJob, day: date, at: datetime) -> EpiasSnapshot:
+    return EpiasSnapshot(
+        job=job,
+        attempt=1,
+        connection=job.connection,
+        configuration=job.configuration,
+        target_date=day,
+        source_kind=job.source_kind,
+        provider_plant=job.provider_plant,
+        collected_at=at,
+        available_at=at,
+        raw_payload={},
+        readings=[],
+        content_sha256="0" * 64,
+        complete=True,
+    )
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
+def test_the_live_work_question_costs_no_more_with_400_readings_waiting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    at = QUIET_AT
+    _, subscription = _subscribed_meter(monkeypatch, at)
     waiting = []
     for age in range(2, 402):
         day = at.date() - age * DAY
-        period, _, receipt, _ = _seed_edition_with_receipt(collection, day, acquired_at=at - HOUR)
-        MeterPeriod.objects.filter(pk=period.pk).update(latest_receipt=receipt)
-        waiting.append(
-            EpiasCollectionJob(
-                plant=plant,
-                connection=connection,
-                subscription=subscription,
-                configuration=plant.current_configuration,
-                connection_revision=connection.revision,
-                source_kind=collection.source_kind,
-                target_date=day,
-                scheduled_for=at,
-                available_at=at,
-                receipt=receipt,
-                provider_plant=identity,
-            )
+        period, _, receipt, _ = _seed_edition_with_receipt(
+            subscription.collection, day, acquired_at=at - HOUR
         )
+        MeterPeriod.objects.filter(pk=period.pk).update(latest_receipt=receipt)
+        waiting.append(_reading_job(subscription, at, day, receipt=receipt))
 
     def statements() -> int:
         with captured_statements() as asked:
@@ -1421,24 +1460,7 @@ def test_the_live_work_question_costs_no_more_with_400_readings_waiting(
     assert statements() == alone
 
     # Readings of days already known may be corrections; only the newest of them are judged.
-    EpiasSnapshot.objects.bulk_create(
-        EpiasSnapshot(
-            job=job,
-            attempt=1,
-            connection=connection,
-            configuration=plant.current_configuration,
-            target_date=job.target_date,
-            source_kind=job.source_kind,
-            provider_plant=identity,
-            collected_at=at,
-            available_at=at,
-            raw_payload={},
-            readings=[],
-            content_sha256="0" * 64,
-            complete=True,
-        )
-        for job in waiting
-    )
+    EpiasSnapshot.objects.bulk_create(_known_day(job, job.target_date, at) for job in waiting)
     judged: list[date] = []
 
     def classify(
@@ -1449,6 +1471,242 @@ def test_the_live_work_question_costs_no_more_with_400_readings_waiting(
 
     assert not live_work_open(at, classify=classify)
     assert judged == [job.target_date for job in waiting[:READINGS_JUDGED]]
+
+
+def _awaited_check(period: MeterPeriod, at: datetime, **values: Any) -> MeterRequirement:
+    return MeterRequirement.objects.create(
+        period=period,
+        check_key=uuid4().hex,
+        reason=CheckReason.INITIAL,
+        background=True,
+        scheduled_for=at,
+        available_at=at,
+        **values,
+    )
+
+
+@pytest.mark.django_db
+def test_only_arrived_readings_of_yesterday_or_a_known_day_are_judged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    at = QUIET_AT
+    # Only this source answers for several days at once.
+    system, subscription = _subscribed_meter(monkeypatch, at, EpiasSourceKind.SETTLEMENT_INJECTION)
+    plant, collection = subscription.plant, subscription.collection
+    connection, configuration = subscription.connection, plant.current_configuration
+    assert configuration is not None
+    neighbour = second_plant(system, monkeypatch)
+    yesterday = at.astimezone(TIMEZONE).date() - DAY
+    old = yesterday - 40 * DAY
+
+    def known(day: date, **values: Any) -> None:
+        source = _reading_job(subscription, at, day, status="succeeded", **values)
+        source.save()
+        _known_day(source, day, at).save()
+
+    def known_before_the_configuration_changed() -> None:
+        known(old)
+        newer = PlantConfiguration.objects.get(pk=configuration.pk)
+        newer.pk, newer.revision, newer._state.adding = None, configuration.revision + 1, True
+        newer.save()
+        Plant.objects.filter(pk=plant.pk).update(current_configuration=newer)
+        plant.current_configuration = newer
+
+    def known_before_the_code_was_replaced() -> None:
+        known(old)
+        connection.revision += 1
+        connection.save()
+
+    def known_at_the_neighbour() -> None:
+        linked = EpiasConnection.objects.create(
+            plant=neighbour, provider_plant_id=702, eic="40X000000000002P", name="Neighbour"
+        )
+        known(
+            old,
+            plant=neighbour,
+            connection=linked,
+            configuration=neighbour.current_configuration,
+        )
+
+    days: dict[str, tuple[bool, date, date, Callable[[], None]]] = {
+        "yesterday": (True, yesterday, yesterday, lambda: None),
+        "a month that ends yesterday": (True, yesterday - 29 * DAY, yesterday, lambda: None),
+        "an unknown day": (False, old, old, lambda: None),
+        "a known day": (True, old, old, lambda: known(old)),
+        "the day after a known one": (False, old, old, lambda: known(old - DAY)),
+        "a month with a known day": (True, old - 9 * DAY, old + 9 * DAY, lambda: known(old)),
+        "before a new configuration": (True, old, old, known_before_the_configuration_changed),
+        "before a new code": (True, old, old, known_before_the_code_was_replaced),
+        "known at another plant": (False, old, old, known_at_the_neighbour),
+    }
+
+    def awaited(first: date, last: date) -> dict[str, Any]:
+        period = MeterPeriod.objects.create(
+            collection=collection, period_start=first, period_end=last
+        )
+        return {"requirement": _awaited_check(period, at)}
+
+    def given_up(first: date, last: date) -> dict[str, Any]:
+        reading = awaited(first, last)
+        MeterRequirement.objects.update(status="superseded")
+        return reading
+
+    def arrives(check: MeterRequirement) -> dict[str, Any]:
+        # An active subscription would get a job here, beside the one that `judged` makes.
+        MeterSubscription.objects.update(active=False)
+        seed_completed_meter_history([check], now=at - HOUR)
+        MeterSubscription.objects.update(active=True)
+        check.refresh_from_db()
+        return {"requirement": check, "receipt": check.receipt}
+
+    def answered(first: date, last: date) -> dict[str, Any]:
+        return arrives(awaited(first, last)["requirement"])
+
+    def asked_again(first: date, last: date) -> dict[str, Any]:
+        reading = answered(first, last)
+        _awaited_check(reading["requirement"].period, at, generation=5)
+        return reading
+
+    def answered_again(first: date, last: date) -> dict[str, Any]:
+        reading = answered(first, last)
+        arrives(_awaited_check(reading["requirement"].period, at, generation=5))
+        return reading
+
+    def held(first: date, last: date) -> dict[str, Any]:
+        reading = answered(first, last)
+        MeterRequirement.objects.update(status="superseded")
+        return {"receipt": reading["receipt"]}
+
+    def held_and_replaced(first: date, last: date) -> dict[str, Any]:
+        reading = held(first, last)
+        MeterPeriod.objects.update(latest_receipt=None)
+        return reading
+
+    def withdrawn(first: date, last: date) -> dict[str, Any]:
+        reading = answered(first, last)
+        edition = reading["receipt"].edition
+        MeterWithdrawal.objects.create(
+            edition=edition,
+            starts_at=edition.period_start,
+            ends_at=edition.period_end,
+            notice_reference="notice",
+            notice_sha256="0" * 64,
+            reason="wrong",
+            effective_at=at - HOUR,
+            recorded_by=system.admin,
+        )
+        return reading
+
+    readings: dict[Callable[[date, date], dict[str, Any]], bool] = {
+        awaited: False,
+        given_up: False,
+        answered: True,
+        asked_again: True,
+        answered_again: False,
+        withdrawn: False,
+        held: True,
+        held_and_replaced: False,
+    }
+
+    def judged(first: date, last: date, reading: dict[str, Any]) -> bool:
+        waiting = _reading_job(
+            subscription, at, first, period_end_day=last if last != first else None, **reading
+        )
+        waiting.save()
+        seen: list[int] = []
+
+        def classify(
+            jobs: Sequence[EpiasCollectionJob], _now: datetime
+        ) -> dict[int, ProjectionPriority]:
+            seen.extend(job.pk for job in jobs)
+            return {job.pk: ProjectionPriority(foreground=True, deadline=None) for job in jobs}
+
+        assert live_work_open(at, classify=classify) == bool(seen)
+        assert seen in ([], [waiting.pk])
+        return bool(seen)
+
+    answers, expected = {}, {}
+    for name, (urgent, first, last, know) in days.items():
+        for wait, current in readings.items():
+            with transaction.atomic():
+                know()
+                answers[name, wait.__name__] = judged(first, last, wait(first, last))
+                transaction.set_rollback(True)
+            plant.current_configuration = configuration
+            connection.refresh_from_db()
+            expected[name, wait.__name__] = urgent and current
+    assert answers == expected
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("planner", ["", "nestloop", "hashjoin", "indexscan, bitmapscan"])
+def test_the_live_work_question_looks_nothing_up_for_readings_that_have_not_arrived(
+    monkeypatch: pytest.MonkeyPatch, planner: str
+) -> None:
+    at = QUIET_AT
+    _, subscription = _subscribed_meter(monkeypatch, at)
+    days = [at.date() - age * DAY for age in range(2, 3002)]
+    periods = MeterPeriod.objects.bulk_create(
+        MeterPeriod(collection=subscription.collection, period_start=day, period_end=day)
+        for day in days
+    )
+    checks = MeterRequirement.objects.bulk_create(
+        MeterRequirement(
+            period=period,
+            check_key="initial",
+            reason=CheckReason.INITIAL,
+            background=True,
+            scheduled_for=at,
+            available_at=at,
+        )
+        for period in periods
+    )
+    known = _reading_job(subscription, at, days[0], status="succeeded")
+    known.save()
+    EpiasSnapshot.objects.bulk_create(_known_day(known, day, at) for day in days)
+    EpiasCollectionJob.objects.bulk_create(
+        _reading_job(subscription, at, day, requirement=check)
+        for day, check in zip(days, checks, strict=True)
+    )
+    arrived = days[:3]
+    seed_completed_meter_history(checks[:3], now=at - HOUR)
+
+    question: list[tuple[str, Any]] = []
+    judged: list[date] = []
+
+    def remember(
+        execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
+    ) -> Any:
+        if "metering_epiassnapshot" in sql:
+            question.append((sql, params))
+        return execute(sql, params, many, context)
+
+    def classify(
+        jobs: Sequence[EpiasCollectionJob], _now: datetime
+    ) -> dict[int, ProjectionPriority]:
+        judged.extend(job.target_date for job in jobs)
+        return {job.pk: ProjectionPriority(foreground=False, deadline=None) for job in jobs}
+
+    with database.execute_wrapper(remember):
+        assert not live_work_open(at, classify=classify)
+    assert judged == arrived
+
+    [(sql, params)] = question
+    with database.cursor() as cursor:
+        cursor.execute("ANALYZE")
+        for method in filter(None, planner.split(", ")):
+            cursor.execute(f"SET LOCAL enable_{method} = off")
+        cursor.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", params)
+        [[[plan]]] = cursor.fetchall()
+
+    def looked_up(node: dict[str, Any]) -> Iterator[int]:
+        if node.get("Parent Relationship") == "SubPlan":
+            yield node["Actual Loops"]
+        for child in node.get("Plans", ()):
+            yield from looked_up(child)
+
+    # One look for a newer answer and one for the known days, for each reading that arrived.
+    assert sum(looked_up(plan["Plan"])) == 2 * len(arrived)
 
 
 @pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
