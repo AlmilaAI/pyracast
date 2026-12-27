@@ -24,10 +24,7 @@ EVIDENCE_BLOCKER_EN = (
     "Record the licence or connection evidence you checked, "
     "or verify the plant's market code before approval."
 )
-EVIDENCE_BLOCKER_TR = (
-    "Onaylamadan önce incelediğiniz lisans veya bağlant\u0131 belgesini kaydedin "
-    "ya da santralin piyasa kodunu doğrulay\u0131n."
-)
+ASKS_FOR_DOCUMENT = 'name="checked_document-reference"'
 
 
 def _declare_regime_via_api(
@@ -64,7 +61,7 @@ def test_approve_region_requires_verified_market_code_keyword_argument() -> None
         call(system.admin, system.region.pk, None, NOW, True)
 
 
-def test_declared_plant_without_verified_code_needs_evidence_then_approves_with_same_hash() -> None:
+def test_declared_plant_without_verified_code_is_approved_only_with_a_document() -> None:
     system = make_system()
     plant = submitted_plant(system)
     _declare_regime_via_api(system.member, system.tenant.pk, system.region.pk, plant.pk)
@@ -83,34 +80,34 @@ def test_declared_plant_without_verified_code_needs_evidence_then_approves_with_
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
     html_en = client.get(url, headers={"Accept-Language": "en"}).content.decode()
-    assert 'id="approve-hint"' in html_en
-    assert EVIDENCE_BLOCKER_EN in unescape(html_en)
-    assert 'value="approve" class="btn btn--primary" disabled' in html_en
+    assert ASKS_FOR_DOCUMENT in html_en
 
-    html_tr = client.get(url, headers={"Accept-Language": "tr"}).content.decode()
-    assert EVIDENCE_BLOCKER_TR in unescape(html_tr)
-
-    # Capture the approve form hidden fields BEFORE recording evidence.
     approve_fields = form_fields(html_en.encode(), "approve")
-    recorded = client.post(
+    alone = {
+        "action": "record_regime_evidence",
+        "regime_evidence-kind": "epdk_licence",
+        "regime_evidence-reference": "EÜ/12345-1/09876",
+        "regime_evidence-note": "Checked EPDK public registry",
+    }
+    # Before the approval a document is recorded only with it.
+    assert client.post(url, alone).status_code == 400
+    assert not plant.regime_evidence.exists()
+
+    approved = client.post(
         url,
         {
-            "action": "record_regime_evidence",
-            "regime_evidence-kind": "epdk_licence",
-            "regime_evidence-reference": "EÜ/12345-1/09876",
-            "regime_evidence-note": "Checked EPDK public registry",
+            **approve_fields,
+            "action": "approve",
+            "checked_document-kind": "epdk_licence",
+            "checked_document-reference": "EÜ/12345-1/09876",
         },
     )
-    assert recorded.status_code == 302
-
-    # Page now enables approve and shows recorded evidence.
-    after_html = client.get(url, headers={"Accept-Language": "en"}).content.decode()
-    assert 'id="approve-hint"' not in after_html
-    assert "EÜ/12345-1/09876" in after_html
-
-    # Submitting the PRE-EVIDENCE approve snapshot succeeds (evidence is outside fingerprint_of).
-    approved = client.post(url, {**approve_fields, "action": "approve"})
     assert approved.status_code == 302
+    after_html = client.get(url, headers={"Accept-Language": "en"}).content.decode()
+    assert ASKS_FOR_DOCUMENT not in after_html
+    assert "EÜ/12345-1/09876" in after_html
+    assert client.post(url, alone).status_code == 302
+    assert plant.regime_evidence.count() == 2
     region = Region.objects.get(pk=system.region.pk)
     assert region.status == RegionStatus.APPROVED
 
@@ -141,7 +138,7 @@ def test_verified_market_code_approves_without_evidence_while_held_refuses() -> 
     client, _ = verified_admin()
     url_proposed = reverse("admin:workspace_plant", args=(system_proposed.region.pk,))
     html_proposed = client.get(url_proposed).content.decode()
-    assert 'id="approve-hint"' not in html_proposed
+    assert ASKS_FOR_DOCUMENT not in html_proposed
     fields_proposed = form_fields(html_proposed.encode(), "approve")
     res_proposed = client.post(url_proposed, {**fields_proposed, "action": "approve"})
     assert res_proposed.status_code == 302
@@ -167,7 +164,7 @@ def test_verified_market_code_approves_without_evidence_while_held_refuses() -> 
     )
     url_connected = reverse("admin:workspace_plant", args=(system_connected.region.pk,))
     html_connected = client.get(url_connected).content.decode()
-    assert 'id="approve-hint"' not in html_connected
+    assert ASKS_FOR_DOCUMENT not in html_connected
     fields_connected = form_fields(html_connected.encode(), "approve")
     res_connected = client.post(url_connected, {**fields_connected, "action": "approve"})
     assert res_connected.status_code == 302
@@ -190,11 +187,11 @@ def test_verified_market_code_approves_without_evidence_while_held_refuses() -> 
     )
     url_held = reverse("admin:workspace_plant", args=(system_held.region.pk,))
     html_held = client.get(url_held).content.decode()
-    assert 'id="approve-hint"' in html_held
-    assert EVIDENCE_BLOCKER_EN in unescape(html_held)
+    assert ASKS_FOR_DOCUMENT in html_held
     fields_held = form_fields(html_held.encode(), "approve")
     res_held = client.post(url_held, {**fields_held, "action": "approve"})
     assert res_held.status_code == 400
+    assert EVIDENCE_BLOCKER_EN in unescape(res_held.content.decode())
     assert Region.objects.get(pk=system_held.region.pk).status == RegionStatus.PENDING
 
 
@@ -248,19 +245,11 @@ def test_documentary_approval_without_a_code_records_no_market_exemption() -> No
     url = reverse("admin:workspace_plant", args=(plant.region_id,))
     page = client.get(url)
     seen = form_fields(page.content, "approve")
-    assert (
-        client.post(
-            url,
-            {
-                "action": "record_regime_evidence",
-                "regime_evidence-kind": "epdk_licence",
-                "regime_evidence-reference": "North document",
-                "regime_evidence-note": "Checked",
-            },
-        ).status_code
-        == 302
-    )
-    assert client.post(url, {**seen, "action": "approve"}).status_code == 302
+    document = {
+        "checked_document-kind": "epdk_licence",
+        "checked_document-reference": "North document",
+    }
+    assert client.post(url, {**seen, **document, "action": "approve"}).status_code == 302
     assert AuditEvent.objects.get(
         region=system.region, action=AuditAction.REGION_APPROVED
     ).details == {

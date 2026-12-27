@@ -1,6 +1,5 @@
 import re
 from datetime import timedelta
-from html import unescape
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -273,7 +272,7 @@ def test_site_free_page_refuses_approval_after_the_plant_changes(
     assert 'value="approve"' not in html
 
 
-def test_site_free_declared_plant_held_by_missing_evidence_shows_hint_and_weather_estimate(
+def test_site_free_declared_plant_asks_for_the_document_and_shows_the_weather_estimate(
     site_free: SiteFree,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -305,12 +304,7 @@ def test_site_free_declared_plant_held_by_missing_evidence_shows_hint_and_weathe
 
     url = plant_url(site_free.region)
     html = get_html(site_free.client, url, "en")
-    assert 'id="approve-hint"' in html
-    assert (
-        "Record the licence or connection evidence you checked, "
-        "or verify the plant's market code before approval."
-    ) in unescape(html)
-    assert 'value="approve" class="btn btn--primary" disabled' in html
+    assert 'name="checked_document-reference"' in html
     assert 'id="weather-approval-estimate"' in html
 
     # Direct POST to approve is refused while evidence is missing.
@@ -318,22 +312,15 @@ def test_site_free_declared_plant_held_by_missing_evidence_shows_hint_and_weathe
     assert blocked.status_code == 400
     assert Region.objects.get(pk=site_free.region.pk).status == "pending"
 
-    # Recording evidence via console enables Approve and allows approval with the same snapshot.
-    approve_data = {**form_fields(html.encode(), "approve"), "action": "approve"}
-    recorded = site_free.client.post(
+    approved = site_free.client.post(
         url,
         {
-            "action": "record_regime_evidence",
-            "regime_evidence-kind": "call_letter_or_connection",
-            "regime_evidence-reference": "CM-2026-42",
-            "regime_evidence-note": "",
+            **form_fields(html.encode(), "approve"),
+            "action": "approve",
+            "checked_document-kind": "call_letter_or_connection",
+            "checked_document-reference": "CM-2026-42",
         },
     )
-    assert recorded.status_code == 302
-    after_html = get_html(site_free.client, url, "en")
-    assert 'id="approve-hint"' not in after_html
-    assert 'value="approve" class="btn btn--primary" disabled' not in after_html
-    approved = site_free.client.post(url, approve_data)
     assert approved.status_code == 302
     assert Region.objects.get(pk=site_free.region.pk).status == "approved"
 

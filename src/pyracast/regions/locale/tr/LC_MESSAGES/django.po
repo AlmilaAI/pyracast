@@ -3770,6 +3770,10 @@ msgctxt "support visit count"
 msgid "None"
 msgstr "Yok"
 
+msgid ""
+"None with a verified email address. The approval email would reach nobody."
+msgstr "E-postasını doğrulamış yönetici yok. Onay postası kimseye gitmez."
+
 msgid "Not approved"
 msgstr "Onaylanmadı"
 
@@ -5525,6 +5529,9 @@ msgstr "Katalogda ara"
 msgid "Search workspaces"
 msgstr "Çalışma alanı ara"
 
+msgid "See on the satellite map"
+msgstr "Uydu haritasında gör"
+
 msgid ""
 "Select a basis only when you have verified how the market plan measures "
 "energy."
@@ -6141,6 +6148,9 @@ msgstr ""
 
 msgid "The directory no longer matches the meter."
 msgstr "Dizin artık sayaçla eşleşmiyor."
+
+msgid "The document you checked"
+msgstr "İncelediğiniz belge"
 
 msgid "The draft was deleted."
 msgstr "Taslak silindi."

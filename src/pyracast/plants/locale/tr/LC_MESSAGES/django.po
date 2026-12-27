@@ -227,7 +227,7 @@ msgid "Distribution"
 msgstr "Dağıtım"
 
 msgid "Document or registry reference"
-msgstr "Belge veya kayıt referansı"
+msgstr "Belge veya kayıt numarası"
 
 msgid "Does the plant hold a generation licence?"
 msgstr "Santralin üretim lisansı var mı?"
@@ -320,7 +320,7 @@ msgid "Enter one value per hour."
 msgstr "Her saat için bir değer girin."
 
 msgid "Enter the document or registry reference you checked."
-msgstr "İncelediğiniz belge veya kayıt referansını girin."
+msgstr "İncelediğiniz belge veya kayıt numarasını girin."
 
 msgid "Enter the inverter capacity; forecasts of the inverter output need it."
 msgstr ""

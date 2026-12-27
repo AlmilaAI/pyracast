@@ -266,7 +266,7 @@ class ReviewDecisionForm(forms.Form):
         )
 
 
-class RegimeEvidenceForm(forms.Form):
+class CheckedDocumentForm(forms.Form):
     kind = forms.ChoiceField(
         label=gettext_lazy("Evidence type"),
         choices=RegimeEvidenceKind.choices,
@@ -275,6 +275,9 @@ class RegimeEvidenceForm(forms.Form):
         max_length=120,
         label=gettext_lazy("Document or registry reference"),
     )
+
+
+class RegimeEvidenceForm(CheckedDocumentForm):
     note = forms.CharField(
         required=False,
         max_length=500,

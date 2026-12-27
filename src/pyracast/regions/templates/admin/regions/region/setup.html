@@ -18,10 +18,11 @@
   </dl>
 {% endblock %}
 {% block content %}
-  {% if action_form.errors or epias_form.errors or epias_version_form.errors or epias_propose_form.errors or facts_form.errors or regime_evidence_form.errors or grid_level_form.errors or delivery_form.errors or reset_form.errors %}
+  {% if action_form.errors or checked_document_form.errors or epias_form.errors or epias_version_form.errors or epias_propose_form.errors or facts_form.errors or regime_evidence_form.errors or grid_level_form.errors or delivery_form.errors or reset_form.errors %}
     <section class="notice notice--error" role="alert" tabindex="-1" data-error-summary aria-labelledby="errors-title">
       <h2 id="errors-title">{% translate "Review the changes" %}</h2>
       {% if action_form.errors %}{% include "admin/workspace/form_errors.html" with form=action_form %}{% endif %}
+      {% if checked_document_form.errors %}{% include "admin/workspace/form_errors.html" with form=checked_document_form %}{% endif %}
       {% if facts_form.errors %}
         {% if forecast_details %}{% include "admin/workspace/form_errors.html" with form=facts_form %}
         {% else %}{% include "admin/workspace/form_errors.html" with form=facts_form hide_field_links=True %}{% endif %}
@@ -87,7 +88,7 @@
   <section class="panel" aria-labelledby="details-title">
     <div class="panel-head"><h2 id="details-title">{% translate "Plant" %}</h2>{% if can_edit_plant %}<a class="btn btn--quiet" href="{% url 'admin:workspace_plant_details' region.pk %}">{% translate "Edit plant" %}</a>{% endif %}</div>
     <dl class="facts">
-      <div><dt>{% translate "Location" %}</dt><dd>{{ region.name }} · {{ region.latitude }}°, {{ region.longitude }}°</dd></div>
+      <div><dt>{% translate "Location" %}</dt><dd>{{ region.name }} · {% include "admin/regions/region/map_link.html" with latitude=region.latitude longitude=region.longitude %}</dd></div>
       <div><dt>{% translate "Time zone" %}</dt><dd>{{ region.timezone }}</dd></div>
     </dl>
     {% for plant, record, submitted in declarations %}
@@ -97,7 +98,7 @@
           <div><dt>{% translate "Meter point" %}</dt><dd>{{ record.get_measurement_basis_display }}</dd></div>
           <div><dt>{% translate "Production start date" %}</dt><dd>{{ record.production_start|date:"j F Y" }}</dd></div>
           {% if submitted %}
-            <div><dt>{% translate "Submitted by" %}</dt><dd>{{ record.submitted_by.username }} · <time datetime="{{ record.created_at|date:'c' }}">{{ record.created_at|date:"j M Y, H:i" }}</time></dd></div>
+            <div><dt>{% translate "Submitted by" %}</dt><dd>{% firstof record.submitted_by.email record.submitted_by.username %} · <time datetime="{{ record.created_at|date:'c' }}">{{ record.created_at|date:"j M Y, H:i" }}</time></dd></div>
             <div><dt>{% translate "Last changed" %}</dt><dd><time datetime="{{ record.updated_at|date:'c' }}">{{ record.updated_at|date:"j M Y, H:i" }}</time></dd></div>
           {% else %}
             <div><dt>{% translate "Saved" %}</dt><dd><time datetime="{{ record.created_at|date:'c' }}">{{ record.created_at|date:"j M Y, H:i" }}</time></dd></div>
@@ -170,7 +171,7 @@
     {% else %}
       <p class="empty">{% translate "No documentary evidence recorded yet." %}</p>
     {% endif %}
-    <details class="disclosure"{% if regime_evidence_form.errors %} open{% endif %}>
+    {% if region.status == "approved" %}<details class="disclosure"{% if regime_evidence_form.errors %} open{% endif %}>
       <summary>{% translate "Record evidence" %}</summary>
       <form method="post" class="form">
         {% csrf_token %}
@@ -182,7 +183,7 @@
         </div>
         <div class="form-actions"><button type="submit" class="btn btn--quiet">{% translate "Save evidence" %}</button></div>
       </form>
-    </details>
+    </details>{% endif %}
   </section>
   {% endif %}
 
@@ -243,7 +244,7 @@
         {% for change in location_changes %}
           <li class="row row--block">
             <dl class="facts">
-              <div><dt>{% translate "Requested location" %}</dt><dd>{{ change.latitude }}°, {{ change.longitude }}°</dd></div>
+              <div><dt>{% translate "Requested location" %}</dt><dd>{% include "admin/regions/region/map_link.html" with latitude=change.latitude longitude=change.longitude %}</dd></div>
               <div><dt>{% translate "Requested by" %}</dt><dd>{{ change.requested_by|default:_("Unknown") }} · <time datetime="{{ change.created_at|date:'c' }}">{{ change.created_at|date:"j M Y, H:i" }}</time></dd></div>
               <div><dt>{% translate "Based on revision" %}</dt><dd>{{ change.base_revision }}</dd></div>
               <div><dt>{% translate "Distance of the move" %}</dt><dd>{{ change.distance_km|floatformat:1 }} km</dd></div>
@@ -425,12 +426,8 @@
           <p class="row-meta" id="weather-approval-estimate">{{ weather_approval.notice }}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</p>
         {% endif %}
         {% if production.approval_market_code or production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
-        <form method="post" class="form-actions">
-          {% csrf_token %}
-          {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}
-          <button type="submit" name="action" value="approve" class="btn btn--primary"{% if not can_approve %} disabled{% endif %}{% if approval_descriptions %} aria-describedby="{{ approval_descriptions }}"{% endif %}>{% translate "Approve plant" %}</button>
-        </form>
-        {% if approval_refusal %}<p class="row-meta" id="approve-hint">{{ approval_refusal }}</p>{% endif %}
+        {% translate "Approve plant" as button %}
+        {% include "admin/regions/region/approval_form.html" %}
       {% endif %}
       {% if region.status == "pending" %}
         <details class="disclosure">

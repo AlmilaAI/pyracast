@@ -568,7 +568,7 @@ def test_layout_change_after_review_opens_refuses_approval() -> None:
     assert status_of(system.region) == RegionStatus.PENDING
 
 
-def test_regime_edit_refuses_console_approval_while_recording_evidence_preserves_hash() -> None:
+def test_regime_edit_refuses_console_approval_until_it_is_taken_back() -> None:
     from datetime import timedelta
 
     system = make_system()
@@ -593,21 +593,11 @@ def test_regime_edit_refuses_console_approval_while_recording_evidence_preserves
     assert created.status_code == 200, created.content
 
     admin_client, _ = verified_admin()
-    seen_before_evidence = page_actions(admin_client, system.region)
-
-    # Recording evidence does NOT invalidate the declaration hash.
-    recorded = admin_client.post(
-        plant_url(system.region),
-        {
-            "action": "record_regime_evidence",
-            "regime_evidence-kind": "epdk_licence",
-            "regime_evidence-reference": "EÜ/555-1/001",
-            "regime_evidence-note": "",
-        },
-    )
-    assert recorded.status_code == 302
-    seen_after_evidence = page_actions(admin_client, system.region)
-    assert seen_after_evidence["declaration"] == seen_before_evidence["declaration"]
+    seen = page_actions(admin_client, system.region) | {
+        "action": "approve",
+        "checked_document-kind": "epdk_licence",
+        "checked_document-reference": "EÜ/555-1/001",
+    }
 
     # Editing regime after the review page opened refuses approval with DECLARATION_CHANGED.
     edited = member_client.post(
@@ -623,14 +613,12 @@ def test_regime_edit_refuses_console_approval_while_recording_evidence_preserves
         content_type="application/json",
     )
     assert edited.status_code == 200, edited.content
-    refused = admin_client.post(
-        plant_url(system.region), {**seen_before_evidence, "action": "approve"}
-    )
+    refused = admin_client.post(plant_url(system.region), seen)
     assert refused.status_code == 400
     assert DECLARATION_CHANGED in refused.content.decode()
     assert status_of(system.region) == RegionStatus.PENDING
 
-    # Editing back restores exact hash and approves with the original pre-evidence snapshot.
+    # Editing back restores exact hash and approves with the original snapshot.
     reverted = member_client.post(
         regime_url,
         {
@@ -644,9 +632,7 @@ def test_regime_edit_refuses_console_approval_while_recording_evidence_preserves
         content_type="application/json",
     )
     assert reverted.status_code == 200, reverted.content
-    approved = admin_client.post(
-        plant_url(system.region), {**seen_before_evidence, "action": "approve"}
-    )
+    approved = admin_client.post(plant_url(system.region), seen)
     assert approved.status_code == 302
     assert status_of(system.region) == RegionStatus.APPROVED
 
