@@ -47,9 +47,10 @@ from pyracast.shared_correction.version import (
 )
 from pyracast.solar import daylight_window, forecast_cutoff
 
-from .assemble import HistoryCoverageRefusal, HistoryThresholds, horizons, slot_day
+from .assemble import HistoryCoverageRefusal, HistoryThresholds
 from .calculation import Calculation, recorded_calculation
 from .computed_day import ComputedDay, RefusedDay
+from .gate import horizons, slot_day
 from .inputs import Prepared, WeatherSite
 from .payloads import day_diagnostics, figures
 

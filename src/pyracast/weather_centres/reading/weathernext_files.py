@@ -120,9 +120,12 @@ def box_cell(latitude: float, longitude: float) -> tuple[int, int] | None:
     return None
 
 
-def _publication(run: Run, written: datetime | None, now: datetime) -> datetime | None:
+def _publication(
+    run: Run, written: datetime | None, now: datetime, *, day: date | None = None
+) -> datetime | None:
     if written is None:
-        if now >= last_use(run):
+        cutoff = last_use(run) if day is None else datetime.combine(run.day, time(), UTC)
+        if now >= cutoff:
             raise unreadable()
     elif not run.starts_at <= written <= now:
         raise unreadable()
@@ -160,7 +163,7 @@ def read_weathernext_files(
     sizes, written = [], []
     for hour, path in enumerate(paths):
         sizes.append(_packed_bytes(objects, path, size))
-        written.append(_publication(run, objects.generation(path), _now(UTC)))
+        written.append(_publication(run, objects.generation(path), _now(UTC), day=day))
         if hour == 0:
             _check_note(objects, folder)
     published = (

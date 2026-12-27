@@ -15,7 +15,7 @@ from pyracast.plants.present_version import at_the_morning
 from pyracast.regions.review import update_start
 from pyracast.update_clock import morning_of
 
-from .assemble import morning_day_over
+from .gate import morning_day_over
 from .inputs import latest_site_facts, site_epoch_facts_queryset
 from .models import MethodSlotJob, SlotStatus
 

@@ -73,3 +73,18 @@ def test_the_corrections_of_a_later_round_learn_what_the_mornings_read() -> None
     assert morning_reference(later) == morning_reference(morning) == morning
     # Until then a morning had references at several times.
     assert morning_reference(later - day) == later - day
+
+
+def test_every_minute_belongs_to_the_last_morning_across_month_and_year() -> None:
+    from pyracast.method_forecasts.refresh import refresh_paused
+    from pyracast.update_clock import is_refresh_slot
+
+    for today in (date(2027, 1, 1), date(2028, 3, 1)):
+        midnight = datetime.combine(today, time.min, ZoneInfo("Europe/Istanbul"))
+        morning = datetime.combine(today, time(5, 40), UTC)
+        for minute in range(-1, 1441):
+            at = midnight + timedelta(minutes=minute)
+            expected = morning if minute >= 520 else morning - timedelta(days=1)
+            assert morning_reference(at) == expected
+            assert is_refresh_slot(at) == (not 520 <= minute < 560)
+            assert refresh_paused(at) == (505 <= minute <= 560 or 725 <= minute < 745)

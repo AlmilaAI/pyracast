@@ -49,10 +49,12 @@ from pyracast.plants.models import (
 )
 from pyracast.stored_data import DamagedStoredDataError
 
-from .assemble import canonical_json, slot_day
+from .assemble import canonical_json
+from .gate import slot_day
 from .inputs import (
     RecordedCall,
     meter_window,
+    meter_window_end,
     pinned_ids,
     pins_reads,
     recorded_call,
@@ -472,9 +474,9 @@ def recorded_meter_window_end(
     zone: str,
 ) -> datetime:
     max_meter_end, _ = local_day_bounds(min(target_days), zone)
-    slot_start, slot_end = local_day_bounds(slot_day(reference_at, zone), zone)
-    raw_known = inputs.get("meter_known_by")
-    window_end = slot_start if isinstance(raw_known, str) else slot_end
+    window_end = meter_window_end(
+        reference_at, zone, has_meter_cutoff=isinstance(inputs.get("meter_known_by"), str)
+    )
     return min(max_meter_end, window_end)
 
 

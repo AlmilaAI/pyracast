@@ -5,7 +5,6 @@ from datetime import datetime, timedelta
 from functools import partial, reduce
 from operator import or_
 from typing import TypedDict
-from zoneinfo import ZoneInfo
 
 from django.db import close_old_connections, transaction
 from django.db.models import Case, Count, Exists, OuterRef, Q, QuerySet, When
@@ -28,7 +27,6 @@ from pyracast.background.failures import (
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import MorningOpportunity, MorningOpportunityStatus
-from pyracast.local_time import local_day_bounds
 from pyracast.plants.layout import (
     layout_filters,
     with_latest_capacity_id,
@@ -54,15 +52,13 @@ from pyracast.regions.customer_order import (
 from pyracast.regions.models import Region, RegionStatus, approved_at_current_revision
 from pyracast.update_clock import (
     QUALIFIED_ZONES,
-    ROUND_PROTECT_AFTER,
     grid_passed,
     morning_of,
     window_checks,
 )
 
-from .assemble import slot_day
 from .fetching import COMPLETE, LATE, RunOutcome
-from .gate import gate_run
+from .gate import gate_run, slot_day
 from .inputs import site_epoch_facts_queryset, valid_site_facts_queryset
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_schedule import pending_morning_opportunity_ids, schedule_morning_opportunities
@@ -119,15 +115,11 @@ def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
 
 def _schedule_refreshes(now: datetime) -> None:
     morning = morning_of(now)
-    day_ends = max(
-        local_day_bounds(morning.astimezone(ZoneInfo(zone)).date(), zone)[1]
-        for zone in QUALIFIED_ZONES
+    _supersede(
+        MethodSlotJob.objects.filter(morning_phase(), at_a_refresh_slot(), slot_at__lt=morning),
+        now,
     )
-    expired = Q(slot_at__lt=morning)
-    if now >= day_ends:
-        expired |= Q(slot_at__gt=morning, slot_at__lt=morning + timedelta(days=1))
-    _supersede(MethodSlotJob.objects.filter(morning_phase(), at_a_refresh_slot(), expired), now)
-    if now < morning + ROUND_PROTECT_AFTER or now >= day_ends or refresh_paused(now):
+    if refresh_paused(now):
         return
     due = due_refreshes(morning, now, exclude_plant_ids=DEFERRED.active(now))
     if not due:

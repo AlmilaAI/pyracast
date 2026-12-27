@@ -1,22 +1,18 @@
 # Runs of the weather centres
 
-The weather centres supply ICON, the ECMWF ensemble and its cloud layers, the Met Office global model,
-and WeatherNext. [The forecast method](../FORECAST_METHOD.md#versions) describes how their values are used.
+[The forecast method](../FORECAST_METHOD.md#versions) uses ICON, the ECMWF ensemble and cloud layers,
+the Met Office global model and WeatherNext.
 
 - The German ICON run often reaches its public store before the hosted service. A forecast
   [asks for it](hosted-weather.md#access-and-requests) after the paid service.
-- Each stored run can have several immutable parts. Clouds and WeatherNext add parts for newly approved
-  points, WeatherNext also of its hours of the day under way. The forecast reads the newest run that covers
-  its point and keeps the part it used for replay.
-- A run belongs to the day after its last look (`LAST_LOOK_UTC` in `src/pyracast/weather_centres/runs.py`). One
-  that came later is kept with its time: its own day reads it from then on, while later days learn from the
-  run that morning had, as the corrections did. An unreachable road is asked again after other old runs
-  had their turn.
-- The job has no row and no lease: the run that is not kept yet is the work, so a lost message is sent again.
-  `collect_centre_run` reads one run at a time, the day ahead first, then the days a forecast looks back for
-  similar hours. History continues while reads store runs, boxes or gaps. Live runs get the next turn. Reads yield
-  to the update window except for the midnight Met Office run, which waits on one road until the
-  last look. The evening run stands in until then.
+- Clouds and WeatherNext add immutable parts for newly approved points. The forecast selects
+  the newest eligible run covering its point and pins the lowest-numbered usable part for replay.
+- A run belongs to the day after its last look (`LAST_LOOK_UTC` in `src/pyracast/weather_centres/runs.py`).
+  Late runs can renew that day. Later forecasts learn from the run available that morning.
+- Missing runs remain eligible after a lost message. `collect_centre_run` reads one at a time.
+  Live runs precede history. An unreachable source waits its turn. History continues while reads
+  store runs, boxes or gaps. Reads yield to updates except for midnight Met Office, which waits
+  on one road until the last look. The evening run stands in until then.
 - Each reading of files is a process of its own at the lowest priority, with limits of time and memory
   (`src/pyracast/weather_centres/reading`), since damaged bytes can crash a decoder.
 - Compare hourly decision accuracy across model upgrades. [ECMWF cycle history](https://www.ecmwf.int/en/forecasts/documentation-and-support/changes-ecmwf-model), [Met Office notices](https://datahub.metoffice.gov.uk/support/changes-and-updates).
@@ -33,12 +29,18 @@ and WeatherNext. [The forecast method](../FORECAST_METHOD.md#versions) describes
   a gap. Earlier archive days known to have been backfilled are skipped. The public copy has no guaranteed
   retention. The collector keeps a packed Türkiye box and cuts new points from it. For
   past days it collects the dawn run, with the evening run as reserve.
+- Ask Google for WeatherNext from +6 h 40 min. At 00 UTC read tomorrow first, then today
+  at points supplied by those files. Yesterday's 18 UTC also renews today. Read until the
+  last daylight plan deadline. Each worker tries a rejected renewal point three times before
+  recording a gap. Track each target day separately.
+- The 06 and 12 UTC runs renew tomorrow, even across midnight. Only 12 UTC also supplies
+  the following day for correction history.
 - The hosted WeatherNext service is the live reserve (paid first, free host when paid is closed).
   It holds its newest run and its note must name the wanted run before and after the answer. Values
   at shared points must differ from other runs of that day. Receipts limit hosted readings and leave
-  the public road open. Refreshes for tomorrow and next morning's forecast for today can read the
-  midnight run, leaving refused locations as gaps and out of correction history.
-- The public cloud store has a rolling archive. Older named cloud runs are read in one request for
+  the public road open. The midnight run stays out of correction history.
+- Ask for 12 UTC clouds from +5 h 30 min. Every layer needs hourly values through +57 h.
+  The public cloud store has a rolling archive. Older named cloud runs are read in one request for
   missing active points (paid first, free host when paid is closed) under its history allowance. A
   receipt that may have been sent guards against duplicate charges after a restart. The archive
   supplies initialisation time; publication time is receipt time.

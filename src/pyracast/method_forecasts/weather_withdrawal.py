@@ -44,8 +44,8 @@ from pyracast.plants.models import (
 from pyracast.regions.models import Region
 from pyracast.regions.review import update_start
 
-from .assemble import CoverageIndex, daylight_starts, horizons, hours_on
-from .gate import history_candidates
+from .assemble import CoverageIndex, daylight_starts, hours_on
+from .gate import history_candidates, horizons
 from .inputs import recorded_call, site_epoch_facts_queryset
 from .operator import (
     _select_facts_source,
