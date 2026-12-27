@@ -286,7 +286,11 @@ export async function checkRenderedPages(
                 for (const m of html.matchAll(
                     /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi,
                 )) {
-                    if (m[1]) ldBlocks.push(JSON.parse(m[1]));
+                    if (!m[1]) continue;
+                    const data = JSON.parse(m[1]);
+                    ldBlocks.push(data);
+                    if (Array.isArray(data?.["@graph"]))
+                        ldBlocks.push(...data["@graph"]);
                 }
             } catch (err) {
                 out.push(

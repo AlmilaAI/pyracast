@@ -18,5 +18,13 @@ export const instrumentRules: Readonly<
         ...kupstCalculatorRuleIds,
         ...Object.values(gateRuleIds),
     ],
-    "kgup-instrument": Object.values(gateRuleIds),
+    "kgup-instrument": [
+        ...imbalanceCalculatorRuleIds,
+        ...kupstCalculatorRuleIds,
+        ...Object.values(gateRuleIds),
+        "market.dayAheadMaxDelay",
+        "dbp.reportWindow",
+        "dbp.plantThreshold",
+        "dbp.portfolioThreshold",
+    ],
 };
