@@ -621,6 +621,61 @@ export function OpenLossCheck({
             });
         }
     }
+    async function refused(
+        error: unknown,
+        row: OutageRow,
+        target: CheckTarget,
+        action: string,
+        retryError?: CheckFailure,
+    ) {
+        if (liftedInPlace(error)) {
+            setActivity(idle);
+            return;
+        }
+        const conflicted = staleVersion(error, row.id);
+        if (
+            conflicted ||
+            (error instanceof ApiError &&
+                error.status === 400 &&
+                error.code === "incident_closed")
+        ) {
+            try {
+                await onChanged();
+            } catch {
+                // Refresh errors surface on the page resource.
+            }
+            setActivity({
+                kind: "idle",
+                updated: {
+                    rowId: row.id,
+                    outage: row,
+                    fromAnswer: !!conflicted,
+                },
+            });
+            return;
+        }
+        if (
+            error instanceof ApiError &&
+            (error.status === 403 || error.status === 404)
+        ) {
+            setActivity(idle);
+            void onChanged().catch(() => {});
+            return;
+        }
+        if (error instanceof UnconfirmedError) void onChanged().catch(() => {});
+        setActivity({
+            kind: "check_failed",
+            failure: {
+                ...target,
+                text:
+                    error instanceof UnconfirmedError
+                        ? t("unconfirmed", { action })
+                        : message(error),
+                attempt: (retryError?.attempt ?? 0) + 1,
+            },
+        });
+    }
+
     async function verify(row: OutageRow, question: OpenLossQuestion) {
         if (!direct) return;
         const target: CheckTarget = {
@@ -645,55 +700,13 @@ export function OpenLossCheck({
                 },
             );
         } catch (error) {
-            if (liftedInPlace(error)) {
-                setActivity(idle);
-                return;
-            }
-            const conflicted = staleVersion(error, row.id);
-            if (
-                conflicted ||
-                (error instanceof ApiError &&
-                    error.status === 400 &&
-                    error.code === "incident_closed")
-            ) {
-                try {
-                    await onChanged();
-                } catch {
-                    // Refresh errors surface on the page resource.
-                }
-                setActivity({
-                    kind: "idle",
-                    updated: {
-                        rowId: row.id,
-                        outage: row,
-                        fromAnswer: !!conflicted,
-                    },
-                });
-                return;
-            }
-            if (
-                error instanceof ApiError &&
-                (error.status === 403 || error.status === 404)
-            ) {
-                setActivity(idle);
-                void onChanged().catch(() => {});
-                return;
-            }
-            if (error instanceof UnconfirmedError)
-                void onChanged().catch(() => {});
-            setActivity({
-                kind: "check_failed",
-                failure: {
-                    ...target,
-                    text:
-                        error instanceof UnconfirmedError
-                            ? t("unconfirmed", {
-                                  action: t(stillLabel(row, question)),
-                              })
-                            : message(error),
-                    attempt: (retryError?.attempt ?? 0) + 1,
-                },
-            });
+            await refused(
+                error,
+                row,
+                target,
+                t(stillLabel(row, question)),
+                retryError,
+            );
             return;
         }
         const nextAskOn = saved.open_loss_next_ask_on;
@@ -763,52 +776,7 @@ export function OpenLossCheck({
                 });
                 return;
             }
-            if (liftedInPlace(error)) {
-                setActivity(idle);
-                return;
-            }
-            if (
-                staleVersion(error, row.id) ||
-                (error instanceof ApiError &&
-                    error.status === 400 &&
-                    error.code === "incident_closed")
-            ) {
-                try {
-                    await onChanged();
-                } catch {
-                    // Refresh errors surface on the page resource.
-                }
-                setActivity({
-                    kind: "idle",
-                    updated: {
-                        rowId: row.id,
-                        outage: row,
-                        fromAnswer: true,
-                    },
-                });
-                return;
-            }
-            if (
-                error instanceof ApiError &&
-                (error.status === 403 || error.status === 404)
-            ) {
-                setActivity(idle);
-                void onChanged().catch(() => {});
-                return;
-            }
-            if (error instanceof UnconfirmedError)
-                void onChanged().catch(() => {});
-            setActivity({
-                kind: "check_failed",
-                failure: {
-                    ...target,
-                    text:
-                        error instanceof UnconfirmedError
-                            ? t("unconfirmed", { action: t("allReturned") })
-                            : message(error),
-                    attempt: (retryError?.attempt ?? 0) + 1,
-                },
-            });
+            await refused(error, row, target, t("allReturned"), retryError);
         }
     }
 

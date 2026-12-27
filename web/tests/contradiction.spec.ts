@@ -34,11 +34,13 @@ async function mountSite(
         language = "tr",
         effect = "stations_out",
         stationsOutTogether = 4,
+        largeUpdate = false,
     }: {
         role?: Role;
         language?: "tr" | "en";
         effect?: Effect;
         stationsOutTogether?: number;
+        largeUpdate?: boolean;
     } = {},
 ) {
     await page.clock.setFixedTime(new Date("2026-12-25T08:00:00Z")); // 25 Dec 11:00 Istanbul
@@ -195,6 +197,17 @@ async function mountSite(
             return route.fulfill({ json: currentRow() });
         }
         if (url.pathname.endsWith("/resolve/")) {
+            if (largeUpdate && !body.confirm_large_update)
+                return route.fulfill({
+                    status: 409,
+                    json: {
+                        code: "outage_update_confirmation_required",
+                        message: "Confirmation required.",
+                        changed_days: 40,
+                        first_date: "2026-11-15",
+                        last_date: "2026-12-25",
+                    },
+                });
             if (Array.isArray(body.stations_back)) {
                 const back = new Set(body.stations_back as number[]);
                 state.stationsOut = state.stationsOut.filter(
@@ -291,9 +304,7 @@ test("admin sees contradiction on forecast, outages and plant list and answers H
     });
 });
 
-test("Hepsi resolves all stations in one click and Hiçbiri dismisses contradiction", async ({
-    page,
-}) => {
+test("Hepsi resolves all stations in one click", async ({ page }) => {
     const stateAll = await mountSite(page, { role: "admin", language: "tr" });
     await page.goto(OUTAGES_PATH);
     await expect(
@@ -317,8 +328,26 @@ test("Hepsi resolves all stations in one click and Hiçbiri dismisses contradict
         },
     ]);
     expect(stateAll.writes[0]?.body.stations_back).toBeUndefined();
+});
 
-    // Fresh mount for "Hiçbiri".
+test("Hepsi asks first when many forecast days change", async ({ page }) => {
+    const state = await mountSite(page, { largeUpdate: true });
+    await page.goto(OUTAGES_PATH);
+    const all = page.getByRole("button", { name: "Hepsi", exact: true });
+    await all.click();
+    await expect(page.getByText(/40/)).toBeVisible();
+    await all.first().click();
+    await expect(
+        page.locator("p").filter({
+            hasText: "İnverter arızası: Kaydedildi.",
+        }),
+    ).toBeVisible();
+    expect(
+        state.writes.map((write) => write.body.confirm_large_update),
+    ).toEqual([undefined, true]);
+});
+
+test("Hiçbiri dismisses the contradiction", async ({ page }) => {
     const stateNone = await mountSite(page, { role: "admin", language: "tr" });
     await page.goto(FORECAST_PATH);
     const section = page.getByRole("region", {
@@ -343,9 +372,7 @@ test("Hepsi resolves all stations in one click and Hiçbiri dismisses contradict
     ]);
 });
 
-test("panel-only loss asks without station choices and viewer only proposes return", async ({
-    page,
-}) => {
+test("panel-only loss asks without station choices", async ({ page }) => {
     await mountSite(page, {
         role: "admin",
         language: "tr",
@@ -368,8 +395,11 @@ test("panel-only loss asks without station choices and viewer only proposes retu
     await expect(
         section.getByRole("button", { name: "İstasyon seç", exact: true }),
     ).toHaveCount(0);
+});
 
-    // Viewer sees the contradiction observation and only proposes a return.
+test("a viewer sees the contradiction and only proposes a return", async ({
+    page,
+}) => {
     await mountSite(page, {
         role: "viewer",
         language: "tr",
