@@ -24,10 +24,7 @@ EVIDENCE_BLOCKER_EN = (
     "Record the licence or connection evidence you checked, "
     "or verify the plant's market code before approval."
 )
-EVIDENCE_BLOCKER_TR = (
-    "Onaylamadan önce incelediğiniz lisans veya bağlant\u0131 belgesini kaydedin "
-    "ya da santralin piyasa kodunu doğrulay\u0131n."
-)
+ASKS_FOR_DOCUMENT = 'name="checked_document-reference"'
 
 
 def _declare_regime_via_api(
@@ -83,12 +80,7 @@ def test_declared_plant_without_verified_code_needs_evidence_then_approves_with_
     client, _ = verified_admin()
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
     html_en = client.get(url, headers={"Accept-Language": "en"}).content.decode()
-    assert 'id="approve-hint"' in html_en
-    assert EVIDENCE_BLOCKER_EN in unescape(html_en)
-    assert 'value="approve" class="btn btn--primary" disabled' in html_en
-
-    html_tr = client.get(url, headers={"Accept-Language": "tr"}).content.decode()
-    assert EVIDENCE_BLOCKER_TR in unescape(html_tr)
+    assert ASKS_FOR_DOCUMENT in html_en
 
     # Capture the approve form hidden fields BEFORE recording evidence.
     approve_fields = form_fields(html_en.encode(), "approve")
@@ -105,7 +97,7 @@ def test_declared_plant_without_verified_code_needs_evidence_then_approves_with_
 
     # Page now enables approve and shows recorded evidence.
     after_html = client.get(url, headers={"Accept-Language": "en"}).content.decode()
-    assert 'id="approve-hint"' not in after_html
+    assert ASKS_FOR_DOCUMENT not in after_html
     assert "EÜ/12345-1/09876" in after_html
 
     # Submitting the PRE-EVIDENCE approve snapshot succeeds (evidence is outside fingerprint_of).
@@ -141,7 +133,7 @@ def test_verified_market_code_approves_without_evidence_while_held_refuses() -> 
     client, _ = verified_admin()
     url_proposed = reverse("admin:workspace_plant", args=(system_proposed.region.pk,))
     html_proposed = client.get(url_proposed).content.decode()
-    assert 'id="approve-hint"' not in html_proposed
+    assert ASKS_FOR_DOCUMENT not in html_proposed
     fields_proposed = form_fields(html_proposed.encode(), "approve")
     res_proposed = client.post(url_proposed, {**fields_proposed, "action": "approve"})
     assert res_proposed.status_code == 302
@@ -167,7 +159,7 @@ def test_verified_market_code_approves_without_evidence_while_held_refuses() -> 
     )
     url_connected = reverse("admin:workspace_plant", args=(system_connected.region.pk,))
     html_connected = client.get(url_connected).content.decode()
-    assert 'id="approve-hint"' not in html_connected
+    assert ASKS_FOR_DOCUMENT not in html_connected
     fields_connected = form_fields(html_connected.encode(), "approve")
     res_connected = client.post(url_connected, {**fields_connected, "action": "approve"})
     assert res_connected.status_code == 302
@@ -190,11 +182,11 @@ def test_verified_market_code_approves_without_evidence_while_held_refuses() -> 
     )
     url_held = reverse("admin:workspace_plant", args=(system_held.region.pk,))
     html_held = client.get(url_held).content.decode()
-    assert 'id="approve-hint"' in html_held
-    assert EVIDENCE_BLOCKER_EN in unescape(html_held)
+    assert ASKS_FOR_DOCUMENT in html_held
     fields_held = form_fields(html_held.encode(), "approve")
     res_held = client.post(url_held, {**fields_held, "action": "approve"})
     assert res_held.status_code == 400
+    assert EVIDENCE_BLOCKER_EN in unescape(res_held.content.decode())
     assert Region.objects.get(pk=system_held.region.pk).status == RegionStatus.PENDING
 
 

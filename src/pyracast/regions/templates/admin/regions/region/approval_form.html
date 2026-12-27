@@ -1,0 +1,25 @@
+{% load i18n %}
+<dl class="facts">
+  <div>
+    <dt>{% translate "Workspace administrator" %}</dt>
+    <dd>{% if administrator %}{% if administrator.get_full_name %}{{ administrator.get_full_name }} · {% endif %}<a href="mailto:{{ administrator.email|urlencode:"@" }}">{{ administrator.email }}</a>{% else %}{% translate "None with a verified email address. The approval email would reach nobody." %}{% endif %}</dd>
+  </div>
+  <div>
+    <dt>{% translate "Location" %}</dt>
+    <dd>{% translate "See on the satellite map" as map_text %}{% include "admin/regions/region/map_link.html" with latitude=region.latitude longitude=region.longitude text=map_text %}</dd>
+  </div>
+</dl>
+<form method="post" class="form">
+  {% csrf_token %}
+  {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}
+  {% if checked_document_form %}
+    <fieldset class="group">
+      <legend>{% translate "The document you checked" %}</legend>
+      <div class="field-grid">
+        {% include "admin/workspace/field.html" with field=checked_document_form.kind %}
+        {% include "admin/workspace/field.html" with field=checked_document_form.reference %}
+      </div>
+    </fieldset>
+  {% endif %}
+  <div class="form-actions"><button type="submit" name="action" value="approve" class="btn btn--primary"{% if approval_descriptions %} aria-describedby="{{ approval_descriptions }}"{% endif %}>{{ button }}</button></div>
+</form>

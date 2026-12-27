@@ -302,7 +302,16 @@ def test_differs_in_each_fact_shows_only_the_diff_and_preserves_firms_figures(
 
     if not reconcile:
         # Unverified code still requires documentary evidence before approval.
-        assert 'value="approve" class="btn btn--primary" disabled' in html
+        assert 'name="checked_document-reference"' in html
+        fields = form_fields(resp.content, "approve") | {
+            "action": "approve",
+            "checked_document-kind": "epdk_licence",
+            "checked_document-reference": "EÜ/1-1/1",
+        }
+        assert client.post(url, fields).status_code == 302
+        region.refresh_from_db()
+        assert region.status == RegionStatus.APPROVED
+        assert plant.regime_evidence.get().reference == "EÜ/1-1/1"
         return
 
     # Approving preserves the firm's own submitted values and audits the diff.

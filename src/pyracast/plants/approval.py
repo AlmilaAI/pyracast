@@ -39,7 +39,12 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import activate_submitted_plants, set_region_metering
 from pyracast.plants.parameters import declaration, without_negative_zero
-from pyracast.plants.regime import plant_regime, regime_details, with_latest_regime
+from pyracast.plants.regime import (
+    plant_regime,
+    record_regime_evidence,
+    regime_details,
+    with_latest_regime,
+)
 from pyracast.regions.audit import OPTIONAL_MARKET_CODE_EVIDENCE, record_audit
 from pyracast.regions.models import (
     AuditAction,
@@ -132,6 +137,12 @@ class ReviewSnapshot:
     revision: int
     declaration: str | None = None
     public_record: str | None = None
+
+
+@dataclass(frozen=True)
+class CheckedDocument:
+    kind: str
+    reference: str
 
 
 type Declarations = list[tuple[Plant, PlantSubmission | PlantConfiguration | None]]
@@ -285,10 +296,12 @@ def approve_region(
     other_workspaces: int = 0,
     epias_card_state: EpiasCardState = "",
     pending_replacement: dict[str, str] | None = None,
+    checked_document: CheckedDocument | None = None,
     on_approved: ApprovalHook,
     on_before_approve: Callable[[Declarations], None] | None = None,
 ) -> bool:
-    """Whether the approval changed the plant; False for a plant approved at this location."""
+    """Whether the approval changed the plant; False for a plant approved at this location.
+    The checked document is recorded with the approval or, like it, not at all."""
     require_platform_admin(actor)
     market_code = None if verified_market_code is False else verified_market_code
     if market_code is not None and not isinstance(market_code, ReviewedMarketCode):
@@ -332,6 +345,13 @@ def approve_region(
             and seen.public_record != current_record
         ):
             raise ConflictError(ErrorCode.CONFLICT, PUBLIC_RECORD_CHANGED)
+        if checked_document is not None and plant_id is not None:
+            record_regime_evidence(
+                actor,
+                plant_id,
+                kind=checked_document.kind,
+                reference=checked_document.reference,
+            )
         if regime_evidence_missing(
             [plant.pk for plant, _ in records],
             verified_market_code=market_code is not None,

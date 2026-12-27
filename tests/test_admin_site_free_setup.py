@@ -1,6 +1,5 @@
 import re
 from datetime import timedelta
-from html import unescape
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -305,12 +304,7 @@ def test_site_free_declared_plant_held_by_missing_evidence_shows_hint_and_weathe
 
     url = plant_url(site_free.region)
     html = get_html(site_free.client, url, "en")
-    assert 'id="approve-hint"' in html
-    assert (
-        "Record the licence or connection evidence you checked, "
-        "or verify the plant's market code before approval."
-    ) in unescape(html)
-    assert 'value="approve" class="btn btn--primary" disabled' in html
+    assert 'name="checked_document-reference"' in html
     assert 'id="weather-approval-estimate"' in html
 
     # Direct POST to approve is refused while evidence is missing.
@@ -331,8 +325,7 @@ def test_site_free_declared_plant_held_by_missing_evidence_shows_hint_and_weathe
     )
     assert recorded.status_code == 302
     after_html = get_html(site_free.client, url, "en")
-    assert 'id="approve-hint"' not in after_html
-    assert 'value="approve" class="btn btn--primary" disabled' not in after_html
+    assert 'name="checked_document-reference"' not in after_html
     approved = site_free.client.post(url, approve_data)
     assert approved.status_code == 302
     assert Region.objects.get(pk=site_free.region.pk).status == "approved"
