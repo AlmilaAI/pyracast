@@ -21,13 +21,13 @@ from pyracast.method_forecasts.grid_cells import get_grid_change_detail
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.operator import store_facts
 from pyracast.method_forecasts.retrospective import Slot, computable_period, requested_slots
-from pyracast.method_forecasts.scheduler import regions_missing_tomorrow
+from pyracast.method_forecasts.scheduler import regions_missing_tomorrow, silent_models
 from pyracast.orchestration.delivery_health import Window, check, delivery_health, listed
 from pyracast.orchestration.dispatcher import record_dispatch_phase
 from pyracast.orchestration.models import DispatcherPhase
 from pyracast.plants.models import MethodIssueOrigin, Plant, PlantMethodFacts
 from pyracast.regions.models import Region
-from pyracast.update_clock import in_update_window
+from pyracast.update_clock import catch_up_checks, check_deadline, in_update_window
 from tests.support.api import verified_admin
 from tests.support.delivery_health import answering_broker, health_count, weather_issue
 from tests.support.domain import System
@@ -544,6 +544,70 @@ def test_unreadable_weather_changes_mornings_at_the_last_check(
     end = REFERENCE + timedelta(minutes=10)
     assert health_count("weather_unreadable", end - timedelta(seconds=1)) == 1
     assert health_count("weather_unreadable", end) == 0
+
+
+def silent_icon(plant: Plant, mornings: int = 3) -> list[MethodSlotJob]:
+    """Mornings, the newest first, whose every look found all models but one."""
+    jobs = [pending_slot(plant, REFERENCE - timedelta(days=back)) for back in range(mornings)]
+    outcomes = dict.fromkeys(Member, RunOutcome.COMPLETE)
+    for job in jobs:
+        for minutes, icon in ((0, RunOutcome.EMPTY), (225, RunOutcome.REFUSED)):
+            run_check(job, minutes, outcomes | {Member.ICON_GLOBAL: icon})
+    return jobs
+
+
+def test_a_model_without_a_run_on_three_mornings_alarms_once_their_looks_are_over(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    silent_icon(plant)
+    over = check_deadline(REFERENCE, catch_up_checks(REFERENCE)[-1])
+
+    assert health_count("weather_model_silent", over - timedelta(seconds=1)) == 0
+    assert delivery_health(over).alarms["weather_model_silent"] == 1
+    assert silent_models(over) == {system.region.pk: (Member.ICON_GLOBAL,)}
+
+
+@pytest.mark.parametrize("outcome", [RunOutcome.COMPLETE, RunOutcome.HELD])
+@pytest.mark.parametrize(
+    ("back", "minutes"),
+    [
+        (2, 225),  # a catch-up of the first morning, long after its email
+        (0, 5 * 60),  # a renewal after the looks of the last
+    ],
+)
+def test_a_late_run_of_a_model_ends_its_silence(
+    monkeypatch: pytest.MonkeyPatch, outcome: RunOutcome, back: int, minutes: int
+) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    run_check(silent_icon(plant)[back], minutes + 1, {Member.ICON_GLOBAL: outcome})
+
+    assert health_count("weather_model_silent", REFERENCE + timedelta(hours=6)) == 0
+
+
+def test_two_mornings_without_a_model_are_no_silence(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    silent_icon(plant, mornings=2)
+
+    assert health_count("weather_model_silent", REFERENCE + timedelta(hours=6)) == 0
+
+
+def test_the_console_names_the_silent_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant = neutral_plant(monkeypatch)
+    enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
+    silent_icon(plant)
+    at = REFERENCE + timedelta(hours=6)
+    healthy_at(system, at)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    client, _ = verified_admin()
+    answering_broker(monkeypatch)
+
+    page = client.get("/admin/plants/", {"issue": "weather_model_silent"})
+
+    assert "No weather for three mornings: icon_global" in page.content.decode()
 
 
 def test_unreadable_review_lists_each_model_and_keeps_a_bounded_query_count(

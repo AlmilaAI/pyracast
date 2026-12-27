@@ -26,6 +26,7 @@ from pyracast.method_forecasts.readiness import (
 from pyracast.method_forecasts.scheduler import (
     late_mornings,
     missing_tomorrow_reference,
+    silent_models,
     unreadable_weather,
 )
 from pyracast.method_forecasts.slots import failed_mornings
@@ -69,6 +70,15 @@ def unreadable_reasons(window: Window) -> dict[int, tuple[str, ...]]:
             if flag
         )
     return result
+
+
+def silent_model_reasons(window: Window) -> dict[int, tuple[str, ...]]:
+    return {
+        region_id: (
+            _("No weather for three mornings: %(models)s") % {"models": ", ".join(members)},
+        )
+        for region_id, members in silent_models(window.now).items()
+    }
 
 
 def _history_text(progress: HistoryProgress) -> str:
@@ -332,6 +342,7 @@ def silent_meter_reasons(window: Window) -> dict[int, tuple[str, ...]]:
 REASONS: Mapping[str, Callable[[Window], dict[int, tuple[str, ...]]]] = {
     "morning_weather_late": late_weather_reasons,
     "weather_unreadable": unreadable_reasons,
+    "weather_model_silent": silent_model_reasons,
     "plants_not_forecast_yet": not_forecast_yet_reasons,
     "tomorrow_missing": missing_tomorrow_reasons,
     "forecasts_stopped": stopped_forecast_reasons,

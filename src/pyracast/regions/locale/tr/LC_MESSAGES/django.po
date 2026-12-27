@@ -457,6 +457,13 @@ msgstr "Kendi cümleniz"
 msgid "A value cannot run past midnight in plant time."
 msgstr "Bir değer santral saatine göre gece yarısını aşamaz."
 
+msgid ""
+"A weather model has brought nothing for three mornings. Forecasts go on "
+"without it, a little less exact."
+msgstr ""
+"Bir hava modeli üç sabahtır veri getirmedi. Tahminler onsuz, biraz daha az "
+"isabetli sürüyor."
+
 msgid "AC"
 msgstr "AC"
 
@@ -3731,6 +3738,10 @@ msgstr ""
 
 msgid "No weather collection point needs attention."
 msgstr "Dikkat gerektiren hava verisi toplama noktası yok."
+
+#, python-format
+msgid "No weather for three mornings: %(models)s"
+msgstr "Üç sabahtır hava verisi gelmedi: %(models)s"
 
 msgid "No weather grid changes match these filters."
 msgstr "Bu filtrelere uyan hava ızgarası değişikliği yok."
@@ -7732,6 +7743,9 @@ msgstr "%(generation)s numaralı hava verisi olayı kapatıldı."
 
 msgid "Weather model"
 msgstr "Hava modeli"
+
+msgid "Weather model silent"
+msgstr "Hava modeli sessiz"
 
 msgid ""
 "Weather needs cannot be estimated, so approval is refused. Check the weather"

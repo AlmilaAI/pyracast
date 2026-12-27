@@ -2,7 +2,8 @@ import logging
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import partial
+from functools import partial, reduce
+from operator import or_
 from typing import TypedDict
 from zoneinfo import ZoneInfo
 
@@ -54,12 +55,13 @@ from pyracast.regions.models import Region, RegionStatus, approved_at_current_re
 from pyracast.update_clock import (
     QUALIFIED_ZONES,
     ROUND_PROTECT_AFTER,
+    grid_passed,
     morning_of,
     window_checks,
 )
 
 from .assemble import slot_day
-from .fetching import LATE, RunOutcome
+from .fetching import COMPLETE, LATE, RunOutcome
 from .gate import gate_run
 from .inputs import site_epoch_facts_queryset, valid_site_facts_queryset
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
@@ -84,6 +86,8 @@ REACH_OF_A_MORNING = timedelta(days=3)
 TOMORROW_DUE_AFTER = timedelta(minutes=20)
 LATE_MORNINGS_DAYS = 14
 LATE_MORNINGS_MINIMUM = 3
+# Two mornings in a row without a model have happened and passed by themselves.
+SILENT_MORNINGS = 3
 # A forward update and an access check share the queue with the morning's messages.
 OTHER_METHOD_MESSAGES = 2
 
@@ -319,6 +323,10 @@ def regions_with_broken_version(now: datetime) -> tuple[int, ...]:
     return tuple(sorted(broken))
 
 
+class RegionOfChecks(TypedDict):
+    job__plant__region_id: int
+
+
 class LateMorningCount(TypedDict):
     job__plant__region_id: int
     mornings: int
@@ -376,6 +384,53 @@ def late_mornings(now: datetime) -> dict[int, LateMornings]:
     return {
         region: LateMornings(count, tuple(member for member in Member if member in members[region]))
         for region, count in counts.items()
+    }
+
+
+def _silence_counts(member: Member, mornings: Collection[datetime]) -> dict[str, Count]:
+    asked = Q(runs__contains=[{"member": member.value}], job__slot_at__in=mornings)
+    whole = Q()
+    for outcome in COMPLETE:
+        whole |= Q(runs__contains=[{"member": member.value, "outcome": outcome.value}])
+    return {
+        f"asked_{member.value}": Count("job__slot_at", distinct=True, filter=asked),
+        f"whole_{member.value}": Count("pk", filter=whole),
+    }
+
+
+def _silences(now: datetime) -> QuerySet[MethodCheck, RegionOfChecks]:
+    """With a flag for each model: every one of the last mornings whose looks are over asked for
+    it, and it brought no whole run since the first. A late run or an evening's ends the silence."""
+    last = morning_of(now)
+    if not grid_passed(last, now):
+        last -= timedelta(days=1)
+    mornings = [last - timedelta(days=back) for back in range(SILENT_MORNINGS)]
+    counts: dict[str, Count] = {}
+    flags: dict[str, Q] = {}
+    for member in Member:
+        counts |= _silence_counts(member, mornings)
+        flags[member.value] = Q(
+            **{f"asked_{member.value}": SILENT_MORNINGS, f"whole_{member.value}": 0}
+        )
+    return (
+        _watched_checks(now)
+        .filter(job__slot_at__gte=mornings[-1])
+        .order_by()
+        .values("job__plant__region_id")
+        .annotate(**counts)
+        .annotate(**flags)
+        .filter(reduce(or_, (Q(**{name: True}) for name in flags)))
+    )
+
+
+def regions_with_a_silent_model(now: datetime) -> QuerySet[MethodCheck, int]:
+    return _silences(now).values_list("job__plant__region_id", flat=True)
+
+
+def silent_models(now: datetime) -> dict[int, tuple[Member, ...]]:
+    return {
+        region: tuple(member for member, silent in zip(Member, flags, strict=True) if silent)
+        for region, *flags in _silences(now).values_list("job__plant__region_id", *Member)
     }
 
 

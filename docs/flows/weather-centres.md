@@ -45,11 +45,10 @@ and WeatherNext. [The forecast method](../FORECAST_METHOD.md#versions) describes
 - A new location's past starts once the cloud and WeatherNext runs at that point have values or a recorded
   gap and its hosted weather history is ready. Two days after hosted history completes, the past proceeds
   with the values in hand. A later renewal can pick up more history. Tomorrow uses what is already held.
-- To stop a source, stop asking for it and take it out of the light sources in
-  `src/pyracast/weather_centres/reads.py`. Its number, migration and rows stay: code that does not know the source
+- To stop a source, stop asking for it. Its number, migration and rows stay: code that does not know the source
   of a stored row collects nothing. So never revert the code of the German ICON run: take
   `Road.DWD` out of `ROADS` (`src/pyracast/openmeteo/access.py`).
-- A failure leaves a warning in the log. The ensemble, the Met Office or WeatherNext, once it brought a run,
+- A failure leaves a warning in the log. Each source that the present version reads, once it brought a run,
   raises `weather_centre_silent` when none came in time for the last three days; for the ICON run the other
   roads stand in. Console Settings, under Weather history, names each source's last run and its days held,
   late and missing.
