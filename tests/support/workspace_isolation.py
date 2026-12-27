@@ -180,7 +180,7 @@ from tests.support.approvals import approve_region
 from tests.support.domain import NOW, address, labelled, make_system
 from tests.support.epias import TICKET
 from tests.support.hosted_weather import seed_hosted_runs
-from tests.support.market_prices import price_rows
+from tests.support.market_prices import direction_rows, marginal_price_rows, price_rows
 from tests.support.meter_periods import CODE, OTHER_CODE, job_for
 from tests.support.metering import shorten_meter_history
 from tests.support.method_issues import capacity_of, enrol_capacity, enroll
@@ -2991,6 +2991,10 @@ class Market:
         body = json.loads(request.content) if request.content else {}
         if endpoint == "mcp":
             return httpx.Response(200, json={"items": price_rows(body)})
+        if endpoint == "system-marginal-price":
+            return httpx.Response(200, json={"items": marginal_price_rows(body), "page": None})
+        if endpoint == "system-direction":
+            return httpx.Response(200, json={"items": direction_rows(body), "page": None})
         if self.plan_market is not None and endpoint not in (
             "powerplant-list",
             "injection-quantity-powerplant-list",

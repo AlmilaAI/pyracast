@@ -10,30 +10,57 @@ import httpx
 import pytest
 
 from pyracast.accounts.models import Tenant
-from pyracast.epias import AUTH_URL, DAY_AHEAD_URL, TIMEZONE, EpiasClient, EpiasError
+from pyracast.epias import (
+    AUTH_URL,
+    BALANCING_URL,
+    DAY_AHEAD_URL,
+    TIMEZONE,
+    EpiasClient,
+    EpiasError,
+)
 from pyracast.metering import official_schedules, period_store
+from pyracast.metering.directory_models import DirectoryRefresh
 from pyracast.metering.market_admission import grant, reserve
 from pyracast.metering.market_prices import (
     collect_market_price,
     day_ahead_prices,
+    system_directions,
+    system_marginal_prices,
     watch_market_prices,
 )
-from pyracast.metering.market_priority import PLAN, PRICE, due_requirements, leading
+from pyracast.metering.market_priority import (
+    DIRECTORY,
+    PLAN,
+    PRICE,
+    due_requirements,
+    leading,
+)
 from pyracast.metering.models import (
     MarketAccount,
     MarketPrice,
     MarketPriceFeed,
     OfficialScheduleJob,
+    OfficialScheduleSnapshot,
     PriceSeries,
+    SystemDirection,
 )
 from pyracast.plants.models import PlantConfiguration
 from tests.support.delivery_health import health_count
 from tests.support.epias import PASSWORD, TICKET, USERNAME
-from tests.support.market_prices import price_row, price_rows
+from tests.support.market_prices import (
+    DIRECTIONS,
+    direction_row,
+    direction_rows,
+    marginal_price_row,
+    marginal_price_rows,
+    price_row,
+    price_rows,
+)
 from tests.support.meter_acquisition import install_store
 from tests.support.metering import connected, disconnect
 from tests.support.official_schedule_jobs import JobProvider, manual_mapping
 
+YESTERDAY = date(2026, 11, 8)
 TODAY = date(2026, 11, 9)
 TOMORROW = date(2026, 11, 10)
 PRODUCTION_START = date(2025, 10, 23)
@@ -44,32 +71,78 @@ def at(clock: str, day: date = TODAY) -> datetime:
 
 
 class Market:
-    """The transparency service, holding the days its final price list shows."""
+    """The transparency service, holding day-ahead prices, SMF and system directions."""
 
-    def __init__(self, published_through: date) -> None:
+    def __init__(self, published_through: date, *, balancing_through: date | None = None) -> None:
         self.published_through = published_through
+        self.balancing_through = balancing_through
         self.prices: dict[tuple[date, int], object] = {}
+        self.marginal_prices: dict[tuple[date, int], object] = {}
+        self.directions: dict[tuple[date, int], tuple[object, object]] = {}
         self.refusal: httpx.Response | None = None
+        self.marginal_refusal: httpx.Response | None = None
+        self.direction_refusal: httpx.Response | None = None
         self.edit: Callable[[list[dict[str, object]]], None] = lambda rows: None
+        self.marginal_edit: Callable[[list[dict[str, object]]], None] = lambda rows: None
+        self.direction_edit: Callable[[list[dict[str, object]]], None] = lambda rows: None
         self.asked: list[tuple[date, date]] = []
+        self.marginal_asked: list[tuple[date, date]] = []
+        self.direction_asked: list[tuple[date, date]] = []
+
+    def _balancing_limit(self) -> date:
+        return (
+            self.balancing_through if self.balancing_through is not None else self.published_through
+        )
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         if str(request.url) == AUTH_URL:
             return httpx.Response(201, text=TICKET)
-        assert str(request.url) == f"{DAY_AHEAD_URL}/mcp"
+        if request.headers.get("TGT") != TICKET:
+            return httpx.Response(401)
         body = json.loads(request.content)
         first, last = (datetime.fromisoformat(body[key]) for key in ("startDate", "endDate"))
         assert (first.time(), last.time()) == (time(0), time(0))
-        self.asked.append((first.date(), last.date()))
-        if self.refusal is not None:
-            return self.refusal
-        rows = price_rows(
-            body,
-            published_through=self.published_through,
-            price=lambda day, hour: self.prices.get((day, hour), 2500.5 + hour),
-        )
-        self.edit(rows)
-        return httpx.Response(200, json={"items": rows, "statistic": {"priceAvg": 1}})
+        if first.date() > last.date():
+            return httpx.Response(400)
+        url = str(request.url)
+        if url == f"{DAY_AHEAD_URL}/mcp":
+            self.asked.append((first.date(), last.date()))
+            if self.refusal is not None:
+                return self.refusal
+            rows = price_rows(
+                body,
+                published_through=self.published_through,
+                price=lambda day, hour: self.prices.get((day, hour), 2500.5 + hour),
+            )
+            self.edit(rows)
+            return httpx.Response(200, json={"items": rows, "statistic": {"priceAvg": 1}})
+        if url == f"{BALANCING_URL}/system-marginal-price":
+            self.marginal_asked.append((first.date(), last.date()))
+            if (refusal := self.marginal_refusal or self.refusal) is not None:
+                return refusal
+            rows = marginal_price_rows(
+                body,
+                published_through=self._balancing_limit(),
+                price=lambda day, hour: self.marginal_prices.get((day, hour), 2800.25 + hour),
+            )
+            self.marginal_edit(rows)
+            return httpx.Response(
+                200, json={"items": rows, "page": None, "statistics": {"smpAvg": 1}}
+            )
+        if url == f"{BALANCING_URL}/system-direction":
+            self.direction_asked.append((first.date(), last.date()))
+            if (refusal := self.direction_refusal or self.refusal) is not None:
+                return refusal
+            rows = direction_rows(
+                body,
+                published_through=self._balancing_limit(),
+                direction=lambda day, hour: self.directions.get(
+                    (day, hour), DIRECTIONS[("short", "balanced", "surplus")[hour % 3]]
+                ),
+            )
+            self.direction_edit(rows)
+            return httpx.Response(200, json={"items": rows, "page": None})
+        return httpx.Response(404)
 
     def client(self) -> EpiasClient:
         return EpiasClient(
@@ -86,6 +159,15 @@ class Market:
             return None
         return collect_market_price(work[1], now=moment, client=self.client())
 
+    def visit_all(self, moment: datetime) -> list[bool]:
+        """Run every due price turn at `moment`."""
+        outcomes: list[bool] = []
+        while (outcome := self.visit(moment)) is not None:
+            outcomes.append(outcome)
+            if not outcome:
+                break
+        return outcomes
+
 
 @pytest.fixture
 def plant_connected(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -96,6 +178,14 @@ def plant_connected(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def values(day: date, known_at: datetime | None = None) -> list[Decimal]:
     return [row.price for row in day_ahead_prices(day, known_at=known_at)]
+
+
+def smf_values(day: date, known_at: datetime | None = None) -> list[Decimal]:
+    return [row.price for row in system_marginal_prices(day, known_at=known_at)]
+
+
+def direction_values(day: date, known_at: datetime | None = None) -> list[str]:
+    return [row.direction for row in system_directions(day, known_at=known_at)]
 
 
 def missing_prices(moment: datetime) -> int:
@@ -112,7 +202,8 @@ def test_tomorrow_is_collected_once_the_provisional_prices_are_final() -> None:
     assert market.asked == [(TODAY, TOMORROW)]
     assert len(values(TODAY)) == 24
     assert day_ahead_prices(TOMORROW) == ()
-
+    # SMF takes the next turn without affecting day-ahead retry cadence.
+    assert market.visit(at("14:03")) is True
     assert market.visit(at("14:06")) is None
     market.published_through = TOMORROW
     assert market.visit(at("14:08")) is True
@@ -208,6 +299,7 @@ def test_a_refused_request_is_asked_again_only_after_an_hour() -> None:
     market = Market(published_through=TOMORROW)
     market.refusal = httpx.Response(400)
     assert market.visit(at("14:02")) is False
+    assert market.visit(at("14:02")) is False
 
     market.refusal = None
     assert market.visit(at("15:01")) is None
@@ -232,7 +324,7 @@ def test_a_refused_request_does_not_delay_the_next_final_prices() -> None:
 def test_a_repeated_message_sends_nothing() -> None:
     market = Market(published_through=TOMORROW)
     assert market.visit(at("14:02")) is True
-    feed = MarketPriceFeed.objects.get()
+    feed = MarketPriceFeed.objects.get(series=PriceSeries.DAY_AHEAD)
     assert not collect_market_price(feed.pk, now=at("14:03"), client=market.client())
     assert len(market.asked) == 1
 
@@ -297,7 +389,7 @@ def test_history_reaches_the_first_production_day_and_then_rests() -> None:
     ]
     assert market.asked[-1][0] == PRODUCTION_START
     days = (TOMORROW - PRODUCTION_START).days + 1
-    assert MarketPrice.objects.count() == days * 24
+    assert MarketPrice.objects.filter(series=PriceSeries.DAY_AHEAD).count() == days * 24
     assert market.visit(at("19:00")) is None
     market.published_through += timedelta(days=1)
     assert market.visit(at("14:02", TOMORROW)) is True
@@ -307,6 +399,7 @@ def test_history_reaches_the_first_production_day_and_then_rests() -> None:
 @pytest.mark.usefixtures("plant_connected")
 def test_a_failed_history_read_waits_an_hour() -> None:
     market = Market(published_through=TOMORROW)
+    assert market.visit(at("14:02")) is True
     assert market.visit(at("14:02")) is True
     market.refusal = httpx.Response(500)
     assert market.visit(at("14:03")) is False
@@ -320,6 +413,7 @@ def test_a_failed_history_read_waits_an_hour() -> None:
 @pytest.mark.usefixtures("plant_connected")
 def test_a_failed_history_read_does_not_delay_the_next_final_prices() -> None:
     market = Market(published_through=TODAY)
+    assert market.visit(at("13:29")) is True
     assert market.visit(at("13:29")) is True
     market.refusal = httpx.Response(500)
     assert market.visit(at("13:30")) is False
@@ -361,6 +455,7 @@ def test_history_does_not_ask_for_days_before_the_market_opened() -> None:
     PlantConfiguration.objects.update(production_start=date(1990, 1, 1))
     market = Market(published_through=TOMORROW)
     assert market.visit(at("14:02")) is True
+    assert market.visit(at("14:02")) is True
     MarketPrice.objects.create(
         series=PriceSeries.DAY_AHEAD,
         starts_at=datetime(2011, 12, 20, tzinfo=TIMEZONE),
@@ -381,17 +476,22 @@ def test_waiting_meter_reads_give_way_to_tomorrow_but_not_to_history(
     connected(monkeypatch)
     moment = at("16:00")
     watch_market_prices(moment)
-    assert (reserve(moment) or ("",))[0] == PRICE
+    day_ahead_feed = MarketPriceFeed.objects.get(series=PriceSeries.DAY_AHEAD)
+    smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
+    assert reserve(moment) == (PRICE, day_ahead_feed.pk)
     market = Market(published_through=TOMORROW)
     assert collect_market_price(
-        MarketPriceFeed.objects.get().pk,
+        day_ahead_feed.pk,
         now=moment,
         client=market.client(),
     )
 
     later = moment + timedelta(minutes=1)
     assert due_requirements(later).filter(background=True).exists()
-    assert reserve(later) is None
+    # Daily SMF precedes the long background reading queue, then SMF history waits behind it too.
+    assert reserve(later) == (PRICE, smf_feed.pk)
+    assert collect_market_price(smf_feed.pk, now=later, client=market.client())
+    assert reserve(later + timedelta(minutes=1)) is None
 
 
 @pytest.mark.django_db(transaction=True)
@@ -402,6 +502,7 @@ def test_history_waits_for_customers_but_not_for_an_internal_workspace(
     monkeypatch.setattr(period_store, "store", None)
     monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
     market = Market(published_through=TOMORROW)
+    assert market.visit(at("14:02")) is True
     assert market.visit(at("14:02")) is True
     OfficialScheduleJob.objects.create(
         mapping=manual_mapping(system, plant),
@@ -442,7 +543,7 @@ def test_nothing_is_collected_without_a_connected_plant(monkeypatch: pytest.Monk
 @pytest.mark.usefixtures("plant_connected")
 def test_the_operator_sees_a_missing_day_from_15_00_until_it_is_collected() -> None:
     market = Market(published_through=TODAY)
-    assert market.visit(at("14:02")) is True
+    assert market.visit_all(at("14:02")) == [True, True]
     assert missing_prices(at("14:59")) == 0
     assert missing_prices(at("15:00")) == 1
 
@@ -452,7 +553,7 @@ def test_the_operator_sees_a_missing_day_from_15_00_until_it_is_collected() -> N
 
     market.published_through = TOMORROW + timedelta(days=1)
     market.edit = without_tomorrow
-    assert market.visit(at("14:02", TOMORROW)) is True
+    assert market.visit_all(at("14:02", TOMORROW)) == [True, True]
     assert missing_prices(at("15:00", TOMORROW)) == 1
 
     market.edit = lambda rows: None
@@ -465,14 +566,14 @@ def test_the_operator_sees_a_missing_day_from_15_00_until_it_is_collected() -> N
 def test_a_first_day_whose_prices_never_arrive_is_reported_before_plans_close() -> None:
     watch_market_prices(at("14:58"))
     assert missing_prices(at("15:00")) == 0
-    assert missing_prices(at("15:04")) == 1
+    assert missing_prices(at("15:04")) == len(PriceSeries)
 
 
 def regular_reads(market: Market, first: str, last: str) -> None:
     """One read in the first cycle after each wait of five minutes."""
     moment = at(first)
     while moment <= at(last):
-        assert market.visit(moment) is True
+        assert market.visit_all(moment)
         moment += timedelta(minutes=5, seconds=30)
 
 
@@ -603,3 +704,553 @@ def test_an_answer_outside_the_documented_shape_is_refused(
         read(payload)
     assert error.value.received
     assert error.value.call == "day_ahead_price"
+
+
+def read_smf(
+    payload: dict[str, Any],
+    first: date = YESTERDAY,
+    last: date = YESTERDAY,
+    bodies: list[dict[str, Any]] | None = None,
+) -> dict[date, Any]:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        assert str(request.url) == f"{BALANCING_URL}/system-marginal-price"
+        if bodies is not None:
+            bodies.append(json.loads(request.content))
+        return httpx.Response(200, json=payload)
+
+    with httpx.Client(transport=httpx.MockTransport(answer)) as http:
+        client = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        return client.system_marginal_prices(first, last)
+
+
+def read_direction(
+    payload: dict[str, Any],
+    first: date = YESTERDAY,
+    last: date = YESTERDAY,
+    bodies: list[dict[str, Any]] | None = None,
+) -> dict[date, Any]:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        assert str(request.url) == f"{BALANCING_URL}/system-direction"
+        if bodies is not None:
+            bodies.append(json.loads(request.content))
+        return httpx.Response(200, json=payload)
+
+    with httpx.Client(transport=httpx.MockTransport(answer)) as http:
+        client = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        return client.system_directions(first, last)
+
+
+def test_smf_and_direction_parsers_read_their_documented_shapes() -> None:
+    smf_bodies: list[dict[str, Any]] = []
+    smf_payload = {
+        "items": [marginal_price_row(YESTERDAY, hour, 2400 + hour / 4) for hour in range(24)],
+        "page": None,
+        "statistics": {"smpAvg": 2402.875},
+    }
+    prices = read_smf(smf_payload, YESTERDAY, YESTERDAY, smf_bodies)[YESTERDAY]
+    assert smf_bodies == [
+        {"startDate": "2026-11-08T00:00:00+03:00", "endDate": "2026-11-08T00:00:00+03:00"}
+    ]
+    assert [row.starts_at for row in prices] == [
+        datetime(2026, 11, 7, 21, tzinfo=UTC) + timedelta(hours=hour) for hour in range(24)
+    ]
+    assert prices[0].price == Decimal(2400)
+    assert prices[1].price == Decimal("2400.25")
+
+    dir_bodies: list[dict[str, Any]] = []
+    expected_dirs = ["short", "balanced", "surplus"] * 8
+    dir_payload = {
+        "items": [
+            direction_row(YESTERDAY, hour, *DIRECTIONS[name])
+            for hour, name in enumerate(expected_dirs)
+        ],
+        "page": None,
+    }
+    directions = read_direction(dir_payload, YESTERDAY, YESTERDAY, dir_bodies)[YESTERDAY]
+    assert dir_bodies == smf_bodies
+    assert [row.direction for row in directions] == expected_dirs
+
+
+@pytest.mark.parametrize(
+    ("payload", "code"),
+    [
+        ({"items": None, "page": None}, "invalid_epias_schema"),
+        (
+            {
+                "items": [marginal_price_row(YESTERDAY, 0, 1)],
+                "page": {"number": 1, "size": 1, "total": 24},
+            },
+            "invalid_epias_pagination",
+        ),
+        (
+            {
+                "items": [marginal_price_row(YESTERDAY, 0, 1)],
+                "page": {"number": 1, "size": 1, "total": True},
+            },
+            "invalid_epias_pagination",
+        ),
+        (
+            {"items": [{**marginal_price_row(YESTERDAY, 0, 1), "hour": "00:00"}], "page": None},
+            "invalid_epias_interval",
+        ),
+        (
+            {
+                "items": [
+                    {
+                        **marginal_price_row(YESTERDAY, 0, 1),
+                        "hour": f"{YESTERDAY}T01:00:00+03:00",
+                    }
+                ],
+                "page": None,
+            },
+            "invalid_epias_interval",
+        ),
+        ({"items": [marginal_price_row(TODAY, 0, 1)], "page": None}, "invalid_epias_interval"),
+        (
+            {"items": [marginal_price_row(YESTERDAY, 0, "2500")], "page": None},
+            "invalid_epias_price",
+        ),
+        ({"items": [marginal_price_row(YESTERDAY, 0, 1e9)], "page": None}, "invalid_epias_price"),
+        (
+            {
+                "items": [
+                    {"date": f"{YESTERDAY}T00:00:00+03:00", "hour": f"{YESTERDAY}T00:00:00+03:00"}
+                ],
+                "page": None,
+            },
+            "epias_response_changed",
+        ),
+    ],
+)
+def test_an_smf_answer_outside_the_documented_shape_is_refused(
+    payload: dict[str, Any], code: str
+) -> None:
+    with pytest.raises(EpiasError, match=code) as error:
+        read_smf(payload)
+    assert error.value.received
+    assert error.value.call == "system_marginal"
+
+
+@pytest.mark.parametrize(
+    ("payload", "code"),
+    [
+        ({"items": None, "page": None}, "invalid_epias_schema"),
+        (
+            {
+                "items": [direction_row(YESTERDAY, 0, *DIRECTIONS["short"])],
+                "page": {"number": 1, "size": 1, "total": 24},
+            },
+            "invalid_epias_pagination",
+        ),
+        (
+            {"items": [direction_row(YESTERDAY, 0, "Bilinmiyor", 1)], "page": None},
+            "invalid_epias_direction",
+        ),
+        (
+            {"items": [direction_row(YESTERDAY, 0, "Enerji Aç\u0131ğ\u0131", 4)], "page": None},
+            "invalid_epias_direction",
+        ),
+        (
+            {"items": [direction_row(YESTERDAY, 0, "Enerji Aç\u0131ğ\u0131", 3)], "page": None},
+            "invalid_epias_direction",
+        ),
+        (
+            {"items": [direction_row(YESTERDAY, 0, "Enerji Aç\u0131ğ\u0131", True)], "page": None},
+            "invalid_epias_direction",
+        ),
+        (
+            {"items": [direction_row(YESTERDAY, 0, None, 1)], "page": None},
+            "invalid_epias_direction",
+        ),
+        (
+            {"items": [direction_row(YESTERDAY, 0, "Dengede", None)], "page": None},
+            "invalid_epias_direction",
+        ),
+        (
+            {
+                "items": [{**direction_row(YESTERDAY, 0, *DIRECTIONS["short"]), "hour": "01:00"}],
+                "page": None,
+            },
+            "invalid_epias_interval",
+        ),
+        (
+            {
+                "items": [
+                    {"date": f"{YESTERDAY}T00:00:00+03:00", "hour": "00:00", "smpDirectionId": 1}
+                ],
+                "page": None,
+            },
+            "epias_response_changed",
+        ),
+        (
+            {
+                "items": [
+                    {
+                        "date": f"{YESTERDAY}T00:00:00+03:00",
+                        "hour": "00:00",
+                        "systemDirection": "Enerji Aç\u0131ğ\u0131",
+                    }
+                ],
+                "page": None,
+            },
+            "epias_response_changed",
+        ),
+    ],
+)
+def test_a_direction_answer_outside_the_documented_shape_is_refused(
+    payload: dict[str, Any], code: str
+) -> None:
+    with pytest.raises(EpiasError, match=code) as error:
+        read_direction(payload)
+    assert error.value.received
+    assert error.value.call == "system_direction"
+
+
+def _without_smf_price(rows: list[dict[str, object]]) -> None:
+    rows[-1]["systemMarginalPrice"] = None
+
+
+def _without_direction(rows: list[dict[str, object]]) -> None:
+    rows[-1]["systemDirection"] = None
+    rows[-1]["smpDirectionId"] = None
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+@pytest.mark.parametrize(
+    ("target", "edit"),
+    [
+        ("marginal", without_an_hour),
+        ("marginal", _without_smf_price),
+        ("direction", without_an_hour),
+        ("direction", _without_direction),
+    ],
+)
+def test_a_day_missing_an_hour_in_either_smf_or_direction_is_not_stored(
+    target: str, edit: Callable[[list[dict[str, object]]], None]
+) -> None:
+    market = Market(published_through=TODAY, balancing_through=YESTERDAY)
+    if target == "marginal":
+        market.marginal_edit = edit
+    else:
+        market.direction_edit = edit
+    # At 09:00 the morning email quiet window (08:30-09:10) holds SMF; day-ahead runs alone.
+    assert market.visit_all(at("09:00")) == [True]
+    assert market.visit(at("09:11")) is True
+    assert smf_values(YESTERDAY) == []
+    assert direction_values(YESTERDAY) == []
+    assert len(smf_values(YESTERDAY - timedelta(days=1))) == 24
+    assert len(direction_values(YESTERDAY - timedelta(days=1))) == 24
+
+    market.marginal_edit = lambda rows: None
+    market.direction_edit = lambda rows: None
+    assert market.visit(at("09:17")) is True
+    assert len(smf_values(YESTERDAY)) == 24
+    assert len(direction_values(YESTERDAY)) == 24
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_a_direction_failure_stores_no_smf_and_records_the_call() -> None:
+    market = Market(published_through=TODAY, balancing_through=YESTERDAY)
+    market.direction_refusal = httpx.Response(503, headers={"Retry-After": "120"})
+    assert market.visit_all(at("09:11")) == [True, False]
+    assert not MarketPrice.objects.filter(series=PriceSeries.SYSTEM_MARGINAL).exists()
+    assert not SystemDirection.objects.exists()
+    account = MarketAccount.objects.get()
+    assert (account.last_call, account.last_call_status) == ("system_direction", "503")
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_a_corrected_smf_or_direction_adds_a_publication_and_keeps_the_old_one() -> None:
+    market = Market(published_through=TOMORROW, balancing_through=YESTERDAY)
+    assert market.visit_all(at("09:11")) == [True, True]
+    first_smf = smf_values(YESTERDAY)
+    first_dir = direction_values(YESTERDAY)
+
+    market.balancing_through = TODAY
+    market.marginal_prices[YESTERDAY, 4] = 3111.5
+    market.directions[YESTERDAY, 7] = DIRECTIONS["surplus"]
+    assert market.visit_all(at("09:11", TOMORROW)) == [True, True]
+
+    corrected_smf = smf_values(YESTERDAY)
+    corrected_dir = direction_values(YESTERDAY)
+    assert corrected_smf[4] == Decimal("3111.5")
+    assert corrected_smf[:4] + corrected_smf[5:] == first_smf[:4] + first_smf[5:]
+    assert corrected_dir[7] == "surplus"
+    assert corrected_dir[:7] + corrected_dir[8:] == first_dir[:7] + first_dir[8:]
+    assert smf_values(YESTERDAY, known_at=at("09:10", TOMORROW)) == first_smf
+    assert direction_values(YESTERDAY, known_at=at("09:10", TOMORROW)) == first_dir
+    assert (
+        MarketPrice.objects.filter(series=PriceSeries.SYSTEM_MARGINAL, publication=2).count() == 1
+    )
+    assert SystemDirection.objects.filter(publication=2).count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_day_ahead_is_claimed_before_smf_and_smf_daily_ranks_below_directory_and_above_past_plans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = connected(monkeypatch)
+    monkeypatch.setattr(period_store, "store", None)
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+    moment = at("14:02")
+    watch_market_prices(moment)
+    day_ahead_feed = MarketPriceFeed.objects.get(series=PriceSeries.DAY_AHEAD)
+    smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
+
+    # Both due: day-ahead (priority 0) always wins over SMF (priority 4).
+    first = leading(moment)
+    assert first is not None
+    assert (first.kind, first.work_id) == (PRICE, day_ahead_feed.pk)
+    market = Market(published_through=TOMORROW, balancing_through=YESTERDAY)
+    assert market.visit(moment) is True
+    assert market.asked == [(TODAY, TOMORROW)]
+    assert market.marginal_asked == []
+
+    # Directory refresh (priority 3) outranks daily SMF (priority 4).
+    refresh = DirectoryRefresh.objects.create(
+        scope="realtime", requested_at=moment, available_at=moment
+    )
+    next_up = leading(moment)
+    assert next_up is not None
+    assert (next_up.kind, next_up.work_id) == (DIRECTORY, refresh.pk)
+    refresh.delete()
+
+    # Live work / morning window holds daily SMF back.
+    assert reserve(moment, extra_live_due=lambda _a, _b: True) is None
+
+    # Past plan (priority 4) waits for daily SMF (priority 4) so daily SMF does not starve.
+    OfficialScheduleJob.objects.create(
+        mapping=manual_mapping(system, plant),
+        target_date=YESTERDAY,
+        available_at=moment,
+    )
+    assert reserve(moment) == (PRICE, smf_feed.pk)
+    # If live work becomes due before claim, daily SMF yields its reservation.
+    assert not collect_market_price(
+        smf_feed.pk, now=moment, client=market.client(), extra_live_due=lambda _a, _b: True
+    )
+    assert reserve(moment) == (PRICE, smf_feed.pk)
+    assert collect_market_price(smf_feed.pk, now=moment, client=market.client())
+    # Once daily SMF is stored, SMF drops to history (priority 6) behind past plans.
+    assert (reserve(moment + timedelta(minutes=1)) or ("",))[0] == PLAN
+
+
+def _plan_snapshot(system: Any, plant: Any, target_date: date, *, revoked: bool = False) -> None:
+    mapping = plant.officialschedulemapping_set.filter(
+        revoked_at__isnull=not revoked
+    ).first() or manual_mapping(system, plant)
+    if revoked and mapping.revoked_at is None:
+        mapping.revoked_at = at("08:00")
+        mapping.save(update_fields=("revoked_at",))
+    OfficialScheduleSnapshot.objects.create(
+        mapping=mapping,
+        target_date=target_date,
+        retrieved_at=at("08:00"),
+        content_sha256="a" * 64,
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_smf_history_reaches_the_first_plan_day_and_follows_backfilled_plans(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = connected(monkeypatch)
+    monkeypatch.setattr(period_store, "store", None)
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+    market = Market(published_through=TODAY, balancing_through=YESTERDAY)
+
+    # Without any plan held, SMF reads only yesterday and the day before, ignoring production_start.
+    assert market.visit_all(at("09:11")) == [True, True]
+    assert market.marginal_asked == [(YESTERDAY - timedelta(days=1), YESTERDAY)]
+    assert market.direction_asked == [(YESTERDAY - timedelta(days=1), YESTERDAY)]
+    smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
+    assert smf_feed.available_at == at("09:00", TOMORROW)
+
+    # A plan on a revoked mapping does not extend SMF history.
+    _plan_snapshot(system, plant, date(2026, 7, 1), revoked=True)
+    # A valid plan back to 2026-09-25 pulls SMF history back to that exact day.
+    first_plan = date(2026, 9, 25)
+    _plan_snapshot(system, plant, first_plan)
+    market.balancing_through = TODAY
+    moment = at("09:11", TOMORROW)
+    while market.visit(moment):
+        moment += timedelta(minutes=1)
+
+    assert market.marginal_asked[-1][0] == first_plan
+    assert market.direction_asked == market.marginal_asked
+    expected_days = (TODAY - first_plan).days + 1
+    assert (
+        MarketPrice.objects.filter(series=PriceSeries.SYSTEM_MARGINAL).count() == expected_days * 24
+    )
+    assert SystemDirection.objects.count() == expected_days * 24
+
+    # When plan history back-fills earlier, SMF follows it on the next daily run.
+    earlier_plan = date(2026, 8, 20)
+    _plan_snapshot(system, plant, earlier_plan)
+    day_after = TOMORROW + timedelta(days=1)
+    market.published_through = day_after
+    market.balancing_through = TOMORROW
+    moment = at("09:11", day_after)
+    while market.visit(moment):
+        moment += timedelta(minutes=1)
+
+    assert market.marginal_asked[-1][0] == earlier_plan
+    total_days = (TOMORROW - earlier_plan).days + 1
+    assert MarketPrice.objects.filter(series=PriceSeries.SYSTEM_MARGINAL).count() == total_days * 24
+    assert SystemDirection.objects.count() == total_days * 24
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_smf_raises_no_false_alarm_in_the_morning_or_before_15_00() -> None:
+    market = Market(published_through=TOMORROW, balancing_through=YESTERDAY - timedelta(days=1))
+    assert market.visit_all(at("09:11")) == [True, True]
+    assert len(smf_values(YESTERDAY - timedelta(days=1))) == 24
+    assert smf_values(YESTERDAY) == []
+
+    # Before 15:00, day before yesterday is what SMF expects: no false alarm.
+    assert missing_prices(at("09:17")) == 0
+    assert missing_prices(at("13:59")) == 0
+    # Collect tomorrow's day-ahead prices at 14:02 so only SMF yesterday stays missing at 15:00.
+    assert market.visit(at("14:02")) is True
+    assert missing_prices(at("14:59")) == 0
+
+    # At 15:00 (PRICE_ALARM), yesterday is expected and alarms until collected.
+    assert missing_prices(at("15:00")) == 1
+    market.balancing_through = YESTERDAY
+    assert market.visit(at("15:05")) is True
+    assert missing_prices(at("15:06")) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_smf_re_reads_the_whole_previous_month_once_on_or_after_the_16th(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = connected(monkeypatch)
+    monkeypatch.setattr(period_store, "store", None)
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+    _plan_snapshot(system, plant, date(2026, 10, 5))
+
+    nov_15 = date(2026, 11, 15)
+    nov_16 = date(2026, 11, 16)
+    nov_17 = date(2026, 11, 17)
+    dec_16 = date(2026, 12, 16)
+
+    market = Market(published_through=nov_15, balancing_through=nov_15 - timedelta(days=1))
+    moment = at("09:11", nov_15)
+    while market.visit(moment):
+        moment += timedelta(minutes=1)
+    smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
+    assert smf_feed.settled_month is None
+    assert (date(2026, 10, 1), date(2026, 10, 31)) not in market.marginal_asked
+
+    # On the 16th, settlement revisions arrive for October and are read once.
+    oct_12 = date(2026, 10, 12)
+    market.published_through = nov_16
+    market.balancing_through = nov_15
+    market.marginal_prices[oct_12, 10] = 3333.25
+    market.directions[oct_12, 11] = DIRECTIONS["balanced"]
+    market.marginal_asked.clear()
+    market.direction_asked.clear()
+    moment = at("09:11", nov_16)
+    while market.visit(moment):
+        moment += timedelta(minutes=1)
+
+    assert market.marginal_asked == [
+        (date(2026, 11, 14), nov_15),
+        (date(2026, 10, 1), date(2026, 10, 31)),
+    ]
+    assert market.direction_asked == market.marginal_asked
+    smf_feed.refresh_from_db()
+    assert smf_feed.settled_month == date(2026, 10, 1)
+    assert smf_values(oct_12)[10] == Decimal("3333.25")
+    assert direction_values(oct_12)[11] == "balanced"
+    assert (
+        MarketPrice.objects.filter(series=PriceSeries.SYSTEM_MARGINAL, publication=2).count() == 1
+    )
+    assert SystemDirection.objects.filter(publication=2).count() == 1
+
+    # On the 17th, October is not re-read again.
+    market.published_through = nov_17
+    market.balancing_through = nov_16
+    market.marginal_asked.clear()
+    moment = at("09:11", nov_17)
+    while market.visit(moment):
+        moment += timedelta(minutes=1)
+    assert market.marginal_asked == [(nov_15, nov_16)]
+
+    # On December 16th, November is re-read once and replaces settled_month.
+    market.published_through = dec_16
+    market.balancing_through = dec_16 - timedelta(days=1)
+    market.marginal_asked.clear()
+    moment = at("09:11", dec_16)
+    while market.visit(moment):
+        moment += timedelta(minutes=1)
+    assert (date(2026, 11, 1), date(2026, 11, 30)) in market.marginal_asked
+    smf_feed.refresh_from_db()
+    assert smf_feed.settled_month == date(2026, 11, 1)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_an_incomplete_settlement_re_read_does_not_mark_the_month_done(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = connected(monkeypatch)
+    monkeypatch.setattr(period_store, "store", None)
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+    _plan_snapshot(system, plant, date(2026, 10, 1))
+    nov_16 = date(2026, 11, 16)
+    market = Market(published_through=nov_16, balancing_through=nov_16 - timedelta(days=1))
+
+    # First let history fill through Oct 1 on Nov 15, then break Oct 20 on Nov 16's re-read.
+    nov_15 = date(2026, 11, 15)
+    market.published_through = nov_15
+    market.balancing_through = nov_15 - timedelta(days=1)
+    moment = at("09:11", nov_15)
+    while market.visit(moment):
+        moment += timedelta(minutes=1)
+
+    market.published_through = nov_16
+    market.balancing_through = nov_15
+
+    def drop_one_oct_hour(rows: list[dict[str, object]]) -> None:
+        rows[:] = [row for row in rows if row["date"] != "2026-10-20T23:00:00+03:00"]
+
+    market.direction_edit = drop_one_oct_hour
+    moment = at("09:11", nov_16)
+    while market.visit(moment):
+        moment += timedelta(minutes=1)
+
+    smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
+    assert smf_feed.settled_month is None
+    assert market.visit(moment + timedelta(minutes=30)) is None
+
+    market.direction_edit = lambda rows: None
+    assert market.visit(moment + timedelta(minutes=61)) is True
+    smf_feed.refresh_from_db()
+    assert smf_feed.settled_month == date(2026, 10, 1)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_the_16th_does_not_re_read_an_unheld_previous_month() -> None:
+    nov_16 = date(2026, 11, 16)
+    market = Market(
+        published_through=nov_16 + timedelta(days=1),
+        balancing_through=nov_16 - timedelta(days=1),
+    )
+    moment = at("14:02", nov_16)
+    while market.visit(moment):
+        moment += timedelta(minutes=1)
+
+    assert market.marginal_asked == [(date(2026, 11, 14), date(2026, 11, 15))]
+    smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
+    assert smf_feed.settled_month is None
+    assert missing_prices(at("15:00", nov_16)) == 0

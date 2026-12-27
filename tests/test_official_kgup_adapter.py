@@ -142,6 +142,8 @@ def test_plan_http_calls_match_the_job_vocabulary() -> None:
         "realtime_generation",
         "settlement_injection",
         "day_ahead_price",
+        "system_marginal",
+        "system_direction",
     }
     assert set(epias.EpiasCall) == set(MarketCall.values)
     assert set(MarketCall.values) == set(OfficialScheduleCall.values) | production

@@ -7,6 +7,13 @@ from pyracast.db import choices_check
 
 class PriceSeries(models.TextChoices):
     DAY_AHEAD = "day_ahead", "Day-ahead price"
+    SYSTEM_MARGINAL = "system_marginal", "System marginal price"
+
+
+class BalanceDirection(models.TextChoices):
+    SHORT = "short", "Short"
+    SURPLUS = "surplus", "Surplus"
+    BALANCED = "balanced", "Balanced"
 
 
 class MarketPriceFeed(models.Model):
@@ -14,12 +21,19 @@ class MarketPriceFeed(models.Model):
     available_at = models.DateTimeField()
     # Empty while the last read failed.
     answered_at = models.DateTimeField(null=True)
+    # First day of the previous month re-read once settlement made it final.
+    settled_month = models.DateField(null=True)
     created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
         constraints = (
             choices_check("series", PriceSeries),
             models.UniqueConstraint(fields=("series",), name="marketpricefeed_series_uniq"),
+            models.CheckConstraint(
+                condition=Q(settled_month__isnull=True)
+                | Q(series=PriceSeries.SYSTEM_MARGINAL, settled_month__day=1),
+                name="marketpricefeed_settled_month_chk",
+            ),
         )
 
 
@@ -40,5 +54,25 @@ class MarketPrice(models.Model):
             ),
             models.CheckConstraint(
                 condition=Q(publication__gte=1), name="marketprice_publication_chk"
+            ),
+        )
+
+
+class SystemDirection(models.Model):
+    """One hour's balancing system direction. A correction adds a row under the next publication."""
+
+    starts_at = models.DateTimeField()
+    publication = models.PositiveSmallIntegerField()
+    direction = models.CharField(max_length=12, choices=BalanceDirection)
+    first_seen_at = models.DateTimeField()
+
+    class Meta:
+        constraints = (
+            choices_check("direction", BalanceDirection),
+            models.UniqueConstraint(
+                fields=("starts_at", "publication"), name="systemdirection_publication_uniq"
+            ),
+            models.CheckConstraint(
+                condition=Q(publication__gte=1), name="systemdirection_publication_chk"
             ),
         )

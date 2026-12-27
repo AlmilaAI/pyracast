@@ -32,6 +32,7 @@ SERVICE_URL = "https://seffaflik.epias.com.tr/electricity-service/v1"
 BASE_URL = f"{SERVICE_URL}/generation/data"
 PMS_URL = f"{SERVICE_URL}/markets/data"
 DAY_AHEAD_URL = f"{SERVICE_URL}/markets/dam/data"
+BALANCING_URL = f"{SERVICE_URL}/markets/bpm/data"
 SCHEDULE_ORG_BATCH = 500
 MAX_SCHEDULE_ORGANIZATIONS = 10_000
 TIMEZONE = ZoneInfo("Europe/Istanbul")
@@ -49,6 +50,7 @@ SIZE_REFUSALS = (
     HTTPStatus.INTERNAL_SERVER_ERROR,
 )
 SourceKind = Literal["realtime_generation", "settlement_injection"]
+Direction = Literal["short", "surplus", "balanced"]
 Transport = Literal["timeout", "network", "too_large", "slow_body"]
 CREDENTIALS_MISSING = "epias_credentials_missing"
 CREDENTIALS_REJECTED = "epias_credentials_rejected"
@@ -70,6 +72,8 @@ class EpiasCall(StrEnum):
     UNIT_CHECK = "unit_check"
     PLAN = "plan"
     DAY_AHEAD_PRICE = "day_ahead_price"
+    SYSTEM_MARGINAL = "system_marginal"
+    SYSTEM_DIRECTION = "system_direction"
 
 
 class EpiasError(Exception):
@@ -102,6 +106,7 @@ RESPONSE_CHANGED_CODES = frozenset(
         "invalid_epias_interval",
         "invalid_epias_energy",
         "invalid_epias_price",
+        "invalid_epias_direction",
         "invalid_epias_pagination",
         "epias_page_revision_mismatch",
         "duplicate_epias_timestamps",
@@ -187,6 +192,8 @@ READ_KEYS: Mapping[EpiasCall, tuple[str, ...]] = {
         *PLAN_OTHER_SOURCES,
     ),
     EpiasCall.DAY_AHEAD_PRICE: ("date", "hour", "price"),
+    EpiasCall.SYSTEM_MARGINAL: ("date", "hour", "systemMarginalPrice"),
+    EpiasCall.SYSTEM_DIRECTION: ("date", "hour", "systemDirection", "smpDirectionId"),
 }
 # The value keys each data reader accepts as absent from a row; absent from every row, the
 # answer changed shape rather than lacking hours.
@@ -195,6 +202,8 @@ TOLERATED_KEYS: Mapping[EpiasCall, tuple[str, ...]] = {
     EpiasCall.SETTLEMENT_INJECTION: ("total",),
     EpiasCall.PLAN: ("toplam", "gunes"),
     EpiasCall.DAY_AHEAD_PRICE: ("price",),
+    EpiasCall.SYSTEM_MARGINAL: ("systemMarginalPrice",),
+    EpiasCall.SYSTEM_DIRECTION: ("systemDirection", "smpDirectionId"),
 }
 
 
@@ -286,6 +295,12 @@ class EpiasDay:
 class EpiasPrice:
     starts_at: datetime
     price: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class EpiasDirection:
+    starts_at: datetime
+    direction: Direction
 
 
 @dataclass(frozen=True)
@@ -725,10 +740,10 @@ def _whole_day_items(payload: dict[str, object]) -> list[object]:
     if not isinstance(items, list):
         raise EpiasError("invalid_epias_schema")
     page = payload.get("page")
-    if page is not None:
-        total = _object(page).get("total")
-        if total is not None and (isinstance(total, bool) or total != len(items)):
-            raise EpiasError("invalid_epias_pagination")
+    if page is not None and (
+        isinstance(total := _object(page).get("total"), bool) or total not in (None, len(items))
+    ):
+        raise EpiasError("invalid_epias_pagination")
     return items
 
 
@@ -762,11 +777,48 @@ def _whole_days[T](
     }
 
 
+_SYSTEM_DIRECTIONS: Mapping[tuple[str, int], Direction] = {
+    ("Enerji Aç\u0131ğ\u0131", 1): "short",
+    ("Dengede", 2): "balanced",
+    ("Enerji Fazlas\u0131", 3): "surplus",
+}
+
+
+def _direction(name: object, code: object) -> Direction | None:
+    if name is None and code is None:
+        return None
+    if not isinstance(name, str) or type(code) is not int:
+        raise EpiasError("invalid_epias_direction")
+    direction = _SYSTEM_DIRECTIONS.get((name, code))
+    if direction is None:
+        raise EpiasError("invalid_epias_direction")
+    return direction
+
+
 def _day_ahead_price_row(row: dict[str, object], start: datetime) -> EpiasPrice | None:
     if row.get("hour") != start.strftime("%H:%M"):
         raise EpiasError("invalid_epias_interval")
     price = _price(row.get("price"))
     return EpiasPrice(start.astimezone(UTC), price) if price is not None else None
+
+
+def _system_marginal_row(
+    row: dict[str, object], start: datetime, first: date, last: date
+) -> EpiasPrice | None:
+    # Unlike mcp, the balancing price service sends a full date-time in `hour`.
+    if _hour_start(row.get("hour"), first, last) != start:
+        raise EpiasError("invalid_epias_interval")
+    price = _price(row.get("systemMarginalPrice"))
+    return EpiasPrice(start.astimezone(UTC), price) if price is not None else None
+
+
+def _system_direction_row(row: dict[str, object], start: datetime) -> EpiasDirection | None:
+    if row.get("hour") != start.strftime("%H:%M"):
+        raise EpiasError("invalid_epias_interval")
+    if "systemDirection" not in row or "smpDirectionId" not in row:
+        return None
+    direction = _direction(row["systemDirection"], row["smpDirectionId"])
+    return EpiasDirection(start.astimezone(UTC), direction) if direction is not None else None
 
 
 def _wire_decimal(value: Decimal) -> float | str:
@@ -1265,6 +1317,36 @@ class EpiasClient:
             base=DAY_AHEAD_URL,
             read_row=_day_ahead_price_row,
             starts_at=lambda price: price.starts_at,
+        )
+
+    def system_marginal_prices(
+        self, first: date, last: date, *, deadline: float | None = None
+    ) -> dict[date, tuple[EpiasPrice, ...]]:
+        """Hourly balancing prices in TL/MWh by delivery day; an incomplete day is left out."""
+        return self._market_days(
+            "system-marginal-price",
+            first,
+            last,
+            deadline,
+            call=EpiasCall.SYSTEM_MARGINAL,
+            base=BALANCING_URL,
+            read_row=lambda row, start: _system_marginal_row(row, start, first, last),
+            starts_at=lambda price: price.starts_at,
+        )
+
+    def system_directions(
+        self, first: date, last: date, *, deadline: float | None = None
+    ) -> dict[date, tuple[EpiasDirection, ...]]:
+        """Hourly balancing system directions by delivery day; an incomplete day is left out."""
+        return self._market_days(
+            "system-direction",
+            first,
+            last,
+            deadline,
+            call=EpiasCall.SYSTEM_DIRECTION,
+            base=BALANCING_URL,
+            read_row=_system_direction_row,
+            starts_at=lambda entry: entry.starts_at,
         )
 
     def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
