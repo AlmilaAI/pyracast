@@ -514,8 +514,9 @@ def test_second_workspace_with_same_code_warns_operator_keeps_both_and_hides_fir
         assert "Alpha Enerji" not in json.dumps(mail.context)
 
 
+@pytest.mark.parametrize("document", [{}, {"checked_document-reference": " "}])
 def test_record_renewed_between_page_and_press_refuses_and_re_renders_updated_record(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, document: dict[str, str]
 ) -> None:
     system = make_system(label="renewed")
     region, plant = _register_short_way(system, _hamal_payload())
@@ -538,7 +539,7 @@ def test_record_renewed_between_page_and_press_refuses_and_re_renders_updated_re
     )
 
     refused = client.post(
-        url, {**stale_fields, "action": "approve"}, headers={"Accept-Language": "en"}
+        url, {**stale_fields, **document, "action": "approve"}, headers={"Accept-Language": "en"}
     )
     assert refused.status_code == 400
     refused_html = unescape(refused.content.decode())
