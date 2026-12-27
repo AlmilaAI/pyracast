@@ -37,6 +37,9 @@ MAX_SCHEDULE_ORGANIZATIONS = 10_000
 TIMEZONE = ZoneInfo("Europe/Istanbul")
 FIRST_KGUP_ENDPOINT = "dpp-first-version"
 ALLOWANCE_LOG_SECONDS = 10 * 60
+# Of the calls the source allows in one window, those left to work that cannot wait for the next.
+LIVE_CALLS = 10
+LONGEST_WINDOW_SECONDS = 60 * 60
 # A month has at most 744 hours.
 WHOLE_PERIOD_ROWS = 1000
 SIZE_REFUSALS = (
@@ -366,11 +369,38 @@ class SendEvent:
     page_size: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class CallAllowance:
+    """What the source still allows this server for one kind of call until its count restarts."""
+
+    limit: int
+    remaining: int
+    resets_in_seconds: int
+
+    @property
+    def nearly_spent(self) -> bool:
+        return self.remaining < max(1, min(LIVE_CALLS, self.limit // 6))
+
+
+def stated_allowance(headers: httpx.Headers) -> CallAllowance | None:
+    # The source writes the limit with its window in seconds: "60;w=60".
+    limit, remaining, reset = (
+        headers.get(f"ratelimit-{name}", "").partition(";")[0].strip()
+        for name in ("limit", "remaining", "reset")
+    )
+    if not all(re.fullmatch(r"[0-9]{1,9}", value) for value in (limit, remaining, reset)):
+        return None
+    allowance = CallAllowance(int(limit), int(remaining), int(reset))
+    # Anything longer is a date or another unit, and would hold the account for nothing.
+    return allowance if allowance.resets_in_seconds <= LONGEST_WINDOW_SECONDS else None
+
+
 @dataclass(frozen=True)
 class RequestGuard:
     check: Callable[[], None]
     on_send: Callable[[SendEvent], None] | None
     on_refusal: Callable[[EpiasError], None] | None = None
+    on_nearly_spent: Callable[[CallAllowance], None] | None = None
 
 
 _request_guard: ContextVar[RequestGuard | None] = ContextVar("epias_request_guard", default=None)
@@ -381,8 +411,9 @@ def guard_requests(
     check: Callable[[], None],
     on_send: Callable[[SendEvent], None] | None = None,
     on_refusal: Callable[[EpiasError], None] | None = None,
+    on_nearly_spent: Callable[[CallAllowance], None] | None = None,
 ) -> Iterator[None]:
-    with _request_guard.set(RequestGuard(check, on_send, on_refusal)):
+    with _request_guard.set(RequestGuard(check, on_send, on_refusal, on_nearly_spent)):
         yield
 
 
@@ -395,6 +426,21 @@ def _refusals_reported() -> Iterator[None]:
         if guard and guard.on_refusal:
             guard.on_refusal(error)
         raise
+
+
+def _named_wait(response: httpx.Response) -> int | None:
+    named = provider_retry.retry_after_within_a_day(response.headers.get("Retry-After"), "market")
+    if named is not None or response.status_code != HTTPStatus.TOO_MANY_REQUESTS:
+        return named
+    allowance = stated_allowance(response.headers)
+    return allowance.resets_in_seconds if allowance else None
+
+
+def _report_allowance(response: httpx.Response) -> None:
+    guard = _request_guard.get()
+    allowance = stated_allowance(response.headers)
+    if guard and guard.on_nearly_spent and allowance and allowance.nearly_spent:
+        guard.on_nearly_spent(allowance)
 
 
 def _before(deadline: float | None, *, send: SendEvent | None = None) -> None:
@@ -808,6 +854,7 @@ class EpiasClient:
                 self._log_allowance(call, response, refused=response.status_code != expected_status)
                 if response.status_code != expected_status:
                     self._refuse(url, response, call)
+                _report_allowance(response)
                 return read_bounded(response, started, limit=MAX_RESPONSE_BYTES)
         except UnboundedResponseError as error:
             raise EpiasError(
@@ -863,9 +910,7 @@ class EpiasClient:
             or barred_status(response.status_code),
             http_status=response.status_code,
             call=call,
-            retry_after_seconds=provider_retry.retry_after_within_a_day(
-                response.headers.get("Retry-After"), "market"
-            ),
+            retry_after_seconds=_named_wait(response),
         )
 
     def _tgt(self, deadline: float | None) -> str:

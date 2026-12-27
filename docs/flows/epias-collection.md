@@ -21,6 +21,10 @@
 ## The shared market account
 - One account serializes workspace requests. A refusal or outage pauses all at the answer
   (`refusal_pause` in `src/pyracast/metering/market_admission.py`); revocation keeps pauses.
+- **Allowance:** EPİAŞ documents no limit for data, but each answer states one in its `RateLimit-*`
+  headers: 60 calls in a clock minute, counted by our server's address (read on 27 December 2026).
+  When fewer than ten are left, past readings and plans wait for the next minute and live work goes
+  on (`pause_history`). `market_allowance` log lines show what the source states now.
 - **Refusals:** a stated absence answers the current request. Refused readings, empty lists and
   answers declaring errors are tried again within the job's window unless the response changed.
   A refused sign-in is tried again after 15 minutes, doubling to two hours.
