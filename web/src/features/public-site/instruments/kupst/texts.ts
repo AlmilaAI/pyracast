@@ -13,7 +13,7 @@ export function lineOf(view: View): string {
         if (mode === "absent")
             return "Plan bulut bekliyordu, hava açık kaldı. Fazla üretim de ücretli.";
         return centre >= forecastCentre + 1.5
-            ? "Plan bulutu sabah bekliyordu, bulut öğleden sonra geldi. Sabahın fazlası da öğleden sonranın eksiği de ücretli."
+            ? "Plan bulutu sabah bekliyordu, bulut öğleden sonra geldi. Fazla da eksik de ücretli."
             : "Bulut planlanan saatte gelmedi. Fazla da eksik de ücretli.";
     }
     if (!charge.deviationMwh) return "Üretim planla aynı, KÜPST çıkmaz.";

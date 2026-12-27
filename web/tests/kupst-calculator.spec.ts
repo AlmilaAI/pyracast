@@ -69,7 +69,7 @@ test("the cloud decides which hours cost and nothing is charged when it keeps to
 
     await press(page, "Geç geldi");
     await expect(caption(page)).toContainText(/223,09\sTL/);
-    await expect(form).toContainText("Sabahın fazlası da");
+    await expect(form).toContainText("bulut öğleden sonra geldi");
     await expect(column(page, "11")).toHaveAccessibleName(/31,80/);
     await column(page, "14").click();
     await expect(result(page)).toHaveText(/^144,04\sTL$/);

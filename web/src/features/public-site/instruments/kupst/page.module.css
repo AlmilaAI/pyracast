@@ -39,6 +39,7 @@
     font-variant-numeric: tabular-nums;
 }
 .result.result p {
+    min-height: 3.3em;
     color: var(--ink);
     font-variant-numeric: tabular-nums;
 }
@@ -611,11 +612,6 @@ button.column {
 @media (min-width: 64rem) {
     .money small {
         font-size: 0.85rem;
-    }
-}
-@media (max-width: 63.99rem) {
-    .result.result p {
-        min-height: 3.3em;
     }
 }
 @media (scripting: none) {
