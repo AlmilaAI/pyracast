@@ -226,7 +226,8 @@ def test_live_work_and_mail_run_one_thread_and_background_work_one_for_each_plac
 def test_the_containers_fit_a_host_of_eight_gibibytes() -> None:
     limits = [service["mem_limit"] for service in compose_services().values()]
 
-    assert sum(int(limit.removesuffix("m")) for limit in limits) <= 6 * 1024
+    # Such a host has 7934 MiB; the system, Docker and one-off commands took up to 1300 of them.
+    assert sum(int(limit.removesuffix("m")) for limit in limits) <= 7934 - 1300
 
 
 def test_the_worker_command_takes_a_liveness_directory(tmp_path: Path) -> None:
