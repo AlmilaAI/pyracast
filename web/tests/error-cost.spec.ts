@@ -2,6 +2,7 @@ import type { components } from "../src/lib/schema";
 import {
     formatWholeTl,
     shiftMonth,
+    sumWholeTl,
     wholeTl,
     wholeTlDiff,
 } from "../src/features/forecast/error-cost-format";
@@ -143,8 +144,14 @@ function baseErrorCost(
         has_fixed_support: true,
         imbalance_not_final_year: null,
         any_rate_not_final: false,
-        many_faults_threshold: 30,
-        many_faults_increase_percent: 60,
+        fault_surcharge_segments: [
+            {
+                threshold: 30,
+                increase_percent: 60,
+                from_day: "2026-11-01",
+                to_day: "2026-11-30",
+            },
+        ],
         rates_used: [
             {
                 code: "kupst.tolerance.licensed",
@@ -217,6 +224,10 @@ test("whole-TL half-up rounding, diffs, negative gains, and month routes", () =>
     expect(wholeTl("-0.10")).toBe(0);
     expect(wholeTlDiff("99860.00", "79337.00")).toBe(-20523);
     expect(wholeTlDiff("239129.00", "287735.00")).toBe(48606);
+    // Finding 6: 80.50 vs 80.49 is 0.01 TL -> rounds to 0 (Same), never 1 TL less
+    expect(wholeTlDiff("80.50", "80.49")).toBe(0);
+    expect(wholeTlDiff("80.50", "80.49", "-0.01")).toBe(0);
+    expect(sumWholeTl(["6500.00", "6500.00"])).toBe(13000);
     expect(formatWholeTl(-650, "tr")).toBe("−650 TL");
     expect(shiftMonth("2026-01", -1)).toBe("2025-12");
     expect(shiftMonth("2026-12", 1)).toBe("2027-01");
@@ -266,19 +277,77 @@ test("month and day views render cleanly at 390 px and 1280 px in Turkish and En
     );
     expect(overflowMonth).toBe(false);
 
-    // Switch metric to KÜPST and open a day via keyboard
+    // Switch metric to KÜPST and open a day
     await page.getByRole("button", { name: "KÜPST" }).click();
     await expect(page.getByText("130 TL daha az")).toBeVisible();
     await page.getByRole("button", { name: /30 Kasım/ }).click();
-    await expect(
-        page.getByRole("heading", { name: /30 Kasım 2026/ }),
-    ).toBeVisible();
+    const dayHeading = page.getByRole("heading", {
+        level: 2,
+        name: /30 Kasım 2026/,
+    });
+    await expect(dayHeading).toBeVisible();
+    // Coordinator item 1: month title & Excel vanish while day is open; only 1 arrow pair
+    await expect(page.getByRole("button", { name: "Excel" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Önceki ay" })).toHaveCount(
+        0,
+    );
+    // Coordinator item 2: focused day heading has no visible outline
+    const outlineStyle = await dayHeading.evaluate(
+        (el) => getComputedStyle(el).outlineStyle,
+    );
+    expect(outlineStyle).toBe("none");
     const overflowDay = await page.evaluate(
         () => document.documentElement.scrollWidth > window.innerWidth,
     );
     expect(overflowDay).toBe(false);
     await page.getByRole("button", { name: "Aya dön" }).click();
     await expect(page.getByText("99.860 TL")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Excel" })).toBeVisible();
+});
+
+test("mixed non-compared day sums both outage and no-forecast charges", async ({
+    page,
+}) => {
+    const data = baseErrorCost({
+        days: [
+            {
+                date: "2026-11-28",
+                compared_hours: 0,
+                outage_hours: 1,
+                no_forecast_hours: 10,
+                not_calculated_hours: 0,
+                not_calculated_by_reason: {},
+                compared_plan: null,
+                compared_forecast: null,
+                compared_difference: null,
+                outage_plan: { imbalance_tl: "6500.00", kupst_tl: "500.00" },
+                no_forecast_plan: {
+                    imbalance_tl: "6500.00",
+                    kupst_tl: "500.00",
+                },
+                forecast_slot_at: null,
+                forecast_calculated_afterwards: false,
+                provisional_production: false,
+                hours: [],
+            },
+        ],
+    });
+    const account = await mockApi(page);
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "tr" },
+        }),
+    );
+    await page.route("**/api/tenants/1/regions/11/plants/", (route) =>
+        route.fulfill({ json: paged([licensedPlant()]) }),
+    );
+    await page.route("**/error-cost/*", (route) =>
+        route.fulfill({ json: data }),
+    );
+    await page.goto(errorCostUrl);
+    await expect(
+        page.getByText(/Kesinti ve tahmin yok.*13\.000 TL/),
+    ).toBeVisible();
 });
 
 test("ours dearer, nothing to compare, and no plan states render without false savings", async ({
@@ -447,10 +516,31 @@ test("ours dearer, nothing to compare, and no plan states render without false s
                                 : "No production plan recorded for this month.",
                         ),
                     ).toBeVisible();
+                    // Coordinator item 4: no-plan month shows ONLY the notice
+                    await expect(
+                        page.getByRole("button", { name: "Excel" }),
+                    ).toHaveCount(0);
+                    await expect(
+                        page.getByText(
+                            language === "tr"
+                                ? "Hesap nasıl yapıldı"
+                                : "How it was calculated",
+                        ),
+                    ).toHaveCount(0);
+                    await expect(
+                        page.getByText(
+                            language === "tr"
+                                ? /toplayıcınıza yazılır/
+                                : /billed to your aggregator/,
+                        ),
+                    ).toHaveCount(0);
                 } else if (state.openDay) {
                     await expect(
-                        page.getByRole("heading", { level: 3, name: /2026/ }),
+                        page.getByRole("heading", { level: 2, name: /2026/ }),
                     ).toBeVisible();
+                    await expect(
+                        page.getByRole("button", { name: "Excel" }),
+                    ).toHaveCount(0);
                 } else {
                     await expect(
                         page.getByText(

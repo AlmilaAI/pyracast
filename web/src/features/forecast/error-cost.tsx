@@ -19,6 +19,7 @@ import {
     formatWholeTl,
     metricValue,
     shiftMonth,
+    sumWholeTl,
     wholeTl,
     wholeTlDiff,
     type BillingSegment,
@@ -31,14 +32,16 @@ import {
 function DifferenceText({
     plan,
     forecast,
+    difference,
     locale,
 }: {
     plan: string;
     forecast: string;
+    difference?: string | null;
     locale: string;
 }) {
     const t = useTranslations("ErrorCost");
-    const diff = wholeTlDiff(plan, forecast);
+    const diff = wholeTlDiff(plan, forecast, difference);
     if (diff < 0) {
         return (
             <span className="error-cost-diff error-cost-diff-less">
@@ -60,12 +63,14 @@ function CostSummaryCard({
     title,
     plan,
     forecast,
+    difference,
     locale,
     showPlan,
 }: {
     title: string;
     plan: string | null;
     forecast: string;
+    difference?: string | null;
     locale: string;
     showPlan: boolean;
 }) {
@@ -95,6 +100,7 @@ function CostSummaryCard({
                             <DifferenceText
                                 plan={plan}
                                 forecast={forecast}
+                                difference={difference}
                                 locale={locale}
                             />
                         </dd>
@@ -194,15 +200,29 @@ function HowCalculated({
             <div className="error-cost-how-body">
                 <ul className="error-cost-caveats">
                     <li>{t("caveat_not_included")}</li>
-                    {data.many_faults_threshold != null &&
-                        data.many_faults_increase_percent != null && (
+                    {data.fault_surcharge_segments.length === 1 &&
+                        data.fault_surcharge_segments[0] && (
                             <li>
                                 {t("caveat_faults", {
-                                    count: data.many_faults_threshold,
-                                    percent: data.many_faults_increase_percent,
+                                    count: data.fault_surcharge_segments[0]
+                                        .threshold,
+                                    percent:
+                                        data.fault_surcharge_segments[0]
+                                            .increase_percent,
                                 })}
                             </li>
                         )}
+                    {data.fault_surcharge_segments.length > 1 &&
+                        data.fault_surcharge_segments.map((seg) => (
+                            <li key={`${seg.from_day}-${seg.to_day}`}>
+                                {t("caveat_faults_span", {
+                                    from: formatDayShort(seg.from_day, locale),
+                                    to: formatDayShort(seg.to_day, locale),
+                                    count: seg.threshold,
+                                    percent: seg.increase_percent,
+                                })}
+                            </li>
+                        ))}
                     {data.has_fixed_support && <li>{t("caveat_support")}</li>}
                 </ul>
                 {data.rates_used.length > 0 && (
@@ -295,13 +315,27 @@ function DayList({
     if (visibleDays.length === 0) return null;
 
     function dayStatus(day: ErrorCostDay) {
-        if (day.outage_hours > 0 && day.compared_hours === 0) {
+        if (day.outage_hours > 0 && day.no_forecast_hours > 0) {
+            return t("group_outage_and_no_forecast");
+        }
+        if (day.outage_hours > 0) {
             return t("group_outage");
         }
-        if (day.no_forecast_hours > 0 && day.compared_hours === 0) {
+        if (day.no_forecast_hours > 0) {
             return t("group_no_forecast");
         }
         return t("group_not_calculated");
+    }
+
+    function nonComparedAmount(day: ErrorCostDay): number | null {
+        const parts = [
+            day.outage_plan ? metricValue(day.outage_plan, metric) : null,
+            day.no_forecast_plan
+                ? metricValue(day.no_forecast_plan, metric)
+                : null,
+        ].filter((value): value is string => value != null);
+        if (parts.length === 0) return null;
+        return sumWholeTl(parts);
     }
 
     return (
@@ -344,11 +378,14 @@ function DayList({
                     const fcStr = day.compared_forecast
                         ? metricValue(day.compared_forecast, metric)
                         : null;
+                    const diffStr = day.compared_difference
+                        ? metricValue(day.compared_difference, metric)
+                        : null;
                     const hasComparison =
                         day.compared_hours > 0 && fcStr != null;
-                    const nonComparedPlan =
+                    const nonComparedTotal =
                         !hasComparison && showPlan
-                            ? (day.outage_plan ?? day.no_forecast_plan)
+                            ? nonComparedAmount(day)
                             : null;
                     return (
                         <button
@@ -393,6 +430,7 @@ function DayList({
                                                 <DifferenceText
                                                     plan={planStr}
                                                     forecast={fcStr}
+                                                    difference={diffStr}
                                                     locale={locale}
                                                 />
                                             ) : (
@@ -404,17 +442,12 @@ function DayList({
                             ) : (
                                 <span className="fine error-cost-day-status">
                                     {dayStatus(day)}
-                                    {nonComparedPlan && (
+                                    {nonComparedTotal != null && (
                                         <>
                                             {" · "}
                                             <span className="error-cost-num">
                                                 {formatWholeTl(
-                                                    wholeTl(
-                                                        metricValue(
-                                                            nonComparedPlan,
-                                                            metric,
-                                                        ),
-                                                    ),
+                                                    nonComparedTotal,
                                                     locale,
                                                 )}
                                             </span>
@@ -540,6 +573,10 @@ function ErrorCostMonthBody({
         return <Notice>{t("rates_missing_all")}</Notice>;
     }
 
+    if (loaded.plan_mode === "no_plan") {
+        return <Notice>{t("empty_no_plan")}</Notice>;
+    }
+
     const afterwardsText =
         loaded.calculated_afterwards_days > 0
             ? ` ${
@@ -577,6 +614,9 @@ function ErrorCostMonthBody({
                             title={t("imbalance_title")}
                             plan={loaded.compared_plan?.imbalance_tl ?? null}
                             forecast={loaded.compared_forecast.imbalance_tl}
+                            difference={
+                                loaded.compared_difference?.imbalance_tl ?? null
+                            }
                             locale={locale}
                             showPlan={showPlan}
                         />
@@ -584,6 +624,9 @@ function ErrorCostMonthBody({
                             title={t("kupst_title")}
                             plan={loaded.compared_plan?.kupst_tl ?? null}
                             forecast={loaded.compared_forecast.kupst_tl}
+                            difference={
+                                loaded.compared_difference?.kupst_tl ?? null
+                            }
                             locale={locale}
                             showPlan={showPlan}
                         />
@@ -597,12 +640,7 @@ function ErrorCostMonthBody({
                     </p>
                 </>
             ) : (
-                <Notice>
-                    {loaded.plan_mode === "no_plan" &&
-                    (loaded.not_calculated_by_reason.missing_plan ?? 0) > 0
-                        ? t("empty_no_plan")
-                        : t("empty_nothing_to_compare")}
-                </Notice>
+                <Notice>{t("empty_nothing_to_compare")}</Notice>
             )}
 
             <ExcludedHoursSection
@@ -702,54 +740,63 @@ export function ErrorCost({
         keep({ view: "error-cost", month: currentMonth, day: undefined });
     }
 
+    const dayIsOpen = Boolean(
+        data && selectedDay && data.days.some((d) => d.date === selectedDay),
+    );
+    const hideExcel =
+        !data ||
+        data.quarter_hour_unsupported ||
+        data.rates_missing_all ||
+        data.plan_mode === "no_plan";
+
     return (
         <section className="error-cost">
-            <header className="error-cost-header">
-                <div className="error-cost-month-bar">
-                    <h2 className="error-cost-title">
-                        {formatMonthTitle(currentMonth, locale)}
-                        {data?.is_partial_month && (
-                            <span className="error-cost-partial">
-                                {" · "}
-                                {t("through_day", {
-                                    day: dayNumber(data.end_date),
-                                })}
-                            </span>
-                        )}
-                    </h2>
-                    <div className="error-cost-actions">
-                        <div className="error-cost-nav-arrows">
-                            <button
-                                type="button"
-                                className="button secondary icon-button"
-                                disabled={!canGoPrev}
-                                aria-label={t("previous_month")}
-                                onClick={() => chooseMonth(prevMonth)}
-                            >
-                                ‹
-                            </button>
-                            <button
-                                type="button"
-                                className="button secondary icon-button"
-                                disabled={!canGoNext}
-                                aria-label={t("next_month")}
-                                onClick={() => chooseMonth(nextMonth)}
-                            >
-                                ›
-                            </button>
+            {!dayIsOpen && (
+                <header className="error-cost-header">
+                    <div className="error-cost-month-bar">
+                        <h2 className="error-cost-title">
+                            {formatMonthTitle(currentMonth, locale)}
+                            {data?.is_partial_month && (
+                                <span className="error-cost-partial">
+                                    {" · "}
+                                    {t("through_day", {
+                                        day: dayNumber(data.end_date),
+                                    })}
+                                </span>
+                            )}
+                        </h2>
+                        <div className="error-cost-actions">
+                            <div className="error-cost-nav-arrows">
+                                <button
+                                    type="button"
+                                    className="button secondary icon-button"
+                                    disabled={!canGoPrev}
+                                    aria-label={t("previous_month")}
+                                    onClick={() => chooseMonth(prevMonth)}
+                                >
+                                    ‹
+                                </button>
+                                <button
+                                    type="button"
+                                    className="button secondary icon-button"
+                                    disabled={!canGoNext}
+                                    aria-label={t("next_month")}
+                                    onClick={() => chooseMonth(nextMonth)}
+                                >
+                                    ›
+                                </button>
+                            </div>
+                            {!hideExcel && (
+                                <ErrorCostExport
+                                    scope={scope}
+                                    month={currentMonth}
+                                    unavailable={false}
+                                />
+                            )}
                         </div>
-                        <ErrorCostExport
-                            scope={scope}
-                            month={currentMonth}
-                            unavailable={
-                                !data ||
-                                data.quarter_hour_unsupported ||
-                                data.rates_missing_all
-                            }
-                        />
                     </div>
-                </div>
-            </header>
+                </header>
+            )}
 
             <Resource resource={resource} loading={t("loading")}>
                 {(loaded) => {

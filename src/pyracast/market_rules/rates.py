@@ -41,7 +41,7 @@ class DayRates:
         return (
             not self.quarter_hour
             and self.formula is not None
-            and self.imbalance_terms is not None
+            and bool(self.imbalance_terms)
             and self.deviation_terms is not None
         )
 
@@ -61,9 +61,9 @@ def _optional_number(rates: Mapping[str, Entry], code: str) -> Decimal | None:
     return value if isinstance(value, Decimal) else None
 
 
-def resolve_imbalance_terms(
+def _resolve_formula_steps(
     rates: Mapping[str, Entry],
-) -> tuple[Literal["plain", "stepped"], dict[Direction, ImbalanceTerms], list[str]]:
+) -> tuple[Literal["plain", "stepped"], PriceSteps | None, list[str]]:
     formula = rates["imbalance.formula"].values["imbalance.formula"]
     if formula not in {"plain", "stepped"}:
         raise ValueError("Unknown formula")
@@ -77,17 +77,44 @@ def resolve_imbalance_terms(
             Decimal(1) + _require_number(rates, "imbalance.ceilingStep"),
         )
         used.extend(_STEPPED_CODES)
+    formula_name: Literal["plain", "stepped"] = "stepped" if formula == "stepped" else "plain"
+    return formula_name, steps, used
+
+
+def resolve_imbalance_terms(
+    rates: Mapping[str, Entry],
+    *,
+    direction: Direction | None = None,
+) -> tuple[Literal["plain", "stepped"], dict[Direction, ImbalanceTerms], list[str]]:
+    formula_name, steps, used = _resolve_formula_steps(rates)
     by_direction: dict[Direction, ImbalanceTerms] = {}
-    for direction, suffix in _DIRECTION_CODE.items():
+    targets = (
+        ((direction, _DIRECTION_CODE[direction]),)
+        if direction is not None
+        else tuple(_DIRECTION_CODE.items())
+    )
+    for item_direction, suffix in targets:
         k_code = f"imbalance.k.{suffix}"
         l_code = f"imbalance.l.{suffix}"
-        by_direction[direction] = ImbalanceTerms(
-            _require_number(rates, k_code),
-            _require_number(rates, l_code),
-            steps,
-        )
-        used.extend((k_code, l_code))
-    formula_name: Literal["plain", "stepped"] = "stepped" if formula == "stepped" else "plain"
+        if direction is not None:
+            by_direction[item_direction] = ImbalanceTerms(
+                _require_number(rates, k_code),
+                _require_number(rates, l_code),
+                steps,
+            )
+            used.extend((k_code, l_code))
+        else:
+            try:
+                by_direction[item_direction] = ImbalanceTerms(
+                    _require_number(rates, k_code),
+                    _require_number(rates, l_code),
+                    steps,
+                )
+            except KeyError, ValueError:
+                continue
+            used.extend((k_code, l_code))
+    if not by_direction:
+        raise KeyError("imbalance")
     return formula_name, by_direction, used
 
 
@@ -112,7 +139,9 @@ def day_rates(lines: dict[str, list[Entry]], day: date) -> DayRates:
             used_entries={"balancing.quarterHour": rates["balancing.quarterHour"]},
         )
     try:
-        imbalance = resolve_imbalance_terms(rates)
+        imbalance: (
+            tuple[Literal["plain", "stepped"], dict[Direction, ImbalanceTerms], list[str]] | None
+        ) = resolve_imbalance_terms(rates)
     except KeyError, ValueError:
         imbalance = None
     try:

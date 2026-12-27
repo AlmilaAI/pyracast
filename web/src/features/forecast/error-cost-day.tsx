@@ -61,81 +61,80 @@ function HourCard({
     const dir = hour.direction ? t(`direction_${hour.direction}`) : null;
     const isCalculated = hour.group !== "not_calculated";
 
+    const hasForecastSum =
+        hour.forecast_imbalance_tl != null || hour.forecast_kupst_tl != null;
+
     return (
         <details className="error-cost-hour-card">
             <summary className="error-cost-hour-summary">
                 <span className="error-cost-hour-top">
-                    <span className="error-cost-hour-clock">
-                        <time dateTime={hour.start}>{clock(hour.start)}</time>–
-                        <time dateTime={hour.end}>{clock(hour.end)}</time>
+                    <span className="error-cost-hour-title">
+                        <span className="error-cost-hour-clock">
+                            <time dateTime={hour.start}>
+                                {clock(hour.start)}
+                            </time>
+                            –<time dateTime={hour.end}>{clock(hour.end)}</time>
+                        </span>
+                        <GroupNote hour={hour} />
                     </span>
-                    <GroupNote hour={hour} />
+                    <span
+                        className="error-cost-chevron error-cost-hour-chevron"
+                        aria-hidden="true"
+                    >
+                        ›
+                    </span>
                 </span>
                 {isCalculated && (
-                    <span className="error-cost-hour-sums">
+                    <span
+                        className={`error-cost-hour-sums${showPlan && hasForecastSum ? " is-pair" : ""}`}
+                    >
+                        <span
+                            className="error-cost-hour-sum-head fine"
+                            aria-hidden="true"
+                        >
+                            <span />
+                            {showPlan && <span>{t("plan_short")}</span>}
+                            {hasForecastSum && (
+                                <span>{t("forecast_short")}</span>
+                            )}
+                        </span>
                         <span className="error-cost-hour-sum-row">
                             <span className="fine">{t("imbalance_short")}</span>
-                            <span className="error-cost-num">
-                                {showPlan && (
-                                    <>
-                                        <span className="fine">
-                                            {t("plan_short")}
-                                        </span>{" "}
-                                        <MoneyCell
-                                            value={hour.plan_imbalance_tl}
-                                            locale={locale}
-                                        />
-                                        {hour.forecast_imbalance_tl != null &&
-                                            " · "}
-                                    </>
-                                )}
-                                {hour.forecast_imbalance_tl != null && (
-                                    <>
-                                        <span className="fine">
-                                            {t("forecast_short")}
-                                        </span>{" "}
-                                        <strong>
-                                            <MoneyCell
-                                                value={
-                                                    hour.forecast_imbalance_tl
-                                                }
-                                                locale={locale}
-                                            />
-                                        </strong>
-                                    </>
-                                )}
-                            </span>
+                            {showPlan && (
+                                <span className="error-cost-num">
+                                    <MoneyCell
+                                        value={hour.plan_imbalance_tl}
+                                        locale={locale}
+                                    />
+                                </span>
+                            )}
+                            {hasForecastSum && (
+                                <strong className="error-cost-num">
+                                    <MoneyCell
+                                        value={hour.forecast_imbalance_tl}
+                                        locale={locale}
+                                    />
+                                </strong>
+                            )}
                         </span>
                         <span className="error-cost-hour-sum-row">
                             <span className="fine">{t("kupst_short")}</span>
-                            <span className="error-cost-num">
-                                {showPlan && (
-                                    <>
-                                        <span className="fine">
-                                            {t("plan_short")}
-                                        </span>{" "}
-                                        <MoneyCell
-                                            value={hour.plan_kupst_tl}
-                                            locale={locale}
-                                        />
-                                        {hour.forecast_kupst_tl != null &&
-                                            " · "}
-                                    </>
-                                )}
-                                {hour.forecast_kupst_tl != null && (
-                                    <>
-                                        <span className="fine">
-                                            {t("forecast_short")}
-                                        </span>{" "}
-                                        <strong>
-                                            <MoneyCell
-                                                value={hour.forecast_kupst_tl}
-                                                locale={locale}
-                                            />
-                                        </strong>
-                                    </>
-                                )}
-                            </span>
+                            {showPlan && (
+                                <span className="error-cost-num">
+                                    <MoneyCell
+                                        value={hour.plan_kupst_tl}
+                                        locale={locale}
+                                    />
+                                </span>
+                            )}
+                            {hasForecastSum && (
+                                <strong className="error-cost-num">
+                                    <MoneyCell
+                                        value={hour.forecast_kupst_tl}
+                                        locale={locale}
+                                    />
+                                </strong>
+                            )}
                         </span>
                     </span>
                 )}
@@ -215,36 +214,46 @@ export function ErrorCostDayView({
             className="error-cost-day"
             aria-labelledby="error-cost-day-heading"
         >
-            <div className="error-cost-day-bar">
-                <button type="button" className="back-button" onClick={onClose}>
-                    {t("back_to_month")}
-                </button>
-                <div className="error-cost-nav-arrows">
+            <header className="error-cost-day-header">
+                <div className="error-cost-day-bar">
                     <button
                         type="button"
-                        className="button secondary icon-button"
-                        disabled={!previousDay}
-                        aria-label={t("previous_day")}
-                        onClick={() => previousDay && onSelectDay(previousDay)}
+                        className="back-button"
+                        onClick={onClose}
                     >
-                        ‹
+                        {t("back_to_month")}
                     </button>
-                    <button
-                        type="button"
-                        className="button secondary icon-button"
-                        disabled={!nextDay}
-                        aria-label={t("next_day")}
-                        onClick={() => nextDay && onSelectDay(nextDay)}
+                    <h2
+                        id="error-cost-day-heading"
+                        className="error-cost-title error-cost-day-title"
+                        ref={headingRef}
+                        tabIndex={-1}
                     >
-                        ›
-                    </button>
+                        {formatDayWithYear(day.date, locale)}
+                    </h2>
+                    <div className="error-cost-nav-arrows">
+                        <button
+                            type="button"
+                            className="button secondary icon-button"
+                            disabled={!previousDay}
+                            aria-label={t("previous_day")}
+                            onClick={() =>
+                                previousDay && onSelectDay(previousDay)
+                            }
+                        >
+                            ‹
+                        </button>
+                        <button
+                            type="button"
+                            className="button secondary icon-button"
+                            disabled={!nextDay}
+                            aria-label={t("next_day")}
+                            onClick={() => nextDay && onSelectDay(nextDay)}
+                        >
+                            ›
+                        </button>
+                    </div>
                 </div>
-            </div>
-
-            <div className="error-cost-day-head">
-                <h3 id="error-cost-day-heading" ref={headingRef} tabIndex={-1}>
-                    {formatDayWithYear(day.date, locale)}
-                </h3>
                 <p className="fine">
                     {day.compared_hours > 0
                         ? t("day_compared_count", { count: day.compared_hours })
@@ -252,7 +261,7 @@ export function ErrorCostDayView({
                     {day.forecast_calculated_afterwards &&
                         ` · ${t("day_calculated_afterwards")}`}
                 </p>
-            </div>
+            </header>
 
             {day.hours.length === 0 ? (
                 <p className="fine">{t("day_empty")}</p>

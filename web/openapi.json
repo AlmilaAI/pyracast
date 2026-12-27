@@ -10371,13 +10371,11 @@
                     "any_rate_not_final": {
                         "type": "boolean"
                     },
-                    "many_faults_threshold": {
-                        "type": "integer",
-                        "nullable": true
-                    },
-                    "many_faults_increase_percent": {
-                        "type": "integer",
-                        "nullable": true
+                    "fault_surcharge_segments": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FaultSurchargeSegmentOutput"
+                        }
                     },
                     "rates_used": {
                         "type": "array",
@@ -10405,11 +10403,10 @@
                     "display_units",
                     "end_date",
                     "evaluated_at",
+                    "fault_surcharge_segments",
                     "has_fixed_support",
                     "imbalance_not_final_year",
                     "is_partial_month",
-                    "many_faults_increase_percent",
-                    "many_faults_threshold",
                     "month",
                     "month_end",
                     "no_forecast_hours",
@@ -10442,6 +10439,31 @@
                     }
                 },
                 "required": ["imbalance_tl", "kupst_tl"]
+            },
+            "FaultSurchargeSegmentOutput": {
+                "type": "object",
+                "properties": {
+                    "threshold": {
+                        "type": "integer"
+                    },
+                    "increase_percent": {
+                        "type": "integer"
+                    },
+                    "from_day": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "to_day": {
+                        "type": "string",
+                        "format": "date"
+                    }
+                },
+                "required": [
+                    "from_day",
+                    "increase_percent",
+                    "threshold",
+                    "to_day"
+                ]
             },
             "FilerEnum": {
                 "enum": ["plant", "aggregator"],

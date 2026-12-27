@@ -59,7 +59,7 @@ def _tl(value: Decimal | None) -> CellValue:
 def _tl_diff(plan: Decimal | None, forecast: Decimal | None) -> CellValue:
     if plan is None or forecast is None:
         return number(None, decimals=2)
-    return number(quantize_kurus(forecast) - quantize_kurus(plan), decimals=2)
+    return number(quantize_kurus(forecast - plan), decimals=2)
 
 
 def _scaled_energy(units: DisplayUnits, value: Decimal | None) -> CellValue:
@@ -481,22 +481,28 @@ def _about_facts(data: MonthErrorCost, zone: ZoneInfo) -> tuple[FactRow, ...]:
             text(_("Intraday trades, own consumption and instructions are not included.")),
         )
     )
-    if data.many_faults_threshold is not None and data.many_faults_increase_percent is not None:
-        rows.append(
-            FactRow(
-                _("Fault entries"),
-                text(
-                    _(
-                        "With %(count)d or more fault entries in a month, "
-                        "the deviation charge rises by %(percent)d%%."
-                    )
-                    % {
-                        "count": data.many_faults_threshold,
-                        "percent": data.many_faults_increase_percent,
-                    }
-                ),
+    if data.fault_surcharge_segments:
+        if len(data.fault_surcharge_segments) == 1:
+            seg = data.fault_surcharge_segments[0]
+            fault_text = _(
+                "With %(count)d or more fault entries in a month, "
+                "the deviation charge rises by %(percent)d%%."
+            ) % {"count": seg.threshold, "percent": seg.increase_percent}
+        else:
+            fault_text = "; ".join(
+                _(
+                    "%(from_day)s–%(to_day)s: with %(count)d or more fault entries, "  # noqa: RUF001
+                    "deviation charge rises by %(percent)d%%"
+                )
+                % {
+                    "from_day": seg.from_day.isoformat(),
+                    "to_day": seg.to_day.isoformat(),
+                    "count": seg.threshold,
+                    "percent": seg.increase_percent,
+                }
+                for seg in data.fault_surcharge_segments
             )
-        )
+        rows.append(FactRow(_("Fault entries"), text(fault_text)))
     if data.has_fixed_support:
         rows.append(FactRow(_("Support"), text(_("Lost support is not calculated."))))
 

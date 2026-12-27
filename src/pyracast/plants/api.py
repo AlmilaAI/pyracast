@@ -1,6 +1,6 @@
 import logging
-from collections.abc import Mapping
-from datetime import UTC, date, datetime, timedelta
+from collections.abc import Mapping, Sequence
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from io import BytesIO
 from math import ceil
@@ -32,16 +32,22 @@ from pyracast.api.errors import current_on_conflict
 from pyracast.api.parsers import DecimalJSONParser
 from pyracast.background.failures import limited_read
 from pyracast.change_requests.queries import with_own_pending_requests
+from pyracast.epias import TIMEZONE
 from pyracast.error_cost import Direction
-from pyracast.incidents.evidence import plant_incident_revisions, select_incidents_from_revisions
+from pyracast.incidents.evidence import (
+    plant_incident_revisions,
+    select_incidents_from_revisions,
+    select_pinned_incidents_from_revisions,
+)
 from pyracast.incidents.models import IncidentRevision, IncidentStatus, PlantIncident
 from pyracast.market_rules.catalog import RULES
 from pyracast.market_rules.rates import day_rates as resolve_day_rates
 from pyracast.market_rules.register import history as market_rule_history
 from pyracast.market_rules.register import timeline as market_rule_timeline
 from pyracast.metering.code_state import is_operator_hold
+from pyracast.metering.market_calls import EpiasJobError, EpiasJobStatus
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries, SystemDirection
-from pyracast.metering.models import EpiasConnection
+from pyracast.metering.models import EpiasConnection, OfficialScheduleJob
 from pyracast.metering.official_schedules import (
     official_schedule_configured,
     official_schedule_hours,
@@ -74,6 +80,7 @@ from pyracast.plants.error_cost_month import (
     MarketHourPrice,
     OutageHistory,
     OutageRecord,
+    PlanPublicationEvidence,
     UsedRule,
     error_cost_payload,
     plant_month_error_cost,
@@ -204,6 +211,7 @@ def _read_day_rates() -> DayRatesLookup:
 class _RevisionOutageHistory:
     def __init__(self, revisions: Mapping[int, tuple[IncidentRevision, ...]]) -> None:
         self._revisions = revisions
+        self._by_id = {rev.pk: rev for rows in revisions.values() for rev in rows}
 
     def active_in(
         self, start: datetime, end: datetime, known_at: datetime
@@ -218,9 +226,43 @@ class _RevisionOutageHistory:
             for item in select_incidents_from_revisions(self._revisions, start, end, known_at)
         )
 
+    def pinned_in(
+        self, start: datetime, end: datetime, revision_ids: Sequence[int]
+    ) -> tuple[OutageRecord, ...]:
+        return tuple(
+            OutageRecord(
+                kind=item.kind,
+                effect=item.effect.value,
+                stations_out=item.stations_out,
+                available_dc_mw=item.available_dc_mw,
+            )
+            for item in select_pinned_incidents_from_revisions(
+                self._by_id, revision_ids, start, end
+            )
+        )
+
 
 def _read_outage_history(plant_id: int, known_at: datetime) -> OutageHistory:
     return _RevisionOutageHistory(plant_incident_revisions(plant_id, known_at))
+
+
+def _read_plan_publication(
+    plant: Plant, start_day: date, end_day: date, known_by: datetime
+) -> PlanPublicationEvidence:
+    window_start = datetime.combine(start_day, time(), TIMEZONE).astimezone(UTC)
+    window_end = datetime.combine(end_day + timedelta(days=1), time(), TIMEZONE).astimezone(UTC)
+    any_published = bool(
+        official_schedule_hours(plant, window_start, window_end, known_by=known_by)
+    )
+    unpublished_days = frozenset(
+        OfficialScheduleJob.objects.filter(
+            mapping__plant_id=plant.pk,
+            target_date__range=(start_day, end_day),
+            status=EpiasJobStatus.AWAITING_PUBLICATION,
+            last_error=EpiasJobError.UNPUBLISHED_DATA,
+        ).values_list("target_date", flat=True)
+    )
+    return PlanPublicationEvidence(any_published, unpublished_days)
 
 
 class ScopedView[ModelT: Model](GenericAPIView[ModelT]):
@@ -477,6 +519,7 @@ class ErrorCostView(ScopedView[Plant]):
             market_prices_read=_read_market_prices,
             day_rates_read=_read_day_rates,
             outage_history_read=_read_outage_history,
+            plan_publication_read=_read_plan_publication,
         )
         return Response(ErrorCostOutput(error_cost_payload(result)).data)
 
@@ -497,6 +540,7 @@ class ErrorCostExportView(ScopedView[Plant]):
             market_prices_read=_read_market_prices,
             day_rates_read=_read_day_rates,
             outage_history_read=_read_outage_history,
+            plan_publication_read=_read_plan_publication,
         )
         return HttpResponse(
             error_cost_workbook(result),

@@ -35,6 +35,13 @@ msgstr "%(days)d/%(requested)d gün"
 msgid "%(from_day)s–%(to_day)s: %(seller)s"
 msgstr "%(from_day)s–%(to_day)s: %(seller)s"
 
+msgid ""
+"%(from_day)s–%(to_day)s: with %(count)d or more fault entries, deviation "
+"charge rises by %(percent)d%%"
+msgstr ""
+"%(from_day)s–%(to_day)s: ayda %(count)d ve üstü arıza kaydında sapma bedeli "
+"yüzde %(percent)d artar"
+
 msgid "%(hours)d hours, %(days)d days"
 msgstr "%(hours)d saat, %(days)d gün"
 

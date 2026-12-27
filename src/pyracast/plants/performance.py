@@ -16,7 +16,7 @@ from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.compared_hours import (
-    actual_interval_decimal,
+    actual_interval_evidence,
     curtailed_hours,
     rounded_mwh,
 )
@@ -92,6 +92,7 @@ type LeftOutCause = Literal["outage", "curtailed", "missing"]
 class _Actual:
     energy_mwh: Decimal | None
     provisional: bool
+    settled: bool
     outage: bool
     curtailed: bool
 
@@ -114,6 +115,7 @@ class ComparedInterval:
     outage: bool
     curtailed: bool
     scored: bool
+    settled_production: bool = False
 
     @property
     def left_out_cause(self) -> LeftOutCause:
@@ -144,6 +146,8 @@ class ComparedDay:
     lower_error: ComparisonSide | None
     plan_matches_forecast: PlanForecastMatch | None
     hours: tuple[ComparedInterval, ...]
+    forecast_issue_id: int | None = None
+    forecast_version_id: int | None = None
 
     @property
     def plan_is_compared_forecast(self) -> bool:
@@ -789,10 +793,11 @@ def _build_compared_day(
         if any(cursor < w_e and next_step > w_s for w_s, w_e in windows):
             key = (cursor, next_step)
             daylight_keys.append(key)
-            actual, provisional = actual_interval_decimal(norm_slots, cursor, next_step)
+            actual, provisional, settled = actual_interval_evidence(norm_slots, cursor, next_step)
             actual_map[key] = _Actual(
                 actual,
                 provisional,
+                settled,
                 outage=any(stop.overlaps(cursor, next_step) for stop in day.overlays),
                 curtailed=overlaps_any(curtailed_spans, cursor, next_step),
             )
@@ -878,6 +883,7 @@ def _build_compared_day(
                     outage=measured.outage,
                     curtailed=measured.curtailed,
                     scored=scored,
+                    settled_production=measured.settled,
                 )
             )
 
@@ -947,6 +953,8 @@ def _build_compared_day(
         lower_error=day_lower,
         plan_matches_forecast=plan_match,
         hours=tuple(hours),
+        forecast_issue_id=day.picked.forecast_id if day.picked is not None else None,
+        forecast_version_id=day.picked.version_id if day.picked is not None else None,
     )
 
 

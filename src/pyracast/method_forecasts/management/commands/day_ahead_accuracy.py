@@ -2,7 +2,7 @@ from dataclasses import asdict
 from datetime import date
 from typing import Any
 
-from django.core.management.base import BaseCommand, CommandParser
+from django.core.management.base import BaseCommand, CommandError, CommandParser
 from django.utils import timezone
 
 from pyracast.db import read_snapshot
@@ -34,11 +34,14 @@ class Command(BaseCommand):
         first, last = options["first_day"], options["last_day"]
         require_span(first, last, max_days=MAX_SPAN_DAYS)
         now = timezone.now()
-        with read_snapshot():
-            plant = active_plant(options["plant_id"])
-            require_market_zone(plant)
-            require_past_days(last, plant, now)
-            report = as_issued_report(plant, first, last, now)
+        try:
+            with read_snapshot():
+                plant = active_plant(options["plant_id"])
+                require_market_zone(plant)
+                require_past_days(last, plant, now)
+                report = as_issued_report(plant, first, last, now)
+        except LookupError as error:
+            raise CommandError(str(error), returncode=2) from None
         self.stdout.write(
             canonical_json(asdict(report)) if options["json"] else report_text(report)
         )

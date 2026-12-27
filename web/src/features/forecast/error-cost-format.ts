@@ -8,21 +8,47 @@ export type BillingSegment = components["schemas"]["BillingSegmentOutput"];
 export type MonthRateNote = components["schemas"]["MonthRateNoteOutput"];
 export type CostMetric = "imbalance" | "kupst";
 
-/** Round a kuruş decimal string ("123.45" or "-123.50") to whole TL using half-up away from zero. */
-export function wholeTl(value: string): number {
+/** Parse a kuruş decimal string ("123.45" or "-0.01") into exact integer kuruş. */
+function parseKurus(value: string): bigint {
     const trimmed = value.trim();
     const negative = trimmed.startsWith("-");
     const unsigned = negative ? trimmed.slice(1) : trimmed;
-    const [wholePart, fracPart = ""] = unsigned.split(".");
-    let whole = Number.parseInt(wholePart || "0", 10);
-    const firstFrac = Number.parseInt(fracPart[0] || "0", 10);
-    if (firstFrac >= 5) whole += 1;
+    const [wholePart = "0", fracPart = ""] = unsigned.split(".");
+    const fracTwo = `${fracPart}00`.slice(0, 2);
+    const total = BigInt(wholePart || "0") * 100n + BigInt(fracTwo);
+    return negative ? -total : total;
+}
+
+/** Round exact integer kuruş to whole TL using half-up away from zero. */
+function kurusToWholeTl(kurus: bigint): number {
+    const negative = kurus < 0n;
+    const abs = negative ? -kurus : kurus;
+    const whole = Number((abs + 50n) / 100n);
     if (whole === 0) return 0;
     return negative ? -whole : whole;
 }
 
-export function wholeTlDiff(plan: string, forecast: string): number {
-    return wholeTl(forecast) - wholeTl(plan);
+/** Round a kuruş decimal string ("123.45" or "-123.50") to whole TL using half-up away from zero. */
+export function wholeTl(value: string): number {
+    return kurusToWholeTl(parseKurus(value));
+}
+
+/** Round the exact difference (forecast - plan) once to whole TL. */
+export function wholeTlDiff(
+    plan: string,
+    forecast: string,
+    exactDifference?: string | null,
+): number {
+    if (exactDifference != null) return wholeTl(exactDifference);
+    return kurusToWholeTl(parseKurus(forecast) - parseKurus(plan));
+}
+
+export function sumWholeTl(values: (string | null | undefined)[]): number {
+    let total = 0n;
+    for (const value of values) {
+        if (value != null) total += parseKurus(value);
+    }
+    return kurusToWholeTl(total);
 }
 
 export function formatWholeTl(amount: number, locale: string): string {

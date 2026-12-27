@@ -56,7 +56,7 @@ def example(rates: dict[str, Entry], prices: HourPrices, group: str) -> tuple[De
     if group == "kupst":
         cost = deviation_cost(Decimal(8), Decimal(10), prices, resolve_deviation_terms(rates))
         return cost, cost
-    _, terms_by_direction, _ = resolve_imbalance_terms(rates)
+    _, terms_by_direction, _ = resolve_imbalance_terms(rates, direction=prices.direction)
     terms_imbalance = terms_by_direction[prices.direction]
     return (
         imbalance_cost(Decimal(8), Decimal(10), prices, terms_imbalance),

@@ -1455,6 +1455,13 @@ class BillingSegmentOutput(serializers.Serializer[Any]):
     to_day = serializers.DateField()
 
 
+class FaultSurchargeSegmentOutput(serializers.Serializer[Any]):
+    threshold = serializers.IntegerField()
+    increase_percent = serializers.IntegerField()
+    from_day = serializers.DateField()
+    to_day = serializers.DateField()
+
+
 class MonthRateNoteOutput(serializers.Serializer[Any]):
     code = serializers.CharField()
     title = serializers.CharField()
@@ -1549,7 +1556,6 @@ class ErrorCostOutput(serializers.Serializer[Any]):
     has_fixed_support = serializers.BooleanField()
     imbalance_not_final_year = serializers.IntegerField(allow_null=True)
     any_rate_not_final = serializers.BooleanField()
-    many_faults_threshold = serializers.IntegerField(allow_null=True)
-    many_faults_increase_percent = serializers.IntegerField(allow_null=True)
+    fault_surcharge_segments = FaultSurchargeSegmentOutput(many=True)
     rates_used = MonthRateNoteOutput(many=True)
     days = DayErrorCostOutput(many=True)

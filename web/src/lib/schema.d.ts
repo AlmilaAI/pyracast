@@ -1984,14 +1984,21 @@ export interface components {
             has_fixed_support: boolean;
             imbalance_not_final_year: number | null;
             any_rate_not_final: boolean;
-            many_faults_threshold: number | null;
-            many_faults_increase_percent: number | null;
+            fault_surcharge_segments: components["schemas"]["FaultSurchargeSegmentOutput"][];
             rates_used: components["schemas"]["MonthRateNoteOutput"][];
             days: components["schemas"]["DayErrorCostOutput"][];
         };
         ErrorCostPairOutput: {
             imbalance_tl: string;
             kupst_tl: string;
+        };
+        FaultSurchargeSegmentOutput: {
+            threshold: number;
+            increase_percent: number;
+            /** Format: date */
+            from_day: string;
+            /** Format: date */
+            to_day: string;
         };
         /**
          * @description * `plant` - plant

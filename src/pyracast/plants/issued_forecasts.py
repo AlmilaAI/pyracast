@@ -63,6 +63,7 @@ from .models import (
     MethodIssueRefusal,
     MethodIssueStatus,
     MethodIssueVersion,
+    Plant,
     PlantConfiguration,
 )
 
@@ -567,7 +568,15 @@ def issue_options(  # noqa: C901
         ).annotate(**annotations)
     issues: list[Any] = list(candidates)
     if not issues:
-        return IssueOptions()
+        # Preserve plant-level incident and false-zero evidence even when no forecasts exist.
+        has_incidents, raw_false_zeros = Plant.objects.filter(pk=plant_id).annotate(
+            has_incidents=has_incident_revisions(plant_id, known_by),
+            false_zeros=every_false_zeros_subquery(plant_id, known_by),
+        ).values_list("has_incidents", "false_zeros").first() or (False, ())
+        return IssueOptions(
+            has_incidents=bool(has_incidents),
+            false_zeros=tuple(decode_false_zeros(raw_false_zeros)),
+        )
 
     live_ids = [row.pk for row in issues if row.origin == MethodIssueOrigin.LIVE]
     versioned_live_ids = [

@@ -26,6 +26,7 @@ from pyracast.plants.error_cost_month import (
     BillingSegment,
     CostPair,
     DayErrorCost,
+    FaultSurchargeSegment,
     HourErrorCost,
     MonthErrorCost,
     MonthRateNote,
@@ -174,8 +175,9 @@ def _build_server_error_cost() -> bytes:
         has_fixed_support=True,
         imbalance_not_final_year=None,
         any_rate_not_final=False,
-        many_faults_threshold=30,
-        many_faults_increase_percent=60,
+        fault_surcharge_segments=(
+            FaultSurchargeSegment(30, 60, date(2026, 11, 1), date(2026, 11, 30)),
+        ),
         rates_used=(
             MonthRateNote(
                 code="kupst.tolerance.licensed",

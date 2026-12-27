@@ -551,3 +551,29 @@ def test_a_stored_version_counts_only_after_its_commit(series_reads: SeriesReads
     assert decisions["12:30"]["forecast"]["forecast"]["mae_mwh"] == 0
     assert decisions["15:30"]["forecast"]["forecast"]["mae_mwh"] == 1
     assert decisions["15:30"]["newer_days"] == 1
+
+
+def test_ended_tolerance_fails_with_controlled_command_error(series_reads: SeriesReads) -> None:
+    """Finding 9: ending kupst.tolerance.licensed turns LookupError into CommandError."""
+    from pyracast.market_rules.models import MarketDecision
+    from pyracast.market_rules.register import Entry, record, revision
+
+    read = series_reads
+    first, _, last = three_day_span(read)
+    assert record(
+        Entry(
+            MarketDecision(
+                first_day=last,
+                title="End tolerance test",
+                gazette_url="https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+                article="Test 9",
+                is_final=True,
+                read_on=last,
+            ),
+            {"kupst.tolerance.licensed": None},
+        ),
+        expected=revision(),
+    )
+    with pytest.raises(CommandError, match=last.isoformat()) as raised:
+        call_command("day_ahead_accuracy", *span_arguments(read, first, last))
+    assert raised.value.returncode == 2

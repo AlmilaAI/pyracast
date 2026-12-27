@@ -84,22 +84,32 @@ def rounded_sum(
     return rounded_mwh(total, quantum=quantum) if abs(total) < Decimal("1e13") else None
 
 
-def actual_interval_decimal(
+def actual_interval_evidence(
     slots: Sequence[NativeSlot], start: datetime, end: datetime
-) -> tuple[Decimal | None, bool]:
+) -> tuple[Decimal | None, bool, bool]:
     group = tile_exact(
         (slot for slot in slots if slot.ends_at > start and slot.starts_at < end), start, end
     )
     if group is None:
-        return None, False
+        return None, False, False
     total = Decimal(0)
     provisional = False
+    settled = True
     for slot in group:
         value = slot.effective
         if value is None or value["quality"] == "invalid" or value["energy_mwh"] is None:
-            return None, False
+            return None, False, False
         total += as_decimal(value["energy_mwh"])
-        provisional |= bool(value.get("provisional", False))
+        slot_provisional = bool(value.get("provisional", False))
+        provisional |= slot_provisional
+        settled &= not slot_provisional and value.get("source_kind") == "settlement_injection"
+    return total, provisional, settled
+
+
+def actual_interval_decimal(
+    slots: Sequence[NativeSlot], start: datetime, end: datetime
+) -> tuple[Decimal | None, bool]:
+    total, provisional, _ = actual_interval_evidence(slots, start, end)
     return total, provisional
 
 
