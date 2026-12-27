@@ -7,6 +7,7 @@ from statistics import fmean
 
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import AC_MATCH_TOLERANCE, Row, covering, local_day
+from pyracast.shared_correction.part_out import PartInService
 
 DAY = timedelta(days=1)
 
@@ -123,6 +124,17 @@ class CapacityInService:
             return fsum(ac for number, ac in by_station.items() if number not in out)
         whole = self.row.inverter_capacity_mw
         return None if whole is None else self._left_by_stations(whole)
+
+    def part_in_service(self, cap_mw: float) -> PartInService | None:
+        """None while no loss is in force. `cap_mw` is the whole plant's; stations take their part
+        of it along where no inverter power is on record, panels leave it."""
+        if not self.losses:
+            return None
+        limit_mw = cap_mw
+        if self.stations_out:
+            ac_mw = self.inverter_ac_mw
+            limit_mw = self._left_by_stations(cap_mw) if ac_mw is None else min(cap_mw, ac_mw)
+        return PartInService(self.dc_mw / self.row.dc_capacity_mw, limit_mw)
 
     def _checked_weights(self) -> dict[int, float]:
         weights = _station_weights(self.row)

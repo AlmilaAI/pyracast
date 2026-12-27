@@ -40,6 +40,7 @@ from pyracast.shared_correction.centre_version import (
 )
 from pyracast.shared_correction.old_readings import old_readings
 from pyracast.shared_correction.version import (
+    BasedDay,
     BaseDiagnostics,
     base_forecast,
     record_days,
@@ -106,14 +107,21 @@ def refused_by_level(output: MethodOutput) -> tuple[ComputedDay, ...]:
 
 
 def _forecast_day(calculation: Calculation, prepared: Prepared, day: date) -> DayForecast:
+    whole = _whole_plant_day(calculation, prepared, day)
+    return prepared.losses.laid_on(
+        whole, whole.uncapped_mw if isinstance(whole, BasedDay) else None
+    )
+
+
+def _whole_plant_day(calculation: Calculation, prepared: Prepared, day: date) -> DayForecast:
     if not calculation.corrected:
-        return base_forecast(prepared.record, day)
+        return base_forecast(prepared.record_for(day), day)
     version = calculation.version
     # Only v7 was measured without a centre run for the day after tomorrow.
     after_tomorrow = horizons(prepared.inputs.slot_at, prepared.inputs.plant.timezone)[1]
     return centre_forecast(
         version,
-        prepared.record,
+        prepared.record_for(day),
         prepared.centre(day, version),
         day,
         fit=calculation.fit_on(day),
@@ -132,7 +140,7 @@ def at_the_age_of_the_readings(
     # Two days before the day after tomorrow is today, whose readings are still to come.
     yesterday = slot_day(inputs.slot_at, inputs.plant.timezone) - timedelta(days=1)
     last_readable = min(day - timedelta(days=METER_LAG_DAYS), yesterday)
-    old = old_readings(prepared.record, day, last_readable, prepared.unlearnt_hours)
+    old = old_readings(prepared.record_for(day), day, last_readable, prepared.unlearnt_hours)
     return replace(calculation, old_readings=old)
 
 
@@ -336,7 +344,6 @@ def recorded_day_payloads(
         site.slot,
         issued_at,
         label=label,
-        inverter_ac=prepared.inverter_ac,
     )
 
 
@@ -440,7 +447,7 @@ class _Issuance:
     def counted_days(self, first: Calculation) -> dict[date, int]:
         """Of the record behind each target day; empty where the count fails."""
         try:
-            return record_days(self.prepared.record)
+            return record_days(self.prepared.record_for(max(self.prepared.inputs.target_days)))
         except OperationalError:
             raise
         except Exception as error:

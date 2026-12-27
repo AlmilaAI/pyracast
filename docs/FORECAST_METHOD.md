@@ -14,8 +14,9 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 - Days are plant-local, so daylight-saving days have 23 or 25 hours; the plant facts apply per day.
 - Four intervals stay independent: each measurement row carries its own (`15`, `30` or `60` minutes), the
   method calculates hourly, delivery follows the plant's, and market periods follow the contract.
-- The DC per day is the capacity in service: the capacity rows scaled by that day's recorded partial
-  outages (`pyracast.incidents.capacity_in_service`). Meter
+- The DC of a past day is the capacity in service: the capacity rows scaled by that day's recorded partial
+  outages (`pyracast.incidents.capacity_in_service`). A forecast day is calculated for the whole plant;
+  [what is out](#a-part-of-the-plant-out) is laid on the result. Meter
   hours of a partial outage or of an outage of unknown effect stay in the history; hours of a full outage
   are left out, of a planned one only those without production. The power cap per day comes from `pyracast.plants.layout.method_cap_mw` —
   `min(export_limit_mw, inverter_capacity_mw)` on `net_export` (using `export_limit_mw` when inverter
@@ -26,8 +27,7 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   left out at once, and only that answer recomputes. An hour corrected to production is learnt. The issue
   records these spans for its replay.
 - `measurement_basis` is not dated, so changing the meter point re-caps the whole history.
-- An array's share is of the DC in service, so a partial outage counted in stations derates every array
-  alike.
+- An array's share is of the DC in service, so a past partial outage derates every array alike.
 - All arrays share one power cap; per-inverter clipping (around 1% on clear days) is not modelled.
 - Night hours are 0 MW. A daylight hour without an estimate is missing, never zero.
 - A day that lacks members or history returns no hours and a status naming why
@@ -47,6 +47,20 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   if they meet the level and analog history thresholds.
 - An issued day records its hourly output after each step with its daylight mask
   (`pyracast.forecast_method.contract.DayStages`), or is issued without them.
+
+## A part of the plant out
+A plant that reaches its cap loses less than the panels that are out: what the cap would have cut makes up for
+some of it. So each hour with a recorded partial loss takes from the whole plant's forecast W
+(`src/pyracast/shared_correction/part_out.py`):
+
+`min(R, W × L / B)`, with B the mean of `min(u, cap)` and L the mean of `min(f × u, R)`
+
+- u are the hour's steps of the base before the cap, on both records; f is the share of the panels in service,
+  R the cap or, with stations out, at most the inverter AC in service.
+- Where the cap cuts nothing, the base is under 1 % of the cap or an hour has none, it is `min(R, f × W)`.
+- An hour without a loss keeps its figure bit for bit. Full outages are laid over the result.
+- The issue keeps the whole plant's day and the losses it counted (`stages["whole_plant"]`), from which
+  [the other figure](flows/forecast-and-comparison.md#which-issue-a-day-shows) comes without a second calculation.
 
 ## Versions
 From the seventh counted day on `open-blend-v7` (`src/pyracast/shared_correction/`) makes every day. Where it
@@ -70,10 +84,10 @@ then the uncorrected base of the present version. A past day withheld has the ba
   `pyracast.method_forecasts.power_level.WARNED_LEVEL` warns; from
   `pyracast.shared_correction.version.MAX_MEAN_LEVEL` on it stops the day:
   power, direction, unit or meter point is wrong.
-- In an hour with stations recorded out its power cap is at most the inverter AC still in service
+- In a past hour with stations recorded out its power cap is at most the inverter AC still in service
   (`pyracast.incidents.capacity_timeline.CapacityInService.inverter_ac_mw`). Without inverter AC on record, or
   with only panels out, the cap stays.
-- A correction stays between zero and the cap in service. An hour with the sun under 5 degrees keeps the base.
+- A correction stays between zero and the cap. An hour with the sun under 5 degrees keeps the base.
   Inputs outside what was learnt, such as a DC-to-cap ratio not in 1.13 to 1.80, withhold it.
 - `open-blend-v6` adds the ECMWF ensemble's mean power and the Met Office run, which replaces the American model
   where held, to the blend. It issues the mean of what trees and a net make of that base;

@@ -1,7 +1,7 @@
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import cached_property
 from typing import Any, Literal, TypedDict, cast
 
@@ -16,6 +16,7 @@ from pyracast.forecast_method.contract import (
     Site,
     WeatherHour,
 )
+from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecast_method.weather_selection import RunSummary
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.points import (
@@ -23,7 +24,11 @@ from pyracast.hosted_weather.points import (
 )
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
-from pyracast.incidents.capacity_timeline import CapacityPeriod, capacity_timeline
+from pyracast.incidents.capacity_timeline import (
+    CapacityPeriod,
+    CapacityTimeline,
+    capacity_timeline,
+)
 from pyracast.incidents.evidence import (
     IncidentEvidence,
     false_zeros,
@@ -94,6 +99,7 @@ from .centre_weather import (
 )
 from .gate import HOUR, cycle_at, history_candidates
 from .models import RetrospectiveRequest
+from .part_out import LossesOnDays
 from .standing_hours import LeftOut, stood_hours, without_hours
 
 # Recorded together; an issue made before them holds neither and reads outages by receipt time.
@@ -134,6 +140,7 @@ class Prepared:
         default_factory=dict, compare=False, repr=False
     )
     _shared: SharedWork | None = field(default=None, compare=False, repr=False)
+    _records: dict[date | None, BaseRecord] = field(default_factory=dict, compare=False, repr=False)
 
     def calculation(self, version: str) -> Calculation:
         """As the issue recorded it; of another version, the correction of the day."""
@@ -195,12 +202,40 @@ class Prepared:
         )
 
     @cached_property
-    def record(self) -> BaseRecord:
-        return BaseRecord(
-            self.inputs,
-            self.inverter_ac,
-            shared=None if self._shared is None else self._shared.base,
+    def losses(self) -> LossesOnDays:
+        return LossesOnDays(
+            self.inputs.plant,
+            self.inputs.target_days,
+            CapacityTimeline(self.inputs.plant.timezone, self.capacity_periods),
+            self.inputs.slot_at,
         )
+
+    def record_for(self, day: date) -> BaseRecord:
+        """The plant's past as it was, losses included, and the whole plant on the day."""
+        whole_from = self.losses.first_day
+        if whole_from is not None and self._is_read_from(whole_from, day):
+            whole_from = day
+        if whole_from not in self._records:
+            inputs, inverter_ac = self.inputs, self.inverter_ac
+            if whole_from is not None:
+                inputs = replace(inputs, plant=self.losses.plant_whole_from(whole_from))
+                inverter_ac = self._inverter_ac_until(whole_from)
+            self._records[whole_from] = BaseRecord(
+                inputs, inverter_ac, shared=None if self._shared is None else self._shared.base
+            )
+        return self._records[whole_from]
+
+    def _is_read_from(self, first: date, day: date) -> bool:
+        """Whether the forecast of `day` learns from a reading of `first` or a later day."""
+        zone = self.inputs.plant.timezone
+        start, _ = local_day_bounds(first, zone)
+        end, _ = local_day_bounds(day - timedelta(days=METER_LAG_DAYS - 1), zone)
+        return any(start <= hour.start < end for hour in self.inputs.meter)
+
+    def _inverter_ac_until(self, day: date) -> tuple[InverterAcInService, ...]:
+        start, _ = local_day_bounds(day, self.inputs.plant.timezone)
+        before = (entry for entry in self.inverter_ac if entry.starts_at < start)
+        return (*before, InverterAcInService(start, None))
 
 
 def site_changes(region_id: int | OuterRef) -> QuerySet[RegionLocationChangeRequest]:

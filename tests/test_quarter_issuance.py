@@ -594,15 +594,15 @@ def test_quarters_keep_to_the_inverter_ac_that_an_outage_leaves(
 ) -> None:
     from pyracast.forecast_method.contract import DatedFacts, DatedLayout, PlantFacts, Site
     from pyracast.forecast_method.method import DEFAULT_TRACKER
+    from pyracast.method_forecasts.part_out import DayWithoutLosses, PartOutDay
     from pyracast.method_forecasts.payloads import figures
-    from pyracast.shared_correction.base_record import InverterAcInService
+    from pyracast.shared_correction.part_out import PartInService, WholePlantDay
 
     _, plant = neutral_plant(monkeypatch)
     configuration = plant.current_configuration
     assert configuration is not None
     day = date(2026, 12, 11)
     start, _ = local_day_bounds(day, configuration.timezone)
-    noon = start + timedelta(hours=12)
     forecast_day = DayForecast(
         day=day,
         status="issued",
@@ -621,9 +621,9 @@ def test_quarters_keep_to_the_inverter_ac_that_an_outage_leaves(
         (DatedLayout(HISTORY_FROM, (DEFAULT_TRACKER,)),),
     )
 
-    def quarter_powers(*inverter_ac: InverterAcInService) -> list[float]:
+    def quarter_powers(shown: DayForecast) -> list[float]:
         payloads: Any = figures(
-            forecast_day,
+            shown,
             plant_facts,
             Row(1, HISTORY_FROM, 55.0, 92.0),
             configuration,
@@ -631,16 +631,20 @@ def test_quarters_keep_to_the_inverter_ac_that_an_outage_leaves(
             start,
             start,
             label=start,
-            inverter_ac=inverter_ac,
         )["payloads"]
         energies = [item["energy_mwh"] for item in payloads["15"]["intervals"]]
         for hour, item in enumerate(payloads["60"]["intervals"]):
             assert sum(energies[4 * hour : 4 * hour + 4]) == pytest.approx(item["energy_mwh"])
         return [4 * energy for energy in energies]
 
-    whole = quarter_powers()
+    whole = quarter_powers(forecast_day)
     assert max(whole[:48]) > 5.0
     assert max(whole[48:]) > 5.0
-    until_noon = quarter_powers(InverterAcInService(start, 5.0), InverterAcInService(noon, None))
+    stopped_until_noon = PartOutDay(
+        **vars(forecast_day),
+        without_losses=DayWithoutLosses(WholePlantDay.of(forecast_day, None, 55.0), (), 1000.0),
+        parts=(PartInService(1.0, 5.0),) * 12 + (None,) * 12,
+    )
+    until_noon = quarter_powers(stopped_until_noon)
     assert max(until_noon[:48]) <= 5.0
     assert until_noon[48:] == whole[48:]

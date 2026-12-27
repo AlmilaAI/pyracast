@@ -28,7 +28,8 @@ found: [full-stops.md](full-stops.md).
 - Daily capacity in service loses the panels behind each station out, by its recorded share of the inverter power
   (else equal shares), capped by the lowest panel total; every station out is refused. Capacity edits keep records
   within the row's stations and panels. Training per effect:
-  [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions); the second figure:
+  [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions), of a forecast day:
+  [a part of the plant out](../FORECAST_METHOD.md#a-part-of-the-plant-out); the other figure:
   [forecast-and-comparison.md](forecast-and-comparison.md).
 - An open full outage is compared with the readings right after either changes and once a day
   (`src/pyracast/method_forecasts/open_stop_runtime.py`). It ends at the first of two consecutive daylight

@@ -42,6 +42,8 @@ class BaseDay:
 
     power_mw: FloatArray
     blend_mw: FloatArray
+    # Steps within each hour before the cap, first of the whole record, then of the recent one.
+    uncapped_mw: FloatArray
     compared: BoolArray  # with similar hours of the record
     low_sun: BoolArray
     similar_hours: int
@@ -125,9 +127,10 @@ def _repaired_step(
     history = usable & read
     similar_hours = int(np.count_nonzero(history))
     blend_mw = np.where(world.daylight, blend.hard_mw, 0.0)[target]
+    uncapped = np.where(world.daylight[target, None], blend.power_mw[target], 0.0)
     if similar_hours < MIN_SIMILAR_HOURS:
         nowhere = np.zeros(len(blend_mw), np.bool_)
-        return BaseDay(blend_mw, blend_mw, nowhere, nowhere, similar_hours, levels, None)
+        return BaseDay(blend_mw, blend_mw, uncapped, nowhere, nowhere, similar_hours, levels, None)
 
     features = _features(world, usable, record.power_mw, record.clear_mw, blend.spread_mw)
     usual = _usual_miss_of_similar_hours(
@@ -143,10 +146,13 @@ def _repaired_step(
     shifted = np.clip(record.capped_mw[target] + shift, 0.0, world.cap_mw[target])
     power = np.where(low_sun[target], shifted, blend_mw)
     here = usable & target
-    power[usable[target]] = _clip_mean(
-        _corrected_substeps(blend.power_mw[here], blend.clear_mw[here], usual), world.cap_mw[here]
+    corrected = _corrected_substeps(blend.power_mw[here], blend.clear_mw[here], usual)
+    power[usable[target]] = _clip_mean(corrected, world.cap_mw[here])
+    uncapped[low_sun[target]] = shifted[low_sun[target], None]
+    uncapped[usable[target]] = corrected
+    return BaseDay(
+        power, blend_mw, uncapped, usable[target], low_sun[target], similar_hours, levels, None
     )
-    return BaseDay(power, blend_mw, usable[target], low_sun[target], similar_hours, levels, None)
 
 
 def _span(world: World, chains: Chains, first: int, last: int) -> tuple[World, Chains]:
@@ -230,7 +236,9 @@ class SharedBase:
         if key not in self._days:
             day = compute()
             if day is not None:
-                _freeze_arrays(day.power_mw, day.blend_mw, day.compared, day.low_sun)
+                _freeze_arrays(
+                    day.power_mw, day.blend_mw, day.uncapped_mw, day.compared, day.low_sun
+                )
             self._days[key] = day
         return self._days[key]
 
@@ -390,6 +398,7 @@ class RepairedBase:
         return replace(
             whole,
             power_mw=np.where(np.isfinite(mean), mean, whole.power_mw),
+            uncapped_mw=np.hstack([whole.uncapped_mw, recent.uncapped_mw]),
             recent_from=recent.recent_from,
         )
 
