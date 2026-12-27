@@ -9,6 +9,17 @@ export type ComparisonInterval = ComparisonDayData["hours"][number];
 export const planIsComparedForecast = (day: ComparisonDayData) =>
     day.plan_matches_forecast?.kind === "compared";
 
+/** The sum of the values, or null where one is missing: a missing reading is never zero. */
+const completeSum = (values: (number | null)[]) =>
+    values.every((value) => value != null) ? sumMwh(values) : null;
+
+export const comparisonForecastTotal = (
+    hours: readonly Pick<ComparisonInterval, "forecast_energy_mwh">[],
+) =>
+    hours.length
+        ? completeSum(hours.map((hour) => hour.forecast_energy_mwh))
+        : null;
+
 function hourOf(
     quarters: ComparisonInterval[],
     start: string,
@@ -16,10 +27,7 @@ function hourOf(
 ): ComparisonInterval {
     const total = (
         key: "actual_energy_mwh" | "forecast_energy_mwh" | "planned_energy_mwh",
-    ) => {
-        const values = quarters.map((quarter) => quarter[key]);
-        return values.every((value) => value != null) ? sumMwh(values) : null;
-    };
+    ) => completeSum(quarters.map((quarter) => quarter[key]));
     const actual = total("actual_energy_mwh");
     const forecast = total("forecast_energy_mwh");
     const scored = quarters.every((quarter) => quarter.scored);

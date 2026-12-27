@@ -13,6 +13,7 @@ import { routes } from "@/lib/routes";
 import { Notice, Tag } from "@/ui/ui";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
+import type { PastDayComparison } from "../past-day-comparison";
 import { ProvisionalForecastNotice } from "../provisional-forecast";
 import { useFormat } from "@/lib/format/use-format";
 import { needsLongerFile, planColumn } from "../day-forecast";
@@ -22,9 +23,12 @@ import { LatestUsableProductionNotice } from "./latest-usable-production";
 import { OldProductionRecordNotice } from "./old-production-record";
 import {
     dayFigure,
-    displayedForecastVersion,
+    forecastDataLine,
+    forecastUpdateState,
     shownForecastTime,
     shownUpdateTime,
+    summaryTotals,
+    unknownScenarioIncident,
     type ForecastResult,
     type OutageScenario,
     type ScenarioNames,
@@ -75,6 +79,7 @@ export function ForecastSummary({
     scenario,
     names,
     rows,
+    pastDay,
     onToggleAsIssued,
 }: {
     forecast: Forecast;
@@ -86,6 +91,7 @@ export function ForecastSummary({
     scenario: OutageScenario | null;
     names: ScenarioNames | null;
     rows: Interval[];
+    pastDay?: PastDayComparison;
     onToggleAsIssued?: () => void;
 }) {
     const t = useTranslations("Forecast");
@@ -112,54 +118,46 @@ export function ForecastSummary({
     const feedback = copyFeedback?.key === copyKey ? copyFeedback : null;
 
     const offline = useOffline();
-    const version = displayedForecastVersion(forecast, {
+    const {
+        version,
+        waitingForUpdate,
+        late,
+        waitEpisode,
+        awaitingRefresh,
+        live,
+        refreshState,
+        previousAt,
+    } = forecastUpdateState(forecast, {
         isPast,
         retrying,
+        refreshing,
+        readFailed,
+        offline,
         canToggleAsIssued: Boolean(onToggleAsIssued),
     });
-    const waitingForUpdate =
-        version.updating && !forecast.forecast_update?.showing_as_issued;
-    const late = Boolean(
-        waitingForUpdate &&
-        (forecast.forecast_update?.late || readFailed || offline),
-    );
-    const waitEpisode = `${forecast.plant_id}|${forecast.date}|${forecast.issue?.slot_at ?? ""}|${forecast.forecast_update?.updated_at ?? ""}`;
     const [unlockedEpisode, setUnlockedEpisode] = useState<string | null>(null);
     if (unlockedEpisode !== null && !late) setUnlockedEpisode(null);
     const unlocked = late && unlockedEpisode === waitEpisode;
-    const awaitingRefresh = Boolean(refreshing && !isPast);
     const exportsWaiting = awaitingRefresh || (waitingForUpdate && !unlocked);
     const formatWhen = (at: string) =>
         format.updateTime(at, plant.timezone, today);
-    const live =
-        !forecast.forecast_update?.showing_as_issued &&
-        version.time.kind !== "warning";
-    const arrival = live && forecast.issue?.weather_arrived_at;
-    const productionDay = forecast.forecast_basis?.latest_usable_production_day;
-    const weather =
-        arrival &&
-        `${format.shortDay(plantDay(plant.timezone, 0, new Date(arrival)), today, "short")} ${format.clock(arrival, plant.timezone)}`;
-    const weatherLine =
-        weather &&
-        (productionDay
+    const { time } = version;
+    const line = forecastDataLine(forecast, live, time);
+    let dataLine: string | null = null;
+    if (line.kind === "weather") {
+        const weather = `${format.shortDay(plantDay(plant.timezone, 0, new Date(line.arrival)), today, "short")} ${format.clock(line.arrival, plant.timezone)}`;
+        dataLine = line.productionDay
             ? t("weatherAndProduction", {
                   weather,
-                  day: throughDay(locale, productionDay, today),
+                  day: throughDay(locale, line.productionDay, today),
               })
-            : t("weatherData", { weather }));
-    const refreshState =
-        live && !isPast ? (forecast.refresh_state ?? "none") : "none";
-    const { time } = version;
-    const dataLine =
-        weatherLine ||
-        ((time.kind === "as_issued" || time.kind === "prepared") &&
-            t(time.kind === "as_issued" ? "asIssuedHeading" : "preparedAt", {
-                when: formatWhen(time.at),
-            }));
-    const previousAt =
-        time.kind !== "none"
-            ? time.at
-            : (forecast.issue?.issued_at ?? shownForecastTime(forecast));
+            : t("weatherData", { weather });
+    } else if (line.kind !== "none") {
+        dataLine = t(
+            line.kind === "as_issued" ? "asIssuedHeading" : "preparedAt",
+            { when: formatWhen(line.at) },
+        );
+    }
     const previousWhen = previousAt ? formatWhen(previousAt) : null;
 
     async function copyPlan() {
@@ -178,24 +176,15 @@ export function ForecastSummary({
             mark("failed");
         }
     }
-    const totals = (
-        names
-            ? [
-                  { label: names.with, value: affected.energy },
-                  { label: names.without, value: figure.energy },
-              ]
-            : [
-                  {
-                      label: t("estimated_energy"),
-                      value: scenario ? affected.energy : figure.energy,
-                  },
-              ]
-    ).filter((item) => item.value != null);
-    const unknown =
-        scenario?.incidents?.find((item) => item.effect === "unknown") ??
-        (scenario?.status === "unknown_impact"
-            ? scenario.incidents?.[0]
-            : undefined);
+    const { totals, labelled, notice } = summaryTotals({
+        figure,
+        affected,
+        scenario,
+        names,
+        estimatedLabel: t("estimated_energy"),
+        pastDay,
+    });
+    const unknown = unknownScenarioIncident(scenario);
     const unknownId = unknown?.id;
     const outagesHref = `${routes.plant(plant.tenantId, plant.regionId, "outages")}${typeof unknownId === "number" ? `#outage-${unknownId}` : ""}`;
     return (
@@ -249,7 +238,7 @@ export function ForecastSummary({
                         )}
                     </Notice>
                 ))}
-            <DayTotals totals={totals} labelled={names !== null}>
+            <DayTotals totals={totals} labelled={labelled}>
                 {dataLine && <span className="fine">{dataLine}</span>}
                 {time.kind === "updated" && (
                     <Tag tone="success">
@@ -380,7 +369,7 @@ export function ForecastSummary({
                     )}
                 </Notice>
             )}
-            <DayFigureNotice {...figure} />
+            <DayFigureNotice {...notice} />
         </>
     );
 }
