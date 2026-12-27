@@ -59,6 +59,11 @@
     border-bottom: 1px solid var(--line);
 }
 
+.block {
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--muted);
+}
+
 .row:last-child {
     padding-bottom: 0;
     border-bottom: 0;
