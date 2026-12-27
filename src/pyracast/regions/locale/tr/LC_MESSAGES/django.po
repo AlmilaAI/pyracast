@@ -3282,8 +3282,8 @@ msgstr "Sayaç verileri"
 msgid "Missed schedule"
 msgstr "Planlanan zaman kaçırıldı"
 
-msgid "Missing day-ahead prices"
-msgstr "Eksik gün öncesi fiyatları"
+msgid "Missing market prices"
+msgstr "Eksik piyasa fiyatları"
 
 msgid "Missing forecasts"
 msgstr "Eksik tahminler"
