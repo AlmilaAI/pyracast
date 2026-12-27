@@ -6733,13 +6733,6 @@ msgstr "Doğrulanmış piyasa birimi eşlemesi değişti"
 msgid "The weather history call limits are already set to these values."
 msgstr "Hava geçmişi istek sınırları zaten bu değerlerde."
 
-msgid ""
-"The weather service changed the grid cell or reported height for a weather "
-"series. Open occurrences stay visible until reviewed."
-msgstr ""
-"Hava servisi bir hava serisinin ızgara hücresini veya bildirdiği rakımı "
-"değiştirdi. Açık kayıtlar incelenene kadar görünür kalır."
-
 msgid "The weather service is not responding"
 msgstr "Hava servisi yanıt vermiyor"
 
@@ -6748,6 +6741,13 @@ msgstr "Hava servisi erişimi reddetti"
 
 msgid "The weather service refused the requests"
 msgstr "Hava servisi istekleri reddetti"
+
+msgid ""
+"The weather service reported a new height for a weather series. Open "
+"occurrences stay visible until reviewed."
+msgstr ""
+"Hava servisi bir hava serisi için yeni bir rakım bildirdi. Açık kayıtlar "
+"incelenene kadar görünür kalır."
 
 msgid "The weather service returned no data"
 msgstr "Hava servisi veri döndürmedi"
@@ -7666,11 +7666,11 @@ msgstr "Hava verisi okunamadı"
 msgid "Weather endpoint refused requests"
 msgstr "Hava verisi uç noktası istekleri reddetti"
 
-msgid "Weather grid cell or height changed"
-msgstr "Hava ızgara hücresi veya rakımı değişti"
-
 msgid "Weather grid changes"
 msgstr "Hava ızgarası değişiklikleri"
+
+msgid "Weather grid height changed"
+msgstr "Hava ızgarasının rakımı değişti"
 
 msgid "Weather grid review"
 msgstr "Hava ızgarası incelemesi"

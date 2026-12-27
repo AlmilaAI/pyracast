@@ -103,8 +103,9 @@ class OfficialScheduleBasis(models.Model):
     )
     starts_on = models.DateField()
     measurement_basis = models.CharField(max_length=16, choices=MeasurementBasis)
+    # Null where we set the value ourselves; read through `standing_basis_confirmations`.
     confirmed_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
     )
     confirmed_at = models.DateTimeField()
 

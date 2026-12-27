@@ -134,7 +134,7 @@ def reserve_weather_call(
     extension: bool = False,
     within_actor_time: Callable[[], bool] = lambda: True,
 ) -> ReservedCall | BusyItem | ReservationDecision:
-    # Asked before the weather account is locked, so other points do not wait for the answer.
+    # Asked before the weather account is locked: every other request waits for that row.
     if live_priority_beside_requests(now()):
         return ReservationDecision.PAUSE
     for _ in range(3):
@@ -210,9 +210,7 @@ def _reserve(
     settings = WeatherHistorySettings.objects.select_for_update().get(pk=1)
     sampled = now()
     state = spend if extension else None
-    if _request_closed(feed, sampled, within_actor_time, state) or live_priority_beside_requests(
-        sampled
-    ):
+    if _request_closed(feed, sampled, within_actor_time, state):
         return ReservationDecision.PAUSE
     floors = archive_floors(feed.mode, lock=True) if extension else {}
     receipt = lock_item(Point(float(feed.latitude), float(feed.longitude)), feed.mode, item)
@@ -231,8 +229,6 @@ def _reserve(
         limit := _extension_limit(feed, spend, repair, settings, now(), purchase.bucket)
     ):
         return limit
-    if live_priority_beside_requests(now()):
-        return ReservationDecision.PAUSE
     sampled = now()
     if _request_closed(feed, sampled, within_actor_time, state):
         return ReservationDecision.PAUSE
@@ -314,6 +310,7 @@ def arm_history(
     now: Callable[[], datetime],
     within_actor_time: Callable[[], bool],
 ) -> None:
+    live = live_priority_beside_requests(now())
     with transaction.atomic(durable=True):
         feed = active_feeds().select_for_update().filter(pk=feed_id).first()
         if feed is not None:
@@ -327,7 +324,7 @@ def arm_history(
         )
         attempt = lock_attempt(reservation.token)
         allowed = False
-        if feed and feed.pending_attempt_token == attempt.token:
+        if not live and feed and feed.pending_attempt_token == attempt.token:
             extension = feed.pending_attempt_is_extension
             purchase = (
                 extension_purchase(feed, spend, item, now(), floors, own=attempt.token)
@@ -362,7 +359,6 @@ def arm_history(
                         and not _request_closed(feed, now(), within_actor_time, spend)
                     )
                 )
-                and not live_priority_beside_requests(now())
             )
         sampled = now()
         allowed = bool(
@@ -398,7 +394,6 @@ def arm_history(
                 and request_fits_lease(feed.lease_expires_at, final)
                 and within_actor_time()
                 and not in_update_window(final)
-                and not live_priority_beside_requests(final)
             ),
         ):
             return

@@ -19,7 +19,7 @@ def select_reports(facts: Mapping[str, Any], root: Path, sha: str) -> dict[str, 
 
 
 def main() -> None:
-    sha = os.environ["MAIN_SHA"]
+    sha = os.environ["GITHUB_SHA"]
     proof_path = Path(os.environ["RUNNER_TEMP"]) / "merge-proof.json"
     facts = json.loads(proof_path.read_text(encoding="utf-8"))
     try:

@@ -85,9 +85,9 @@ grant. Store a client's id and secret together or neither: one alone stops the a
 In GitHub, create the environment `production` limited to `main`, protect `main` by the
 [landing rule](flows/developer-quality-gate.md#landing-a-pull-request), add the values of
 `terraform -chdir=infra/terraform output -json github_environment_variables` as environment variables, and
-`GCP_DEPLOY_ENABLED=true` as a **repository** variable (the authorization job runs outside the environment).
-Run **Actions → CI → Run workflow → main**: its Release installs, as after every later CI run on
-`main`. The installer runs in the transient unit `pyracast-release-<sha>-<run>-<attempt>-<try>.service`, so a
+`GCP_DEPLOY_ENABLED=true` as a **repository** variable (a job's condition cannot read the environment's).
+Run **Actions → CI → Run workflow → main** and, once it passed, **Actions → Release → Run workflow → main**;
+later landings on `main` install themselves. The installer runs in the transient unit `pyracast-release-<sha>-<run>-<attempt>-<try>.service`, so a
 cancelled job does not stop it: follow it with `journalctl -u`. Verify mail first: the first sign-in mails a code. Run
 `pyracast bootstrap_admin --email ADDRESS`, sign in and add a passkey on the console's Passkeys page
 ([platform-admin-access](flows/platform-admin-access.md)). If it is lost,
@@ -110,9 +110,8 @@ and release the file as a runtime change.
   `pyracast.service` share `/var/lib/pyracast/release.lock`.
 - The application containers are `dispatcher`, `worker`, `background`, `notifications`, `api` and `web`;
   stop them by hand in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
-- To redeploy `main`, run **Actions → CI → Run workflow → main**, which rebuilds its images. If a landing
-  replaces that run while it waits, follow the newer commit's run. If the Release reports "Superseded" or
-  "Nothing to release", run **Actions → Release → Run workflow → main**. On exit 3,
+- To redeploy `main`, run **Actions → Release → Run workflow → main**. If it finds no run or no images, run
+  **Actions → CI → Run workflow → main** first. On exit 3,
   follow "A release that fails during maintenance"; dispatch only as its branch says.
 - Never use `migrate --fake` or automatic reverse migrations; never delete or prune a data volume.
 - Rollback is a reviewed revert on `main` whose code fits the current schema; an image tag cannot undo a

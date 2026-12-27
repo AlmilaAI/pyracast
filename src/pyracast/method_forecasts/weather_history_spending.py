@@ -3,9 +3,8 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from django.db.models import Sum
-from django.utils import timezone
 
-from pyracast.hosted_weather.capacity import Admission, admission, item_spec, lock_service
+from pyracast.hosted_weather.capacity import Admission, admission, item_spec
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import (
     HISTORY,
@@ -91,9 +90,7 @@ class BackgroundAllowance:
         )
 
 
-def background_allowance(
-    now: datetime, *, locked: bool = False, road: Road | None = None
-) -> BackgroundAllowance:
+def background_allowance(now: datetime, *, road: Road | None = None) -> BackgroundAllowance:
     denied = BackgroundAllowance(frozenset(), frozenset())
     try:
         access = configured_access()
@@ -102,11 +99,7 @@ def background_allowance(
     if access.mode != Mode.PAID:
         return denied
     access = access.by(road or open_road(Mode.PAID, HISTORY_ENDPOINT, now))
-    if locked:
-        service = lock_service(access.road)
-        now = timezone.now()
-    else:
-        service = WeatherService.objects.select_related("active_terms").get(mode=access.road)
+    service = WeatherService.objects.select_related("active_terms").get(mode=access.road)
     endpoints = set()
     blocked = False
     for kind in ("single_run", "fixed_24h"):

@@ -107,6 +107,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     outage_actor, publish_outages = MagicMock(), MagicMock(return_value=0)
     check_stops = MagicMock()
     monkeypatch.setattr(command, "check_open_stops", check_stops)
+    monkeypatch.setattr(command, "settle_unseen_stop_questions", MagicMock())
     monkeypatch.setattr(command, "dispatch_stop_judgements", publish_outages)
     stub_actors(
         monkeypatch,

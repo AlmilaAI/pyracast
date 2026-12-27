@@ -191,16 +191,8 @@ def test_database_rejects_inconsistent_weather_history_trial_state(
 def _short_claim(
     weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch, load_id: int, calls: int
 ) -> None:
-    sleep = weather.clock.sleep
-    last_request = len(weather.requests) + calls
-
-    def reach_actor_deadline(seconds: float) -> None:
-        sleep(seconds)
-        if len(weather.requests) == last_request:
-            weather.clock.seconds += LAST_REQUEST_START.total_seconds()
-
     with monkeypatch.context() as short:
-        short.setattr(weather.clock, "sleep", reach_actor_deadline)
+        short.setattr(delivery, "SLICE_CALLS", calls)
         weather.slice(load_id)
 
 
@@ -998,10 +990,9 @@ def test_history_retries_a_locked_weather_service_without_spending_a_failure(
     assert not weather.publish_weather()
     weather.clock.now = retry_at
     with row_locked_elsewhere(WeatherService, service.pk), short_lock_timeout():
-        assert "background" in dispatch_cycle(weather.actors, retry_at)
-    assert "dispatch_phase_failed phase=background" in caplog.text
+        assert "background" not in dispatch_cycle(weather.actors, retry_at)
 
-    weather.slice(load.pk)
+    weather.deliver(load.pk)
     assert _sent(weather) == _keys(1)
 
 
