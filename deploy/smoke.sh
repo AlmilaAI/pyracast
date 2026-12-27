@@ -632,7 +632,8 @@ PY
 "${compose[@]}" stop -t 30 worker background notifications
 # Each drained and exited by itself; a container stopped by SIGKILL exits with 137.
 for service in dispatcher worker background notifications; do
-  [[ $(docker inspect --format '{{.State.ExitCode}}' "$("${compose[@]}" ps -aq "$service")") == 0 ]]
+  code=$(docker inspect --format '{{.State.ExitCode}}' "$("${compose[@]}" ps -aq "$service")")
+  [[ $code == 0 ]] || { echo "$service exited with $code instead of draining." >&2; exit 1; }
 done
 # A release replaces api and web: what is sent in those seconds waits for them and arrives once.
 imports=$("${compose[@]}" exec -T api python - <<'PY'
