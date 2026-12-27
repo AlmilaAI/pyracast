@@ -89,8 +89,6 @@ UNAPPROVED_FILE_PATIENCE = timedelta(hours=1)
 def _affordable(
     allowance: BackgroundAllowance, feed: WeatherFeed, now: datetime, *, extension: bool = False
 ) -> bool:
-    if not allowance.open:
-        return False
     # A feed's cached tier does not identify its next endpoint.
     items = extension_delivery_items(feed, now) if extension else delivery_items(feed, now)
     return allowance.unrestricted(feed) or bool(allowance.eligible(feed, items))
@@ -360,14 +358,6 @@ def reserve_background_candidate(
     if row is None:
         return False
     if candidate.extension and not extension_turn_available(timezone.now(), admission=admission):
-        return False
-    # Asked without its lock, which every weather request waits for; the worker asks again.
-    if isinstance(row, WeatherFeed) and not _affordable(
-        background_allowance(asked_at := timezone.now()),
-        row,
-        asked_at,
-        extension=candidate.extension,
-    ):
         return False
     is_file = candidate.kind == BackgroundKind.PRODUCTION_IMPORT
     if not may_start(
