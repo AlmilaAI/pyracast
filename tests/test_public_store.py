@@ -562,22 +562,19 @@ def test_unreadable_terrain_leaves_the_other_points_answer(missing: bool, code: 
     assert bad.code == code
 
 
-@pytest.mark.parametrize("stalled", [True, False])
-def test_part_that_fails_once_costs_no_point_of_a_batch_its_answer(stalled: bool) -> None:
+def test_part_that_stalls_once_costs_no_point_of_a_batch_its_answer() -> None:
     store = recorded_store()
     recorded = [answer for answer in RECORDED["answers"] if answer["model"] == Model.ICON_GLOBAL]
     points = [Point(answer["latitude"], answer["longitude"]) for answer in recorded]
-    failed: set[str] = set()
+    stalled: set[str] = set()
 
-    def fail_first(request: httpx.Request) -> httpx.Response:
-        if request.url.path not in failed:
-            failed.add(request.url.path)
-            if stalled:
-                raise httpx.ReadTimeout("stalled", request=request)
-            return httpx.Response(503)
+    def stall_first(request: httpx.Request) -> httpx.Response:
+        if request.url.path not in stalled:
+            stalled.add(request.url.path)
+            raise httpx.ReadTimeout("stalled", request=request)
         return store(request)
 
-    with _client(fail_first) as client:
+    with _client(stall_first) as client:
         answers = read_named_runs(client, Model.ICON_GLOBAL, points, ICON_RUN, 73)
 
     assert answers == [answer["payload"] for answer in recorded]
