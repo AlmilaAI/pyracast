@@ -79,6 +79,12 @@ one_offs=$(docker ps --filter label=com.docker.compose.project=pyracast --filter
 # A marker that already exists belongs to a reset or an earlier failed release: never resume then.
 blocked_before=0
 if [[ -e /var/lib/pyracast/release-blocked ]]; then blocked_before=1; fi
+# systemd would start the previous release beside this one, and it deletes /run/pyracast after each failed start.
+retrying=0
+if [[ $(systemctl show --property=ActiveState --value pyracast.service) == activating ]]; then
+  retrying=1
+  systemctl stop pyracast.service
+fi
 mkdir -p /run/pyracast
 chmod 700 /run/pyracast
 session=$(mktemp -d /run/pyracast/release.XXXXXX)
@@ -231,6 +237,9 @@ cleanup() {
   fi
   rm -f -- "$migration" "${secrets:-$session}/migration.env"
   rm -rf -- "$session"
+  if (( retrying == 1 )) && [[ ! -e /var/lib/pyracast/release-blocked ]]; then
+    systemctl start --no-block pyracast.service || echo 'WARNING: pyracast.service was not started again.' >&2
+  fi
   exit "$result"
 }
 probe_database() {

@@ -109,27 +109,31 @@ docker_changed=$((docker_changed | changed))
 write_if_changed /etc/systemd/system/pyracast.service 0644 <<'EOF'
 [Unit]
 Description=Pyracast application containers
-Wants=network-online.target
-Requires=docker.service
-After=network-online.target docker.service
-RequiresMountsFor=/var/lib/pyracast
+# Wanted, not required: systemd tries a failed start again, never one whose requirement failed.
+Wants=network-online.target docker.service var-lib-pyracast.mount
+After=network-online.target docker.service var-lib-pyracast.mount
+PartOf=docker.service
 ConditionPathExists=/opt/pyracast/current/deploy/compose.yaml
-ConditionPathExists=!/var/lib/pyracast/release-blocked
-StartLimitIntervalSec=1800
-StartLimitBurst=5
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 Restart=on-failure
 RestartSec=30s
+RestartSteps=4
+RestartMaxDelaySec=300s
+# Read before every try; systemd skips unit conditions on a repeated one. Without the disk (255) it
+# tries again, under the maintenance marker (1) it stays down until the maintenance starts it.
+ExecCondition=/bin/sh -c 'mountpoint --quiet /var/lib/pyracast || exit 255; test ! -e /var/lib/pyracast/release-blocked'
 WorkingDirectory=/opt/pyracast/current
 RuntimeDirectory=pyracast
 RuntimeDirectoryMode=0700
 UMask=0077
 ExecStartPre=/usr/local/sbin/pyracast-network-guard
 ExecStartPre=/usr/bin/python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json
-ExecStart=/usr/bin/docker compose --env-file deploy/release.env -f deploy/compose.yaml up --detach --wait --wait-timeout 180
+# No --wait: one container that is slow to turn healthy must not fail the start; the watchdog heals it.
+ExecStart=/usr/bin/docker compose --env-file deploy/release.env -f deploy/compose.yaml up --detach
 ExecStop=/usr/bin/flock /var/lib/pyracast/release.lock /usr/bin/docker compose --env-file deploy/release.env -f deploy/compose.yaml stop --timeout 660
 TimeoutStartSec=300
 TimeoutStopSec=960

@@ -1079,7 +1079,7 @@ def test_host_paths_agree_between_scripts_units_and_helpers() -> None:
     assert f"['/usr/bin/flock', '{lock}', " in harness
     assert "/run/lock" not in installer + harness + template
     assert f"mv -T {blocked}.next {blocked}" in installer
-    assert application["ConditionPathExists"] == f"!{blocked}"
+    assert application["ExecCondition"].endswith(f"test ! -e {blocked}'")
     for name in (
         "pyracast-backup.service",
         "pyracast-rehearsal.service",
@@ -1440,7 +1440,8 @@ def test_gateway_serves_the_maintenance_notice_only_while_the_application_is_unr
     assert routes()["http"]["services"]["maintenance"]["loadBalancer"]["servers"] == [
         {"url": f"http://maintenance:{maintenance.PORT}"}
     ]
-    assert services["gateway"]["depends_on"] == {"maintenance": {"condition": "service_healthy"}}
+    # A notice page that is slow to turn healthy must not keep the whole site closed.
+    assert services["gateway"]["depends_on"] == {"maintenance": {"condition": "service_started"}}
     assert services["maintenance"]["image"] == services["api"]["image"]
     assert "from pyracast.maintenance import main" in services["maintenance"]["command"][-1]
     assert "env_file" not in services["maintenance"]
@@ -1620,7 +1621,9 @@ def test_a_resume_starts_the_previous_release_as_pyracast_service_starts_it() ->
     assert (
         render == "python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json"
     )
-    assert unit["ExecStart"].endswith("up --detach --wait --wait-timeout 180")
+    assert unit["ExecStart"].endswith(
+        "--env-file deploy/release.env -f deploy/compose.yaml up --detach"
+    )
     assert resume.index(render) < resume.index(start) < resume.index("rm -f")
 
 

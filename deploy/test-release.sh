@@ -134,6 +134,7 @@ cat >/mock-bin/systemctl <<'SH'
 case ${1:-} in
   is-system-running) exit 0 ;;
   show)
+    if [[ ${!#} == pyracast.service && -e /unit-retrying ]]; then echo activating; exit 0; fi
     if [[ -e /units/${!#}.started && ! -e /units/${!#}.ended ]]; then echo active; else echo inactive; fi
     exit 0
     ;;
@@ -144,6 +145,8 @@ case ${1:-} in
     ;;
 esac
 printf 'systemctl %s\n' "$*" >>/calls
+# systemd deletes the unit's runtime directory with a start that fails or is stopped.
+if [[ "$*" == 'stop pyracast.service' ]]; then rm -rf /unit-retrying /run/pyracast; fi
 if [[ "$*" == 'start pyracast.service' ]]; then
   if [[ $MODE == final-start && ! -e /final-start-failed ]]; then touch /final-start-failed; exit 53; fi
   touch /units/pyracast.service.started
@@ -537,6 +540,16 @@ no_prerelease_files() {
   fi
 }
 
+# The retries of the previous release's start end before this release stages anything, and go on only
+# where that release serves again.
+retries_ended() {
+  [[ "$(grep -n '^systemctl stop pyracast.service$' /calls | cut -d: -f1)" -lt "$(grep -n 'runtime_secrets.py ' /calls | head -n 1 | cut -d: -f1)" ]]
+}
+retries_resumed() {
+  retries_ended
+  [[ "$(tail -n 1 /calls)" == 'systemctl start --no-block pyracast.service' ]]
+}
+
 maintenance_ended() {
   no_prerelease_files
   [[ ! -e /var/lib/pyracast/reset/session.json ]]
@@ -761,7 +774,7 @@ PY
   rm -f /broker-image /recovering /recovery-stops /recovery-run /var/lib/pyracast/release-recovery.json
   rm -f /var/lib/pyracast/broker-opened.json /var/lib/pyracast/release-run
   rm -f /candidate-ups /database.rows.* /postgres-stopped /installer-pid /promotion-killed /units-failed
-  rm -f /final-start-failed /rows-before /rows-after /held-before /run-before
+  rm -f /final-start-failed /rows-before /rows-after /held-before /run-before /unit-retrying
   seeded_rows >/database.rows
   unset PYRACAST_RELEASE_RUN PYRACAST_RELEASE_TRY RELEASE_AUTOMATIC
   # Modes that model a try of the Release job; the others run the installer as by hand.
@@ -891,6 +904,8 @@ PY
   printf '{"PGUSER":"owner","PGPASSWORD":"password"}\n' >/migration.json
   held_files >/held-before
   run_entries >/run-before
+  # The unit's start keeps failing when the release comes.
+  case $MODE in light|backup|migration) touch /unit-retrying ;; esac
   : >/calls
   if run_release >/result 2>&1; then
     result=0
@@ -934,6 +949,7 @@ PY
       ;;
     light)
       [[ "$result" == 0 ]]
+      retries_ended
       grep -Fxq "$LIGHT" /result
       [[ "$(readlink /opt/pyracast/current)" == "$new_release" && ! -e /var/lib/pyracast/release-blocked ]]
       [[ ! -e "$RELEASE_SECRETS/migration.env" && ! -e /migration.json ]]
@@ -1428,7 +1444,10 @@ PY
       drain|backup|record-invalid|support-postgres|support-rabbit|origin-pull-edge|origin-pull-challenge)
         case "$MODE" in
           drain) [[ "$result" == 47 ]] ;;
-          backup) [[ "$result" == 45 ]] ;;
+          backup)
+            [[ "$result" == 45 ]]
+            retries_resumed
+            ;;
           support-postgres) [[ "$result" == 46 ]] ;;
           support-rabbit) [[ "$result" == 42 ]] ;;
           record-invalid|origin-pull-edge) [[ "$result" == 1 ]] ;;
@@ -1491,7 +1510,12 @@ PY
           resume-unready) [[ "$result" == 42 ]] ;;
           stop-failed) [[ "$result" == 47 ]] ;;
           switch) [[ "$result" == 59 ]] ;;
-          migration|maintenance-migration|maintenance-replaced|maintenance-prepared|retry-migration|retry-held) [[ "$result" == 43 ]] ;;
+          migration)
+            [[ "$result" == 43 ]]
+            retries_ended
+            absent 'systemctl start'
+            ;;
+          maintenance-migration|maintenance-replaced|maintenance-prepared|retry-migration|retry-held) [[ "$result" == 43 ]] ;;
           health) [[ "$result" == 44 ]] ;;
           tls) [[ "$result" == 60 ]] ;;
           response) [[ "$result" == 1 ]] ;;

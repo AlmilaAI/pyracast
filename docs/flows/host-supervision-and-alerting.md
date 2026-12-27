@@ -3,6 +3,9 @@
 A watchdog checks and repairs the production host; Cloud Monitoring turns host event lines into operator email
 (`deploy/watchdog.py`, `infra/terraform/monitoring.tf`).
 
+- `pyracast.service` starts the containers and leaves their health to the watchdog, so a slow one never fails
+  the start. A failed start is tried again without end, up to five minutes apart, unless a release or its
+  marker is there; from the fourth retry on it is reported.
 - Watchdog steps are independent; each run ends with a heartbeat whose absence alerts. It heals only with the
   release lock free, no release-blocked marker and `pyracast.service` active
   ([DEPLOYMENT.md](../DEPLOYMENT.md#operations-and-recovery)), and never on a delivery-health result.
