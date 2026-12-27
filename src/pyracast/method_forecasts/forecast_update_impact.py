@@ -246,12 +246,8 @@ def incident_forecast_impact(  # noqa: C901
     for day in distinct_days:
         day_start, day_end = local_day_bounds(day, zone)
         try:
-            before_facts = call_facts(
-                before_rows, before_incidents, zone, basis, day, day, inverter_ac=True
-            )
-            after_facts = call_facts(
-                cap_rows, after_incidents, zone, basis, day, day, inverter_ac=True
-            )
+            before_facts = call_facts(before_rows, before_incidents, zone, basis, day, day)
+            after_facts = call_facts(cap_rows, after_incidents, zone, basis, day, day)
             in_service_differs = value_on_day(before_facts, day) != value_on_day(after_facts, day)
         except ValueError:
             in_service_differs = True
@@ -299,7 +295,6 @@ def incident_forecast_impact(  # noqa: C901
                 basis,
                 rep.facts.history_from,
                 max(call_days),
-                inverter_ac=True,
             )
             after_facts = call_facts(
                 cap_rows,
@@ -308,7 +303,6 @@ def incident_forecast_impact(  # noqa: C901
                 basis,
                 rep.facts.history_from,
                 max(call_days),
-                inverter_ac=True,
             )
         except ValueError:
             continue
@@ -320,9 +314,8 @@ def incident_forecast_impact(  # noqa: C901
             incidents=before_incidents,
             effective_meter_end=effective_meter_end,
             zone=zone,
-            measurement_basis=basis,
-            layouts_series=before_layouts,
-            facts_series=before_facts,
+            layouts=before_layouts,
+            facts=before_facts,
         )
         fp_after = call_fingerprint(
             key,
@@ -332,9 +325,8 @@ def incident_forecast_impact(  # noqa: C901
             incidents=after_incidents,
             effective_meter_end=effective_meter_end,
             zone=zone,
-            measurement_basis=basis,
-            layouts_series=layouts,
-            facts_series=after_facts,
+            layouts=layouts,
+            facts=after_facts,
         )
         if fp_before == fp_after:
             continue

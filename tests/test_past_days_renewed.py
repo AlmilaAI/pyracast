@@ -37,6 +37,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.platform_admin.forecast_renewal import all_plants, one_plant
+from pyracast.shared_correction import centre_version
 from pyracast.shared_correction.centre_version import OPEN_BLEND_V6, OPEN_BLEND_V7
 from tests.support.api import verified_admin
 from tests.support.concurrency import committed_elsewhere
@@ -360,6 +361,20 @@ def test_older_days_wait_for_the_press_and_later_ones_renew_themselves(ready: Mo
     assert forecasts(ready, QUALIFYING[1]) == [(VERSION, "live")]
     assert forecasts(ready, QUALIFYING[2]) == [(OPEN_BLEND_V6, "live")]
     plans_nothing(ready)
+
+
+def test_a_new_present_version_renews_the_one_it_follows(ready: Morning) -> None:
+    versions = centre_version.CENTRE_VERSIONS
+    newest = "next-release"
+    ready.monkeypatch.setattr(
+        centre_version, "CENTRE_VERSIONS", {**versions, newest: versions[OPEN_BLEND_V7]}
+    )
+    issue_only_by(ready.monkeypatch, newest)
+    last, middle, first = QUALIFYING
+    live(ready, first, version=newest)
+    live(ready, middle, version=OPEN_BLEND_V7)
+    live(ready, last, version="unknown-release")
+    assert planned_days(ready) == [middle]
 
 
 @pytest.mark.parametrize("later", [OPEN_BLEND_V7, "of-a-later-release"])

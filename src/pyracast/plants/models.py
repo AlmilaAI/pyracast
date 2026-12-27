@@ -1012,7 +1012,7 @@ class PlantProductionPlanHour(models.Model):
 class MethodIssueOrigin(models.TextChoices):
     LIVE = "live", "Live"
     RETROSPECTIVE = "retrospective", "Retrospective"
-    SHADOW = "shadow", gettext_lazy("Shadow")  # Stored forecasts only.
+    SHADOW = "shadow", gettext_lazy("Shadow")
 
 
 class MethodIssueStatus(models.TextChoices):

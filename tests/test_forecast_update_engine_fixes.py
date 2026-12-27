@@ -1296,8 +1296,8 @@ def test_location_change_hiding_later_sibling_keeps_recorded_horizon_in_fingerpr
     rp.plant.refresh_from_db()
 
     key = call_key_for_issue(rp.issue_on(FIRST), ZONE)
-    when_second_hidden = assess_single_call(rp.plant, key, now, today_date=second)
-    when_both_past = assess_single_call(rp.plant, key, now, today_date=second + timedelta(days=1))
+    when_second_hidden = assess_single_call(rp.plant, key, now)
+    when_both_past = assess_single_call(rp.plant, key, now + timedelta(days=1))
     assert when_second_hidden is not None
     assert when_both_past is not None
     assert day2_rev_id in when_second_hidden.incident_revision_ids
