@@ -74,6 +74,7 @@ from pyracast.method_forecasts.background_admission import (
     PRODUCTION_IMPORT_WAITING,
     actionable_production_import,
 )
+from pyracast.method_forecasts.centre_weather import sources_of
 from pyracast.method_forecasts.feed_ranks import silent_points
 from pyracast.method_forecasts.forecast_update_reconcile import (
     failed_forecast_update_regions,
@@ -90,6 +91,7 @@ from pyracast.method_forecasts.scheduler import (
     late_morning_counts,
     morning_goes_on,
     regions_missing_tomorrow,
+    regions_with_a_silent_model,
     regions_with_broken_version,
     regions_with_failed_version,
     regions_with_stopped_forecasts,
@@ -133,7 +135,7 @@ from pyracast.plants.models import (
     active_plant,
 )
 from pyracast.plants.morning_work import morning_phase
-from pyracast.plants.present_version import at_the_morning
+from pyracast.plants.present_version import PRESENT_VERSION, at_the_morning
 from pyracast.regions.customer_order import (
     customer_regions,
     region_ids,
@@ -147,7 +149,7 @@ from pyracast.update_clock import (
     in_update_window,
     morning_of,
 )
-from pyracast.weather_centres.reads import newest_light_runs, silent_condition
+from pyracast.weather_centres.reads import newest_runs_in_time, silent_condition
 
 logger = logging.getLogger(__name__)
 
@@ -244,7 +246,8 @@ class Check:
 TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "grid": grid_change_queryset,
     "weather": current_point_feeds,
-    "weather_centres": newest_light_runs,
+    # The forecast can do without any one of them, so nothing else says that one fell silent.
+    "weather_centres": lambda: newest_runs_in_time(sources_of(PRESENT_VERSION)),
     "plants": lambda: Region.objects.active().filter(status=RegionStatus.APPROVED),
     # Steps also wait at plants not approved yet; the other plant checks read approved ones.
     "sites": Region.objects.active,
@@ -556,6 +559,13 @@ CHECKS: tuple[Check, ...] = (
         alarm=False,
     ),
     Check(
+        "weather_model_silent",
+        "plants",
+        lambda window: Q(pk__in=regions_with_a_silent_model(window.now)),
+        customers_only=True,
+        told=Told.BOTH_ENDS,
+    ),
+    Check(
         "weather_without_access",
         "weather",
         lambda window: attention_conditions(window.now)["weather_without_access"],
@@ -584,6 +594,7 @@ CHECKS: tuple[Check, ...] = (
         "weather_centre_silent",
         "weather_centres",
         lambda window: silent_condition(window.now),
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "plants_not_forecast_yet",

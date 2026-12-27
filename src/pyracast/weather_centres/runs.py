@@ -37,7 +37,7 @@ class Road(StrEnum):
 
 # The files are the same on every road of a source.
 ROADS = {
-    Source.ENSEMBLE: (Road.GOOGLE, Road.AWS),
+    Source.ENSEMBLE: (Road.AZURE, Road.GOOGLE, Road.AWS),
     Source.MET_OFFICE: (Road.AWS, Road.AZURE),
     Source.CLOUD_LAYERS: (Road.AWS,),
     Source.ICON: (Road.DWD,),

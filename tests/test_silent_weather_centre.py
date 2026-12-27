@@ -1,12 +1,15 @@
-"""A source of light that the forecast can do without falls silent in no figure, so it alarms."""
+"""A source that the forecast can do without falls silent in no figure, so it alarms."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
 from django.db.models import F
 from django.utils import timezone
 
-from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.method_forecasts.centre_weather import sources_of
+from pyracast.orchestration.delivery_health import CHECKS, Told, delivery_health
+from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reads import source_states
 from pyracast.weather_centres.runs import (
@@ -54,9 +57,9 @@ def _gap(run: Run) -> None:
     )
 
 
-@pytest.mark.parametrize("source", [Source.ENSEMBLE, Source.MET_OFFICE, Source.WEATHERNEXT])
-def test_a_source_of_light_rings_after_three_days_without_a_run(source: Source) -> None:
-    others = {Source.ENSEMBLE, Source.MET_OFFICE, Source.WEATHERNEXT} - {source}
+@pytest.mark.parametrize("source", sources_of(PRESENT_VERSION))
+def test_every_source_of_the_version_rings_after_three_days_without_a_run(source: Source) -> None:
+    others = set(sources_of(PRESENT_VERSION)) - {source}
     keep(SITE, *(_run(other, TOMORROW) for other in others))
     keep(SITE, _run(source, TOMORROW - 4 * DAY), _run(source, TOMORROW - 3 * DAY))
 
@@ -94,11 +97,17 @@ def test_the_run_before_the_bid_ends_no_silence_and_is_no_late_run_of_the_mornin
     assert {state.source: state for state in source_states()} == before
 
 
-def test_a_source_that_never_brought_a_run_and_the_clouds_ring_nothing() -> None:
+def test_a_source_without_any_run_and_one_the_version_does_not_read_ring_nothing() -> None:
     _gap(weathernext_runs(TOMORROW - 9 * DAY)[0])
-    keep(SITE, cloud_run(TOMORROW - 9 * DAY))
+    unread = (set(Source) - set(sources_of(PRESENT_VERSION))).pop()
+    keep(SITE, replace(cloud_run(TOMORROW - 9 * DAY), source=unread))
 
     assert KEY not in delivery_health(AFTER_THE_LAST_LOOK).alarms
+
+
+def test_the_operator_is_mailed_when_a_source_falls_silent_and_when_it_is_back() -> None:
+    (check,) = (check for check in CHECKS if check.key == KEY)
+    assert check.told is Told.BOTH_ENDS
 
 
 def test_the_console_leads_from_a_silent_source_to_the_last_run_of_each(
