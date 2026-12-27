@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 from zoneinfo import ZoneInfo
@@ -16,14 +16,12 @@ from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 
-from pyracast.accounts.models import Tenant
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Member
 from pyracast.json_transforms import KT
 from pyracast.metering.code_state import reviewed_market_code
 from pyracast.metering.market_controls import RECHECK_WAIT
 from pyracast.metering.models import (
-    EpiasCollectionJob,
     EpiasJobError,
     EpiasJobStatus,
     LookupOutcome,
@@ -847,40 +845,6 @@ def _production_attention(
     )
 
 
-def _internal_totals(now: datetime) -> dict[str, Any]:
-    """What waits in internal workspaces; nothing is asked of the database while there is none."""
-    totals = {"workspaces": Tenant.objects.filter(is_internal=True).count()}
-    if not totals["workspaces"]:
-        return totals
-    changes = RegionLocationChangeRequest.objects.filter(status=LocationChangeStatus.PENDING)
-    totals |= (
-        Region.objects.active()
-        .filter(tenant__is_internal=True)
-        .aggregate(
-            plants=Count("pk"),
-            location_changes=Count("pk", filter=Exists(changes.filter(region=OuterRef("pk")))),
-            **{state: Count("pk", filter=Q(status=state)) for state in RegionStatus.values},
-        )
-    )
-    jobs = EpiasCollectionJob.objects.filter(
-        active_plant("plant__"), plant__region__tenant__is_internal=True
-    ).aggregate(
-        production_running=Count(
-            "pk", filter=Q(status=EpiasJobStatus.RUNNING, lease_expires_at__gt=now)
-        ),
-        production_waiting=Count(
-            "pk",
-            filter=Q(status=EpiasJobStatus.PENDING)
-            | Q(status=EpiasJobStatus.RUNNING, lease_expires_at__lte=now),
-        ),
-    )
-    lookups = PlantCodeProposal.objects.open().filter(
-        active_plant("plant__"), plant__region__tenant__is_internal=True
-    )
-    live = Q(outcome=LookupOutcome.PENDING, manual_only=False) | Q(verification__isnull=False)
-    return totals | jobs | {"eic_waiting": lookups.filter(live).count()}
-
-
 def _ended_production_files(now: datetime) -> tuple[EndedProductionFile, ...]:
     mailed = Plant.objects.active().filter(
         region__in=mailed_regions().filter(
@@ -899,6 +863,7 @@ class PlantStep:
     name: str
     company: str
     actions: tuple[IssueAction, ...]
+    note: str = ""
 
 
 # The review of a plant and of its new location have their own lists on the page.
@@ -909,9 +874,9 @@ _PLAN_STEPS = frozenset({WaitingStep.PLAN_LINK_REVIEW, WaitingStep.PLAN_BASIS_UN
 def _plant_steps(
     plan_steps: Mapping[int, ScheduleSteps],
     waiting_at: Mapping[int, tuple[WaitingStep, ...]],
-) -> tuple[list[PlantStep], dict[int, str], int]:
-    """The open steps at customers' plants; the names of our own plants with one, by region; and
-    how many plants have missed plan days."""
+) -> tuple[list[PlantStep], dict[int, str], int, bool]:
+    """The open steps at customers' plants; the names of our own plants with one, by region; how
+    many plants have missed plan days, and whether one of ours does."""
     rows = plan_step_rows(plan_steps)
     plants = {plant.region_id: plant for plant, _actions in rows}
     actions = {plant.region_id: list(found) for plant, found in rows}
@@ -939,8 +904,8 @@ def _plant_steps(
             company = plant.region.tenant.name
             step = PlantStep(plant.region_id, plant.name, company, tuple(actions[plant.region_id]))
             yours.append(step)
-    missed = sum(bool(plan_steps[plant.pk].missed) for plant, _actions in rows)
-    return yours, ours, missed
+    late = [plant for plant, _actions in rows if plan_steps[plant.pk].missed]
+    return yours, ours, len(late), any(plant.region_id in ours for plant in late)
 
 
 def overview_context() -> dict[str, Any]:
@@ -949,12 +914,12 @@ def overview_context() -> dict[str, Any]:
     location_changes = RegionLocationChangeRequest.objects.filter(
         status=LocationChangeStatus.PENDING
     )
-    totals = _internal_totals(now)
     plan_steps = read_plan_steps(now)
     steps = waiting_steps(now, plan_steps=plan_steps)
-    health = delivery_health(now, broker=read_broker(), plan_steps=plan_steps, steps=steps)
+    window = Window(now, DISPATCH_LAG, plan_steps, steps)
+    health = delivery_health(now, broker=read_broker(), window=window)
     waits = waiting(now)
-    plant_steps, our_steps, missed = _plant_steps(plan_steps, steps)
+    plant_steps, our_steps, missed, our_missed = _plant_steps(plan_steps, steps)
     loading = first_forecasts(now)
     past = past_production(now)
     production_lookups = PlantCodeProposal.objects.open().filter(
@@ -966,7 +931,14 @@ def overview_context() -> dict[str, Any]:
     review_verdicts = _pending_record_verdicts(pending_review)
     past_days_left = days_left()
     endings = [item for item in (loading.ending, past) if item]
-    attention = _production_attention(production_lookups)
+    reasons = {item.review_url: item for item in _production_attention(production_lookups)}
+    plant_steps = [
+        replace(step, note=found.reason)
+        if (found := reasons.pop(production_review_url(step.region_id), None))
+        else step
+        for step in plant_steps
+    ]
+    attention = tuple(reasons.values())
     ended_files = _ended_production_files(now)
     location_change_rows = [
         {
@@ -1007,21 +979,6 @@ def overview_context() -> dict[str, Any]:
         "nothing_to_do": not any(item.warning for item in endings),
         "past_days_left": past_days_left,
         "stopped_plants": waits.stopped,
-        "internal_counts": totals,
-        "internal_totals": [
-            (label, totals[key])
-            for label, key in (
-                (_("Internal plants"), "plants"),
-                (_("Internal approved"), "approved"),
-                (_("Internal in review"), "pending"),
-                (_("Location changes"), "location_changes"),
-                (_("Suspended"), "suspended"),
-                (_("Internal production jobs waiting"), "production_waiting"),
-                (_("Internal production jobs running"), "production_running"),
-                (_("EIC checks waiting"), "eic_waiting"),
-            )
-            if totals.get(key)
-        ],
         "review_plants": [
             summarize_plant(
                 region,
@@ -1032,12 +989,12 @@ def overview_context() -> dict[str, Any]:
         "health": health,
         "health_summary": problems(
             summarize_health(health),
-            Window(now, DISPATCH_LAG, plan_steps, steps),
+            window,
             loading=loading.regions,
             our_steps=our_steps,
+            our_missed=our_missed,
         ),
         "location_change_plants": location_change_rows,
-        "recent_activity": recent_activity_context(limit=8),
     }
 
 

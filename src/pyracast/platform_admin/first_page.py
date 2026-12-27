@@ -6,19 +6,17 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from django.db.models import BooleanField, Count, ExpressionWrapper, Min, Q, QuerySet, Value
+from django.db.models import BooleanField, Count, ExpressionWrapper, Min, Q, Value
 from django.urls import reverse
 from django.utils.translation import gettext as _
 
-from pyracast.hosted_weather.models import HostedRun, WeatherFeedStatus
-from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
-from pyracast.method_forecasts.readiness import not_forecast_yet_plants
-from pyracast.method_forecasts.weather_feeds import current_point_feeds
-from pyracast.method_forecasts.weather_history_progress import history_budget
+from pyracast.method_forecasts.first_history import end_day, first_history
 from pyracast.notifications.models import (
+    PAUSED_DELIVERY_ERRORS,
     NotificationDelivery,
+    NotificationDeliveryError,
     NotificationDeliveryStatus,
     PreparedMessageKind,
 )
@@ -28,8 +26,7 @@ from pyracast.notifications.send_window import regular_slot
 from pyracast.orchestration.delivery_health import Window, check, listed
 from pyracast.orchestration.waiting_steps import CHECK_KEY
 from pyracast.plants.capacity import local_day
-from pyracast.plants.layout import layout_filters, with_latest_capacity_id
-from pyracast.plants.models import Plant, active_plant
+from pyracast.plants.models import active_plant
 from pyracast.platform_admin.health import (
     MARKET_UNREAD,
     HealthCheck,
@@ -38,22 +35,23 @@ from pyracast.platform_admin.health import (
     presented_with_silent,
     titled,
 )
+from pyracast.platform_admin.plan_steps import PLAN_STEPS
 from pyracast.platform_admin.plant_names import first_plant_name
-from pyracast.regions.customer_order import customer_regions, mailed_regions
-from pyracast.regions.models import RegionStatus
+from pyracast.regions.customer_order import mailed_regions
+from pyracast.regions.models import active_region
 from pyracast.regions.zones import ISTANBUL_ZONE
 
 # The regular email is out within ten minutes of its send time.
 MAIL_OUT_WITHIN = timedelta(minutes=10)
-# Loading comes in bursts: the slower of the day's and the last hours' pace gives the day.
-PACE_WINDOW = timedelta(days=1)
-PACE_RECENT = timedelta(hours=6)
-# Under two hours of work tell no pace.
-PACE_AT_LEAST = timedelta(hours=2)
-# Runs younger than this are the forecasts' own, not history being loaded.
-HISTORY_AGE = timedelta(days=3)
 NAMES_SHOWN = 3
 
+# Left unsent on purpose: a list the company emptied or overfilled, a plant whose first forecast is
+# not settled, or a send that may have left before a restore.
+_HELD = (
+    *PAUSED_DELIVERY_ERRORS,
+    NotificationDeliveryError.PROVISIONAL_FORECAST,
+    NotificationDeliveryError.RESTORED,
+)
 _OPEN_MAIL = (
     NotificationDeliveryStatus.PENDING,
     NotificationDeliveryStatus.RETRY,
@@ -107,11 +105,11 @@ def mail_today(now: datetime) -> MailToday:
     start, end = local_day_bounds(today, ISTANBUL_ZONE)
     rows = (
         NotificationDelivery.objects.filter(
+            active_region("schedule__region__"),
             gate="",
             scheduled_for__gte=start,
             scheduled_for__lt=end,
             schedule__region__tenant__is_internal=False,
-            schedule__region__deleted_at=None,
         )
         .exclude(status=NotificationDeliveryStatus.CANCELLED)
         .annotate(plant_name=first_plant_name("schedule__region_id", "schedule__region__name"))
@@ -125,6 +123,7 @@ def mail_today(now: datetime) -> MailToday:
             "sent_at",
             "forecast_kind",
             "forecast_complete",
+            "last_error",
         )
     )
     # A plant whose email left once today got it, whatever else was planned.
@@ -134,7 +133,9 @@ def mail_today(now: datetime) -> MailToday:
             latest[row["schedule_id"]] = row
     found = _Mail([], [], [], [], [])
     for row in latest.values():
-        _file(found, row, now)
+        held = row["status"] == NotificationDeliveryStatus.SKIPPED and row["last_error"] in _HELD
+        if not held:
+            _file(found, row, now)
     unplanned = running_schedules(now).filter(
         region__in=mailed_regions(), region__tenant__is_internal=False
     )
@@ -171,24 +172,6 @@ class Ending:
     warning: str = ""
 
 
-def _end_day(
-    now: datetime, began: datetime, left: int, done: QuerySet[Any], at: str
-) -> datetime | None:
-    """When `left` pieces are through at the pace of the `done` ones, dated by `at`."""
-    start = max(began, now - PACE_WINDOW)
-    if now - start < PACE_AT_LEAST:
-        return None
-    recent = max(start, now - PACE_RECENT)
-    found = done.filter(**{f"{at}__gte": start}).aggregate(
-        day=Count("pk"), last=Count("pk", filter=Q(**{f"{at}__gte": recent}))
-    )
-    pace = min(
-        found["day"] / (now - start).total_seconds(),
-        found["last"] / (now - recent).total_seconds(),
-    )
-    return now + timedelta(seconds=left / pace) if pace else None
-
-
 @dataclass(frozen=True)
 class Loading:
     # The regions whose first forecast only waits for weather history that is being loaded.
@@ -197,70 +180,21 @@ class Loading:
 
 
 def first_forecasts(now: datetime) -> Loading:
-    feeds = {
-        (row["latitude"], row["longitude"]): row
-        for row in current_point_feeds()
-        .filter(
-            status__in=(WeatherFeedStatus.ACTIVE, WeatherFeedStatus.COLLECTING),
-            entry_complete_at=None,
-            entry_limit_reached=False,
-        )
-        .values("latitude", "longitude", "entry_remaining_items", "opened_at")
-    }
-    if not feeds:
-        return Loading(frozenset(), None)
-    plants = list(
-        with_latest_capacity_id(Plant.objects.active(), now)
-        .filter(region__status=RegionStatus.APPROVED, region__tenant__is_internal=False)
-        .annotate(
-            waiting=_truth(Q(pk__in=not_forecast_yet_plants(now).values("pk"))),
-            refused=_truth(layout_filters().refusal),
-        )
-        .values_list("region_id", "region__latitude", "region__longitude", "waiting", "refused")
-    )
-    regions, points = set(), {}
-    for region_id, latitude, longitude, is_waiting, is_refused in plants:
-        point = coordinate_decimal(latitude), coordinate_decimal(longitude)
-        if is_waiting and not is_refused and point in feeds:
-            regions.add(region_id)
-            points[point] = feeds[point]
-    if not regions:
-        return Loading(frozenset(), None)
-    day, warning = _history_end(now, points)
-    ready = sum(not row[3] for row in plants)
+    found = first_history(now)
+    if not found.regions:
+        return Loading(found.regions, None)
+    ready = found.ready
     return Loading(
-        frozenset(regions),
+        found.regions,
         Ending(
             _("First forecasts are being prepared: %(ready)s of %(total)s plants are ready.")
-            % {"ready": ready, "total": len(plants)},
-            day,
-            warning=warning,
+            % {"ready": ready, "total": ready + len(found.regions)},
+            found.day,
+            warning=_("This month's weather request limit is too low for the rest; see Settings.")
+            if found.over_limit
+            else "",
         ),
     )
-
-
-def _truth(condition: Q) -> ExpressionWrapper[Any]:
-    return ExpressionWrapper(condition, output_field=BooleanField())
-
-
-def _history_end(
-    now: datetime, points: Mapping[tuple[Any, Any], Mapping[str, Any]]
-) -> tuple[datetime | None, str]:
-    left = [feed["entry_remaining_items"] for feed in points.values()]
-    if any(items is None for items in left):
-        return None, ""
-    budget = history_budget(now).remaining
-    warning = (
-        _("This month's weather request limit is too low for the rest; see Settings.")
-        if sum(left) > budget
-        else ""
-    )
-    done = HostedRun.objects.filter(
-        latitude__in={latitude for latitude, _longitude in points},
-        longitude__in={longitude for _latitude, longitude in points},
-    ).exclude(run_time__gte=now - HISTORY_AGE)
-    began = min(feed["opened_at"] for feed in points.values())
-    return _end_day(now, began, sum(left), done, "fetched_at"), warning
 
 
 def past_production(now: datetime) -> Ending | None:
@@ -274,7 +208,7 @@ def past_production(now: datetime) -> Ending | None:
     if not waiting["left"] or now - waiting["began"] < timedelta(hours=1):
         return None
     done = jobs.filter(status=EpiasJobStatus.SUCCEEDED)
-    day = _end_day(now, waiting["began"], waiting["left"], done, "attempt_ended_at")
+    day = end_day(now, waiting["began"], waiting["left"], done, "attempt_ended_at")
     return Ending(_("Past production is being read from EPİAŞ."), day)
 
 
@@ -293,7 +227,7 @@ _PLANT_PATHS = {
 
 def _row_plants(keys: Iterable[str], window: Window) -> dict[str, list[_Named]]:
     """The plants each of these health checks lists, read in one query."""
-    customers = customer_regions().values("pk")
+    customers = window.customers.values("pk")
     parts = []
     for key in keys:
         selected = check(key)
@@ -301,12 +235,21 @@ def _row_plants(keys: Iterable[str], window: Window) -> dict[str, list[_Named]]:
             continue
         rows = listed(selected, window)
         if selected.scope.startswith("market_"):
-            rows = rows.filter(**{f"{path.removesuffix('plant__')}active": True})
+            # One call, so that every condition holds for the same subscription.
+            rows = rows.filter(
+                active_region(f"{path}region__"),
+                **{
+                    f"{path.removesuffix('plant__')}active": True,
+                    f"{path}region__tenant__is_internal": False,
+                },
+            )
         parts.append(
             rows.order_by()
             .annotate(
                 health_row=Value(key),
-                of_customer=_truth(Q(**{f"{path}region_id__in": customers})),
+                of_customer=ExpressionWrapper(
+                    Q(**{f"{path}region_id__in": customers}), output_field=BooleanField()
+                ),
             )
             .values_list("health_row", "of_customer", f"{path}name", f"{path}region_id")
         )
@@ -344,6 +287,7 @@ def problems(
     *,
     loading: Collection[int],
     our_steps: Mapping[int, str],
+    our_missed: bool,
 ) -> HealthSummary:
     """The health rows that are nowhere else on the page, named by their plants. `our_steps` are
     the open steps at plants nobody outside Pyracast sees: plant name by region."""
@@ -368,5 +312,8 @@ def problems(
         shown.append(_named(item, plants))
     if our_steps:
         ours = presented_with_silent(CHECK_KEY, 0, len(our_steps))
+        # The plan list also holds the plants with missed days only, which wait for no answer.
+        plan_list = f"{reverse('admin:workspace_plants')}?issue={PLAN_STEPS}"
+        ours = replace(ours, action_url=plan_list) if our_missed else ours
         shown.append(_named(ours, [(False, name, pk) for pk, name in our_steps.items()]))
     return titled(shown, summary.checked_at)

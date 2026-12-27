@@ -89,6 +89,13 @@ def test_the_first_page_says_whether_todays_customer_email_left(
     assert "Sent without a forecast:" in section(first_page(), "mail-title")
 
     unsent = {"sent_at": None, "forecast_kind": "", "forecast_complete": None, "prepared_at": None}
+    # An email left unsent on purpose is not one that failed to leave.
+    for reason in ("no_recipients", "provisional_forecast"):
+        delivery.update(status="skipped", last_error=reason, **unsent)
+        assert (overview_context()["mail"].planned, overview_context()["mail"].missing) == (0, ())
+    delivery.update(status="skipped", last_error="missed_schedule")
+    assert [link.note for link in overview_context()["mail"].missing] == ["Skipped"]
+    delivery.update(last_error="")
     delivery.update(status="failed", **unsent)
     assert [link.note for link in overview_context()["mail"].missing] == ["Not sent"]
     delivery.update(status="pending", scheduled_for=NOW)
@@ -142,6 +149,14 @@ def test_a_first_forecast_waiting_for_weather_ends_by_itself_and_is_dated_by_its
     loaded_runs(feed.latitude, feed.longitude, 60)
     # 60 runs in ten hours: 200 more take 33 hours, to the small hours of the 11th in Istanbul.
     assert "About 11 November, Wednesday." in section(first_page(), "endings-title")
+
+    # What the month's requests cannot hold has no day.
+    type(feed).objects.filter(pk=feed.pk).update(entry_remaining_items=10_000_000)
+    ends = section(first_page(), "endings-title")
+    assert "request limit is too low" in ends
+    assert "About " not in ends
+    assert "The day is not known yet." not in ends
+    assert "Nothing to do." not in ends
 
     # A point whose work is not counted yet promises nothing.
     type(feed).objects.filter(pk=feed.pk).update(entry_remaining_items=None)

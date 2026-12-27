@@ -628,9 +628,10 @@ def _one_market_row(checks: list[HealthCheck]) -> list[HealthCheck]:
     if len(found) < 2:
         return checks
     incidents, own = (found[key] for key in MARKET_UNREAD)
-    category = min(incidents.category, own.category, key=CATEGORY_ORDER.index)
+    # The more severe one speaks, so that a customer's fault keeps its words and its link.
+    worse = min(incidents, own, key=lambda item: CATEGORY_ORDER.index(item.category))
     # The same fault is counted by both, so the larger count stands.
-    shown = replace(incidents, count=max(incidents.count, own.count), category=category)
+    shown = replace(worse, key=incidents.key, count=max(incidents.count, own.count))
     return [shown if item is incidents else item for item in checks if item is not own]
 
 

@@ -245,4 +245,4 @@ def test_the_overview_lists_plants_that_get_our_forecast_without_an_offer(
     ReminderRecipient.objects.create(schedule=schedule, address=address, key=address)
     listed = text(console.get(reverse("admin:index"), headers=TURKISH))
     offer_page = reverse("admin:workspace_plant_last_mail", args=(region.pk,))
-    assert f'href="{offer_page}">Örnek GES: deneme verin ya da teklif gönderin</a>' in listed
+    assert f'href="{offer_page}">Örnek GES: deneme verin ya da sona erdirin</a>' in listed

@@ -318,3 +318,15 @@ def test_queues_holding_messages_without_a_consumer_raise_one_row(
     assert (check.label, check.help) == (label, help_text)
     assert check.action_url == f"{reverse('admin:workspace_operations')}#queues-title"
     assert summary.tone == "attention"
+
+
+def test_a_customers_refused_epias_answer_is_not_told_as_our_own_plants_fault() -> None:
+    report = replace(
+        healthy_report(market_response_changed=1),
+        silent_counts={"open_market_incidents": 1},
+    )
+    with override("en"):
+        [shown] = summarize_health(report).checks
+    assert (shown.key, shown.category) == ("open_market_incidents", "action")
+    assert "nobody outside Pyracast" not in shown.help
+    assert shown.action_url.endswith("?issue=market_response_changed")

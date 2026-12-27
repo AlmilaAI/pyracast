@@ -1768,9 +1768,6 @@ msgstr "ECMWF topluluk tahmini"
 msgid "EIC accepted: %(name)s"
 msgstr "EIC kabul edildi: %(name)s"
 
-msgid "EIC checks waiting"
-msgstr "Bekleyen EIC kontrolleri"
-
 msgid "EIC code"
 msgstr "EIC kodu"
 
@@ -1945,6 +1942,10 @@ msgstr "E-posta kimlik doğrulama hataları"
 
 msgid "Email pages"
 msgstr "E-posta sayfaları"
+
+#, python-format
+msgid "Email time: %(time)s."
+msgstr "E-posta saati: %(time)s."
 
 msgid "Emails"
 msgstr "E-postalar"
@@ -2740,21 +2741,6 @@ msgstr "Piyasa biriminde"
 
 msgid "Internal"
 msgstr "Dahili"
-
-msgid "Internal approved"
-msgstr "Dahili onaylı"
-
-msgid "Internal in review"
-msgstr "Dahili incelemede"
-
-msgid "Internal plants"
-msgstr "Dahili santraller"
-
-msgid "Internal production jobs running"
-msgstr "Çalışan dahili üretim işleri"
-
-msgid "Internal production jobs waiting"
-msgstr "Bekleyen dahili üretim işleri"
 
 msgid "Internal workspace status (separate from ordinary alarms)"
 msgstr "Dahili çalışma alanı durumu (olağan alarmlardan ayrı)"
@@ -3704,9 +3690,6 @@ msgstr "Alıcı yok"
 
 msgid "No record"
 msgstr "Kayıt yok"
-
-msgid "No recorded activity yet."
-msgstr "Henüz kayıtlı etkinlik yok."
 
 msgid "No reminder can be sent: everyone in To does not want our emails."
 msgstr ""
@@ -6180,10 +6163,6 @@ msgid "The email changed after you opened this page. Look at it again."
 msgstr "Siz sayfayı açtıktan sonra e-posta değişti. Yeniden bakın."
 
 #, python-format
-msgid "The email leaves at %(time)s."
-msgstr "Gönderim saati %(time)s."
-
-#, python-format
 msgid "The email says the address came from: %(source)s"
 msgstr "E-postada yazacak adres kaynağı: %(source)s"
 
@@ -7983,8 +7962,8 @@ msgstr "%(end)s öncesi"
 msgid "days held: %(days)s · late: %(late)s · missing: %(missing)s"
 msgstr "eldeki gün: %(days)s · geç gelen: %(late)s · eksik: %(missing)s"
 
-msgid "give a trial or send an offer"
-msgstr "deneme verin ya da teklif gönderin"
+msgid "give a trial or end it"
+msgstr "deneme verin ya da sona erdirin"
 
 msgid "leaves %(time)s"
 msgstr "gidiş: %(time)s"

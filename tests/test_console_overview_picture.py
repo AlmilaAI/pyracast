@@ -368,6 +368,8 @@ def test_a_morning_without_plans_shows_customers_first_and_one_press_asks_for_ev
     assert text.count(">Try 1 day again") == 2
     # The plants nobody outside Pyracast sees are one row with three names.
     assert "and 46 more plants" in text
+    # Its link lists the missed days too, which no waiting answer names.
+    assert f'{reverse("admin:workspace_plants")}?issue={PLAN_STEPS}"' in text
     assert "Try the missed days of all 51 plants again" in text
 
     rest = client.get(f"{reverse('admin:workspace_plants')}?issue={PLAN_STEPS}")

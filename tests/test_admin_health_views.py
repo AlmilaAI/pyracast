@@ -197,10 +197,10 @@ def test_the_page_behind_every_plant_alarm_opens_and_says_why_a_plant_is_listed(
 @pytest.mark.parametrize(
     ("language", "issue", "reason"),
     [
-        ("en", "overdue_forecast_updates", "has waited past its target time"),
-        ("tr", "overdue_forecast_updates", "tahmin güncellemesi hedef süreyi aşt\u0131"),
-        ("en", "failed_forecast_updates", "The update is tried again every hour"),
-        ("tr", "failed_forecast_updates", "Güncelleme her saat yeniden denenir"),
+        ("en", "overdue_forecast_updates", "change is late"),
+        ("tr", "overdue_forecast_updates", "tahmin güncellemesi gecikti"),
+        ("en", "failed_forecast_updates", "It is tried again every hour"),
+        ("tr", "failed_forecast_updates", "Her saat yeniden deneniyor"),
     ],
 )
 def test_a_late_or_failed_forecast_update_is_explained_at_its_plant(
