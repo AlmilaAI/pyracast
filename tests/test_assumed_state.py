@@ -4,14 +4,16 @@ from typing import cast
 from uuid import uuid4
 
 import pytest
+from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership, WorkspaceRole
 from pyracast.change_requests.operations import submit_incident
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.incidents.models import PlantIncident
-from pyracast.incidents.open_losses import OpenLossQuestionKind
+from pyracast.incidents.open_losses import OpenLossQuestionKind, open_loss_prompts_known_at
 from pyracast.incidents.operations import (
     finish_incident,
     record_open_loss_answer,
@@ -43,6 +45,7 @@ from tests.support.morning import (
 )
 from tests.support.morning import morning as morning
 from tests.support.notifications import save_forecast_schedule
+from tests.support.outage_cards import outage_card
 from tests.support.pinned_losses import pinned
 from tests.support.series_reads import SeriesReads
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
@@ -768,9 +771,13 @@ def test_sites_list_marks_open_questions_without_per_plant_queries(
     read.client.force_login(system.member)
     url = f"/api/tenants/{system.tenant.pk}/sites/"
 
-    from pyracast.incidents.open_losses import plants_with_open_question
+    from pyracast.incidents.open_losses import (
+        plants_with_open_question,
+        plants_with_pending_candidate,
+    )
 
     assert plants_with_open_question([], NOW) == frozenset()
+    assert plants_with_pending_candidate([]) == frozenset()
 
     # Healthy plant has no open question.
     initial = read.client.get(url)
@@ -847,8 +854,10 @@ def test_sites_list_marks_open_questions_without_per_plant_queries(
         cancel=True,
     )
 
-    # Open station loss triggers has_open_question until answered (resting).
+    # Open station loss recorded yesterday triggers has_open_question until answered (resting).
+    monkeypatch.setattr(timezone, "now", lambda: NOW - DAY)
     opened = loss(system, plant, NOW.date() - DAY, station=4)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
     assert read.client.get(url).json()["results"][0]["has_open_question"] is True
     record_open_loss_answer(
         Member(system.member),
@@ -902,6 +911,7 @@ def test_sites_list_marks_open_questions_without_per_plant_queries(
             enrol_capacity(
                 extra, system.admin, NOW - 2 * DAY, (Row(1, HISTORY_FROM, 50, 60.0, 20),)
             )
+            monkeypatch.setattr(timezone, "now", lambda: NOW - DAY)
             save_incident(
                 Member(system.member),
                 system.tenant.pk,
@@ -916,6 +926,7 @@ def test_sites_list_marks_open_questions_without_per_plant_queries(
                 stations_out=[4],
                 available_dc_mw=None,
             )
+            monkeypatch.setattr(timezone, "now", lambda: NOW)
 
     def read_sites() -> None:
         response = read.client.get(url)
@@ -1032,3 +1043,80 @@ def test_station_basis_matches_counted_station_ids_not_start_day_and_count(
     assert rendered_mixed["text_loss_lines"] == [
         "Inverter stations 4, 5 out since 3 Jan 2027. Still out?"
     ]
+
+
+def test_station_loss_recorded_today_asks_tomorrow_across_page_list_and_mail(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = series_reads
+    system, plant = read.system, read.plant
+    enrol_capacity(plant, system.admin, NOW - 2 * DAY, (Row(1, HISTORY_FROM, 50, 60.0, 20),))
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+    read.client.force_login(system.member)
+    opened = loss(system, plant, NOW.date(), station=4)
+    sites_url = f"/api/tenants/{system.tenant.pk}/sites/"
+
+    for params in ({}, {"scope": "open_loss"}):
+        [row] = read.read("outages", **params)["results"]
+        assert row["id"] == opened.pk
+        assert row["open_loss_question"] is None
+        assert row["open_loss_next_ask_on"] == (NOW.date() + DAY).isoformat()
+    assert read.client.get(sites_url).json()["results"][0]["has_open_question"] is False
+    assert open_loss_prompts_known_at(plant.pk, NOW, ZONE) == ()
+    stale = read.client.post(
+        read.path(f"outages/{opened.pk}/still-open"),
+        {"expected_revision": 1, "question": "still_so"},
+        content_type="application/json",
+    )
+    assert stale.status_code == 409
+
+    tomorrow = NOW + DAY
+    monkeypatch.setattr(timezone, "now", lambda: tomorrow)
+    for params in ({}, {"scope": "open_loss"}):
+        [row] = read.read("outages", **params)["results"]
+        assert row["open_loss_question"] == "still_so"
+        assert row["open_loss_next_ask_on"] is None
+    assert read.client.get(sites_url).json()["results"][0]["has_open_question"] is True
+    assert [prompt.question for prompt in open_loss_prompts_known_at(plant.pk, tomorrow, ZONE)] == [
+        OpenLossQuestionKind.STILL_SO
+    ]
+
+
+def test_member_plant_list_marks_only_pending_candidates_not_loss_questions(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    read = series_reads
+    system, plant = read.system, read.plant
+    enrol_capacity(plant, system.admin, NOW - 2 * DAY, (Row(1, HISTORY_FROM, 50, 60.0, 20),))
+    monkeypatch.setattr(timezone, "now", lambda: NOW - DAY)
+    loss(system, plant, NOW.date() - DAY, station=4)
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
+
+    viewer = User.objects.create_user("plant-viewer")
+    Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
+    viewer_client = Client()
+    viewer_client.force_login(viewer)
+    read.client.force_login(system.member)
+    operator_client, visit = operator_in_visit(system.tenant)
+    url = f"/api/tenants/{system.tenant.pk}/sites/"
+
+    admin_rows = read.client.get(url).json()["results"]
+    viewer_rows = viewer_client.get(url).json()["results"]
+    support_rows = operator_client.get(url, headers=support_headers(operator_client, visit)).json()[
+        "results"
+    ]
+
+    assert admin_rows[0]["has_open_question"] is True
+    assert support_rows[0]["has_open_question"] is True
+    assert viewer_rows[0]["has_open_question"] is False
+
+    outage_card(
+        plant,
+        (
+            midnight(NOW.date() - DAY) + timedelta(hours=10),
+            midnight(NOW.date() - DAY) + timedelta(hours=14),
+        ),
+    )
+    assert read.client.get(url).json()["results"][0]["has_open_question"] is True
+    assert viewer_client.get(url).json()["results"][0]["has_open_question"] is True

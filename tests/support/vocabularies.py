@@ -1362,6 +1362,8 @@ def _save_incident(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
 
 def _record_open_loss_answer(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], object]:
     system, plant = make_plant(monkeypatch)
+    yesterday = NOW - timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: yesterday)
     loss = save_incident(
         Member(system.member),
         system.tenant.pk,
@@ -1370,12 +1372,13 @@ def _record_open_loss_answer(monkeypatch: pytest.MonkeyPatch) -> Callable[[str],
         kind="panels",
         title="Panels reduced",
         notes="",
-        starts_at=local_day_bounds(NOW.date(), system.region.timezone)[0],
+        starts_at=local_day_bounds(yesterday.date(), system.region.timezone)[0],
         ends_at=None,
         effect="reduced_capacity",
         stations_out=[],
         available_dc_mw=100,
     )
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
     return lambda question: record_open_loss_answer(
         Member(system.member),
         system.tenant.pk,

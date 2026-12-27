@@ -2265,6 +2265,7 @@ export interface components {
             readonly open_loss_recorded_by: string | null;
             /** Format: date */
             readonly open_loss_confirmed_on: string | null;
+            readonly open_loss_stations_back: number[];
             dbp_notice?: components["schemas"]["DbpNoticeOutput"] | null;
         };
         IncidentOutput: {
@@ -4718,6 +4719,7 @@ export interface components {
             readonly open_loss_recorded_by: string | null;
             /** Format: date */
             readonly open_loss_confirmed_on: string | null;
+            readonly open_loss_stations_back: number[];
             dbp_notice?: components["schemas"]["DbpNoticeOutput"] | null;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;

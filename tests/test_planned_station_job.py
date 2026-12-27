@@ -274,21 +274,35 @@ def counted_back(read: SeriesReads, at: datetime) -> list[int | None]:
     return [prompt.stations_out_count for prompt in prompts if prompt.question == "ran_over"]
 
 
-def asked_on_the_page(read: SeriesReads, monkeypatch: pytest.MonkeyPatch, at: datetime) -> set[int]:
+def asked_on_the_page(
+    read: SeriesReads, monkeypatch: pytest.MonkeyPatch, at: datetime
+) -> dict[int, list[int]]:
+    """The records Forecast asks about, each with the stations it counts as in service again."""
     monkeypatch.setattr(timezone, "now", lambda: at)
-    listed = read.read("outages")["results"]
-    return {row["id"] for row in listed if row["open_loss_question"] == "ran_over"}
+    listed = read.read("outages", scope="open_loss")["results"]
+    return {
+        row["id"]: row["open_loss_stations_back"]
+        for row in listed
+        if row["open_loss_question"] == "ran_over"
+    }
 
 
 @pytest.mark.parametrize(
     ("other", "counted", "asked_jobs"),
     [
-        pytest.param((TOMORROW, DAY_AFTER, 3, 4), [1], [0], id="holds-two"),
-        pytest.param((TOMORROW, DAY_AFTER, 3, 4, 9), [], [], id="holds-all"),
-        pytest.param((DAY_AFTER, DAY_AFTER, 3, 4, 9), [], [], id="begins-again"),
-        pytest.param((DAY_AFTER + DAY, DAY_AFTER + DAY, 3), [3], [0], id="begins-later"),
-        pytest.param((TOMORROW, TOMORROW, 9, 11), [3, 1], [0, 1], id="both-ended"),
-        pytest.param((TOMORROW, TOMORROW, 4, 9), [3], [0, 1], id="both-ended-same-stations"),
+        pytest.param((TOMORROW, DAY_AFTER, 3, 4), [1], {0: [9]}, id="holds-two"),
+        pytest.param((TOMORROW, DAY_AFTER, 3, 4, 9), [], {}, id="holds-all"),
+        pytest.param((DAY_AFTER, DAY_AFTER, 3, 4, 9), [], {}, id="begins-again"),
+        pytest.param((DAY_AFTER + DAY, DAY_AFTER + DAY, 3), [3], {0: [3, 4, 9]}, id="begins-later"),
+        pytest.param(
+            (TOMORROW, TOMORROW, 9, 11), [3, 1], {0: [3, 4, 9], 1: [9, 11]}, id="both-ended"
+        ),
+        pytest.param(
+            (TOMORROW, TOMORROW, 4, 9),
+            [3],
+            {0: [3, 4, 9], 1: [4, 9]},
+            id="both-ended-same-stations",
+        ),
     ],
 )
 def test_a_job_that_ended_counts_back_only_the_stations_no_other_record_holds(
@@ -296,14 +310,14 @@ def test_a_job_that_ended_counts_back_only_the_stations_no_other_record_holds(
     monkeypatch: pytest.MonkeyPatch,
     other: tuple[date, date, int],
     counted: list[int],
-    asked_jobs: list[int],
+    asked_jobs: dict[int, list[int]],
 ) -> None:
     morning = ELEVEN + 2 * DAY
     jobs = [job(plant_day, TOMORROW, TOMORROW, 3, 4, 9), job(plant_day, *other)]
 
     assert counted_back(plant_day, morning) == counted
     assert asked_on_the_page(plant_day, monkeypatch, morning) == {
-        jobs[index].pk for index in asked_jobs
+        jobs[index].pk: stations for index, stations in asked_jobs.items()
     }
     in_forecast = stations_out(plant_day, TOMORROW) - stations_out(plant_day, DAY_AFTER)
     assert sum(counted) == len(in_forecast)
@@ -354,18 +368,26 @@ def test_no_station_is_back_while_the_plant_stands_since_the_night(
         )
     morning = ELEVEN + 2 * DAY
     assert counted_back(plant_day, morning) == counted
-    assert asked_on_the_page(plant_day, monkeypatch, morning) == ({ended.pk} if counted else set())
+    assert set(asked_on_the_page(plant_day, monkeypatch, morning)) == (
+        {ended.pk} if counted else set()
+    )
 
 
-def test_more_ended_jobs_take_no_more_queries(plant_day: SeriesReads) -> None:
+def test_more_ended_jobs_take_no_more_queries(
+    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
     morning = ELEVEN + 2 * DAY
 
     def queries() -> int:
+        monkeypatch.setattr(timezone, "now", lambda: morning)
         with CaptureQueriesContext(connection) as captured:
             assert counted_back(plant_day, morning)
+            assert plant_day.read("outages", scope="open_loss")["results"]
+        monkeypatch.setattr(timezone, "now", lambda: ELEVEN)
         return len(captured)
 
     job(plant_day, TOMORROW, TOMORROW, 1)
+    queries()  # The first request of a session asks more.
     one = queries()
     for station in range(2, 6):
         job(plant_day, TOMORROW, TOMORROW, station)
@@ -486,3 +508,37 @@ def test_a_job_over_a_clock_change_covers_the_whole_day(
     monkeypatch.setattr(timezone, "now", lambda: end + 9 * HOUR)
     [listed] = plant_day.read("outages")["results"]
     assert (listed["id"], listed["open_loss_question"]) == (row.pk, "ran_over")
+
+
+def test_forecast_lists_the_ended_records_that_the_mail_asks_about(
+    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: ELEVEN - DAY)
+    station_job = job(plant_day, TODAY, TODAY, 3)
+
+    monkeypatch.setattr(timezone, "now", lambda: ELEVEN)
+    reported_stop = out(
+        plant_day,
+        TODAY,
+        kind="grid",
+        effect="plant_stopped",
+        starts_at=ELEVEN - 2 * HOUR,
+        ends_at=midnight(TOMORROW),
+    )
+    person_ended = out(plant_day, TODAY - DAY, 7, ends_at=midnight(TOMORROW))
+
+    morning = ELEVEN + DAY
+    monkeypatch.setattr(timezone, "now", lambda: morning)
+    scoped = plant_day.read("outages", scope="open_loss")["results"]
+    listed_all = plant_day.read("outages")["results"]
+    mailed = open_loss_prompts_known_at(plant_day.plant.pk, morning, ZONE)
+
+    assert {(row["id"], row["open_loss_question"]) for row in scoped} == {
+        (station_job.pk, "ran_over"),
+        (reported_stop.pk, "ran_over"),
+    }
+    assert person_ended.pk not in {row["id"] for row in scoped}
+    assert {row["id"] for row in listed_all} == {station_job.pk, reported_stop.pk, person_ended.pk}
+    assert sorted(row["open_loss_question"] for row in scoped) == sorted(
+        prompt.question for prompt in mailed
+    )

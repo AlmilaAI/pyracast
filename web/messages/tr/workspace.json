@@ -1001,6 +1001,7 @@
         "stillSoShortQuestion": "Hâlâ böyle mi?",
         "isItBackQuestion": "Yeniden devrede mi?",
         "countedBackQuestion": "Bugünden itibaren devrede sayılıyor. Hâlâ devre dışı mı?",
+        "countedBackStationsQuestion": "{count, plural, one {{numbers} numaralı inverter istasyonu bugünden itibaren yeniden devrede sayılıyor. Hâlâ devre dışı mı?} other {{numbers} numaralı inverter istasyonları bugünden itibaren yeniden devrede sayılıyor. Hâlâ devre dışı mı?}}",
         "countedRunningQuestion": "Santral bugünden itibaren yeniden çalışıyor sayılıyor. Hâlâ duruyor mu?",
         "stillSo": "Hâlâ böyle",
         "stillOut": "Hâlâ devre dışı",
