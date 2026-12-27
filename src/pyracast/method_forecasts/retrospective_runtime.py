@@ -37,7 +37,6 @@ from pyracast.stored_data import DamagedStoredDataError
 from pyracast.update_clock import past_days_rest
 
 from . import issue
-from .assemble import horizons
 from .background_admission import (
     BackgroundKind,
     Resource,
@@ -45,6 +44,7 @@ from .background_admission import (
     may_claim_background,
     may_start,
 )
+from .gate import horizons
 from .inputs import WeatherSite, prepare, valid_site_facts_queryset
 from .models import (
     RequestOrigin,

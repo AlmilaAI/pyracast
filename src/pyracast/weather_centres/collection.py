@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, time, timedelta
+from functools import lru_cache
 from time import monotonic
 from typing import Protocol
 
@@ -22,6 +23,8 @@ from pyracast.background.deadlines import PROVIDER_REQUEST
 from pyracast.background.failures import Deferrals, queue_full
 from pyracast.db import limited_transaction
 from pyracast.epias import TIMEZONE
+from pyracast.forecast_method.contract import Site
+from pyracast.forecast_method.weather_selection import daylight_starts, hours_on
 from pyracast.hosted_weather.models import (
     AttemptStatus,
     WeatherFeed,
@@ -80,9 +83,9 @@ logger = logging.getLogger(__name__)
 USUAL_DELAY = {
     Source.ENSEMBLE: timedelta(hours=6, minutes=45),
     Source.MET_OFFICE: timedelta(hours=5, minutes=45),
-    Source.CLOUD_LAYERS: timedelta(hours=8, minutes=30),
+    Source.CLOUD_LAYERS: timedelta(hours=5, minutes=30),
     Source.ICON: timedelta(hours=3, minutes=5),
-    Source.WEATHERNEXT: timedelta(hours=7, minutes=10),
+    Source.WEATHERNEXT: timedelta(hours=6, minutes=40),
 }
 _WEATHERNEXT_ROADS = {
     Road.GOOGLE: USUAL_DELAY[Source.WEATHERNEXT],
@@ -203,6 +206,12 @@ def _past(run: Run, now: datetime) -> bool:
     return run.day <= now.astimezone(UTC).date()
 
 
+@lru_cache(maxsize=4096)
+def _last_plan_gate(point: WeatherPoint, day: date) -> datetime:
+    daylight = daylight_starts(Site(*point, 0.0), hours_on(day, TIMEZONE.key))
+    return max(daylight, default=datetime.combine(day, time(), TIMEZONE)) - timedelta(minutes=30)
+
+
 def _renewal_points(
     run: Run, points: set[WeatherPoint], earlier: Mapping[Run, Coverage], now: datetime
 ) -> set[WeatherPoint]:
@@ -216,6 +225,9 @@ def _renewal_points(
     for held, newer in earlier.items():
         if held.source == run.source and held.day == run.day and held.starts_at > run.starts_at:
             missing -= newer.points
+    day = run.day - DAY
+    if day == now.astimezone(TIMEZONE).date():
+        return {p for p in missing if now < _last_plan_gate(p, day)}
     return missing
 
 
@@ -249,7 +261,13 @@ def next_run(
 
     def wanted(run: Run) -> bool:
         if run == bid_run(run.day):
-            return run not in point_rows
+            if run not in point_rows:
+                return True
+            return (
+                run.starts_at in boxes
+                and _wants_today(run, now)
+                and bool(_renewal_points(run, points & point_rows[run].public_bid, earlier, now))
+            )
         if run in (evening, afternoon) or (
             not past_only and run.starts_at in boxes and _wants_today(run, now)
         ):
@@ -448,9 +466,15 @@ def _save_rows(rows: list[CentreRun]) -> bool:
 def _wants_today(run: Run, now: datetime) -> bool:
     return (
         run.source == Source.WEATHERNEXT
-        and run == weathernext_runs(run.day)[0]
+        and run in (weathernext_runs(run.day)[0], bid_run(run.day))
         and now.astimezone(TIMEZONE).date() == run.day - DAY
     )
+
+
+# Keep two days of attempts in this worker. Only an exhausted point leaves a durable gap.
+@lru_cache(maxsize=8)
+def _refusals(run: Run) -> Counter[WeatherPoint]:
+    return Counter()
 
 
 def _deliver_renewal(run: Run, now: datetime) -> None:
@@ -463,7 +487,10 @@ def _deliver_renewal(run: Run, now: datetime) -> None:
     if not _seconds_for(run, now):
         return
     _, earlier = collected_points(now, day=day)
-    points = sorted(_renewal_points(run, set(_points(run)), earlier, now))
+    wanted = set(_points(run))
+    if run == bid_run(run.day):
+        wanted &= point_coverage(now, day=run.day).get(run, Coverage()).public_bid
+    points = sorted(_renewal_points(run, wanted, earlier, now))
     if not points:
         return
     part = earlier.get(run, Coverage()).last_part + 1
@@ -474,10 +501,9 @@ def _deliver_renewal(run: Run, now: datetime) -> None:
         _log_not_read(run, Road.GOOGLE, error)
         if error.code not in (WRITTEN_LATE, "invalid_provider_schema"):
             return
-        rows = [_gap(run, Gap.UNREADABLE, points, day=day)]
-    else:
-        rows = _point_rows(run, points, Road.GOOGLE, answer, day=day)
-    _keep(run, rows, part, started, asked=len(points))
+        answer = None
+    if rows := _point_rows(run, points, Road.GOOGLE, answer, day=day):
+        _keep(run, rows, part, started, asked=len(points))
 
 
 def _held(run: Run) -> bool:
@@ -538,11 +564,19 @@ def _read(run: Run, points: Points, now: datetime, seconds: float) -> CentreRun 
 def _point_rows(
     run: Run, points: Points, road: Road, answer: ReadRun | None, *, day: date | None = None
 ) -> list[CentreRun]:
-    if answer is None:
-        return [_gap(run, Gap.MISSING, points, day=day)] if points else []
-    unfilled = set(points) - set(point_pairs(answer.layout["points"]))
-    row = _row(run, road, answer, day=day)
-    return [row, _gap(run, Gap.MISSING, sorted(unfilled), day=day)] if unfilled else [row]
+    rows = []
+    missing = set(points)
+    if answer is not None:
+        rows.append(_row(run, road, answer, day=day))
+        missing.difference_update(point_pairs(answer.layout["points"]))
+    if day is not None:
+        failures = _refusals(run)
+        failures.update(missing)
+        missing = {p for p in missing if failures[p] >= 3}
+    if missing:
+        gap = Gap.UNREADABLE if day is not None and answer is None else Gap.MISSING
+        rows.append(_gap(run, gap, sorted(missing), day=day))
+    return rows
 
 
 def _read_clouds(

@@ -14,13 +14,8 @@ from pyracast.forecast_method.weather_selection import RunSummary, daylight_star
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts.assemble import (
-    CoverageIndex,
-    StoredWeather,
-    horizons,
-    weather_hours_on,
-)
-from pyracast.method_forecasts.gate import cycle_at, history_candidates
+from pyracast.method_forecasts.assemble import CoverageIndex, StoredWeather, weather_hours_on
+from pyracast.method_forecasts.gate import cycle_at, history_candidates, horizons
 from pyracast.method_forecasts.inputs import (
     RecordedCall,
     has_complete_pre_exclusion_meter_pin,

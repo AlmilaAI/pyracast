@@ -1,4 +1,4 @@
-"""PostgreSQL tests for reading today's hours of yesterday's 18 UTC WeatherNext run."""
+"""PostgreSQL tests for reading today's hours of WeatherNext runs."""
 
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
@@ -14,6 +14,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import Member, Site
+from pyracast.forecast_method.weather_selection import daylight_starts, hours_on
 from pyracast.hosted_weather.models import WeatherFeed, WeatherFeedStatus
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
 from pyracast.incidents.operations import save_incident
@@ -21,7 +22,8 @@ from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.centre_weather import read_source
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
-from pyracast.method_forecasts.inputs import recorded_call, recorded_inputs_match
+from pyracast.method_forecasts.inputs import prepare, recorded_call, recorded_inputs_match
+from pyracast.method_forecasts.issue import compute_rows
 from pyracast.method_forecasts.models import MethodCheck, MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.refresh_reads import refresh_plans
 from pyracast.method_forecasts.retrospective import day_ahead_slot
@@ -62,6 +64,7 @@ from pyracast.weather_centres.runs import (
     ensemble_run,
     evening_run,
     last_look,
+    last_use,
     morning_run,
     weathernext_runs,
 )
@@ -199,6 +202,11 @@ def _dispatch_method(now: datetime, monkeypatch: pytest.MonkeyPatch) -> int:
     outcome = dict(phases(actors, now))["method"]()
     assert not outcome.error
     return outcome.published or 0
+
+
+@pytest.fixture(autouse=True)
+def _reset_refusals() -> None:
+    collection._refusals.cache_clear()
 
 
 def test_two_valid_days_share_one_initialization(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -356,6 +364,9 @@ def test_a_point_refused_for_today_is_not_asked_for_again(
     )
     _run_child_in_process(monkeypatch)
 
+    for _ in range(2):
+        deliver(DAWN_TOMORROW)
+        assert not CentreRun.objects.filter(day=TODAY).exists()
     deliver(DAWN_TOMORROW)
     (refused,) = CentreRun.objects.filter(starts_at=DAWN_TOMORROW.starts_at, day=TODAY)
     assert (refused.gap, refused.layout) == ("unreadable", {"points": [[*point]]})
@@ -491,6 +502,10 @@ def test_today_failure_preserves_tomorrow_bytes(
         tomorrow.road,
         tomorrow.part,
     ) == baseline_snapshot
+    if failure in ("late", "bad_light"):
+        assert not CentreRun.objects.filter(day=TODAY, starts_at=DAWN_TOMORROW.starts_at).exists()
+        deliver(DAWN_TOMORROW)
+        deliver(DAWN_TOMORROW)
     today_rows = CentreRun.objects.filter(
         source=Source.WEATHERNEXT, starts_at=DAWN_TOMORROW.starts_at, day=TODAY
     )
@@ -958,3 +973,123 @@ def test_six_and_twelve_renew_tomorrow_without_teaching_or_replacing_a_newer_run
     assert [row.starts_at for row in history.runs if row.day == TOMORROW] == [
         weathernext_runs(TOMORROW)[0].starts_at
     ]
+
+
+def test_midnight_files_retry_only_today_until_the_last_plan_gate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = bid_run(TOMORROW)
+    point = (39.0, 35.0)
+    cell = _cell(*point)
+    corners = (_cell(35.8, 25.6), cell, _cell(42.3, 45.0))
+    arrival = datetime.combine(TODAY, time(7, 15), UTC)
+    clock = [arrival]
+    monkeypatch.setattr(timezone, "now", lambda: clock[0])
+    monkeypatch.setattr(weathernext_files, "_now", lambda _: clock[0])
+    open_point_feed(*point, "Europe/Istanbul", arrival)
+    _run_child_in_process(monkeypatch)
+    files = _both_day_files(
+        monkeypatch,
+        run,
+        dict.fromkeys(corners, LIGHT),
+        {cell: LIGHT},
+        published_at=arrival - MINUTE,
+    )
+    chunk = f"{files._folder}/c/10/0/0"
+    good = files.objects[chunk]
+    files.objects[chunk] = whole(b"broken")
+    deliver(run)
+    (tomorrow,) = CentreRun.objects.all()
+    assert tomorrow.day == TOMORROW
+    assert not tomorrow.gap
+    chunks = [
+        int(r.url.path.rsplit("/c/", 1)[-1].split("/")[0])
+        for r in files.requests
+        if "/surface_solar_radiation_downwards_1hr_mean/c/" in r.url.path
+    ]
+    assert max(i for i, c in enumerate(chunks) if c >= 24) < min(
+        i for i, c in enumerate(chunks) if c < 24
+    )
+    files.objects[chunk] = good
+    files.generations.clear()
+    deadline = (
+        max(daylight_starts(Site(*point, 0.0), hours_on(TODAY, "Europe/Istanbul"))) - 30 * MINUTE
+    )
+    others = [r.job for r in collection._wanted(arrival, ()) if r != run]
+    assert collection.next_run(deadline, without=others) != run
+    requests = len(files.requests)
+    clock[0] = deadline
+    deliver(run)
+    assert len(files.requests) == requests
+    clock[0] = deadline - MINUTE
+    assert clock[0] > last_use(run)
+    assert collection.next_run(clock[0], without=others) == run
+    deliver(run)
+    assert CentreRun.objects.get(day=TOMORROW).pk == tomorrow.pk
+    assert not CentreRun.objects.get(day=TODAY).gap
+    assert collection.next_run(clock[0], without=others) != run
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_midnight_forecasts_publish_tomorrow_first_and_only_once(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, split: bool
+) -> None:
+    _, plant = clouded_plant(monkeypatch, settings, RECORD_DAYS)
+    _seed_morning_centres()
+    _keep_same_day(SITE, DAWN_TOMORROW, 0.35)
+    run_morning_schedule(plant, monkeypatch)
+    bid = bid_run(TOMORROW)
+    arrival = bid.starts_at + 7 * HOUR + 15 * MINUTE
+    (far,) = keep(SITE, bid)
+    CentreRun.objects.filter(pk=far.pk).update(published_at=arrival, read_at=arrival)
+    for offset in [0, 150] if split else [0]:
+        at = arrival + timedelta(seconds=offset)
+        if not split or offset:
+            near = _keep_same_day(SITE, bid, 0.15, at=at)
+        ready = at + GATHER_QUIET
+        assert _dispatch_method(ready, monkeypatch) == 1
+        job = MethodSlotJob.objects.get(plant=plant, slot_at=ready)
+        assert deliver_method_issue(job.pk)
+        if split and not offset:
+            assert MethodIssue.objects.filter(plant=plant, target_date=TODAY).count() == 1
+    rows = MethodIssue.objects.filter(plant=plant, reference_at__gt=REFERENCE).order_by("pk")
+    tomorrow, today = rows
+    assert [tomorrow.target_date, today.target_date] == [TOMORROW, TODAY]
+    for row, source in ((tomorrow, far), (today, near)):
+        assert row.inputs["centre_runs"]["target"]["weathernext"]["id"] == source.pk
+        assert recorded_inputs_match(row, recorded_call(row).prepare())
+    site = recorded_call(today).site
+    config = plant.current_configuration
+    assert config is not None
+    full = prepare(site, ready, {}, target_days=(TODAY,), meter_known_by=ready)
+    (alone,) = compute_rows(site, config, full, lambda: 0.0, label=ready)
+    assert today.payloads == alone.payloads
+    assert today.inputs["history_sha256"] == alone.inputs["history_sha256"]
+    history = read_source(Source.WEATHERNEXT, SITE, TODAY, TOMORROW, known_at=ready)
+    assert not {near.pk, far.pk}.intersection(r.pk for r in history.runs)
+    assert not _dispatch_method(ready + 10 * MINUTE, monkeypatch)
+
+
+def test_no_weather_cycle_can_replace_a_forecast_that_kept_the_ensemble(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, plant = clouded_plant(monkeypatch, settings, RECORD_DAYS)
+    _seed_morning_centres()
+    run_morning_schedule(plant, monkeypatch)
+    shown = MethodIssue.objects.get(plant=plant, target_date=TOMORROW)
+    CentreRun.objects.filter(pk=shown.inputs["centre_runs"]["target"]["ensemble"]["id"]).delete()
+    for cycle in (0, 6, 12, 18):
+        run = Run(Source.WEATHERNEXT, datetime.combine(TODAY, time(cycle), UTC))
+        at = run.starts_at + 7 * HOUR + 40 * MINUTE
+        if cycle:
+            _keep_same_day(SITE, run, 0.25, at=at)
+        else:
+            (far,) = keep(SITE, run)
+            CentreRun.objects.filter(pk=far.pk).update(published_at=at, read_at=at)
+        ready = at + GATHER_QUIET
+        assert _dispatch_method(ready, monkeypatch) == 1
+        job = MethodSlotJob.objects.get(plant=plant, slot_at=ready)
+        assert deliver_method_issue(job.pk)
+        job.refresh_from_db()
+        assert (job.status, job.last_error) == (SlotStatus.NO_NEW_RUN, "knows_less")
+        assert MethodIssue.objects.get(plant=plant, target_date=TOMORROW) == shown
