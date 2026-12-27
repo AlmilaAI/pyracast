@@ -51,8 +51,8 @@ from pyracast.metering.official_subscriptions import verified_by_current_meter
 from pyracast.plants.models import Plant, active_plant
 from pyracast.regions.models import Region, approved_at_current_revision
 
-HISTORY_PER_CYCLE = 24
-HISTORY_PER_MAPPING = 3
+# Bounds one dispatcher cycle, not the collection: a plant's whole year is created together.
+HISTORY_PER_CYCLE = 5 * HISTORY_DAYS
 RECHECK_WAIT = timedelta(hours=1)
 MISSED_STATUSES = (EpiasJobStatus.FAILED, EpiasJobStatus.AWAITING_PUBLICATION)
 PUBLICATION_GAPS = (EpiasJobError.UNPUBLISHED_DATA, EpiasJobError.PARTIAL_DATA)
@@ -285,7 +285,7 @@ def enqueue_official_schedule_jobs(now: datetime) -> None:
                 floor,
                 today - DAY,
                 now,
-                limit=min(HISTORY_PER_MAPPING, HISTORY_PER_CYCLE - len(pending)),
+                limit=HISTORY_PER_CYCLE - len(pending),
                 resume_superseded=True,
             )
         )

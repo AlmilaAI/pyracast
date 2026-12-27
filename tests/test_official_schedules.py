@@ -20,7 +20,7 @@ from pyracast.epias import (
     OfficialKgupHour,
 )
 from pyracast.errors import ForbiddenError
-from pyracast.metering import official_schedules
+from pyracast.metering import market_admission, official_schedules
 from pyracast.metering.models import (
     OfficialScheduleHour,
     OfficialScheduleMapping,
@@ -481,6 +481,7 @@ def test_different_operators_cannot_concurrently_assign_the_same_unit_in_one_wor
     system, plant = site
     sibling = sibling_plant(system)
     peer = User.objects.create(username="other-admin", is_staff=True, is_superuser=True)
+    monkeypatch.setattr(market_admission, "PERSON_WAIT_SECONDS", 0.5)
     first_provider = ScheduleProvider((FIRST,))
     peer_provider = ScheduleProvider((FIRST, REPLACEMENT))
 

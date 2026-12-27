@@ -10,7 +10,12 @@ import pytest
 
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.hosted_weather.models import WeatherFeed, WeatherPointSpend
-from pyracast.metering.models import MeterCollection, MeterPeriod, MeterRequirement
+from pyracast.metering.models import (
+    MarketAccount,
+    MeterCollection,
+    MeterPeriod,
+    MeterRequirement,
+)
 from pyracast.method_forecasts import (
     background_admission,
     retrospective_throttle,
@@ -178,40 +183,73 @@ def test_two_dispatchers_fill_the_places_once(weather: WeatherScenario) -> None:
     assert len(weather.messages()) == 2
 
 
-def test_a_place_is_refilled_between_cycles_but_never_with_a_market_request(
-    weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    install_store(monkeypatch)
+def test_a_place_is_refilled_between_cycles(weather: WeatherScenario) -> None:
     first, second, third = silent_points(weather, 3)
     refill = BackgroundRefill(_background_actors(weather.actors))
     assert published(weather) == [first, second]
     refill()
     assert weather.messages() == []
 
+    WeatherFeed.objects.filter(pk=first).update(
+        dispatched_at=None, next_work_at=weather.clock.now + timedelta(days=1)
+    )
+    refill()
+    assert [message.args[0] for message in weather.messages()] == [third]
+
+
+def test_past_readings_follow_each_other_between_cycles_until_none_is_left(
+    weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_store(monkeypatch)
+    now = weather.clock.now
     feed = MeterCollection.objects.create(
         eic="40W000000000001A",
         provider_plant_id=1,
         source_kind="realtime_generation",
         opened_at=NOW,
     )
-    day = weather.clock.now.date() - timedelta(days=9)
-    reading = MeterRequirement.objects.create(
-        period=MeterPeriod.objects.create(collection=feed, period_start=day, period_end=day),
-        check_key="initial",
-        reason="initial",
-        background=True,
-        scheduled_for=weather.clock.now,
-        available_at=weather.clock.now,
-    )
-    WeatherFeed.objects.filter(pk=first).update(
-        dispatched_at=None, next_work_at=weather.clock.now + timedelta(days=1)
-    )
-    refill()
-    assert [message.args[0] for message in weather.messages()] == [third]
-    refill()
-    assert weather.messages("epias") == []
-    weather.phase("background")
-    assert [message.args[0] for message in weather.messages("epias")] == [reading.pk]
+    first, second, third = [
+        MeterRequirement.objects.create(
+            period=MeterPeriod.objects.create(
+                collection=feed,
+                period_start=now.date() - timedelta(days=9 + age),
+                period_end=now.date() - timedelta(days=9 + age),
+            ),
+            check_key="initial",
+            reason="initial",
+            background=True,
+            scheduled_for=now,
+            available_at=now,
+        ).pk
+        for age in range(3)
+    ]
+    refill = BackgroundRefill(_background_actors(weather.actors))
+
+    def sent() -> list[int]:
+        refill()
+        return [message.args[0] for message in weather.messages("epias")]
+
+    def ends(reading: int) -> None:
+        MeterRequirement.objects.filter(pk=reading).update(status="superseded", dispatched_at=None)
+        MarketAccount.objects.update(kind="", work_id=None, reserved_until=None)
+
+    assert sent() == [first]
+    assert sent() == []
+    ends(first)
+    MarketAccount.objects.update(provider_pause_until=now + SECOND)
+    assert sent() == []
+    MarketAccount.objects.update(provider_pause_until=None)
+    last = MeterRequirement.objects.filter(pk=third)
+    last.update(background=False)
+    assert sent() == []
+    last.update(background=True, available_at=now + timedelta(minutes=5))
+    assert sent() == [second]
+    ends(second)
+    assert sent() == []
+    last.update(available_at=now)
+    assert sent() == []
+    refill = BackgroundRefill(_background_actors(weather.actors))
+    assert sent() == [third]
 
 
 def test_the_weather_accounts_own_limit_bounds_the_points_at_work(

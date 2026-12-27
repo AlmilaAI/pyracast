@@ -160,9 +160,9 @@ def test_the_data_disk_mounts_without_blocking_boot_and_services_still_require_i
     assert unit("/etc/systemd/system/docker.service.d/pyracast-data.conf")["RequiresMountsFor"] == [
         "/var/lib/pyracast"
     ]
-    assert unit("/etc/systemd/system/pyracast.service")["RequiresMountsFor"] == [
-        "/var/lib/pyracast"
-    ]
+    application = unit("/etc/systemd/system/pyracast.service")
+    assert "var-lib-pyracast.mount" in application["After"][0].split()
+    assert application["ExecStartPre"][0] == "/usr/bin/mountpoint --quiet /var/lib/pyracast"
 
 
 def test_only_a_disk_without_any_signature_and_with_a_zeroed_head_is_formatted() -> None:
@@ -173,25 +173,47 @@ def test_only_a_disk_without_any_signature_and_with_a_zeroed_head_is_formatted()
     assert formatting.index("cmp --silent") < formatting.index("mkfs.ext4")
 
 
-def test_the_application_unit_retries_a_failed_start_within_a_start_limit() -> None:
+def test_a_failed_start_of_the_application_is_tried_again_without_end_in_growing_pauses() -> None:
     application = unit("/etc/systemd/system/pyracast.service")
 
     assert application["Restart"] == ["on-failure"]
+    assert application["StartLimitIntervalSec"] == ["0"]
     assert application["RestartSec"] == ["30s"]
-    assert application["StartLimitIntervalSec"] == ["1800"]
-    assert application["StartLimitBurst"] == ["5"]
+    assert int(application["RestartSteps"][0]) > 0
+    assert application["RestartMaxDelaySec"] == ["300s"]
     assert int(application["TimeoutStartSec"][0]) >= runtime_secrets.RETRY_SECONDS + 180 + 30
 
 
-def test_the_start_limit_window_covers_its_whole_burst_of_slow_starts() -> None:
+def test_nothing_that_is_late_at_boot_keeps_the_application_from_being_tried_again() -> None:
     application = unit("/etc/systemd/system/pyracast.service")
-    (window,) = application["StartLimitIntervalSec"]
-    (burst,) = application["StartLimitBurst"]
-    (start,) = application["TimeoutStartSec"]
-    (pause,) = application["RestartSec"]
+    late = {"docker.service", "var-lib-pyracast.mount"}
 
-    # Each counted start may last the whole start timeout and then waits the restart pause.
-    assert int(window) >= int(burst) * (int(start) + int(pause.removesuffix("s")))
+    # systemd never tries a start again whose requirement failed.
+    assert not {"Requires", "BindsTo", "Requisite", "RequiresMountsFor"} & application.keys()
+    assert late <= set(application["Wants"][0].split())
+    assert late <= set(application["After"][0].split())
+    # A restart of Docker still restarts the application.
+    assert application["PartOf"] == ["docker.service"]
+    # A container that is slow to turn healthy is the watchdog's to heal, not a failed start.
+    assert application["ExecStart"][0].endswith(" up --detach'")
+
+
+def test_every_try_reads_the_disk_and_the_marker_and_keeps_the_staged_secrets() -> None:
+    application = unit("/etc/systemd/system/pyracast.service")
+    marker = host.RELEASE_BLOCKED.as_posix()
+    (start,) = application["ExecStart"]
+
+    # systemd checks a unit's conditions only before the first try, so the tries do.
+    assert marker not in " ".join(application["ConditionPathExists"])
+    assert application["ExecStartPre"][:2] == [
+        "/usr/bin/mountpoint --quiet /var/lib/pyracast",
+        f"/usr/bin/test ! -e {marker}",
+    ]
+    assert start.startswith(
+        f"/usr/bin/flock /var/lib/pyracast/start.lock /bin/sh -c 'test ! -e {marker} "
+        "&& cd -P /opt/pyracast/current && exec "
+    )
+    assert application["RuntimeDirectoryPreserve"] == ["yes"]
 
 
 def test_a_failure_names_the_line_it_stopped_at() -> None:
