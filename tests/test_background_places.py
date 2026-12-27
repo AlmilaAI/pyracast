@@ -80,7 +80,7 @@ def test_the_history_of_one_point_is_whole_before_the_next_begins(
             weather.deliver(message.args[0])
 
     asked = [float(request.url.params["longitude"]) for _, request in weather.requests]
-    assert len(asked) > len(plants) * SLICE_CALLS
+    assert len(asked) > len(plants) * delivery.SLICE_CALLS
     assert [longitude for longitude, _ in groupby(asked)] == [35, 36, 37]
     assert not WeatherFeed.objects.filter(entry_complete_at=None).exists()
 

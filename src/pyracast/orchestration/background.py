@@ -155,10 +155,11 @@ class BackgroundRefill:
         self._supplied = {Resource.WEATHER, Resource.COMPUTATION}
 
     def __call__(self) -> None:
+        admission = CycleAdmission(timezone.now())
         for resource in tuple(self._supplied):
             try:
                 resting = free_places(timezone.now(), resource) > 0 and not _fill(
-                    resource, self._actors
+                    resource, self._actors, admission=admission
                 )
             except Exception as error:
                 log_failure(logger, "background_refill_failed", error, resource=resource)
