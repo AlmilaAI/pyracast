@@ -19,9 +19,9 @@ New code calls these things as below, never by a second word; stored names stay.
 | santral (plant) | `Plant`, on a `Region` that holds place and approval |
 | çalışma alanı (workspace) | `Tenant` |
 | kesinti (outage) | `PlantIncident` |
-| santral duruşu (stop seen in readings) | `OutageCandidate` |
-| gerçekleşen üretim (actual production) | `ProductionObservation` |
-| tahmin (forecast) | `MethodIssue`: one day, as issued |
+| olası kesinti (possible outage) | `OutageCandidate` |
+| gerçekleşen üretim (actual production) | `EpiasSnapshot` from the meter, `ProductionObservation` from a file or edit |
+| tahmin (forecast) | `MethodIssue` for one day, recalculated as `MethodIssueVersion` |
 | tahmin e-postası (forecast email) | `ReminderSchedule`; each sending a `NotificationDelivery` |
 | KGÜP (production plan) | `OfficialScheduleSnapshot`, read from EPİAŞ |
 

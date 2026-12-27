@@ -105,8 +105,12 @@ export default defineConfig([
     },
     // Higher than Python's 15: the rule counts every ?., ?? and && of a screen.
     {
-        files: ["src/**/*.{ts,tsx}", "content-tools/**/*.ts"],
-        ignores: ["**/*.test.ts"],
+        files: [
+            "src/**/*.{ts,tsx}",
+            "content-tools/**/*.ts",
+            "public/app/sw.js",
+        ],
+        ignores: ["content-tools/**/*.test.ts"],
         rules: { complexity: ["error", 30] },
     },
     {

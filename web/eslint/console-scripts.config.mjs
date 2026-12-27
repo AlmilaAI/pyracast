@@ -19,6 +19,6 @@ export default [
             },
         },
         linterOptions: { noInlineConfig: true },
-        rules: generatedCode,
+        rules: { ...generatedCode, complexity: ["error", 30] },
     },
 ];

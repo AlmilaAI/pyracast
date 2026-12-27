@@ -110,7 +110,7 @@ BACK_EDGES: dict[tuple[str, str], str] = {
 }
 
 # Each entry is a pyracast import deferred by a function or lazy syntax, with its reason.
-FUNCTION_IMPORTS: dict[tuple[str, str], str] = {
+DEFERRED_IMPORTS: dict[tuple[str, str], str] = {
     (
         "accounts.operations",
         "notifications.recipients",
@@ -185,26 +185,26 @@ def _names(node: ast.Import | ast.ImportFrom) -> list[str]:
 
 
 def _imports(tree: ast.Module) -> Iterator[tuple[str, bool]]:
-    def walk(node: ast.AST, nested: bool) -> Iterator[tuple[str, bool]]:
+    def walk(node: ast.AST, deferred: bool) -> Iterator[tuple[str, bool]]:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.If) and ast.unparse(child.test) == "TYPE_CHECKING":
                 continue
             if isinstance(child, ast.Import | ast.ImportFrom):
-                yield from ((name, nested or bool(child.is_lazy)) for name in _names(child))
+                yield from ((name, deferred or bool(child.is_lazy)) for name in _names(child))
             yield from walk(
-                child, nested or isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef)
+                child, deferred or isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef)
             )
 
     return walk(tree, False)
 
 
 def _internal(tree: ast.Module, modules: set[str]) -> Iterator[tuple[str, bool]]:
-    for name, nested in _imports(tree):
+    for name, deferred in _imports(tree):
         if name.startswith("pyracast."):
             parts = name.removeprefix("pyracast.").split(".")
             while len(parts) > 1 and ".".join(parts) not in modules:
                 parts.pop()
-            yield ".".join(parts), nested
+            yield ".".join(parts), deferred
 
 
 def back_edges() -> set[tuple[str, str]]:
@@ -212,18 +212,18 @@ def back_edges() -> set[tuple[str, str]]:
     return {
         (module, imported)
         for module, tree in modules.items()
-        for imported, _nested in _internal(tree, set(modules))
+        for imported, _deferred in _internal(tree, set(modules))
         if _rank(module) < _rank(imported)
     }
 
 
-def function_imports() -> set[tuple[str, str]]:
+def deferred_imports() -> set[tuple[str, str]]:
     modules = dict(_modules())
     return {
         (module, imported)
         for module, tree in modules.items()
-        for imported, nested in _internal(tree, set(modules))
-        if nested
+        for imported, deferred in _internal(tree, set(modules))
+        if deferred
     }
 
 
@@ -232,14 +232,14 @@ def framework_imports_in_pure_modules() -> set[tuple[str, str]]:
         (module, name)
         for module, tree in _modules()
         if _layer(module) in PURE
-        for name, _nested in _imports(tree)
+        for name, _deferred in _imports(tree)
         if name.split(".")[0] in FRAMEWORKS
     }
 
 
 def test_a_module_imported_from_its_package_keeps_its_own_layer() -> None:
     tree = ast.parse("from pyracast.plants import views\nfrom pyracast import errors\n")
-    imported = {name for name, _nested in _internal(tree, {"plants", "plants.views"})}
+    imported = {name for name, _deferred in _internal(tree, {"plants", "plants.views"})}
     assert imported == {"plants.views", "errors"}
 
 
@@ -268,7 +268,7 @@ def test_lazy_imports_are_reported_as_deferred(
     (tmp_path / "plants.py").write_text(
         "lazy import pyracast.accounts\nlazy from pyracast import regions\n", encoding="utf-8"
     )
-    assert function_imports() == {("plants", "accounts"), ("plants", "regions")}
+    assert deferred_imports() == {("plants", "accounts"), ("plants", "regions")}
 
 
 def test_every_module_belongs_to_a_layer() -> None:
@@ -281,7 +281,7 @@ def test_imports_follow_the_layer_order_except_listed_back_edges() -> None:
 
 
 def test_only_listed_imports_are_deferred() -> None:
-    assert function_imports() == set(FUNCTION_IMPORTS)
+    assert deferred_imports() == set(DEFERRED_IMPORTS)
 
 
 def test_pure_modules_import_no_framework() -> None:
