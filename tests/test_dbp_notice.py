@@ -554,7 +554,8 @@ def test_writes_omit_dbp_notice_and_list_shows_it_for_open_licensed_outage(
 
     row = _list_by_id(f)[created["id"]]
     notice = dict(row["dbp_notice"])
-    assert _rows(notice.pop("rows")) == [(START_2027, None, False, False, 0.0, 40.0)]
+    rows = notice.pop("rows")
+    assert _rows(rows) == [(START_2027, None, False, False, 0.0, 40.0)]
     assert notice == {
         "certainty": "required",
         "filer": "plant",
@@ -907,7 +908,8 @@ def test_unknown_effect_and_uncertain_power_never_look_below_threshold(
     f_big = _make_plant("dbp_unk_big", dc_mw=50.0, export_limit_mw=40.0, inverter_capacity_mw=40.0)
     o_big = _create_outage(f_big, effect="unknown")
     notice = dict(_list_by_id(f_big)[o_big["id"]]["dbp_notice"])
-    assert _rows(notice.pop("rows")) == [(START_2027, None, False, False, None, None)]
+    rows = notice.pop("rows")
+    assert _rows(rows) == [(START_2027, None, False, False, None, None)]
     assert notice == {
         "certainty": "possible",
         "filer": "plant",
