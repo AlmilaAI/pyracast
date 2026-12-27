@@ -345,9 +345,8 @@ esac
 case "$*" in
   *' stop -t 100 api') rm -f /app-running ;;
   *'current/deploy/compose.yaml up -d --wait --wait-timeout 180')
-    serving_secrets=/run/pyracast/releases/$(basename "$(readlink -f /opt/pyracast/current)")
-    connects "$serving_secrets"
-    cp "$serving_secrets/runtime.env" /resumed-with
+    connects "$PREVIOUS_SECRETS"
+    cp "$PREVIOUS_SECRETS/runtime.env" /resumed-with
     touch /app-running
     ;;
   *' up -d --wait --wait-timeout 180 --scale background=0') connects "$RELEASE_SECRETS"; touch /app-running ;;
@@ -538,6 +537,12 @@ no_prerelease_files() {
   fi
 }
 
+# Under the path that created the containers: the link's path would change the gateway's mounts and replace it.
+only_waited_for_health() {
+  [[ $(grep -c ' up ' /calls) == 1 ]]
+  grep -q " -f $new_release/deploy/compose.yaml up -d --wait --wait-timeout 180$" /calls
+}
+
 # The live release goes on writing after /rows-after was taken; it loses none of those rows.
 rows_added_only() { cmp -n "$(stat -c %s /rows-after)" /rows-after /database.rows; }
 
@@ -696,7 +701,7 @@ forward_after_reboot() {
   RELEASE_AUTOMATIC=1 PYRACAST_RELEASE_RUN=$revision-78-1 PYRACAST_RELEASE_TRY=1 next_run 3
   [[ "$result" == 0 ]]
   grep -Fxq "$already_live" /result
-  absent "$new_release/deploy/compose.yaml up"
+  only_waited_for_health
   rows_added_only
 }
 # The serving release beside which a release is light: host.json's secrets, the same support folders,
@@ -1017,7 +1022,7 @@ PY
       PYRACAST_RELEASE_TRY=2 next_run 2
       [[ "$result" == 0 ]]
       grep -Fxq "$already_live" /result
-      absent "$new_release/deploy/compose.yaml up"
+      only_waited_for_health
       continue
       ;;
     light-retry)
@@ -1202,7 +1207,7 @@ PY
       grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-content.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
       [[ "$(grep -n '^systemctl reset-failed pyracast.service$' /calls | cut -d: -f1)" -lt "$(grep -n '^systemctl start pyracast.service$' /calls | cut -d: -f1)" ]]
       grep -q '^curl .*https://example.com:8443/health/ready/' /calls
-      absent "$new_release/deploy/compose.yaml up"
+      only_waited_for_health
       continue
       ;;
     killed-recovery-cleanup)
@@ -1403,7 +1408,7 @@ PY
         [[ "$result" == 0 ]]
         grep -Fxq "$already_live" /result
         grep -Fxq 'systemctl start pyracast.service' /calls
-        [[ "$(grep ' up ' /calls)" == *'/current/deploy/compose.yaml up -d --wait --wait-timeout 180' ]]
+        only_waited_for_health
         [[ "$(readlink /opt/pyracast/current)" == "$new_release" ]]
         cmp /live-release.env "$new_release/deploy/release.env"
         [[ ! -e /var/lib/pyracast/release-blocked ]]

@@ -210,7 +210,8 @@ def test_every_try_reads_the_disk_and_the_marker_and_keeps_the_staged_secrets() 
         f"/usr/bin/test ! -e {marker}",
     ]
     assert start.startswith(
-        f"/usr/bin/flock /var/lib/pyracast/start.lock /bin/sh -c 'test ! -e {marker} && exec "
+        f"/usr/bin/flock /var/lib/pyracast/start.lock /bin/sh -c 'test ! -e {marker} "
+        "&& cd -P /opt/pyracast/current && exec "
     )
     assert application["RuntimeDirectoryPreserve"] == ["yes"]
 

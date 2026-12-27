@@ -1562,7 +1562,7 @@ def function_body(script: str, name: str) -> str:
 
 
 def test_preflight_changes_nothing_the_serving_release_reads() -> None:
-    body = preflight().split('\nmkdir -p "$release"\n')[1]
+    body = preflight()
 
     assert '"${old[@]}"' not in body
     assert "switch_runtime" not in body

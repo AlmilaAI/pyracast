@@ -135,8 +135,9 @@ ExecStartPre=/usr/bin/test ! -e /var/lib/pyracast/release-blocked
 ExecStartPre=/usr/local/sbin/pyracast-network-guard
 ExecStartPre=/usr/bin/python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json
 # A maintenance takes this lock once after writing its marker: a start ends before it goes on, or meets the marker.
+# A start that got the lock only after a release has to look up the release again.
 # No --wait: one container that is slow to turn healthy must not fail the start; the watchdog heals it.
-ExecStart=/usr/bin/flock /var/lib/pyracast/start.lock /bin/sh -c 'test ! -e /var/lib/pyracast/release-blocked && exec docker compose --env-file deploy/release.env -f deploy/compose.yaml up --detach'
+ExecStart=/usr/bin/flock /var/lib/pyracast/start.lock /bin/sh -c 'test ! -e /var/lib/pyracast/release-blocked && cd -P /opt/pyracast/current && exec docker compose --env-file deploy/release.env -f deploy/compose.yaml up --detach'
 ExecStop=/usr/bin/flock /var/lib/pyracast/release.lock /usr/bin/docker compose --env-file deploy/release.env -f deploy/compose.yaml stop --timeout 660
 TimeoutStartSec=300
 TimeoutStopSec=960

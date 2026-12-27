@@ -84,6 +84,7 @@ chmod 700 /run/pyracast
 session=$(mktemp -d /run/pyracast/release.XXXXXX)
 previous=
 if [[ -L /opt/pyracast/current ]]; then previous=$(readlink -f /opt/pyracast/current); fi
+compose=(docker compose --env-file "$release/deploy/release.env" -f "$release/deploy/compose.yaml")
 old=(docker compose --env-file /opt/pyracast/current/deploy/release.env -f /opt/pyracast/current/deploy/compose.yaml)
 maintenance_started=0
 resumable=0
@@ -364,7 +365,7 @@ if [[ $previous == "$release" ]]; then
       failed='the unit install'
     elif ! { systemctl reset-failed pyracast.service && systemctl start pyracast.service; }; then
       failed='the service start'
-    elif ! "${old[@]}" up -d --wait --wait-timeout 180; then
+    elif ! "${compose[@]}" up -d --wait --wait-timeout 180; then
       failed='the wait for healthy containers'
     elif ! ready; then
       failed='the readiness probe'
@@ -405,7 +406,6 @@ DOCKER_CONFIG="$session/docker"
 mkdir "$DOCKER_CONFIG"
 printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "https://$registry"
 unset token
-compose=(docker compose --env-file "$release/deploy/release.env" -f "$release/deploy/compose.yaml")
 "${compose[@]}" --profile release config --quiet
 "${compose[@]}" --profile release pull --quiet
 "${compose[@]}" run --rm --no-deps migrate pyracast check --deploy --fail-level WARNING

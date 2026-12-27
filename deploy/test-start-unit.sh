@@ -44,7 +44,7 @@ ExecStop=
 UNIT
 [[ $(grep -c '^ExecStartPre=/usr' "/etc/systemd/system/$unit.d/test.conf") == 2 ]]
 # A mount that fails at once; an absent device would hold each try for the 90 s systemd waits for it.
-printf '[Mount]\nWhat=/absent\nWhere=%s\nOptions=bind\n' "$data" >/etc/systemd/system/var-lib-pyracast.mount
+printf '[Mount]\nWhat=/absent\nWhere=%s\nType=ext4\n' "$data" >/etc/systemd/system/var-lib-pyracast.mount
 systemctl daemon-reload
 systemd-analyze verify "$unit"
 [[ $(systemctl show --property=RestartSteps --value "$unit") == 4 ]]
@@ -69,7 +69,8 @@ touch "$marker"
 sleep 2
 tried=$(count)
 sleep 5
-[[ $(state) == activating && $(count) == "$tried" ]]
+[[ $(count) == "$tried" ]]
+reaches activating -1
 echo 'Nothing starts while the maintenance marker stands.'
 
 rm "$marker" "$fails"
