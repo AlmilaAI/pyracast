@@ -259,7 +259,7 @@ def test_a_changed_settlement_answer_fails_the_month_instead_of_awaiting_publica
     assert job.requirement.status == "failed"
     assert job.requirement.last_error in {"response_changed", "invalid_pagination"}
     assert job.requirement.attempt_ended_at == NOW
-    assert market.requests == ["injection-quantity"] * 8
+    assert market.requests == ["injection-quantity"]
     assert not EpiasSnapshot.objects.filter(job=job).exists()
     assert changed_alarm(NOW) == 1
 

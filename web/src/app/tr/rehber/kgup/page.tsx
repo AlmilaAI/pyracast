@@ -1,4 +1,4 @@
-import Instrument from "@/features/public-site/kgup-instrument";
+import Instrument, { kgupParts } from "@/features/public-site/kgup-instrument";
 import { GuideRoute, guideMetadata } from "@/features/public-site/guide-route";
 import { guidePath, instrumentSlugs } from "@/lib/content/paths";
 
@@ -10,5 +10,5 @@ export function generateMetadata() {
 }
 
 export default function Page() {
-    return <GuideRoute path={path} instrument={Instrument} />;
+    return <GuideRoute path={path} instrument={Instrument} parts={kgupParts} />;
 }

@@ -14,7 +14,11 @@ from pyracast.epias import (
     matching_pms_plant,
     publication_digest,
 )
-from pyracast.metering.market_admission import next_unit_turn, provider_cooldown
+from pyracast.metering.market_admission import (
+    account_paused,
+    next_unit_turn,
+    provider_cooldown,
+)
 from pyracast.metering.official_acquisition import IDENTITY, Acquisition, Scope
 from pyracast.metering.official_evidence import Evidence, UnitIdentity, unit_evidence
 from pyracast.metering.official_publication_models import OfficialEdition, OfficialResource
@@ -149,6 +153,7 @@ class OfficialPublications:
                 pause, _ = provider_cooldown(self.acquisition.clock.now(), error)
                 if (
                     pause
+                    or account_paused(self.acquisition.clock.now())
                     or isinstance(error, EpiasCredentialsError)
                     or str(error) == "epias_deadline_exceeded"
                     or str(error).startswith("market_")

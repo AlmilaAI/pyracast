@@ -39,11 +39,13 @@ export function GuidePage({
     ruleData,
     day,
     instrument,
+    partOf,
 }: {
     article: GuideArticle;
     ruleData: RuleData;
     day: string;
     instrument?: ReactNode;
+    partOf: (section: string) => ReactNode;
 }) {
     const { meta, answer, exercise, sections, closing } = article;
     const hasInstrument = allBlocksOf(article).some(
@@ -188,6 +190,7 @@ export function GuidePage({
                             {titledSections.map(({ id, title, blocks }) => (
                                 <section key={id} id={id}>
                                     <h2>{title}</h2>
+                                    {partOf(id)}
                                     <GuideBlocks
                                         {...blockProps}
                                         blocks={blocks}

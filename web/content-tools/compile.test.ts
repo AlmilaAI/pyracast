@@ -66,27 +66,28 @@ await test("validator catches rule, date, link, tag, attribute and multiline err
                 "out of force",
                 (s) =>
                     s.replace(
-                        "{rule:kupst.tolerance.licensed}",
-                        "{rule:kupst.tolerance.licensed@2026-10-01}",
+                        "{rule:kupst.coefficient.aggregatorGroup}",
+                        "{rule:kupst.coefficient.aggregatorGroup@2026-10-01}",
                     ),
                 "rule-out-of-force",
-                lineOf("{rule:kupst.tolerance.licensed}"),
+                lineOf("{rule:kupst.coefficient.aggregatorGroup}"),
             ],
             [
                 "bare number",
-                (s) => s.replace("{rule:kupst.tolerance.licensed}", "%8"),
+                (s) =>
+                    s.replace("{rule:kupst.coefficient.aggregatorGroup}", "%5"),
                 "bare-legal-number",
-                lineOf("{rule:kupst.tolerance.licensed}"),
+                lineOf("{rule:kupst.coefficient.aggregatorGroup}"),
             ],
             [
                 "broken link",
                 (s) =>
                     s.replace(
-                        "/tr/hesapla/kupst/",
-                        "/tr/hesapla/kupst-yanlis/",
+                        "/tr/rehber/ges-2027-degisiklikleri/",
+                        "/tr/rehber/kupst-yanlis/",
                     ),
                 "broken-link",
-                lineOf("/tr/hesapla/kupst/"),
+                lineOf("/tr/rehber/ges-2027-degisiklikleri/"),
             ],
             [
                 "invalid date",
@@ -126,12 +127,14 @@ await test("validator catches rule, date, link, tag, attribute and multiline err
             assert.equal(hit.line, expectedLine, name);
         }
 
-        const targetLine = lineOf("Fark tolerans içinde kalırsa KÜPST çıkmaz.");
+        const targetLine = lineOf(
+            "Bir saatin fazlası diğerinin eksiğini kapatmaz.",
+        );
         writeFileSync(
             target,
             kupstRaw.replace(
-                "Fark tolerans içinde kalırsa KÜPST çıkmaz.",
-                "Fark tolerans içinde\nkalırsa KÜPST çıkmaz ve\nbu satırda {rule:kupst.yok} yazıldı.",
+                "Bir saatin fazlası diğerinin eksiğini kapatmaz.",
+                "Bir saatin fazlası\ndiğerinin eksiğini kapatmaz ve\nbu satırda {rule:kupst.yok} yazıldı.",
             ),
         );
         assert.equal(

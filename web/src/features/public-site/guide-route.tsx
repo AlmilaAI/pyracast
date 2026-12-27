@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import type { ComponentType } from "react";
+import type { ComponentType, ReactNode } from "react";
 import { notFound } from "next/navigation";
 import { GuidePage } from "./guide-page";
 import type { GuideArticle } from "@/lib/content/blocks";
@@ -74,20 +74,29 @@ export type InstrumentProps = { day: string; ruleData: RuleData };
 export function GuideRoute({
     path,
     instrument: Instrument,
+    frame: Frame,
+    parts,
 }: {
     path: string;
     instrument?: ComponentType<InstrumentProps>;
+    // Holds the state that the instrument shares with its parts.
+    frame?: ComponentType<InstrumentProps & { children: ReactNode }>;
+    // Further pieces of the instrument by the section they open.
+    parts?: Readonly<Record<string, ComponentType<InstrumentProps>>>;
 }) {
     const { article, ruleData, day } = guideAt(path);
     if (!article) notFound();
-    return (
+    const props = { day, ruleData };
+    const page = (
         <GuidePage
             article={article}
-            ruleData={ruleData}
-            day={day}
-            instrument={
-                Instrument && <Instrument day={day} ruleData={ruleData} />
-            }
+            {...props}
+            instrument={Instrument && <Instrument {...props} />}
+            partOf={(section) => {
+                const Part = parts?.[section];
+                return Part && <Part {...props} />;
+            }}
         />
     );
+    return Frame ? <Frame {...props}>{page}</Frame> : page;
 }
