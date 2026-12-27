@@ -1347,13 +1347,13 @@ def test_a_market_reading_of_the_last_week_counts_at_once(
     assert len(_meters_used(plant)) == 2
 
 
-@pytest.mark.parametrize("act", ["entered", "corrected", "withdrawn", "capacity"])
+@pytest.mark.parametrize("act", ["entered", "corrected", "withdrawn", "meter", "capacity"])
 def test_what_a_person_does_to_an_old_day_counts_at_once(
     act: str, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     owner, plant = _market_plant(monkeypatch, settings)
     source, old = meter_source(plant, owner), TODAY - 20 * DAY
-    if act == "withdrawn":
+    if act in ("withdrawn", "meter"):
         _market_reading(plant, source, old, REFERENCE - HOUR)
     run_morning_schedule(plant, monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: UPLOAD_1000)
@@ -1379,6 +1379,9 @@ def test_what_a_person_does_to_an_old_day_counts_at_once(
             reason="invalid day",
             now=UPLOAD_1000,
         )
+    elif act == "meter":
+        # No reading of the last week tells that the old meter's readings are no longer the plant's.
+        EpiasConnection.objects.filter(pk=source.pk).update(enabled=False)
     else:
         capacity = capacity_of(plant)
         (row,) = capacity_rows(capacity)
@@ -1451,14 +1454,13 @@ def test_provider_meter_before_plant_history_cannot_open_a_refresh(
         label="shorter-record", first_day=first - DAY, history_from=first
     )
     seed_meter_days(plant, owner, first, TODAY - DAY, share=share_of_light)
+    source = meter_source(plant, owner)
     run_morning_schedule(plant, monkeypatch)
     (morning,) = _day_issues(plant, TOMORROW)
     monkeypatch.setattr(timezone, "now", lambda: UPLOAD_1000)
     configuration = plant.current_configuration
     assert configuration is not None
-    job = job_for(
-        meter_source(plant, owner), configuration, "realtime_generation", first - DAY, UPLOAD_1000
-    )
+    job = job_for(source, configuration, "realtime_generation", first - DAY, UPLOAD_1000)
     bind_projection(job)
     assert run_admitted_epias_job(job.pk, fetch=day_data, now=UPLOAD_1000)
     _dispatch_method(UPLOAD_1000 + 2 * MINUTE, monkeypatch)

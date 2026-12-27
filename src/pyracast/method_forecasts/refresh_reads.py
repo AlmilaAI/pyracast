@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 
+from django.contrib.postgres.expressions import ArraySubquery
 from django.db import models as db
 from django.db.models import F, OuterRef, Q, QuerySet
 from django.db.models.aggregates import BitXor
@@ -15,7 +16,7 @@ from pyracast.forecast_method.weather_selection import RunSummary, daylight_star
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
 from pyracast.hosted_weather.selection import admissible_runs, summaries, summary
 from pyracast.local_time import local_day_bounds
-from pyracast.metering.models import MeterWithdrawal
+from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision, MeterWithdrawal
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import usable_history_start
@@ -134,31 +135,38 @@ def _digest(value: object) -> int:
     return int(sha256(canonical_json(value).encode()).hexdigest()[:16], 16)
 
 
-def _old_withdrawals(ids: Collection[int], before: date, now: datetime) -> dict[int, list[int]]:
-    """A person withdraws a reading, so one of any age counts."""
-    plant = "edition__publication__epiassnapshot__configuration__plant_id"
-    notices = MeterWithdrawal.objects.filter(
+def _meters(ids: Collection[int], before: date, now: datetime) -> dict[int, list[object]]:
+    """Which meter a plant has, and which readings of days before `before` a person withdrew."""
+    revision = EpiasConnectionRevision.objects.filter(
+        connection_id=OuterRef("pk"), revision=OuterRef("revision")
+    )
+    withdrawn = MeterWithdrawal.objects.filter(
         effective_at__lte=now,
         starts_at__lt=local_day_bounds(before, "Europe/Istanbul")[0],
-        **{f"{plant}__in": ids},
+        edition__publication__epiassnapshot__connection_id=OuterRef("pk"),
     )
-    found: dict[int, list[int]] = defaultdict(list)
-    for pk, notice in notices.order_by("pk").values_list(plant, "pk").distinct():
-        found[pk].append(notice)
-    return found
+    rows = EpiasConnection.objects.filter(plant__in=ids, enabled=True).values_list(
+        "plant_id",
+        "eic",
+        "provider_plant_id",
+        "settlement_plant_id",
+        db.Subquery(revision.values("meter_period_start")[:1]),
+        ArraySubquery(withdrawn.order_by("pk").values("pk").distinct()),
+    )
+    return {pk: meter for pk, *meter in rows}
 
 
 def meter_states(
     history: Mapping[int, date], today: date, now: datetime, basis: Mapping[int, str | None]
 ) -> dict[int, Meter]:
-    """What of the production makes a forecast due: all that a person entered or withdrew, where the
-    history starts, and the market's readings of the last days."""
+    """What of the production makes a forecast due: all that a person entered or withdrew, which
+    meter it is, where the history starts, and the market's readings of the last days."""
     recent = today - MARKET_READINGS_KEPT_CURRENT
     net = [pk for pk in history if basis[pk] == MeasurementBasis.NET_EXPORT]
-    withdrawn = _old_withdrawals(net, recent, now)
+    meters = _meters(net, recent, now)
     before_yesterday = (today - 2 * DAY).isoformat()
     result = {
-        pk: Meter({before_yesterday: _digest((first, withdrawn.get(pk, [])))}, {})
+        pk: Meter({before_yesterday: _digest((first, meters.get(pk)))}, {})
         for pk, first in history.items()
     }
     # Qualified sites share Istanbul's day boundary. Today learns one day less than tomorrow.
