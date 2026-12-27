@@ -21,6 +21,7 @@ import { DayNav } from "@/ui/day-nav";
 import { Notice } from "@/ui/ui";
 import { PlantForecast } from "./forecast-reading";
 import { StopNotice } from "../stop-notice";
+import styles from "./forecast-section.module.css";
 
 type ChosenUpdate = { date: string; id: number; at: string };
 
@@ -298,15 +299,17 @@ function ForecastWithLosses({
             afterTotal={
                 ask && (
                     <>
-                        <LossQuestions
-                            surface="forecast"
-                            resource={losses}
-                            scope={scope}
-                            timezone={timezone}
-                            onChanged={onChanged}
-                            returnOutcome={outcome}
-                            onReturnOutcome={setOutcome}
-                        />
+                        <div className={styles.losses}>
+                            <LossQuestions
+                                surface="forecast"
+                                resource={losses}
+                                scope={scope}
+                                timezone={timezone}
+                                onChanged={onChanged}
+                                returnOutcome={outcome}
+                                onReturnOutcome={setOutcome}
+                            />
+                        </div>
                         <StopNotice scope={scope} timezone={timezone} />
                         {losses.data?.zero_price_hours && (
                             <ZeroPriceLine

@@ -3436,3 +3436,19 @@ for (const resting of [false, true])
         });
         expect(line).toBe(1);
     });
+
+test("a loss with nothing to answer is plain lines above the chart, not a card", async ({
+    page,
+}) => {
+    const data = await site(page, "viewer");
+    data.pending = true;
+    await page.goto(forecast);
+    const loss = group(page);
+    const left = async (part: Locator) => (await part.boundingBox())!.x;
+    const state = loss.getByText(/^Panel capacity in service is recorded as/);
+    await expect(state).toBeVisible();
+    // A card would indent its text from the heading.
+    expect(await left(state)).toBe(
+        await left(loss.getByRole("heading").first()),
+    );
+});
