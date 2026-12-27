@@ -2,6 +2,8 @@ from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
+from django.db.models import QuerySet
+
 from .models import CentreRun
 from .reading.weathernext_files import box_cell
 from .reads import CAME_IN_TIME, FOR_TODAY
@@ -40,12 +42,20 @@ class Coverage:
 def point_coverage(now: datetime, *, day: date | None = None) -> dict[Run, Coverage]:
     first = now.astimezone(UTC).date() - (HISTORY_DAYS - 1) * DAY
     base = CentreRun.objects.filter(source__in=POINT_SOURCES).exclude(FOR_TODAY)
-    rows = (
-        (base.filter(day=day) if day is not None else base.filter(day__gte=first))
-        .annotate(in_time=CAME_IN_TIME)
-        .values_list(
-            "source", "starts_at", "gap", "layout__points", "layout__archive_gap", "in_time", "part"
-        )
+    return _coverage(base.filter(day=day) if day is not None else base.filter(day__gte=first))
+
+
+def coverage_for_today(run: Run) -> Coverage:
+    """Of the hours that a run for tomorrow also has of the day before it."""
+    rows = CentreRun.objects.filter(
+        FOR_TODAY, source=run.source, starts_at=run.starts_at, day=run.day - DAY
+    )
+    return _coverage(rows).get(run, Coverage())
+
+
+def _coverage(kept: QuerySet[CentreRun]) -> dict[Run, Coverage]:
+    rows = kept.annotate(in_time=CAME_IN_TIME).values_list(
+        "source", "starts_at", "gap", "layout__points", "layout__archive_gap", "in_time", "part"
     )
     held: dict[Run, Coverage] = {}
     for source, starts_at, gap, points, archive_gap, in_time, part in rows.iterator():
