@@ -1,3 +1,4 @@
+from datetime import date
 from decimal import Decimal
 from types import MappingProxyType
 
@@ -8,9 +9,10 @@ from django.core.management.base import CommandError
 from django.db.models import OuterRef
 from django.test import Client
 
-from pyracast.forecast_method import method
-from pyracast.forecast_method.contract import MethodInput, MethodOutput
+from pyracast.forecast_method.contract import MethodOutput
 from pyracast.method_forecasts import issue
+from pyracast.method_forecasts.calculation import Calculation
+from pyracast.method_forecasts.inputs import Prepared
 from pyracast.method_forecasts.models import UnitOutcome
 from pyracast.method_forecasts.retrospective import (
     computable_period,
@@ -49,6 +51,7 @@ from tests.support.method_issues import (
     accept_any_record,
     capacity_of,
     enroll,
+    for_days,
     issue_only_by,
     neutral_plant,
     pending_slot,
@@ -70,29 +73,28 @@ from tests.support.notifications import attached_sheet
 pytestmark = pytest.mark.django_db(transaction=True)
 
 FORBIDDEN_METHOD_STRINGS = (
-    "open-blend-v4",
-    "Open Blend v4",
-    "open-blend-v3",
-    "Open Blend v3",
-    "open-blend-v2",
-    "Open Blend v2",
+    "open-blend-v7",
+    "open-blend-v6",
+    "Open Blend v6",
+    "Open Blend v7",
 )
 
 
 def _stub_both_versions(monkeypatch: pytest.MonkeyPatch) -> None:
     versions = MappingProxyType(
         {
-            "open-blend-v2": hourly_method("open-blend-v2", None, share=0.5),
-            "open-blend-v3": hourly_method("open-blend-v3", None, share=0.75),
-            "open-blend-v4": hourly_method("open-blend-v4", None, share=1.0),
+            "open-blend-v6": hourly_method("open-blend-v6", None, share=0.5),
+            "open-blend-v7": hourly_method("open-blend-v7", None, share=1.0),
         }
     )
 
-    def forecast(version: str, inputs: MethodInput) -> MethodOutput:
+    def forecast(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
+        version = calculation.version
         return versions[version](inputs)
 
-    monkeypatch.setattr(method, "VERSIONS", versions)
-    monkeypatch.setattr(issue, "VERSIONS", versions)
     monkeypatch.setattr(issue, "forecast", forecast)
     accept_any_record(monkeypatch)
 
@@ -114,7 +116,7 @@ def _declared_fixed_arrays() -> tuple[CapacityArray, ...]:
 def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morning) -> None:
     _stub_both_versions(morning.monkeypatch)
 
-    # Part A: Fixed roof plant issuing open-blend-v4.
+    # Part A: Fixed roof plant issuing open-blend-v7.
     fixed_arrays = _declared_fixed_arrays()
     record_capacity(
         morning.plant,
@@ -133,9 +135,9 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
 
     rows = list(morning.rows())
     assert [(row.target_date, row.version, row.status) for row in rows] == [
-        (TODAY, "open-blend-v4", "issued"),
-        (TOMORROW, "open-blend-v4", "issued"),
-        (AFTER, "open-blend-v4", "issued"),
+        (TODAY, "open-blend-v7", "issued"),
+        (TOMORROW, "open-blend-v7", "issued"),
+        (AFTER, "open-blend-v7", "issued"),
     ]
     tomorrow_row = rows[1]
 
@@ -143,7 +145,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     known_at = REFERENCE + TICK
     issued = issued_days(morning.plant.pk, TODAY, AFTER, known_by=known_at)
     assert set(issued) == {TODAY, TOMORROW, AFTER}
-    assert all(item.issue.version == "open-blend-v4" for item in issued.values())
+    assert all(item.issue.version == "open-blend-v7" for item in issued.values())
 
     options = issue_options(
         morning.plant.pk, (TODAY, TOMORROW, AFTER), known_by=known_at, today=TODAY
@@ -151,7 +153,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     assert set(options) == {TODAY, TOMORROW, AFTER}
     chosen = chosen_days(morning.plant, TODAY, AFTER, now=known_at)
     assert all(
-        entry.issue is not None and entry.issue.version == "open-blend-v4"
+        entry.issue is not None and entry.issue.version == "open-blend-v7"
         for entry in chosen.values()
     )
 
@@ -196,7 +198,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     for forbidden in FORBIDDEN_METHOD_STRINGS:
         assert forbidden not in sites_resp.content.decode()
 
-    # Morning forecast email delivers open-blend-v4 without exposing method version names.
+    # Morning forecast email delivers open-blend-v7 without exposing method version names.
     email_at = REFERENCE + 20 * MINUTE
     morning.cycle(email_at)
     delivery = NotificationDelivery.objects.get(
@@ -212,7 +214,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
         for forbidden in FORBIDDEN_METHOD_STRINGS:
             assert forbidden not in text
 
-    # Retrospective follows open-blend-v4.
+    # Retrospective follows open-blend-v7.
     retro_now = REFERENCE + 4 * HOUR
     morning.now = retro_now
     morning.plant.refresh_from_db()
@@ -237,7 +239,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     retro_issue = MethodIssue.objects.get(
         plant=morning.plant, origin=MethodIssueOrigin.RETROSPECTIVE, target_date=past_day
     )
-    assert retro_issue.version == "open-blend-v4"
+    assert retro_issue.version == "open-blend-v7"
     assert retro_issue.status == MethodIssueStatus.ISSUED
     keys = set(issue_keys(morning.plant).values_list("target_date", "origin"))
     assert (TOMORROW, MethodIssueOrigin.LIVE) in keys
@@ -247,8 +249,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     morning.now = replay_at
     morning.meter_day(TOMORROW, 20.0)
 
-    # replay_forecast_method on v4 plant: --records-known-at works; --candidate v4 alone refused.
-    v4_replay = replay_json(
+    current_replay = replay_json(
         morning.system.admin.username,
         morning.plant.pk,
         TOMORROW.isoformat(),
@@ -256,9 +257,9 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
         "--records-known-at",
         (REFERENCE + HOUR).isoformat(),
     )
-    assert v4_replay["replay_check"]["mismatches"] == []
-    assert v4_replay["arms"]["a"]["version"] == "open-blend-v4"
-    assert v4_replay["arms"]["b"]["version"] == "open-blend-v4"
+    assert current_replay["replay_check"]["mismatches"] == []
+    assert current_replay["arms"]["a"]["version"] == "open-blend-v7"
+    assert current_replay["arms"]["b"]["version"] == "open-blend-v7"
 
     with pytest.raises(CommandError) as refused:
         replay_json(
@@ -267,7 +268,7 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
             TOMORROW.isoformat(),
             TOMORROW.isoformat(),
             "--candidate",
-            "open-blend-v4",
+            "open-blend-v7",
         )
     assert refused.value.returncode == 2
     assert (
@@ -275,7 +276,6 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
         == "Give --candidate or --records-known-at: the replay compares two arms."
     )
 
-    # Part B: Mixed v2 -> v4 history plant keeps both versions readable together.
     with morning.monkeypatch.context() as setup:
         mixed_system, mixed_plant = neutral_plant(setup, label="Mixed")
         mixed_facts = enroll(
@@ -289,13 +289,13 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     yesterday = TODAY - DAY
     morning.now = prev_slot + TICK
     prev_job = pending_slot(mixed_plant, prev_slot)
-    with morning.monkeypatch.context() as legacy_v2:
-        issue_only_by(legacy_v2, "open-blend-v2")
+    with morning.monkeypatch.context() as reserve:
+        issue_only_by(reserve, "open-blend-v6")
         deliver_method_issue(prev_job.pk)
-    v2_day_row = MethodIssue.objects.get(
+    reserve_day_row = MethodIssue.objects.get(
         plant=mixed_plant, slot_at=prev_slot, target_date=yesterday
     )
-    assert v2_day_row.version == "open-blend-v2"
+    assert reserve_day_row.version == "open-blend-v6"
 
     record_capacity(
         mixed_plant,
@@ -308,57 +308,60 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     morning.now = REFERENCE + TICK
     curr_job = pending_slot(mixed_plant, REFERENCE)
     deliver_method_issue(curr_job.pk)
-    v4_day_row = MethodIssue.objects.get(plant=mixed_plant, slot_at=REFERENCE, target_date=TOMORROW)
-    assert v4_day_row.version == "open-blend-v4"
+    current_day_row = MethodIssue.objects.get(
+        plant=mixed_plant, slot_at=REFERENCE, target_date=TOMORROW
+    )
+    assert current_day_row.version == "open-blend-v7"
 
     mixed_issued = issued_days(mixed_plant.pk, yesterday, TOMORROW, known_by=REFERENCE + HOUR)
-    assert mixed_issued[yesterday].issue.version == "open-blend-v2"
-    assert mixed_issued[TOMORROW].issue.version == "open-blend-v4"
+    assert mixed_issued[yesterday].issue.version == "open-blend-v6"
+    assert mixed_issued[TOMORROW].issue.version == "open-blend-v7"
     mixed_options = issue_options(
         mixed_plant.pk, (yesterday, TOMORROW), known_by=REFERENCE + HOUR, today=TODAY
     ).by_day
     assert {yesterday, TOMORROW} <= set(mixed_options)
     mixed_da = day_ahead_issues(
         mixed_plant.pk,
-        {yesterday: v2_day_row.cutoff_at, TOMORROW: v4_day_row.cutoff_at},
+        {yesterday: reserve_day_row.cutoff_at, TOMORROW: current_day_row.cutoff_at},
     )
-    assert mixed_da[yesterday].pk == v2_day_row.pk
-    assert mixed_da[TOMORROW].pk == v4_day_row.pk
+    assert mixed_da[yesterday].pk == reserve_day_row.pk
+    assert mixed_da[TOMORROW].pk == current_day_row.pk
     mixed_keys = set(issue_keys(mixed_plant).values_list("target_date", "version"))
-    assert (yesterday, "open-blend-v2") in mixed_keys
-    assert (TOMORROW, "open-blend-v4") in mixed_keys
+    assert (yesterday, "open-blend-v6") in mixed_keys
+    assert (TOMORROW, "open-blend-v7") in mixed_keys
 
-    # Part C: Historical v2 tracker plant accepts --candidate open-blend-v3 replay.
     with morning.monkeypatch.context() as setup:
-        v2_system, v2_plant = neutral_plant(setup, label="Tracker")
+        reserve_system, reserve_plant = neutral_plant(setup, label="Tracker")
         enroll(
-            v2_system,
-            v2_plant,
+            reserve_system,
+            reserve_plant,
             setup,
             at=REFERENCE - 4 * DAY,
             rows=(Row(1, HISTORY_FROM, 70.0, 92.0, arrays=TRACKING_ARRAYS),),
         )
     morning.now = REFERENCE + TICK
-    v2_job = pending_slot(v2_plant, REFERENCE)
-    with morning.monkeypatch.context() as legacy_v2:
-        issue_only_by(legacy_v2, "open-blend-v2")
-        deliver_method_issue(v2_job.pk)
+    reserve_job = pending_slot(reserve_plant, REFERENCE)
+    with morning.monkeypatch.context() as reserve:
+        issue_only_by(reserve, "open-blend-v6")
+        deliver_method_issue(reserve_job.pk)
     assert (
-        MethodIssue.objects.get(plant=v2_plant, slot_at=REFERENCE, target_date=TOMORROW).version
-        == "open-blend-v2"
+        MethodIssue.objects.get(
+            plant=reserve_plant, slot_at=REFERENCE, target_date=TOMORROW
+        ).version
+        == "open-blend-v6"
     )
     morning.now = replay_at
-    v2_vs_v3 = replay_json(
-        v2_system.admin.username,
-        v2_plant.pk,
+    comparison = replay_json(
+        reserve_system.admin.username,
+        reserve_plant.pk,
         TOMORROW.isoformat(),
         TOMORROW.isoformat(),
         "--candidate",
-        "open-blend-v3",
+        "open-blend-v7",
     )
-    assert v2_vs_v3["replay_check"]["mismatches"] == []
-    assert v2_vs_v3["arms"]["a"]["version"] == "open-blend-v2"
-    assert v2_vs_v3["arms"]["b"]["version"] == "open-blend-v3"
+    assert comparison["replay_check"]["mismatches"] == []
+    assert comparison["arms"]["a"]["version"] == "open-blend-v6"
+    assert comparison["arms"]["b"]["version"] == "open-blend-v7"
     assert mixed_facts.pk is not None
 
     # Replay over the mixed-version plant reports combined arm A versions.
@@ -370,9 +373,9 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
         "--records-known-at",
         (REFERENCE + HOUR).isoformat(),
     )
-    assert mixed_replay["arms"]["a"]["version"] == "open-blend-v2/open-blend-v4"
+    assert mixed_replay["arms"]["a"]["version"] == "open-blend-v6/open-blend-v7"
 
-    # Replay before any capacity revision exists defaults arm A version to open-blend-v4,
+    # Replay before any capacity revision exists defaults arm A version to open-blend-v7,
     # and _day_output rejects a WeatherSite without a measurement basis.
     from pyracast.forecast_method.contract import DayDiagnostics, DayForecast, PlantFacts, Site
     from pyracast.method_forecasts.inputs import WeatherSite
@@ -380,19 +383,19 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
     from pyracast.openmeteo.access import Mode
     from pyracast.plants.models import PlantCapacity
 
-    earliest_cap = PlantCapacity.objects.filter(plant=v2_plant).order_by("recorded_at").first()
+    earliest_cap = PlantCapacity.objects.filter(plant=reserve_plant).order_by("recorded_at").first()
     assert earliest_cap is not None
     before_cap = earliest_cap.recorded_at - DAY
     morning.now = before_cap
     no_cap_replay = replay_json(
-        v2_system.admin.username,
-        v2_plant.pk,
+        reserve_system.admin.username,
+        reserve_plant.pk,
         (before_cap - 2 * DAY).date().isoformat(),
         (before_cap - 2 * DAY).date().isoformat(),
         "--candidate",
-        "open-blend-v3",
+        "open-blend-v6",
     )
-    assert no_cap_replay["arms"]["a"]["version"] == "open-blend-v4"
+    assert no_cap_replay["arms"]["a"]["version"] == "open-blend-v7"
     site_no_basis = WeatherSite(
         PlantFacts(Site(39.0, 35.0, 1000), "Europe/Istanbul", (), ()),
         morning.facts,
@@ -409,30 +412,14 @@ def test_all_readers_retrospective_and_replay_follow_plant_series(morning: Morni
         )
 
 
-def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
+def test_readers_keep_versions_private_and_replay_mixed_spans(
     morning: Morning,
 ) -> None:
     from pyracast.forecast_method.contract import Member
     from pyracast.method_forecasts.gate import gate_run
     from tests.support.morning import hold_run
 
-    versions = MappingProxyType(
-        {
-            "open-blend-v2": hourly_method("open-blend-v2", None, share=0.5),
-            "open-blend-v3": hourly_method("open-blend-v3", None, share=0.75),
-            "open-blend-v4": hourly_method("open-blend-v4", None, share=1.0),
-        }
-    )
-
-    def stub_forecast(version: str, inputs: MethodInput) -> MethodOutput:
-        return versions[version](inputs)
-
-    morning.monkeypatch.setattr(method, "VERSIONS", versions)
-    morning.monkeypatch.setattr(issue, "VERSIONS", versions)
-    morning.monkeypatch.setattr(issue, "forecast", stub_forecast)
-    accept_any_record(morning.monkeypatch)
-
-    forbidden_v4 = (*FORBIDDEN_METHOD_STRINGS, "open-blend-v4", "Open Blend v4")
+    _stub_both_versions(morning.monkeypatch)
     fixed_arrays = _declared_fixed_arrays()
     record_capacity(
         morning.plant,
@@ -454,16 +441,16 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
 
     rows = list(morning.rows())
     assert [(row.target_date, row.version, row.status) for row in rows] == [
-        (TODAY, "open-blend-v4", "issued"),
-        (TOMORROW, "open-blend-v4", "issued"),
-        (AFTER, "open-blend-v4", "issued"),
+        (TODAY, "open-blend-v7", "issued"),
+        (TOMORROW, "open-blend-v7", "issued"),
+        (AFTER, "open-blend-v7", "issued"),
     ]
     tomorrow_row = rows[1]
 
     known_at = REFERENCE + TICK
     issued = issued_days(morning.plant.pk, TODAY, AFTER, known_by=known_at)
     assert set(issued) == {TODAY, TOMORROW, AFTER}
-    assert all(item.issue.version == "open-blend-v4" for item in issued.values())
+    assert all(item.issue.version == "open-blend-v7" for item in issued.values())
 
     options = issue_options(
         morning.plant.pk, (TODAY, TOMORROW, AFTER), known_by=known_at, today=TODAY
@@ -471,7 +458,7 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
     assert set(options) == {TODAY, TOMORROW, AFTER}
     chosen = chosen_days(morning.plant, TODAY, AFTER, now=known_at)
     assert all(
-        entry.issue is not None and entry.issue.version == "open-blend-v4"
+        entry.issue is not None and entry.issue.version == "open-blend-v7"
         for entry in chosen.values()
     )
 
@@ -505,12 +492,12 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
     )
     assert forecast_resp.status_code == 200
     assert forecast_resp.json()["result"]["energy_mwh"] > 0
-    for forbidden in forbidden_v4:
+    for forbidden in FORBIDDEN_METHOD_STRINGS:
         assert forbidden not in forecast_resp.content.decode()
 
     sites_resp = client.get(f"/api/tenants/{morning.system.tenant.pk}/sites/")
     assert sites_resp.status_code == 200
-    for forbidden in forbidden_v4:
+    for forbidden in FORBIDDEN_METHOD_STRINGS:
         assert forbidden not in sites_resp.content.decode()
 
     email_at = REFERENCE + 20 * MINUTE
@@ -525,7 +512,7 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
     assert isinstance(html, str)
     workbook_text = str(list(attached_sheet(message).values))
     for text in (message.subject, message.body, html, workbook_text):
-        for forbidden in forbidden_v4:
+        for forbidden in FORBIDDEN_METHOD_STRINGS:
             assert forbidden not in text
 
     retro_now = REFERENCE + 4 * HOUR
@@ -551,16 +538,15 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
     retro_issue = MethodIssue.objects.get(
         plant=morning.plant, origin=MethodIssueOrigin.RETROSPECTIVE, target_date=past_day
     )
-    assert retro_issue.version == "open-blend-v4"
+    assert retro_issue.version == "open-blend-v7"
     assert retro_issue.status == MethodIssueStatus.ISSUED
 
     replay_at = REFERENCE + 4 * DAY
     morning.now = replay_at
     morning.meter_day(TOMORROW, 5.0)
 
-    # Mixed v2 / v3 / v4 recorded span: readers and replay serve and report all three versions.
     with morning.monkeypatch.context() as setup:
-        mixed_system, mixed_plant = neutral_plant(setup, label="MixedV4")
+        mixed_system, mixed_plant = neutral_plant(setup, label="Mixed span")
         enroll(
             mixed_system,
             mixed_plant,
@@ -568,11 +554,11 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
             at=REFERENCE - 5 * DAY,
             rows=(Row(1, HISTORY_FROM, 70.0, 92.0, arrays=TRACKING_ARRAYS),),
         )
-    day_v2, day_v3, day_v4 = TODAY - 3 * DAY, TODAY - DAY, TOMORROW
+    day_reserve, day_middle, day_current = TODAY - 3 * DAY, TODAY - DAY, TOMORROW
     for slot_offset, version_name in (
-        (4, "open-blend-v2"),
-        (2, "open-blend-v3"),
-        (0, "open-blend-v4"),
+        (4, "open-blend-v6"),
+        (2, "open-blend-v7"),
+        (0, "open-blend-v7"),
     ):
         slot = REFERENCE - slot_offset * DAY
         morning.now = slot + TICK
@@ -580,23 +566,32 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
             issue_only_by(pin_version, version_name)
             deliver_method_issue(pending_slot(mixed_plant, slot).pk)
 
-    v2_row = MethodIssue.objects.get(
-        plant=mixed_plant, slot_at=REFERENCE - 4 * DAY, target_date=day_v2
+    reserve_row = MethodIssue.objects.get(
+        plant=mixed_plant, slot_at=REFERENCE - 4 * DAY, target_date=day_reserve
     )
-    v3_row = MethodIssue.objects.get(
-        plant=mixed_plant, slot_at=REFERENCE - 2 * DAY, target_date=day_v3
+    middle_row = MethodIssue.objects.get(
+        plant=mixed_plant, slot_at=REFERENCE - 2 * DAY, target_date=day_middle
     )
-    v4_row = MethodIssue.objects.get(plant=mixed_plant, slot_at=REFERENCE, target_date=day_v4)
-    expected_rows = ((day_v2, v2_row), (day_v3, v3_row), (day_v4, v4_row))
-    assert (v2_row.version, v3_row.version, v4_row.version) == (
-        "open-blend-v2",
-        "open-blend-v3",
-        "open-blend-v4",
+    current_row = MethodIssue.objects.get(
+        plant=mixed_plant, slot_at=REFERENCE, target_date=day_current
+    )
+    expected_rows = (
+        (day_reserve, reserve_row),
+        (day_middle, middle_row),
+        (day_current, current_row),
+    )
+    assert (reserve_row.version, middle_row.version, current_row.version) == (
+        "open-blend-v6",
+        "open-blend-v7",
+        "open-blend-v7",
     )
 
-    mixed_issued = issued_days(mixed_plant.pk, day_v2, day_v4, known_by=REFERENCE + HOUR)
+    mixed_issued = issued_days(mixed_plant.pk, day_reserve, day_current, known_by=REFERENCE + HOUR)
     mixed_options = issue_options(
-        mixed_plant.pk, (day_v2, day_v3, day_v4), known_by=REFERENCE + HOUR, today=TODAY
+        mixed_plant.pk,
+        (day_reserve, day_middle, day_current),
+        known_by=REFERENCE + HOUR,
+        today=TODAY,
     ).by_day
     da = day_ahead_issues(
         mixed_plant.pk,
@@ -612,24 +607,24 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
         assert (expected.pk, day, expected.version) in mixed_keys
 
     expected_mwh = {
-        day_v2.isoformat(): 210.0,
+        day_reserve.isoformat(): 210.0,
         (TODAY - 2 * DAY).isoformat(): 210.0,
-        day_v3.isoformat(): 315.0,
-        TODAY.isoformat(): 315.0,
-        day_v4.isoformat(): 420.0,
+        day_middle.isoformat(): 420.0,
+        TODAY.isoformat(): 420.0,
+        day_current.isoformat(): 420.0,
     }
     morning.now = replay_at
     records_replay = replay_json(
         mixed_system.admin.username,
         mixed_plant.pk,
-        day_v2.isoformat(),
-        day_v4.isoformat(),
+        day_reserve.isoformat(),
+        day_current.isoformat(),
         "--records-known-at",
         (REFERENCE + HOUR).isoformat(),
     )
     assert records_replay["replay_check"] == {"recorded": 5, "equal": 5, "mismatches": []}
-    assert records_replay["arms"]["a"]["version"] == "open-blend-v2/open-blend-v3/open-blend-v4"
-    assert records_replay["arms"]["b"]["version"] == "open-blend-v2/open-blend-v3/open-blend-v4"
+    assert records_replay["arms"]["a"]["version"] == "open-blend-v6/open-blend-v7"
+    assert records_replay["arms"]["b"]["version"] == "open-blend-v6/open-blend-v7"
     assert {entry["day"] for entry in records_replay["days"]} == set(expected_mwh)
     for entry in records_replay["days"]:
         expected_day_mwh = expected_mwh[entry["day"]]
@@ -645,14 +640,14 @@ def test_open_blend_v4_readers_confidentiality_and_mixed_v2_v3_v4_spans(
     candidate_replay = replay_json(
         mixed_system.admin.username,
         mixed_plant.pk,
-        day_v2.isoformat(),
-        day_v4.isoformat(),
+        day_reserve.isoformat(),
+        day_current.isoformat(),
         "--candidate",
-        "open-blend-v4",
+        "open-blend-v7",
     )
     assert candidate_replay["replay_check"] == {"recorded": 5, "equal": 5, "mismatches": []}
-    assert candidate_replay["arms"]["a"]["version"] == "open-blend-v2/open-blend-v3/open-blend-v4"
-    assert candidate_replay["arms"]["b"]["version"] == "open-blend-v4"
+    assert candidate_replay["arms"]["a"]["version"] == "open-blend-v6/open-blend-v7"
+    assert candidate_replay["arms"]["b"]["version"] == "open-blend-v7"
     assert {entry["day"] for entry in candidate_replay["days"]} == set(expected_mwh)
     for entry in candidate_replay["days"]:
         expected_day_mwh = expected_mwh[entry["day"]]

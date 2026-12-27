@@ -20,7 +20,7 @@ from pyracast.shared_correction.centre_version import (
     centre_net,
 )
 from pyracast.shared_correction.last_days import DAYS, LastDays
-from pyracast.shared_correction.version import NewBaseDiagnostics, base_forecast, plant_inputs
+from pyracast.shared_correction.version import BaseDiagnostics, base_forecast, plant_inputs
 from tests.support.centre_weather import centre_weather, cloud_of, weathernext_light
 from tests.support.last_days import CENTRE_CASES, DECEMBER_CASES, TOMORROW, CentreCase
 from tests.support.shared_correction import (
@@ -55,16 +55,18 @@ def powers(day: DayForecast) -> FloatArray:
 
 
 def model(day: DayForecast) -> str | None:
-    assert isinstance(day.diagnostics, NewBaseDiagnostics)
+    assert isinstance(day.diagnostics, BaseDiagnostics)
     return day.diagnostics.model
 
 
 def told_of_the_last_days(case: CentreCase, record: BaseRecord) -> dict[str, FloatArray]:
     index = record.world.days.index(case.day)
     base = CentreBase(record, case.centre, centre_net(SERVED_FIT).direct_share, index).base
-    past_mw = base.past_mw(index, index)
+    past_mw = base.past_mw(index)
     base_mw = powers(base_forecast(record, case.day, base))
-    own = plant_inputs(record, record.weather_inputs, index, base_mw, past_mw)
+    own = plant_inputs(
+        record, record.weather_inputs, index, base_mw, past_mw, record.base.clear_mw(index)
+    )
     hours = record.utc_hours(index)
     return LastDays.before(record, index, past_mw).inputs(hours, own["base"], own["clear"])
 
@@ -164,7 +166,7 @@ def test_a_new_plant_gets_the_last_days_with_its_first_past_forecast(
 
     day = centre_forecast(OPEN_BLEND_V7, record, case.centre, TOMORROW)
 
-    assert isinstance(day.diagnostics, NewBaseDiagnostics)
+    assert isinstance(day.diagnostics, BaseDiagnostics)
     assert (day.diagnostics.record_days, model(day)) == (counted, expected)
 
 

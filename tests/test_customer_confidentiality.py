@@ -41,7 +41,6 @@ from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.openmeteo.series import Model
 from pyracast.outage_engine.stops import ENGINE_VERSION as STOP_ENGINE
 from pyracast.plants.models import (
-    ForecastSeries,
     MeasurementBasis,
     Plant,
     PlantMethodFacts,
@@ -49,6 +48,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.production_changes import ProductionChange, change_production
 from pyracast.plants.production_import_runtime import deliver_production_import
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from tests.support.change_request_boundaries import (
     RequestCase,
     incident_request,
@@ -675,8 +675,9 @@ PROVIDER_NAMES = sorted(
             *[model.value for model in Model],
             *[domain for model in Model for domain in model.domains],
             *[domain for model in Model for domain in model.run_refusal_domains],
-            *ForecastSeries.values,
-            *ForecastSeries.labels,
+            *CENTRE_VERSIONS,
+            "Open Blend v6",
+            "Open Blend v7",
             *STORED_REFERENCE,
         )
     }

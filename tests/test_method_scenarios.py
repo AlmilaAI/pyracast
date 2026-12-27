@@ -278,7 +278,7 @@ def test_twilight_mid_hour_incident_preserves_hourly_daylight_windows(
     from pyracast.forecast_method.contract import (
         Member as WeatherMember,
     )
-    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.forecast_method.method import DEFAULT_TRACKER
     from pyracast.method_forecasts.payloads import figures
     from pyracast.plants.method_outlook import method_outlook
     from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueStatus
@@ -335,7 +335,7 @@ def test_twilight_mid_hour_incident_preserves_hourly_daylight_windows(
         Site(configuration.latitude, configuration.longitude, 1000.0),
         configuration.timezone,
         (DatedFacts(date(2025, 11, 1), 92.0, 70.0),),
-        (DatedLayout(date(2025, 11, 1), (OPEN_BLEND_V2_TRACKER,)),),
+        (DatedLayout(date(2025, 11, 1), (DEFAULT_TRACKER,)),),
     )
     cap_row = Row(1, date(2025, 11, 1), 70.0, 92.0)
     built = figures(
@@ -544,7 +544,7 @@ def test_scenario_day_level_figures_match_across_resolutions_after_jsonb_round_t
     from pyracast.forecast_method.contract import (
         Member as WeatherMember,
     )
-    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.forecast_method.method import DEFAULT_TRACKER
     from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
     from pyracast.incidents.evidence import select_incidents
     from pyracast.method_forecasts.payloads import figures
@@ -651,7 +651,7 @@ def test_scenario_day_level_figures_match_across_resolutions_after_jsonb_round_t
         Site(configuration.latitude, configuration.longitude, 1000.0),
         configuration.timezone,
         dated_facts,
-        (DatedLayout(date(2025, 11, 1), (OPEN_BLEND_V2_TRACKER,)),),
+        (DatedLayout(date(2025, 11, 1), (DEFAULT_TRACKER,)),),
     )
     built = figures(
         day_forecast,

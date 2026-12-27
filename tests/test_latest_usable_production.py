@@ -354,7 +354,7 @@ def test_single_run_target_day_legacy_and_edge_cases_for_latest_usable_productio
     assert latest_usable_production_day(issue, rows=rows, cache=cache) == date(2026, 11, 20)
     assert latest_usable_production_day(issue, rows=rows, cache=cache) == date(2026, 11, 20)
 
-    # Legacy capacity rows without declared arrays fall back to OPEN_BLEND_V2_TRACKER.
+    # Legacy capacity rows without declared arrays fall back to DEFAULT_TRACKER.
     legacy_rows = tuple(replace(row, arrays=()) for row in rows)
     assert latest_usable_production_day(issue, rows=legacy_rows) == date(2026, 11, 20)
 

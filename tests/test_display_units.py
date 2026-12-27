@@ -44,7 +44,6 @@ from pyracast.plants.display_units import DisplayUnits, display_units_for, plant
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.models import (
     CapacityOrigin,
-    ForecastSeries,
     LicenceKind,
     MeasurementBasis,
     MethodIssue,
@@ -64,6 +63,7 @@ from pyracast.plants.regime import InitialRegime, with_latest_regime
 from pyracast.regions.models import Region
 from pyracast.regions.operations import submit_region
 from pyracast.regions.zones import ISTANBUL_ZONE
+from pyracast.shared_correction.centre_version import OPEN_BLEND_V7
 from pyracast.solar import Daylight
 from tests.support.budgets import assert_scale_invariant, query_budget
 from tests.support.domain import NOW, System, make_system
@@ -162,9 +162,9 @@ def _issue_for_day(
             daylight=daylight,
         ),
         "configuration": configuration_payload(config, row),
-        "model_version": ForecastSeries.OPEN_BLEND_V2.value,
+        "model_version": OPEN_BLEND_V7,
         "provenance": {
-            "series": ForecastSeries.OPEN_BLEND_V2.value,
+            "series": OPEN_BLEND_V7,
             "slot_at": slot_at.isoformat(),
             "issued_at": slot_at.isoformat(),
             "members": [],
@@ -182,7 +182,7 @@ def _issue_for_day(
         issued_at=slot_at,
         mode="paid",
         origin=MethodIssueOrigin.LIVE,
-        version=ForecastSeries.OPEN_BLEND_V2,
+        version=OPEN_BLEND_V7,
         status=MethodIssueStatus.ISSUED,
         payloads={"60": payload},
         outage_scenarios={"60": None},

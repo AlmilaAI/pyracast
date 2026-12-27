@@ -151,6 +151,8 @@
     {
       "cutoff_at": "2026-12-03T04:41:49.204Z",
       "diagnostics": {
+        "correction": "none",
+        "correction_withheld": "no_correction_served",
         "dropped_meter_intervals": 0,
         "elevation_mismatch": true,
         "elevations_m": {
@@ -182,6 +184,9 @@
       },
       "inputs": {
         "as_of": "2026-12-03T05:40:05+00:00",
+        "calculation": {
+          "corrected": false
+        },
         "facts_sha256": "4499647f901eac9a1c72ce30d05de93f301aad7b98a723f488da0bb43e49fd76",
         "history_sha256": "73aefa48e2752b1d9744f8fb8a46d5b9fa6b3ca6400c5697d3521b411d9ad28e",
         "incident_revision_ids": [],
@@ -1154,7 +1159,7 @@
             }
           ],
           "limit_mw": 76.0,
-          "model_version": "open-blend-v4",
+          "model_version": "open-blend-v7",
           "partial_energy_mwh": 456.0,
           "provenance": {
             "issued_at": "2026-12-03T05:40:05+00:00",
@@ -1162,7 +1167,7 @@
               "icon_global",
               "gfs_global"
             ],
-            "series": "open-blend-v4",
+            "series": "open-blend-v7",
             "slot_at": "2026-12-03T05:40:00+00:00"
           },
           "quality_flags": [],
@@ -1422,7 +1427,7 @@
             }
           ],
           "limit_mw": 76.0,
-          "model_version": "open-blend-v4",
+          "model_version": "open-blend-v7",
           "partial_energy_mwh": 456.0,
           "provenance": {
             "issued_at": "2026-12-03T05:40:05+00:00",
@@ -1430,7 +1435,7 @@
               "icon_global",
               "gfs_global"
             ],
-            "series": "open-blend-v4",
+            "series": "open-blend-v7",
             "slot_at": "2026-12-03T05:40:00+00:00"
           },
           "quality_flags": [],
@@ -1588,11 +1593,13 @@
         }
       ],
       "target_date": "2026-12-03",
-      "version": "open-blend-v4"
+      "version": "open-blend-v7"
     },
     {
       "cutoff_at": "2026-12-04T04:42:45.797Z",
       "diagnostics": {
+        "correction": "none",
+        "correction_withheld": "no_correction_served",
         "dropped_meter_intervals": 0,
         "elevation_mismatch": true,
         "elevations_m": {
@@ -1624,6 +1631,9 @@
       },
       "inputs": {
         "as_of": "2026-12-03T05:40:05+00:00",
+        "calculation": {
+          "corrected": false
+        },
         "facts_sha256": "4499647f901eac9a1c72ce30d05de93f301aad7b98a723f488da0bb43e49fd76",
         "history_sha256": "decfe9f02d7bf4d4a555d4d8b666f0307013d8e9b991d30b38500130ef9ce486",
         "incident_revision_ids": [],
@@ -2597,7 +2607,7 @@
             }
           ],
           "limit_mw": 76.0,
-          "model_version": "open-blend-v4",
+          "model_version": "open-blend-v7",
           "partial_energy_mwh": 456.0,
           "provenance": {
             "issued_at": "2026-12-03T05:40:05+00:00",
@@ -2605,7 +2615,7 @@
               "icon_global",
               "gfs_global"
             ],
-            "series": "open-blend-v4",
+            "series": "open-blend-v7",
             "slot_at": "2026-12-03T05:40:00+00:00"
           },
           "quality_flags": [],
@@ -2865,7 +2875,7 @@
             }
           ],
           "limit_mw": 76.0,
-          "model_version": "open-blend-v4",
+          "model_version": "open-blend-v7",
           "partial_energy_mwh": 456.0,
           "provenance": {
             "issued_at": "2026-12-03T05:40:05+00:00",
@@ -2873,7 +2883,7 @@
               "icon_global",
               "gfs_global"
             ],
-            "series": "open-blend-v4",
+            "series": "open-blend-v7",
             "slot_at": "2026-12-03T05:40:00+00:00"
           },
           "quality_flags": [],
@@ -3031,11 +3041,13 @@
         }
       ],
       "target_date": "2026-12-04",
-      "version": "open-blend-v4"
+      "version": "open-blend-v7"
     },
     {
       "cutoff_at": "2026-12-05T04:43:41.343Z",
       "diagnostics": {
+        "correction": "none",
+        "correction_withheld": "no_correction_served",
         "dropped_meter_intervals": 0,
         "elevation_mismatch": true,
         "elevations_m": {
@@ -3067,6 +3079,9 @@
       },
       "inputs": {
         "as_of": "2026-12-03T05:40:05+00:00",
+        "calculation": {
+          "corrected": false
+        },
         "facts_sha256": "4499647f901eac9a1c72ce30d05de93f301aad7b98a723f488da0bb43e49fd76",
         "history_sha256": "decfe9f02d7bf4d4a555d4d8b666f0307013d8e9b991d30b38500130ef9ce486",
         "incident_revision_ids": [],
@@ -4040,7 +4055,7 @@
             }
           ],
           "limit_mw": 76.0,
-          "model_version": "open-blend-v4",
+          "model_version": "open-blend-v7",
           "partial_energy_mwh": 456.0,
           "provenance": {
             "issued_at": "2026-12-03T05:40:05+00:00",
@@ -4048,7 +4063,7 @@
               "icon_global",
               "gfs_global"
             ],
-            "series": "open-blend-v4",
+            "series": "open-blend-v7",
             "slot_at": "2026-12-03T05:40:00+00:00"
           },
           "quality_flags": [],
@@ -4308,7 +4323,7 @@
             }
           ],
           "limit_mw": 76.0,
-          "model_version": "open-blend-v4",
+          "model_version": "open-blend-v7",
           "partial_energy_mwh": 456.0,
           "provenance": {
             "issued_at": "2026-12-03T05:40:05+00:00",
@@ -4316,7 +4331,7 @@
               "icon_global",
               "gfs_global"
             ],
-            "series": "open-blend-v4",
+            "series": "open-blend-v7",
             "slot_at": "2026-12-03T05:40:00+00:00"
           },
           "quality_flags": [],
@@ -4474,7 +4489,7 @@
         }
       ],
       "target_date": "2026-12-05",
-      "version": "open-blend-v4"
+      "version": "open-blend-v7"
     }
   ]
 }

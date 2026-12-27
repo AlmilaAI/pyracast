@@ -11,7 +11,8 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.accounts.models import Membership, WorkspaceRole
-from pyracast.plants.models import ForecastSeries, MethodIssue, PlantConfiguration
+from pyracast.plants.models import MethodIssue, PlantConfiguration
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from tests.support.domain import NOW
 from tests.support.invariants import stored_again
 from tests.support.method_issues import enroll
@@ -251,7 +252,7 @@ def test_the_estimate_exposes_only_its_public_figures(
     assert set(value["daylight"]) == DAYLIGHT
     assert all(set(window) == {"start", "end"} for window in value["daylight"]["windows"])
     assert all(set(interval) == INTERVAL for interval in value["intervals"])
-    private_values = set(ForecastSeries.values)
+    private_values = set(CENTRE_VERSIONS)
     for instant, zone in product(
         (issue.slot_at, issue.issued_at), (UTC, ZoneInfo(series_reads.system.region.timezone))
     ):

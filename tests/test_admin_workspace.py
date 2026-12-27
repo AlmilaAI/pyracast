@@ -542,7 +542,7 @@ def test_operations_show_safe_recent_records_and_recorded_dispatch_health(
     assert context["deliveries"][0].get("recipient_count") == 1
     phases = {phase["label"]: phase for phase in context["dispatch_phases"]}
     assert phases["Notifications"]["state_label"] == "Running"
-    assert phases["Shadow forecasts"]["state_label"] == "Needs attention"
+    assert phases["Forecast"]["state_label"] == "Needs attention"
     assert phases["Outage detection"]["state_label"] == "Needs attention"
     assert context["health"].counts["failed_notifications"] == 1
     assert context["health_summary"].checks

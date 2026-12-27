@@ -40,7 +40,7 @@ from tests.support.notifications import LOCAL_MAIL, attached_workbook, member_se
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-NEW, BEFORE, BASE = "open-blend-v7", "open-blend-v6", "open-blend-v5"
+NEW, BEFORE = "open-blend-v7", "open-blend-v6"
 SEND = datetime(2026, 12, 10, 6, 0, tzinfo=UTC)
 type Seed = Callable[[int], tuple[User, Plant]]
 
@@ -278,18 +278,19 @@ def test_a_stored_forecast_of_an_earlier_version_is_computed_again_as_it_was(
 ) -> None:
     _, plant = seeded(20)
     with monkeypatch.context() as before:
-        issue_only_by(before, BASE)
+        issue_only_by(before, BEFORE)
         run_morning_schedule(plant, monkeypatch)
     row = _tomorrow(plant)
-    assert row.version == BASE
+    assert row.version == BEFORE
 
     prepared, site = prepare_recorded_issue(row), recorded_call(row).site
     assert recorded_inputs_match(row, prepared)
-    again, compared = (run_arm(version, prepared, site, TOMORROW) for version in (BASE, NEW))
+    again, compared = (run_arm(version, prepared, site, TOMORROW) for version in (BEFORE, NEW))
 
-    assert (again.error, again.days[TOMORROW].steps) == (None, row.steps)
-    assert (compared.error, set(compared.days)) == (None, {TOMORROW})
-    assert compared.days[TOMORROW].steps != row.steps
+    assert again.day is not None, again.error
+    assert compared.day is not None, compared.error
+    assert again.day.steps == row.steps
+    assert compared.day.steps != row.steps
 
 
 def test_a_past_day_on_a_short_record_has_the_version_of_tomorrow(

@@ -2,7 +2,6 @@ import io
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from functools import cache
 from hashlib import sha256
 from importlib.resources import files
 from typing import Any
@@ -12,9 +11,6 @@ import numpy.typing as npt
 
 from pyracast.forecast_method.contract import BoolArray, FloatArray
 
-# One version keeps one file for good: a new fit is a new file under a new version.
-FILE_NAME = "open_blend_v5_shared.npz"
-FILE_SHA256 = "109384b73474fdb9c1ee3171d8f8b78c7eb3ca32b5b67eea461b31c301621afe"
 FORMAT = "pyracast-shared-correction/1"
 _KINDS = {
     "root": np.int32,
@@ -52,7 +48,6 @@ class CorrectionInput:
 
 @dataclass(frozen=True)
 class CorrectionModel:
-    record_days: int  # the shortest record of the plants it was learnt for
     first_tree: int
     trees: int
 
@@ -142,10 +137,7 @@ def _parsed(content: bytes) -> SharedCorrection:
             CorrectionInput(i["name"], float(i["low"]), float(i["high"]), bool(i["may_be_missing"]))
             for i in meta["inputs"]
         ),
-        {
-            m["name"]: CorrectionModel(m["record_days"], m["first_tree"], m["trees"])
-            for m in meta["models"]
-        },
+        {m["name"]: CorrectionModel(m["first_tree"], m["trees"]) for m in meta["models"]},
         trees,
     )
 
@@ -173,8 +165,3 @@ def packaged_content(name: str) -> bytes:
 
 def packaged_correction(name: str, expected_sha256: str) -> SharedCorrection:
     return read_correction(packaged_content(name), expected_sha256)
-
-
-@cache
-def shared_correction() -> SharedCorrection:
-    return packaged_correction(FILE_NAME, FILE_SHA256)

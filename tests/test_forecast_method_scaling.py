@@ -22,23 +22,21 @@ from pyracast.forecast_method.contract import (
     Member,
     MemberRun,
     MethodInput,
-    MethodOutput,
     PanelArray,
     Site,
 )
-from pyracast.forecast_method.method import (
-    OPEN_BLEND_V2,
-    OPEN_BLEND_V3,
-    choose_version,
-    forecast,
-)
 from pyracast.forecast_method.open_blend import World, build_world, issue_day, world_hours
-from tests.support.open_blend import fixed_weather_inputs, sub_steps, synthetic_day_inputs
+from tests.support.open_blend import (
+    fallback_days,
+    fixed_weather_inputs,
+    sub_steps,
+    synthetic_day_inputs,
+)
 
 LEVEL_WARMUP_DAYS = 8
 REFERENCE_CAP_MW = 99.85
-LEGACY_BOUNDARY_MW = 2.0
-BOUNDARY_SHARE = LEGACY_BOUNDARY_MW / REFERENCE_CAP_MW
+REFERENCE_BOUNDARY_MW = 2.0
+BOUNDARY_SHARE = REFERENCE_BOUNDARY_MW / REFERENCE_CAP_MW
 EAST_WEST_ROOF = (
     PanelArray(0.5, FixedMount(10.0, 90.0), -0.0035, 20.0, 0.0),
     PanelArray(0.5, FixedMount(10.0, 270.0), -0.0035, 20.0, 0.0),
@@ -75,7 +73,7 @@ def _blank_hours(
 
 
 @cache
-def _shape_baseline(shape: str) -> tuple[MethodInput, MethodOutput]:
+def _shape_baseline(shape: str) -> tuple[MethodInput, tuple[DayForecast, ...]]:
     if shape == "incomplete_inputs":
         targets: tuple[date, ...] = (date(2026, 11, 29), date(2026, 11, 30))
     else:
@@ -112,8 +110,7 @@ def _shape_baseline(shape: str) -> tuple[MethodInput, MethodOutput]:
         )
     else:
         raise ValueError(f"Unknown shape: {shape}")
-    version = choose_version(inputs.plant.layouts_by_date)
-    return inputs, forecast(version, inputs)
+    return inputs, fallback_days(inputs)
 
 
 def _assert_scaled_optional_series(
@@ -196,10 +193,10 @@ def test_method_output_scales_linearly_with_plant_size(shape: str, factor: float
     base_inputs, base_output = _shape_baseline(shape)
     scaled_inputs = _scale_inputs(base_inputs, factor)
 
-    scaled_output = forecast(choose_version(scaled_inputs.plant.layouts_by_date), scaled_inputs)
+    scaled_output = fallback_days(scaled_inputs)
 
-    assert len(scaled_output.days) == len(base_output.days)
-    for scaled_day, base_day in zip(scaled_output.days, base_output.days, strict=True):
+    assert len(scaled_output) == len(base_output)
+    for scaled_day, base_day in zip(scaled_output, base_output, strict=True):
         _assert_scaled_day(scaled_day, base_day, factor)
 
 
@@ -216,7 +213,7 @@ def test_eight_hundred_kw_roof_issues_bounded_nonzero_daylight_hours() -> None:
         meter=tuple(replace(hour, energy_mwh=hour.energy_mwh * 0.01) for hour in base.meter),
     )
 
-    (day,) = forecast(choose_version(inputs.plant.layouts_by_date), inputs).days
+    (day,) = fallback_days(inputs)
 
     assert day.status == "issued"
     assert len(day.hours) == 24
@@ -289,7 +286,7 @@ def test_fourteen_mw_roof_moves_shoulder_hours_from_low_sun_to_analog() -> None:
         for index, (is_daylight, clear_mw) in enumerate(
             zip(target_daylight, target_clear, strict=True)
         )
-        if is_daylight and np.isfinite(clear_mw) and boundary <= clear_mw < LEGACY_BOUNDARY_MW
+        if is_daylight and np.isfinite(clear_mw) and boundary <= clear_mw < REFERENCE_BOUNDARY_MW
     ]
     low_sun_indices = [
         index
@@ -301,14 +298,11 @@ def test_fourteen_mw_roof_moves_shoulder_hours_from_low_sun_to_analog() -> None:
     assert shoulder_indices
     assert low_sun_indices
 
-    (v3_day,) = forecast(OPEN_BLEND_V3, inputs).days
-    (actual_day,) = forecast(choose_version(inputs.plant.layouts_by_date), inputs).days
+    (actual_day,) = fallback_days(inputs)
 
-    assert v3_day.status == actual_day.status == "issued"
-    assert all(v3_day.hours[index].source == "low_sun" for index in shoulder_indices)
+    assert actual_day.status == "issued"
     assert all(actual_day.hours[index].source == "analog" for index in shoulder_indices)
     assert all(actual_day.hours[index].source == "low_sun" for index in low_sun_indices)
-    assert actual_day.diagnostics.analog_history_hours > v3_day.diagnostics.analog_history_hours
 
 
 def _small_plant_world(
@@ -493,9 +487,8 @@ def test_target_days_straddling_a_cap_step_use_each_targets_own_boundary() -> No
         runs=tuple(run for run in pair_inputs.runs if run.day == d1),
     )
 
-    version = choose_version(pair_inputs.plant.layouts_by_date)
-    d1_pair, d2_pair = forecast(version, pair_inputs).days
-    (d1_alone,) = forecast(version, d1_only_inputs).days
+    d1_pair, d2_pair = fallback_days(pair_inputs)
+    (d1_alone,) = fallback_days(d1_only_inputs)
 
     assert d1_pair.status == "issued"
     assert d1_pair.diagnostics.analog_history_hours >= MIN_HISTORY_HOURS
@@ -554,26 +547,3 @@ def test_historical_days_keep_their_own_cap_across_a_cap_step() -> None:
     assert stepped.hours[0].source == "analog"
     assert stepped.hours[0].power_mw == pytest.approx(9.9 * 1.05, abs=1e-6)
     assert flat.hours[0].power_mw == pytest.approx(9.9, abs=1e-6)
-
-
-def test_open_blend_v4_reproduces_v2_and_v3_bit_for_bit_at_first_plant_cap_step() -> None:
-    base = fixed_weather_inputs((date(2026, 11, 30),), 80, SITE, TIMEZONE)
-    first_day = base.plant.facts_by_date[0].first_day
-    step_day = first_day + timedelta(days=40)
-    inputs = replace(
-        base,
-        plant=replace(
-            base.plant,
-            facts_by_date=(
-                DatedFacts(first_day, 121.08, 92.84),
-                DatedFacts(step_day, 130.48, REFERENCE_CAP_MW),
-            ),
-        ),
-    )
-
-    v2 = forecast(OPEN_BLEND_V2, inputs)
-    v3 = forecast(OPEN_BLEND_V3, inputs)
-    v4 = forecast("open-blend-v4", inputs)
-
-    assert v4.days[0].status == "issued"
-    assert repr(v4.days) == repr(v2.days) == repr(v3.days)

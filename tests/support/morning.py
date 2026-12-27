@@ -25,8 +25,10 @@ from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection
 from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.access_probe import deliver_access_probe
+from pyracast.method_forecasts.calculation import Calculation
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.gate import gate_run
+from pyracast.method_forecasts.inputs import Prepared
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.morning_opportunities import deliver_morning_opportunity
 from pyracast.method_forecasts.morning_schedule import schedule_morning_opportunities
@@ -53,6 +55,7 @@ from tests.support.method_issues import (
     accept_any_record,
     enroll,
     fake_version,
+    for_days,
     neutral_plant,
     present_version,
     recorded_access,
@@ -321,16 +324,18 @@ make_morning = build_morning
 
 
 def morning_version(scenario: Morning, *, before_return: Callable[[], None] | None = None) -> None:
-    from pyracast.forecast_method.contract import MethodInput, MethodOutput
-    from tests.support.method_issues import VERSION
+    from pyracast.forecast_method.contract import MethodOutput
 
     fake_version(scenario.monkeypatch, before_return=before_return)
     fake = issue.forecast
 
-    def forecast(version: str, inputs: MethodInput) -> MethodOutput:
+    def forecast(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         from dataclasses import replace
 
-        output = fake(version, inputs)
+        output = fake(calculation, prepared, asked)
         days = []
         for day in output.days:
             used = tuple(run.member for run in inputs.runs if run.day == day.day)
@@ -347,7 +352,6 @@ def morning_version(scenario: Morning, *, before_return: Callable[[], None] | No
         return replace(output, days=tuple(days))
 
     scenario.monkeypatch.setattr(issue, "forecast", forecast)
-    scenario.monkeypatch.setattr(issue, "VERSIONS", {VERSION: forecast})
 
 
 def forecast_payloads(row: MethodIssue) -> dict[str, Any]:

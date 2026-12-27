@@ -360,7 +360,7 @@ def test_preview_rejects_a_series_option(
             "--to",
             ADDRESS,
             "--series",
-            METHOD.value,
+            METHOD,
             stdout=StringIO(),
         )
     assert not getattr(mail, "outbox", [])

@@ -4,7 +4,7 @@ from typing import Any
 
 import pytest
 
-from pyracast.plants.models import ForecastSeries
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
@@ -132,7 +132,7 @@ def _assert_public_values(value: object) -> None:
         for child in value:
             _assert_public_values(child)
     elif isinstance(value, str):
-        assert value not in ForecastSeries.values
+        assert value not in CENTRE_VERSIONS
 
 
 def _assert_result_keys(result: dict[str, Any]) -> None:

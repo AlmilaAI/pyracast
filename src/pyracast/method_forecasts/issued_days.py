@@ -5,7 +5,7 @@ from datetime import date, datetime
 from pyracast.plants.capacity import Row
 from pyracast.plants.issue_choice import Chosen, forward_issues_with_version
 from pyracast.plants.issued_forecasts import capacity_rows_for_source, issues_by_id, versions_by_id
-from pyracast.plants.method_outlook import may_be_provisional, provisional_record_days
+from pyracast.plants.method_outlook import provisional_record_days
 from pyracast.plants.models import MethodIssue, MethodIssueVersion
 
 type IssueKey = tuple[int, int | None]
@@ -28,8 +28,6 @@ def _version_record(version_id: int | None) -> MethodIssueVersion | None:
 
 
 def _provisional(identity: ForwardIdentity) -> bool:
-    if not may_be_provisional(identity.issue.version):
-        return False
     return provisional_record_days(identity.issue, _version_record(identity.version_id)) is not None
 
 
@@ -41,7 +39,7 @@ def _shown_identity(
             plant_id, day, day, known_by=at, reference_until=reference_until
         )
         .select_related(None)
-        .only("pk", "plant_id", "version", "reference_at", "slot_at", "target_date")
+        .only("pk", "plant_id", "version", "reference_at", "slot_at", "target_date", "diagnostics")
     )
     issue = next(iter(rows), None)
     if issue is None:
@@ -52,8 +50,8 @@ def _shown_identity(
 def forward_identity(
     plant_id: int, day: date, at: datetime, *, reference_until: datetime | None = None
 ) -> ForwardIdentity | None:
-    """The forecast an email may carry; none while it is provisional. Selects only the keys and
-    call clock, without loading payloads under locks."""
+    """The forecast an email may carry; none while it is provisional.
+    Leaves payloads out of the read under locks."""
     identity = _shown_identity(plant_id, day, at, reference_until)
     return None if identity is None or _provisional(identity) else identity
 

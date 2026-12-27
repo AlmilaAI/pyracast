@@ -74,7 +74,7 @@ def test_the_record_behind_a_settled_forecast_leaves_the_entire_message_unchange
     _system, _plant, delivery, facts = method_email
     row = issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
     before = prepared_message(delivery.pk)
-    stored_again(row, version="open-blend-v5", diagnostics={"method": {"record_days": 20}})
+    stored_again(row, version="open-blend-v7", diagnostics={"method": {"record_days": 20}})
     assert prepared_message(delivery.pk) == before
     assert json.loads(before)["attachment_base64"]
 

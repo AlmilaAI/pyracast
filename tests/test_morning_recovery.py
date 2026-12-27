@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from functools import partial
 
 import httpx
@@ -7,10 +7,12 @@ import pytest
 
 from pyracast import update_clock
 from pyracast.background.deadlines import LEASE
-from pyracast.forecast_method.contract import Member, MethodInput, MethodOutput
+from pyracast.forecast_method.contract import Member, MethodOutput
 from pyracast.hosted_weather.models import HostedRun, MorningOpportunity, WeatherService
 from pyracast.method_forecasts import issue, morning_opportunities, runtime
+from pyracast.method_forecasts.calculation import Calculation
 from pyracast.method_forecasts.gate import gate_run
+from pyracast.method_forecasts.inputs import Prepared
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.preparation import compose
@@ -34,7 +36,7 @@ from tests.support.late_morning import (
     unavailable,
     used_weather,
 )
-from tests.support.method_issues import pending_slot
+from tests.support.method_issues import for_days, pending_slot
 from tests.support.morning import (
     AFTER,
     CATCH_UP,
@@ -315,10 +317,13 @@ def test_a_calculation_retry_keeps_the_failed_checks_observations(morning: Morni
         morning.cycle(at + TICK)
     forecast = issue.forecast
 
-    def fail_today(version: str, inputs: MethodInput) -> MethodOutput:
+    def fail_today(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         if inputs.target_days == (TODAY,):
             raise ValueError("Forecast calculation failed")
-        return forecast(version, inputs)
+        return forecast(calculation, prepared, asked)
 
     with morning.monkeypatch.context() as calculation:
         calculation.setattr(issue, "forecast", fail_today)
@@ -559,8 +564,11 @@ def test_a_day_with_short_history_can_issue_at_a_later_window_check(morning: Mor
     morning_version(morning)
     forecast = issue.forecast
 
-    def require_history(version: str, inputs: MethodInput) -> MethodOutput:
-        output = forecast(version, inputs)
+    def require_history(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
+        output = forecast(calculation, prepared, asked)
         if inputs.history:
             return output
         return replace(
@@ -713,10 +721,13 @@ def first_snapshot_saved(morning: Morning, *, fail_today: bool = False) -> Compu
     catch_up_job(morning, FINAL)
     forecast = issue.forecast
 
-    def fail_on_today(version: str, inputs: MethodInput) -> MethodOutput:
+    def fail_on_today(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         if inputs.target_days == (TODAY,):
             raise ValueError("Forecast calculation failed")
-        return forecast(version, inputs)
+        return forecast(calculation, prepared, asked)
 
     with morning.monkeypatch.context() as calculation:
         if fail_today:
@@ -811,10 +822,13 @@ def test_a_replay_excludes_weather_sent_before_its_snapshot_and_stored_after_it(
     forecast = issue.forecast
     failing: list[bool] = []
 
-    def fail_days_ahead(version: str, inputs: MethodInput) -> MethodOutput:
+    def fail_days_ahead(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         if failing and inputs.target_days == (TOMORROW, AFTER):
             raise ValueError("Forecast calculation failed")
-        return forecast(version, inputs)
+        return forecast(calculation, prepared, asked)
 
     morning.monkeypatch.setattr(issue, "forecast", fail_days_ahead)
 

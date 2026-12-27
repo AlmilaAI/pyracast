@@ -11,7 +11,6 @@ from django.db import close_old_connections, connection
 from django.test import Client
 from django.utils import timezone
 
-from pyracast.forecast_method import method
 from pyracast.forecast_method.contract import DatedFacts, MeterHour, MethodInput, MethodOutput
 from pyracast.incidents.capacity_in_service import (
     dated_facts_in_service,
@@ -22,18 +21,21 @@ from pyracast.incidents.models import PlantIncident
 from pyracast.incidents.operations import live_partial_outages
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue
+from pyracast.method_forecasts.calculation import Calculation
+from pyracast.method_forecasts.inputs import Prepared
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import MeasurementBasis, MethodIssue, ProductionObservation
 from pyracast.regions.zones import ISTANBUL_ZONE
 from tests.support.forecast_replay import fixed_history
 from tests.support.hosted_weather import horizontal_light, recorded_history
 from tests.support.method_issues import (
-    VERSION,
     accept_any_record,
     fake_version,
+    for_days,
     recorded_access,
     weather_transport,
 )
+from tests.support.open_blend import base_output
 from tests.support.plant_capacity import (
     MORNING,
     TODAY,
@@ -205,9 +207,14 @@ def released_morning(
     weather_transport(monkeypatch, bright_runs)
     calls: list[MethodInput] = []
 
-    def released(version: str, inputs: MethodInput) -> MethodOutput:
+    forecast = issue.forecast
+
+    def released(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         calls.append(inputs)
-        return method.forecast(version, inputs)
+        return forecast(calculation, prepared, asked)
 
     accept_any_record(monkeypatch)
     monkeypatch.setattr(issue, "forecast", released)
@@ -255,7 +262,7 @@ def test_two_and_one_stations_of_28_scale_the_panels_in_training_and_forecast(
     expected = {
         day.day: [hour.power_mw for hour in day.hours]
         for inputs in hand_built
-        for day in method.forecast(VERSION, inputs).days
+        for day in base_output(inputs).days
     }
     assert issued_hours(issues) == expected, "nothing after the method scales its hours again"
     powers = [power for hours in expected.values() for power in hours if power is not None]

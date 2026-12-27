@@ -40,8 +40,9 @@ from tests.support.forecast_replay import (
     SECOND,
     ReplayPlant,
     replay_plant,
+    reserve_method,
     rewrite,
-    short_record_method,
+    use_reserve,
     without_reconcile_time_budget,
 )
 from tests.support.invariants import stored_again
@@ -56,13 +57,13 @@ from tests.support.series_reads import series_reads_fixture as series_reads_fixt
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-SHORT_RECORD_VERSION = "open-blend-v5"
+RESERVE_VERSION = "open-blend-v6"
 HISTORY_DAYS = (date(2026, 11, 25), date(2026, 11, 26), date(2026, 11, 27))
 
 
 def _on_short_record(row: MethodIssue, record_days: object) -> MethodIssue:
     return stored_again(
-        row, version=SHORT_RECORD_VERSION, diagnostics={"method": {"record_days": record_days}}
+        row, version=RESERVE_VERSION, diagnostics={"method": {"record_days": record_days}}
     )
 
 
@@ -78,7 +79,7 @@ def test_only_a_day_on_fewer_than_14_record_days_reads_as_provisional(
     _on_short_record(series_reads.issue(1), 13)
     stored_again(series_reads.issue(2), diagnostics={"method": {"record_days": 9}})
 
-    expected = {0: None, 1: 13, 2: None}
+    expected = {0: None, 1: 13, 2: 9}
     saved = days_by_date(series_reads)
     for offset, mark in expected.items():
         assert _mark(series_reads.forecast(offset)) == mark
@@ -100,7 +101,7 @@ def test_only_a_day_on_fewer_than_14_record_days_reads_as_provisional(
 def test_damaged_diagnostics_drop_the_mark_and_keep_the_forecast(
     series_reads: SeriesReads, caplog: pytest.LogCaptureFixture, diagnostics: object
 ) -> None:
-    row = stored_again(series_reads.issue(1), version=SHORT_RECORD_VERSION, diagnostics=diagnostics)
+    row = stored_again(series_reads.issue(1), version=RESERVE_VERSION, diagnostics=diagnostics)
 
     answer = series_reads.forecast(1)
 
@@ -129,7 +130,7 @@ def test_a_damaged_revision_is_named_in_the_log(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     plant, state = mixed_call
-    monkeypatch.setattr(issue_module, "open_blend_v5", short_record_method([], 8))
+    use_reserve(monkeypatch, reserve_method([], 8))
     deliver_forecast_update(state, bypass_admission=True)
     revision = MethodIssueVersion.objects.get(issue=plant.issue_on(FIRST))
     stored_again(revision, diagnostics={})
@@ -206,9 +207,9 @@ def _call_reopened_by(
             plant.meters(day, kind="realtime_generation", value="20")
         plant.morning(LIVE_SLOT)
         rewrite(
-            plant.issue_on(FIRST),
-            version=SHORT_RECORD_VERSION,
-            diagnostics={"method": {"record_days": 9}},
+            row := plant.issue_on(FIRST),
+            version=RESERVE_VERSION,
+            diagnostics={**row.diagnostics, "method": {"record_days": 9}},
         )
         saved_at = LIVE_SLOT + timedelta(hours=1)
         today, _ = local_day_bounds(LIVE_SLOT.date(), plant.system.region.timezone)
@@ -256,7 +257,7 @@ def test_a_late_outage_recomputes_each_day_by_its_own_version(
 ) -> None:
     plant, state = mixed_call
     calls: list[MethodInput] = []
-    monkeypatch.setattr(issue_module, "open_blend_v5", short_record_method(calls, 8))
+    use_reserve(monkeypatch, reserve_method(calls, 8))
 
     deliver_forecast_update(state, bypass_admission=True)
 
@@ -265,7 +266,7 @@ def test_a_late_outage_recomputes_each_day_by_its_own_version(
         MethodIssueVersion.objects.get(issue=plant.issue_on(day)) for day in (FIRST, SECOND)
     )
     assert first.committed_at == second.committed_at
-    for revision, version in ((first, SHORT_RECORD_VERSION), (second, VERSION)):
+    for revision, version in ((first, RESERVE_VERSION), (second, VERSION)):
         assert {name: item["model_version"] for name, item in revision.payloads.items()} == {
             "60": version,
             "15": version,
@@ -281,7 +282,7 @@ def test_a_revision_on_a_longer_record_loses_the_mark_its_first_issue_keeps(
     mixed_call: tuple[ReplayPlant, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plant, state = mixed_call
-    monkeypatch.setattr(issue_module, "open_blend_v5", short_record_method([], 14))
+    use_reserve(monkeypatch, reserve_method([], 14))
 
     deliver_forecast_update(state, bypass_admission=True)
 
@@ -306,9 +307,9 @@ def test_an_outage_that_leaves_too_few_record_days_keeps_the_stored_figures(
     mixed_call: tuple[ReplayPlant, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plant, state = mixed_call
-    method = short_record_method([], 6, status_on={FIRST: "short_meter_history"})
-    monkeypatch.setattr(issue_module, "open_blend_v5", method)
-    issue_only_by(monkeypatch, SHORT_RECORD_VERSION)
+    method = reserve_method([], 6, status_on={FIRST: "short_meter_history"})
+    use_reserve(monkeypatch, method)
+    issue_only_by(monkeypatch, RESERVE_VERSION)
 
     assert _refused_with_the_stored_figures(plant, state) == (
         "insufficient_history",
@@ -320,24 +321,24 @@ def test_a_level_above_the_declared_power_keeps_the_stored_figures(
     mixed_call: tuple[ReplayPlant, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plant, state = mixed_call
-    monkeypatch.setattr(issue_module, "open_blend_v5", short_record_method([], 9, level=1.55))
-    issue_only_by(monkeypatch, SHORT_RECORD_VERSION)
+    use_reserve(monkeypatch, reserve_method([], 9, level=1.55))
+    issue_only_by(monkeypatch, RESERVE_VERSION)
 
     assert _refused_with_the_stored_figures(plant, state) == ("method_error", "facts_incomplete")
 
 
-def test_a_late_outage_tells_the_new_base_the_inverter_ac_in_service(
+def test_a_late_outage_tells_the_reserve_the_inverter_ac_in_service(
     mixed_call: tuple[ReplayPlant, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plant, state = mixed_call
     told: list[Sequence[InverterAcInService]] = []
-    method = short_record_method([], 8)
+    method = reserve_method([], 8)
 
-    def new_base(record: BaseRecord, days: Sequence[date]) -> MethodOutput:
+    def reserve_forecast(record: BaseRecord, days: Sequence[date]) -> MethodOutput:
         told.append(record.inverter_ac)
         return method(record, days)
 
-    monkeypatch.setattr(issue_module, "open_blend_v5", new_base)
+    use_reserve(monkeypatch, reserve_forecast)
 
     deliver_forecast_update(state, bypass_admission=True)
 
@@ -345,22 +346,26 @@ def test_a_late_outage_tells_the_new_base_the_inverter_ac_in_service(
     assert today in {entry.starts_at for entry in told[0]}
 
 
-def test_a_late_outage_keeps_a_day_of_the_shared_correction_on_it_after_the_way_back(
+def test_an_update_retries_the_recorded_reserve_after_a_failure(
     mixed_call: tuple[ReplayPlant, int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plant, state = mixed_call
-    shared = "open-blend-v5-shared"
-    rewrite(plant.issue_on(FIRST), version=shared, diagnostics={"method": {"record_days": 400}})
+    row = plant.issue_on(FIRST)
+    rewrite(
+        row,
+        version=RESERVE_VERSION,
+        diagnostics={**row.diagnostics, "method": {"record_days": 400}},
+    )
     told: list[Sequence[InverterAcInService]] = []
-    method = short_record_method([], 400)
+    method = reserve_method([], 400)
 
     def corrected(record: BaseRecord, days: Sequence[date]) -> MethodOutput:
         told.append(record.inverter_ac)
         if len(told) == 1:
             raise ArithmeticError("no figures")
-        return replace(method(record, days), version=shared)
+        return method(record, days)
 
-    monkeypatch.setattr(issue_module, "open_blend_v5_shared", corrected)
+    use_reserve(monkeypatch, corrected)
     monkeypatch.setattr(
         issue_module, "record_days", lambda record: dict.fromkeys(record.target_days, 400)
     )
@@ -373,7 +378,7 @@ def test_a_late_outage_keeps_a_day_of_the_shared_correction_on_it_after_the_way_
 
     today, _ = local_day_bounds(LIVE_SLOT.date(), plant.system.region.timezone)
     assert today in {entry.starts_at for entry in told[-1]}
-    for day, version in ((FIRST, shared), (SECOND, VERSION)):
+    for day, version in ((FIRST, RESERVE_VERSION), (SECOND, VERSION)):
         revision = MethodIssueVersion.objects.get(issue=plant.issue_on(day))
         assert {item["model_version"] for item in revision.payloads.values()} == {version}
     assert _mark(_forecast(plant, FIRST)) is None
@@ -389,9 +394,9 @@ def test_a_station_swapped_in_a_late_record_recomputes_the_short_record_day(
         stations=(CapacityStation(1, ac_capacity_mw=2), CapacityStation(2, ac_capacity_mw=8)),
     )
     left_mw: list[float | None] = []
-    method = short_record_method([], 9)
+    method = reserve_method([], 9)
 
-    def new_base(record: BaseRecord, days: Sequence[date]) -> MethodOutput:
+    def reserve_forecast(record: BaseRecord, days: Sequence[date]) -> MethodOutput:
         left_mw.append(record.inverter_ac[-1].ac_mw)
         return method(record, days)
 
@@ -403,7 +408,7 @@ def test_a_station_swapped_in_a_late_record_recomputes_the_short_record_day(
         effect="stations_out",
         stations_out=[1],
     ) as (plant, state):
-        monkeypatch.setattr(issue_module, "open_blend_v5", new_base)
+        use_reserve(monkeypatch, reserve_forecast)
         deliver_forecast_update(state, bypass_admission=True)
         fewer_panels, wrong = PlantIncident.objects.filter(plant=plant.plant).order_by("pk")
         corrected_at = LIVE_SLOT + timedelta(hours=2)
@@ -428,13 +433,13 @@ def test_a_station_swapped_in_a_late_record_recomputes_the_short_record_day(
         deliver_forecast_update(reopened.pk, bypass_admission=True)
 
     assert left_mw == [8, 2]
-    assert (impact.changed_days, impact.first_date) == (1, FIRST)
+    assert (impact.changed_days, impact.first_date) == (3, LIVE_SLOT.date())
     short, usual = (
         MethodIssueVersion.objects.filter(issue=plant.issue_on(day)).order_by("version_number")
         for day in (FIRST, SECOND)
     )
     assert len({row.day_fingerprint for row in short}) == 2
-    assert len({row.day_fingerprint for row in usual}) == 1
+    assert len({row.day_fingerprint for row in usual}) == 2
     assert [row.reason for row in short] == ["outage_record", "outage_record"]
 
 
@@ -448,7 +453,7 @@ def test_a_day_outside_the_recorded_call_keeps_the_stored_figures(
         return call, replace(prepared, inputs=replace(prepared.inputs, target_days=(FIRST,)))
 
     monkeypatch.setattr(forecast_update_runtime, "prepare_counterfactual_call", only_the_first_day)
-    monkeypatch.setattr(issue_module, "open_blend_v5", short_record_method([], 9))
+    use_reserve(monkeypatch, reserve_method([], 9))
 
     assert _refused_with_the_stored_figures(plant, state) == ("method_error", "missing_day")
 
@@ -461,7 +466,7 @@ def test_a_passing_fault_of_the_calculation_is_tried_again(
     def timed_out(_record: BaseRecord, _days: Sequence[date]) -> MethodOutput:
         raise TimeoutError
 
-    monkeypatch.setattr(issue_module, "open_blend_v5", timed_out)
+    use_reserve(monkeypatch, timed_out)
 
     deliver_forecast_update(state, bypass_admission=True)
 

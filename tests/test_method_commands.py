@@ -724,32 +724,6 @@ def test_enrolment_refuses_a_busy_plant_and_surfaces_other_database_failures(
         )
 
 
-def test_the_registry_is_the_method_package_and_forecast_delegates_to_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from pyracast.forecast_method import method
-    from pyracast.forecast_method.contract import MethodInput, MethodOutput, PlantFacts, Site
-    from pyracast.method_forecasts import issue
-
-    inputs = MethodInput(
-        PlantFacts(Site(39, 35, 1000), "Europe/Istanbul", (), ()), SLOT, (), (), (), ()
-    )
-
-    def forecast(version: str, received: MethodInput) -> MethodOutput:
-        assert received == inputs
-        return MethodOutput(version, ())
-
-    monkeypatch.setattr(method, "forecast", forecast)
-    assert tuple(issue.VERSIONS) == (
-        *method.VERSIONS,
-        "open-blend-v5",
-        "open-blend-v5-shared",
-        "open-blend-v6",
-        "open-blend-v7",
-    )
-    assert issue.forecast("open-blend-v2", inputs) == MethodOutput("open-blend-v2", ())
-
-
 @pytest.mark.parametrize("after_issue", [True, False])
 def test_issue_pins_equal_time_withdrawals_and_exports_replay_evidence(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings, after_issue: bool

@@ -1367,7 +1367,6 @@ def deliver_method_issue(
         now = timezone.now()
         if (
             job is None
-            or not issue.VERSIONS
             or job.status not in (*WAITING, SlotStatus.RUNNING)
             or job.available_at > now
             or held(job, SlotStatus.RUNNING, now)

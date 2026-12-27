@@ -419,7 +419,13 @@ def test_worker_restores_only_original_unpublished_hours(
     # Exercise the worker with an issue from before refresh data was recorded.
     row = rewrite(row, inputs=without(row.inputs, "meter_state", "weather_arrived_at", "daylight"))
     replay = prepare_recorded_issue(row)
-    assert {**replay.manifest, "target_runs": replay.target_runs[FIRST.isoformat()]} == row.inputs
+    assert replay.recorded is not None
+    assert replay.recorded.version == row.version
+    assert {
+        **replay.manifest,
+        "target_runs": replay.target_runs[FIRST.isoformat()],
+        "calculation": replay.recorded.record(FIRST),
+    } == row.inputs
     assert not history_hours(replay.inputs, day)
     now = LIVE_SLOT + 2 * HOUR
     rp.at(now)

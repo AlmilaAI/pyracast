@@ -20,7 +20,7 @@ from django.utils.translation import gettext_lazy as _
 
 from pyracast.accounts.authorization import Platform, WorkspaceAccess
 from pyracast.errors import UNEXPECTED, ConflictError, DomainError, ErrorCode
-from pyracast.forecast_method.method import OPEN_BLEND_V2_MOUNT, OPEN_BLEND_V2_TRACKER
+from pyracast.forecast_method.method import DEFAULT_TRACKER, DEFAULT_TRACKER_MOUNT
 from pyracast.plants.models import (
     MOST_INVERTER_STATIONS,
     ArrayPlacement,
@@ -135,7 +135,7 @@ class OtherGenerationSpec:
 
 def assumed_array_for_mounting(mounting_type: str) -> CapacityArray:
     if mounting_type == MountingType.TRACKING:
-        mount = OPEN_BLEND_V2_MOUNT
+        mount = DEFAULT_TRACKER_MOUNT
         return CapacityArray(
             dc_share=SHARE_ONE,
             placement=ArrayPlacement.GROUND,
@@ -144,7 +144,7 @@ def assumed_array_for_mounting(mounting_type: str) -> CapacityArray:
             gcr=mount.gcr,
             max_angle=mount.max_angle,
             backtrack=mount.backtrack,
-            gamma_pdc=OPEN_BLEND_V2_TRACKER.gamma_pdc,
+            gamma_pdc=DEFAULT_TRACKER.gamma_pdc,
             thermal_class=ThermalClass.FREESTANDING,
             provenance={
                 "placement": "assumed",
@@ -163,7 +163,7 @@ def assumed_array_for_mounting(mounting_type: str) -> CapacityArray:
             mount=MountKind.FIXED,
             tilt=30.0,
             azimuth=180.0,
-            gamma_pdc=OPEN_BLEND_V2_TRACKER.gamma_pdc,
+            gamma_pdc=DEFAULT_TRACKER.gamma_pdc,
             thermal_class=ThermalClass.FREESTANDING,
             provenance={
                 "placement": "assumed",

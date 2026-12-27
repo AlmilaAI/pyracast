@@ -7,12 +7,12 @@ from django.utils import timezone
 
 from pyracast.db import read_snapshot
 from pyracast.operator_commands import active_plant, operator
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 
 from ...assemble import canonical_json
 from ...operator import require_market_zone, require_past_days, require_span, tolerance_percent
 from ...replay_reads import ReplayArms, arm_a_versions, replay_report
 from ...replay_text import report_text
-from ...replay_versions import replayable_versions
 
 MAX_SPAN_DAYS = 31
 
@@ -47,7 +47,7 @@ class Command(BaseCommand):
         parser.add_argument("--plant-id", required=True, type=int)
         parser.add_argument("--from", dest="first_day", required=True, type=date.fromisoformat)
         parser.add_argument("--to", dest="last_day", required=True, type=date.fromisoformat)
-        parser.add_argument("--candidate", choices=sorted(replayable_versions()))
+        parser.add_argument("--candidate", choices=sorted(CENTRE_VERSIONS))
         parser.add_argument("--records-known-at", type=datetime.fromisoformat)
         parser.add_argument("--tolerance-percent", default="8")
         parser.add_argument("--json", action="store_true")

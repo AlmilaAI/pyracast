@@ -9645,7 +9645,7 @@
                     "metering"
                 ],
                 "type": "string",
-                "description": "* `method` - Shadow forecasts\n* `reconcile` - Plant preparation\n* `background` - Background work\n* `outage_detection` - Outage detection\n* `notifications` - Notifications\n* `retention` - Retention\n* `metering` - Metering"
+                "description": "* `method` - Forecast\n* `reconcile` - Plant preparation\n* `background` - Background work\n* `outage_detection` - Outage detection\n* `notifications` - Notifications\n* `retention` - Retention\n* `metering` - Metering"
             },
             "DisplayRegimeEnum": {
                 "enum": ["licensed", "unlicensed", "not_recorded"],

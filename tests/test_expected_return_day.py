@@ -1453,7 +1453,7 @@ def test_expected_return_day_and_not_yet_never_change_forecast_inputs_or_outputs
     collect_point(MORNING_REFERENCE, MORNING_REFERENCE)
 
     # Seed 65 days of matching weather history and meter observations (>400 daylight hours) so
-    # real open-blend-v4 issues all three target days through deliver_method_issue.
+    # real open-blend-v7 issues all three target days through deliver_method_issue.
     history_first = MORNING_TODAY - 65 * MORNING_DAY
     history_last = MORNING_TODAY - MORNING_DAY
     lat = coordinate_decimal(39.0)
