@@ -23,7 +23,7 @@ from pyracast.plants.models import Plant
 from pyracast.platform_admin.health import MACHINERY, PRESENTATION, notice_texts
 from tests.support.api import verified_admin
 from tests.support.command_output import process_streams
-from tests.support.delivery_health import AnsweringBroker, answering_broker, dispatched
+from tests.support.delivery_health import answering_broker, dispatched
 from tests.support.domain import make_system
 from tests.support.meter_periods import job_for
 from tests.support.metering import connected, unconnected
@@ -235,8 +235,11 @@ class _NobodyConsumes:
         return SimpleNamespace(method=SimpleNamespace(message_count=1, consumer_count=0))
 
 
-class BusyBroker(AnsweringBroker):
+class BusyBroker:
     channel = _NobodyConsumes()
+
+    def close(self) -> None:
+        pass
 
 
 def test_queues_nobody_could_look_at_are_not_over(
