@@ -297,11 +297,11 @@ def test_the_release_downloads_and_verifies_the_images_its_authorization_selecte
         for candidate in deploy["steps"]
         if "deploy/ci_images.py verify" in candidate.get("run", "")
     ]
-    assert download["with"]["artifact-ids"] == "${{ needs.authorize.outputs.artifact_id }}"
-    assert download["with"]["run-id"] == "${{ needs.authorize.outputs.ci_run_id }}"
+    assert download["with"]["artifact-ids"] == "${{ steps.decision.outputs.artifact_id }}"
+    assert download["with"]["run-id"] == "${{ steps.decision.outputs.ci_run_id }}"
     assert verify["env"] == {
-        "CI_RUN_ID": "${{ needs.authorize.outputs.ci_run_id }}",
-        "CI_RUN_ATTEMPT": "${{ needs.authorize.outputs.ci_run_attempt }}",
+        "CI_RUN_ID": "${{ steps.decision.outputs.ci_run_id }}",
+        "CI_RUN_ATTEMPT": "${{ steps.decision.outputs.ci_run_attempt }}",
     }
     attempt_readers = [
         candidate.get("env")
@@ -311,28 +311,5 @@ def test_the_release_downloads_and_verifies_the_images_its_authorization_selecte
     assert "github.run_attempt" not in str(
         {key: value for key, value in deploy.items() if key != "steps"}
     )
-    automatic = "${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}"
+    automatic = "${{ github.event_name != 'workflow_dispatch' && github.run_attempt == 1 }}"
     assert attempt_readers == [{"AUTOMATIC_RELEASE": automatic}]
-
-
-def test_the_release_judges_the_ci_attempt_that_triggered_it() -> None:
-    collect = step(release_jobs()["authorize"], "Collect the CI run of the commit to release")
-    script = " ".join(collect["with"]["script"].split())
-
-    assert (
-        "const source = context.eventName === 'workflow_run' ? context.payload.workflow_run : null;"
-    ) in script
-    assert (
-        "github.rest.actions.getWorkflowRunAttempt({ ...repository, "
-        "run_id: Number(source.id), attempt_number: Number(source.run_attempt), })"
-    ) in script
-    assert "await runFacts(github, repository, run)" in script
-    run_facts = " ".join(
-        (WORKFLOWS.parent / "scripts/run_facts.cjs").read_text(encoding="utf-8").split()
-    )
-    assert (
-        "github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, { ...repository, "
-        "run_id: run.id, attempt_number: run.run_attempt, per_page: 100, })"
-    ) in run_facts
-    assert "getWorkflowRun(" not in script
-    assert "listJobsForWorkflowRun," not in script

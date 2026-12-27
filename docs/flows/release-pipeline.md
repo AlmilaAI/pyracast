@@ -10,21 +10,21 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 - `gateway`, `postgres` and `rabbitmq` are the images production runs: a release that installed leaves them
   for 14 days, named by the git tree of their folder, and CI takes them from the last 20 successful Release
   runs on `main` (`.github/scripts/support_image.cjs`). A changed folder, or none left, is built.
-- Release deploys a commit of `main` that passed `CI result`, with its own images and migrations, also after
-  `main` moved on. Production never goes back: a commit ends green when a deployed one, or a newer one waiting
-  as `deploy` begins, contains it. A deployed commit goes out again only by a dispatch. `admit` compares again
-  with the serving commit and those whose release failed, so unreadable GitHub deployments decide nothing;
-  unreadable waiting releases stop the job.
-- GitHub runs the newest `release.yml`, so a commit from before its change leaves its release to a newer
-  one, as does one whose waiting `main` run a newer landing replaced.
+- Every landing starts a Release run; CI does not run on `main`. The run waits for the one before it, then takes
+  the newest commit, so landings during a release go out together and the runs left over end green. A daily run
+  takes up a landing whose own was lost or failed.
+- Release deploys only a commit whose tree a run passed: the merge queue run that landed it, the pull request
+  run that one reused, or a CI dispatch on `main` at that commit. It never takes an artifact found by name: forks
+  can leave those. Sonar's analysis of `main` asks for the same proof (`prove_landing`).
+- Any other commit turns its Release red. **To release it, or once its images (kept a day) are gone, dispatch CI
+  on `main`, then Release.**
+- A deployed commit goes out again only by a dispatch. `admit` refuses to go back: it compares with the serving
+  commit and those whose release failed, so unreadable GitHub deployments decide nothing.
+- A run leaves a newer `main` with another `release.yml` to that landing's run.
 - `deploy/release_authorization.py` reads CI jobs by display name: renaming a job it names breaks releases.
-- A push of `main` skips what the newest merge queue run of that commit passed or reused, if it ended before
-  `main` reached it, within 24 hours and at its first attempt, and the images still exist. CI, Release and
-  Sonar main judge this one proof (`prove_landing`), never an artifact found by name: forks can leave those.
-- Images last a day. When Release finds none, dispatch CI on `main`; Release follows with its images.
 - `admit` is the installer's one gate under the release lock. While `/var/lib/pyracast/release-blocked`
-  exists, CI's first Release try exits 3 without changes (a claimed restore exits 2 first). Only an operator's
-  dispatch or re-run installs over it, or a second try over what its first began.
+  exists, an automatic release's first try exits 3 without changes (a claimed restore exits 2 first). Only an
+  operator's dispatch or re-run installs over it, or a second try over what its first began.
 - A unit ending without status, a lost stage or a lock timeout exits 75; the job retries once, which
   refuses if `/var/lib/pyracast/release-run` records a reset-helper withdrawal. Stop a release unit with
   `systemctl stop`, never SIGKILL: a migration outliving its killed client keeps its lock.
