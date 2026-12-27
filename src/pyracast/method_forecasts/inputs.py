@@ -156,9 +156,9 @@ class Prepared:
         """What the version reads of the weather centres for the day."""
         return centre_weather({source: self._source(source, day) for source in sources_of(version)})
 
-    def history_centres(self, day: date, last: date, version: str) -> list[int]:
+    def history_centres(self, day: date, last: date, version: str) -> list[tuple[int, str]]:
         return sorted(
-            run.pk
+            (run.pk, run.row_version)
             for source in sources_of(version)
             for run in self._source(source, day).runs
             if run.day <= last

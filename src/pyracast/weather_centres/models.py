@@ -11,6 +11,7 @@ class Gap(models.TextChoices):
 
 
 class CentreRun(models.Model):
+    row_version: str  # Annotated on maps selected for a forecast.
     source = models.PositiveSmallIntegerField(
         choices=[(source.value, source.name) for source in Source]
     )

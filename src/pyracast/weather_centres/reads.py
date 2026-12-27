@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 from django.db import DatabaseError
 from django.db.models import Count, Exists, F, OuterRef, Q, QuerySet
+from django.db.models.expressions import RawSQL
 
 from pyracast.db import limited_transaction
 from pyracast.hosted_weather.points import rounded_point
@@ -39,6 +40,11 @@ def _runs_of_the_morning() -> QuerySet[CentreRun]:
     return CentreRun.objects.exclude(_AFTER_MORNING)
 
 
+def versioned_runs() -> QuerySet[CentreRun]:
+    # A repair can replace a map without changing the source's identifier or declared digest.
+    return CentreRun.objects.annotate(row_version=RawSQL("ROW(xmin, ctid)::text", ()))
+
+
 def runs_by_day(
     source: Source,
     first: date,
@@ -61,7 +67,7 @@ def runs_by_day(
     else:
         target = Q(day=last) & ~_AFTER_MORNING
     history = CAME_IN_TIME & ~_AFTER_MORNING
-    held = CentreRun.objects.filter(
+    held = versioned_runs().filter(
         target | history,
         source=source,
         day__range=(first, last),

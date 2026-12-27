@@ -87,7 +87,7 @@ _SOURCES = (
        AND ((r.kind='fixed_24h' AND r.first_hour<%(end)s)
          OR (r.kind='single_run' AND r.first_hour<=%(latest)s))
        AND r.first_hour>=%(oldest)s""",
-    """c.id, c.xmin, c.sha256, crc32c(c.content), c.source, c.starts_at, c.day, c.road,
+    """c.id, c.xmin, c.ctid, c.sha256, crc32c(c.content), c.source, c.starts_at, c.day, c.road,
        c.layout, c.first_seen_at, c.downloaded_bytes, c.seconds, c.part, c.gap,
        c.published_at, c.read_at FROM weather_centres_centrerun c
        WHERE c.day BETWEEN %(first)s AND %(last)s
