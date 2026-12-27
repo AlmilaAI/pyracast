@@ -199,7 +199,7 @@ test("a running site keeps the last good package during a failed publication", a
         const healthy = await (await fetch(feedPath)).text();
         expect(healthy).toContain("<updated>2026-12-27T00:00:00Z</updated>");
         expect(healthy).toContain("45,00");
-        expect(healthy).toContain("Başka bir saati hesaplayın");
+        expect(healthy).toContain("Bir saati veya günü hesaplayın");
         expect(healthy).not.toMatch(/\{%|%\}|\{rule:/);
         expect(await (await fetch(feedPath)).text()).toBe(healthy);
 

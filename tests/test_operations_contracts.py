@@ -69,7 +69,7 @@ from tests.support.gateway_routes import (
     routers,
     routes,
 )
-from tests.support.log_filters import filter_of, matches, resources
+from tests.support.log_filters import filter_of, filter_terms, matches, resources
 from tests.support.workflows import WORKFLOWS, ci_job_names, job_names, workflow
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -489,6 +489,30 @@ def test_only_the_lines_of_the_containers_that_run_the_application_count_as_secu
     for container in ("/pyracast-api", "/pyracast-api-1x", "/other-api-1", "/pyracast-api-run-"):
         assert not matches(terms, shipped_entry(line, container))
     assert not matches(terms, {**shipped_entry(line, "/pyracast-api-1"), "jsonPayload": {}})
+
+
+def test_support_visits_reach_the_operator_at_most_once_a_day(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(security_logger, "handlers", [caplog.handler])
+    caplog.set_level(logging.INFO, logger="pyracast.security")
+    for event in (SecurityEvent.SUPPORT_ENTERED, SecurityEvent.SUPPORT_CLOSED):
+        record_security_event(event, user_id=1)
+    monitoring = text(TERRAFORM / "monitoring.tf")
+    sink = resources(monitoring, "google_logging_project_sink")["security"]
+    policy = resources(monitoring, "google_monitoring_alert_policy")["support_entries"]
+    terms = filter_of(sink, monitoring, {"var.project_id": "project"}) + filter_terms(policy, {})
+    configured = " ".join(policy.split())
+
+    assert [matches(terms, container_entry(record, "security")) for record in caplog.records] == [
+        True,
+        False,
+    ]
+    assert 'notification_rate_limit { period = "86400s" }' in configured
+    assert (
+        "notification_channels = [google_monitoring_notification_channel.operator.name]"
+        in configured
+    )
 
 
 def counter_threshold_policies() -> dict[str, str]:
@@ -949,7 +973,7 @@ def test_the_weekly_rehearsal_runs_detached_from_the_site_and_outlasts_its_deadl
     assert week + int(timer["RandomizedDelaySec"][0]) + 3600 <= host.REHEARSAL_MAX_AGE_SECONDS
 
 
-def test_backup_protection_that_costs_money_is_off_until_the_operator_turns_it_on() -> None:
+def test_older_copies_are_kept_by_default_and_the_deletion_lock_is_not() -> None:
     variables = {
         name: terraform_block(TERRAFORM / "variables.tf", f'variable "{name}"')
         for name in ("backup_retention_days", "backup_daily_tier", "data_disk_snapshot_days")
@@ -965,8 +989,8 @@ def test_backup_protection_that_costs_money_is_off_until_the_operator_turns_it_o
 
     assert "type = number default = 0" in variables["backup_retention_days"]
     assert "var.backup_retention_days <= 7" in variables["backup_retention_days"]
-    assert "type = bool default = false" in variables["backup_daily_tier"]
-    assert "type = number default = 0" in variables["data_disk_snapshot_days"]
+    assert "type = bool default = true" in variables["backup_daily_tier"]
+    assert "type = number default = 3" in variables["data_disk_snapshot_days"]
     assert "var.data_disk_snapshot_days <= 7" in variables["data_disk_snapshot_days"]
     assert (
         'dynamic "retention_policy" { for_each = var.backup_retention_days > 0 ? '

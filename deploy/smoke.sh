@@ -888,6 +888,14 @@ refused_handshake() {
     || status=$?
   [[ $status == 35 || $status == 56 ]]
 }
+# After a reboot the program's file pages count against the container's memory beside Go's heap and the tmpfs.
+gateway=$("${compose[@]}" ps -q gateway)
+program=$(docker cp "$gateway:/traefik" - | tar -xO | wc -c)
+memory=$(docker inspect --format '{{.HostConfig.Memory}}' "$gateway")
+((program + (64 + 32) * 1024 * 1024 <= memory)) || {
+  echo "The gateway's program of $program bytes no longer fits its memory limit; raise mem_limit." >&2
+  exit 1
+}
 ORIGIN_PULL=required ORIGIN_PULL_CA="$edge_authority" \
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 120 gateway
 [[ $("${secure_curl[@]}" --retry 10 --retry-delay 1 --retry-all-errors \
