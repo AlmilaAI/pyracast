@@ -562,6 +562,24 @@ def test_unreadable_terrain_leaves_the_other_points_answer(missing: bool, code: 
     assert bad.code == code
 
 
+def test_part_that_stalls_once_costs_no_point_of_a_batch_its_answer() -> None:
+    store = recorded_store()
+    recorded = [answer for answer in RECORDED["answers"] if answer["model"] == Model.ICON_GLOBAL]
+    points = [Point(answer["latitude"], answer["longitude"]) for answer in recorded]
+    stalled: set[str] = set()
+
+    def stall_first(request: httpx.Request) -> httpx.Response:
+        if request.url.path not in stalled:
+            stalled.add(request.url.path)
+            raise httpx.ReadTimeout("stalled", request=request)
+        return store(request)
+
+    with _client(stall_first) as client:
+        answers = read_named_runs(client, Model.ICON_GLOBAL, points, ICON_RUN, 73)
+
+    assert answers == [answer["payload"] for answer in recorded]
+
+
 def test_damaged_file_ends_only_the_process_that_reads_it(
     reader: Callable[..., dict[str, object]], pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
