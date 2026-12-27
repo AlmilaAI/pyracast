@@ -2,6 +2,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import groupby
+from typing import Any
 from uuid import uuid4
 
 import httpx
@@ -11,11 +12,13 @@ from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.hosted_weather.models import WeatherFeed, WeatherPointSpend
 from pyracast.metering.models import MeterCollection, MeterPeriod, MeterRequirement
 from pyracast.method_forecasts import background_admission, retrospective_throttle
+from pyracast.method_forecasts import weather_history_delivery as delivery
 from pyracast.method_forecasts.background_admission import Resource, free_places
 from pyracast.method_forecasts.models import MethodSlotJob, RetrospectiveUnit
 from pyracast.method_forecasts.weather_feeds import PointFields, new_feed
-from pyracast.method_forecasts.weather_history_delivery import SLICE_CALLS
+from pyracast.method_forecasts.weather_history_delivery import SLICE_CALLS, UNSENT_REST
 from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.client import RequestNotSentError
 from pyracast.orchestration import background
 from pyracast.orchestration.background import BackgroundRefill
 from pyracast.orchestration.dispatcher import _background_actors
@@ -113,6 +116,31 @@ def test_a_point_whose_worker_died_goes_on_after_the_lease_without_losing_a_requ
     )
     assert [key for (_, key), times in asked.items() if times > 1] == [lost]
     assert not WeatherFeed.objects.filter(entry_complete_at=None).exists()
+
+
+def test_a_point_that_sends_nothing_holds_no_other_point_back(weather: WeatherScenario) -> None:
+    shorten_history(weather, weather.clock.now.date() - timedelta(days=5))
+    stuck, other = [
+        weather.feeds(weather.plant(str(i), longitude=35 + i)).get() for i in range(2)
+    ]
+    arm = delivery.arm_history
+
+    def refused(feed_id: int, *args: Any) -> None:
+        if feed_id == stuck.pk:
+            raise RequestNotSentError
+        arm(feed_id, *args)
+
+    with weather.monkeypatch.context() as refusing:
+        refusing.setattr(delivery, "arm_history", refused)
+        for _ in range(6):
+            for feed in published(weather):
+                weather.deliver(feed)
+    other.refresh_from_db()
+    assert other.entry_complete_at
+    assert {request.url.params["longitude"] for _, request in weather.requests} == {"36.0"}
+
+    weather.clock.advance(UNSENT_REST)
+    assert published(weather) == [stuck.pk]
 
 
 def test_a_finished_point_gets_its_new_run_before_unfinished_ones_go_on(
