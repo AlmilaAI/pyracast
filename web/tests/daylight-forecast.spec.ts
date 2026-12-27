@@ -73,7 +73,7 @@ test("an outage with no usable intervals does not present unknown energy as zero
         outage_scenario: { status: "unknown_impact", result: affected },
     });
     await expect(page.locator(".day-total")).toHaveCount(0);
-    await expect(stat(page, /^With/)).toHaveCount(0);
+    await expect(stat(page, /^(If|Without)/)).toHaveCount(0);
 });
 
 test("generation preserves a complete zero energy estimate", async ({
@@ -212,30 +212,18 @@ test("polar night shows no daylight without a complete zero total", async ({
     await expect(page.getByRole("status")).toHaveCount(0);
 });
 
-for (const name of ["outage_scenario"]) {
-    test(`${name} uses its daylight energy beside the figure without outage`, async ({
-        page,
-    }) => {
-        const affected = forecastResult();
-        Object.assign(affected.daylight, { energy_mwh: 15 });
-        const scenario = {
-            [name]: {
-                status: "estimated",
-                performance_ratio: 0.8,
-                window_start: "2026-11-08",
-                window_end: "2026-11-13",
-                result: affected,
-            },
-        };
-        await openForecast(page, forecastResult(), scenario);
-        await expect(stat(page, /^Without full outage/)).toContainText(
-            "30.00 MWh",
-        );
-        await expect(stat(page, /^With full outage/)).toContainText(
-            "15.00 MWh",
-        );
+test("the forecast with a full stop and the other figure show their daylight energy", async ({
+    page,
+}) => {
+    const affected = forecastResult();
+    Object.assign(affected.daylight, { energy_mwh: 15 });
+    await openForecast(page, forecastResult(), {
+        outage_scenario: { status: "estimated", result: affected },
+        other_figure: { assumption: "outage_over", result: forecastResult() },
     });
-}
+    await expect(stat(page, /^Forecast/)).toContainText("15.00 MWh");
+    await expect(stat(page, /^If the outage ends/)).toContainText("30.00 MWh");
+});
 
 for (const member of [false, true]) {
     test(`an outage of unknown impact omits an incomplete total and ${member ? "tells a member nothing to enter" : "links the administrator to the outage record"}`, async ({
@@ -256,7 +244,7 @@ for (const member of [false, true]) {
             { member },
         );
         await expect(page.locator(".day-total")).toHaveCount(0);
-        await expect(stat(page, /^With/)).toHaveCount(0);
+        await expect(stat(page, /^(If|Without)/)).toHaveCount(0);
         const notice = page.locator("section.panel").getByRole("status");
         await expect(notice).toHaveText(
             member
@@ -388,7 +376,7 @@ const rounded = {
     en: {
         totals: [/^120\.46\u00a0MWh$/, /^237\.77\u00a0MWh$/],
         tooltip:
-            /· With full outage: 1\.235\u00a0MWh · Without full outage: 3\.142\u00a0MWh$/,
+            /· Forecast: 1\.235\u00a0MWh · Without an outage: 3\.142\u00a0MWh$/,
         described: [
             /Average power: 1\.23\u00a0MW\.$/,
             /Average power: 3\.14\u00a0MW\.$/,
@@ -396,8 +384,7 @@ const rounded = {
     },
     tr: {
         totals: [/^120,46\u00a0MWh$/, /^237,77\u00a0MWh$/],
-        tooltip:
-            /· Tam kesinti dahil: 1,235\u00a0MWh · Tam kesinti olmadan: 3,142\u00a0MWh$/,
+        tooltip: /· Tahmin: 1,235\u00a0MWh · Kesintisiz: 3,142\u00a0MWh$/,
         described: [
             /Ortalama güç: 1,23\u00a0MW\.$/,
             /Ortalama güç: 3,14\u00a0MW\.$/,
@@ -442,6 +429,7 @@ for (const language of ["en", "tr"] as const) {
                         ],
                     },
                 },
+                other_figure: { assumption: "no_outage", result },
             },
             { language },
         );

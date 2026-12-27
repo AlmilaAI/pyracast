@@ -71,6 +71,9 @@ def day_row(
         "normal": normal,
         "outage": outage,
         "outage_status": status,
+        "other": {"assumption": "no_outage", "result": normal}
+        if outage and status != "unknown_impact"
+        else None,
     }
 
 
@@ -307,13 +310,13 @@ def test_the_clock_of_an_updated_forecast_names_only_its_file(language: str) -> 
             "included",
             "en",
             "1.00",
-            "Includes the recorded full outage. Without it: 2.50\u00a0MWh.",
+            "Without an outage: 2.50\u00a0MWh",
         ),
         (
             "included",
             "tr",
             "1,00",
-            "Kay\u0131tl\u0131 tam kesinti dahil. Tam kesinti olmasayd\u0131: 2,50\u00a0MWh.",
+            "Kesintisiz: 2,50\u00a0MWh",
         ),
         (
             "unknown",
@@ -829,8 +832,8 @@ def test_a_half_cent_rounds_up_in_the_mail_as_the_file_displays_it(
     assert stored_cells(message, ("C7", "D7")) == cells
     assert f">{figure}&nbsp;<span" in message["html"]
     assert f"{figure} MWh" in message["body"]
-    assert f"{without}\u00a0MWh." in message["html"]
-    assert f"{without} MWh." in message["body"]
+    assert f"{without}\u00a0MWh" in message["html"]
+    assert f"{without} MWh" in message["body"]
     book = load_workbook(BytesIO(b64decode(message["attachment_base64"])))
     summary = book.worksheets[0]
     actual_totals = [summary.cell(7, column).value for column in (3, 4)]

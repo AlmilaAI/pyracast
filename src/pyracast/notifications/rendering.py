@@ -40,6 +40,7 @@ from pyracast.notifications.report_notes import (
     NBSP,
     assumed_state_line,
     back_in_service_lines,
+    other_figure_name,
     panels_text,
     since_day_text,
     stale_notice,
@@ -171,20 +172,22 @@ def _previous_total(
     return [_("In the previous email: %(energy)s") % {"energy": _amount(previous, units, space)}]
 
 
-def _notes(shown: Figure, units: DisplayUnits, space: str) -> list[str]:
+def _notes(day: ReportDay, shown: Figure, units: DisplayUnits, space: str) -> list[str]:
+    notes = []
     if shown.outage == "included":
-        note = (
-            _("Includes the planned full outage. Without it: %(energy)s.")
+        notes.append(
+            _("Includes the planned full outage.")
             if shown.outage_planned
-            else _("Includes the recorded full outage. Without it: %(energy)s.")
+            else _("Includes the recorded full outage.")
         )
-        return [
-            note % {"energy": _amount(shown.without_outage or 0, units, space)},
-            *([_("An outage of unknown effect is not included.")] if shown.outage_unknown else []),
-        ]
+    if day.other and day.other.day.total is not None:
+        energy = _amount(day.other.day.total, units, space)
+        notes.append(f"{other_figure_name(day.other.assumption)}: {energy}")
+    if shown.outage == "included" and shown.outage_unknown:
+        notes.append(_("An outage of unknown effect is not included."))
     if shown.outage in ("excluded", "unknown"):
-        return [_("The recorded outage is not included in this figure.")]
-    return []
+        notes.append(_("The recorded outage is not included in this figure."))
+    return notes
 
 
 def _station_numbers(stations: tuple[int, ...]) -> str:
@@ -404,7 +407,7 @@ def _day(
         "missing": missing,
     }[shown.gap]
     notes, text_notes = (
-        _previous_total(previous_total, shown, units, space) + _notes(shown, units, space)
+        _previous_total(previous_total, shown, units, space) + _notes(day, shown, units, space)
         for space in (NBSP, " ")
     )
     for line in (

@@ -48,6 +48,7 @@ from pyracast.method_forecasts.issue_basis import (
     forecast_basis_payload,
     forecast_basis_with_latest_production,
 )
+from pyracast.method_forecasts.other_figure import safe_other_figure
 from pyracast.method_forecasts.outlook_readings import outlook_readings
 from pyracast.method_forecasts.readiness import plants_notices, with_readiness
 from pyracast.method_forecasts.refresh_status import day_refresh_state
@@ -375,6 +376,7 @@ class PlantForecastView(ScopedView[Plant]):
         result = plant_outlook(
             *scope,
             assumed_state=assumed_state_payload,
+            other_figure=safe_other_figure,
             forecast_basis=forecast_basis_payload,
             readings=outlook_readings,
             pending_calls=due_call_keys,

@@ -317,6 +317,11 @@ async function workspace(
                 freshness: "fresh",
                 source_kind: "forecasts",
                 result,
+                other_figure:
+                    incident?.effect === "plant_stopped" &&
+                    incident.status === "active"
+                        ? { assumption: "outage_over", result }
+                        : null,
                 outage_scenario:
                     incident?.status === "active" &&
                     !isPartialEffect(incident.effect)
@@ -564,7 +569,7 @@ test("a report of some panels out without a title is named after the panels", as
     expect(state.incident()).toMatchObject({ title: "", kind: "panels" });
 });
 
-test("a full outage's lifecycle names the full outage in both figures and restores one forecast", async ({
+test("a full outage's lifecycle shows the forecast beside the one after it and restores one forecast", async ({
     page,
 }) => {
     const state = await workspace(page);
@@ -582,12 +587,10 @@ test("a full outage's lifecycle names the full outage in both figures and restor
     await expect(
         page
             .locator(".day-total")
-            .getByText("Without full outage", { exact: true }),
+            .getByText("If the outage ends", { exact: true }),
     ).toBeVisible();
     await expect(
-        page
-            .locator(".day-total")
-            .getByText("With full outage", { exact: true }),
+        page.locator(".day-total").getByText("Forecast", { exact: true }),
     ).toBeVisible();
     await expect(page.locator("section.panel").getByRole("status")).toHaveCount(
         0,
@@ -602,8 +605,8 @@ test("a full outage's lifecycle names the full outage in both figures and restor
         Date: "2026-11-12",
         Start: "12:00",
         End: "13:00",
-        "Without full outage (MWh)": 2,
-        "With full outage (MWh)": 0,
+        "Forecast (MWh)": 0,
+        "If the outage ends (MWh)": 2,
     });
     await page.getByRole("button", { name: "Outages", exact: true }).click();
     await expect(
@@ -628,7 +631,7 @@ test("a full outage's lifecycle names the full outage in both figures and restor
     await expect(
         page
             .locator(".day-total")
-            .getByText("With full outage", { exact: true }),
+            .getByText("If the outage ends", { exact: true }),
     ).toHaveCount(0);
 });
 

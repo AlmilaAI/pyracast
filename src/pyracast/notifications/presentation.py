@@ -2,6 +2,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from functools import cached_property
 from math import fsum
 from typing import Any, Literal, cast
 
@@ -15,6 +16,7 @@ from pyracast.incidents.open_losses import (
 )
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assumed_state import AssumedState
+from pyracast.method_forecasts.other_figure import Assumption
 from pyracast.notifications.event_messages import Step
 from pyracast.outreach.last_mail import LastMailState
 from pyracast.plants.display_units import DisplayUnits
@@ -37,6 +39,22 @@ class ReportInterval:
 
 
 @dataclass(frozen=True)
+class OtherDay:
+    """The same day under another assumption about its outage, read like the day itself."""
+
+    assumption: Assumption
+    day: ReportDay
+
+    @cached_property
+    def _energies(self) -> dict[tuple[datetime, datetime], float | None]:
+        rows = (*self.day.intervals, *self.day.quarter_intervals)
+        return {(row.start, row.end): row.energy if row.complete else None for row in rows}
+
+    def energy(self, item: ReportInterval) -> float | None:
+        return self._energies.get((item.start, item.end))
+
+
+@dataclass(frozen=True)
 class ReportDay:
     day: date
     slot_at: datetime | None
@@ -56,6 +74,7 @@ class ReportDay:
     update_as_of: datetime | None = None
     daylight: tuple[tuple[datetime, datetime], ...] = ()
     limit_mw: float | None = None
+    other: OtherDay | None = None
 
     @property
     def listed_quarters(self) -> tuple[ReportInterval, ...]:
@@ -143,7 +162,6 @@ class ForecastReport(MailIdentity):
 @dataclass(frozen=True)
 class Figure:
     value: float | None
-    without_outage: float | None
     gap: Literal["", "incomplete", "missing"]
     outage: Literal["", "included", "excluded", "unknown"]
     outage_planned: bool = False
@@ -156,16 +174,15 @@ class Figure:
 
 def figure(day: ReportDay) -> Figure:
     if day.total is None:
-        return Figure(None, None, "incomplete" if day.coverage else "missing", "")
+        return Figure(None, "incomplete" if day.coverage else "missing", "")
     if not day.has_outage:
-        return Figure(day.total, None, "", "")
+        return Figure(day.total, "", "")
     if day.outage_status == "unknown_impact":
-        return Figure(day.total, None, "", "unknown")
+        return Figure(day.total, "", "unknown")
     if day.outage_total is None:
-        return Figure(day.total, None, "", "excluded")
+        return Figure(day.total, "", "excluded")
     return Figure(
         day.outage_total,
-        day.total,
         "",
         "included",
         outage_planned=day.outage_status == "planned",
@@ -422,6 +439,7 @@ def _day(
     timezone: str,
     update_status: str = "",
     update_as_of: str | None = None,
+    other: Mapping[str, Any] | None = None,
 ) -> ReportDay:
     return replace(
         day_from_payloads(
@@ -432,6 +450,19 @@ def _day(
             report_interval=report_interval,
             timezone=timezone,
         ),
+        other=OtherDay(
+            Assumption(other["assumption"]),
+            day_from_payloads(
+                day,
+                other["result"],
+                None,
+                outage_status=None,
+                report_interval=report_interval,
+                timezone=timezone,
+            ),
+        )
+        if other
+        else None,
         slot_at=datetime.fromisoformat(slot_at) if slot_at else None,
         update_status=update_status,
         update_as_of=datetime.fromisoformat(update_as_of) if update_as_of else None,
@@ -489,6 +520,7 @@ def report_days(context: Mapping[str, Any]) -> tuple[ReportDay, ...]:
             timezone=context["timezone"],
             update_status=row.get("update_status") or "",
             update_as_of=row.get("update_as_of"),
+            other=row.get("other"),
         )
         for row in context["days"]
     )

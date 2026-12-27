@@ -4,12 +4,10 @@ import {
     chartScale,
     daylightIntervals,
     displayedForecastVersion,
+    forecastIntervals,
     quarterHourGroups,
-    scenarioIntervals,
     shownForecastTime,
     shownUpdateTime,
-    singleSeriesScenarioGroups,
-    singleSeriesScenarioRows,
 } from "../src/features/forecast/panel/model";
 
 const hour = (value: number) =>
@@ -21,30 +19,53 @@ const interval = (start: number, power: number | null) => ({
     energy_mwh: power,
 });
 
-test("a scenario adds its values to the interval with the same start", () => {
+type Day = Parameters<typeof forecastIntervals>[0];
+
+const dayOf = (
+    result: ReturnType<typeof interval>[],
+    stopped?: ReturnType<typeof interval>[],
+    other?: ReturnType<typeof interval>[],
+) =>
+    ({
+        result: { intervals: result },
+        outage_scenario: stopped && { result: { intervals: stopped } },
+        other_figure: other && {
+            assumption: "outage_over",
+            result: { intervals: other },
+        },
+    }) as unknown as Day;
+
+test("the day holds the forecast with its full stops and the other figure beside it", () => {
     const rows = [interval(6, 1), interval(7, 2)];
-    expect(scenarioIntervals(rows, null)).toBe(rows);
+    expect(forecastIntervals(dayOf(rows))).toBe(rows);
     expect(
-        scenarioIntervals(rows, [
-            {
-                ...interval(7, 0.5),
-                quality_flags: ["clipped"],
-            },
-        ]),
+        forecastIntervals(dayOf(rows, [interval(7, 0)], [interval(7, 3)])),
     ).toEqual([
         {
-            ...rows[0],
-            affected_mean_power_mw: null,
-            affected_energy_mwh: null,
-            affected_quality_flags: undefined,
+            ...interval(6, null),
+            other_mean_power_mw: null,
+            other_energy_mwh: null,
         },
-        {
-            ...rows[1],
-            affected_mean_power_mw: 0.5,
-            affected_energy_mwh: 0.5,
-            affected_quality_flags: ["clipped"],
-        },
+        { ...interval(7, 0), other_mean_power_mw: 3, other_energy_mwh: 3 },
     ]);
+});
+
+test("a loss of a part of the plant has another figure without a full stop", () => {
+    expect(
+        forecastIntervals(dayOf([interval(7, 2)], undefined, [interval(7, 3)])),
+    ).toEqual([
+        { ...interval(7, 2), other_mean_power_mw: 3, other_energy_mwh: 3 },
+    ]);
+});
+
+test("hours with sun stay listed on a day a stop leaves at zero", () => {
+    const unstopped = [interval(6, 0), interval(7, 2), interval(8, 1)];
+    const stopped = unstopped.map((row) => ({
+        ...row,
+        mean_power_mw: 0,
+        energy_mwh: 0,
+    }));
+    expect(chartIntervals(stopped, unstopped)).toEqual(stopped.slice(1));
 });
 
 test("the file lists the hours that touch daylight, whatever they hold", () => {
@@ -181,8 +202,10 @@ test("failed update owns the displayed time even when showing as-issued, and pen
 test("unknown-impact single series keeps known full-stop zeros alongside unknown nulls and unaffected values", () => {
     const normal = [interval(7, 3), interval(8, 4), interval(11, 5)];
     const affected = [interval(7, 0), interval(8, 4), interval(11, null)];
-    const combined = scenarioIntervals(normal, affected);
-    const single = singleSeriesScenarioRows(chartIntervals(combined));
+    const single = chartIntervals(
+        forecastIntervals(dayOf(normal, affected)),
+        normal,
+    );
     expect(single.map((r) => [r.mean_power_mw, r.energy_mwh])).toEqual([
         [0, 0],
         [4, 4],
@@ -209,13 +232,15 @@ test("unknown-impact single series keeps known full-stop zeros alongside unknown
         ...[0, 15, 30, 45].map((m) => q(8, m, 2)),
         ...[0, 15, 30, 45].map((m) => q(9, m, null)),
     ];
-    const groups = singleSeriesScenarioGroups(
-        quarterHourGroups(scenarioIntervals(qNormal, qAffected), {
+    const groups = quarterHourGroups(
+        forecastIntervals(dayOf(qNormal, qAffected)),
+        {
             date: "2026-11-20",
             timezone: "UTC",
             start: "2026-11-20T00:00:00Z",
             end: "2026-11-21T00:00:00Z",
-        }),
+        },
+        qNormal,
     );
     expect(groups.map((g) => g.energy_mwh)).toEqual([0, 8, null]);
 });

@@ -321,5 +321,5 @@ def test_the_morning_mail_counts_tomorrow_whole_until_someone_says_it_still_stan
     assert process_notification(update.pk, update.preparation_deadline)
     second = str(mail.outbox[-1].body)
     assert "0.00 MWh" in second
-    assert "Includes the recorded full outage. Without it: 100.00 MWh." in second
+    assert "If the outage ends: 100.00 MWh" in second
     assert STILL_STOPPED not in second

@@ -4,20 +4,20 @@ import type { ForecastInterval as Interval } from "../forecast-intervals";
 import { scaleDecimal } from "@/lib/format/number";
 import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
-import { chartScale, type ScenarioNames } from "./model";
+import { chartScale } from "./model";
 
 export function ForecastChart({
     rows,
     outlined,
     quarter,
-    names,
+    otherName,
     time,
     timezone,
 }: {
     rows: Interval[];
     outlined?: boolean;
     quarter?: boolean;
-    names: ScenarioNames | null;
+    otherName: string | null;
     time: (value: string) => string;
     timezone: string;
 }) {
@@ -35,7 +35,7 @@ export function ForecastChart({
             0,
             ...rows.flatMap((row) => [
                 shown(row.energy_mwh),
-                names ? shown(row.affected_energy_mwh) : 0,
+                shown(row.other_energy_mwh),
             ]),
         ),
     );
@@ -48,15 +48,15 @@ export function ForecastChart({
             <div className="chart-title">
                 <strong>{title}</strong>
             </div>
-            {names && (
+            {otherName && (
                 <div className="chart-legend">
                     <span>
-                        <i className="affected" aria-hidden="true" />
-                        {names.with}
+                        <i className="shown" aria-hidden="true" />
+                        {t("forecast")}
                     </span>
                     <span>
-                        <i className="normal" aria-hidden="true" />
-                        {names.without}
+                        <i className="other" aria-hidden="true" />
+                        {otherName}
                     </span>
                 </div>
             )}
@@ -94,17 +94,16 @@ export function ForecastChart({
                                     Date.parse(row.end) - Date.parse(row.start),
                             }}
                             title={
-                                names
-                                    ? t("scenario_tooltip", {
+                                otherName
+                                    ? t("other_tooltip", {
                                           time: time(row.start),
-                                          without: names.without,
-                                          normal: format.hourly(
+                                          value: format.hourly(
                                               row.energy_mwh,
                                               units,
                                           ),
-                                          with: names.with,
-                                          affected: format.hourly(
-                                              row.affected_energy_mwh,
+                                          name: otherName,
+                                          other: format.hourly(
+                                              row.other_energy_mwh,
                                               units,
                                           ),
                                           unit,
@@ -119,15 +118,6 @@ export function ForecastChart({
                                       })
                             }
                         >
-                            {names && (
-                                <div
-                                    className="affected"
-                                    style={{
-                                        height: height(row.affected_energy_mwh),
-                                        background: "var(--blue-575)",
-                                    }}
-                                />
-                            )}
                             <div
                                 className={
                                     outlined && (row.energy_mwh ?? 0) > 0
@@ -136,6 +126,19 @@ export function ForecastChart({
                                 }
                                 style={{ height: height(row.energy_mwh) }}
                             />
+                            {otherName && (
+                                <div
+                                    className={
+                                        (row.other_energy_mwh ?? 0) >
+                                        (row.energy_mwh ?? 0)
+                                            ? "other higher"
+                                            : "other"
+                                    }
+                                    style={{
+                                        height: height(row.other_energy_mwh),
+                                    }}
+                                />
+                            )}
                         </div>
                     ))}
                 </div>

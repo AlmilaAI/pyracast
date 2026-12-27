@@ -856,7 +856,7 @@ def test_interval_helpers_and_caller_validation_stay_outside_damage_decoding(
     from pyracast.plants.comparison_figure import comparison_figure
     from pyracast.plants.intervals import require_forecast_interval, select_interval_payload
     from pyracast.plants.method_outlook import (
-        _current_issue,
+        issued_day,
         method_outlook,
         past_method_issue,
         retrospective_value,
@@ -889,7 +889,7 @@ def test_interval_helpers_and_caller_validation_stay_outside_damage_decoding(
     with pytest.raises(ValidationError):
         retrospective_value(issue, 30)
     with pytest.raises(ValidationError):
-        _current_issue(issue, 30)
+        issued_day(issue, None, 30)
     with pytest.raises(ValidationError):
         method_outlook(
             series_reads.plant,

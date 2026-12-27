@@ -48,14 +48,12 @@ function PlannedStop({ tr }: { tr: boolean }) {
             <strong>{tr ? "Saatlik üretim" : "Hourly production"} (MWh)</strong>
             <div className="chart-legend">
                 <span>
-                    <i className="affected" />
-                    {tr
-                        ? "Planlı tam kesinti dahil"
-                        : "With planned full outage"}
+                    <i className="shown" />
+                    {tr ? "Tahmin" : "Forecast"}
                 </span>
                 <span>
-                    <i className="normal" />
-                    {tr ? "Tam kesinti olmadan" : "Without full outage"}
+                    <i className="other" />
+                    {tr ? "Kesintisiz" : "Without an outage"}
                 </span>
             </div>
             <div
@@ -75,7 +73,10 @@ function PlannedStop({ tr }: { tr: boolean }) {
                                     (i === 6 || i === 7 ? 0 : value * 10) + "%",
                             }}
                         />
-                        <div style={{ height: value * 10 + "%" }} />
+                        <div
+                            className="other"
+                            style={{ height: value * 10 + "%" }}
+                        />
                     </div>
                 ))}
             </div>

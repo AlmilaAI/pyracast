@@ -15,6 +15,7 @@ from pyracast.notifications.report_notes import (
     NBSP,
     assumed_state_line,
     back_in_service_notes,
+    other_figure_name,
     stale_notice,
     unchecked_outages_line,
     update_status_line,
@@ -36,7 +37,12 @@ from pyracast.xlsx import (
 )
 
 if TYPE_CHECKING:
-    from pyracast.notifications.presentation import ForecastReport, ReportDay, ReportInterval
+    from pyracast.notifications.presentation import (
+        ForecastReport,
+        OtherDay,
+        ReportDay,
+        ReportInterval,
+    )
 
 
 def _notes(
@@ -93,12 +99,36 @@ def _zone_text(report: ForecastReport) -> str:
     return _("Times in %(offset)s") % {"offset": utc_offset(reference)}
 
 
-def _value_columns(report: ForecastReport, *, outage: bool) -> tuple[DocumentColumn, ...]:
-    unit = {"unit": report.display_units.energy}
-    columns = [DocumentColumn(_("Forecast (%(unit)s)") % unit)]
-    if outage:
-        columns.append(DocumentColumn(_("Without full outage (%(unit)s)") % unit))
-    return tuple(columns)
+def _value_columns(
+    report: ForecastReport, other: OtherDay | None, *, span: int
+) -> tuple[DocumentColumn, ...]:
+    unit = report.display_units.energy
+    forecast = _("Forecast (%(unit)s)") % {"unit": unit}
+    if other is None:
+        return (DocumentColumn(forecast, span=span),)
+    name = other_figure_name(other.assumption)
+    return DocumentColumn(forecast), DocumentColumn(f"{name} ({unit})")
+
+
+def _daily_block(
+    report: ForecastReport, days: Sequence[tuple[ReportDay, Figure]], *, span: int
+) -> DocumentBlock:
+    units = report.display_units
+
+    def total(value: float | None) -> CellValue:
+        return number(units.round_summary(value), decimals=units.summary_decimals)
+
+    other = next((item.other for item, _shown in days if item.other), None)
+    rows: list[tuple[CellValue, ...]] = [
+        (
+            day(item.day),
+            total(shown.value),
+            *([total(item.other.day.total if item.other else None)] if other else []),
+        )
+        for item, shown in days
+    ]
+    columns = (DocumentColumn(_("Date"), span=2), *_value_columns(report, other, span=span))
+    return DocumentBlock(columns=columns, rows=tuple(rows))
 
 
 def _daily_section(
@@ -106,26 +136,15 @@ def _daily_section(
     days: Sequence[ReportDay],
     figures: Sequence[Figure],
     *,
-    outage: bool,
+    span: int,
 ) -> DocumentSection:
-    units = report.display_units
-    rows: list[tuple[CellValue, ...]] = []
-    for item, shown in zip(days, figures, strict=True):
-        cells: list[CellValue] = [
-            day(item.day),
-            number(units.round_summary(shown.value), decimals=units.summary_decimals),
-        ]
-        if outage:
-            without = shown.without_outage if shown.outage == "included" else shown.value
-            cells.append(number(units.round_summary(without), decimals=units.summary_decimals))
-        rows.append(tuple(cells))
-    block = DocumentBlock(
-        columns=(DocumentColumn(_("Date"), span=2), *_value_columns(report, outage=outage)),
-        rows=tuple(rows),
-    )
+    shown = tuple(zip(days, figures, strict=True))
+    # One table, unless the two days ask different things of their outage.
+    names = {item.other.assumption for item in days if item.other}
+    tables = [shown] if len(names) < 2 else [(entry,) for entry in shown]
     return DocumentSection(
         heading=_("Daily totals"),
-        blocks=(block,),
+        blocks=tuple(_daily_block(report, table, span=span) for table in tables),
         notes=_notes(report, days, figures),
     )
 
@@ -135,15 +154,10 @@ def _interval_section(
     entries: Sequence[tuple[ReportDay, Figure, tuple[ReportInterval, ...]]],
     *,
     heading: str,
-    outage: bool,
+    span: int,
 ) -> DocumentSection:
     units = report.display_units
     zone = ZoneInfo(report.timezone)
-    columns = (
-        DocumentColumn(_("From")),
-        DocumentColumn(_("To")),
-        *_value_columns(report, outage=outage),
-    )
     blocks: list[DocumentBlock] = []
     for item, shown, intervals in entries:
         start, end = local_day_bounds(item.day, report.timezone)
@@ -158,10 +172,15 @@ def _interval_section(
                     decimals=units.hourly_decimals,
                 ),
             ]
-            if outage:
-                raw = units.round_hourly(slot.energy) if slot.complete else None
-                cells.append(number(raw, decimals=units.hourly_decimals))
+            if item.other:
+                energy = units.round_hourly(item.other.energy(slot))
+                cells.append(number(energy, decimals=units.hourly_decimals))
             rows.append(tuple(cells))
+        columns = (
+            DocumentColumn(_("From")),
+            DocumentColumn(_("To")),
+            *_value_columns(report, item.other, span=span),
+        )
         blocks.append(DocumentBlock(banner=day(item.day), columns=columns, rows=tuple(rows)))
     return DocumentSection(heading=heading, blocks=tuple(blocks))
 
@@ -170,13 +189,13 @@ def build_workbook(report: ForecastReport) -> bytes:
     require_forecast_interval(report.resolution_minutes)
     ordered_days = tuple(reversed(report.mailed_days))
     figures = [figure(item) for item in ordered_days]
-    outage = any(shown.outage == "included" for shown in figures)
+    span = 2 if any(item.other for item in ordered_days) else 1
     hourly_entries = [
         (item, shown, item.intervals) for item, shown in zip(ordered_days, figures, strict=True)
     ]
     sections = [
-        _daily_section(report, ordered_days, figures, outage=outage),
-        _interval_section(report, hourly_entries, heading=_("Hourly values"), outage=outage),
+        _daily_section(report, ordered_days, figures, span=span),
+        _interval_section(report, hourly_entries, heading=_("Hourly values"), span=span),
     ]
     quarter_entries = [
         (item, shown, item.listed_quarters)
@@ -189,7 +208,7 @@ def build_workbook(report: ForecastReport) -> bytes:
                 report,
                 quarter_entries,
                 heading=_("15-minute values"),
-                outage=outage,
+                span=span,
             )
         )
     sheet = DocumentSheet(

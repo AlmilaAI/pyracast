@@ -156,7 +156,7 @@ def test_the_email_leaves_as_issued_without_touching_the_outage_tables(
     (message,) = mail.outbox
     body = str(message.body)
     assert UNCHECKED["en"] in body
-    assert ("Includes the recorded full outage. Without it: 100.00 MWh." in body) is stopped
+    assert ("If the outage ends: 100.00 MWh" in body) is stopped
     assert (" 0.00 MWh" in body) is stopped
     assert _outages_recorded_for_tomorrow() == issued_with
     assert _unchecked_mails(at("12:30")) == 0

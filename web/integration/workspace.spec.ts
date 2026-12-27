@@ -285,24 +285,22 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page
             .locator(".day-total")
-            .getByText("Without full outage", { exact: true }),
+            .getByText("If the outage ends", { exact: true }),
     ).toBeVisible();
     await expect(
-        page
-            .locator(".day-total")
-            .getByText("With full outage", { exact: true }),
+        page.locator(".day-total").getByText("Forecast", { exact: true }),
     ).toBeVisible();
     await expectShownTotal(
         page
             .locator(".day-total")
-            .filter({ hasText: /^Without full outage/ })
+            .filter({ hasText: /^If the outage ends/ })
             .locator("strong"),
         hourlyDaylight.energy_mwh,
     );
     await expect(
         page
             .locator(".day-total")
-            .filter({ hasText: /^With full outage/ })
+            .filter({ hasText: /^Forecast/ })
             .locator("strong"),
     ).toHaveText("0.00 MWh");
     const outageDownload = page.waitForEvent("download");
@@ -313,11 +311,9 @@ test("a customer manages one plant site through the real API", async ({
     const outageRows = await downloadedRecords(await outageDownload);
     expect(outageRows).toHaveLength(fileHours);
     expect(
-        outageRows.some((row) => Number(row["Without full outage (MWh)"]) > 0),
+        outageRows.some((row) => Number(row["If the outage ends (MWh)"]) > 0),
     ).toBe(true);
-    expect(outageRows.every((row) => row["With full outage (MWh)"] === 0)).toBe(
-        true,
-    );
+    expect(outageRows.every((row) => row["Forecast (MWh)"] === 0)).toBe(true);
     await page.screenshot({
         path: testInfo.outputPath("plant-outage-comparison-desktop.png"),
         fullPage: true,
@@ -395,7 +391,7 @@ test("a customer manages one plant site through the real API", async ({
     await expect(
         page
             .locator(".day-total")
-            .getByText("With full outage", { exact: true }),
+            .getByText("If the outage ends", { exact: true }),
     ).toHaveCount(0);
     await expectDaylightForecastFile();
     await page

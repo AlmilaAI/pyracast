@@ -161,6 +161,12 @@ def _forecast_context(
                 "normal": _hourly_payload(tomorrow, [0.0, 51.2345, 84.5674, 0.0]),
                 "outage": outage,
                 "outage_status": "estimated" if outage is not None else None,
+                "other": {
+                    "assumption": "no_outage",
+                    "result": _hourly_payload(tomorrow, [0.0, 51.2345, 84.5674, 0.0]),
+                }
+                if outage is not None
+                else None,
             },
         ],
     }
@@ -558,7 +564,7 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
             return (bounded,) if bounded.overlaps(start, end) else ()
 
         monkeypatch.setattr("pyracast.notifications.report_data.overlay_records", bounded_overlays)
-        monkeypatch.setattr("pyracast.plants.method_outlook.overlay_records", bounded_overlays)
+        monkeypatch.setattr("pyracast.plants.history.overlay_records", bounded_overlays)
     elif case == "full_stop_overlay":
         monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=10))
         save_incident(
@@ -642,9 +648,9 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
         assert expected_rows == expected_bounded
         total_with_stop = "105.00 MWh" if language == "en" else "105,00 MWh"
         note_without_stop = (
-            "Includes the planned full outage. Without it: 140.00 MWh."
+            "Includes the planned full outage.\nWithout an outage: 140.00 MWh"
             if language == "en"
-            else "Planl\u0131 tam kesinti dahil. Tam kesinti olmasayd\u0131: 140,00 MWh."
+            else "Planl\u0131 tam kesinti dahil.\nKesintisiz: 140,00 MWh"
         )
         body_text = str(message.body)
         assert total_with_stop in body_text
@@ -697,9 +703,7 @@ def test_kept_stop_figures_stale_notice_late_line_and_hourly_precision(language:
     # Day totals keep 2 decimals (summary_decimals); stop-included figure comes first.
     with_stop = "110.18 MWh" if language == "en" else "110,18 MWh"
     without_stop_note = (
-        "Includes the recorded full outage. Without it: 135.80 MWh."
-        if language == "en"
-        else "Kay\u0131tl\u0131 tam kesinti dahil. Tam kesinti olmasayd\u0131: 135,80 MWh."
+        "Without an outage: 135.80 MWh" if language == "en" else "Kesintisiz: 135,80 MWh"
     )
     today_total = "120.55 MWh" if language == "en" else "120,55 MWh"
     # Hourly rows use hourly_decimals (3 decimals for licensed >= 10 MWp) with in-force stop values.
@@ -732,7 +736,7 @@ def test_kept_stop_figures_stale_notice_late_line_and_hourly_precision(language:
     book = load_workbook(BytesIO(b64decode(rendered["attachment_base64"])))
     sheet = book.worksheets[0]
     assert (sheet["C7"].value, sheet["D7"].value) == (110.18, 135.8)
-    assert (sheet["C8"].value, sheet["D8"].value) == (120.55, 120.55)
+    assert (sheet["C8"].value, sheet["D8"].value) == (120.55, None)
     assert (sheet["C7"].number_format, sheet["D7"].number_format) == ("#,##0.00", "#,##0.00")
     rows = list(sheet.iter_rows(values_only=True))
     hourly_idx = next(

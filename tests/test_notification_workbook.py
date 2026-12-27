@@ -205,12 +205,12 @@ def test_a_calculated_full_outage_adds_the_figure_without_it_and_says_so() -> No
     assert daily_columns == [
         "Date",
         "Forecast (MWh)",
-        "Without full outage (MWh)",
+        "Without an outage (MWh)",
     ]
     tomorrow_totals = [sheet.cell(7, column).value for column in (3, 4)]
     assert tomorrow_totals == [4.25, 12.5]
     today_totals = [sheet.cell(8, column).value for column in (3, 4)]
-    assert today_totals == [12.5, 12.5]
+    assert today_totals == [12.5, None]
     assert sheet["A9"].value == "The Forecast column includes the recorded full outage."
     hourly_heading = [sheet.cell(row, 1).value for row in (10, 11)]
     assert hourly_heading == [None, "Hourly values"]
@@ -220,7 +220,7 @@ def test_a_calculated_full_outage_adds_the_figure_without_it_and_says_so() -> No
         "From",
         "To",
         "Forecast (MWh)",
-        "Without full outage (MWh)",
+        "Without an outage (MWh)",
     ]
     forecast = [sheet.cell(row, 3).value for row in (15, 16)]
     assert forecast == [1.0, None]
@@ -819,6 +819,9 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
                     "normal": second_normal,
                     "outage": second_outage,
                     "outage_status": "estimated" if second_outage else None,
+                    "other": {"assumption": "outage_over", "result": second_normal}
+                    if second_outage
+                    else None,
                 },
             ],
         }

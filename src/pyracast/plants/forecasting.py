@@ -220,6 +220,7 @@ def missing_forecast(plant: Plant, target_date: date, now: datetime) -> dict[str
         else "configuration_unavailable",
         "result": None,
         "outage_scenario": None,
+        "other_figure": None,
         "provisional_record_days": None,
         "issue": None,
         "selection": None,

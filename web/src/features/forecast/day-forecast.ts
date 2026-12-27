@@ -10,8 +10,8 @@ import {
     dayFigure,
     daylightIntervals,
     displayedForecastVersion,
-    scenarioIntervals,
-    shownDay,
+    forecastIntervals,
+    forecastResult,
 } from "./panel/model";
 
 export type DayTotal =
@@ -21,11 +21,9 @@ export type DayTotal =
 
 /** The figure that stands first on the Forecast page, recorded outages included. */
 export function dayTotal(forecast: Forecast): DayTotal {
-    const day = shownDay(forecast);
-    if (day.kind !== "issued") return { kind: "none" };
-    const { energy } = dayFigure(
-        forecast.outage_scenario?.result ?? day.result,
-    );
+    const result = forecastResult(forecast);
+    if (!result) return { kind: "none" };
+    const { energy } = dayFigure(result);
     return energy == null ? { kind: "incomplete" } : { kind: "total", energy };
 }
 
@@ -49,13 +47,13 @@ export function forecastHours(
     forecast: Forecast,
     includeEmptyHours = false,
 ): HourEnergy[] {
-    const { result, outage_scenario: scenario } = forecast;
+    const { result } = forecast;
     if (!result) return [];
-    const rows = scenarioIntervals(
-        result.intervals ?? [],
-        scenario ? (scenario.result.intervals ?? []) : null,
-    );
+    const rows = forecastIntervals(forecast);
     type Row = (typeof rows)[number];
+    const unstopped = new Map(
+        (result.intervals ?? []).map((row) => [row.start, row.energy_mwh]),
+    );
     const sunlit = new Set(daylightIntervals(rows, result.daylight));
     const startOf = (row: Row) => Date.parse(row.start);
     const [dayStartMs, dayEndMs] = localDayBoundsMs(
@@ -75,14 +73,11 @@ export function forecastHours(
                 valueOf: (row) => valueOf(row) ?? null,
                 sum: (values) => values.reduce((all, value) => all + value, 0),
             }).total;
-        const withoutOutage = total((row) => row.energy_mwh);
         return {
             start: new Date(hour.startMs).toISOString(),
             end: new Date(hour.endMs).toISOString(),
-            energy_mwh: scenario
-                ? total((row) => row.affected_energy_mwh)
-                : withoutOutage,
-            without_outage_mwh: withoutOutage,
+            energy_mwh: total((row) => row.energy_mwh),
+            without_outage_mwh: total((row) => unstopped.get(row.start)),
             sunlit: hour.rows.some((row) => sunlit.has(row)),
         };
     });

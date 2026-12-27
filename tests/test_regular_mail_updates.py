@@ -1230,7 +1230,7 @@ def test_post_marker_retry_rebuilds_cosmetic_edit_preserves_bytes_and_crash_reco
     (sent_msg,) = OpeningBackend.sent
     # Normal: 70*2*1.3 = 182.00 MWh; ongoing full stop zeroes tomorrow -> 0.00 MWh with outage
     assert "0.00 MWh" in str(sent_msg.body)
-    assert "Without it: 182.00 MWh." in str(sent_msg.body)
+    assert ": 182.00 MWh" in str(sent_msg.body)
 
 
 # ---------------------------------------------------------------------------

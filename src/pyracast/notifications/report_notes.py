@@ -6,6 +6,7 @@ from django.utils.translation import ngettext, pgettext
 
 from pyracast.errors import CONTACT_EMAIL
 from pyracast.method_forecasts.assumed_state import AssumedState
+from pyracast.method_forecasts.other_figure import Assumption
 from pyracast.notifications.formats import (
     assumed_day,
     day_text,
@@ -119,6 +120,14 @@ def back_in_service_notes(report: ForecastReport) -> list[str]:
         }
         notes.append(f"{day_text(local.date())}: {line}")
     return notes
+
+
+def other_figure_name(assumption: Assumption) -> str:
+    return {
+        Assumption.OUTAGE_OVER: _("If the outage ends"),
+        Assumption.OUTAGE_GOES_ON: _("If the outage goes on"),
+        Assumption.NO_OUTAGE: _("Without an outage"),
+    }[assumption]
 
 
 def unchecked_outages_line(report: ForecastReport) -> str:

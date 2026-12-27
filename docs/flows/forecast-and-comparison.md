@@ -30,7 +30,12 @@
 - Committed `MethodIssueVersion` rows apply once coherent (past plan days take the latest before 15:30); full and
   unknown-effect outages overlay at read time, while `as_issued=true` returns the immutable `MethodIssue` and
   frozen scenario. Past days show an as-of toggle only if figures change. Forecast keeps one series for
-  unknown-effect outages and leads full-outage pairs with the stop-included figure.
+  unknown-effect outages.
+- Beside the forecast of a day that an outage touches stands at most one other figure, the same on the page, in the
+  mail and in the files (`src/pyracast/method_forecasts/other_figure.py`): “If the outage ends” while one without an
+  end runs, else “If the outage goes on” where a running one is to end by the end of that day, else “Without an
+  outage”. The first and second change only the running outages; plans stay in both figures. Equal figures show
+  once, and a failure leaves only the other figure out. Saved days name full outages only.
 - Pinned revisions record in-service stations and panel capacity before full outages, with the uninterrupted
   start date when covered (with losses only if all open losses began that day); Forecast shows it only during a
   loss and omits the basis line.

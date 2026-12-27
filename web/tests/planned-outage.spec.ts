@@ -329,19 +329,9 @@ test("a viewer proposes one planned interval", async ({ page }) => {
     expect(proposals.direct).toEqual([]);
 });
 
-for (const [language, without, included, unknown] of [
-    [
-        "en",
-        "Without full outage",
-        "With planned full outage",
-        "Outage impact is unknown.",
-    ],
-    [
-        "tr",
-        "Tam kesinti olmadan",
-        "Planlı tam kesinti dahil",
-        "Kesintinin üretime etkisi bilinmiyor.",
-    ],
+for (const [language, shown, without, unknown] of [
+    ["en", "Forecast", "Without an outage", "Outage impact is unknown."],
+    ["tr", "Tahmin", "Kesintisiz", "Kesintinin üretime etkisi bilinmiyor."],
 ] as const) {
     test(`the forecast names a planned outage beside the day without it and a loss of unknown effect (${language})`, async ({
         page,
@@ -361,10 +351,14 @@ for (const [language, without, included, unknown] of [
                     ],
                     result: forecast.result,
                 },
+                other_figure: {
+                    assumption: "no_outage",
+                    result: forecast.result,
+                },
             };
         });
         await openPlant(page);
-        for (const name of [without, included])
+        for (const name of [shown, without])
             await expect(
                 page.locator(".day-total").getByText(name, { exact: true }),
             ).toBeVisible();

@@ -30,8 +30,6 @@ import {
     summaryTotals,
     unknownScenarioIncident,
     type ForecastResult,
-    type OutageScenario,
-    type ScenarioNames,
 } from "./model";
 
 export function ForecastHeading({
@@ -76,8 +74,7 @@ export function ForecastSummary({
     readFailed = false,
     productionFromFiles = false,
     result,
-    scenario,
-    names,
+    otherName,
     rows,
     pastDay,
     onToggleAsIssued,
@@ -88,8 +85,7 @@ export function ForecastSummary({
     readFailed?: boolean;
     productionFromFiles?: boolean;
     result: ForecastResult;
-    scenario: OutageScenario | null;
-    names: ScenarioNames | null;
+    otherName: string | null;
     rows: Interval[];
     pastDay?: PastDayComparison;
     onToggleAsIssued?: () => void;
@@ -101,7 +97,9 @@ export function ForecastSummary({
     const plant = useExportPlant();
     const { manage } = useWorkspaceCapabilities();
     const figure = dayFigure(result);
-    const affected = dayFigure(scenario?.result);
+    const scenario = forecast.outage_scenario ?? null;
+    const other = forecast.other_figure ?? null;
+    const otherFigure = dayFigure(other?.result);
     const today = plantDay(plant.timezone);
     const isPast = forecast.date < today;
     const showCopyPlan =
@@ -178,10 +176,8 @@ export function ForecastSummary({
     }
     const { totals, labelled, notice } = summaryTotals({
         figure,
-        affected,
-        scenario,
-        names,
-        estimatedLabel: t("estimated_energy"),
+        label: t(otherName ? "forecast" : "estimated_energy"),
+        other: otherName ? { figure: otherFigure, label: otherName } : null,
         pastDay,
     });
     const unknown = unknownScenarioIncident(scenario);
@@ -207,7 +203,7 @@ export function ForecastSummary({
                             disabled={exportsWaiting}
                             build={() =>
                                 forecastExport(plant, forecast.date, rows, {
-                                    scenario: scenario?.status ?? null,
+                                    other: other?.assumption ?? null,
                                     madeAt:
                                         shownUpdateTime(forecast) ??
                                         shownForecastTime(forecast),
@@ -216,8 +212,8 @@ export function ForecastSummary({
                                         result.resolution_minutes,
                                     complete: !figure.partial,
                                     dayTotalMwh: figure.energy,
-                                    affectedComplete: !affected.partial,
-                                    affectedDayTotalMwh: affected.energy,
+                                    otherComplete: !otherFigure.partial,
+                                    otherDayTotalMwh: otherFigure.energy,
                                 })
                             }
                         />
@@ -369,7 +365,9 @@ export function ForecastSummary({
                     )}
                 </Notice>
             )}
-            <DayFigureNotice {...notice} />
+            {scenario?.status !== "unknown_impact" && (
+                <DayFigureNotice {...notice} />
+            )}
         </>
     );
 }
