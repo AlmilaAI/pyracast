@@ -243,7 +243,7 @@ def _daily_plan_not_ready(job: OfficialScheduleJob, now: datetime, error: EpiasE
 
 
 def _had_no_unit(job: OfficialScheduleJob, now: datetime, error: Exception | None) -> bool:
-    """The plant was in no organization yet, so a past day can have no plan.
+    """A unit in no organization on a past day has no plan, though the plant's own list names it.
 
     Today's list may still change, so there it stays a failure.
     """

@@ -73,8 +73,6 @@
 - A past month comes in one answer (`src/pyracast/metering/plan_months.py`), each day keeping its
   own identity proof and edition. The month counts only while it repeats every held day; days it
   lacks and retries are asked alone.
-- The plant's unit list (PMS) can name a unit on a date when no organization listed it yet. A past
-  day on which none of the plant's units is listed has no plan.
 - EPİAŞ names no revision, so several
   units or pages give no KGÜP total; withheld
   receipts allow rechecks. A stored day takes a newer
