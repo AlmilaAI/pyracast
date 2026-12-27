@@ -1,4 +1,4 @@
-import { reasonFor } from "./support/workspace";
+import { reasonFor, previewDirections } from "./support/workspace";
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
 import { expect, test, type Page } from "./support/test";
@@ -275,9 +275,11 @@ function buildMockPreview(body: PreviewPayload) {
         timezone: "Europe/Istanbul",
         measurement_basis,
         measurement_basis_source: "assumed",
+        directions: previewDirections,
         arrays,
         inverter_capacity_mw,
         inverter_capacity_source,
+        assumed_inverter_capacity_mw: isOwnSite ? permitted : null,
         export_limit_mw,
         seller,
         seller_source,
@@ -4721,3 +4723,319 @@ for (const language of ["en", "tr"] as const) {
         await expect(sellerRow.locator(".assumed-badge")).toBeVisible();
     });
 }
+
+test("review sends the preview's south-east azimuth", async ({ page }) => {
+    const calls = await setupRegistrationMock(page);
+    await page.route("**/api/tenants/1/sites/preview/", (route) =>
+        route.fulfill({
+            json: {
+                ...buildMockPreview(route.request().postDataJSON()),
+                directions: previewDirections.map((item) =>
+                    item.direction === "south_east"
+                        ? { ...item, azimuth: 138 }
+                        : item,
+                ),
+            },
+        }),
+    );
+    await openReview(page, /^Several directions$/);
+    await page.getByRole("button", { name: "Set direction" }).click();
+    await page
+        .locator('select[name="override_direction"]')
+        .selectOption("south_east");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("On a roof · South-east")).toBeVisible();
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect
+        .poll(() => calls.createdPayloads[0]?.array_overrides)
+        .toEqual([{ position: 1, azimuth: 138 }]);
+});
+
+test("tracker details omit ground coverage and axis absent from the preview", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await openReview(page, /^South$/);
+    await page.route("**/api/tenants/1/sites/preview/", (route) => {
+        const preview = buildMockPreview(route.request().postDataJSON());
+        return route.fulfill({
+            json: {
+                ...preview,
+                arrays: preview.arrays.map((array) => ({
+                    ...array,
+                    gcr: null,
+                    axis_azimuth: null,
+                })),
+            },
+        });
+    });
+    await page
+        .getByRole("button", { name: "Change: How is the plant built?" })
+        .click();
+    await page.getByLabel(/On land, sun-tracking/).check();
+    await page.getByRole("button", { name: "Continue" }).click();
+    await page.getByText("Technical assumptions").click();
+    const details = page.locator(".review-assumptions-list");
+    await expect(details).toContainText("55°");
+    await expect(details).not.toContainText(/Ground coverage ratio|Axis:/);
+});
+
+test("found plant details show the preview's measurement point", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await page.route("**/api/tenants/1/registered-plants/?*", (route) =>
+        route.fulfill({
+            json: {
+                plants: [
+                    {
+                        name: "RIDGE GES",
+                        code: "40W0000000123055",
+                        known_facts: {
+                            name: "Ridge GES",
+                            province: "Sivas",
+                            latitude: 39.0938,
+                            longitude: 37.3327,
+                            mount_card: "ground_fixed",
+                            direction: "south",
+                            dc_capacity_mw: 10.9,
+                            permitted_power_mw: 9,
+                            production_start: "2018-08-01",
+                            site_equipment: "none",
+                            seller: "aggregator",
+                            scheme: "yekdem",
+                            scheme_ends_on: "2028-12-31",
+                        },
+                    },
+                ],
+                more: false,
+                list_held: true,
+            },
+        }),
+    );
+    await page.route("**/api/tenants/1/sites/preview/", (route) =>
+        route.fulfill({
+            json: {
+                ...buildMockPreview(route.request().postDataJSON()),
+                measurement_basis: "ac_generation",
+            },
+        }),
+    );
+    await page.goto("/app/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await page
+        .getByRole("searchbox", { name: "Plant name or EIC code" })
+        .fill("Ridge");
+    await page.getByRole("button", { name: /Ridge GES/ }).click();
+    await page.getByText("Technical assumptions").click();
+    await expect(page.locator(".review-technical-body")).toContainText(
+        "Inverter output",
+    );
+});
+
+async function openManualRegistration(page: Page) {
+    const next = page.getByRole("button", { name: "Continue" });
+    const manual = page.getByRole("button", {
+        name: "My plant is not listed or has no licence",
+    });
+    const latitude = page.getByLabel("Latitude (°)");
+    const longitude = page.getByLabel("Longitude (°)");
+    const name = page.getByLabel("Plant name", { exact: true });
+    await page.goto("/app/w/1/");
+    await page.getByRole("button", { name: "Add plant" }).click();
+    await manual.click();
+    await expect(name).toBeVisible();
+    return { latitude, longitude, name, next };
+}
+
+test("a refused location keeps every typed value", async ({ page }) => {
+    await setupRegistrationMock(page);
+    const { latitude, longitude, name, next } =
+        await openManualRegistration(page);
+    await latitude.fill("38.5000");
+    await longitude.fill("32.5000");
+    await name.fill("First Ridge");
+    await page.route(
+        "**/api/tenants/1/sites/location-check/",
+        (route) =>
+            route.fulfill({
+                status: 400,
+                json: errorBody(
+                    "invalid_request",
+                    "Check the highlighted values.",
+                    { fields: { latitude: "Location refused." } },
+                ),
+            }),
+        { times: 1 },
+    );
+    await next.click();
+    await expect(page.getByText("Location refused.")).toBeVisible();
+    await expect(latitude).toBeFocused();
+    await expect(latitude).toHaveValue("38.5000");
+    await expect(longitude).toHaveValue("32.5000");
+    await expect(name).toHaveValue("First Ridge");
+});
+
+for (const [index, stepName] of [
+    "where",
+    "mount",
+    "licence",
+    "size",
+    "review",
+].entries()) {
+    test(`reloading registration on ${stepName} keeps the step and all answers`, async ({
+        page,
+    }) => {
+        const calls = await setupRegistrationMock(page);
+        const { latitude, longitude, name, next } =
+            await openManualRegistration(page);
+        async function resume(step: number) {
+            if (step !== index + 1) return;
+            await expect(page.getByText(`Step ${step} of 5`)).toBeVisible();
+            await page.reload();
+            await expect(
+                page.getByText("You started adding a plant: First Ridge."),
+            ).toBeVisible();
+            await next.click();
+            await expect(page.getByText(`Step ${step} of 5`)).toBeVisible();
+        }
+        await latitude.fill("38.5000");
+        await longitude.fill("32.5000");
+        await name.fill("First Ridge");
+        await resume(1);
+        await expect(latitude).toHaveValue("38.5000");
+        await expect(longitude).toHaveValue("32.5000");
+        await expect(name).toHaveValue("First Ridge");
+        await next.click();
+        const roof = page.getByLabel(/On a roof/);
+        const south = page.getByLabel(/^South$/);
+        await roof.check();
+        await south.check();
+        await resume(2);
+        await expect(roof).toBeChecked();
+        await expect(south).toBeChecked();
+        await next.click();
+        const licence = page.getByLabel(
+            /Unlicensed, all its energy goes to the grid/,
+        );
+        await licence.check();
+        await resume(3);
+        await expect(licence).toBeChecked();
+        await next.click();
+        const panels = page.getByLabel("Panel power (DC)");
+        const enter = page.getByLabel("Enter power (kW)");
+        const permitted = page.locator('input[name="permitted_power_text"]');
+        const start = page.getByLabel("When did the plant start producing?");
+        await panels.fill("510");
+        await enter.check();
+        await permitted.fill("430");
+        await start.fill("2025-10-01");
+        await resume(4);
+        await expect(panels).toHaveValue("510");
+        await expect(enter).toBeChecked();
+        await expect(permitted).toHaveValue("430");
+        await expect(start).toHaveValue("2025-10-01");
+        await next.click();
+        await resume(5);
+        await page.getByRole("button", { name: "Send for approval" }).click();
+        await expect(page).toHaveURL(/\/plants\/\d+\//);
+        expect(calls.createdPayloads).toEqual([
+            {
+                name: "First Ridge",
+                latitude: 38.5,
+                longitude: 32.5,
+                mount_card: "roof",
+                direction: "south",
+                licence_choice: "unlicensed_all_grid",
+                dc_capacity_mw: 0.51,
+                permitted_power_mw: 0.43,
+                production_start: "2025-10-01",
+                site_equipment: "none",
+            },
+        ]);
+        expect(calls.locationChecks).toBe(1);
+    });
+}
+
+test("a second plant after sending starts empty", async ({ page }) => {
+    await setupRegistrationMock(page);
+    await openReview(page, /^South$/);
+    await page.getByRole("button", { name: "Send for approval" }).click();
+    await expect(page).toHaveURL(/\/plants\/\d+\//);
+    const { latitude, longitude, name, next } =
+        await openManualRegistration(page);
+    await expect(name).toHaveValue("");
+    await expect(latitude).toHaveValue("");
+    await expect(longitude).toHaveValue("");
+    await name.fill("Second Ridge");
+    await latitude.fill("39");
+    await longitude.fill("33");
+    await next.click();
+    const roof = page.getByLabel(/On a roof/);
+    await expect(roof).toBeVisible();
+    await expect(page.locator('input[name="mount_card"]:checked')).toHaveCount(
+        0,
+    );
+    await roof.check();
+    const south = page.getByLabel(/^South$/);
+    await expect(south).not.toBeChecked();
+    await south.check();
+    await next.click();
+    const licence = page.getByLabel(
+        /Unlicensed, all its energy goes to the grid/,
+    );
+    await expect(licence).not.toBeChecked();
+    await licence.check();
+    await next.click();
+    const panels = page.getByLabel("Panel power (DC)");
+    const enter = page.getByLabel("Enter power (kW)");
+    const start = page.getByLabel("When did the plant start producing?");
+    await expect(panels).toHaveValue("");
+    await expect(enter).not.toBeChecked();
+    await expect(start).toHaveValue("");
+});
+
+test("a slow preview arriving after a return to review leaves the newest answer", async ({
+    page,
+}) => {
+    await setupRegistrationMock(page);
+    await openReview(page, /^South$/);
+    const back = page.getByRole("button", { name: "Back", exact: true });
+    const next = page.getByRole("button", { name: "Continue" });
+    const release = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    let requests = 0;
+    await page.route("**/api/tenants/1/sites/preview/", async (route) => {
+        requests++;
+        const body = route.request().postDataJSON() as PreviewPayload;
+        if (body.dc_capacity_mw === 0.6) {
+            started.resolve();
+            await release.promise;
+        }
+        return route.fulfill({
+            json: {
+                ...buildMockPreview(body),
+                inverter_capacity_mw: body.dc_capacity_mw,
+                inverter_capacity_source: "assumed",
+            },
+        });
+    });
+    await back.click();
+    await page.getByLabel("Panel power (DC)").fill("600");
+    await next.click();
+    await started.promise;
+    await back.click();
+    await page.getByLabel("Panel power (DC)").fill("700");
+    await next.click();
+    const newest = page.getByText("700\u00a0kW AC");
+    await expect(newest).toBeVisible();
+    const late = page.waitForResponse("**/api/tenants/1/sites/preview/");
+    release.resolve();
+    await (await late).finished();
+    await page.getByText("Technical assumptions").click();
+    await expect(newest).toBeVisible();
+    await expect(
+        page.getByRole("button", { name: "Send for approval" }),
+    ).toBeEnabled();
+    expect(requests).toBe(2);
+});

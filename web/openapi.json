@@ -12611,6 +12611,19 @@
                 "type": "string",
                 "description": "* `south` - South\n* `south_east` - South-east\n* `south_west` - South-west\n* `east` - East\n* `west` - West\n* `north_east` - North-east\n* `north_west` - North-west\n* `north` - North\n* `east_west` - East and west (both)\n* `several_directions` - Several directions\n* `not_sure` - Not sure"
             },
+            "PanelDirectionOutput": {
+                "type": "object",
+                "properties": {
+                    "direction": {
+                        "$ref": "#/components/schemas/PanelDirectionEnum"
+                    },
+                    "azimuth": {
+                        "type": "number",
+                        "format": "double"
+                    }
+                },
+                "required": ["azimuth", "direction"]
+            },
             "PerformanceDay": {
                 "type": "object",
                 "properties": {
@@ -15610,6 +15623,12 @@
                     "measurement_basis_source": {
                         "$ref": "#/components/schemas/ValueSourceEnum"
                     },
+                    "directions": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PanelDirectionOutput"
+                        }
+                    },
                     "arrays": {
                         "type": "array",
                         "items": {
@@ -15631,6 +15650,11 @@
                                 "$ref": "#/components/schemas/NullEnum"
                             }
                         ]
+                    },
+                    "assumed_inverter_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
                     },
                     "export_limit_mw": {
                         "type": "number",
@@ -15686,6 +15710,8 @@
                 },
                 "required": [
                     "arrays",
+                    "assumed_inverter_capacity_mw",
+                    "directions",
                     "export_limit_mw",
                     "forecast_reasons",
                     "grid_level",

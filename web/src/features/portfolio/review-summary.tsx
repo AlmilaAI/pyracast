@@ -23,6 +23,11 @@ import {
     sufficientFileRequest,
     type ForecastReason,
 } from "@/features/plant/forecast-notice";
+import type { PreviewState } from "./registration-state";
+import {
+    measurementPointKey,
+    useTechnicalAssumptions,
+} from "./technical-assumptions";
 import { decimalValue } from "./decimal";
 import { normalizeEic } from "@/lib/eic";
 import {
@@ -53,52 +58,7 @@ const UNLICENSED_ASSUMED_ROWS = REGISTRATION_ASSUMED_ROW_ORDER.filter(
 type PreviewOutput = components["schemas"]["RegistrationPreviewOutput"];
 type PreviewArray = components["schemas"]["CapacityArrayOutput"];
 
-export type PreviewState =
-    | { kind: "idle" }
-    | { kind: "loading"; previous?: PreviewOutput }
-    | { kind: "error"; error: unknown; previous?: PreviewOutput }
-    | { kind: "ready"; key: string; data: PreviewOutput };
-
-type CompassWord =
-    | "south"
-    | "south_east"
-    | "south_west"
-    | "east"
-    | "west"
-    | "north_east"
-    | "north_west"
-    | "north";
-
-const COMPASS_AZIMUTH: Record<CompassWord, number> = {
-    south: 180,
-    south_east: 135,
-    south_west: 225,
-    east: 90,
-    west: 270,
-    north_east: 45,
-    north_west: 315,
-    north: 0,
-};
-
-const COMPASS_OPTIONS: readonly CompassWord[] = [
-    "south",
-    "south_east",
-    "south_west",
-    "east",
-    "west",
-    "north_east",
-    "north_west",
-    "north",
-];
-
-function azimuthToCompassWord(azimuth: number | null): CompassWord {
-    if (azimuth === null) return "south";
-    const normalized = ((Math.round(azimuth) % 360) + 360) % 360;
-    const match = COMPASS_OPTIONS.find(
-        (word) => COMPASS_AZIMUTH[word] === normalized,
-    );
-    return match ?? "south";
-}
+type Direction = PreviewOutput["directions"][number];
 
 function InlineNumberEditor({
     ref,
@@ -186,7 +146,7 @@ function InlineNumberEditor({
 
 type OpenEditor = (
     | { kind: "tilt"; position: number; text: string }
-    | { kind: "direction"; position: number; word: CompassWord }
+    | { kind: "direction"; position: number; choice: Direction }
     | { kind: "share"; firstPercent: string }
     | { kind: "inverter"; text: string }
 ) & { edited?: true; error?: string; refusals?: number };
@@ -227,7 +187,7 @@ function editedOverrides(
         }
         case "direction":
             return withOverride(overrides, editor.position, {
-                azimuth: COMPASS_AZIMUTH[editor.word],
+                azimuth: editor.choice.azimuth,
             });
         case "share": {
             const percent = decimalValue(editor.firstPercent);
@@ -427,12 +387,7 @@ export function ReviewSummary({
 
     const openDirectionFromNotice = (array: PreviewArray) => {
         const pendingAz = pendingOverrideFor(array.position)?.azimuth;
-        const opened = openEditor({
-            kind: "direction",
-            position: array.position,
-            word: azimuthToCompassWord(pendingAz ?? array.azimuth),
-        });
-        if (!opened) return;
+        if (!openDirection(array.position, pendingAz ?? array.azimuth)) return;
         directionRowRef.current?.scrollIntoView({
             behavior: "smooth",
             block: "center",
@@ -455,12 +410,24 @@ export function ReviewSummary({
     );
     const powerQuestionLabel = rowLabels.permitted_power;
 
-    const shownData =
-        preview.kind === "ready"
-            ? preview.data
-            : preview.kind === "loading" || preview.kind === "error"
-              ? preview.previous
-              : undefined;
+    const shownData = preview.data;
+    const technicalAssumptions = useTechnicalAssumptions(shownData?.arrays[0]);
+    const directions = shownData?.directions ?? [];
+    function directionAt(azimuth: number | null) {
+        return (
+            directions.find((option) => option.azimuth === azimuth) ??
+            directions[0]
+        );
+    }
+    function directionName(azimuth: number | null) {
+        return directionTitle(directionAt(azimuth)?.direction ?? "");
+    }
+    function openDirection(position: number, azimuth: number | null): boolean {
+        const choice = directionAt(azimuth);
+        return choice
+            ? openEditor({ kind: "direction", position, choice })
+            : false;
+    }
     const isRefreshing = preview.kind === "loading" && Boolean(shownData);
     const refreshError =
         preview.kind === "error" && Boolean(shownData) ? preview.error : null;
@@ -571,7 +538,7 @@ export function ReviewSummary({
     const renderDirectionEditor = (
         position: number,
         subject: string,
-        word: CompassWord,
+        choice: Direction,
     ) => (
         <div className="review-inline-edit">
             <div className="field">
@@ -579,19 +546,24 @@ export function ReviewSummary({
                     ref={directionSelectRef}
                     name="override_direction"
                     aria-label={subject}
-                    value={word}
-                    onChange={(event) =>
-                        setEditor({
-                            kind: "direction",
-                            position,
-                            word: event.currentTarget.value as CompassWord,
-                            edited: true,
-                        })
-                    }
+                    value={choice.direction}
+                    onChange={(event) => {
+                        const selected = directions.find(
+                            (option) =>
+                                option.direction === event.currentTarget.value,
+                        );
+                        if (selected)
+                            setEditor({
+                                kind: "direction",
+                                position,
+                                choice: selected,
+                                edited: true,
+                            });
+                    }}
                 >
-                    {COMPASS_OPTIONS.map((option) => (
-                        <option key={option} value={option}>
-                            {t(`directionOption.${option}`)}
+                    {directions.map(({ direction }) => (
+                        <option key={direction} value={direction}>
+                            {t(`directionOption.${direction}`)}
                         </option>
                     ))}
                 </select>
@@ -639,8 +611,7 @@ export function ReviewSummary({
                       ? single.azimuth
                       : null))
                 : null;
-            if (az !== null)
-                return t(`directionOption.${azimuthToCompassWord(az)}`);
+            if (az !== null) return directionName(az);
         }
         return directionTitle(answers.direction);
     };
@@ -742,41 +713,6 @@ export function ReviewSummary({
     };
 
     const isLicensed = answers.licence_choice === "licensed";
-    const technicalAssumptions = (array: PreviewArray): string[] => [
-        ...(array.mount === "single_axis"
-            ? [
-                  t("trackerGcr", {
-                      percent: format.percent(array.gcr ?? 0.45, 2),
-                  }),
-                  array.axis_azimuth === 0 || array.axis_azimuth === 180
-                      ? t("trackerAxisNorthSouth")
-                      : t("trackerAxisFromNorth", {
-                            deg: format.recorded(array.axis_azimuth ?? 180),
-                        }),
-                  ...(array.max_angle !== null
-                      ? [
-                            `${layout("rotationLimit")}: ${format.recorded(array.max_angle)}°`,
-                        ]
-                      : []),
-                  ...(array.backtrack !== null
-                      ? [
-                            `${layout("shadeAvoidance")}: ${layout(array.backtrack ? "on" : "off")}`,
-                        ]
-                      : []),
-              ]
-            : []),
-        ...(array.gamma_pdc !== null
-            ? [
-                  t("heatLoss", {
-                      value: format.percent(Math.abs(array.gamma_pdc), 4),
-                  }),
-              ]
-            : []),
-        ...(array.thermal_class !== null
-            ? [`${t("airFlowLabel")}: ${t(`airFlow.${array.thermal_class}`)}`]
-            : []),
-    ];
-
     const renderTechnicalAssumptions = (data: PreviewOutput) => {
         const lines = [
             ...(isLicensed
@@ -784,7 +720,7 @@ export function ReviewSummary({
                 : assumedRows(data, UNLICENSED_TECHNICAL_ROWS).map(
                       ({ term, value }) => `${term}: ${value}`,
                   )),
-            ...(data.arrays[0] ? technicalAssumptions(data.arrays[0]) : []),
+            ...technicalAssumptions,
         ];
         if (lines.length === 0) return null;
         return (
@@ -821,8 +757,7 @@ export function ReviewSummary({
             answers.direction === "not_sure" ||
             answers.direction === "several_directions";
         const sideLabel = (array: PreviewArray): string => {
-            if (array.azimuth === 90 || array.position === 1)
-                return t("eastSide");
+            if (array.position === 1) return t("eastSide");
             return t("westSide");
         };
         return (
@@ -893,23 +828,18 @@ export function ReviewSummary({
                                 renderEditableRow({
                                     rowKey: `direction:${array.position}`,
                                     subject: dirSubject,
-                                    value: t(
-                                        `directionOption.${azimuthToCompassWord(displayAzimuth)}`,
-                                    ),
+                                    value: directionName(displayAzimuth),
                                     open: () =>
-                                        openEditor({
-                                            kind: "direction",
-                                            position: array.position,
-                                            word: azimuthToCompassWord(
-                                                displayAzimuth,
-                                            ),
-                                        }),
+                                        openDirection(
+                                            array.position,
+                                            displayAzimuth,
+                                        ),
                                     editing:
                                         editingDirection &&
                                         renderDirectionEditor(
                                             array.position,
                                             dirSubject,
-                                            editor.word,
+                                            editor.choice,
                                         ),
                                 })}
                         </Fragment>
@@ -969,14 +899,10 @@ export function ReviewSummary({
 
     const renderInverterCapacity = (data: PreviewOutput) => {
         const subject = rowLabels.inverter_capacity;
-        const assumedMw =
-            answers.licence_choice === "unlicensed_own_site"
-                ? permittedMw
-                : undefined;
         const shownMw =
             preview.kind === "ready"
                 ? data.inverter_capacity_mw
-                : (inverterCapacityMw ?? assumedMw ?? null);
+                : (inverterCapacityMw ?? data.assumed_inverter_capacity_mw);
         const editing = editor.kind === "inverter" ? editor : null;
         const setText = (text: string) =>
             setEditor({ kind: "inverter", text, edited: true });
@@ -1079,29 +1005,27 @@ export function ReviewSummary({
                             {renderEditable({
                                 rowKey: `direction:${undeclared.position}`,
                                 subject: dirSubject,
-                                value: t(
+                                value:
                                     pendingAz !== undefined
-                                        ? `directionOption.${azimuthToCompassWord(pendingAz)}`
-                                        : answers.direction ===
-                                            "several_directions"
-                                          ? "severalDirectionsNotKnown"
-                                          : "directionNotKnown",
-                                ),
+                                        ? directionName(pendingAz)
+                                        : t(
+                                              answers.direction ===
+                                                  "several_directions"
+                                                  ? "severalDirectionsNotKnown"
+                                                  : "directionNotKnown",
+                                          ),
                                 open: () =>
-                                    openEditor({
-                                        kind: "direction",
-                                        position: undeclared.position,
-                                        word: azimuthToCompassWord(
-                                            pendingAz ?? undeclared.azimuth,
-                                        ),
-                                    }),
+                                    openDirection(
+                                        undeclared.position,
+                                        pendingAz ?? undeclared.azimuth,
+                                    ),
                                 editing:
                                     editor.kind === "direction" &&
                                     editor.position === undeclared.position &&
                                     renderDirectionEditor(
                                         undeclared.position,
                                         dirSubject,
-                                        editor.word,
+                                        editor.choice,
                                     ),
                             })}
                         </li>
@@ -1223,9 +1147,7 @@ export function ReviewSummary({
     ): Array<{ term: string; value: string }> => {
         const values: Partial<Record<RegistrationSummaryRowKey, string>> = {
             measurement_point: config(
-                data.measurement_basis === "ac_generation"
-                    ? "acGeneration"
-                    : "netExport",
+                measurementPointKey(data.measurement_basis),
             ),
         };
         if (data.seller_source === "assumed")

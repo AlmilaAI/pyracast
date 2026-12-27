@@ -106,6 +106,7 @@ from pyracast.plants.regime_api import (
 )
 from pyracast.plants.registration_rules import (
     CHOOSE_ONE,
+    DIRECTION_AZIMUTH,
     OVERRIDES_NOT_ALLOWED,
     ArrayOverride,
     BuiltRegistration,
@@ -562,13 +563,20 @@ class CapacityOutput(serializers.Serializer[dict[str, Any]]):
     rows = CapacityRowOutput(many=True)
 
 
+class PanelDirectionOutput(serializers.Serializer[dict[str, Any]]):
+    direction = serializers.ChoiceField(choices=PanelDirection.choices)
+    azimuth = serializers.FloatField()
+
+
 class RegistrationPreviewOutput(serializers.Serializer[dict[str, Any]]):
     timezone = serializers.CharField()
     measurement_basis = serializers.ChoiceField(choices=MeasurementBasis.choices)
     measurement_basis_source = serializers.ChoiceField(choices=ValueSource.choices)
+    directions = PanelDirectionOutput(many=True)
     arrays = CapacityArrayOutput(many=True)
     inverter_capacity_mw = serializers.FloatField(allow_null=True)
     inverter_capacity_source = serializers.ChoiceField(choices=ValueSource.choices, allow_null=True)
+    assumed_inverter_capacity_mw = serializers.FloatField(allow_null=True)
     export_limit_mw = serializers.FloatField(allow_null=True)
     seller = serializers.ChoiceField(choices=SellerKind.choices)
     seller_source = serializers.ChoiceField(choices=ValueSource.choices)
@@ -590,6 +598,11 @@ def serialize_registration_preview(
         "timezone": timezone_name,
         "measurement_basis": built.measurement_basis,
         "measurement_basis_source": built.measurement_basis_source,
+        "directions": [
+            {"direction": direction, "azimuth": DIRECTION_AZIMUTH[direction]}
+            for direction in PanelDirection
+            if direction in DIRECTION_AZIMUTH
+        ],
         "arrays": [
             {
                 "position": position,
@@ -613,6 +626,7 @@ def serialize_registration_preview(
         ],
         "inverter_capacity_mw": without_negative_zero(built.inverter_capacity_mw),
         "inverter_capacity_source": built.inverter_capacity_source,
+        "assumed_inverter_capacity_mw": without_negative_zero(built.assumed_inverter_capacity_mw),
         "export_limit_mw": without_negative_zero(built.export_limit_mw),
         "seller": built.seller,
         "seller_source": built.seller_source,

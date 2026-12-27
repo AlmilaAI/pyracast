@@ -8,6 +8,16 @@ import type { ErrorCode } from "../../src/lib/api/errors";
 import type { components } from "../../src/lib/schema";
 
 type Schemas = components["schemas"];
+export const previewDirections = [
+    { direction: "south", azimuth: 180 },
+    { direction: "south_east", azimuth: 135 },
+    { direction: "south_west", azimuth: 225 },
+    { direction: "east", azimuth: 90 },
+    { direction: "west", azimuth: 270 },
+    { direction: "north_east", azimuth: 45 },
+    { direction: "north_west", azimuth: 315 },
+    { direction: "north", azimuth: 0 },
+] satisfies Schemas["RegistrationPreviewOutput"]["directions"];
 type TenantRow = Schemas["TenantOutput"];
 // A mocked answer may leave fields out; every field it sets has the type the API declares.
 export type Mock<T> = T extends readonly (infer U)[]
@@ -591,8 +601,10 @@ export async function mockApi(
                 timezone: "Europe/Istanbul",
                 measurement_basis: isOwnSite ? "ac_generation" : "net_export",
                 measurement_basis_source: "assumed",
+                directions: previewDirections,
                 arrays: defaultRowLayout.arrays,
                 inverter_capacity_mw: isOwnSite ? permitted : null,
+                assumed_inverter_capacity_mw: isOwnSite ? permitted : null,
                 inverter_capacity_source:
                     isOwnSite && permitted !== null ? "assumed" : null,
                 export_limit_mw: isOwnSite
