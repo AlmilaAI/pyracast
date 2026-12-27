@@ -13,7 +13,7 @@ import { countsConsumption } from "@/features/public-site/kupst-input";
 import { Ruler } from "../ruler";
 import { useCase } from "./case";
 import { chargeWithoutFloor, type View } from "./model";
-import styles from "./page.module.css";
+import shared from "../stage.module.css";
 
 function Article({ rule: { source, article } }: { rule: MarketRule }) {
     const [short] = /^madde \S+( \(\p{Ll}\))?/u.exec(article) ?? [article];
@@ -61,7 +61,7 @@ export function Sum() {
     const noFloor = chargeWithoutFloor(charge, rules);
     return (
         <div
-            className={styles.sum}
+            className={shared.sum}
             data-stale={view.stale}
             data-part="sum"
             key={opened}
@@ -201,13 +201,13 @@ export function Sum() {
             </div>
             {priced && (
                 <>
-                    <output className={styles.formula}>
+                    <output className={shared.formula}>
                         <span>{energy(beyondToleranceMwh)}</span> ×{" "}
                         <span>{decimal(price)} TL</span> ×{" "}
                         <span>{percent(coefficient.value)}</span> ={" "}
                         <strong>{money(amount)}</strong>
                     </output>
-                    <p className={styles.line}>
+                    <p className={shared.line}>
                         {noFloor < amount && (
                             <>Taban fiyat olmasaydı {money(noFloor)} olurdu.</>
                         )}
