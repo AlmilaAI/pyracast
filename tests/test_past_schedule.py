@@ -4,6 +4,7 @@ import pytest
 from django.conf import settings
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from pyracast.method_forecasts import kept_past, past_schedule
 from pyracast.method_forecasts.models import KeptPast
@@ -82,3 +83,22 @@ def test_one_statement_wakes_five_hundred_and_ten_plants(morning: Morning) -> No
     assert not past_schedule.available(REFERENCE - timedelta(minutes=10))
     assert not past_schedule.available(REFERENCE + timedelta(minutes=39))
     assert past_schedule.available(REFERENCE + timedelta(minutes=40, seconds=1))
+
+
+def test_yesterday_wakes_the_plant_before_the_full_look(morning: Morning) -> None:
+    early = REFERENCE.replace(hour=0, minute=0)
+    minute = timedelta(minutes=1)
+    past_schedule.fleet_look(early, None)
+    assert not KeptPast.objects.exists()
+    morning.monkeypatch.setattr(timezone, "now", lambda: early + minute)
+    morning.meter_day(early.date() - timedelta(days=1))
+    past_schedule.fleet_look(early + minute, early)
+    row = KeptPast.objects.get(plant=morning.plant)
+    assert row.due_at == early + minute
+    assert row.prepared_at is None
+    KeptPast.objects.update(due_at=None)
+    past_schedule.fleet_look(early + minute * 2, early + minute)
+    assert not KeptPast.objects.filter(due_at__isnull=False).exists()
+    KeptPast.objects.all().delete()
+    past_schedule.fleet_look(early + minute * 3, early + minute * 2)
+    assert KeptPast.objects.get(plant=morning.plant).due_at == early + minute * 3

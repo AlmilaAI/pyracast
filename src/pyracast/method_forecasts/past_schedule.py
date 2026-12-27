@@ -28,58 +28,61 @@ _last: datetime | None = None
 
 _WAKE = """
 WITH changes AS (
-    SELECT plant_id FROM plants_productionobservation WHERE (created_at > %(since)s AND
-        created_at<=%(now)s)
+    SELECT plant_id FROM plants_productionobservation
+      WHERE created_at>%(since)s AND created_at<=%(now)s
     UNION ALL SELECT j.plant_id FROM metering_epiassnapshot s
       JOIN metering_epiascollectionjob j ON j.id=s.job_id
-      WHERE (s.collected_at > %(since)s AND s.collected_at<=%(now)s) OR (s.available_at >
-        %(since)s AND s.available_at<=%(now)s)
+      WHERE (s.collected_at>%(since)s AND s.collected_at<=%(now)s)
+         OR (s.available_at>%(since)s AND s.available_at<=%(now)s)
     UNION ALL SELECT i.plant_id FROM incidents_incidentrevision r
-      JOIN incidents_plantincident i ON i.id=r.incident_id WHERE (r.created_at > %(since)s AND
-        r.created_at<=%(now)s)
+      JOIN incidents_plantincident i ON i.id=r.incident_id
+      WHERE r.created_at>%(since)s AND r.created_at<=%(now)s
     UNION ALL SELECT plant_id FROM incidents_stopdecision
-      WHERE (decided_at > %(since)s AND decided_at<=%(now)s) OR (withdrawn_at > %(since)s AND
-        withdrawn_at<=%(now)s)
-    UNION ALL SELECT plant_id FROM incidents_outagecandidate WHERE (reviewed_at > %(since)s AND
-        reviewed_at<=%(now)s)
-    UNION ALL SELECT plant_id FROM plants_plantevent WHERE action IN
-        ('epias_connected','epias_disconnected') AND created_at>%(since)s AND created_at<=%(now)s
-    UNION ALL SELECT plant_id FROM plants_plantcapacity WHERE (recorded_at > %(since)s AND
-        recorded_at<=%(now)s)
-    UNION ALL SELECT plant_id FROM plants_plantmethodfacts WHERE (recorded_at > %(since)s AND
-        recorded_at<=%(now)s)
-    UNION ALL SELECT plant_id FROM plants_plantfactsvalidity WHERE (confirmed_at > %(since)s AND
-        confirmed_at<=%(now)s)
-    UNION ALL SELECT plant_id FROM plants_plantconfiguration WHERE (created_at > %(since)s AND
-        created_at<=%(now)s)
-    UNION ALL SELECT plant_id FROM metering_epiasconnection WHERE (updated_at > %(since)s AND
-        updated_at<=%(now)s)
+      WHERE (decided_at>%(since)s AND decided_at<=%(now)s)
+         OR (withdrawn_at>%(since)s AND withdrawn_at<=%(now)s)
+    UNION ALL SELECT plant_id FROM incidents_outagecandidate
+      WHERE (reviewed_at>%(since)s AND reviewed_at<=%(now)s)
+         OR (evaluated_at>%(since)s AND evaluated_at<=%(now)s)
+    UNION ALL SELECT plant_id FROM plants_plantevent
+      WHERE action IN ('epias_connected','epias_disconnected')
+        AND created_at>%(since)s AND created_at<=%(now)s
+    UNION ALL SELECT plant_id FROM plants_plantcapacity
+      WHERE recorded_at>%(since)s AND recorded_at<=%(now)s
+    UNION ALL SELECT plant_id FROM plants_plantmethodfacts
+      WHERE recorded_at>%(since)s AND recorded_at<=%(now)s
+    UNION ALL SELECT plant_id FROM plants_plantfactsvalidity
+      WHERE confirmed_at>%(since)s AND confirmed_at<=%(now)s
+    UNION ALL SELECT plant_id FROM plants_plantconfiguration
+      WHERE created_at>%(since)s AND created_at<=%(now)s
+    UNION ALL SELECT plant_id FROM metering_epiasconnection
+      WHERE updated_at>%(since)s AND updated_at<=%(now)s
     UNION ALL SELECT c.plant_id FROM metering_epiasconnectionrevision r
-      JOIN metering_epiasconnection c ON c.id=r.connection_id WHERE r.connected_at>%(since)s AND
-        r.connected_at<=%(now)s
+      JOIN metering_epiasconnection c ON c.id=r.connection_id
+      WHERE r.connected_at>%(since)s AND r.connected_at<=%(now)s
     UNION ALL SELECT c.plant_id FROM metering_epiasmeterevidence e
-      JOIN metering_epiasconnection c ON c.id=e.connection_id WHERE (e.known_at > %(since)s AND
-        e.known_at<=%(now)s)
+      JOIN metering_epiasconnection c ON c.id=e.connection_id
+      WHERE (e.known_at>%(since)s AND e.known_at<=%(now)s)
+         OR (e.effective_at>%(since)s AND e.effective_at<=%(now)s)
     UNION ALL SELECT c.plant_id FROM metering_meterwithdrawal w
       JOIN metering_meterpublication m ON m.edition_id=w.edition_id
       JOIN metering_epiassnapshot s ON s.meter_publication_id=m.id
-      JOIN metering_epiasconnection c ON c.id=s.connection_id WHERE (w.effective_at > %(since)s
-        AND w.effective_at<=%(now)s)
+      JOIN metering_epiasconnection c ON c.id=s.connection_id
+      WHERE w.effective_at>%(since)s AND w.effective_at<=%(now)s
 ), weather AS (
     SELECT r.latitude, r.longitude FROM hosted_weather_hostedrun r
       JOIN hosted_weather_hostedrunavailability a ON r.id=a.run_id
-      WHERE (a.available_at > %(since)s AND a.available_at<=%(now)s) AND r.first_hour < %(start)s
-        + interval '1 day'
+      WHERE a.available_at>%(since)s AND a.available_at<=%(now)s
+        AND r.first_hour<%(start)s + interval '1 day'
     UNION ALL SELECT r.latitude, r.longitude FROM hosted_weather_hostedrunwithdrawal w
-      JOIN hosted_weather_hostedrun r ON r.id=w.run_id WHERE (w.withdrawn_at > %(since)s AND
-        w.withdrawn_at<=%(now)s)
+      JOIN hosted_weather_hostedrun r ON r.id=w.run_id
+      WHERE w.withdrawn_at>%(since)s AND w.withdrawn_at<=%(now)s
 ), whole AS (
     SELECT j.plant_id FROM metering_epiassnapshot s
       JOIN metering_epiascollectionjob j ON j.id=s.job_id
       WHERE s.target_date=%(yesterday)s AND s.complete AND s.available_at<=%(now)s
     UNION ALL SELECT plant_id FROM plants_productionobservation
       WHERE starts_at>=%(start)s-interval '1 day' AND ends_at<=%(start)s
-      AND is_current AND NOT is_reverted GROUP BY plant_id
+      AND is_current AND NOT is_reverted AND created_at<=%(now)s GROUP BY plant_id
       HAVING sum(ends_at-starts_at)>=interval '1 day'
 ), expired AS (
     DELETE FROM method_forecasts_keptpast WHERE target_date<%(yesterday)s
@@ -93,7 +96,9 @@ WHERE r.status='approved' AND r.approved_revision=r.revision AND r.deleted_at IS
   AND (%(late)s OR p.id IN (SELECT plant_id FROM whole))
   AND (%(look)s OR p.id IN (SELECT plant_id FROM changes)
     OR EXISTS (SELECT FROM weather_centres_centrerun
-               WHERE day<=%(today)s AND read_at>%(since)s AND read_at<=%(now)s)
+               WHERE day<=%(today)s AND (
+                  (read_at>%(since)s AND read_at<=%(now)s)
+                  OR (published_at>%(since)s AND published_at<=%(now)s)))
     OR (round(r.latitude::text::numeric,2),round(r.longitude::text::numeric,2))
         IN (SELECT * FROM weather)
     OR NOT EXISTS (SELECT FROM method_forecasts_keptpast k
