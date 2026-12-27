@@ -27,11 +27,10 @@ import {
     forecastUpdateState,
     shownForecastTime,
     shownUpdateTime,
+    stoppedDay,
     summaryTotals,
     unknownScenarioIncident,
     type ForecastResult,
-    type OutageScenario,
-    type ScenarioNames,
 } from "./model";
 
 export function ForecastHeading({
@@ -76,8 +75,7 @@ export function ForecastSummary({
     readFailed = false,
     productionFromFiles = false,
     result,
-    scenario,
-    names,
+    otherName,
     rows,
     pastDay,
     onToggleAsIssued,
@@ -88,8 +86,7 @@ export function ForecastSummary({
     readFailed?: boolean;
     productionFromFiles?: boolean;
     result: ForecastResult;
-    scenario: OutageScenario | null;
-    names: ScenarioNames | null;
+    otherName: string | null;
     rows: Interval[];
     pastDay?: PastDayComparison;
     onToggleAsIssued?: () => void;
@@ -101,7 +98,12 @@ export function ForecastSummary({
     const plant = useExportPlant();
     const { manage } = useWorkspaceCapabilities();
     const figure = dayFigure(result);
-    const affected = dayFigure(scenario?.result);
+    const scenario = forecast.outage_scenario ?? null;
+    const stopped = stoppedDay(forecast) !== null;
+    const state =
+        stopped && figure.energy === 0 ? null : forecast.assumed_state;
+    const other = forecast.other_figure ?? null;
+    const otherFigure = dayFigure(other?.result);
     const today = plantDay(plant.timezone);
     const isPast = forecast.date < today;
     const showCopyPlan =
@@ -178,10 +180,8 @@ export function ForecastSummary({
     }
     const { totals, labelled, notice } = summaryTotals({
         figure,
-        affected,
-        scenario,
-        names,
-        estimatedLabel: t("estimated_energy"),
+        label: t(otherName ? "forecast" : "estimated_energy"),
+        other: otherName ? { figure: otherFigure, label: otherName } : null,
         pastDay,
     });
     const unknown = unknownScenarioIncident(scenario);
@@ -207,7 +207,7 @@ export function ForecastSummary({
                             disabled={exportsWaiting}
                             build={() =>
                                 forecastExport(plant, forecast.date, rows, {
-                                    scenario: scenario?.status ?? null,
+                                    other: other?.assumption ?? null,
                                     madeAt:
                                         shownUpdateTime(forecast) ??
                                         shownForecastTime(forecast),
@@ -216,8 +216,8 @@ export function ForecastSummary({
                                         result.resolution_minutes,
                                     complete: !figure.partial,
                                     dayTotalMwh: figure.energy,
-                                    affectedComplete: !affected.partial,
-                                    affectedDayTotalMwh: affected.energy,
+                                    otherComplete: !otherFigure.partial,
+                                    otherDayTotalMwh: otherFigure.energy,
                                 })
                             }
                         />
@@ -307,12 +307,18 @@ export function ForecastSummary({
                     </button>
                 </p>
             )}
-            {forecast.assumed_state && (
+            {state && (
                 <AssumedPlantState
-                    state={forecast.assumed_state}
+                    state={state}
+                    stopped={stopped}
                     forecastDate={forecast.date}
                     today={today}
                 />
+            )}
+            {!isPast && state && state.stations_back > 0 && (
+                <p className="fine">
+                    {t("stationsBack", { count: state.stations_back })}
+                </p>
             )}
             {forecast.freshness === "stale" && (
                 <Notice warning>{freshness("stale")}</Notice>

@@ -6,7 +6,7 @@ import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import { HourToggle } from "./hour-toggle";
-import type { QuarterHourGroup, ScenarioNames } from "./panel/model";
+import type { QuarterHourGroup } from "./panel/model";
 
 export type ForecastInterval = {
     start: string;
@@ -14,9 +14,8 @@ export type ForecastInterval = {
     mean_power_mw?: number | null;
     energy_mwh?: number | null;
     quality_flags?: string[];
-    affected_mean_power_mw?: number | null;
-    affected_energy_mwh?: number | null;
-    affected_quality_flags?: string[];
+    other_mean_power_mw?: number | null;
+    other_energy_mwh?: number | null;
 };
 
 function TimeSpan({
@@ -74,32 +73,26 @@ function IntervalValue({
 
 function IntervalCells({
     row,
-    hasScenario,
+    hasOther,
 }: {
     row: ForecastInterval;
-    hasScenario: boolean;
+    hasOther: boolean;
 }) {
     return (
         <>
             <td>
                 <IntervalValue
                     showPower
-                    value={
-                        hasScenario ? row.affected_energy_mwh : row.energy_mwh
-                    }
-                    power={
-                        hasScenario
-                            ? row.affected_mean_power_mw
-                            : row.mean_power_mw
-                    }
+                    value={row.energy_mwh}
+                    power={row.mean_power_mw}
                 />
             </td>
-            {hasScenario && (
+            {hasOther && (
                 <td>
                     <IntervalValue
                         showPower
-                        value={row.energy_mwh}
-                        power={row.mean_power_mw}
+                        value={row.other_energy_mwh}
+                        power={row.other_mean_power_mw}
                     />
                 </td>
             )}
@@ -111,14 +104,14 @@ export function ForecastIntervals({
     rows,
     hourGroups,
     resetKey,
-    names,
+    otherName,
     label,
     formatTime,
 }: {
     rows: ForecastInterval[];
     hourGroups?: QuarterHourGroup[];
     resetKey?: string;
-    names?: ScenarioNames | null;
+    otherName?: string | null;
     label: string;
     formatTime: (value: string) => string;
 }) {
@@ -145,13 +138,13 @@ export function ForecastIntervals({
         rows.some(
             (row) =>
                 row.energy_mwh == null ||
-                (names && row.affected_energy_mwh == null),
+                (otherName && row.other_energy_mwh == null),
         ) ||
         Boolean(
             hourGroups?.some(
                 (group) =>
                     group.energy_mwh == null ||
-                    (names && group.affected_energy_mwh == null),
+                    (otherName && group.other_energy_mwh == null),
             ),
         );
     return (
@@ -160,7 +153,7 @@ export function ForecastIntervals({
             <ScrollRegion label={label}>
                 <table
                     className={
-                        names
+                        otherName
                             ? "forecast-interval-table has-scenario"
                             : "forecast-interval-table"
                     }
@@ -170,14 +163,14 @@ export function ForecastIntervals({
                         <tr>
                             <th scope="col">{t("time_interval")}</th>
                             <th scope="col">
-                                {names?.with ?? t("forecast")}{" "}
+                                {t("forecast")}{" "}
                                 <span className="interval-unit">
                                     ({units.energy})
                                 </span>
                             </th>
-                            {names && (
+                            {otherName && (
                                 <th scope="col">
-                                    {names.without}{" "}
+                                    {otherName}{" "}
                                     <span className="interval-unit">
                                         ({units.energy})
                                     </span>
@@ -215,18 +208,14 @@ export function ForecastIntervals({
                                               </th>
                                               <td>
                                                   <IntervalValue
-                                                      value={
-                                                          names
-                                                              ? group.affected_energy_mwh
-                                                              : group.energy_mwh
-                                                      }
+                                                      value={group.energy_mwh}
                                                   />
                                               </td>
-                                              {names && (
+                                              {otherName && (
                                                   <td>
                                                       <IntervalValue
                                                           value={
-                                                              group.energy_mwh
+                                                              group.other_energy_mwh
                                                           }
                                                       />
                                                   </td>
@@ -253,8 +242,8 @@ export function ForecastIntervals({
                                                           </th>
                                                           <IntervalCells
                                                               row={row}
-                                                              hasScenario={Boolean(
-                                                                  names,
+                                                              hasOther={Boolean(
+                                                                  otherName,
                                                               )}
                                                           />
                                                       </tr>
@@ -274,7 +263,7 @@ export function ForecastIntervals({
                                       </td>
                                       <IntervalCells
                                           row={row}
-                                          hasScenario={Boolean(names)}
+                                          hasOther={Boolean(otherName)}
                                       />
                                   </tr>
                               ))}

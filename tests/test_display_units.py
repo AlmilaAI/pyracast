@@ -684,9 +684,9 @@ def test_forecast_emails_and_workbooks_follow_plant_display_units(
         assert sheet["C6"].value == forecast_col
         if add_outage:
             without_col = (
-                f"Without full outage ({expected_unit})"
+                f"If the outage ends ({expected_unit})"
                 if language == "en"
-                else f"Tam kesinti olmadan ({expected_unit})"
+                else f"Kesinti biterse ({expected_unit})"
             )
             assert sheet["D6"].value == without_col
             assert sheet["D7"].value == pytest.approx(expected_total_cell)

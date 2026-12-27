@@ -1816,7 +1816,7 @@ def test_target_outages_keep_the_issued_figures_and_replay_pins(
         payload = row.payloads[interval]
         assert len(payload["intervals"]) == count
         assert payload["energy_mwh"] == pytest.approx(
-            15.748062745175753 if partial else 21.002930486073566, abs=1e-11
+            15.752197864555173 if partial else 21.002930486073566, abs=1e-11
         )
         scenario = row.outage_scenarios[interval]
         if stopped:

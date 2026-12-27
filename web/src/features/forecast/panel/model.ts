@@ -12,8 +12,7 @@ import type { PastDayComparison } from "../past-day-comparison";
 type Schemas = components["schemas"];
 
 export type OutageScenario = Schemas["OutageScenarioOutput"];
-// The names of the figure without and with the outage scenario.
-export type ScenarioNames = { without: string; with: string };
+export type OtherAssumption = Schemas["OtherFigureOutput"]["assumption"];
 export type ForecastResult = Schemas["PlantForecastResultOutput"];
 export type RetrospectiveValue = Schemas["RetrospectiveValueOutput"];
 
@@ -28,6 +27,23 @@ export function shownDay(forecast: Forecast): ShownDay {
         return { kind: "retrospective", value: forecast.retrospective };
     return { kind: "none" };
 }
+
+/** The day with its full stops; an outage of unknown effect changes no figure. */
+export const stoppedDay = ({
+    outage_scenario: scenario,
+}: Pick<Forecast, "outage_scenario">) =>
+    scenario?.status === "unknown_impact" ? null : (scenario ?? null);
+
+/** The forecast to act on: with the full stops of the day. */
+export const forecastResult = (forecast: Forecast) =>
+    stoppedDay(forecast)?.result ?? forecast.result ?? null;
+
+/** The names of the other figure in the message catalogs. */
+export const OTHER_FIGURE = {
+    outage_over: "ifOutageEnds",
+    outage_goes_on: "ifOutageGoesOn",
+    no_outage: "withoutOutage",
+} as const satisfies Record<OtherAssumption, string>;
 
 export function dayFigure(
     value:
@@ -214,39 +230,31 @@ type DayFigure = ReturnType<typeof dayFigure>;
 
 export function summaryTotals({
     figure,
-    affected,
-    scenario,
-    names,
-    estimatedLabel,
+    label,
+    other,
     pastDay,
 }: {
     figure: DayFigure;
-    affected?: DayFigure;
-    scenario?: OutageScenario | null;
-    names?: ScenarioNames | null;
-    estimatedLabel: string;
+    label: string;
+    other?: { figure: DayFigure; label: string } | null;
     pastDay?: PastDayComparison;
 }): {
     totals: { label: string; value: number }[];
     labelled: boolean;
     notice: { noDaylight: boolean; partial: boolean };
 } {
-    const labelled = Boolean(names);
+    const labelled = Boolean(other);
     // A past day's hours arrive after its forecast: no total rather than one that then changes.
     if (pastDay?.kind === "loading")
         return { totals: [], labelled, notice: figure };
     const compared = pastDay?.kind === "hours" ? pastDay : undefined;
     const shown = compared
         ? (compared.forecastTotal ?? undefined)
-        : scenario
-          ? affected?.energy
-          : figure.energy;
-    const rows = names
-        ? [
-              { label: names.with, value: shown },
-              { label: names.without, value: figure.energy },
-          ]
-        : [{ label: estimatedLabel, value: shown }];
+        : figure.energy;
+    const rows = [
+        { label, value: shown },
+        ...(other ? [{ label: other.label, value: other.figure.energy }] : []),
+    ];
     return {
         totals: rows.filter(
             (item): item is { label: string; value: number } =>
@@ -268,53 +276,39 @@ export function unknownScenarioIncident(scenario: OutageScenario | null) {
     );
 }
 
-function projectAffectedInterval(row: Interval): Interval {
-    return {
-        start: row.start,
-        end: row.end,
-        mean_power_mw: row.affected_mean_power_mw ?? null,
-        energy_mwh: row.affected_energy_mwh ?? null,
-        quality_flags: row.affected_quality_flags ?? row.quality_flags,
-    };
-}
-
-export function singleSeriesScenarioRows(rows: Interval[]): Interval[] {
-    return rows.map(projectAffectedInterval);
-}
-
-export function singleSeriesScenarioGroups(
-    groups: QuarterHourGroup[],
-): QuarterHourGroup[] {
-    return groups.map((group) => ({
-        ...group,
-        rows: group.rows.map(projectAffectedInterval),
-        energy_mwh: group.affected_energy_mwh,
-        affected_energy_mwh: null,
-    }));
-}
-
 const QUARTER_MS = 15 * 60_000;
 
 function intervalInstantKey(row: Pick<Interval, "start" | "end">): string {
     return `${Date.parse(row.start)}|${Date.parse(row.end)}`;
 }
 
-// `affected` is null without an outage scenario; a scenario without intervals leaves every affected value missing.
-export function scenarioIntervals(
-    rows: Interval[],
-    affected: Interval[] | null,
+const byBounds = (rows: Interval[]) =>
+    new Map(rows.map((row) => [intervalInstantKey(row), row]));
+
+/** The day's intervals with the forecast to act on and, where there is one, the other figure. */
+export function forecastIntervals(
+    forecast: Pick<Forecast, "result" | "outage_scenario" | "other_figure">,
 ): Interval[] {
-    if (!affected) return rows;
-    const byBounds = new Map(
-        affected.map((row) => [intervalInstantKey(row), row]),
-    );
+    const rows: Interval[] = forecast.result?.intervals ?? [];
+    const scenario = stoppedDay(forecast);
+    const other = forecast.other_figure;
+    if (!scenario && !other) return rows;
+    const stopped = scenario && byBounds(scenario.result.intervals ?? []);
+    const others = other && byBounds(other.result.intervals ?? []);
     return rows.map((row) => {
-        const match = byBounds.get(intervalInstantKey(row));
+        const key = intervalInstantKey(row);
+        const shown = stopped ? stopped.get(key) : row;
+        const match = others?.get(key);
         return {
-            ...row,
-            affected_mean_power_mw: match?.mean_power_mw ?? null,
-            affected_energy_mwh: match?.energy_mwh ?? null,
-            affected_quality_flags: match?.quality_flags,
+            start: row.start,
+            end: row.end,
+            mean_power_mw: shown?.mean_power_mw ?? null,
+            energy_mwh: shown?.energy_mwh ?? null,
+            quality_flags: shown?.quality_flags ?? row.quality_flags,
+            ...(other && {
+                other_mean_power_mw: match?.mean_power_mw ?? null,
+                other_energy_mwh: match?.energy_mwh ?? null,
+            }),
         };
     });
 }
@@ -325,19 +319,11 @@ export type QuarterHourGroup = {
     end: string;
     rows: Interval[];
     energy_mwh: number | null;
-    affected_energy_mwh: number | null;
+    other_energy_mwh: number | null;
 };
 
-function hasPositiveForecast(row: Interval): boolean {
-    return (
-        (typeof row.mean_power_mw === "number" && row.mean_power_mw > 0) ||
-        (typeof row.energy_mwh === "number" && row.energy_mwh > 0) ||
-        (typeof row.affected_mean_power_mw === "number" &&
-            row.affected_mean_power_mw > 0) ||
-        (typeof row.affected_energy_mwh === "number" &&
-            row.affected_energy_mwh > 0)
-    );
-}
+const hasPositiveForecast = (row: Interval | undefined): boolean =>
+    (row?.mean_power_mw ?? 0) > 0 || (row?.energy_mwh ?? 0) > 0;
 
 function plainFloatSum(values: readonly number[]): number {
     let total = 0;
@@ -407,6 +393,7 @@ export function quarterHourGroups(
         start?: unknown;
         end?: unknown;
     },
+    unstopped: Interval[] = rows,
 ): QuarterHourGroup[] {
     if (rows.length === 0) return [];
     const [dayStartMs, dayEndMs] = dayBoundsMs(rows, day);
@@ -419,7 +406,7 @@ export function quarterHourGroups(
     const groups: QuarterHourGroup[] = buckets.map((bucket) => {
         const start = new Date(bucket.startMs).toISOString();
         const end = new Date(bucket.endMs).toISOString();
-        const normal = sumCompleteHour(
+        const shown = sumCompleteHour(
             bucket.rows,
             bucket.startMs,
             bucket.endMs,
@@ -431,14 +418,14 @@ export function quarterHourGroups(
                 expectedDurationMs: QUARTER_MS,
             },
         );
-        const affected = sumCompleteHour(
+        const other = sumCompleteHour(
             bucket.rows,
             bucket.startMs,
             bucket.endMs,
             {
                 startOf: (row) => Date.parse(row.start),
                 endOf: (row) => Date.parse(row.end),
-                valueOf: (row) => row.affected_energy_mwh ?? null,
+                valueOf: (row) => row.other_energy_mwh ?? null,
                 sum: plainFloatSum,
                 expectedDurationMs: QUARTER_MS,
             },
@@ -453,12 +440,15 @@ export function quarterHourGroups(
             start,
             end,
             rows: filled,
-            energy_mwh: normal.complete ? normal.total : null,
-            affected_energy_mwh: affected.complete ? affected.total : null,
+            energy_mwh: shown.complete ? shown.total : null,
+            other_energy_mwh: other.complete ? other.total : null,
         };
     });
+    const lit = byBounds(unstopped);
     const positive = dataIntervalRange(groups, (group) =>
-        group.rows.some(hasPositiveForecast),
+        group.rows.some((row) =>
+            hasPositiveForecast(lit.get(intervalInstantKey(row))),
+        ),
     );
     return positive.length
         ? positive
@@ -482,10 +472,15 @@ export function daylightIntervals<T extends { start: string; end: string }>(
     );
 }
 
-export function chartIntervals(rows: Interval[]): Interval[] {
+/** `unstopped` tells the hours with sun from the night also on a day a stop leaves at zero. */
+export function chartIntervals(
+    rows: Interval[],
+    unstopped: Interval[] = rows,
+): Interval[] {
+    const lit = byBounds(unstopped);
     const positive = dataIntervalRange(
         rows,
-        (row) => typeof row.mean_power_mw === "number" && row.mean_power_mw > 0,
+        (row) => (lit.get(intervalInstantKey(row))?.mean_power_mw ?? 0) > 0,
     );
     return positive.length
         ? positive

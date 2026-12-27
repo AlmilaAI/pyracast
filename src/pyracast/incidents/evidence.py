@@ -180,6 +180,7 @@ class IncidentInterval:
     revision_id: int
     starts_at: datetime
     ends_at: datetime | None
+    takes_a_part: bool
 
     def overlaps(self, start: datetime, end: datetime) -> bool:
         return self.starts_at < end and (self.ends_at is None or self.ends_at > start)
@@ -195,7 +196,12 @@ def _active_interval(
         ends_at = decode_moment(data["ends_at"])
         if start is not None and ends_at is not None and ends_at <= start:
             return None
-        return IncidentInterval(revision.pk, decode_instant(data["starts_at"]), ends_at)
+        return IncidentInterval(
+            revision.pk,
+            decode_instant(data["starts_at"]),
+            ends_at,
+            decode_effect(data["effect"]) in PARTIAL_EFFECTS,
+        )
 
 
 def _active_within(revision: IncidentRevision, start: datetime, end: datetime) -> bool:

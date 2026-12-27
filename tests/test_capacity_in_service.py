@@ -2,7 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from threading import Barrier
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -26,6 +26,8 @@ from pyracast.method_forecasts.inputs import Prepared
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity
 from pyracast.plants.models import MeasurementBasis, MethodIssue, ProductionObservation
 from pyracast.regions.zones import ISTANBUL_ZONE
+from pyracast.shared_correction.part_out import PartInService, WholePlantDay
+from pyracast.shared_correction.version import BasedDay
 from tests.support.forecast_replay import fixed_history
 from tests.support.hosted_weather import horizontal_light, recorded_history
 from tests.support.method_issues import (
@@ -234,7 +236,7 @@ def issued_hours(issues: list[MethodIssue]) -> dict[date, list[float | None]]:
 
 
 @pytest.mark.usefixtures("weather_history")
-def test_two_and_one_stations_of_28_scale_the_panels_in_training_and_forecast(
+def test_stations_out_scale_the_panels_of_the_past_and_the_result_of_the_forecast(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     site = plant_site(monkeypatch)
@@ -256,17 +258,31 @@ def test_two_and_one_stations_of_28_scale_the_panels_in_training_and_forecast(
         assert inputs.meter == tuple(MeterHour(hour, METERED_MWH) for hour in sorted(metered)), (
             "a partial outage keeps every meter hour as read"
         )
-    hand_built = [
-        replace(inputs, plant=replace(inputs.plant, facts_by_date=facts)) for inputs in calls
+    whole_from_the_first_day = [
+        replace(
+            inputs,
+            plant=replace(
+                inputs.plant,
+                facts_by_date=(*facts, DatedFacts(min(inputs.target_days), DC, EXPORT)),
+            ),
+        )
+        for inputs in calls
     ]
     expected = {
-        day.day: [hour.power_mw for hour in day.hours]
-        for inputs in hand_built
+        day.day: list(
+            WholePlantDay.of(day, cast(BasedDay, day).uncapped_mw, EXPORT).left_by(
+                [PartInService(25 / STATIONS, EXPORT * 25 / STATIONS)] * len(day.hours)
+            )
+        )
+        for inputs in whole_from_the_first_day
         for day in base_output(inputs).days
     }
-    assert issued_hours(issues) == expected, "nothing after the method scales its hours again"
+    issued = issued_hours(issues)
+    assert issued.keys() == expected.keys()
+    for day, hours in expected.items():
+        assert issued[day] == pytest.approx(hours, rel=1e-12), "the day counts the whole plant"
     powers = [power for hours in expected.values() for power in hours if power is not None]
-    assert max(powers) == pytest.approx(EXPORT)
+    assert max(powers) == pytest.approx(EXPORT * 25 / STATIONS)
     assert {len(row.inputs["incident_revision_ids"]) for row in issues} == {2}
     replayed = exported_inputs(site, MORNING)
 

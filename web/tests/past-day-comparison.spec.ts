@@ -231,13 +231,17 @@ test("past day with a full stop totals the compared hours with it and keeps the 
             },
             incidents: [],
         },
+        other_figure: {
+            assumption: "no_outage",
+            result: publishedForecast(60).result,
+        },
     }));
 
     await page.goto(`${forecastPath}?date=${methodDate}`);
 
     await expect(page.locator(".day-total")).toContainText([
-        /Tam kesinti dahil\s*9,00/,
-        /Tam kesinti olmadan\s*12,00/,
+        /Tahmin\s*9,00/,
+        /Kesintisiz\s*12,00/,
     ]);
 });
 

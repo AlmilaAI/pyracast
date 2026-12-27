@@ -55,6 +55,7 @@ from pyracast.regions.models import Region
 from pyracast.trash import trash_region
 from tests.support.concurrency import committed_elsewhere, paused_in
 from tests.support.incidents import incident
+from tests.support.invariants import stored_again
 from tests.support.method_issues import (
     VERSION,
     capacity_of,
@@ -318,6 +319,27 @@ def test_late_outages_replace_only_days_that_read_them(site: Morning) -> None:
     assert site.received == []
     assert mail.outbox == []
     assert not NotificationDelivery.objects.exists()
+
+
+def test_an_estimate_that_keeps_no_whole_plant_is_calculated_again_once(site: Morning) -> None:
+    """Only a forecast from before a loss was laid on it can lack the plant without the loss."""
+    training(site, OCTOBER - 75 * STEP, OCTOBER + STEP)
+    outage(site, OCTOBER, [1, 2, 3])
+    site.now += HOUR
+    before, on_the_day = (save_estimate(site, day) for day in (OCTOBER - STEP, OCTOBER))
+    morning_rows(site)
+    reconcile(site.now)
+    assert not RetrospectiveRequest.objects.exists()
+
+    for row in (before, on_the_day):
+        stored_again(row, stages=None)
+    request = queue(site)
+    assert request.units.get().target_date == OCTOBER
+    replace_all(request)
+
+    assert "whole_plant" in (MethodIssue.objects.get(target_date=OCTOBER).stages or {})
+    reconcile(site.now)
+    assert RetrospectiveRequest.objects.count() == 1
 
 
 @pytest.mark.parametrize("change", ["capacity", "facts", "prepin", "damaged"])

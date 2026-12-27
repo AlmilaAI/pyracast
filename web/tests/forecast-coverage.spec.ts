@@ -123,7 +123,7 @@ for (const width of [320, 390]) {
     });
 }
 
-test("the outage file writes both scenarios per interval without provenance", async ({
+test("the outage file writes both figures per interval without provenance", async ({
     page,
 }) => {
     await mockApi(page);
@@ -144,6 +144,10 @@ test("the outage file writes both scenarios per interval without provenance", as
                     status: "estimated",
                     result: { complete: true, intervals: [interval] },
                 },
+                other_figure: {
+                    assumption: "no_outage",
+                    result: { complete: true, intervals: [interval] },
+                },
             },
         }),
     );
@@ -161,8 +165,8 @@ test("the outage file writes both scenarios per interval without provenance", as
         "Date",
         "Start",
         "End",
-        "Without full outage (MWh)",
-        "With full outage (MWh)",
+        "Forecast (MWh)",
+        "Without an outage (MWh)",
     ]);
     expect(row).toEqual(["2026-11-11", "07:00", "07:30", 0.5, 0.5]);
 });

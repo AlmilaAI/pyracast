@@ -1230,7 +1230,7 @@ def test_post_marker_retry_rebuilds_cosmetic_edit_preserves_bytes_and_crash_reco
     (sent_msg,) = OpeningBackend.sent
     # Normal: 70*2*1.3 = 182.00 MWh; ongoing full stop zeroes tomorrow -> 0.00 MWh with outage
     assert "0.00 MWh" in str(sent_msg.body)
-    assert "Without it: 182.00 MWh." in str(sent_msg.body)
+    assert ": 182.00 MWh" in str(sent_msg.body)
 
 
 # ---------------------------------------------------------------------------
@@ -2024,11 +2024,11 @@ def test_forecast_api_mime_and_xlsx_agree_for_unknown_cancelled_quarter_and_dst(
     assert api_tomorrow["outage_scenario"]["status"] == "unknown_impact"
     assert api_today["outage_scenario"]["status"] == "unknown_impact"
     assert "161.00 MWh" in str(message.body)
-    assert "The recorded outage is not included in this figure." in str(message.body)
+    assert "An outage of unknown effect is not included." in str(message.body)
     assert "110.00 MWh" in str(message.body)
     rows = _workbook_rows(message)
     assert any(
-        isinstance(cell, str) and "the recorded outage is not included" in cell
+        isinstance(cell, str) and "an outage of unknown effect is not included" in cell
         for row in rows
         for cell in row
     )

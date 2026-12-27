@@ -174,6 +174,7 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
         "panels_mwp": 122.0,
         "since": None,
         "whole_plant": False,
+        "stations_back": 0,
     }
     forecast = read.forecast(offset)
     assert forecast["assumed_state"] == expected
@@ -370,6 +371,7 @@ def test_assumed_state_edge_cases_and_immutability(series_reads: SeriesReads) ->
         "stations_in_service": None,
         "station_count": None,
         "whole_plant": True,
+        "stations_back": 0,
         "panels_mwp": 92,
         "since": HISTORY_FROM.isoformat(),
     }
@@ -436,6 +438,7 @@ def test_assumed_state_edge_cases_and_immutability(series_reads: SeriesReads) ->
         "panels_mwp": 100,
         "since": None,
         "whole_plant": False,
+        "stations_back": 0,
     }
     finish_incident(
         Member(system.member),

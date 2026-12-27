@@ -11,17 +11,26 @@ from django.utils import timezone
 from pyracast.accounts.authorization import WorkspaceAccess, authorize
 from pyracast.db import read_snapshot
 from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
+from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.day_overlays import Overlays, past_day_overlays
 from pyracast.plants.forecast_selection import RequestedMode
 from pyracast.plants.forecasting import missing_forecast, require_resolution
+from pyracast.plants.incident_forecasts import KnownOutages, known_outages
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days, chosen_retrospective_day
 from pyracast.plants.issued_forecasts import (
     call_key_tuple,
     call_update_status,
 )
-from pyracast.plants.method_outlook import display_changed, method_outlook, retrospective_value
+from pyracast.plants.method_outlook import (
+    OtherFigureReader,
+    display_changed,
+    issued_overlays,
+    method_outlook,
+    result_to_act_on,
+    retrospective_value,
+)
 from pyracast.plants.models import (
     ForecastUpdateStatus,
     Plant,
@@ -73,6 +82,18 @@ class OutlookReadingsReader(Protocol):
     def __call__(
         self, plant: Plant, now: datetime, target_date: date, shown: Chosen | None, *, coming: bool
     ) -> OutlookReadings: ...
+
+
+def _known_from_now_on(plant: Plant, target_date: date, now: datetime) -> KnownOutages:
+    """Those of a day to come and those before it that may go on into it. A damaged record before
+    the day leaves the day its own."""
+    start, end = local_day_bounds(target_date, plant.region.timezone)
+    if now < start:
+        try:
+            return known_outages(plant.pk, now, end, now)
+        except DamagedStoredDataError as error:
+            log_fault("plant", plant.pk, target_date, "other_figure", error)
+    return known_outages(plant.pk, start, end, now)
 
 
 def _forecast_update_payload(
@@ -184,6 +205,7 @@ def plant_outlook(
     pending_calls: PendingCallsReader | None = None,
     official_plan_read: OfficialPlanRead | None = None,
     refresh_state: Callable[[Plant, date, datetime], str] | None = None,
+    other_figure: OtherFigureReader | None = None,
 ) -> dict[str, object]:
     with read_snapshot():
         authorize(access, tenant_id)
@@ -240,11 +262,16 @@ def plant_outlook(
                 has_incidents_out=has_incidents,
             )
             chosen = selections[target_date]
-            overlays: Overlays | None = None
+            known = KnownOutages()
             if chosen.issue is None or (has_incidents and not has_incidents[0]):
-                overlays = ()
+                pass
+            elif as_issued:
+                known = KnownOutages(issued_overlays(chosen.issue))
             elif target_date < today:
-                overlays = past_day_overlays(plant, target_date, now)
+                known = KnownOutages(past_day_overlays(plant, target_date, now))
+            else:
+                known = _known_from_now_on(plant, target_date, now)
+            day_bounds = local_day_bounds(target_date, region.timezone)
             effective_chosen = Chosen(chosen.issue, chosen.selection, None) if as_issued else chosen
             outlook = day_outlook(
                 plant,
@@ -253,7 +280,21 @@ def plant_outlook(
                 resolution_minutes=requested,
                 chosen=chosen,
                 as_issued=as_issued,
-                overlays=overlays,
+                overlays=tuple(row for row in known.stops if row.overlaps(*day_bounds)),
+            )
+            outlook["other_figure"] = (
+                other_figure(
+                    chosen.issue,
+                    effective_chosen.version,
+                    result_to_act_on(
+                        cast(dict[str, Any], outlook["result"]),
+                        cast(dict[str, Any] | None, outlook["outage_scenario"]),
+                    ),
+                    known,
+                    now,
+                )
+                if other_figure and chosen.issue is not None
+                else None
             )
             outlook.update(
                 _plant_identity(plant),
