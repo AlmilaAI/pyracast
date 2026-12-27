@@ -22,8 +22,8 @@ export function Years() {
                 </>
             ) : (
                 <>
-                    2026 formülüyle <strong>{lira(before)}</strong>, 2027
-                    formülüyle <strong>{lira(after)}</strong>.
+                    2026 formülüyle <strong>{lira(before)}</strong>, 2027 için
+                    yayımlanan formülle <strong>{lira(after)}</strong>.
                 </>
             )}
         </p>

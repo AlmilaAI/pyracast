@@ -10,7 +10,7 @@ import type { ImbalancePricingCase } from "@/lib/imbalance";
 import tr from "@/features/public-site/imbalance-calculator.tr.json";
 import plants from "@/features/public-site/kupst-calculator.tr.json";
 import type { MarketRuleBook } from "@/lib/market-rules";
-import { settle, type View } from "./model";
+import { lossWithStepsOf2026, type View } from "./model";
 
 export const lira = (value: number) =>
     Number.isInteger(value) ? `${decimal(value)}\u00a0TL` : money(value);
@@ -27,11 +27,12 @@ export function priceNote({ day, known, priced, read }: View) {
         : `${formatDay("tr", day)} kuralları, ${prices}`;
 }
 
-const ordinary = ["none", "negativeStandard", "positiveStandard"];
-
 export function noticesOf(view: View, book: MarketRuleBook) {
-    const { day, seller, plant, deviation, read, settlement } = view;
-    const before = settle(book, "2026-12-31", plant, read).settlement;
+    const { day, seller, deviation, loss, settlement } = view;
+    const kept =
+        day > "2026-12-31" && loss !== null
+            ? lossWithStepsOf2026(book, view)
+            : loss;
     return [
         seller && "Dengesizlik satışınıza, KÜPST planınıza bakar.",
         seller && "Talimat ve frekans hizmeti olmayan saat içindir.",
@@ -39,10 +40,8 @@ export function noticesOf(view: View, book: MarketRuleBook) {
             "Gruptaki payınızı sözleşmeniz belirler. Hesap, şebekeden çekişi olmayan santral içindir.",
         !deviation &&
             "Bu hesaplayıcı 1 Kasım 2026 ve sonrasındaki KÜPST kurallarını kapsar.",
-        seller &&
-            day > "2026-12-31" &&
-            !ordinary.includes(before.pricingCase) &&
-            "2027 için yayımlanan formülde taban, ucuz saat borcu ve tavan artışı yok. Uç fiyatlarda uygulama kesinleşmedi.",
+        loss !== kept &&
+            `2027 formülü kesinleşmedi: yayımlanan metinle dengesizlik ${amountOf(loss)}, 2026 formülü sürerse ${amountOf(kept)}.`,
     ].filter((notice) => notice !== false);
 }
 

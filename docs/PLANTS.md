@@ -8,8 +8,8 @@ It decides whether the plant stops at a price of zero, and what a forecast is wo
 | Way of selling | One more MWh earns | Stops at price zero |
 |---|---|---|
 | Market, also after support ends | Day-ahead price (PTF) if sold; unsold, the imbalance price | Yes, in hours it did not sell |
-| YEKDEM, chosen by 30 November for a whole year, ten years in all | The fixed YEK price + 2 % of PTF: it sells at PTF, pays 0.98 × PTF back and gets the YEK price [YEK] 4, 5, 18, 23, [7667] | No |
-| YEKA tender | Bid price until an amount of energy; tenders since 2024 give PTF with a floor for 60 months, then the bid price for 20 years [YEKA] | No |
+| YEKDEM, chosen by 30 November for a whole year; EPDK's yearly list names each plant's last calendar year | The fixed YEK price + 2 % of PTF: it sells at PTF, pays 0.98 × PTF back and gets the YEK price, except above the plan in some hours: [MARKET.md](MARKET.md) [YEK] 4, 5, 18, 23, [7667] | No |
+| YEKA tender | GES-4: bid price for the first 23 GWh per MW, no floor; tenders since 2024 give PTF with a floor for 60 months, then the bid price for 20 years [YEKA] | No |
 | Private contract | By contract; hourly amounts are notified | If tied to PTF |
 | Through an aggregator | As its own scheme; how they share it is private | As its scheme |
 | Unlicensed, first ten years | Saved purchase, then a set price for the surplus, up to a yearly limit; a zero-export site earns nothing for exports [LÜY] 5, 23, 26 | No |
@@ -62,7 +62,7 @@ The person who enters an outage is often not the one who files the plan: name wh
 | EAK | Available capacity | MW, with its reasons |
 | Sapma, KÜPST | Deviation and its charge | Output against the plan |
 | Dengesizlik | Imbalance | Output against what was sold |
-| DSG | Balance group | Nets its members' imbalance |
+| DSG | Balance group | Nets its members' opposite errors up to a limit |
 | Toplayıcı | Aggregator | Trades and files for the plants of others |
 | Görevli tedarik şirketi | Incumbent supplier | Buys and files for unlicensed plants of its region |
 | YAT / YAL talimatı | Instruction to lower / raise output | From the system operator |
