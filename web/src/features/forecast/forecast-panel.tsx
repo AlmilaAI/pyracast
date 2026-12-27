@@ -31,7 +31,6 @@ export function ForecastPanel({
     readFailed = false,
     productionFromFiles = false,
     afterTotal,
-    afterHours,
     onToggleAsIssued,
 }: {
     forecast: Forecast;
@@ -40,7 +39,6 @@ export function ForecastPanel({
     readFailed?: boolean;
     productionFromFiles?: boolean;
     afterTotal?: ReactNode;
-    afterHours?: ReactNode;
     onToggleAsIssued?: () => void;
 }) {
     const t = useTranslations("Forecast");
@@ -75,7 +73,6 @@ export function ForecastPanel({
                     )}
                 </ForecastHeading>
                 {afterTotal}
-                {afterHours}
             </>
         );
     const figure = day.kind === "issued" ? day.result : day.value;
@@ -178,7 +175,6 @@ export function ForecastPanel({
                     formatTime={time}
                 />
             )}
-            {afterHours}
         </>
     );
 }

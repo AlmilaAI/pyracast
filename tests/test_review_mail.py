@@ -1,5 +1,6 @@
 import re
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
 from datetime import timedelta
 from itertools import pairwise
 from typing import ClassVar, cast
@@ -34,15 +35,19 @@ from pyracast.accounts.models import (
 from pyracast.accounts.operations import reassign_workspace_admin, remove_workspace_member
 from pyracast.background.retry_policy import MAIL
 from pyracast.mail.errors import DeliveryUncertainError, NotSentError
+from pyracast.notifications import event_messages, outbox
+from pyracast.notifications.models import ReminderSchedule
+from pyracast.notifications.outbox import send_outbound_mail
 from pyracast.plants.approval import ReviewDecision
 from pyracast.plants.models import Plant, PlantSubmission
 from pyracast.regions.models import AuditAction, AuditEvent, Region
 from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
+from tests.support.customer_ranks import mail_to
 from tests.support.domain import System, make_system, plant_today
 from tests.support.notifications import ABSENT_HEADERS, links
-from tests.support.outbox import deliver_mail
+from tests.support.outbox import after_the_quiet, deliver_mail
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -316,7 +321,7 @@ def test_the_decision_mail_is_rendered_in_the_recipient_language(
     system = plant_system(language=language, approved=approved)
     trigger(system)
 
-    assert deliver_mail() == 1
+    assert deliver_mail(after_the_quiet()) == 1
 
     (message,) = recorder.sent
     assert message.subject == subject
@@ -532,7 +537,7 @@ def test_a_decision_mail_lists_the_plant_its_workspace_and_the_plant_time_in_bot
     approved, trigger, _action = TRIGGERS[decision]
     system = plant_system(language=language, approved=approved)
     trigger(system)
-    assert deliver_mail() == 1
+    assert deliver_mail(after_the_quiet()) == 1
 
     (message,) = recorder.sent
     heading, sentence, lines, next_step, label = DECISION_TEXT[(decision, language)]
@@ -569,7 +574,7 @@ def test_a_decision_mail_carries_no_list_header_and_links_the_plant_once_as_text
 ) -> None:
     system = plant_system()
     approve(system)
-    assert deliver_mail() == 1
+    assert deliver_mail(after_the_quiet()) == 1
 
     (message,) = recorder.sent
     wire = message.message()
@@ -782,13 +787,163 @@ def test_review_mail_requires_the_bound_scope_current_revision_and_address(
         )
 
 
+def approvable_plant(system: System, tenant: Tenant, name: str, latitude: float) -> Region:
+    region = submit_region(
+        Member(system.member), tenant.pk, name=name, latitude=latitude, longitude=30
+    )
+    plant = Plant.objects.create(region=region, name=name)
+    PlantSubmission.objects.create(
+        production_start=plant_today(), plant=plant, submitted_by=system.member
+    )
+    return region
+
+
+def approve_each(system: System, regions: Sequence[Region]) -> None:
+    for region in regions:
+        assert approve_region(system.admin, region.pk, timezone.now(), verified_market_code=False)
+
+
+def test_plants_approved_in_a_row_are_told_in_one_mail(recorder: type[Recorder]) -> None:
+    system = plant_system()
+    other = Tenant.objects.create(name="Second workspace")
+    Membership.objects.create(tenant=other, user=system.member, role=WorkspaceRole.ADMIN)
+    left = Tenant.objects.create(name="Left workspace")
+    membership = Membership.objects.create(
+        tenant=left, user=system.member, role=WorkspaceRole.ADMIN
+    )
+    colleague = Tenant.objects.create(name="Colleague workspace")
+    theirs = addressed(User.objects.create_user(username="theirs"), "theirs@example.com")
+    Membership.objects.create(tenant=colleague, user=theirs, role=WorkspaceRole.ADMIN)
+    regions = [
+        system.region,
+        approvable_plant(system, system.tenant, "Konya field", 38),
+        approvable_plant(system, other, "Izmir roof", 39),
+        approvable_plant(system, left, "Adana field", 37),
+    ]
+    elsewhere = approvable_plant(replace(system, member=theirs), colleague, "Van field", 36)
+    approve_each(system, [*regions, elsewhere])
+    membership.delete()
+
+    assert deliver_mail() == 0
+    assert deliver_mail(after_the_quiet()) == 2
+
+    bodies = {message.to[0]: (message.subject, str(message.body)) for message in recorder.sent}
+    assert len(recorder.sent) == 2
+    subject, body = bodies[ADMIN_ADDRESS]
+    assert subject == "3 plants are approved"
+    for name in ("Kayseri solar park", "Konya field", "Izmir roof"):
+        assert name in body
+    assert "Adana" not in body
+    assert "Van field" not in body
+    assert bodies["theirs@example.com"][0] == "Van field is approved"
+    assert sorted(OutboundMail.objects.values_list("recipient", "status", "last_error")) == sorted(
+        [(ADMIN_ADDRESS, "sent", "")] * 3
+        + [(ADMIN_ADDRESS, "skipped", "recipient_unavailable"), ("theirs@example.com", "sent", "")]
+    )
+
+
+def test_approvals_that_keep_coming_leave_within_an_hour_of_the_first(
+    recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system = plant_system()
+    later = [
+        approvable_plant(system, system.tenant, f"Field {step}", 37 + step / 4)
+        for step in range(1, 7)
+    ]
+    start = timezone.now()
+    for step, region in enumerate([system.region, *later]):
+        monkeypatch.setattr(timezone, "now", lambda step=step: start + timedelta(minutes=9 * step))
+        approve_each(system, [region])
+
+    assert deliver_mail(start + timedelta(minutes=59)) == 0
+    assert deliver_mail(start + timedelta(minutes=60)) == 1
+    assert [message.subject for message in recorder.sent] == ["7 plants are approved"]
+
+
+def test_approvals_that_share_a_message_share_its_outcome(
+    recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system = plant_system()
+    approve_each(
+        system, [system.region, approvable_plant(system, system.tenant, "Konya field", 38)]
+    )
+    send = Recorder.send_messages
+
+    def unreachable(backend: Recorder, email_messages: Sequence[EmailMessage] | None) -> int:
+        raise NotSentError("relay refused the connection")
+
+    monkeypatch.setattr(Recorder, "send_messages", unreachable)
+    assert deliver_mail(after_the_quiet()) == 0
+    assert list(OutboundMail.objects.values_list("status", "attempts")) == [("retry", 1)] * 2
+
+    monkeypatch.setattr(Recorder, "send_messages", send)
+    assert deliver_mail(after_the_quiet() + timedelta(hours=1)) == 1
+    assert len(recorder.sent) == 1
+    assert list(OutboundMail.objects.values_list("status", "attempts")) == [("sent", 2)] * 2
+
+
+def test_one_mail_for_plants_that_ask_nothing_says_the_forecast_email_is_on(
+    recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(event_messages, "plant_forecast_reasons", lambda plant: ())
+    system = plant_system()
+    approve_each(
+        system, [system.region, approvable_plant(system, system.tenant, "Konya field", 38)]
+    )
+    ReminderSchedule.objects.all().delete()
+    for plant in Plant.objects.all():
+        mail_to(plant)
+
+    assert deliver_mail(after_the_quiet()) == 1
+
+    (message,) = recorder.sent
+    assert "The forecast email is switched on for the person who added each plant." in message.body
+    assert message.body.endswith(f"Open workspace: {ORIGIN}/app/w/{system.tenant.pk}/")
+
+
+def test_a_retry_that_waits_its_turn_is_not_drawn_into_a_newer_approval(
+    recorder: type[Recorder],
+) -> None:
+    system = plant_system()
+    approve_each(system, [system.region])
+    OutboundMail.objects.update(
+        status="retry", attempts=3, available_at=timezone.now() + timedelta(hours=2)
+    )
+    approve_each(system, [approvable_plant(system, system.tenant, "Konya field", 38)])
+
+    assert deliver_mail(after_the_quiet()) == 1
+
+    assert [message.subject for message in recorder.sent] == ["Konya field is approved"]
+    assert list(OutboundMail.objects.order_by("pk").values_list("status", "attempts")) == [
+        ("retry", 3),
+        ("sent", 1),
+    ]
+
+
+def test_an_approval_mail_another_worker_has_claimed_still_travels_in_the_one_message(
+    recorder: type[Recorder],
+) -> None:
+    system = plant_system()
+    approve_each(
+        system, [system.region, approvable_plant(system, system.tenant, "Konya field", 38)]
+    )
+    due = after_the_quiet()
+    first, second = OutboundMail.objects.order_by("pk").values_list("pk", flat=True)
+    assert outbox._claim(second, due) is not None
+
+    assert send_outbound_mail(first, due)
+
+    assert [message.subject for message in recorder.sent] == ["2 plants are approved"]
+    assert list(OutboundMail.objects.values_list("status", "attempts")) == [("sent", 1)] * 2
+
+
 def test_approval_notice_requires_the_approved_revision_at_transmission(
     recorder: type[Recorder],
 ) -> None:
     system = plant_system()
     assert approve(system)
     Region.objects.filter(pk=system.region.pk).update(approved_revision=system.region.revision + 1)
-    assert deliver_mail() == 0
+    assert deliver_mail(after_the_quiet()) == 0
     assert recorder.sent == []
     assert OutboundMail.objects.values_list("status", "last_error").get() == (
         "skipped",

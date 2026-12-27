@@ -23,6 +23,7 @@ from pyracast.metering.models import (
 )
 from pyracast.metering.official_schedule_publication import OfficialScheduleUnitInput
 from pyracast.plants.models import Plant, active_plant
+from pyracast.regions.customer_order import region_ids, silent_by
 from pyracast.regions.models import approved_at_current_revision
 
 type Clock = Callable[[], datetime]
@@ -61,6 +62,12 @@ def reconcile_official_schedule_availability(
         .distinct()[:limit]
     )
     return sum(publish_official_schedule_availability(pk, clock=clock) for pk in plants)
+
+
+def standing_basis_confirmations() -> QuerySet[OfficialScheduleBasis]:
+    """A basis we set ourselves stands only while nobody outside Pyracast sees the plant."""
+    ours = silent_by("mapping__plant__region", region_ids)
+    return OfficialScheduleBasis.objects.filter(Q(confirmed_by__isnull=False) | ours)
 
 
 def record_knowledge(

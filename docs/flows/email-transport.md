@@ -15,6 +15,8 @@ How every mail leaves (`src/pyracast/mail`, `src/pyracast/notifications`, and fo
   deadline, even after a refused sender, alarming from attempt eight or on a first preparation fault.
 - Review and deletion notices check decision, workspace, plant, original administrator and address under lock
   before transmission; a new administrator never inherits them.
+- Approvals that reach one administrator in a row leave as one mail: they wait until none has followed for ten
+  minutes, at most an hour after the first. Each is checked alone and they share the delivery's outcome.
 - Role mail sends only for the latest role change and only if it tells a role the last role mail did not.
 - Purge removes identifying details without reopening uncertain sends. Erasure follows the original person.
 - [Waiting tasks](company-offers.md) go to active platform administrators 09:45–12:00 on working days only

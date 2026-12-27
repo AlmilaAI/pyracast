@@ -3,7 +3,17 @@ from datetime import datetime, timedelta
 from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.contrib.auth.models import User
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import (
+    DateTimeField,
+    Exists,
+    ExpressionWrapper,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    Value,
+)
+from django.db.models.functions import Least
 
 from pyracast.accounts.language import user_language
 from pyracast.accounts.mail_intents import PlantNotice, enqueue_mail
@@ -20,6 +30,10 @@ from pyracast.accounts.models import (
 )
 
 EVENT_MAIL_LIFETIME = timedelta(days=3)
+# Approvals one person gets in a row leave as one mail: once none has followed for this long,
+APPROVAL_QUIET = timedelta(minutes=10)
+# and at the latest this long after the first of them.
+APPROVAL_LONGEST_WAIT = timedelta(hours=1)
 REVIEW_MAIL = {
     "approved": OutboundMailKind.PLANT_APPROVED,
     "rejected": OutboundMailKind.PLANT_REJECTED,
@@ -60,6 +74,24 @@ def enqueue_review_mail(
             now=now,
             notice=PlantNotice(tenant_id, event_id, plant_id, membership.user_id),
         )
+        if REVIEW_MAIL[status] == OutboundMailKind.PLANT_APPROVED:
+            _hold_approvals(membership.user_id, now)
+
+
+def _hold_approvals(user_id: int, now: datetime) -> None:
+    """Holds back the person's approval mails that no worker has tried yet, the new one included.
+    A row that another transaction holds is passed over, so no approval waits for one."""
+    unsent = OutboundMail.objects.filter(
+        kind=OutboundMailKind.PLANT_APPROVED,
+        recipient_user_id=user_id,
+        status=OutboundMailStatus.PENDING,
+    )
+    ids = list(unsent.select_for_update(skip_locked=True).values_list("pk", flat=True))
+    latest = ExpressionWrapper(
+        F("created_at") + Value(APPROVAL_LONGEST_WAIT), output_field=DateTimeField()
+    )
+    quiet = Value(now + APPROVAL_QUIET, output_field=DateTimeField())
+    OutboundMail.objects.filter(pk__in=ids).update(available_at=Least(quiet, latest))
 
 
 def enqueue_role_mail(change: WorkspaceAdminChange, now: datetime) -> None:

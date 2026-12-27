@@ -13,7 +13,7 @@ from allauth.account.models import EmailAddress
 from django.apps import apps
 from django.conf import LazySettings
 from django.contrib.auth.models import User
-from django.db import connection, models
+from django.db import connection, models, transaction
 from django.db.models import QuerySet
 from django.test import Client
 from django.utils import timezone
@@ -1042,7 +1042,8 @@ def test_purge_erases_plant_details_and_preserves_shared_weather(
         user=system.member, email=system.member.email, primary=True, verified=True
     )
     event = AuditEvent.objects.filter(region=system.region).latest("pk")
-    enqueue_review_mail(system.tenant.pk, event.pk, "approved", NOW, plant_id=plant.pk)
+    with transaction.atomic():
+        enqueue_review_mail(system.tenant.pk, event.pk, "approved", NOW, plant_id=plant.pk)
     notice = OutboundMail.objects.get(recipient=system.member.email)
     assert (notice.context, notice.audit_event_id, notice.plant_id) == ({}, event.pk, plant.pk)
     group(system, [markers[3]])
