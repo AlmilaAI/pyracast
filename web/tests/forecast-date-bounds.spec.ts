@@ -292,7 +292,8 @@ browserTest(
         try {
             await yesterday.click();
             await requested.promise;
-            await expect(yesterday).toHaveAttribute("aria-pressed", "true");
+            // The figures on screen are still tomorrow's.
+            await expect(tomorrow).toHaveAttribute("aria-pressed", "true");
             await tomorrow.click();
         } finally {
             release.resolve();

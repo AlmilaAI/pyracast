@@ -213,6 +213,8 @@ export function ForecastSection({
         show({ date, forecast: next });
     }
     function selectDay(next: string) {
+        // Choosing the day again would drop a chosen forecast time.
+        if (next === baseDay) return;
         show({
             date: next,
             forecast: next < today && best ? "best" : undefined,
@@ -221,7 +223,7 @@ export function ForecastSection({
     return (
         <>
             <div className="forecast-controls">
-                <DayChoice day={baseDay} today={today} onSelect={selectDay} />
+                <DayChoice date={date} today={today} onSelect={selectDay} />
                 <DayNav
                     date={date}
                     stepFrom={baseDay}

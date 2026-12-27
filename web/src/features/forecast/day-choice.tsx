@@ -3,19 +3,19 @@ import { useTranslations } from "next-intl";
 import { shiftDay } from "@/lib/format/time";
 
 export function DayChoice({
-    day,
+    date,
     today,
     onSelect,
 }: {
-    day: string;
+    date: string;
     today: string;
     onSelect: (day: string) => void;
 }) {
     const t = useTranslations("Forecast");
     const choices = [
-        { label: "yesterday", value: shiftDay(today, -1) },
-        { label: "today", value: today },
-        { label: "tomorrow", value: shiftDay(today, 1) },
+        { label: "yesterday", day: shiftDay(today, -1) },
+        { label: "today", day: today },
+        { label: "tomorrow", day: shiftDay(today, 1) },
     ] as const;
     return (
         <div
@@ -23,14 +23,13 @@ export function DayChoice({
             role="group"
             aria-label={t("forecastDay")}
         >
-            {choices.map(({ label, value }) => (
+            {choices.map(({ label, day }) => (
                 <button
                     key={label}
                     type="button"
                     className="button secondary"
-                    aria-pressed={value === day}
-                    // Choosing the day again would drop a chosen forecast time.
-                    onClick={() => value !== day && onSelect(value)}
+                    aria-pressed={day === date}
+                    onClick={() => onSelect(day)}
                 >
                     {t(label)}
                 </button>
