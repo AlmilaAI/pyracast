@@ -101,8 +101,8 @@ def _fill(
     """One attempt for each place that is free now: a unit that ends meanwhile adds none."""
     moment = timezone.now() if now is None else now
     published = 0
+    admission = admission or CycleAdmission(moment)
     if places := free_places(moment, resource):
-        admission = admission or CycleAdmission(moment)
         admission.live_priority(moment, market=resource == Resource.MARKET)
     for _ in range(places):
         if not _dispatch_unit(resource, actors, now=now, admission=admission):

@@ -37,8 +37,9 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   post-cutoff issues; `update_forecast_background` runs band 2 (past days and superseded
   day-ahead issues, direct before training-only, newest first). Replays commit
   under `lock_plant_for_forecast`, dropping stale work without spending attempts.
-- [Earlier weather](weather-extensions.md) runs after all ordinary weather. Workers recheck priority at
-  claim, reservation and send, keeping a "no" for up to five seconds; new priority cancels unsent calls.
+- [Earlier weather](weather-extensions.md) runs after all ordinary weather. Workers recheck priority
+  before the locks of claim, reservation and send, keeping a "no" for up to five seconds; new priority
+  cancels unsent calls.
 - `PRODUCTION_IMPORT` leads all computations, but for an unapproved plant follows them for up to an
   hour; an internal workspace's waits for all ordinary work.
 - Cancelling a claim fences its worker until lease end. An upload expires 24 hours after it came or was
