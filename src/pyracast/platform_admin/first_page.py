@@ -9,6 +9,7 @@ from typing import Any
 from django.db.models import BooleanField, Count, ExpressionWrapper, Min, Q, Value
 from django.urls import reverse
 from django.utils.translation import gettext as _
+from django.utils.translation import ngettext
 
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
@@ -40,6 +41,7 @@ from pyracast.platform_admin.plant_names import first_plant_name
 from pyracast.regions.customer_order import mailed_regions
 from pyracast.regions.models import active_region
 from pyracast.regions.zones import ISTANBUL_ZONE
+from pyracast.update_clock import QUIET_AFTER, update_times
 
 # The regular email is out within ten minutes of its send time.
 MAIL_OUT_WITHIN = timedelta(minutes=10)
@@ -175,9 +177,13 @@ def past_days(now: datetime) -> Ending | None:
     """The past weather of new plants."""
     if (found := history_loading(now)) is None:
         return None
+    text = ngettext(
+        "The past days of %(count)s plant are still being calculated.",
+        "The past days of %(count)s plants are still being calculated.",
+        found.plants,
+    )
     return Ending(
-        _("Past days are being loaded. Plants ready: %(ready)s of %(total)s.")
-        % {"ready": found.ready, "total": found.total},
+        text % {"count": found.plants},
         found.day,
         warning=_("This month's weather request limit is too low for the rest; see Settings.")
         if found.over_limit
@@ -200,6 +206,7 @@ def past_production(now: datetime) -> Ending | None:
     return Ending(_("Past production is being read from EPİAŞ."), day)
 
 
+_NOT_FORECAST = "plants_not_forecast_yet"
 # One plant named in a health row: whether a customer's, its name and its region.
 type _Named = tuple[bool, str, int]
 _PLANT_PATHS = {
@@ -222,6 +229,9 @@ def _row_plants(keys: Iterable[str], window: Window) -> dict[str, list[_Named]]:
         if (path := _PLANT_PATHS.get(selected.scope)) is None:
             continue
         rows = listed(selected, window)
+        if key == _NOT_FORECAST:
+            # A plant approved since the last morning round has not had its first turn.
+            rows = rows.filter(approved_at__lt=_last_round(window.now))
         if selected.scope.startswith("market_"):
             # One call, so that every condition holds for the same subscription.
             rows = rows.filter(
@@ -248,6 +258,11 @@ def _row_plants(keys: Iterable[str], window: Window) -> dict[str, list[_Named]]:
         for key, customer, name, region_id in named:
             found.setdefault(key, []).append((customer, name, region_id))
     return found
+
+
+def _last_round(now: datetime) -> datetime:
+    """When the last morning forecasts that are over by `now` were made."""
+    return max(at for at in update_times(now) if at + QUIET_AFTER <= now)
 
 
 def _named(item: HealthCheck, rows: Iterable[_Named]) -> HealthCheck:
@@ -290,6 +305,8 @@ def problems(
             shown.append(item)
             continue
         plants = names.get(item.key, [])
+        if item.key == _NOT_FORECAST and not plants:
+            continue
         if item.key in MARKET_UNREAD:
             plants = [row for key in MARKET_UNREAD for row in names.get(key, [])]
         shown.append(_named(item, plants))

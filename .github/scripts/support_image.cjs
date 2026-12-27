@@ -15,7 +15,7 @@ const leftByRelease = async (github, repository, name) => {
       ...repository, run_id: run.id, name, per_page: 100,
     });
     const artifact = left.artifacts.find(candidate => candidate.name === name && !candidate.expired);
-    if (artifact) return { run: run.id, artifact: artifact.id };
+    if (artifact) return { run: run.id, artifact: artifact.id, sha256: artifact.digest.replace('sha256:', '') };
   }
   return null;
 };
@@ -24,8 +24,8 @@ module.exports = async ({ github, context, core }, name) => {
   const found = await leftByRelease(github, context.repo, name);
   if (found) {
     core.info(`Release run ${found.run} left ${name}.`);
-    core.setOutput('run', found.run);
     core.setOutput('artifact', found.artifact);
+    core.setOutput('sha256', found.sha256);
   } else {
     core.notice(`None of the last ${RELEASES} releases left ${name}: building it.`);
   }

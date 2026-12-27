@@ -44,11 +44,10 @@ def end_day(
 
 @dataclass(frozen=True)
 class HistoryLoading:
-    """`ready` of the `total` approved customers' plants with a weather point have their past days.
-    `day` is unknown without a measured pace, and there is none `over_limit`."""
+    """The past days of `plants` approved customers' plants are not all there yet. `day` is unknown
+    without a measured pace, and there is none `over_limit`."""
 
-    ready: int = 0
-    total: int = 0
+    plants: int
     day: datetime | None = None
     over_limit: bool = False
 
@@ -77,19 +76,16 @@ def history_loading(now: datetime) -> HistoryLoading | None:
     points = Plant.objects.active().filter(
         region__status=RegionStatus.APPROVED, region__tenant__is_internal=False
     )
-    waited, ready, total = {}, 0, 0
+    waited, plants = {}, 0
     for latitude, longitude in points.values_list("region__latitude", "region__longitude"):
         point = coordinate_decimal(latitude), coordinate_decimal(longitude)
-        if row := feeds.get(point):
-            total += 1
-            if row["entry_complete_at"]:
-                ready += 1
-            else:
-                waited[point] = row
-    if not waited:
+        if (row := feeds.get(point)) and not row["entry_complete_at"]:
+            plants += 1
+            waited[point] = row
+    if not plants:
         return None
     day, over_limit = _loaded_by(now, list(waited.values()), current)
-    return HistoryLoading(ready, total, day, over_limit)
+    return HistoryLoading(plants, day, over_limit)
 
 
 def _loaded_by(

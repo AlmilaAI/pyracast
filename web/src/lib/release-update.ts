@@ -126,10 +126,9 @@ export function watchReleases() {
         attributeFilter: ["open"],
     });
     document.addEventListener("visibilitychange", onVisibilityChange);
-    const timer = window.setInterval(
-        () => void checkForRelease(),
-        POLL_INTERVAL_MS,
-    );
+    const timer = window.setInterval(() => {
+        if (document.visibilityState === "visible") void checkForRelease();
+    }, POLL_INTERVAL_MS);
     return () => {
         observer?.disconnect();
         document.removeEventListener("visibilitychange", onVisibilityChange);

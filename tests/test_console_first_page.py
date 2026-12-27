@@ -137,13 +137,17 @@ def test_past_days_being_loaded_end_by_themselves_and_are_dated_by_their_pace(
     answering_broker(monkeypatch)
     dispatched()
     feed = weather_feed(plant, entry_remaining_items=200, opened_at=NOW - timedelta(hours=1))
+    Region.objects.filter(pk=system.region.pk).update(approved_at=NOW - timedelta(days=2))
 
     young = first_page()
     ends = section(young, "endings-title")
-    assert "Past days are being loaded. Plants ready: 0 of 1." in ends
+    assert "The past days of 1 plant are still being calculated." in ends
     assert "The day is not known yet." in ends
-    # A first forecast does not wait for all past days, so a missing one is still named.
+    # A first forecast does not wait for all past days, so a missing one is still named, but only
+    # once the plant has had a morning round.
     assert "Plants not forecast yet" in young
+    Region.objects.filter(pk=system.region.pk).update(approved_at=NOW)
+    assert "Plants not forecast yet" not in first_page()
 
     type(feed).objects.filter(pk=feed.pk).update(opened_at=NOW - timedelta(hours=10))
     loaded_runs(feed.latitude, feed.longitude, 60)
