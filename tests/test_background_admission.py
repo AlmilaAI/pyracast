@@ -499,7 +499,7 @@ def test_concurrent_publishers_and_redelivery_share_the_same_background_slot(
     with ThreadPoolExecutor(2) as pool:
         calls = [pool.submit(publish) for _ in range(2)]
         outcomes = [call.result(timeout=15) for call in calls]
-    # Two that try the publishing lock at the same moment may both leave the place to the next cycle.
+    # Two that try the publishing lock at once may both leave the place to the next cycle.
     published = sum(outcome.published or 0 for outcome in outcomes)
     assert published <= 1
     if not published:
