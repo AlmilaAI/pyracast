@@ -273,19 +273,11 @@ def _forecast_steps(region: Region, reasons: tuple[ForecastReason, ...]) -> tupl
     return (step,) if step else ()
 
 
-WEATHER_WAITS: dict[ForecastWaitCode, StrPromise] = {
-    ForecastWaitCode.WAITING_FOR_WEATHER_DATA: _(
-        "Waiting for weather data at the plant's location."
-    ),
-    ForecastWaitCode.DOWNLOADING_WEATHER_HISTORY: _(
-        "Downloading weather history for the plant's location."
-    ),
-}
-
-
 def _collecting(reason: ForecastReason) -> str:
     if (progress := reason.progress) is None:
-        return str(WEATHER_WAITS.get(reason.code, ""))
+        if reason.code == ForecastWaitCode.WAITING_FOR_WEATHER_DATA:
+            return str(_("Waiting for weather data at the plant's location."))
+        return ""
     if progress.meter_days < progress.required_meter_days:
         returning = _(
             "Forecasts return after %(required)s days of production (%(days)s so far)."

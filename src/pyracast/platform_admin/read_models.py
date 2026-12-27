@@ -18,6 +18,7 @@ from django.utils.translation import gettext_lazy, ngettext
 
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Member
+from pyracast.forecast_method.levels import MIN_METER_DAYS
 from pyracast.json_transforms import KT
 from pyracast.metering.code_state import reviewed_market_code
 from pyracast.metering.market_controls import RECHECK_WAIT
@@ -106,7 +107,6 @@ from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.platform_admin.first_page import (
     mail_today,
     past_days,
-    past_production,
     problems,
 )
 from pyracast.platform_admin.forecast_renewal import all_plants_panel, days_left
@@ -394,10 +394,10 @@ def console_reason_texts(reason: ForecastReason) -> tuple[str, ...]:
         {
             ForecastWaitCode.IN_REVIEW: _("Waiting for approval."),
             ForecastWaitCode.WAITING_FOR_WEATHER_DATA: _("Waiting for weather data."),
-            ForecastWaitCode.DOWNLOADING_WEATHER_HISTORY: _("Downloading weather history."),
             ForecastWaitCode.GATHERING_HISTORY: _(
-                "Gathering initial history before first forecast."
-            ),
+                "A forecast is made the morning after %(days)s days of production are in."
+            )
+            % {"days": MIN_METER_DAYS},
         }[reason.code],
     )
 
@@ -920,7 +920,6 @@ def overview_context() -> dict[str, Any]:
     health = delivery_health(now, broker=read_broker(), window=window)
     waits = waiting(now)
     plant_steps, our_steps, missed, our_missed = _plant_steps(plan_steps, steps)
-    past = past_production(now)
     production_lookups = PlantCodeProposal.objects.open().filter(
         active_plant("plant__"), plant__region__tenant__is_internal=False
     )
@@ -929,7 +928,7 @@ def overview_context() -> dict[str, Any]:
     )
     review_verdicts = _pending_record_verdicts(pending_review)
     past_days_left = days_left()
-    endings = [item for item in (past_days(now), past) if item]
+    ending = past_days(now)
     reasons = {item.review_url: item for item in _production_attention(production_lookups)}
     plant_steps = [
         replace(step, note=found.reason)
@@ -974,8 +973,7 @@ def overview_context() -> dict[str, Any]:
                 missed > 1,
             )
         ),
-        "endings": endings,
-        "nothing_to_do": not any(item.warning for item in endings),
+        "ending": ending,
         "past_days_left": past_days_left,
         "stopped_plants": waits.stopped,
         "review_plants": [

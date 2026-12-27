@@ -446,12 +446,12 @@ for (const { wait, startsOn, line, sentence, readonly, link, href } of [
         startsOn: "2027-01-04",
         line: reason("gathering_history", null, "none"),
         sentence: {
-            en: "Gathering history before the first forecast.",
-            tr: "İlk tahmin için geçmiş veriler toplanıyor.",
+            en: "A forecast is made the morning after 7 days of production are in.",
+            tr: "7 günlük üretim verisi gelince ertesi sabah tahmin hazırlanır.",
         },
         readonly: {
-            en: "Gathering history before the first forecast.",
-            tr: "İlk tahmin için geçmiş veriler toplanıyor.",
+            en: "A forecast is made the morning after 7 days of production are in.",
+            tr: "7 günlük üretim verisi gelince ertesi sabah tahmin hazırlanır.",
         },
         link: null,
         href: null,

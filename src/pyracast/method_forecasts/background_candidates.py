@@ -102,7 +102,7 @@ def _affordable(
 def _weather_candidates(now: datetime) -> Iterator[Candidate]:
     rows = ready_weather(now).order_by(
         point_rank(WeatherFeed.objects.all()),
-        # No plant gets a forecast before its point's whole history is in: finish the point that
+        # Past days are calculated once their point's whole history is in: finish the point that
         # lacks least. A finished point lacks nothing, so its new runs and repairs go first.
         F("entry_remaining_items").asc(nulls_last=True),
         "next_work_tier",

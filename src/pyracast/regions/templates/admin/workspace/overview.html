@@ -144,20 +144,18 @@
     {% include "admin/workspace/health.html" %}
   </section>
 
-  {% if endings %}
+  {% if ending %}
     <section class="panel" aria-labelledby="endings-title">
       <div class="panel-head"><h2 id="endings-title">{% translate "Ends by itself" %}</h2></div>
-      {% if nothing_to_do %}<p class="row-meta">{% translate "Nothing to do." %}</p>{% endif %}
+      {% if not ending.warning %}<p class="row-meta">{% translate "Nothing to do." %}</p>{% endif %}
       <ul class="rows">
-        {% for ending in endings %}
-          <li class="row">
-            <div class="row-main">
-              <p class="row-title-plain">{{ ending.text }}</p>
-              {% if ending.warning %}<p class="callout callout--warn">{{ ending.warning }}</p>
-              {% else %}<p class="row-meta">{% if ending.day %}{% blocktranslate with day=ending.day|date:"j F, l" %}About {{ day }}.{% endblocktranslate %}{% else %}{% translate "The day is not known yet." %}{% endif %}</p>{% endif %}
-            </div>
-          </li>
-        {% endfor %}
+        <li class="row">
+          <div class="row-main">
+            <p class="row-title-plain">{{ ending.text }}</p>
+            {% if ending.warning %}<p class="callout callout--warn">{{ ending.warning }}</p>
+            {% else %}<p class="row-meta">{% if ending.day %}{% blocktranslate with day=ending.day|date:"j F, l" %}About {{ day }}.{% endblocktranslate %}{% else %}{% translate "The day is not known yet." %}{% endif %}</p>{% endif %}
+          </div>
+        </li>
       </ul>
     </section>
   {% endif %}

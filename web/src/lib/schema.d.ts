@@ -2055,7 +2055,6 @@ export interface components {
          *     * `no_production_data` - No Production Data
          *     * `in_review` - In Review
          *     * `waiting_for_weather_data` - Waiting For Weather Data
-         *     * `downloading_weather_history` - Downloading Weather History
          *     * `gathering_history` - Gathering History
          *     * `production_above_power` - Production Above Power
          * @enum {string}
@@ -2071,7 +2070,6 @@ export interface components {
             | "no_production_data"
             | "in_review"
             | "waiting_for_weather_data"
-            | "downloading_weather_history"
             | "gathering_history"
             | "production_above_power";
         FoundPlantCodeProposalOutput: {
