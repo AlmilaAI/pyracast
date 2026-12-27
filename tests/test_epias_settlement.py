@@ -1,6 +1,8 @@
 import json
+from collections.abc import Callable
 from datetime import date, timedelta
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -219,10 +221,31 @@ def test_captured_unpublished_settlement_accepts_empty_first_page_with_explicit_
     assert json.loads(result.raw_payload)["items"] == []
 
 
-@pytest.mark.parametrize(
-    "invalid", ["realtime", "nonempty", "number", "size", "missing_total", "later_page"]
-)
-def test_unknown_pagination_totals_are_not_silently_zeroed(invalid: str) -> None:
+def test_realtime_day_not_published_yet_is_empty_not_a_changed_answer() -> None:
+    totals = (
+        "asphaltiteCoal biomass blackCoal dammedHydro fueloil gasOil geothermal importCoal "
+        "importExport lignite lng naphta naturalGas nuclear river sun total wasteheat wind"
+    )
+    answer = {
+        "items": [],
+        "page": {"number": 1, "size": 100, "total": None, "sort": None},
+        "totals": {f"{name}Total": None for name in totals.split()},
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        return httpx.Response(200, json=answer)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as transport:
+        result = EpiasClient(transport, username=USERNAME, password=PASSWORD).fetch_day(PLANT, DAY)
+    assert result.readings == ()
+    assert json.loads(result.raw_payload)["items"] == []
+
+
+@pytest.mark.parametrize("source", ["realtime", "settlement"])
+@pytest.mark.parametrize("invalid", ["nonempty", "number", "size", "missing_total", "later_page"])
+def test_unknown_pagination_totals_are_not_silently_zeroed(invalid: str, source: str) -> None:
     page_size = 1 if invalid == "later_page" else 100
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -245,9 +268,10 @@ def test_unknown_pagination_totals_are_not_silently_zeroed(invalid: str) -> None
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as transport:
         client = EpiasClient(transport, username=USERNAME, password=PASSWORD, page_size=page_size)
-        if invalid == "realtime":
-            with pytest.raises(EpiasError):
-                client.fetch_day(PLANT, DAY)
-        else:
-            with pytest.raises(EpiasError):
-                client.fetch_settlement(SETTLEMENT, DAY, DAY)
+        fetch: Callable[[], object] = (
+            partial(client.fetch_day, PLANT, DAY)
+            if source == "realtime"
+            else partial(client.fetch_settlement, SETTLEMENT, DAY, DAY)
+        )
+        with pytest.raises(EpiasError):
+            fetch()
