@@ -36,6 +36,7 @@ def trimmed_history() -> tuple[ReminderSchedule, NotificationDelivery, Notificat
             preparation_deadline=scheduled_for,
             available_at=scheduled_for,
             status=NotificationDeliveryStatus.SENT,
+            transmit_started_at=scheduled_for + timedelta(minutes=29),
             sent_at=scheduled_for + timedelta(minutes=30),
             forecast_kind=kind,
             forecast_complete=complete,

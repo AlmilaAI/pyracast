@@ -31,7 +31,7 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   console's first item ([backups](host-supervision-and-alerting.md#backups)). A delivery skipped after a
   restore raises no alarm; one interrupted by it counts in `failed_notifications`.
 - The printed report goes to Cloud Logging: counts and names, never tenant data.
-- Overdue checks compare due times with lag. A forecast
+- Overdue checks compare due times with lag; a retry does not renew them. A forecast
   that nobody outside Pyracast sees waits behind all others: `overdue_method_jobs` counts it once no morning
   weather look or forecast runs or ended within five minutes. `failed_method_jobs` excludes
   `pyracast.plants.layout.LAYOUT_REFUSALS`. In `overdue_forecast_updates` no retry, suspension, restoration or
@@ -50,7 +50,8 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 - Only a recorded resolution clears `meter_identity_contradictions`.
 - A new step for the platform administrator goes to `src/pyracast/orchestration/waiting_steps.py`, its
   console link to `STEP_ACTIONS` in `src/pyracast/platform_admin/read_models.py`.
-- After 20 minutes the watchdog reports waiting steps as a warning and everything else as delivery unhealthy
+- The watchdog mails [each fault once at either end](fault-mails.md); beside that, after 20 minutes, waiting
+  steps as a warning and everything else as delivery unhealthy
   ([DEPLOYMENT.md](../DEPLOYMENT.md#alert-events)). Inspect missing, late or failed forecasts with
   `pyracast forecast_method_status` ([forecast-issuance.md](forecast-issuance.md)).
 

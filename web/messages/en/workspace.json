@@ -454,6 +454,8 @@
         "removeEmailAddress": "Remove email address {index, number}",
         "approvalRequired": "The forecast email can be turned on after Pyracast approves this plant.",
         "startsWithApproval": "Once the plant is approved, the forecast email starts going to the person who added it.",
+        "startsWithApprovalAdministrator": "Once the plant is approved, the forecast email starts going to the workspace administrator.",
+        "chooseAfterApproval": "Once the plant is approved, the recipients of the forecast email can be chosen here.",
         "changeAfterApproval": "You can then change who receives it, or switch it off, here.",
         "recipientsOfLimit": "Recipients ({count, number} of at most {limit, number})",
         "includeWorkspaceMembers": "All members",

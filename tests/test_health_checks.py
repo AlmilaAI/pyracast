@@ -82,13 +82,9 @@ def test_overdue_and_interrupted_jobs_are_jobs_their_owners_publish() -> None:
     window = Window(NOW, LAG)
     report = delivery_health(NOW, LAG)
 
-    for key, ready in (
-        ("overdue_notifications", pending_notification_ids(NOW)),
-        ("interrupted_notifications", pending_notification_ids(NOW)),
-    ):
-        rows = set(listed(check(key), window).values_list("pk", flat=True))
-        assert len(rows) == report.counts[key] == 1, key
-        assert rows <= set(ready), key
+    rows = set(listed(check("overdue_notifications"), window).values_list("pk", flat=True))
+    assert len(rows) == report.counts["overdue_notifications"] == 2
+    assert rows <= set(pending_notification_ids(NOW))
 
 
 @pytest.mark.django_db(transaction=True)

@@ -897,7 +897,7 @@ def test_one_mail_for_plants_that_ask_nothing_says_the_forecast_email_is_on(
     assert deliver_mail(after_the_quiet()) == 1
 
     (message,) = recorder.sent
-    assert "The forecast email is switched on for the person who added each plant." in message.body
+    assert "The forecast email is switched on for each plant." in message.body
     assert message.body.endswith(f"Open workspace: {ORIGIN}/app/w/{system.tenant.pk}/")
 
 

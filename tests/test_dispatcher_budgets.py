@@ -1319,6 +1319,7 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
         "grid",
         "official_schedules",
         "market_incidents",
+        "market_account",
         "market_acquisitions",
         "market_prices",
         "outreach",

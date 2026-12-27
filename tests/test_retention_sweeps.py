@@ -23,7 +23,11 @@ from pyracast.notifications.models import (
     NotificationDeliveryStatus,
     PreparedMessageKind,
 )
-from pyracast.notifications.outbox import purge_finished_mail, send_outbound_mail
+from pyracast.notifications.outbox import (
+    FINISHED_MAIL_KEPT,
+    purge_finished_mail,
+    send_outbound_mail,
+)
 from pyracast.notifications.overview import reminder_overview
 from pyracast.notifications.recipients import delivery_recipient_count
 from pyracast.notifications.retention import trim_rendered_mail
@@ -48,7 +52,7 @@ def test_the_retention_table_names_each_kind_of_row_with_its_period() -> None:
         "abandoned_production_imports": timedelta(0),
         "deleted_workspace_notes": timedelta(0),
         "unused_comparisons": timedelta(0),
-        "finished_mail": timedelta(days=7),
+        "finished_mail": FINISHED_MAIL_KEPT,
         "closed_invitations": timedelta(days=90),
         "ended_support_visits": timedelta(days=730),
         "rendered_reminder_mail": timedelta(days=90),
