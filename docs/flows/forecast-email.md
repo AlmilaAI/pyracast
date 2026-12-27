@@ -4,8 +4,8 @@
 
 - An enabled plant sends once daily at 09:00 or a later half hour, with updates off, until the plan is
   due, or all day. Moving the time earlier sends today's unsent email at once (`regular_plan.py`).
-- [First approval](plant-onboarding-and-approval.md) enables mail for the member who added the plant, else
-  the company's administrator, unless already configured. Before it, a save would
+- First approval enables mail, unless already configured, for the member who added the plant, else the
+  company's administrator, never an address of ours (`first_schedule.py`). Before it, a save would
   keep the mail off for good, so none is taken and Settings offers no form. Only plants approved
   at their current location send. Visible To and Cc require review. Bcc choices and conflicts use Bcc.
 - Switching off cancels open mail. Operator withdrawal takes effect at the plant's next midnight.
