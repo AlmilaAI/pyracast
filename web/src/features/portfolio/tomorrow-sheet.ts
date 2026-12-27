@@ -5,6 +5,7 @@ import { plantsForecastExport, type PlantHours } from "@/lib/exports";
 import { disambiguatedLabel } from "@/lib/identity";
 import { siteName } from "./portfolio-search";
 import type { TomorrowReads } from "./tomorrow";
+import { tomorrowReadState } from "./tomorrow-state";
 
 export type RunningSite = Site & { plant: Plant };
 
@@ -26,7 +27,16 @@ export function tomorrowSheet(
         locale,
         file,
         provisional,
-    }: { date: string; locale: string; file: string; provisional: string },
+        previous,
+        stalled,
+    }: {
+        date: string;
+        locale: string;
+        file: string;
+        provisional: string;
+        previous: string;
+        stalled: boolean;
+    },
 ) {
     const [{ timezone }] = plants;
     const byName = new Intl.Collator(locale, { numeric: true });
@@ -43,15 +53,24 @@ export function tomorrowSheet(
                 const read = tomorrow.get(site.id);
                 const total = read?.data ? dayTotal(read.data) : null;
                 const hours = hoursOf(read);
-                const marked =
-                    typeof hours !== "string" &&
-                    read?.data?.provisional_record_days != null;
+                const hasFigures = typeof hours !== "string";
+                const isProvisional =
+                    hasFigures && read?.data?.provisional_record_days != null;
+                const isPrevious =
+                    read !== undefined &&
+                    hasFigures &&
+                    tomorrowReadState(read, stalled) === "superseded";
                 return {
-                    name: marked ? `${name} · ${provisional}` : name,
+                    name: [
+                        name,
+                        ...(isProvisional ? [provisional] : []),
+                        ...(isPrevious ? [previous] : []),
+                    ].join(" · "),
                     displayUnits: site.plant.display_units,
                     hours,
                     dayTotalMwh: total?.kind === "total" ? total.energy : null,
-                    provisional: marked,
+                    provisional: isProvisional,
+                    previous: isPrevious,
                 };
             }),
         file,

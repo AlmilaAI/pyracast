@@ -4219,6 +4219,7 @@ export interface components {
             /** Format: date */
             forecasts_off_since: string | null;
             first_email: components["schemas"]["FirstEmailWaitOutput"] | null;
+            awaits_first_approval: boolean;
         };
         ReminderPreviewOutput: {
             enabled: boolean;
@@ -4242,6 +4243,7 @@ export interface components {
             /** Format: date */
             forecasts_off_since: string | null;
             first_email: components["schemas"]["FirstEmailWaitOutput"] | null;
+            awaits_first_approval: boolean;
             disclosure: string;
         };
         /**

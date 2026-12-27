@@ -102,6 +102,7 @@ async function reminders(
     ],
     firstEmail: FirstEmail | null = null,
     nextSendAt: string | null = null,
+    awaitsFirstApproval = false,
 ) {
     await page.route("**/reminders/", (route) =>
         route.fulfill({
@@ -139,6 +140,7 @@ async function reminders(
                 files_plan: true,
                 deliveries,
                 first_email: firstEmail,
+                awaits_first_approval: awaitsFirstApproval,
             },
         }),
     );
@@ -742,4 +744,93 @@ test("a plant whose last forecast email was recorded after a recovery says it is
     await expect(card.locator(".plant-row-problem")).toHaveText(
         "Forecast email: Not known whether sent",
     );
+});
+
+for (const role of ["admin", "viewer"] as const) {
+    for (const language of ["en", "tr"] as const) {
+        test(`a never-approved plant shows only the approval notice at 390 px (${role}, ${language})`, async ({
+            page,
+        }) => {
+            await page.setViewportSize({ width: 390, height: 844 });
+            const account = await mockApi(page);
+            account.current = accountWith({ language_preference: language });
+            await page.route("**/api/session/", (route) =>
+                route.fulfill({
+                    json: { ...sessionIdentity(account.current), language },
+                }),
+            );
+            await page.route("**/api/tenants/", (route) =>
+                route.fulfill({
+                    json: paged([
+                        tenantRow({ id: 1, name: "Sunfield Energy", role }),
+                    ]),
+                }),
+            );
+            await plantList(page, null, "pending");
+            await reminders(
+                page,
+                "paused_by_user",
+                role === "admin",
+                undefined,
+                null,
+                null,
+                true,
+            );
+            await page.goto(
+                `/app/w/1/plants/${region.id}/settings/?view=reminders`,
+            );
+            const heading =
+                language === "en" ? "Forecast email" : "Tahmin e-postası";
+            const section = page.getByRole("region", { name: heading });
+            const starts =
+                language === "en"
+                    ? "Once the plant is approved, the forecast email starts going to the person who added it."
+                    : "Santral onaylanınca tahmin e-postası, santrali ekleyen kişiye gitmeye başlar.";
+            const change =
+                language === "en"
+                    ? "You can then change who receives it, or switch it off, here."
+                    : "O zaman buradan alıcıları değiştirebilir veya e-postayı kapatabilirsiniz.";
+            await expect(section.locator("p")).toHaveText(
+                role === "admin" ? `${starts} ${change}` : starts,
+            );
+            await expect(section.locator(".tag")).toHaveCount(0);
+            await expect(section.locator("form")).toHaveCount(0);
+            await expect(section.getByRole("status")).toHaveCount(0);
+            await expect(page.locator("details.panel")).toHaveCount(0);
+            expect(
+                await page.evaluate(() => document.documentElement.scrollWidth),
+            ).toBeLessThanOrEqual(390);
+        });
+    }
+}
+
+test("a plant waiting for re-approval keeps its forecast email form at 390 px", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockApi(page);
+    await plantList(page, null, "pending");
+    await reminders(page, "waiting_for_approval", true, [], null, null, false);
+    await page.goto(`/app/w/1/plants/${region.id}/settings/?view=reminders`);
+    const section = page.getByRole("region", { name: "Forecast email" });
+    await expect(
+        section.getByText("Waiting for approval by Pyracast", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        section.getByText(
+            "The forecast email can be turned on after Pyracast approves this plant.",
+            { exact: true },
+        ),
+    ).toBeVisible();
+    await expect(
+        section.getByRole("button", { name: "Save", exact: true }),
+    ).toBeVisible();
+    await expect(
+        section.getByText(
+            "Once the plant is approved, the forecast email starts going to the person who added it.",
+        ),
+    ).toHaveCount(0);
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
 });

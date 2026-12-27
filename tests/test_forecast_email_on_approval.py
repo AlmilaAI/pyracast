@@ -161,6 +161,72 @@ def test_a_failed_approval_leaves_no_schedule(monkeypatch: pytest.MonkeyPatch) -
     assert not ReminderSchedule.objects.exists()
 
 
+def test_a_save_and_preview_before_the_first_approval_are_refused_and_store_nothing() -> None:
+    system = registered()
+    client = Client()
+    client.force_login(system.member)
+    reminders_url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
+    preview_url = f"{reminders_url}preview/"
+
+    before = client.get(reminders_url)
+    assert before.status_code == 200
+    assert before.json()["awaits_first_approval"] is True
+
+    body = {
+        "enabled": False,
+        "include_workspace_members": False,
+        "hide_recipients": True,
+        "language": "tr",
+        "recipients": [],
+        "expected_revision": before.json()["revision"],
+        "expected_member_set": before.json()["member_set"],
+    }
+    saved = client.put(reminders_url, body, content_type="application/json")
+    previewed = client.post(preview_url, body, content_type="application/json")
+
+    assert (saved.status_code, saved.json()["code"]) == (400, "plant_not_approved")
+    assert (previewed.status_code, previewed.json()["code"]) == (400, "plant_not_approved")
+    assert not ReminderSchedule.objects.exists()
+
+    assert approve(system) == 302
+    schedule = ReminderSchedule.objects.get(region=system.region)
+    assert schedule.enabled is True
+    assert list(ReminderRecipient.objects.values_list("address", flat=True)) == [CREATOR]
+    assert client.get(reminders_url).json()["awaits_first_approval"] is False
+
+
+def test_a_plant_approved_once_and_pending_again_can_still_save_its_schedule() -> None:
+    system = registered()
+    admin_client, _ = verified_admin()
+    assert approve(system, admin_client) == 302
+    system.region.refresh_from_db()
+    system.region.status = RegionStatus.PENDING
+    system.region.save(update_fields=["status"])
+
+    client = Client()
+    client.force_login(system.member)
+    reminders_url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
+    before = client.get(reminders_url).json()
+    assert before["awaits_first_approval"] is False
+
+    body = {
+        "enabled": False,
+        "include_workspace_members": False,
+        "hide_recipients": True,
+        "language": "en",
+        "recipients": [CREATOR],
+        "expected_revision": before["revision"],
+        "expected_member_set": before["member_set"],
+    }
+    previewed = client.post(f"{reminders_url}preview/", body, content_type="application/json")
+    saved = client.put(reminders_url, body, content_type="application/json")
+
+    assert previewed.status_code == 200
+    assert saved.status_code == 200
+    assert saved.json()["enabled"] is False
+    assert saved.json()["awaits_first_approval"] is False
+
+
 ASKED = ForecastReasonActor.WORKSPACE_ADMIN
 DETAILS_PAGE = "settings/?view=configuration"
 CODE_PAGE = f"{DETAILS_PAGE}#plant-code"

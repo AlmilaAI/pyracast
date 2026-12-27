@@ -996,13 +996,13 @@ export async function reviewRequest(
 ) {
     const labels = {
         en: {
-            inbox: "Inbox",
+            inbox: "Change requests",
             details: "Review",
             approve: "Approve",
             refresh: "Refresh details",
         },
         tr: {
-            inbox: "Gelen kutusu",
+            inbox: "Değişiklik talepleri",
             details: "İncele",
             approve: "Onayla",
             refresh: "Ayrıntıları yenile",
