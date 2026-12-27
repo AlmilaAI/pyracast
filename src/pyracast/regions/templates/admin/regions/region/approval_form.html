@@ -9,6 +9,7 @@
     <dd>{% translate "See on the satellite map" as map_text %}{% include "admin/regions/region/map_link.html" with latitude=region.latitude longitude=region.longitude text=map_text %}</dd>
   </div>
 </dl>
+{% if nobody_to_mail %}<p class="callout">{% translate "No forecast email will start. Make someone of the company the workspace administrator before approving, or turn it on afterwards on the company's page." %}</p>{% endif %}
 <form method="post" class="form">
   {% csrf_token %}
   {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}

@@ -7,6 +7,7 @@ import {
 } from "@/lib/intervals";
 import type { components } from "@/lib/schema";
 import type { ForecastInterval as Interval } from "../forecast-intervals";
+import type { PastDayComparison } from "../past-day-comparison";
 
 type Schemas = components["schemas"];
 
@@ -122,6 +123,149 @@ export function shownUpdateTime({
 }: Pick<Forecast, "forecast_update">): string | undefined {
     const isUpdated = update?.as_issued_available && !update.showing_as_issued;
     return (isUpdated && update.updated_at) || undefined;
+}
+
+export type ForecastDataLine =
+    | { kind: "weather"; arrival: string; productionDay: string | null }
+    | { kind: "as_issued"; at: string }
+    | { kind: "prepared"; at: string }
+    | { kind: "none" };
+
+export function forecastUpdateState(
+    forecast: Pick<
+        Forecast,
+        | "plant_id"
+        | "date"
+        | "issue"
+        | "selection"
+        | "forecast_update"
+        | "refresh_state"
+    >,
+    {
+        isPast,
+        retrying,
+        refreshing,
+        readFailed,
+        offline,
+        canToggleAsIssued,
+    }: {
+        isPast: boolean;
+        retrying: boolean;
+        refreshing: boolean;
+        readFailed: boolean;
+        offline: boolean;
+        canToggleAsIssued: boolean;
+    },
+) {
+    const version = displayedForecastVersion(forecast, {
+        isPast,
+        retrying,
+        canToggleAsIssued,
+    });
+    const waitingForUpdate =
+        version.updating && !forecast.forecast_update?.showing_as_issued;
+    const late = Boolean(
+        waitingForUpdate &&
+        (forecast.forecast_update?.late || readFailed || offline),
+    );
+    const waitEpisode = `${forecast.plant_id}|${forecast.date}|${forecast.issue?.slot_at ?? ""}|${forecast.forecast_update?.updated_at ?? ""}`;
+    const awaitingRefresh = Boolean(refreshing && !isPast);
+    const live =
+        !forecast.forecast_update?.showing_as_issued &&
+        version.time.kind !== "warning";
+    const refreshState =
+        live && !isPast ? (forecast.refresh_state ?? "none") : "none";
+    const previousAt =
+        version.time.kind !== "none"
+            ? version.time.at
+            : (forecast.issue?.issued_at ?? shownForecastTime(forecast));
+    return {
+        version,
+        waitingForUpdate,
+        late,
+        waitEpisode,
+        awaitingRefresh,
+        live,
+        refreshState,
+        previousAt,
+    };
+}
+
+export function forecastDataLine(
+    forecast: Pick<Forecast, "issue" | "forecast_basis">,
+    live: boolean,
+    time: DisplayedForecastTime,
+): ForecastDataLine {
+    if (live && forecast.issue?.weather_arrived_at) {
+        return {
+            kind: "weather",
+            arrival: forecast.issue.weather_arrived_at,
+            productionDay:
+                forecast.forecast_basis?.latest_usable_production_day || null,
+        };
+    }
+    if (time.kind === "as_issued" || time.kind === "prepared") {
+        return { kind: time.kind, at: time.at };
+    }
+    return { kind: "none" };
+}
+
+type DayFigure = ReturnType<typeof dayFigure>;
+
+export function summaryTotals({
+    figure,
+    affected,
+    scenario,
+    names,
+    estimatedLabel,
+    pastDay,
+}: {
+    figure: DayFigure;
+    affected?: DayFigure;
+    scenario?: OutageScenario | null;
+    names?: ScenarioNames | null;
+    estimatedLabel: string;
+    pastDay?: PastDayComparison;
+}): {
+    totals: { label: string; value: number }[];
+    labelled: boolean;
+    notice: { noDaylight: boolean; partial: boolean };
+} {
+    const labelled = Boolean(names);
+    // A past day's hours arrive after its forecast: no total rather than one that then changes.
+    if (pastDay?.kind === "loading")
+        return { totals: [], labelled, notice: figure };
+    const compared = pastDay?.kind === "hours" ? pastDay : undefined;
+    const shown = compared
+        ? (compared.forecastTotal ?? undefined)
+        : scenario
+          ? affected?.energy
+          : figure.energy;
+    const rows = names
+        ? [
+              { label: names.with, value: shown },
+              { label: names.without, value: figure.energy },
+          ]
+        : [{ label: estimatedLabel, value: shown }];
+    return {
+        totals: rows.filter(
+            (item): item is { label: string; value: number } =>
+                item.value != null,
+        ),
+        labelled,
+        notice: compared
+            ? { noDaylight: false, partial: compared.forecastTotal == null }
+            : figure,
+    };
+}
+
+export function unknownScenarioIncident(scenario: OutageScenario | null) {
+    return (
+        scenario?.incidents?.find((item) => item.effect === "unknown") ??
+        (scenario?.status === "unknown_impact"
+            ? scenario.incidents?.[0]
+            : undefined)
+    );
 }
 
 function projectAffectedInterval(row: Interval): Interval {

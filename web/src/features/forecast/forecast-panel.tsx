@@ -4,12 +4,15 @@ import { useTranslations } from "next-intl";
 import { useFormat } from "@/lib/format/use-format";
 import type { ReactNode } from "react";
 import type { Forecast } from "@/lib/api";
+import type { Loaded } from "@/lib/api/query";
 import { contactEmail } from "@/lib/public-metadata";
 import { ContactText } from "@/ui/contact-email";
+import type { Performance } from "./comparison-figures";
 import {
     ForecastIntervals,
     type ForecastInterval as Interval,
 } from "./forecast-intervals";
+import { PastDayHours, resolvePastDayComparison } from "./past-day-comparison";
 import { ForecastChart } from "./panel/forecast-chart";
 import { ForecastHeading, ForecastSummary } from "./panel/forecast-summary";
 import { RetrospectiveSummary } from "./panel/retrospective-summary";
@@ -31,6 +34,7 @@ export function ForecastPanel({
     readFailed = false,
     productionFromFiles = false,
     afterTotal,
+    comparison,
     onToggleAsIssued,
 }: {
     forecast: Forecast;
@@ -39,12 +43,14 @@ export function ForecastPanel({
     readFailed?: boolean;
     productionFromFiles?: boolean;
     afterTotal?: ReactNode;
+    comparison?: Loaded<Performance>;
     onToggleAsIssued?: () => void;
 }) {
     const t = useTranslations("Forecast");
     const freshness = useTranslations("Enums.Freshness");
     const format = useFormat();
     const day = shownDay(forecast);
+    const pastDay = resolvePastDayComparison(comparison, forecast.date);
     if (day.kind === "none")
         return (
             <>
@@ -73,6 +79,7 @@ export function ForecastPanel({
                     )}
                 </ForecastHeading>
                 {afterTotal}
+                <PastDayHours state={pastDay} />
             </>
         );
     const figure = day.kind === "issued" ? day.result : day.value;
@@ -141,6 +148,7 @@ export function ForecastPanel({
                     scenario={scenario}
                     names={names}
                     rows={daylightIntervals(allRows, day.result.daylight)}
+                    pastDay={pastDay}
                     onToggleAsIssued={onToggleAsIssued}
                 />
             ) : (
@@ -152,6 +160,7 @@ export function ForecastPanel({
                         day.value.daylight,
                     )}
                     productionFromFiles={productionFromFiles}
+                    pastDay={pastDay}
                 />
             )}
             {afterTotal}
@@ -165,16 +174,18 @@ export function ForecastPanel({
                     timezone={forecast.timezone}
                 />
             )}
-            {rows.length > 0 && (
-                <ForecastIntervals
-                    rows={rows}
-                    hourGroups={hourGroups}
-                    resetKey={resetKey}
-                    names={names}
-                    label={t("hourly_values")}
-                    formatTime={time}
-                />
-            )}
+            <PastDayHours state={pastDay}>
+                {rows.length > 0 && (
+                    <ForecastIntervals
+                        rows={rows}
+                        hourGroups={hourGroups}
+                        resetKey={resetKey}
+                        names={names}
+                        label={t("hourly_values")}
+                        formatTime={time}
+                    />
+                )}
+            </PastDayHours>
         </>
     );
 }

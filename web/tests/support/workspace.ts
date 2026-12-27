@@ -1079,6 +1079,7 @@ function reminderAnswer(
         files_plan: true,
         first_email: null,
         awaits_first_approval: false,
+        first_email_to: null,
         language: store.saved ? store.language : requested,
         include_workspace_members: store.include,
         hide_recipients: store.hide,

@@ -39,6 +39,7 @@ DAILY_PREFIX = "daily/"
 # Within one location and storage class Cloud Storage finishes a rewrite in its first call.
 REWRITE_CALLS = 10
 COUNTS_LINE = "pyracast-counts "
+APPLIED_MIGRATIONS = "SELECT count(*) FROM public.django_migrations"
 # One REPEATABLE READ transaction counts every table and exports its snapshot to pg_dump, so the
 # counts describe exactly the rows the archive holds. psql -q prints no command tags, and \gset
 # and \warn print nothing to stdout, which carries only the archive.
@@ -323,6 +324,27 @@ def store_backup(release: Path, bucket: str, kind: str, directory: Path) -> tupl
     return name, archive
 
 
+def applied_migrations(release: Path) -> int:
+    query = [*compose_command(release), "exec", "-T", "postgres", "psql", "-X", "-At"]
+    query += ["-U", "postgres", "-d", "pyracast", "-c", APPLIED_MIGRATIONS]
+    listed = subprocess.run(query, check=True, capture_output=True, text=True, timeout=60)
+    return int(listed.stdout)
+
+
+def recent_backup_age(release: Path, within: float) -> float | None:
+    """Seconds since the last verified backup, if this boot knows it to be younger than `within`
+    and it holds the schema that serves now: a dump from before a migration cannot be restored."""
+    try:
+        pointer = json.loads(host.LAST_BACKUP.read_text())
+        age = host.known_age(pointer["mark"])
+        dumped = pointer["counts"]["django_migrations"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if age is None or age >= within or dumped != applied_migrations(release):
+        return None
+    return age
+
+
 def copy_daily(bucket: str, name: str) -> str | None:
     target = DAILY_PREFIX + datetime.datetime.now(datetime.UTC).strftime("%Y/%m/%d") + ".dump"
     path = f"{bucket}/o/{quote(name, safe='')}/rewriteTo/b/{bucket}/o/{quote(target, safe='')}"
@@ -414,7 +436,13 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--release-dir", type=Path, default=host.CURRENT_RELEASE)
     parser.add_argument("--kind", choices=("hourly", "prerelease"), default="hourly")
     parser.add_argument("--lock-fd", type=int)
+    parser.add_argument("--unless-verified-within", type=int, metavar="SECONDS")
     options = parser.parse_args(arguments)
+    if options.unless_verified_within is not None:
+        age = recent_backup_age(options.release_dir, options.unless_verified_within)
+        if age is not None:
+            print(f"The last verified backup is {age // 60:.0f} minutes old; no dump now.")
+            return 0
     config = json.loads(options.host_config.read_text())
     bucket = config["backup_bucket"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]", bucket):

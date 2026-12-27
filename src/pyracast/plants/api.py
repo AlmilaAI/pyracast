@@ -24,6 +24,7 @@ from pyracast.accounts.authorization import (
     authorize,
     is_workspace_administrator,
 )
+from pyracast.accounts.session_cookie import finish_with_session
 from pyracast.api.errors import current_on_conflict
 from pyracast.api.parsers import DecimalJSONParser
 from pyracast.background.failures import limited_read
@@ -130,6 +131,13 @@ class ScopedView[ModelT: Model](GenericAPIView[ModelT]):
             self.kwargs["region_id"],
             plant.pk,
         )
+
+    def heavy_read_scope(self) -> tuple[WorkspaceAccess, int, int, int]:
+        """The scope of a read that takes seconds; ends the request's use of the session, so that
+        the person's other requests run beside it."""
+        scope = self.scope()
+        finish_with_session(self.request._request)
+        return scope
 
 
 class PlantsView(ScopedView[Plant]):
@@ -291,7 +299,7 @@ class ProductionChangesPreviewView(ScopedView[Plant]):
 class PerformanceView(ScopedView[Plant]):
     @extend_schema(parameters=[PerformanceQuery], responses=PerformanceOutput)
     def get(self, request: Request, **_kwargs: Any) -> Response:
-        scope = self.scope()
+        scope = self.heavy_read_scope()
         data = PerformanceQuery(data=request.query_params)
         data.is_valid(raise_exception=True)
         result = plant_production_comparison(
@@ -318,7 +326,7 @@ class PerformanceExportView(ScopedView[Plant]):
 
     @extend_schema(parameters=[PerformanceQuery], responses={(200, XLSX_MIME): OpenApiTypes.BINARY})
     def get(self, request: Request, **_kwargs: Any) -> HttpResponse:
-        scope = self.scope()
+        scope = self.heavy_read_scope()
         query = PerformanceQuery(data=request.query_params)
         query.is_valid(raise_exception=True)
         result = plant_production_comparison(
@@ -454,7 +462,7 @@ class PlantExportView(ScopedView[Plant]):
             raise Throttled(wait=PLANT_EXPORT_RETRY_SECONDS)
         output = BytesIO()
         try:
-            scope = self.scope()
+            scope = self.heavy_read_scope()
             query = PlantExportQuery(data=request.query_params)
             query.is_valid(raise_exception=True)
             result = plant_export_data(
@@ -487,7 +495,7 @@ class PlantDaysView(ScopedView[Plant]):
         try:
             data = PlantDaysOutput(
                 plant_days(
-                    *self.scope(),
+                    *self.heavy_read_scope(),
                     assumed_state=assumed_state_payload,
                     forecast_basis=forecast_basis_with_latest_production(),
                     pending_calls=due_call_keys,

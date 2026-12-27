@@ -15,6 +15,8 @@ import {
     type ForecastQuery,
 } from "@/features/forecast/forecast-read";
 import { ForecastTimeControl } from "@/features/forecast/forecast-time";
+import type { Performance } from "@/features/forecast/comparison-figures";
+import { usePastDayComparison } from "@/features/forecast/past-day-comparison";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { DayNav } from "@/ui/day-nav";
@@ -66,18 +68,19 @@ export function ForecastSection({
     const inRange = clampDate(date, bounds) === date;
     const isPast = date < today;
     const chosen = isPast ? forecast : undefined;
+    // Yesterday's meter still arrives, and the forecast shown beside it follows.
+    const followsArrivals = date >= plantDay(timezone, -1);
     const read: ForecastQuery = {
         scope,
         date,
         forecastInterval,
-        poll:
-            date >= plantDay(timezone, -1)
-                ? (data) =>
-                      data?.forecast_update?.state === "updating" ||
-                      data?.refresh_state === "calculating"
-                          ? UPDATING_POLL_MS
-                          : cadence.live
-                : false,
+        poll: followsArrivals
+            ? (data) =>
+                  data?.forecast_update?.state === "updating" ||
+                  data?.refresh_state === "calculating"
+                      ? UPDATING_POLL_MS
+                      : cadence.live
+            : false,
     };
     const forecastId = typeof chosen === "number" ? chosen : undefined;
     const best = chosen === "best";
@@ -87,6 +90,15 @@ export function ForecastSection({
         issueKey: string;
     } | null>(null);
     const asIssued = asIssuedTarget?.viewKey === viewKey;
+    const automaticPast =
+        isPast && inRange && chosen === undefined && !asIssued;
+    const comparison = usePastDayComparison(
+        scope,
+        date,
+        forecastInterval,
+        automaticPast,
+        followsArrivals && cadence.live,
+    );
     const query: ForecastQuery = { ...read, forecastId, best };
     const current = useForecastRead(query, inRange && !asIssued);
     const issued = useForecastRead(
@@ -256,6 +268,7 @@ export function ForecastSection({
                     productionFromFiles={productionFromFiles}
                     onChanged={onChanged}
                     onToggleAsIssued={toggleAsIssued}
+                    comparison={comparison}
                     key={`${date}-${forecastId}-${best}-${configurationId}-${forecastInterval}`}
                     resource={
                         refused && navigationPending
@@ -278,6 +291,7 @@ function ForecastWithLosses({
     onChanged,
     onToggleAsIssued,
     resource,
+    comparison,
 }: {
     ask: boolean;
     scope: PlantScope;
@@ -286,6 +300,7 @@ function ForecastWithLosses({
     onChanged: () => Promise<unknown>;
     onToggleAsIssued: () => void;
     resource?: Loaded<Forecast>;
+    comparison?: Loaded<Performance>;
 }) {
     const losses = useApiList(
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outages/",
@@ -296,6 +311,7 @@ function ForecastWithLosses({
     return (
         <PlantForecast
             resource={resource}
+            comparison={comparison}
             productionFromFiles={productionFromFiles}
             onToggleAsIssued={onToggleAsIssued}
             afterTotal={
