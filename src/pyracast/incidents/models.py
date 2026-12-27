@@ -163,6 +163,94 @@ class OpenLossAnswer(models.Model):
         )
 
 
+class ContradictionResolution(models.TextChoices):
+    DISMISSED = "dismissed", "Dismissed"
+    STATE_CHANGED = "state_changed", "Loss state changed"
+    RETRACTED = "retracted", "Meter evidence retracted"
+
+
+class PartialLossContradiction(models.Model):
+    """Meter readings on a completed day contradicting an open partial outage's remaining power."""
+
+    plant = models.ForeignKey(
+        "plants.Plant", on_delete=models.PROTECT, related_name="partial_loss_contradictions"
+    )
+    incident = models.ForeignKey(
+        PlantIncident, on_delete=models.PROTECT, related_name="contradictions"
+    )
+    revision = models.ForeignKey(
+        IncidentRevision, on_delete=models.PROTECT, related_name="contradictions"
+    )
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    peak_mw = models.FloatField()
+    remaining_cap_mw = models.FloatField()
+    # Combined stations out on the contradicting day for station losses; null for panel-only losses.
+    recorded_stations_out_count = models.PositiveSmallIntegerField(null=True)
+    detected_at = models.DateTimeField()
+    resolved_at = models.DateTimeField(null=True)
+    resolution = models.CharField(
+        max_length=20, choices=ContradictionResolution, blank=True, default=""
+    )
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        indexes = (
+            models.Index(
+                fields=("plant", "detected_at"),
+                name="partialloss_contr_plant_idx",
+            ),
+            models.Index(
+                fields=("incident", "detected_at"),
+                name="partialloss_contradiction_idx",
+            ),
+        )
+        constraints = (
+            models.UniqueConstraint(
+                fields=("incident",),
+                condition=Q(resolved_at__isnull=True),
+                name="%(class)s_one_open_uniq",
+            ),
+            choices_check("resolution", ContradictionResolution, blank=True),
+            models.CheckConstraint(
+                condition=Q(starts_at__lt=F("ends_at")),
+                name="%(class)s_interval_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    peak_mw__gt=0,
+                    peak_mw__lt=float("inf"),
+                    remaining_cap_mw__gt=0,
+                    remaining_cap_mw__lt=float("inf"),
+                ),
+                name="%(class)s_power_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(recorded_stations_out_count__isnull=True)
+                | Q(recorded_stations_out_count__gte=1),
+                name="%(class)s_stations_count_chk",
+            ),
+            models.CheckConstraint(
+                condition=Q(resolved_at__isnull=True, resolution="", resolved_by__isnull=True)
+                | Q(
+                    resolved_at__isnull=False,
+                    resolution=ContradictionResolution.DISMISSED,
+                    resolved_by__isnull=False,
+                )
+                | Q(
+                    resolved_at__isnull=False,
+                    resolution__in=(
+                        ContradictionResolution.STATE_CHANGED,
+                        ContradictionResolution.RETRACTED,
+                    ),
+                ),
+                name="%(class)s_resolution_state_chk",
+            ),
+        )
+
+
 class OutageCandidateKind(models.TextChoices):
     PERSISTENT_DERATING = "persistent_derating", "Persistent derating"
     FULL_STOP = "full_stop", "Full stop"

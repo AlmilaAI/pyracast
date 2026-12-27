@@ -8,6 +8,7 @@ from typing import Any, Literal, cast
 from pyracast.change_requests.zero_price_hours import ZeroPriceHours
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.open_losses import (
+    ContradictionEvidence,
     OpenLossPrompt,
     OpenLossQuestionKind,
     StopQuestionKind,
@@ -438,6 +439,23 @@ def _day(
     )
 
 
+def _contradiction(raw: object) -> ContradictionEvidence | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ValueError("Invalid contradiction in open-loss prompt.")
+    count = raw.get("recorded_stations_out_count")
+    if count is not None and (isinstance(count, bool) or not isinstance(count, int) or count < 1):
+        raise ValueError("Invalid recorded_stations_out_count in open-loss prompt.")
+    return ContradictionEvidence(
+        starts_at=datetime.fromisoformat(cast(str, raw["starts_at"])),
+        ends_at=datetime.fromisoformat(cast(str, raw["ends_at"])),
+        peak_mw=float(raw["peak_mw"]),
+        remaining_cap_mw=float(raw["remaining_cap_mw"]),
+        recorded_stations_out_count=count,
+    )
+
+
 def _open_loss_prompt(row: Mapping[str, Any]) -> OpenLossPrompt:
     panels = row["panels_mwp"]
     question = cast(str, row["question"])
@@ -459,6 +477,7 @@ def _open_loss_prompt(row: Mapping[str, Any]) -> OpenLossPrompt:
         stations_out_count=cast(int | None, row["stations_out_count"]),
         stations_out=stations_out,
         expected_return_on=decode_optional_day(row.get("expected_return_on")),
+        contradiction=_contradiction(row.get("contradiction")),
     )
 
 

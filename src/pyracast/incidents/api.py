@@ -1,8 +1,9 @@
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 from django.db.models import Q, QuerySet
 from django.utils import timezone
@@ -301,8 +302,42 @@ class _OptionalDbpNoticeField(serializers.Field[Any, Any, Any, Any]):
         return DbpNoticeOutput(value).data
 
 
+class OpenLossContradictionOutput(serializers.Serializer[dict[str, Any]]):
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+    peak_mw = serializers.FloatField()
+    remaining_cap_mw = serializers.FloatField()
+    recorded_stations_out_count = serializers.IntegerField(allow_null=True)
+    suggested_return_on = serializers.DateField()
+
+
+@extend_schema_field(OpenLossContradictionOutput(allow_null=True))
+class _OptionalContradictionField(serializers.Field[Any, Any, Any, Any]):
+    def get_attribute(self, instance: Any) -> Any:
+        states: dict[int, OpenLossQuestionState] = self.context["open_loss_states"]
+        state = states.get(instance.pk)
+        if state is None or state.contradiction is None:
+            raise serializers.SkipField()
+        zone = ZoneInfo(self.context["plant_timezone"])
+        start_day = instance.starts_at.astimezone(zone).date()
+        contradiction_day = state.contradiction.starts_at.astimezone(zone).date()
+        suggested = max(start_day + timedelta(days=1), contradiction_day)
+        return {
+            "starts_at": state.contradiction.starts_at,
+            "ends_at": state.contradiction.ends_at,
+            "peak_mw": state.contradiction.peak_mw,
+            "remaining_cap_mw": state.contradiction.remaining_cap_mw,
+            "recorded_stations_out_count": state.contradiction.recorded_stations_out_count,
+            "suggested_return_on": suggested,
+        }
+
+    def to_representation(self, value: Any) -> dict[str, Any]:
+        return OpenLossContradictionOutput(value).data
+
+
 class IncidentListOutput(IncidentOutput):
     dbp_notice = _OptionalDbpNoticeField(required=False, allow_null=True)
+    open_loss_contradiction = _OptionalContradictionField(required=False, allow_null=True)
     pending_request_id = serializers.SerializerMethodField()
     pending_return_request_id = serializers.SerializerMethodField()
     open_loss_question = serializers.SerializerMethodField()
@@ -376,9 +411,12 @@ class IncidentListOutput(IncidentOutput):
             "open_loss_recorded_by",
             "open_loss_confirmed_on",
             "open_loss_stations_back",
+            "open_loss_contradiction",
             "dbp_notice",
         )
-        read_only_fields = tuple(f for f in fields if f != "dbp_notice")
+        read_only_fields = tuple(
+            f for f in fields if f not in ("dbp_notice", "open_loss_contradiction")
+        )
 
 
 class StillOpenOutput(IncidentListOutput):
@@ -458,6 +496,7 @@ def outage_rows(
         context={
             "pending": pending,
             "open_loss_states": open_loss_states,
+            "plant_timezone": plant.region.timezone,
             "dbp_notices": dbp_notices,
             **(receipts or {}),
         },

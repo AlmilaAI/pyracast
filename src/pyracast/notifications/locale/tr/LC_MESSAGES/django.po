@@ -383,6 +383,9 @@ msgstr[1] ""
 "%(numbers)s numaralı inverter istasyonları bugünden itibaren yeniden devrede"
 " sayılıyor. Hâlâ devre dışı mı?"
 
+msgid "Is it back in service?"
+msgstr "Yeniden devrede mi?"
+
 #, python-format
 msgid "Last update: %(time)s"
 msgstr "Son güncelleme: %(time)s"
@@ -404,6 +407,10 @@ msgstr "Girilen EIC koduyla kayıtlı santral bulunamadı. Kontrol edin."
 
 msgid "Nobody receives forecast emails for %(plant)s now."
 msgstr "Artık %(plant)s santralinin tahmin e-postalarını kimse almıyor."
+
+#, python-format
+msgid "On %(day)s between %(start)s–%(end)s, output reached %(power)s."
+msgstr "%(day)s %(start)s–%(end)s arasında %(power)s üretildi."
 
 #, python-format
 msgid "Only %(panels)s of panel capacity in service"
@@ -653,6 +660,16 @@ msgid "This email carries them again after %(days)s days."
 msgstr "Bu e-postada %(days)s günden sonra yeniden yer alır."
 
 #, python-format
+msgid "This is not possible with %(count)d station out."
+msgid_plural "This is not possible with %(count)d stations out."
+msgstr[0] "%(count)d istasyon devre dışıyken bu olamaz."
+msgstr[1] "%(count)d istasyon devre dışıyken bu olamaz."
+
+#, python-format
+msgid "This is not possible with %(panels)s of panels in service."
+msgstr "Devredeki panel gücü %(panels)s iken bu olamaz."
+
+#, python-format
 msgid ""
 "This is the last forecast email; it covers %(next_day)s. From then on you "
 "need a forecast of your own. Questions: %(contact)s"
@@ -729,12 +746,19 @@ msgstr "Gönderimdeki tahmin e-postası bekleniyor"
 msgid "Waiting for weather data at the plant's location."
 msgstr "Santralin konumu için hava verileri bekleniyor."
 
+msgid "Which ones are back?"
+msgstr "Hangileri döndü?"
+
 msgid "Without full outage (%(unit)s)"
 msgstr "Tam kesinti olmadan (%(unit)s)"
 
 #, python-format
 msgid "Workspace: %(workspace)s"
 msgstr "Çalışma alanı: %(workspace)s"
+
+#, python-format
+msgid "Yesterday between %(start)s–%(end)s, output reached %(power)s."
+msgstr "Dün %(start)s–%(end)s arasında %(power)s üretildi."
 
 msgid "You are no longer the workspace administrator of %(workspace)s"
 msgstr "Artık %(workspace)s çalışma alanının yöneticisi değilsiniz"

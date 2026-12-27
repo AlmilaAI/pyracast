@@ -28,7 +28,7 @@ import {
     UnconfirmedError,
 } from "@/lib/api/errors";
 import type { Loaded } from "@/lib/api/query";
-import { plantDay, toPlantInput } from "@/lib/format/time";
+import { fromPlantDay, plantDay, toPlantInput } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useAttempt } from "@/lib/idempotency";
 import { returnOpen } from "@/lib/outage-days";
@@ -214,7 +214,11 @@ function ReturnForm({
                         suggestedDay={
                             row.open_loss_question === "expected_return"
                                 ? row.expected_return_on
-                                : null
+                                : row.open_loss_question ===
+                                    "meter_contradiction"
+                                  ? (row.open_loss_contradiction
+                                        ?.suggested_return_on ?? null)
+                                  : null
                         }
                     />
                 ) : (
@@ -257,6 +261,12 @@ type LossActivity =
     | { kind: "idle"; updated?: LossNotice }
     | ({ kind: "checking"; retryError?: CheckFailure } & CheckTarget)
     | { kind: "check_failed"; failure: CheckFailure }
+    | {
+          kind: "confirm_return_all";
+          row: OutageRow;
+          impact: LargeUpdateConfirmation;
+          key: string;
+      }
     | { kind: "editing"; row: OutageRow; direct: boolean }
     | { kind: "saving" };
 
@@ -387,6 +397,54 @@ function lossState(
     return `${state} ${t("expectedReturnState", { day })}`;
 }
 
+function contradictionText(
+    row: OutageRow,
+    t: ReturnType<typeof useTranslations<"OpenLosses">>,
+    format: ReturnType<typeof useFormat>,
+    units: ReturnType<typeof usePlantUnits>,
+    timezone: string,
+    today: string,
+    includeQuestion: boolean,
+): string | null {
+    const c = row.open_loss_contradiction;
+    if (!c) return null;
+    const cDay = toPlantInput(c.starts_at, timezone).slice(0, 10);
+    const yesterday = plantDay(timezone, -1);
+    const start = format.clock(c.starts_at, timezone);
+    const end = format.clock(c.ends_at, timezone);
+    const power = format.measuredPower(c.peak_mw, units);
+    const produced =
+        cDay === yesterday
+            ? t("contradictionYesterday", { start, end, power })
+            : t("contradictionDay", {
+                  day: format
+                      .shortDay(cDay, today, "long")
+                      .replaceAll(" ", "\u00a0"),
+                  start,
+                  end,
+                  power,
+              });
+    const impossible =
+        row.effect === "stations_out"
+            ? t("contradictionStationsImpossible", {
+                  count:
+                      c.recorded_stations_out_count ?? row.stations_out.length,
+              })
+            : t("contradictionPanelsImpossible", {
+                  panels: format.recordedQuantityScaled(
+                      row.available_dc_mw,
+                      units.dc_power,
+                      units.scale,
+                  ),
+              });
+    const ask = !includeQuestion
+        ? null
+        : row.effect === "stations_out" && row.stations_out.length > 1
+          ? t("whichStationsBackQuestion")
+          : t("isItBackQuestion");
+    return [produced, impossible, ask].filter(Boolean).join(" ");
+}
+
 function askedQuestion(row: OutageRow, question: OpenLossQuestion) {
     if (row.effect === "plant_stopped")
         return question === "ran_over"
@@ -401,6 +459,11 @@ function askedQuestion(row: OutageRow, question: OpenLossQuestion) {
 
 function stillLabel(row: OutageRow, question: OpenLossQuestion) {
     if (row.effect === "plant_stopped") return "stillStopped";
+    if (question === "meter_contradiction") {
+        if (row.effect === "stations_out")
+            return row.stations_out.length > 1 ? "noneReturned" : "stillOut";
+        return "stillSo";
+    }
     if (question === "ran_over") return "stillOut";
     if (question === "expected_return") return "notYet";
     return row.effect === "stations_out" ? "stillOut" : "stillSo";
@@ -430,6 +493,7 @@ export function OpenLossCheck({
     const receipt = useReceipt({ outage: true });
     const message = useWriteErrorMessage();
     const heading = useId();
+    const returnAllAttempt = useAttempt<ReturnType<typeof contentOf>>();
     const [activity, setActivity] = useState<LossActivity>(idle);
     const [answerReceipt, setAnswerReceipt] = useState<AnswerReceipt | null>(
         null,
@@ -442,9 +506,14 @@ export function OpenLossCheck({
     const reason = resource.data?.proposal_unavailable_reason;
     const limit = propose && reason === "pending_request_limit";
     const editing = activity.kind === "editing" ? activity : null;
-    const editingId = editing?.row.id ?? null;
+    const confirmingAll =
+        activity.kind === "confirm_return_all" ? activity : null;
+    const editingId = editing?.row.id ?? confirmingAll?.row.id ?? null;
     const busy =
-        activity.kind === "checking" || activity.kind === "saving" || !!editing;
+        activity.kind === "checking" ||
+        activity.kind === "saving" ||
+        !!editing ||
+        !!confirmingAll;
     const failure =
         activity.kind === "check_failed"
             ? activity.failure
@@ -642,6 +711,103 @@ export function OpenLossCheck({
         }
     }
 
+    async function returnAll(row: OutageRow, confirmed?: { key: string }) {
+        if (!direct) return;
+        const suggested = row.open_loss_contradiction?.suggested_return_on;
+        const ends_at = suggested && fromPlantDay(suggested, timezone);
+        if (!ends_at) {
+            start({ kind: "editing", row, direct });
+            return;
+        }
+        const change: OutageChange = {
+            action: "resolve",
+            outage: row,
+            ends_at,
+        };
+        const target: CheckTarget = {
+            rowId: row.id,
+            revision: row.revision,
+            question: "meter_contradiction",
+        };
+        const retryError = failure?.rowId === row.id ? failure : undefined;
+        const sent = returnAllAttempt.next(contentOf(change), confirmed?.key);
+        start({ kind: "checking", ...target, retryError });
+        try {
+            const { submitOutageChange } = await import("./outage/submit");
+            const { proposal, forecastUpdate } = await submitOutageChange(
+                scope,
+                change,
+                {
+                    direct: true,
+                    key: sent.key,
+                    confirmLargeUpdate: !!confirmed,
+                },
+            );
+            returnAllAttempt.settle(sent);
+            await finish(
+                classifyReturnChange(change, proposal, forecastUpdate),
+            );
+        } catch (error) {
+            returnAllAttempt.settle(sent, error);
+            const impact = largeUpdateConfirmation(error);
+            if (impact) {
+                setActivity({
+                    kind: "confirm_return_all",
+                    row,
+                    impact,
+                    key: sent.key,
+                });
+                return;
+            }
+            if (liftedInPlace(error)) {
+                setActivity(idle);
+                return;
+            }
+            if (
+                staleVersion(error, row.id) ||
+                (error instanceof ApiError &&
+                    error.status === 400 &&
+                    error.code === "incident_closed")
+            ) {
+                try {
+                    await onChanged();
+                } catch {
+                    // Refresh errors surface on the page resource.
+                }
+                setActivity({
+                    kind: "idle",
+                    updated: {
+                        rowId: row.id,
+                        outage: row,
+                        fromAnswer: true,
+                    },
+                });
+                return;
+            }
+            if (
+                error instanceof ApiError &&
+                (error.status === 403 || error.status === 404)
+            ) {
+                setActivity(idle);
+                void onChanged().catch(() => {});
+                return;
+            }
+            if (error instanceof UnconfirmedError)
+                void onChanged().catch(() => {});
+            setActivity({
+                kind: "check_failed",
+                failure: {
+                    ...target,
+                    text:
+                        error instanceof UnconfirmedError
+                            ? t("unconfirmed", { action: t("allReturned") })
+                            : message(error),
+                    attempt: (retryError?.attempt ?? 0) + 1,
+                },
+            });
+        }
+    }
+
     const shown = (() => {
         if (!editing || items.some((row) => row.id === editing.row.id))
             return items;
@@ -699,8 +865,15 @@ export function OpenLossCheck({
         const rowError = failure?.rowId === row.id ? failure : null;
         const due = upper?.kind === "loss" ? upper.question : null;
         const answerable = direct ? due : null;
-        // An ended record counts as back, so no sentence may say it is still out.
-        const standsAlone = !inline && due === "ran_over";
+        const isContradiction =
+            due === "meter_contradiction" && !!row.open_loss_contradiction;
+        const multiStationContradiction =
+            isContradiction &&
+            direct &&
+            row.effect === "stations_out" &&
+            row.stations_out.length > 1;
+        // An ended record counts as back, and a meter contradiction states its own full sentence.
+        const standsAlone = (!inline && due === "ran_over") || isContradiction;
         const first = toPlantInput(row.starts_at, timezone).slice(0, 10);
         const day = format.day(first).replaceAll(" ", "\u00a0");
         const state =
@@ -708,23 +881,32 @@ export function OpenLossCheck({
             !inline &&
             !standsAlone &&
             lossState(row, day, t, format, units, timezone);
-        const question =
-            answerable &&
-            (standsAlone && row.effect === "stations_out"
-                ? t("countedBackStationsQuestion", {
-                      numbers: row.open_loss_stations_back.join(", "),
-                      count: row.open_loss_stations_back.length,
-                  })
-                : t(askedQuestion(row, answerable)));
-        const text = [state, question].filter(Boolean).join(" ");
+        const contradictionBody = isContradiction
+            ? contradictionText(row, t, format, units, timezone, today, direct)
+            : null;
+        const question = isContradiction
+            ? contradictionBody
+            : answerable &&
+              (standsAlone && row.effect === "stations_out"
+                  ? t("countedBackStationsQuestion", {
+                        numbers: row.open_loss_stations_back.join(", "),
+                        count: row.open_loss_stations_back.length,
+                    })
+                  : t(askedQuestion(row, answerable)));
+        const text = isContradiction
+            ? (contradictionBody ?? "")
+            : [state, question].filter(Boolean).join(" ");
         const canReturn = returnOpen(row);
         const showReturn =
             upper?.kind === "loss" &&
             !upper.returnHeld &&
             canReturn &&
             (direct || (propose && !limit));
+        const confirmingRow =
+            confirmingAll?.row.id === row.id ? confirmingAll : null;
         if (
             !active &&
+            !confirmingRow &&
             upper?.kind === "loss" &&
             !text &&
             !showReturn &&
@@ -747,7 +929,13 @@ export function OpenLossCheck({
                     </h4>
                 )}
                 {text && (
-                    <p className={question ? "notice warning" : undefined}>
+                    <p
+                        className={
+                            question || isContradiction
+                                ? "notice warning"
+                                : undefined
+                        }
+                    >
                         {text}
                     </p>
                 )}
@@ -758,6 +946,20 @@ export function OpenLossCheck({
                         link={upper.link}
                         tenantId={scope.tenant_id}
                         title={titleOf(row)}
+                    />
+                )}
+                {confirmingRow && (
+                    <LargeUpdateConfirmNotice
+                        impact={confirmingRow.impact}
+                        direct
+                        submitLabel={t("allReturned")}
+                        pending={false}
+                        onConfirm={() =>
+                            void returnAll(row, { key: confirmingRow.key })
+                        }
+                        onEditDate={() =>
+                            start({ kind: "editing", row, direct })
+                        }
                     />
                 )}
                 {rowError && (
@@ -779,6 +981,37 @@ export function OpenLossCheck({
                 )}
                 {(answerable || showReturn) && (
                     <div className="button-group">
+                        {multiStationContradiction && showReturn && (
+                            <>
+                                <button
+                                    className="button secondary"
+                                    type="button"
+                                    disabled={disabled}
+                                    aria-describedby={
+                                        rowError ? errorId : undefined
+                                    }
+                                    onClick={() => void returnAll(row)}
+                                >
+                                    {t("allReturned")}
+                                </button>
+                                <button
+                                    ref={active ? toggle : undefined}
+                                    className="button secondary"
+                                    type="button"
+                                    aria-expanded={active}
+                                    disabled={disabled}
+                                    onClick={() =>
+                                        start({
+                                            kind: "editing",
+                                            row,
+                                            direct,
+                                        })
+                                    }
+                                >
+                                    {t("chooseStations")}
+                                </button>
+                            </>
+                        )}
                         {answerable && (
                             <button
                                 className="button secondary"
@@ -792,7 +1025,7 @@ export function OpenLossCheck({
                                 {t(stillLabel(row, answerable))}
                             </button>
                         )}
-                        {showReturn && (
+                        {showReturn && !multiStationContradiction && (
                             <button
                                 ref={active ? toggle : undefined}
                                 className="button secondary"

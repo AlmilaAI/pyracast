@@ -17,11 +17,8 @@ def open_stop_recorded(plant_id: int, now: datetime) -> None:
 
 
 def readings_arrived(plant_id: int, since: datetime, now: datetime) -> None:
-    """Readings from `since` on may end an open stop, or show one that nobody recorded."""
+    """Readings from `since` on may end an open stop, contradict a partial loss, or show a stop."""
     stop_evidence_changed(plant_id, since, now)
-    _request_check(
-        Plant.objects.filter(pk=plant_id, next_stop_check_at__isnull=False), plant_id, now
-    )
 
 
 def request_stop_judgement(plant_id: int, since: datetime, now: datetime) -> None:
@@ -37,6 +34,9 @@ def stop_evidence_changed(plant_id: int, since: datetime, now: datetime) -> None
     request_stop_judgement(plant_id, since, now)
     Plant.objects.filter(pk=plant_id).update(
         stop_evidence_changed_since=_no_later_than(since, "stop_evidence_changed_since")
+    )
+    _request_check(
+        Plant.objects.filter(pk=plant_id, next_stop_check_at__isnull=False), plant_id, now
     )
 
 

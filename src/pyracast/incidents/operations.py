@@ -29,10 +29,12 @@ from pyracast.incidents.models import (
     CREATE_KEY_FIELDS,
     PARTIAL_EFFECTS,
     WHOLE_PLANT_EFFECTS,
+    ContradictionResolution,
     IncidentKind,
     IncidentRevision,
     OpenLossAnswer,
     OutageEffect,
+    PartialLossContradiction,
     PlantIncident,
 )
 from pyracast.incidents.open_losses import (
@@ -366,7 +368,13 @@ def _write(plant: Plant, row: PlantIncident, actor: User | None) -> PlantInciden
         incident=row, revision=row.revision, snapshot=_snapshot(row), actor=actor
     )
     now = timezone.now()
-    if is_open_stop(row):
+    if previous is not None and forecast_changed:
+        PartialLossContradiction.objects.filter(incident=row, resolved_at__isnull=True).update(
+            resolved_at=now,
+            resolution=ContradictionResolution.STATE_CHANGED,
+            resolved_by=actor,
+        )
+    if is_open_loss(row):
         open_stop_recorded(plant.pk, now)
     if forecast_changed:
         Plant.objects.filter(pk=plant.pk).update(
@@ -812,12 +820,28 @@ def record_open_loss_answer(
             row = _reopen(actor, plant, row, check_impact)
             current_revision = row.revisions.get(revision=row.revision)
         today = plant_today(plant, now)
-        answer = OpenLossAnswer.objects.create(
-            revision=current_revision,
-            actor=actor,
-            answered_at=now,
-            answered_on=today,
-        )
+        if question_kind == OpenLossQuestionKind.METER_CONTRADICTION:
+            updated = PartialLossContradiction.objects.filter(
+                incident=row, resolved_at__isnull=True
+            ).update(
+                resolved_at=now,
+                resolution=ContradictionResolution.DISMISSED,
+                resolved_by=actor,
+            )
+            if not updated:
+                raise StaleIncidentError(row)
+            answer, _ = OpenLossAnswer.objects.get_or_create(
+                revision=current_revision,
+                answered_on=today,
+                defaults={"actor": actor, "answered_at": now},
+            )
+        else:
+            answer = OpenLossAnswer.objects.create(
+                revision=current_revision,
+                actor=actor,
+                answered_at=now,
+                answered_on=today,
+            )
         answered_state = evaluate_open_loss_question(
             expected_return_on=row.expected_return_on,
             latest_answer_on=answer.answered_on,
