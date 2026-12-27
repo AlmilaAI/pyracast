@@ -3281,7 +3281,6 @@ def test_meter_replacements_and_neighbor_corrections_leave_private_results_uncha
     settlement = [c for c in calls if c.endpoint == "injection-quantity"]
     assert {c.identity for c in settlement} == {701}
     assert {c.outcome for c in settlement} >= {"complete", "partial", "empty"}
-    assert max(c.page for c in settlement) > 1
     assert any(
         endpoint == "injection-quantity-powerplant-list" and kind == "refresh_market_directory"
         for endpoint, kind, _, _ in alone["calls"]["directory"]

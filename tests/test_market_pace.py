@@ -33,7 +33,8 @@ from pyracast.metering.models import (
 )
 from pyracast.method_forecasts.background_admission import Resource
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
-from pyracast.orchestration.dispatcher import _publish_between_cycles
+from pyracast.orchestration import dispatcher
+from pyracast.orchestration.dispatcher import _publish_between_cycles, _publish_market_turn
 from tests.support.account_sessions import elsewhere
 from tests.support.budgets import captured_statements
 from tests.support.epias import PASSWORD, TICKET, USERNAME
@@ -338,6 +339,29 @@ def test_a_month_refused_in_one_answer_comes_in_pages_from_then_on(
     assert source.ask(month, AT + 5 * MINUTE).status == "completed"
     assert source.ask(earlier, AT + 6 * MINUTE).status == "completed"
     assert source.sizes == [1000] + [100] * 16
+
+
+def test_an_outage_does_not_give_up_whole_months(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = Source(monkeypatch, timed_out)
+    month = october()
+    earlier = reading(
+        date(2026, 9, 1), date(2026, 9, 30), kind=EpiasSourceKind.SETTLEMENT_INJECTION
+    )
+
+    source.ask(month)
+    source.answer = published
+
+    assert source.ask(earlier, AT + 5 * MINUTE).status == "completed"
+    assert source.sizes == [1000, 1000]
+
+
+def test_a_full_queue_gets_no_market_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    live = reading(AT.date() - timedelta(days=1), background=False)
+    monkeypatch.setattr(dispatcher, "queue_full", lambda *_: True)
+
+    _publish_market_turn({"collect_epias": MagicMock()})
+
+    assert reserve(AT) == (METER, live.pk)
 
 
 def test_work_that_ended_before_its_message_came_gives_the_account_back(

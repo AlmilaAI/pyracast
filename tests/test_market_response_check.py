@@ -194,6 +194,14 @@ class Clock:
         self.seconds += seconds
 
 
+def pauses_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        market_checks,
+        "sleep",
+        lambda _: MarketAccount.objects.update(provider_pause_until=None),
+    )
+
+
 def stored_readings(day: date, values: list[str | None]) -> list[dict[str, object]]:
     return [
         {
@@ -1098,8 +1106,12 @@ def test_a_rate_limited_plan_is_reported_before_the_paused_account_stops_the_che
     ],
 )
 def test_a_failed_sign_in_is_named_once_and_no_call_is_counted(
-    site: Site, answer: Callable[[], httpx.Response], outcome: str
+    site: Site,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: Callable[[], httpx.Response],
+    outcome: str,
 ) -> None:
+    pauses_pass(monkeypatch)
     stored(site)
     site.market.sign_in = answer
     result = check_responses(site, "--realtime-day", REALTIME_DAY.isoformat())
@@ -1260,8 +1272,9 @@ def test_corrections_are_measured_from_stored_reads_and_three_old_months(site: S
 
 
 def test_a_month_without_a_stored_read_or_with_a_refused_reread_is_reported_apart(
-    site: Site,
+    site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    pauses_pass(monkeypatch)
     stored_settlement_history(site, months=5)
 
     def refused_june(request: httpx.Request) -> httpx.Response:
