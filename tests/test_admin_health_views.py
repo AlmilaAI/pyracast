@@ -123,7 +123,7 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
     assert "Outcomes need review" in text
     assert "Failed production collection" in text
     assert "Forecast emails with missing hours" in text
-    assert "Scheduled in the last 24 hours" in text
+    assert "Scheduled in the last 7 days" in text
     for check in summary.checks:
         assert check.action_url in text
         response = client.get(check.action_url)
@@ -486,7 +486,7 @@ def test_limit_count_and_filtered_points_include_suspended_locations(
         .split("</li>", 1)[0]
     )
     assert "Open Settings to review the point entry or monthly repair limit." in check
-    assert "Scheduled in the last 24 hours" not in check
+    assert "Scheduled in the last 7 days" not in check
     assert url in check
     filtered = weather.client.get(url)
     assert [plant.id for plant in filtered.context["weather_points"]] == [limited.pk, suspended.pk]

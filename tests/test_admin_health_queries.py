@@ -18,7 +18,7 @@ from tests.support.notifications import store
 pytestmark = pytest.mark.django_db(transaction=True)
 NOW = datetime(2026, 11, 15, 12, tzinfo=UTC)
 LAG = timedelta(minutes=5)
-RECENT = NOW - timedelta(days=1)
+RECENT = NOW - timedelta(days=7)
 BEFORE = timedelta(microseconds=1)
 RENDERED = {"format": "plain", "subject": "Forecast", "body": "Forecast"}
 

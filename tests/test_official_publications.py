@@ -66,7 +66,9 @@ from pyracast.metering.official_schedules import (
     revoke_official_schedule,
 )
 from pyracast.metering.official_subscriptions import subscribe
-from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.delivery_health import DISPATCH_LAG, Window, delivery_health
+from pyracast.orchestration.fault_observation import observation
+from pyracast.orchestration.standing_faults import State
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.official_schedule_catalog import ScheduleCatalogForm
 from pyracast.platform_admin.operations_page import operations_context
@@ -410,6 +412,12 @@ def test_private_capacity_refusal_alarms_only_that_plant_and_clears_on_projectio
     assert schedule_collection(plant, TODAY + 2 * DAY, None).refusal == ""
 
 
+def _mailed(key: str, now: datetime) -> bool:
+    window = Window(now, DISPATCH_LAG)
+    seen = observation(delivery_health(now, window=window), window)
+    return key in seen.told_ended and State(key) in seen.states
+
+
 def test_incident_durability_gap_separation_credential_recovery_and_check_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -418,6 +426,7 @@ def test_incident_durability_gap_separation_credential_recovery_and_check_again(
     assert not run_official_schedule_job(job.pk, now=NOW)
     assert alarm_count("official_schedule_incidents", NOW + 2 * DAY) == 1
     assert health_count("market_response_changed", NOW + 2 * DAY) == 0
+    assert _mailed("official_schedule_incidents", NOW + 2 * DAY)
 
 
 def test_stop_reopen_suspend_rereview_and_stopped_incident_alarm_partition(
@@ -731,6 +740,8 @@ def test_bounded_public_collection_distinguishes_gaps_outages_and_credential_rec
     assert row.status == "failed"
     incident = OfficialIncident.objects.get()
     assert incident.kind == "collection_failed"
+    # It is asked again by itself: no news.
+    assert not _mailed("official_schedule_incidents", at + 2 * DAY)
     resource = OfficialResource.objects.get()
     stop_official_resource(resource.pk, actor=system.admin, expected_revision=1, reason="Hold")
     assert recheck_official_incident(incident.pk, actor=system.admin, now=at)

@@ -389,7 +389,7 @@ def test_failed_production_imports_tracks_exhausted_attempts_and_internal_separa
     assert exp_job.status == "expired"
 
     # Internal-workspace overdue, interrupted, and failed imports.
-    check_boundary = finished_at + timedelta(hours=24)
+    check_boundary = finished_at + timedelta(days=7)
     assert failed.expires_at <= check_boundary
     clock.set(check_boundary - timedelta(hours=2))
     _upload(sys_int_o, plant_int_o)
@@ -398,7 +398,7 @@ def test_failed_production_imports_tracks_exhausted_attempts_and_internal_separa
     int_failed = _upload(sys_int_f, plant_int_f)
     _exhaust_attempts(clock, int_failed)
 
-    # At exact 24h after finished_at (and past expires_at): ordinary failed still counts = 1.
+    # At exact 7 days after finished_at (and past expires_at): ordinary failed still counts = 1.
     report = delivery_health(check_boundary, LAG)
     assert report.counts["failed_production_imports"] == 1
     assert report.counts["overdue_production_imports"] == 0
@@ -415,7 +415,7 @@ def test_failed_production_imports_tracks_exhausted_attempts_and_internal_separa
         )
     ) == {failed.pk}
 
-    # 1 microsecond past the 24h finish window: drops to 0.
+    # 1 microsecond past the 7-day finish window: drops to 0.
     after_window = check_boundary + MICRO
     after_report = delivery_health(after_window, LAG)
     assert after_report.counts["failed_production_imports"] == 0
@@ -544,14 +544,14 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
             "interrupted_label": "Interrupted production imports",
             "failed_label": "Failed production imports",
             "failed_help": (
-                "A production file could not be read in the last 24 hours. Open the plant."
+                "A production file could not be read in the last 7 days. Open the plant."
             ),
             "action_label": "Review production imports",
             "heading": "Production imports",
             "status_review": "Awaiting confirmation",
             "status_stopped": "Stopped",
             "reason_exhausted": "Attempts exhausted",
-            "forbidden_recent": "Scheduled in the last 24 hours",
+            "forbidden_recent": "Scheduled in the last 7 days",
         },
         "tr": {
             "overdue_label": "Geciken üretim içe aktarmalar\u0131",
@@ -559,14 +559,14 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
             "interrupted_label": "Kesintiye uğrayan üretim içe aktarmalar\u0131",
             "failed_label": "Başar\u0131s\u0131z üretim içe aktarmalar\u0131",
             "failed_help": (
-                "Son 24 saatte bir üretim dosyas\u0131 okunamad\u0131. Santrali aç\u0131n."
+                "Son 7 günde bir üretim dosyas\u0131 okunamad\u0131. Santrali aç\u0131n."
             ),
             "action_label": "Üretim içe aktarmalar\u0131n\u0131 incele",
             "heading": "Üretim içe aktarmalar\u0131",
             "status_review": "Onay bekliyor",
             "status_stopped": "Durduruldu",
             "reason_exhausted": "Deneme s\u0131n\u0131r\u0131na ulaş\u0131ld\u0131",
-            "forbidden_recent": "Son 24 saat için planlanan",
+            "forbidden_recent": "Son 7 gün için planlanan",
         },
     }
 

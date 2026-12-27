@@ -1,6 +1,9 @@
 """What one health report says about the faults that are followed from beginning to end."""
 
 from collections.abc import Collection, Iterator
+from typing import Any
+
+from django.db.models import Q, QuerySet
 
 from pyracast.orchestration import waiting_steps
 from pyracast.orchestration.delivery_health import (
@@ -13,7 +16,7 @@ from pyracast.orchestration.delivery_health import (
     Window,
     listed,
 )
-from pyracast.orchestration.standing_faults import Event, Observation, State
+from pyracast.orchestration.standing_faults import STILL_NEWS, Event, Observation, State
 
 # Faults of the machinery itself, which no check counts.
 QUEUE_FAULTS = ("missing_queues", "unconsumed_queues", "dead_letters")
@@ -33,6 +36,8 @@ _REGION: dict[Scope, str] = {
 }
 # Listed by its emails, but the one mail account sends for every plant.
 _OF_NO_PLANT = "mail_authentication_failures"
+# Rows that are asked again by themselves stand in the console and are no news.
+_HEALS = {"official_schedule_incidents": Q(kind="collection_failed")}
 
 
 def observation(report: HealthReport, window: Window) -> Observation:
@@ -47,9 +52,10 @@ def observation(report: HealthReport, window: Window) -> Observation:
             Event(item.key, region_id, delivery_id)
             for item in counted
             if item.event
-            for region_id, delivery_id in listed(item, window).values_list(
-                "schedule__region_id", "pk"
-            )
+            # The console lists them for longer than one is news.
+            for region_id, delivery_id in listed(item, window)
+            .filter(scheduled_for__gte=window.now - STILL_NEWS)
+            .values_list("schedule__region_id", "pk")
         ],
         unread=_unread(report),
         told=[key for key, ends in told.items() if ends is not Told.NOTHING],
@@ -80,15 +86,22 @@ def _unread(report: HealthReport) -> Collection[str]:
     return unread
 
 
+def _seen(item: Check, window: Window) -> QuerySet[Any]:
+    """The rows of plants the operator is mailed of."""
+    rows = listed(item, window)
+    if item.customers_only:
+        rows = rows.exclude(SILENT[item.scope](window.customers))
+    return rows
+
+
 def _states(item: Check, window: Window) -> Iterator[State]:
     """One for each plant where the operator is mailed of it, otherwise one for them all."""
     path = _REGION.get(item.scope)
     if item.told is Told.NOTHING or path is None or item.key == _OF_NO_PLANT:
-        yield State(item.key)
+        if item.key not in _HEALS or _seen(item, window).exclude(_HEALS[item.key]).exists():
+            yield State(item.key)
         return
-    rows = listed(item, window)
-    if item.customers_only:
-        rows = rows.exclude(SILENT[item.scope](window.customers))
+    rows = _seen(item, window)
     for region_id in set(rows.values_list(path, flat=True)):
         if item.key == waiting_steps.CHECK_KEY:
             # Each step waits for an answer of its own.

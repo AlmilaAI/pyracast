@@ -11,11 +11,18 @@ import pytest
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import CommandError, call_command
 
+from pyracast.background.broker import QueueState
 from pyracast.epias import kgup_day_bounds
 from pyracast.hosted_weather.models import WeatherFeed
 from pyracast.metering.market_price_models import MarketPrice, MarketPriceFeed, PriceSeries
 from pyracast.metering.models import EpiasCollectionJob, MarketAccount
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.orchestration.delivery_health import (
+    CHECKS,
+    BrokerState,
+    HealthReport,
+    delivery_health,
+)
 from pyracast.orchestration.fault_observation import MACHINERY as OBSERVED_MACHINERY
 from pyracast.orchestration.models import HealthFault
 from pyracast.orchestration.standing_faults import Notice, standing_since
@@ -23,6 +30,7 @@ from pyracast.plants.models import Plant
 from pyracast.platform_admin.health import MACHINERY, PRESENTATION, notice_texts
 from tests.support.api import verified_admin
 from tests.support.command_output import process_streams
+from tests.support.customer_ranks import mail_to
 from tests.support.delivery_health import answering_broker, dispatched
 from tests.support.domain import make_system
 from tests.support.meter_periods import job_for
@@ -344,3 +352,64 @@ def test_a_mail_of_every_fault_at_once_keeps_to_the_clouds_limits() -> None:
 
     assert len(faults) == 200
     assert len(advice) == 1000
+
+
+def test_an_unread_answer_of_a_customers_plant_is_told_at_both_ends(
+    watchdog: Watchdog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = datetime(2026, 11, 9, 6, tzinfo=UTC)
+    _, plant, linked = connected(monkeypatch)
+    mail_to(plant)
+    EpiasCollectionJob.objects.all().delete()
+    day = start.date() - timedelta(days=1)
+    assert plant.current_configuration
+    job = job_for(linked, plant.current_configuration, "realtime_generation", day, start)
+    EpiasCollectionJob.objects.filter(pk=job.pk).update(
+        status="failed", last_error="epias_response_changed", attempt_ended_at=start
+    )
+    for now in runs(start, start + timedelta(minutes=25)):
+        watchdog.run(now)
+    job.delete()
+    for now in runs(start + timedelta(minutes=30), start + timedelta(minutes=55)):
+        watchdog.run(now)
+
+    told = words("market_response_changed", 1)
+    assert [(what, text) for _, what, text in watchdog.mails if text == told] == [
+        ("began", told),
+        ("over", told),
+    ]
+
+
+def test_an_email_that_went_wrong_days_ago_is_listed_and_not_news(watchdog: Watchdog) -> None:
+    now = datetime(2026, 12, 24, 6, tzinfo=UTC)
+    system = make_system(approved=True)
+    due = now - timedelta(days=3)
+    schedule = ReminderSchedule.objects.create(region=system.region, effective_from=due)
+    NotificationDelivery.objects.create(
+        schedule=schedule,
+        region_revision=system.region.revision,
+        scheduled_for=due,
+        preparation_deadline=due + timedelta(hours=1),
+        available_at=due,
+        status="skipped",
+        last_error="missed_schedule",
+    )
+
+    watchdog.run(now)
+
+    assert delivery_health(now, FIVE).counts["missed_notifications"] == 1
+    assert not HealthFault.objects.filter(key="missed_notifications").exists()
+
+
+@pytest.mark.parametrize(("minutes", "healthy"), [(19, True), (20, False)])
+def test_work_that_failed_for_good_counts_after_twenty_minutes(minutes: int, healthy: bool) -> None:
+    now = datetime(2026, 12, 24, 6, tzinfo=UTC)
+    report = HealthReport(
+        checked_at=now,
+        phases=(),
+        counts={item.key: 0 for item in CHECKS},
+        broker=BrokerState(True, (QueueState("notifications", 0, 1, 1),)),
+        since={"dead_letters": now - timedelta(minutes=minutes)},
+    )
+
+    assert report.healthy is healthy

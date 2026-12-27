@@ -18,7 +18,7 @@ from typing import Any, Literal, TypedDict, TypeGuard
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy import backup, host, lasting_failures, probe_origin_pull, restart_budget
+from deploy import backup, host, probe_origin_pull, restart_budget
 from deploy.backup import compose_command
 from deploy.operations_log import report
 
@@ -67,9 +67,7 @@ RETRIES_REPORTED = 4
 # The unit's TimeoutStartSec leaves 90 s after this deadline for the reports.
 DEADLINE_SECONDS = 210
 DELIVERY_INTERVAL_SECONDS = 300
-UNREADABLE = "unreadable"
 # Equals the delivery health check key; host scripts cannot import pyracast.
-STEPS_WAITING = "steps_waiting_for_platform_admin"
 DELIVERY_CHECKED = Path("/var/lib/pyracast/delivery-checked")
 MEMINFO = Path("/proc/meminfo")
 REBOOT_REQUIRED = Path("/var/run/reboot-required")
@@ -652,14 +650,6 @@ def check_runtime(run: Run, compose: list[str]) -> dict[str, object]:
     return recover(run, compose)
 
 
-class FailingDelivery(TypedDict):
-    alarms: dict[str, int]
-    dispatch_phases: list[str]
-    broker_unreachable: bool
-    missing_queues: list[str]
-    unconsumed_queues: list[str]
-
-
 @dataclass(frozen=True)
 class UnreadableDelivery:
     # "timeout" when it took the rest of the run.
@@ -684,7 +674,8 @@ def delivery_due() -> bool:
     return True
 
 
-def delivery_output(run: Run, compose: list[str]) -> tuple[int, str] | UnreadableDelivery:
+def delivery_notices(run: Run, compose: list[str]) -> list[Notice] | UnreadableDelivery:
+    """The mails due by the report, which fails its command whenever anything is wrong."""
     try:
         result = run.command(
             [*compose, "exec", "-T", "api", "pyracast", "check_delivery_health", "--record"],
@@ -692,9 +683,8 @@ def delivery_output(run: Run, compose: list[str]) -> tuple[int, str] | Unreadabl
         )
     except subprocess.TimeoutExpired:
         return UnreadableDelivery("timeout")
-    if fault_notices(result.stdout) is None:
-        return UnreadableDelivery(result.returncode)
-    return result.returncode, result.stdout
+    notices = fault_notices(result.stdout)
+    return UnreadableDelivery(result.returncode) if notices is None else notices
 
 
 def fault_notices(output: str) -> list[Notice] | None:
@@ -731,104 +721,15 @@ def tell(run: Run, compose: list[str], notice: Notice) -> None:
         run.command(sent, capture_output=True, check=True)
 
 
-def read_delivery(
-    output: tuple[int, str] | UnreadableDelivery,
-) -> FailingDelivery | UnreadableDelivery | None:
-    """None when the report is healthy."""
-    if isinstance(output, UnreadableDelivery):
-        return output
-    code, printed = output
-    if not code:
-        return None
-    failing = failing_delivery(printed)
-    # A failed check whose report names no cause cannot be read for one.
-    if failing is None or not failure_names(failing):
-        return UnreadableDelivery(code)
-    return failing
-
-
-def failure_names(delivery: FailingDelivery | UnreadableDelivery) -> set[str]:
-    """Field and check names, never queue or phase names, so the alert's label set stays small."""
-    if isinstance(delivery, UnreadableDelivery):
-        return {UNREADABLE}
-    named = {
-        "dispatch_phases": delivery["dispatch_phases"],
-        "broker_unreachable": delivery["broker_unreachable"],
-        "missing_queues": delivery["missing_queues"],
-        "unconsumed_queues": delivery["unconsumed_queues"],
-    }
-    return {key for key, count in delivery["alarms"].items() if count} | {
-        name for name, failing in named.items() if failing
-    }
-
-
-def report_delivery(delivery: FailingDelivery | UnreadableDelivery, lasting: list[str]) -> None:
-    checks = ",".join(name for name in lasting if name != STEPS_WAITING)
-    if isinstance(delivery, UnreadableDelivery):
-        if checks:
-            report(
-                "pyracast_delivery_unhealthy",
-                "ERROR",
-                outcome="unreadable",
-                exit_status=delivery.exit_status,
-                checks=checks,
-            )
-        return
-    if STEPS_WAITING in lasting:
-        plants = delivery["alarms"][STEPS_WAITING]
-        report("pyracast_steps_waiting_for_platform_admin", "WARNING", plants=plants)
-    if checks:
-        alarms = {key: count for key, count in delivery["alarms"].items() if key != STEPS_WAITING}
-        report(
-            "pyracast_delivery_unhealthy", "ERROR", **{**delivery, "alarms": alarms}, checks=checks
-        )
-
-
 def check_delivery(run: Run, compose: list[str]) -> None:
     if not delivery_due():
         return
-    output = delivery_output(run, compose)
-    delivery = read_delivery(output)
-    if isinstance(delivery, UnreadableDelivery):
-        report("pyracast_delivery_unreadable", "WARNING", reason=str(delivery.exit_status))
-    persistence = lasting_failures.observe(
-        set() if delivery is None else failure_names(delivery),
-        keep_others=isinstance(delivery, UnreadableDelivery),
-    )
-    if delivery is not None:
-        report_delivery(delivery, persistence.lasting)
-    lasting_failures.store(persistence)
-    if not isinstance(output, UnreadableDelivery):
-        for notice in fault_notices(output[1]) or ():
-            tell(run, compose, notice)
-
-
-def failing_delivery(output: str) -> FailingDelivery | None:
-    printed = json.loads(output)
-    alarms = printed.get("alarms")
-    phases = printed.get("unhealthy_dispatch_phases")
-    broker = printed.get("broker")
-    missing = printed.get("missing_queues")
-    unconsumed = printed.get("unconsumed_queues")
-    if not (
-        isinstance(alarms, dict)
-        and isinstance(phases, list)
-        and isinstance(broker, dict)
-        and is_names(missing)
-        and is_names(unconsumed)
-    ):
-        return None
-    return {
-        "alarms": alarms,
-        "dispatch_phases": phases,
-        "broker_unreachable": broker.get("reachable") is not True,
-        "missing_queues": missing,
-        "unconsumed_queues": unconsumed,
-    }
-
-
-def is_names(value: object) -> TypeGuard[list[str]]:
-    return isinstance(value, list) and all(isinstance(name, str) for name in value)
+    notices = delivery_notices(run, compose)
+    if isinstance(notices, UnreadableDelivery):
+        report("pyracast_delivery_unreadable", "WARNING", reason=str(notices.exit_status))
+        return
+    for notice in notices:
+        tell(run, compose, notice)
 
 
 def certificate_validity(
@@ -880,7 +781,6 @@ def supervise(run: Run, release: Path) -> dict[str, object]:
     if host.RELEASE_BLOCKED.exists():
         run.step("release_blocked", check_release_blocked)
         run.step("release_block_mark", record_release_block)
-        run.step("delivery_failures", lasting_failures.restart_count)
         return {"state": "blocked"}
     run.step("backup_age", check_backup_age)
     run.step("content_sync", check_content_sync, run)
@@ -890,7 +790,6 @@ def supervise(run: Run, release: Path) -> dict[str, object]:
     if unit != "active":
         if unit in (*STOPPED_UNIT_STATES, "activating"):
             run.step("unit", check_unit_down, run)
-        run.step("delivery_failures", lasting_failures.restart_count)
         return {"state": "unit_failed", "unit_state": str(unit or "unknown")}
     compose = compose_command(release)
     heartbeat = run.step("runtime", check_runtime, run, compose)

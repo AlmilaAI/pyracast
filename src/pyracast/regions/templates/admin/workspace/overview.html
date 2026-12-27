@@ -19,8 +19,12 @@
       <p>{% blocktranslate with time=mail.due_at|date:"H:i" %}Email time: {{ time }}.{% endblocktranslate %}{% if mail.gone %} {% blocktranslate with gone=mail.gone planned=mail.planned %}Sent so far: {{ gone }} of {{ planned }}.{% endblocktranslate %}{% endif %}</p>
     {% elif mail.gone %}
       <p>{% blocktranslate count count=mail.gone with time=mail.sent_at|date:"H:i" %}Sent to {{ count }} plant at {{ time }}.{% plural %}Sent to {{ count }} plants, the last at {{ time }}.{% endblocktranslate %}</p>
-    {% elif not mail.missing %}
+    {% elif not mail.missing and not mail.held %}
       <p>{% translate "No customer email is due today." %}</p>
+    {% endif %}
+    {% if mail.held %}
+      <p>{% translate "Gets none today on purpose:" %}</p>
+      {% include "admin/workspace/folded_names.html" with plants=mail.held %}
     {% endif %}
     {% if mail.without_forecast %}<div class="callout callout--warn">{% translate "Sent without a forecast:" %}{% include "admin/workspace/folded_names.html" with plants=mail.without_forecast %}</div>{% endif %}
     {% if mail.partial %}<div class="callout callout--warn">{% translate "Sent with part of the forecast missing:" %}{% include "admin/workspace/folded_names.html" with plants=mail.partial %}</div>{% endif %}

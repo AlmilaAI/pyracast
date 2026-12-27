@@ -244,7 +244,7 @@ def test_paused_notifications_are_reported_without_turning_health_red() -> None:
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
     paused_deliveries(system)
-    paused_deliveries(system, NOW - timedelta(days=2))
+    paused_deliveries(system, NOW - timedelta(days=8))
     report = delivery_health(NOW, timedelta(minutes=5))
     assert report.counts["paused_notifications"] == len(PAUSE_CODES)
     assert report.healthy is True

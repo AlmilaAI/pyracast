@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import subprocess
@@ -7,7 +8,6 @@ from pathlib import Path
 import pytest
 from django.db import connection
 
-from deploy.watchdog import failing_delivery
 from pyracast.orchestration.models import DispatcherPhase
 from tests.support.container_logs import shipped
 from tests.support.log_filters import filter_of, matches, resources
@@ -296,13 +296,14 @@ def test_the_watchdog_reads_the_health_report_from_the_check_stdout(broker: str)
     result = health_check(broker)
 
     assert result.returncode == 1
-    assert failing_delivery(result.stdout) == {
-        "alarms": {},
-        "dispatch_phases": list(DispatcherPhase.values),
-        "broker_unreachable": broker == "unreachable",
-        "missing_queues": [],
-        "unconsumed_queues": [],
-    }
+    printed = json.loads(result.stdout)
+    assert (printed["alarms"], printed["missing_queues"], printed["unconsumed_queues"]) == (
+        {},
+        [],
+        [],
+    )
+    assert printed["unhealthy_dispatch_phases"] == list(DispatcherPhase.values)
+    assert printed["broker"]["reachable"] is (broker != "unreachable")
     assert result.stdout.count("\n") == 1
     unreadable = " ERROR pyracast.orchestration.delivery_health health_broker_unreadable "
     assert (unreadable in result.stderr) is (broker == "unreachable")

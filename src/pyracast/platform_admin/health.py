@@ -491,7 +491,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "failed_production_imports": Presentation(
         gettext_lazy("Failed production imports"),
-        gettext_lazy("A production file could not be read in the last 24 hours. Open the plant."),
+        gettext_lazy("A production file could not be read in the last 7 days. Open the plant."),
         IMPORTS,
         "review",
         recent=False,

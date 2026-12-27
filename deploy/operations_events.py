@@ -52,18 +52,6 @@ EVENTS: Mapping[str, Event] = {
     "pyracast_runtime_restarted": Event(
         "WARNING", "rate", {"services": ["worker"], "states": {"worker": "unhealthy"}}
     ),
-    "pyracast_delivery_unhealthy": Event(
-        "ERROR",
-        "match",
-        {
-            "alarms": {"overdue_method_jobs": 1},
-            "dispatch_phases": [],
-            "broker_unreachable": False,
-            "missing_queues": [],
-            "unconsumed_queues": [],
-            "checks": "overdue_method_jobs",
-        },
-    ),
     "pyracast_delivery_unreadable": Event("WARNING", "rate", {"reason": "timeout"}),
     "pyracast_fault_began": Event(
         "ERROR",
@@ -75,7 +63,6 @@ EVENTS: Mapping[str, Event] = {
         },
     ),
     "pyracast_fault_ended": Event("INFO", "match", {"notice": "0", "faults": "Deneme (1 santral)"}),
-    "pyracast_steps_waiting_for_platform_admin": Event("WARNING", "match", {"plants": 1}),
     "pyracast_release_blocked": Event(
         "WARNING", "match", {"hours": 2.0, "recovery": "migration_may_have_started"}
     ),

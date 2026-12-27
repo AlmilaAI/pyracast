@@ -10,7 +10,9 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 
 - Healthy means: no alarm, every dispatcher phase succeeded within the lag without a failure
   code, the broker answers, every work queue exists and none holds messages without a consumer. A
-  missing phase row or failed items make a phase unhealthy; advisory checks never change the verdict.
+  missing phase row or failed items make a phase unhealthy; advisory checks never change the verdict. A
+  message that failed for good counts from its twentieth minute. Forecast emails that went wrong and
+  other ended work stay listed for seven days.
 - `official_schedule_incidents` alarms on unresolved catalogue and active unit failures.
   Only a validated receipt for the same scope resolves one. Stopping moves them
   to `stopped_official_schedule_incidents` without alarm; reopening restores it. `official_schedule_capacity_refused`
@@ -50,10 +52,8 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 - Only a recorded resolution clears `meter_identity_contradictions`.
 - A new step for the platform administrator goes to `src/pyracast/orchestration/waiting_steps.py`, its
   console link to `STEP_ACTIONS` in `src/pyracast/platform_admin/plant_list.py`.
-- The watchdog mails [each fault once at either end](fault-mails.md); beside that, after 20 minutes, waiting
-  steps as a warning and everything else as delivery unhealthy
-  ([DEPLOYMENT.md](../DEPLOYMENT.md#alert-events)). Inspect missing, late or failed forecasts with
-  `pyracast forecast_method_status` ([forecast-issuance.md](forecast-issuance.md)).
+- The watchdog mails [each fault once at either end](fault-mails.md). Inspect missing, late or failed
+  forecasts with `pyracast forecast_method_status` ([forecast-issuance.md](forecast-issuance.md)).
 
 ## Shared meter collection
 - An unresolved market incident stays visible until a valid answer for its scope; stopped feeds have

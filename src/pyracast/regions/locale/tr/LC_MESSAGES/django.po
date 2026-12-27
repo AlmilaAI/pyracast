@@ -428,8 +428,8 @@ msgid "A previously complete period now has missing readings."
 msgstr "Daha önce tam olan bir dönemde artık eksik okumalar var."
 
 msgid ""
-"A production file could not be read in the last 24 hours. Open the plant."
-msgstr "Son 24 saatte bir üretim dosyası okunamadı. Santrali açın."
+"A production file could not be read in the last 7 days. Open the plant."
+msgstr "Son 7 günde bir üretim dosyası okunamadı. Santrali açın."
 
 msgid "A production file has waited too long to be read."
 msgstr "Bir üretim dosyası çok uzun süredir okunmayı bekliyor."
@@ -2547,6 +2547,9 @@ msgstr "Üretim türü"
 msgid "German ICON model"
 msgstr "Alman ICON modeli"
 
+msgid "Gets none today on purpose:"
+msgstr "Bugün bilerek gönderilmeyen:"
+
 msgid "Gets our forecast without an accepted offer"
 msgstr "Kabul edilmiş teklifi olmadan tahminimizi alıyor"
 
@@ -2860,6 +2863,9 @@ msgstr ""
 
 msgid "It is tried again by itself."
 msgstr "Kendiliğinden yeniden deneniyor."
+
+msgid "It may have left before the database was restored."
+msgstr "Geri yüklemeden önce gönderilmiş olabilir."
 
 msgid "It pauses between 08:30 and 10:00 in the morning."
 msgstr "Sabah 08:30 ile 10:00 arasında kendiliğinden ara verir."
@@ -5493,8 +5499,8 @@ msgstr "Planlanan zaman"
 msgid "Scheduled for weather collection"
 msgstr "Hava verisi toplamaya alındı"
 
-msgid "Scheduled in the last 24 hours"
-msgstr "Son 24 saat için planlanan"
+msgid "Scheduled in the last 7 days"
+msgstr "Son 7 gün için planlanan"
 
 msgid "Scheduled work has stopped running."
 msgstr "Zamanlanmış işler durdu."
@@ -6199,6 +6205,9 @@ msgstr "Siz bu sayfayı açtıktan sonra rakamlar değişti. Yeniden bakın."
 msgid "The first KGÜP is missing on %(gap)s of %(days)s days."
 msgstr "%(days)s günün %(gap)s gününde ilk KGÜP eksik."
 
+msgid "The first forecast is not settled yet."
+msgstr "İlk tahmin henüz kesinleşmedi."
+
 #, python-format
 msgid "The forecast emails now say that the last one comes on %(day)s."
 msgstr ""
@@ -6660,6 +6669,15 @@ msgstr ""
 
 msgid "The recipient limit is already %(limit)s."
 msgstr "Alıcı sınırı zaten %(limit)s."
+
+msgid "The recipient list holds an invalid address."
+msgstr "Alıcı listesinde geçersiz bir adres var."
+
+msgid "The recipient list is empty."
+msgstr "Alıcı listesi boş."
+
+msgid "The recipient list is over the limit."
+msgstr "Alıcı listesi sınırı aşıyor."
 
 msgid "The refusal changed after you opened this page. Open it again."
 msgstr "Bu sayfayı açtıktan sonra ret kaydı değişti. Sayfayı yeniden açın."
