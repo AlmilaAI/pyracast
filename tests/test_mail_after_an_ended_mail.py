@@ -349,12 +349,17 @@ def test_an_update_no_longer_needed_after_eight_refusals_raises_no_alarm(
     assert health_count("failed_notifications", DUE) == 0
 
 
-@pytest.mark.parametrize("error", ["", "mail_not_sent"])
-def test_only_a_refusal_makes_many_attempts_an_alarm(transport: Morning, error: str) -> None:
+def test_a_tried_mail_is_late_by_its_own_time_whenever_it_is_tried_next(
+    transport: Morning,
+) -> None:
     row = transport.change()
-    Delivery.objects.filter(pk=row.pk).update(attempts=8, status="retry", last_error=error)
+    due = row.scheduled_for
+    Delivery.objects.filter(pk=row.pk).update(
+        attempts=1, status="retry", available_at=due + timedelta(hours=1)
+    )
 
-    assert health_count("failed_notifications", DUE) == bool(error)
+    assert health_count("overdue_notifications", due + 5 * MINUTE) == 0
+    assert health_count("overdue_notifications", due + 6 * MINUTE) == 1
 
 
 def test_a_mail_that_never_matches_its_figures_slows_down_and_raises_an_alarm(
@@ -371,7 +376,7 @@ def test_a_mail_that_never_matches_its_figures_slows_down_and_raises_an_alarm(
         assert day(m, "09:00", "11:30", 1) == []
     row = Delivery.objects.get()
     assert row.attempts < 25
-    assert health_count("failed_notifications", at("11:30")) == 1
+    assert health_count("overdue_notifications", at("11:30")) == 1
 
     assert len(day(m, "11:31", "11:42", 1)) == 1
 
@@ -439,7 +444,7 @@ def test_the_days_mail_leaves_soon_after_the_mail_service_works_again(
     OpeningBackend.action = refuse
     assert cycles(m.at, SLOT, back - MINUTE) == []
     health = delivery_health(back - MINUTE).counts
-    assert health["failed_notifications"] == (trouble == "long_refusal")
+    assert (health["overdue_notifications"], health["failed_notifications"]) == (1, 0)
     assert health["mail_authentication_failures"] == (trouble == "revoked")
     OpeningBackend.action = None
 

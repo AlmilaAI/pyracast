@@ -40,7 +40,7 @@ from tests.support.plant_operations import make_plant
 from tests.support.rabbitmq import install_fake_rabbitmq
 
 pytestmark = pytest.mark.django_db(transaction=True)
-COMMAND = "pyracast.orchestration.management.commands.check_delivery_health"
+COMMAND = "pyracast.platform_admin.management.commands.check_delivery_health"
 
 
 def unreachable_broker() -> RabbitmqBroker:
@@ -434,5 +434,5 @@ def test_the_whole_report_reads_a_fixed_number_of_statements_whatever_the_tenant
     assert_scale_invariant(seed, report, small=1, large=4)
     with captured_statements() as statements:
         report()
-    # BEGIN, SET LOCAL statement_timeout, fifteen reads and COMMIT.
-    assert len(statements) <= 18
+    # BEGIN, the isolation, the statement_timeout, seventeen reads and COMMIT.
+    assert len(statements) <= 21

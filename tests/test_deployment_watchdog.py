@@ -117,7 +117,7 @@ class Host:
         self.snapshots = [HEALTHY]
         self.one_offs: dict[str, str] = {}
         self.delivery: int | BaseException = 0
-        self.delivery_output = "{}"
+        self.delivery_output = json.dumps({"notices": []})
         self.lock_free = True
         self.held = False
         self.on_lock: Callable[[], None] = lambda: None
@@ -201,8 +201,9 @@ class Host:
         finally:
             self.held = False
 
-    def report(self, event: str, severity: str, **details: object) -> None:
+    def report(self, event: str, severity: str, **details: object) -> bool:
         self.events.append((event, severity, details))
+        return True
 
     def names(self) -> list[str]:
         return [event for event, _, _ in self.events]
@@ -277,6 +278,7 @@ QUIET_REPORT: dict[str, object] = {
     "broker": {"reachable": True, "queues": {}},
     "missing_queues": [],
     "unconsumed_queues": [],
+    "notices": [],
 }
 
 
@@ -330,16 +332,14 @@ def test_timed_out_delivery_check_still_checks_backup_age_and_capacity(watched: 
     watched.free["/var/lib/pyracast"] = 5
     watched.backed_up(age=2 * 3600)
 
-    assert watchdog.main() == 1
+    assert watchdog.main() == 0
     assert watched.names() == [
         "pyracast_host_capacity",
         "pyracast_backup_failed",
-        "pyracast_watchdog_step_failed",
+        "pyracast_delivery_unreadable",
         "pyracast_watchdog_heartbeat",
     ]
-    assert watched.details("pyracast_watchdog_step_failed") == [
-        {"step": "delivery", "outcome": "timeout"}
-    ]
+    assert watched.details("pyracast_delivery_unreadable") == [{"reason": "timeout"}]
     assert watched.heartbeat() == {"state": "ok"}
 
 
@@ -355,7 +355,7 @@ def test_unrecovered_runtime_is_reported_and_every_other_check_still_runs(
         {"services": {"worker": "exited"}, "heal": "failed"}
     ]
     assert "pyracast_host_capacity" in watched.names()
-    assert watched.compose("pyracast", "check_delivery_health")
+    assert watched.compose("pyracast", "check_delivery_health", "--record")
     assert watched.heartbeat() == {"state": "ok"}
 
 
@@ -376,7 +376,7 @@ def test_a_lasting_engine_fault_is_reported_without_skipping_other_checks(
         {"step": "runtime", "outcome": "error", "error_type": "CalledProcessError"}
     ]
     assert "pyracast_host_capacity" in watched.names()
-    assert watched.compose("pyracast", "check_delivery_health")
+    assert watched.compose("pyracast", "check_delivery_health", "--record")
 
 
 def test_application_services_restart_under_the_release_lock_only(watched: Host) -> None:
@@ -394,7 +394,7 @@ def test_application_services_restart_under_the_release_lock_only(watched: Host)
         for command in watched.locked
     )
     unlocked = [command for command in watched.commands if command not in watched.locked]
-    assert watched.compose("pyracast", "check_delivery_health")[0] in unlocked
+    assert watched.compose("pyracast", "check_delivery_health", "--record")[0] in unlocked
     assert watched.heartbeat() == {"state": "ok"}
 
 
@@ -1376,6 +1376,7 @@ def test_no_heal_fires_on_a_normal_or_slow_morning(watched: Host, tmp_path: Path
                 "alarms": alarms,
                 "unhealthy_dispatch_phases": phases,
                 "broker": {"reachable": reachable},
+                "notices": [],
             }
         )
         assert watchdog.main() == 0
@@ -1554,7 +1555,9 @@ def test_a_unit_that_is_down_is_not_reported_while_a_release_holds_or_changes_it
     assert watched.heartbeat() == {"state": "unit_failed", "unit_state": unit}
 
 
-@pytest.mark.parametrize(("age", "runs"), [(60, False), (watchdog.DELIVERY_INTERVAL_SECONDS, True)])
+@pytest.mark.parametrize(
+    ("age", "runs"), [(60, False), (watchdog.DELIVERY_INTERVAL_SECONDS, True), (-3600, True)]
+)
 def test_delivery_check_runs_at_most_every_five_minutes(
     watched: Host, age: float, runs: bool
 ) -> None:
@@ -1564,13 +1567,13 @@ def test_delivery_check_runs_at_most_every_five_minutes(
     watched.delivery = 1
 
     watchdog.main()
-    assert bool(watched.compose("pyracast", "check_delivery_health")) is runs
-    assert (watched.delivery_checked.stat().st_mtime > stamp + 1) is runs
+    assert bool(watched.compose("pyracast", "check_delivery_health", "--record")) is runs
+    assert (watched.delivery_checked.stat().st_mtime != pytest.approx(stamp, abs=1)) is runs
 
 
 def test_first_delivery_check_runs_and_records_its_time(watched: Host) -> None:
     watchdog.main()
-    assert watched.compose("pyracast", "check_delivery_health")
+    assert watched.compose("pyracast", "check_delivery_health", "--record")
     assert watched.delivery_checked.exists()
     assert "pyracast_delivery_unhealthy" not in watched.names()
 
@@ -1635,6 +1638,8 @@ def test_an_unreachable_broker_is_named_by_the_delivery_alert(watched: Host) -> 
         delivery_report(missing_queues="outages"),
         delivery_report(unconsumed_queues=None),
         delivery_report(unconsumed_queues=[1]),
+        delivery_report(notices=None),
+        delivery_report(notices=[{"number": 7}]),
     ],
 )
 def test_a_delivery_check_without_a_readable_report_says_so(watched: Host, output: str) -> None:
@@ -1642,6 +1647,53 @@ def test_a_delivery_check_without_a_readable_report_says_so(watched: Host, outpu
     assert watched.details("pyracast_delivery_unhealthy") == [
         {"outcome": "unreadable", "exit_status": 1, "checks": "unreadable"}
     ]
+    assert watched.details("pyracast_delivery_unreadable") == [{"reason": "1"}]
+
+
+def notice(number: int, *, ended: bool) -> dict[str, object]:
+    faults = "Eksik tahminler (2 santral)"
+    return {"number": number, "ended": ended, "faults": faults, "advice": "Tahmini kontrol edin."}
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_each_notice_of_the_report_is_written_and_then_acknowledged(
+    watched: Host, code: int
+) -> None:
+    output = delivery_report(
+        alarms={"tomorrow_missing": 2} if code else {},
+        notices=[notice(7, ended=False), notice(5, ended=True)],
+    )
+
+    assert delivery_check(watched, UPTIME, output, code) == 0
+
+    assert watched.details("pyracast_fault_began") == [
+        {
+            "notice": "7",
+            "faults": "Eksik tahminler (2 santral)",
+            "advice": "Tahmini kontrol edin.",
+        }
+    ]
+    assert watched.details("pyracast_fault_ended") == [
+        {"notice": "5", "faults": "Eksik tahminler (2 santral)"}
+    ]
+    assert len(watched.compose("pyracast", "fault_notice_sent", "7")) == 1
+    assert len(watched.compose("pyracast", "fault_notice_sent", "5", "--ended")) == 1
+
+
+def test_a_notice_whose_line_the_log_refused_is_not_acknowledged(
+    watched: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(event: str, severity: str, **fields: Any) -> bool:
+        watched.report(event, severity, **fields)
+        return not event.startswith("pyracast_fault_")
+
+    monkeypatch.setattr(watchdog, "report", refused)
+    notices = [notice(7, ended=False), notice(5, ended=True)]
+
+    delivery_check(watched, UPTIME, delivery_report(notices=notices), code=0)
+
+    assert {"pyracast_fault_began", "pyracast_fault_ended"} <= set(watched.names())
+    assert not [command for command in watched.commands if "fault_notice_sent" in command]
 
 
 def test_a_delivery_failure_is_sent_only_once_it_has_lasted_twenty_minutes(watched: Host) -> None:
@@ -1682,7 +1734,7 @@ def stopped_unit_run(watched: Host, uptime: float) -> None:
 
 
 def healthy_run(watched: Host, uptime: float) -> None:
-    delivery_check(watched, uptime, "{}", code=0)
+    delivery_check(watched, uptime, delivery_report(), code=0)
 
 
 @pytest.mark.parametrize("between", [healthy_run, blocked_run, stopped_unit_run])
@@ -1897,7 +1949,7 @@ def test_a_healthy_report_leaves_no_failure_record_and_needs_no_disk_space(
 
     monkeypatch.setattr(backup, "write_atomically", disk_full)
 
-    assert delivery_check(watched, UPTIME + 300, "{}", code=0) == 0
+    assert delivery_check(watched, UPTIME + 300, delivery_report(), code=0) == 0
     assert not watched.delivery_failures.exists()
     assert "pyracast_watchdog_step_failed" not in watched.names()
 

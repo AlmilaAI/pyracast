@@ -305,7 +305,7 @@ def missing_forecast_step(plant: Plant, day: date, now: datetime) -> Step | None
     return replace(steps[0], text=text) if only_short else steps[0]
 
 
-SWITCHED_ON = _("The forecast email is switched on for the person who added the plant.")
+SWITCHED_ON = _("The forecast email is switched on.")
 
 
 def _after_approval(region: Region, plant: Plant) -> tuple[StrPromise | str, tuple[Step, ...]]:
@@ -370,7 +370,7 @@ def _approvals(mails: Sequence[OutboundMail]) -> EventMessage:
         sentences.append(sentence)
         steps.extend(replace(step, text=f"{plant.name}: {step.text}") for step in asked)
     if all(sentences):
-        sentence = _("The forecast email is switched on for the person who added each plant.")
+        sentence = _("The forecast email is switched on for each plant.")
     else:
         sentence = "" if steps else _("There is nothing for you to do.")
     tenant_id = cast(int, mails[0].tenant_id)

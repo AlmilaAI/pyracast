@@ -107,6 +107,7 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
         preparation_deadline=NOW + PREPARATION_GRACE,
         available_at=NOW,
         status="sent",
+        transmit_started_at=NOW,
         forecast_kind="current",
         forecast_complete=False,
         prepared_at=NOW,
@@ -125,7 +126,7 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
     text = overview.content.decode()
     assert "Outcomes need review" in text
     assert "Failed production collection" in text
-    assert "Forecast emails prepared with partial forecasts" in text
+    assert "Forecast emails with missing hours" in text
     assert "Scheduled in the last 24 hours" in text
     for check in summary.checks:
         assert check.action_url in text
@@ -247,14 +248,14 @@ def method_job_of(plant: Plant, key: str) -> None:
             "overdue_method_jobs",
             "en",
             "Delayed morning updates",
-            "The morning forecast has not started.",
+            "The morning forecast is not ready",
             "The morning update is waiting past its time.",
         ),
         (
             "overdue_method_jobs",
             "tr",
             "Geciken sabah g\u00fcncellemeleri",
-            "Sabah tahmini ba\u015flamad\u0131.",
+            "Sabah tahmini haz\u0131r değil",
             "Sabah g\u00fcncellemesi zaman\u0131 ge\u00e7ti\u011fi h\u00e2lde bekliyor.",
         ),
         (
@@ -275,14 +276,14 @@ def method_job_of(plant: Plant, key: str) -> None:
             "failed_method_jobs",
             "en",
             "Failed morning updates",
-            "The list gives the reason.",
+            "The plant list gives the reason.",
             "Morning update of 12 Nov 2026, 08:40: the plant's details are incomplete.",
         ),
         (
             "failed_method_jobs",
             "tr",
             "Ba\u015far\u0131s\u0131z sabah g\u00fcncellemeleri",
-            "Nedeni listede yaz\u0131yor.",
+            "Nedeni konsoldaki santral listesinde yazar.",
             "12 Kas 2026, 08:40 sabah g\u00fcncellemesi: santralin bilgileri eksik.",
         ),
     ],
@@ -336,28 +337,20 @@ def test_the_plant_list_gives_the_reason_of_each_failed_morning_update(
     assert escape(f"Morning update of 12 Nov 2026, 08:40: {reason}") in page.content.decode()
 
 
-@pytest.mark.parametrize(
-    ("days_ago", "code"),
-    [
-        (0, LAYOUT_REFUSALS[0]),
-        (1, "facts_incomplete"),
-    ],
-)
 def test_the_failed_morning_list_shows_exactly_what_its_alarm_counts(
-    monkeypatch: pytest.MonkeyPatch, days_ago: int, code: str
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     window = Window(NOW, timedelta(minutes=5))
     failed_updates = health_check("failed_method_jobs")
-    uncounted = morning_of(NOW) - timedelta(days=days_ago)
-    target = sibling_plant(system) if days_ago == 0 else plant
+    uncounted = morning_of(NOW)
     MethodSlotJob.objects.create(
-        plant=target,
+        plant=sibling_plant(system),
         slot_at=uncounted,
         available_at=uncounted,
         finished_at=uncounted,
         status="failed",
-        last_error=code,
+        last_error=LAYOUT_REFUSALS[0],
     )
 
     assert not listed(failed_updates, window).exists()

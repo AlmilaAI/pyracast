@@ -662,30 +662,88 @@ class FailingDelivery(TypedDict):
 
 @dataclass(frozen=True)
 class UnreadableDelivery:
-    exit_status: int
+    # "timeout" when it took the rest of the run.
+    exit_status: int | Literal["timeout"]
+
+
+class Notice(TypedDict):
+    number: int
+    ended: bool
+    faults: str
+    advice: str
 
 
 def delivery_due() -> bool:
+    # A check dated in the future was made before the clock was set back.
     if (
         DELIVERY_CHECKED.exists()
-        and time.time() - DELIVERY_CHECKED.stat().st_mtime < DELIVERY_INTERVAL_SECONDS
+        and 0 <= time.time() - DELIVERY_CHECKED.stat().st_mtime < DELIVERY_INTERVAL_SECONDS
     ):
         return False
     DELIVERY_CHECKED.touch()
     return True
 
 
-def read_delivery(run: Run, compose: list[str]) -> FailingDelivery | UnreadableDelivery | None:
-    """None when the report is healthy."""
-    result = run.command(
-        [*compose, "exec", "-T", "api", "pyracast", "check_delivery_health"], capture_output=True
-    )
-    if not result.returncode:
+def delivery_output(run: Run, compose: list[str]) -> tuple[int, str] | UnreadableDelivery:
+    try:
+        result = run.command(
+            [*compose, "exec", "-T", "api", "pyracast", "check_delivery_health", "--record"],
+            capture_output=True,
+        )
+    except subprocess.TimeoutExpired:
+        return UnreadableDelivery("timeout")
+    if fault_notices(result.stdout) is None:
+        return UnreadableDelivery(result.returncode)
+    return result.returncode, result.stdout
+
+
+def fault_notices(output: str) -> list[Notice] | None:
+    """The mails due by the report; None when it is no report."""
+    try:
+        printed = json.loads(output)
+    except ValueError:
         return None
-    failing = failing_delivery(result.stdout)
+    notices = printed.get("notices") if isinstance(printed, dict) else None
+    if not isinstance(notices, list) or not all(is_notice(notice) for notice in notices):
+        return None
+    return notices
+
+
+def is_notice(value: object) -> TypeGuard[Notice]:
+    return (
+        isinstance(value, dict)
+        and isinstance(value.get("number"), int)
+        and isinstance(value.get("ended"), bool)
+        and isinstance(value.get("faults"), str)
+        and isinstance(value.get("advice"), str)
+    )
+
+
+def tell(run: Run, compose: list[str], notice: Notice) -> None:
+    """A notice whose line the log refused, or whose record failed, is offered again under its
+    number; the cloud mails one number once."""
+    number, faults, advice = str(notice["number"]), notice["faults"], notice["advice"]
+    sent = [*compose, "exec", "-T", "api", "pyracast", "fault_notice_sent", number]
+    if notice["ended"]:
+        if report("pyracast_fault_ended", "INFO", notice=number, faults=faults):
+            run.command([*sent, "--ended"], capture_output=True, check=True)
+    elif report("pyracast_fault_began", "ERROR", notice=number, faults=faults, advice=advice):
+        run.command(sent, capture_output=True, check=True)
+
+
+def read_delivery(
+    output: tuple[int, str] | UnreadableDelivery,
+) -> FailingDelivery | UnreadableDelivery | None:
+    """None when the report is healthy."""
+    if isinstance(output, UnreadableDelivery):
+        return output
+    code, printed = output
+    if not code:
+        return None
+    failing = failing_delivery(printed)
     # A failed check whose report names no cause cannot be read for one.
     if failing is None or not failure_names(failing):
-        return UnreadableDelivery(result.returncode)
+        return UnreadableDelivery(code)
     return failing
 
 
@@ -729,7 +787,10 @@ def report_delivery(delivery: FailingDelivery | UnreadableDelivery, lasting: lis
 def check_delivery(run: Run, compose: list[str]) -> None:
     if not delivery_due():
         return
-    delivery = read_delivery(run, compose)
+    output = delivery_output(run, compose)
+    delivery = read_delivery(output)
+    if isinstance(delivery, UnreadableDelivery):
+        report("pyracast_delivery_unreadable", "WARNING", reason=str(delivery.exit_status))
     persistence = lasting_failures.observe(
         set() if delivery is None else failure_names(delivery),
         keep_others=isinstance(delivery, UnreadableDelivery),
@@ -737,15 +798,13 @@ def check_delivery(run: Run, compose: list[str]) -> None:
     if delivery is not None:
         report_delivery(delivery, persistence.lasting)
     lasting_failures.store(persistence)
+    if not isinstance(output, UnreadableDelivery):
+        for notice in fault_notices(output[1]) or ():
+            tell(run, compose, notice)
 
 
 def failing_delivery(output: str) -> FailingDelivery | None:
-    try:
-        printed = json.loads(output)
-    except ValueError:
-        return None
-    if not isinstance(printed, dict):
-        return None
+    printed = json.loads(output)
     alarms = printed.get("alarms")
     phases = printed.get("unhealthy_dispatch_phases")
     broker = printed.get("broker")
