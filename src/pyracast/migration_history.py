@@ -23,4 +23,6 @@ HISTORY: tuple[tuple[str, str], ...] = (
     ("plants", "0002_productionobservation_plant_n_distinct"),
     ("metering", "0004_market_history_pause"),
     ("orchestration", "0002_health_faults"),
+    ("market_rules", "0001_initial"),
+    ("market_rules", "0002_rates"),
 )

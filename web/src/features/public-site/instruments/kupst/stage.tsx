@@ -3,7 +3,12 @@
 import { useRef, useState } from "react";
 import { decimal, money } from "@/lib/content/figures";
 import { formatDay } from "@/lib/format/time";
-import { kupstOfHour, plantKinds, type PlantKind } from "@/lib/kupst";
+import {
+    canPriceKupst,
+    kupstOfHour,
+    plantKinds,
+    type PlantKind,
+} from "@/lib/kupst";
 import { ruleOn, type Citation } from "@/lib/market-rules";
 import {
     Labelled,
@@ -53,6 +58,9 @@ export function Stage(props: StageProps) {
             onSubmit={(event) => event.preventDefault()}
         >
             <Ask />
+            {Object.values(view.rules).some(
+                (rate) => rate.isFinal === false,
+            ) && <p role="status">Sapma bedeli kesinleşmedi.</p>}
             <div className={shared.picture}>
                 <Scene
                     key={opened}
@@ -195,7 +203,7 @@ function Settings({ start, end, source, period }: StageProps) {
     async function choose(day: string) {
         wanted.current = day;
         setTyped(day);
-        if (day < start || day > end) return;
+        if (day < start || day > end || !canPriceKupst(book, day)) return;
         const prices = await pricesOf(day);
         if (wanted.current !== day) return;
         act({ type: "day", day, prices });
@@ -215,8 +223,10 @@ function Settings({ start, end, source, period }: StageProps) {
                     hint={formatDay("tr", view.day)}
                     problem={
                         outside
-                            ? `${formatDay("tr", start)} – ${formatDay("tr", end)} arasında bir gün seçin.`
-                            : undefined
+                            ? `${day > end ? "Bu dönemin hesabı henüz yok. " : ""}${formatDay("tr", start)} – ${formatDay("tr", end)} arasında bir gün seçin.`
+                            : !canPriceKupst(book, day)
+                              ? "Bu dönemin oranı henüz açıklanmadı."
+                              : undefined
                     }
                 >
                     {(control) => (

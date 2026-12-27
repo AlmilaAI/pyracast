@@ -100,13 +100,39 @@ def _run(exe: str, args: list[str], cwd: Path | None = None) -> str:
     return subprocess.check_output([path, *args], cwd=cwd, text=True)  # noqa: S603
 
 
-def load_register(root: Path = ROOT) -> dict[str, list[dict[str, Any]]]:
+def load_register(root: Path = ROOT, fetch: FetchFn = http_get) -> dict[str, list[dict[str, Any]]]:
     code = (
         'import("./web/content-tools/market-register.ts")'
         ".then(m => console.log(JSON.stringify(m.loadMarketRegister())))"
     )
     out = _run("node", ["--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "-e", code], root)
     data: dict[str, list[dict[str, Any]]] = json.loads(out)
+    raw, _ = fetch("https://pyracast.app/market-rules.json")
+    rates: dict[str, dict[date, dict[str, Any] | None]] = {}
+    for row in json.loads(raw)["decisions"]:
+        for code, (value, _unit) in row["values"].items():
+            start = date.fromisoformat(row["firstDay"])
+            rates.setdefault(code, {})[start] = (
+                None
+                if value is None
+                else {
+                    "validFrom": str(start),
+                    "source": row["source"],
+                    "article": row["article"],
+                    "appliesTo": code,
+                }
+            )
+    if not rates:
+        raise ValueError("Empty market register")
+    for code, by_day in rates.items():
+        versions: list[dict[str, Any]] = []
+        for day, current in sorted(by_day.items()):
+            if versions and "validUntil" not in versions[-1]:
+                versions[-1]["validUntil"] = str(day - timedelta(days=1))
+            if current:
+                versions.append(current)
+        if versions:
+            data[code] = versions
     return data
 
 
@@ -231,10 +257,8 @@ def format_body(f: Finding) -> str:
         f"<!-- market-rule-watch: {f.key} -->\n- **Date:** {f.day}\n- **Link:** {f.url}\n\n"
         f"### Changed sentence / excerpt\n> {f.excerpt}\n\n"
         f"### Register rows it may touch\n{rows}\n\n"
-        "### Next step\nCompare with the primary text; if a rule changed, a new dated row is\n"
-        "proposed in `content/rules/TR/rules.json` on the `content` branch (keeping the old row\n"
-        "with its `validUntil`), a second person compares it with the primary text, the copy "
-        "follows.\n"
+        "### Next step\nCompare the primary text with the register. Enter rates in the console "
+        "with their first day and article. Update filing times, notices and guides on `content`.\n"
     )
 
 
@@ -263,7 +287,7 @@ def run_watch(
     errors: list[str] = []
     rule_ids: tuple[str, ...] = ()
     try:
-        rules = load_register(root)
+        rules = load_register(root, fetch)
         rule_ids = tuple(sorted(rules))
         expiries = expiring_rules(rules, today)
     except Exception as exc:

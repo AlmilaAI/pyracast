@@ -133,6 +133,11 @@ services:
 
   api:
     <<: *process
+    volumes:
+      - ${DATA_ROOT:-/var/lib/pyracast}/market-rules:/market-rules:ro
+    environment:
+      <<: *application-environment
+      PYRACAST_MARKET_RULES_DIR: /market-rules
     # Blocking removes Docker's dropping ring buffer for the security lines; the gcplogs client
     # can still drop entries when its own buffer overflows.
     logging:
@@ -165,6 +170,7 @@ services:
     tmpfs: ["/tmp:size=32m", "/app/.next/cache:uid=1000,gid=1000,size=64m"]
     volumes:
       - ${DATA_ROOT:-/var/lib/pyracast}/content:/content:ro
+      - ${DATA_ROOT:-/var/lib/pyracast}/market-rules:/market-rules:ro
     environment: {NODE_ENV: production, NEXT_TELEMETRY_DISABLED: "1", PYRACAST_CONTENT_DIR: /content}
     networks: [application]
     mem_limit: 384m
@@ -224,6 +230,11 @@ services:
 
   dispatcher:
     <<: *process
+    volumes:
+      - ${DATA_ROOT:-/var/lib/pyracast}/market-rules:/market-rules:rw
+    environment:
+      <<: *application-environment
+      PYRACAST_MARKET_RULES_DIR: /market-rules
     command: [pyracast, dispatch, --loop, --poll-seconds, "30", --heartbeat-file, /tmp/dispatcher-heartbeat]
     stop_grace_period: 660s
     mem_limit: 384m

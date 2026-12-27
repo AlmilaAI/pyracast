@@ -138,6 +138,7 @@ PAGES = (
     ("workspace_plants", (), 200),
     ("workspace_operations", (), 200),
     ("workspace_market_collection", (), 200),
+    ("workspace_market_rules", (), 200),
     ("workspace_weather_grid", (), 200),
     ("workspace_weather_grid_change", ("change_id",), 200),
     ("workspace_settings", (), 200),

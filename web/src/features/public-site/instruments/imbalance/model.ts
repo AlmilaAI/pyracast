@@ -1,5 +1,6 @@
 import { decimal } from "@/lib/content/figures";
 import {
+    canPriceImbalance,
     imbalanceOfHour,
     imbalanceRules,
     systemDirections,
@@ -445,23 +446,6 @@ export function viewOf(book: MarketRuleBook, state: State) {
     };
 }
 
-// The same hour under the formula in force on another day.
-export const lossOn = (book: MarketRuleBook, day: string, view: View) =>
-    settle(book, day, view.plant, view.read).settlement.netLoss;
-
-// Two official texts of DUY art. 110 differ for 2027: one keeps the price steps of 2026, the other prints none.
-export function lossWithStepsOf2026(book: MarketRuleBook, { day, read }: View) {
-    const rulesOf = (on: string) => imbalanceRules(book, read.direction, on)!;
-    const { lowPriceThreshold, lowPriceBase, ceilingStep } =
-        rulesOf("2026-12-31");
-    return imbalanceOfHour(read, {
-        ...rulesOf(day),
-        lowPriceThreshold,
-        lowPriceBase,
-        ceilingStep,
-    }).netLoss;
-}
-
 const flag = /^[01]$/;
 
 export function openLink(
@@ -479,7 +463,7 @@ export function openLink(
         !["faults", "group", "linked"].every((name) => flag.test(text(name))) ||
         !/^(\d|1\d|2[0-3])$/.test(text("hour")) ||
         !isIsoDay(day) ||
-        !rulesAt(book, day)
+        !canPriceImbalance(book, day)
     )
         return null;
     const prices = {

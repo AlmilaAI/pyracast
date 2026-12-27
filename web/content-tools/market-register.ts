@@ -31,6 +31,12 @@ export function loadMarketRegister(cwd = process.cwd()): MarketRuleBook {
     const raw = JSON.parse(readFileSync(filePath, "utf8")) as RawRuleFile;
     const resolved: Record<string, [MarketRule, ...MarketRule[]]> = {};
     for (const [id, versions] of Object.entries(raw.rules)) {
+        if (
+            /^(?:kupst\.|imbalance\.|balancing\.quarterHour$|yekdem\.solarJ$|market\.price(?:Floor|Ceiling)$)/.test(
+                id,
+            )
+        )
+            continue;
         const mapped = versions.map((version): MarketRule => {
             const { source: sourceId, also: rawAlso, ...fields } = version;
             const source = raw.sources[sourceId];

@@ -1425,6 +1425,19 @@ def restore(host: Host, name: str) -> None:
         provision(host)
         require_equal_counts(record.counts, table_counts(host), "Archived and restored")
         check_roles(host)
+        subprocess.run(
+            [
+                *compose(host),
+                "run",
+                "--rm",
+                "--no-deps",
+                "dispatcher",
+                "pyracast",
+                "publish_market_rules",
+            ],
+            check=True,
+            timeout=120,
+        )
         held = None if claim.quiet_since_dump else hold_background_work(host, name)
         start_release(host)
         end_session(host)

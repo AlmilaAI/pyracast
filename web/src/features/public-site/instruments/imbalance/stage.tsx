@@ -3,7 +3,11 @@
 import { useRef, useState } from "react";
 import { decimal } from "@/lib/content/figures";
 import { formatDay } from "@/lib/format/time";
-import { systemDirections, type SystemDirection } from "@/lib/imbalance";
+import {
+    canPriceImbalance,
+    systemDirections,
+    type SystemDirection,
+} from "@/lib/imbalance";
 import { plantKinds, type PlantKind } from "@/lib/kupst";
 import { ruleOn, type Citation } from "@/lib/market-rules";
 import {
@@ -118,7 +122,7 @@ function useField(field: keyof View["texts"]) {
 }
 
 function Ask() {
-    const { book, view, act } = useCase();
+    const { view, act } = useCase();
     const { seller, settlement, loss, cost, total } = view;
     const settle = () => act({ type: "settle" });
     const sale = useField("soldMwh");
@@ -193,7 +197,7 @@ function Ask() {
             </div>
             <div className={styles.note}>
                 <p>{priceNote(view)}</p>
-                {noticesOf(view, book).map((notice) => (
+                {noticesOf(view).map((notice) => (
                     <p key={notice}>{notice}</p>
                 ))}
             </div>
@@ -263,7 +267,8 @@ function Settings({ start, end, source, period }: StageProps) {
     async function choose(chosen: string) {
         wanted.current = chosen;
         setTyped(chosen);
-        if (chosen < start || chosen > end) return;
+        if (chosen < start || chosen > end || !canPriceImbalance(book, chosen))
+            return;
         const prices = await pricesOf(chosen);
         if (wanted.current !== chosen) return;
         act({ type: "day", day: chosen, prices });
@@ -286,8 +291,10 @@ function Settings({ start, end, source, period }: StageProps) {
                     hint={formatDay("tr", day)}
                     problem={
                         outside
-                            ? `${formatDay("tr", start)} – ${formatDay("tr", end)} arasında bir gün seçin.`
-                            : undefined
+                            ? `${date > end ? "Bu dönemin hesabı henüz yok. " : ""}${formatDay("tr", start)} – ${formatDay("tr", end)} arasında bir gün seçin.`
+                            : !canPriceImbalance(book, date)
+                              ? "Bu dönemin oranı henüz açıklanmadı."
+                              : undefined
                     }
                 >
                     {(control) => (

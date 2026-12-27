@@ -1,0 +1,492 @@
+{
+  "revision": 18,
+  "decisions": [
+    {
+      "firstDay": "2018-02-06",
+      "sourceId": "yekdemDecision7667",
+      "source": {
+        "title": "7667 sayılı Kurul Kararı (Resmî Gazete 06.02.2018, 30324)",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2018/02/20180206-7.pdf",
+        "readOn": "2026-12-26"
+      },
+      "article": "YEK 18/1, 23/1",
+      "isFinal": true,
+      "values": {
+        "yekdem.solarJ": [
+          "0.98",
+          "ratio"
+        ]
+      }
+    },
+    {
+      "firstDay": "2025-01-01",
+      "sourceId": "amendment2024",
+      "source": {
+        "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 17.12.2024, 32755)",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241217-22.htm",
+        "readOn": "2026-12-26"
+      },
+      "article": "DUY 110/3, 111/5",
+      "isFinal": true,
+      "values": {
+        "kupst.priceFloor": [
+          "750",
+          "TL/MWh"
+        ],
+        "imbalance.groupLimit": [
+          "0.1",
+          "ratio"
+        ]
+      }
+    },
+    {
+      "firstDay": "2025-01-01",
+      "sourceId": "consolidatedDuy",
+      "source": {
+        "title": "Elektrik Piyasası Dengeleme ve Uzlaştırma Yönetmeliği (güncel metin)",
+        "url": "https://www.mevzuat.gov.tr/File/GeneratePdf?mevzuatNo=12985&mevzuatTertip=5&mevzuatTur=KurumVeKurulusYonetmeligi",
+        "readOn": "2026-12-26"
+      },
+      "article": "DUY 110/1–2",
+      "isFinal": true,
+      "values": {
+        "imbalance.formula": [
+          "plain",
+          "choice"
+        ]
+      }
+    },
+    {
+      "firstDay": "2025-01-01",
+      "sourceId": "deviation2025",
+      "source": {
+        "title": "13025 sayılı Kurul Kararı",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241217-33.pdf",
+        "readOn": "2026-12-27"
+      },
+      "article": "DUY 110/3–4",
+      "isFinal": true,
+      "values": {
+        "kupst.tolerance.licensed": [
+          "0.1",
+          "ratio"
+        ],
+        "kupst.tolerance.wind": [
+          "0.17",
+          "ratio"
+        ],
+        "kupst.tolerance.storage": [
+          "0.05",
+          "ratio"
+        ],
+        "kupst.coefficient.licensed": [
+          "0.03",
+          "ratio"
+        ],
+        "kupst.coefficient.licensedManyFaults": [
+          "0.05",
+          "ratio"
+        ],
+        "kupst.coefficient.storage": [
+          "0.06",
+          "ratio"
+        ],
+        "kupst.coefficient.aggregatorGroup": [
+          "0.03",
+          "ratio"
+        ],
+        "kupst.manyFaults": [
+          "40",
+          "count"
+        ]
+      }
+    },
+    {
+      "firstDay": "2025-01-01",
+      "sourceId": "epiasSmf",
+      "source": {
+        "title": "EPİAŞ · SMF hesaplanması",
+        "url": "https://www.epias.com.tr/smf-hesaplanmasi/",
+        "readOn": "2026-12-27"
+      },
+      "article": "DUY 110/1–2",
+      "isFinal": true,
+      "values": {
+        "imbalance.k.deficit": [
+          "0.03",
+          "ratio"
+        ],
+        "imbalance.k.balanced": [
+          "0.03",
+          "ratio"
+        ],
+        "imbalance.k.surplus": [
+          "0.03",
+          "ratio"
+        ],
+        "imbalance.l.deficit": [
+          "0.03",
+          "ratio"
+        ],
+        "imbalance.l.balanced": [
+          "0.03",
+          "ratio"
+        ],
+        "imbalance.l.surplus": [
+          "0.03",
+          "ratio"
+        ]
+      }
+    },
+    {
+      "firstDay": "2025-04-05",
+      "sourceId": "ceiling2025",
+      "source": {
+        "title": "13423 sayılı Kurul Kararı",
+        "url": "https://www.epdk.gov.tr/Detay/Icerik/4-15982/gun-oncesi-piyasasinda-ve-dengeleme-guc-piyasasin",
+        "readOn": "2026-12-27"
+      },
+      "article": "Madde 1",
+      "isFinal": true,
+      "values": {
+        "market.priceFloor": [
+          "0",
+          "TL/MWh"
+        ],
+        "market.priceCeiling": [
+          "3400",
+          "TL/MWh"
+        ]
+      }
+    },
+    {
+      "firstDay": "2026-01-01",
+      "sourceId": "amendmentDecember2025",
+      "source": {
+        "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122)",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
+        "readOn": "2026-12-26"
+      },
+      "article": "Madde 17 · DUY 110/1–2",
+      "isFinal": true,
+      "values": {
+        "imbalance.lowPriceThreshold": [
+          "150",
+          "TL/MWh"
+        ],
+        "imbalance.lowPriceBase": [
+          "100",
+          "TL/MWh"
+        ],
+        "imbalance.ceilingStep": [
+          "0.05",
+          "ratio"
+        ],
+        "imbalance.formula": [
+          "stepped",
+          "choice"
+        ]
+      }
+    },
+    {
+      "firstDay": "2026-01-01",
+      "sourceId": "deviation2026",
+      "source": {
+        "title": "14029 sayılı Kurul Kararı",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-18.pdf",
+        "readOn": "2026-12-27"
+      },
+      "article": "DUY 110/3–4",
+      "isFinal": true,
+      "values": {
+        "kupst.tolerance.licensed": [
+          "0.08",
+          "ratio"
+        ],
+        "kupst.tolerance.wind": [
+          "0.15",
+          "ratio"
+        ],
+        "kupst.tolerance.storage": [
+          "0.05",
+          "ratio"
+        ],
+        "kupst.tolerance.unlicensedTransmission": [
+          "0.2",
+          "ratio"
+        ],
+        "kupst.coefficient.licensed": [
+          "0.05",
+          "ratio"
+        ],
+        "kupst.coefficient.licensedManyFaults": [
+          "0.08",
+          "ratio"
+        ],
+        "kupst.coefficient.storage": [
+          "0.1",
+          "ratio"
+        ],
+        "kupst.coefficient.aggregatorGroup": [
+          "0.05",
+          "ratio"
+        ],
+        "kupst.coefficient.unlicensedTransmission": [
+          "0.02",
+          "ratio"
+        ],
+        "kupst.manyFaults": [
+          "30",
+          "count"
+        ]
+      }
+    },
+    {
+      "firstDay": "2026-01-01",
+      "sourceId": "groupLimit2026Decision",
+      "source": {
+        "title": "13869 sayılı Kurul Kararı (Resmî Gazete 18.10.2025, 33051)",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2025/10/20251018-19.pdf",
+        "readOn": "2026-12-26"
+      },
+      "article": "DUY 111/5",
+      "isFinal": true,
+      "values": {
+        "imbalance.groupLimit": [
+          "0.05",
+          "ratio"
+        ]
+      }
+    },
+    {
+      "firstDay": "2026-01-01",
+      "sourceId": "imbalanceCoefficientsDecision",
+      "source": {
+        "title": "14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122)",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
+        "readOn": "2026-12-26"
+      },
+      "article": "Madde 1–3",
+      "isFinal": true,
+      "values": {
+        "imbalance.k.deficit": [
+          "0.06",
+          "ratio"
+        ],
+        "imbalance.k.surplus": [
+          "0.03",
+          "ratio"
+        ],
+        "imbalance.k.balanced": [
+          "0.03",
+          "ratio"
+        ],
+        "imbalance.l.deficit": [
+          "0.03",
+          "ratio"
+        ],
+        "imbalance.l.surplus": [
+          "0.06",
+          "ratio"
+        ],
+        "imbalance.l.balanced": [
+          "0.03",
+          "ratio"
+        ]
+      }
+    },
+    {
+      "firstDay": "2026-04-04",
+      "sourceId": "priceLimitsDecision",
+      "source": {
+        "title": "14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213)",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2026/04/20260403-12.pdf",
+        "readOn": "2026-12-26"
+      },
+      "article": "madde 1 (geçici madde 1/5)",
+      "isFinal": true,
+      "values": {
+        "market.priceFloor": [
+          "0",
+          "TL/MWh"
+        ],
+        "market.priceCeiling": [
+          "4500",
+          "TL/MWh"
+        ]
+      }
+    },
+    {
+      "firstDay": "2026-11-01",
+      "sourceId": "deviationDecision",
+      "source": {
+        "title": "14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+        "readOn": "2026-12-26"
+      },
+      "article": "Madde 2–5",
+      "isFinal": true,
+      "values": {
+        "kupst.tolerance.licensed": [
+          "0.08",
+          "ratio"
+        ],
+        "kupst.tolerance.storage": [
+          "0.05",
+          "ratio"
+        ],
+        "kupst.tolerance.unlicensedTransmission": [
+          "0.2",
+          "ratio"
+        ],
+        "kupst.tolerance.unlicensedDistribution": [
+          "0.25",
+          "ratio"
+        ],
+        "kupst.coefficient.licensed": [
+          "0.05",
+          "ratio"
+        ],
+        "kupst.coefficient.licensedManyFaults": [
+          "0.08",
+          "ratio"
+        ],
+        "kupst.manyFaults": [
+          "30",
+          "count"
+        ],
+        "kupst.coefficient.storage": [
+          "0.1",
+          "ratio"
+        ],
+        "kupst.coefficient.unlicensedTransmission": [
+          "0.02",
+          "ratio"
+        ],
+        "kupst.coefficient.unlicensedDistribution": [
+          "0.01",
+          "ratio"
+        ],
+        "kupst.coefficient.aggregatorGroup": [
+          "0.05",
+          "ratio"
+        ],
+        "kupst.tolerance.wind": [
+          "0.15",
+          "ratio"
+        ]
+      }
+    },
+    {
+      "firstDay": "2026-11-01",
+      "sourceId": "imbalanceThresholdDecision",
+      "source": {
+        "title": "14911 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+        "readOn": "2026-12-26"
+      },
+      "article": "DUY 110/1–2",
+      "isFinal": true,
+      "values": {
+        "imbalance.lowPriceThreshold": [
+          "100",
+          "TL/MWh"
+        ]
+      }
+    },
+    {
+      "firstDay": "2027-01-01",
+      "sourceId": "amendment2025",
+      "source": {
+        "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 21.01.2025, 32789)",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2025/01/20250121-3.htm",
+        "readOn": "2026-12-26"
+      },
+      "article": "madde 13 (Yönetmelik 110/3, formül 17a)",
+      "isFinal": true,
+      "values": {
+        "kupst.priceFloor": [
+          "750",
+          "TL/MWh"
+        ]
+      }
+    },
+    {
+      "firstDay": "2027-01-01",
+      "sourceId": "amendmentDecember2025",
+      "source": {
+        "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122)",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
+        "readOn": "2026-12-26"
+      },
+      "article": "Madde 17 · DUY 110/1–2",
+      "isFinal": false,
+      "values": {
+        "imbalance.formula": [
+          "stepped",
+          "choice"
+        ]
+      }
+    },
+    {
+      "firstDay": "2027-01-01",
+      "sourceId": "deviationDecision",
+      "source": {
+        "title": "14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+        "readOn": "2026-12-26"
+      },
+      "article": "Madde 2–5",
+      "isFinal": true,
+      "values": {
+        "kupst.tolerance.consumptionOfCategories": [
+          "0.75",
+          "ratio"
+        ],
+        "kupst.tolerance.otherConsumption": [
+          "0.3",
+          "ratio"
+        ],
+        "kupst.coefficient.consumption": [
+          "0.01",
+          "ratio"
+        ]
+      }
+    },
+    {
+      "firstDay": "2027-01-01",
+      "sourceId": "groupLimit2027Decision",
+      "source": {
+        "title": "15046 sayılı Kurul Kararı (Resmî Gazete 05.12.2026, 33451)",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261205-12.pdf",
+        "readOn": "2026-12-26"
+      },
+      "article": "DUY 111/5",
+      "isFinal": true,
+      "values": {
+        "imbalance.groupLimit": [
+          "0.049",
+          "ratio"
+        ]
+      }
+    },
+    {
+      "firstDay": "2028-01-01",
+      "sourceId": "amendmentDecember2026",
+      "source": {
+        "title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 05.12.2026, 33451)",
+        "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261205-10.htm",
+        "readOn": "2026-12-26"
+      },
+      "article": "madde 5 (geçici madde 40)",
+      "isFinal": true,
+      "values": {
+        "balancing.quarterHour": [
+          "15",
+          "minutes"
+        ]
+      }
+    }
+  ],
+  "checksum": "f32d4553131a02f7ecf6a7403966e5f89f5ca404ca49bf8d92855216a970db3b"
+}

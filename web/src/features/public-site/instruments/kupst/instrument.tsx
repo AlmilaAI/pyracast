@@ -41,7 +41,9 @@ export default function Instrument({ ruleData: { rules } }: InstrumentProps) {
     const { title, url } = source;
     return (
         <Stage
-            start={rules["kupst.tolerance.licensed"]![0].validFrom}
+            start={
+                rules["kupst.tolerance.unlicensedDistribution"]![0].validFrom
+            }
             end={shiftDay(rules["balancing.quarterHour"]![0].validFrom, -1)}
             source={{ title, url }}
             period={`${formatDay("tr", period.from)} – ${formatDay("tr", period.through)}`}

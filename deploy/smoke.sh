@@ -166,7 +166,9 @@ due=0
 [[ $due == 3 ]]
 fi
 "${compose[@]}" run --rm --no-deps migrate
+"${compose[@]}" run --rm --no-deps --user 0 --cap-add CHOWN dispatcher python -c "import os; os.chown('/market-rules', 65532, 65532)"
 "${bootstrap[@]}" converge "$temporary" "$temporary"
+"${compose[@]}" run --rm --no-deps dispatcher pyracast publish_market_rules
 if [[ $part == service ]]; then
 "${compose[@]}" run --rm --no-deps migrate pyracast check_release
 no_broker=("${compose[@]}" run --rm -T --no-deps --env PYRACAST_RABBITMQ_URL=)
