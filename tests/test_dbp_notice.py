@@ -420,6 +420,47 @@ def test_licence_missing_shows_possible_while_unlicensed_and_foreign_stay_silent
     assert _list_by_id(f_unlic)[o_unlic["id"]]["dbp_notice"]["certainty"] == "required"
 
 
+def test_an_aggregator_hears_of_a_loss_of_any_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: DAY_2027)
+
+    def notice(
+        label: str, seller: str, effect: str, licence_kind: str = LicenceKind.LICENSED
+    ) -> dict[str, Any] | None:
+        plant = _make_plant(
+            label,
+            dc_mw=24.0,
+            export_limit_mw=20.0,
+            inverter_capacity_mw=20.0,
+            station_count=4,
+            licence_kind=licence_kind,
+            licence_power_mwe=20.0,
+            seller=seller,
+        )
+        stations = [2] if effect == "stations_out" else None
+        outage = _create_outage(
+            plant,
+            effect=effect,
+            starts_at=datetime(2027, 1, 5, tzinfo=IST),
+            stations_out=stations,
+        )
+        return cast(dict[str, Any] | None, _list_by_id(plant)[outage["id"]].get("dbp_notice"))
+
+    part = notice("dbp_agg_part", SellerKind.AGGREGATOR, "stations_out")
+    unknown = notice("dbp_agg_unknown", SellerKind.AGGREGATOR, "unknown")
+
+    assert part is not None
+    assert (part["certainty"], part["filer"]) == ("possible", "aggregator")
+    assert (part["available_mw"], part["unavailable_mw"]) == (15.0, 5.0)
+    assert unknown is not None
+    assert (unknown["filer"], unknown["unavailable_mw"]) == ("aggregator", None)
+    unlicensed = notice(
+        "dbp_agg_unlic", SellerKind.AGGREGATOR, "stations_out", LicenceKind.UNLICENSED
+    )
+    assert unlicensed is not None
+    assert (unlicensed["filer"], unlicensed["unavailable_mw"]) == ("aggregator", 5.0)
+    assert notice("dbp_self_part", SellerKind.SELF, "stations_out") is None
+
+
 def test_60mw_limit_with_two_50mw_stations_loses_10mw_not_30mw(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -257,7 +257,7 @@ test("English aggregator and possible cards show plain wording and omit midnight
         "About 30 MW is out in this outage.",
     );
     await expect(cards.nth(0)).toContainText(
-        "Notify your aggregator immediately",
+        "Tell your aggregator immediately; they file the plan",
     );
     await expect(cards.nth(0).getByRole("link")).toHaveCount(0);
     await cards.nth(0).locator("summary").click();

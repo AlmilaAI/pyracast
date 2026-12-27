@@ -12,7 +12,7 @@
     "how": "How it works",
     "title": "Your solar plant’s output tomorrow,",
     "accent": "hour by hour.",
-    "intro": "Use hourly or 15-minute forecasts for your day-ahead bid and schedule. Today’s forecast updates with new weather data.",
+    "intro": "Use hourly or 15-minute forecasts for your day-ahead bid and schedule.",
     "comparison": "Check our forecast against your plant’s history.",
     "basis": "We reconstruct past forecasts using the weather forecast issued the day before. You can see the days we got wrong, too.",
     "process": "From bid to review in Türkiye",
