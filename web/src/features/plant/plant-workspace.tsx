@@ -5,11 +5,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import type { Plant, PlantScope, Site } from "@/lib/api";
 import { useRefresh } from "@/lib/api/query";
 import { useOffline } from "@/lib/connection";
-import {
-    defaultForecastDay,
-    plantDay,
-    type PlantDays,
-} from "@/lib/format/time";
+import { plantDay, type PlantDays } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
@@ -157,8 +153,8 @@ export function PlantWorkspace({
         isPending &&
         currentPlant.parameters?.forecast_reasons.some(takesFile);
     const [comparisonDays, setComparisonDays] = useState<PlantDays>();
-    const defaultDay = defaultForecastDay(timezone).date;
-    const forecastDate = date ?? defaultDay;
+    const tomorrow = plantDay(timezone, 1);
+    const forecastDate = date ?? tomorrow;
     const productionView = plantView("production", address);
     const yesterday = plantDay(timezone, -1);
     const productionDay = date && date <= yesterday ? date : yesterday;
@@ -298,7 +294,7 @@ export function PlantWorkspace({
                                             currentPlant.market_code === null)
                                     }
                                     date={forecastDate}
-                                    baseDay={base.date || defaultDay}
+                                    baseDay={base.date || tomorrow}
                                     forecast={address.forecast}
                                     show={show}
                                     replaceCurrent={replaceCurrent}

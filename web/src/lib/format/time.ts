@@ -478,12 +478,6 @@ export function plantDay(
         .slice(0, 10);
 }
 
-export function defaultForecastDay(timeZone: string, now = new Date()) {
-    const { hour, minute } = wallClock(now, timeZone);
-    const today = hour * 60 + minute < 8 * 60 + 40;
-    return { date: plantDay(timeZone, today ? 0 : 1, now), today };
-}
-
 export function shiftDay(day: string, offset: number): string {
     const date = new Date(`${day}T00:00:00Z`);
     date.setUTCDate(date.getUTCDate() + offset);

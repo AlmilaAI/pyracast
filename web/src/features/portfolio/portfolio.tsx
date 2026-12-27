@@ -110,6 +110,7 @@ export function Portfolio() {
                   policy: draftPolicy,
               })
             : null;
+    // Plants whose figures for tomorrow are still on their way are read on the quicker beat.
     const [awaited, setAwaited] = useState(false);
     const sites = useApiList(
         "/api/tenants/{tenant_id}/sites/",
@@ -117,8 +118,7 @@ export function Portfolio() {
         { poll: awaited ? cadence.live : cadence.background },
     );
     const rows = sites.data?.results ?? [];
-    const at = new Date();
-    const tomorrow = useTomorrow(tenant.id, rows, sites.updatedAt, at);
+    const tomorrow = useTomorrow(tenant.id, rows, sites.updatedAt);
     // Read here, so the file renders only with its figures: a press after midnight saves their day.
     const offline = useOffline();
     const awaiting = [...tomorrow.values()].some(
@@ -315,7 +315,6 @@ export function Portfolio() {
                         </div>
                     )}
                     <TomorrowFile
-                        at={at}
                         tenant={tenant}
                         sites={rows}
                         tomorrow={tomorrow}
