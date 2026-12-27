@@ -228,6 +228,31 @@ def test_only_the_absence_of_live_work_is_remembered_between_weather_requests(
     assert retrospective_throttle.live_priority_beside_requests(morning)
 
 
+@pytest.mark.parametrize(("took", "kept"), [(0.1, 5), (3.5, 5), (4.5, 5.5), (8, 9)])
+def test_a_slow_no_still_serves_those_who_ask_right_after_it(
+    monkeypatch: pytest.MonkeyPatch, took: float, kept: float
+) -> None:
+    clock = 100.0
+    questions = 0
+
+    def no_live_work(_now: datetime, *, market: bool) -> bool:
+        nonlocal clock, questions
+        clock += took
+        questions += 1
+        return False
+
+    monkeypatch.setattr(retrospective_throttle, "monotonic", lambda: clock)
+    monkeypatch.setattr(retrospective_throttle, "live_work_open", no_live_work)
+    asked = datetime(2026, 11, 10, 12, tzinfo=UTC)
+    retrospective_throttle.live_priority_beside_requests(asked)
+
+    until = asked + timedelta(seconds=kept)
+    retrospective_throttle.live_priority_beside_requests(until - timedelta(milliseconds=1))
+    assert questions == 1
+    retrospective_throttle.live_priority_beside_requests(until)
+    assert questions == 2
+
+
 @pytest.mark.parametrize("resource", Resource)
 def test_no_background_unit_starts_in_a_morning_window(resource: Resource) -> None:
     morning = datetime(2026, 11, 10, 5, 30, tzinfo=UTC)
