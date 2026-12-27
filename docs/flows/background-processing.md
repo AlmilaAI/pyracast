@@ -21,7 +21,9 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   qualifying feeds and close fulfilled entry work despite holds or limits.
 - Plants whose mail reaches somebody go first, then plants a customer can open, then the rest
   (`src/pyracast/regions/customer_order.py`), in the morning, the night's market reads and the
-  background; rotation stays inside a rank. Morning weather checks, forecasts and forward updates share one order, in that sequence
+  background; rotation stays inside a rank. Weather histories do not rotate: a finished point's new
+  runs come first, then the point that lacks least, as no plant gets a forecast before its whole
+  history is in. Morning weather checks, forecasts and forward updates share one order, in that sequence
   within a rank: a message runs the first that can run, and is not sent again while queued
   (`morning_turns.py`). No update or file waits for due work of plants after it.
 - Background loads yield to mornings and live work and run side by side on three resources
