@@ -500,7 +500,9 @@ def test_the_runtime_password_switch_sets_the_secret_once_and_keeps_nothing_else
     target = release(tmp_path / "release")
     before = sorted(tmp_path.rglob("*"))
 
+    assert not bootstrap_database.runtime_current(target, tmp_path / "secrets")
     assert bootstrap_database.switch_runtime(target, tmp_path / "secrets")
+    assert bootstrap_database.runtime_current(target, tmp_path / "secrets")
     switched = role_verifier(runtime_role)
     assert bootstrap_database.scram_matches(switched, "app-secret")
     assert not bootstrap_database.switch_runtime(target, tmp_path / "secrets")
@@ -637,6 +639,23 @@ def test_converge_names_each_role_whose_password_it_changed(
     bootstrap_database.main()
 
     assert capsys.readouterr().out == "pyracast_owner\npyracast_app\n"
+
+
+@pytest.mark.parametrize("current", [True, False])
+def test_the_installer_reads_an_outdated_runtime_password_from_the_exit_status(
+    monkeypatch: pytest.MonkeyPatch, current: bool
+) -> None:
+    monkeypatch.setattr(bootstrap_database, "runtime_current", lambda _release, _secrets: current)
+    monkeypatch.setattr(
+        sys, "argv", ["bootstrap_database.py", "runtime-current", "release", "secrets"]
+    )
+
+    if current:
+        bootstrap_database.main()
+    else:
+        with pytest.raises(SystemExit) as outdated:
+            bootstrap_database.main()
+        assert outdated.value.code == 1
 
 
 def test_converge_prints_exactly_the_changed_role_names_and_no_secret(

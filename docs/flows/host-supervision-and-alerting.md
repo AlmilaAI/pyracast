@@ -41,10 +41,10 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
 
 ## Backups
 
-- An hourly timer, and every release before the database changes, dump the database to a private bucket; a
-  weekly rehearsal restores the newest dump into a throwaway PostgreSQL and proves it usable. No WAL
-  archiving. The backup's age counts from the later of the last backup and the end of the last maintenance
-  the watchdog saw, since hourly backups skip while a marker stands.
+- Hourly, and before a release changes it or a light one finds no backup of the last hour, the database
+  is dumped to a private bucket; a weekly rehearsal proves the newest. No WAL archiving. The backup's age
+  counts from the later of the last backup and the end of the last maintenance the watchdog saw, since
+  hourly backups skip while a marker stands.
 - Uploads never overwrite and the host may only create and read objects, so a compromised host cannot delete
   backups. Restoring: [DEPLOYMENT.md](../DEPLOYMENT.md#restore-a-backup).
 - A restore holds mail and scheduled work unless its helper knows nothing served after the dump (a `prepare`

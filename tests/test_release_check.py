@@ -8,7 +8,9 @@ from django.core.management.base import SystemCheckError
 from django.db.migrations.recorder import MigrationRecorder
 from django.test import override_settings
 
+from pyracast.accounts.management.commands import check_mail
 from pyracast.accounts.management.commands.check_release import MIGRATION_DUE
+from pyracast.mail.errors import NotSentError
 from tests.support.domain import make_system
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -41,6 +43,21 @@ def test_a_release_with_nothing_to_migrate_passes() -> None:
     assert "System check identified no issues" in printed
     assert "No planned migration operations." in printed
     assert "mfa_authenticator: 0 primary, 0 fallback, 0 unreadable" in printed
+    assert "The mail service accepted the connection." in printed
+
+
+def test_mail_that_does_not_open_warns_and_holds_no_release_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refused() -> None:
+        raise NotSentError("The mail service refused the sign-in.")
+
+    monkeypatch.setattr(check_mail, "probe", refused)
+
+    printed = check()
+
+    assert "WARNING: Mail check failed" in printed
+    assert "fix mail before customers need it" in printed
 
 
 @pytest.mark.usefixtures("due_migration")

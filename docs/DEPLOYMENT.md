@@ -150,7 +150,8 @@ know yet. `owner-password`: upload a new `pyracast-migration` version, set `migr
 `GCP_MIGRATION_SECRET_VERSION`, apply, redeploy. Then delete `secrets/`. A new secret key keeps the old one as
 a fallback. After the release that carries it (it restarts every process on the new key), run
 `pyracast reencrypt_secrets --verify`, which ends pending sign-ins of accounts with an authenticator; once
-`pyracast check_secrets --require-primary` exits 0, run `drop-fallbacks` and release that. Run `unset KEY`
+`pyracast check_secrets --require-primary` exits 0, start `pyracast-backup.service`, then release
+`drop-fallbacks`. Run `unset KEY`
 only once no live release reads the key. `rotate` refuses the database and broker passwords: they only
 initialize a new data directory.
 
