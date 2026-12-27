@@ -8,9 +8,8 @@ Recorded outages and the review of possible ones (`src/pyracast/incidents/`); fi
   follows the effect until a person chooses it. Periods are half-open, from the production start date on. Full and
   unknown-effect outages cannot overlap each other, except a planned and a recorded one; partial ones cover whole
   plant days and may overlap anything.
-- One form records them all, and an outage has one end: day and hour (some stations or panels: the last whole
-  day), or not known. The form asks which, without a preselected answer. No end means it goes on; the forecast
-  follows the end that stands and changes with it.
+- One form records them all with one end: day and hour (some stations or panels: the last whole day), or not known.
+  Nothing is preselected. Without an end it goes on; the forecast follows the end that stands.
 - An outage may start up to 14 days ahead; it then needs an end and a known effect. Future times are whole plant
   hours, the end at most a year ahead. The end of an outage already running is an estimate, that of a job entered
   ahead a plan; `stated_as_estimate` tells them apart by the time of recording.
@@ -20,12 +19,11 @@ Recorded outages and the review of possible ones (`src/pyracast/incidents/`); fi
   it began) and counts one plant, not a portfolio.
 - Without a station count or total inverter power (when station sizes are unrecorded), the outage form
   asks for what is missing and saves it atomically (`with_stated_stations`) from that capacity row's
-  first day on; earlier days without station outages do not change. It marks stations held out by an
+  first day on; earlier days without station outages do not change. It marks stations held out by a
   running record; only a job ahead or an earlier period reuses them.
 - Once a stated end has come, mail, Forecast and Outages ask that day and the next whether it is over. Silence
-  counts as over: the forecast already follows the end. “Production resumed” or “Back in service” confirms it in
-  one press, another end or “not known” moves it, “Still out” or “Still stopped” takes it away. Not asked:
-  the planned end of a full outage entered ahead, stations another record holds, a plant that stood since.
+  counts as over. One press confirms, moves or takes away the end. Not asked: the planned end of a full outage
+  entered ahead, stations another record holds, a plant that stood since.
 - Daily capacity in service loses the panels behind each station out by its inverter-power share (else
   equal shares), capped by the lowest panel total; every station out is refused. Capacity edits keep
   records within the row's stations and panels. Training per effect:
@@ -34,9 +32,9 @@ Recorded outages and the review of possible ones (`src/pyracast/incidents/`); fi
 - The meter moves the end of a full outage both ways, right after either changes and daily
   (`src/pyracast/method_forecasts/open_stop_runtime.py`). Two consecutive daylight producing hours end one
   without an end, or with an estimate still ahead, at the first of them. After a stated end that has come, two
-  zero hours (or one repeated value below 0.5 % of AC capacity) reopen it, within seven days; Outages, Forecast
-  and mail then say so and take a new end. A gap, corrected or invalid values, and shared meters (battery or other
-  source) prove nothing; a stop for the price is never reopened. What a person says afterwards outweighs earlier
+  zero hours (or one repeated value below 0.5 % of AC capacity) reopen it, within seven days, and
+  screens and mail say so. A gap, corrected or invalid values, and shared meters (battery or other source) prove
+  nothing; a stop for the price is never reopened. What a person says afterwards outweighs earlier
   readings. A measured standstill rests the question below, measured production after a stated end the one above.
 - The meter never ends a partial outage; it raises a question despite the seven-day rest
   (`partial_contradictions.py`): two consecutive daylight hours above 1.05 times what is left, on a
