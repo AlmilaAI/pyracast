@@ -389,6 +389,11 @@ msgstr ""
 "Bir günün kesin fiyatları eksik. Kendiliğinden yeniden deneniyor; piyasa "
 "hesabını kontrol edin."
 
+#, python-format
+msgid ""
+"A forecast is made the morning after %(days)s days of production are in."
+msgstr "%(days)s günlük üretim verisi gelince ertesi sabah tahmin hazırlanır."
+
 msgid "A forecast update after an outage or capacity change is late."
 msgstr "Duruş veya güç değişikliği sonrası tahmin güncellemesi gecikti."
 
@@ -1746,9 +1751,6 @@ msgstr "İndir"
 msgid "Download the hourly table"
 msgstr "Saatlik tabloyu indir"
 
-msgid "Downloading weather history."
-msgstr "Hava durumu geçmişi indiriliyor."
-
 msgid "Draft"
 msgstr "Taslak"
 
@@ -2551,9 +2553,6 @@ msgid "Gathering history: %(days)s of %(required_days)s days, as of %(date)s."
 msgstr ""
 "Geçmiş veriler toplanıyor (%(date)s itibarıyla): %(days)s / "
 "%(required_days)s gün."
-
-msgid "Gathering initial history before first forecast."
-msgstr "İlk tahmin için başlangıç geçmişi toplanıyor."
 
 msgid "Generation estimates for past days"
 msgstr "Geçmiş günler için üretim tahmini"
@@ -4397,9 +4396,6 @@ msgstr ""
 
 msgid "Past plans"
 msgstr "Geçmiş planlar"
-
-msgid "Past production is being read from EPİAŞ."
-msgstr "Geçmiş üretim EPİAŞ'tan okunuyor."
 
 msgid "Past-day estimate replacement started for the listed days."
 msgstr "Listelenen günler için geçmiş gün tahmini yenilemesi başlatıldı."

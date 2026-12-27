@@ -6,14 +6,13 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from django.db.models import BooleanField, Count, ExpressionWrapper, Min, Q, Value
+from django.db.models import BooleanField, ExpressionWrapper, Q, Value
 from django.urls import reverse
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
 from pyracast.local_time import local_day_bounds
-from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
-from pyracast.method_forecasts.history_loading import end_day, history_loading
+from pyracast.method_forecasts.history_loading import history_loading
 from pyracast.notifications.models import (
     PAUSED_DELIVERY_ERRORS,
     NotificationDelivery,
@@ -27,7 +26,6 @@ from pyracast.notifications.send_window import regular_slot
 from pyracast.orchestration.delivery_health import Window, check, listed
 from pyracast.orchestration.waiting_steps import CHECK_KEY
 from pyracast.plants.capacity import local_day
-from pyracast.plants.models import active_plant
 from pyracast.platform_admin.health import (
     MACHINERY,
     MARKET_UNREAD,
@@ -175,7 +173,6 @@ class Ending:
 
 
 def past_days(now: datetime) -> Ending | None:
-    """The past weather of new plants."""
     if (found := history_loading(now)) is None:
         return None
     text = ngettext(
@@ -190,21 +187,6 @@ def past_days(now: datetime) -> Ending | None:
         if found.over_limit
         else "",
     )
-
-
-def past_production(now: datetime) -> Ending | None:
-    """The production history of new plants, read in the background."""
-    jobs = EpiasCollectionJob.objects.filter(
-        active_plant("plant__"), plant__region__tenant__is_internal=False, background=True
-    )
-    open_jobs = Q(status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING))
-    waiting = jobs.filter(open_jobs).aggregate(left=Count("pk"), began=Min("created_at"))
-    # A night's ordinary reads are done within the hour.
-    if not waiting["left"] or now - waiting["began"] < timedelta(hours=1):
-        return None
-    done = jobs.filter(status=EpiasJobStatus.SUCCEEDED)
-    day = end_day(now, waiting["began"], waiting["left"], done, "attempt_ended_at")
-    return Ending(_("Past production is being read from EPİAŞ."), day)
 
 
 _NOT_FORECAST = "plants_not_forecast_yet"

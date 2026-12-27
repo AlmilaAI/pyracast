@@ -290,12 +290,6 @@ def test_first_live_forecast_and_alarm_follow_the_current_meter_basis(
     assert (counts["plants_not_forecast_yet"], counts["tomorrow_missing"]) == (0, 0)
 
 
-def _complete_entry(plant: Plant) -> None:
-    from tests.support.weather_loads import weather_feed
-
-    weather_feed(plant, entry_complete_at=NOW, recent_entry_complete_at=NOW)
-
-
 def test_issuing_plant_adds_no_meter_queries_to_a_warming_plant(
     monkeypatch: pytest.MonkeyPatch, django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
@@ -328,7 +322,6 @@ def test_issuing_plant_adds_no_meter_queries_to_a_warming_plant(
         source="manual",
         recorded_by=other.member,
     )
-    _complete_entry(warming)
     plants = with_readiness(Plant.objects.all(), NOW).in_bulk([issuing.pk, warming.pk])
     with django_assert_num_queries(2):
         assert plants_forecast_reasons(list(plants.values()), now=NOW) == {
@@ -381,10 +374,6 @@ def test_only_committed_import_values_clear_the_production_data_reason(
     finished = deliver()
     assert finished["status"] == "succeeded"
     assert finished["progress"]["written"] == 1
-    assert [reason["code"] for reason in _forecast(client, plant)] == [
-        "downloading_weather_history"
-    ]
-    _complete_entry(plant)
     assert [reason["code"] for reason in _forecast(client, plant)] == ["gathering_history"]
 
 
@@ -405,11 +394,9 @@ def test_missing_readings_and_weather_are_independent(monkeypatch: pytest.Monkey
 
     weather_feed(plant)
     assert WeatherFeed.objects.count() == 1
-    downloading = _forecast(client, plant)
-    assert [r["code"] for r in downloading] == ["no_production_data"]
-    _complete_entry(plant)
-    assert downloading == _forecast(client, plant)
-    assert downloading == _parameters(client, plant)["forecast_reasons"]
+    waiting = _forecast(client, plant)
+    assert [r["code"] for r in waiting] == ["no_production_data"]
+    assert waiting == _parameters(client, plant)["forecast_reasons"]
     for status in ("suspended", "rejected"):
         Region.objects.filter(pk=system.region.pk).update(status=status)
         assert _forecast(client, plant) == []
@@ -465,7 +452,6 @@ def test_latest_check_uses_one_members_days_and_hours_and_live_thresholds(
             is_current=True,
         )
 
-    _complete_entry(plant)
     reading(NOW - timedelta(days=400))
     assert _forecast(client, plant)[0]["code"] == "no_production_data"
     head = reading(NOW - timedelta(days=2))
@@ -757,14 +743,12 @@ def test_readiness_omits_missing_geometry_and_keeps_specific_mount_facts() -> No
         assert (reason.remedy, weather.code) == (remedy, "waiting_for_weather_data")
         assert console_reason_texts(reason)[0].startswith("No production data yet")
     reasons = forecast_reasons_for_state(
-        replace(
-            state, has_facts_in_cell=True, has_open_weather_history=True, has_meter_evidence=True
-        )
+        replace(state, has_facts_in_cell=True, has_meter_evidence=True)
     )
-    assert len(reasons) == 1
-    downloading = reasons[0]
-    assert downloading.code == "downloading_weather_history"
-    assert console_reason_texts(downloading) == ("Downloading weather history.",)
+    assert [reason.code for reason in reasons] == ["gathering_history"]
+    assert console_reason_texts(reasons[0]) == (
+        "A forecast is made the morning after 7 days of production are in.",
+    )
 
 
 def test_every_production_data_remedy_has_console_reason_text() -> None:
@@ -902,7 +886,6 @@ def test_a_plant_back_below_the_minimum_record_says_so(
     facts = enroll(system, plant, monkeypatch, at=NOW)
     client = Client()
     client.force_login(system.member)
-    _complete_entry(plant)
     assert plant.current_configuration is not None
     ProductionObservation.objects.create(
         plant=plant,
