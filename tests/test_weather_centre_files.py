@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 import resource
 import runpy
 import sys
@@ -11,7 +12,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from io import StringIO
 from threading import Barrier, Event
-from time import monotonic
+from time import monotonic, sleep
 from typing import Any, cast
 from urllib.parse import quote
 
@@ -23,7 +24,7 @@ import pytest
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.cells import Site
 from pyracast.openmeteo.public_store.child import NOT_READY
-from pyracast.openmeteo.public_store.objects import StoredArray, StoreObjects, store_client
+from pyracast.openmeteo.public_store.objects import Limits, StoredArray, StoreObjects, store_client
 from pyracast.weather_centres.reading import (
     child,
     cloud_layers,
@@ -871,26 +872,141 @@ def test_refused_403_does_not_evict_a_newer_token_from_cache(
     auth = roads._SasTokenAuth(address, monotonic() + 20)
     request = httpx.Request("GET", f"{roads.ADDRESSES[Source.ENSEMBLE, Road.AZURE]}/index")
     flow = auth.sync_auth_flow(request)
-    signed = next(flow)
+    next(flow)
     first = roads._tokens[address]
     # Another thread replaces the cached token before this 403 completes.
     newer = replace(first, expires_at=first.expires_at + timedelta(minutes=10))
     roads._tokens[address] = newer
-    with pytest.raises(StopIteration):
-        flow.send(httpx.Response(403, request=signed))
+    assert auth.renew_after_forbidden() is False
     assert roads._tokens[address] is newer
+
+
+def test_slow_token_headers_count_against_the_token_budget(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow_token(host: str) -> httpx.Response:
+        sleep(0.15)
+        return stores._issue_token(host)
+
+    stores.token_answer = slow_token
+    monkeypatch.setattr(roads, "_TOKEN_SECONDS", 0.1)
+
+    with pytest.raises(OpenMeteoError, match=FAILED):
+        roads._fetch_token(roads.TOKEN_ADDRESSES[Source.ENSEMBLE, Road.AZURE], 20)
+
+
+def test_cached_token_403_respects_request_limit_and_does_not_drain_body(
+    stores: CentreStores,
+) -> None:
+    # Prime the cache with one valid token, then revoke it on the server.
+    _read(ENSEMBLE_RUN, Road.AZURE)
+    stores.revoke_tokens("ai4edataeuwest.blob.core.windows.net")
+    token_address = roads.TOKEN_ADDRESSES[Source.ENSEMBLE, Road.AZURE]
+    drained = 0
+    gets = 0
+
+    class TrackedRefusal(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            nonlocal drained
+            drained += 5120
+            yield b"x" * 5120
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal gets
+        gets += 1
+        if gets == 1:
+            return httpx.Response(403, stream=TrackedRefusal())
+        return part_of(whole(b"ok"), request)
+
+    # With a 1-GET limit, the cached-token 403 must not spend a second GET or drain the 403 body.
+    auth = roads._SasTokenAuth(token_address, monotonic() + 20)
+    with (
+        httpx.Client(
+            base_url="https://ai4edataeuwest.blob.core.windows.net/ecmwf",
+            auth=auth,
+            transport=httpx.MockTransport(handle),
+        ) as client,
+        pytest.raises(OpenMeteoError, match=FAILED),
+    ):
+        StoreObjects(
+            client,
+            Limits(
+                requests=1,
+                bytes=1024,
+                part_bytes=1024,
+                seconds=20,
+                renew_auth=auth.renew_after_forbidden,
+            ),
+        ).whole("item", 1024)
+    assert (gets, drained) == (1, 0)
+
+    # With a 2-GET limit, renewal goes through the counted path and still drains 0 refusal bytes.
+    _read(ENSEMBLE_RUN, Road.AZURE)
+    stores.revoke_tokens("ai4edataeuwest.blob.core.windows.net")
+    gets = 0
+    auth2 = roads._SasTokenAuth(token_address, monotonic() + 20)
+    with httpx.Client(
+        base_url="https://ai4edataeuwest.blob.core.windows.net/ecmwf",
+        auth=auth2,
+        transport=httpx.MockTransport(handle),
+    ) as client:
+        body = StoreObjects(
+            client,
+            Limits(
+                requests=2,
+                bytes=1024,
+                part_bytes=1024,
+                seconds=20,
+                renew_auth=auth2.renew_after_forbidden,
+            ),
+        ).whole("item", 1024)
+    assert (body, gets, drained) == (b"ok", 2, 0)
 
 
 def test_persistent_azure_503_stops_at_its_part_limit(
     stores: CentreStores, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(roads, "_BUSY_PAUSE_SECONDS", 0.01)
-    monkeypatch.setattr(roads, "_AZURE_PART_SECONDS", 0.05)
+    monkeypatch.setattr(roads, "_ENSEMBLE_AZURE_PART_SECONDS", 0.05)
     stores.status_by_host["ai4edataeuwest.blob.core.windows.net"] = 503
 
     started = monotonic()
     assert _failure(ENSEMBLE_RUN, Road.AZURE) == FAILED
     assert monotonic() - started < 2.0
+
+
+def test_met_office_azure_keeps_its_unbounded_part_retry_budget(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert roads._limits_for(MET_OFFICE_RUN, Road.AZURE, 20).part_seconds == math.inf
+    monkeypatch.setattr(roads, "_BUSY_PAUSE_SECONDS", 0.02)
+    monkeypatch.setattr(roads, "_ENSEMBLE_AZURE_PART_SECONDS", 0.01)
+    stores.busy = 3
+
+    assert _read(MET_OFFICE_RUN, Road.AZURE).values.shape == (2, 1, 69, 141)
+
+
+def test_rejected_token_never_appears_in_traceback_locals(
+    stores: CentreStores, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime(2026, 12, 27, 19, 0, tzinfo=UTC)
+    monkeypatch.setattr(roads, "_now", lambda: now)
+    past = (now - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    marker = "expired-signature-xyz"
+    stores.token_answer = lambda _host: httpx.Response(
+        200,
+        json={"token": f"sv=2021-06-08&sig={marker}", "msft:expiry": past},
+    )
+
+    with pytest.raises(OpenMeteoError, match=FAILED) as caught:
+        roads.read_run(ENSEMBLE_RUN, Road.AZURE, [], seconds=20)
+    frames = traceback.TracebackException.from_exception(caught.value, capture_locals=True).stack[
+        1:
+    ]
+    assert frames
+    rendered = "\n".join(repr(frame.locals) for frame in frames)
+    assert marker not in rendered
+    assert "sv=2021-06-08" not in rendered
 
 
 def test_azure_token_never_reaches_logs_errors_or_traces(

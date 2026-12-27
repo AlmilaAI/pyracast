@@ -3,11 +3,11 @@
 import json
 import logging
 import re
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
-from threading import Lock
+from threading import Lock, local
 from time import monotonic, sleep
 from urllib.parse import quote
 
@@ -64,7 +64,8 @@ TOKEN_ADDRESSES = {
 TOKEN_RENEW_BEFORE = timedelta(minutes=5)
 _TOKEN_SECONDS = 10.0
 _TOKEN_BYTES = 16 * 1024
-_AZURE_PART_SECONDS = 10.0
+# Ensemble Azure has Google and AWS right behind it: recover a brief hiccup, then move on fast.
+_ENSEMBLE_AZURE_PART_SECONDS = 2.0
 _MEGABYTE = 1024 * 1024
 _BUSY_PAUSE_SECONDS = 0.5
 # Connections of the German service can sink to 20 kB/s and stay there.
@@ -130,7 +131,9 @@ def limits(seconds: float) -> Limits:
     )
 
 
-def _limits_for(run: Run, road: Road, seconds: float) -> Limits:
+def _limits_for(
+    run: Run, road: Road, seconds: float, *, renew_auth: Callable[[], bool] | None = None
+) -> Limits:
     if run.source == Source.WEATHERNEXT:
         # A run takes some 400 MB: every hour's globe is read from the South Pole to the points.
         return replace(limits(seconds), bytes=700 * _MEGABYTE, part_bytes=PART_BYTES)
@@ -141,9 +144,11 @@ def _limits_for(run: Run, road: Road, seconds: float) -> Limits:
             stalled_after_seconds=STALLED_AFTER_SECONDS,
             part_seconds=PART_SECONDS,
         )
-    if road == Road.AZURE:
-        return replace(limits(seconds), part_seconds=_AZURE_PART_SECONDS)
-    return limits(seconds)
+    if (run.source, road) == (Source.ENSEMBLE, Road.AZURE):
+        return replace(
+            limits(seconds), part_seconds=_ENSEMBLE_AZURE_PART_SECONDS, renew_auth=renew_auth
+        )
+    return replace(limits(seconds), renew_auth=renew_auth) if renew_auth else limits(seconds)
 
 
 def _utc_timestamp(raw: object) -> datetime | None:
@@ -186,30 +191,29 @@ def _parse_token(payload: object, fetched_at: datetime) -> _SasToken | None:
 
 
 @sensitive_variables()
-def _fetch_token(address: str, seconds: float) -> _SasToken:
+def _request_token(address: str, seconds: float) -> _SasToken | None:
     budget = min(seconds, _TOKEN_SECONDS)
     if budget <= 0:
-        raise OpenMeteoError("provider_request_failed", retryable=True)
+        return None
+    deadline = monotonic() + budget
     timeout = httpx.Timeout(budget, connect=min(budget, HTTP_CONNECT_SECONDS))
-    failed = False
-    payload: object = None
     try:
         with (
             httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client,
             client.stream("GET", address, headers={"Accept-Encoding": "identity"}) as response,
         ):
-            if response.status_code != 200:
-                failed = True
-            else:
-                body = read_bounded(
-                    response,
-                    monotonic() + budget - HTTP_BODY_SECONDS,
-                    limit=_TOKEN_BYTES,
-                )
-                payload = json.loads(body)
+            if response.status_code != 200 or monotonic() > deadline:
+                return None
+            body = read_bounded(response, deadline - HTTP_BODY_SECONDS, limit=_TOKEN_BYTES)
+            payload = json.loads(body)
     except httpx.HTTPError, httpx.InvalidURL, UnboundedResponseError, ValueError:
-        failed = True
-    if failed or (token := _parse_token(payload, _now())) is None:
+        return None
+    return _parse_token(payload, _now())
+
+
+def _fetch_token(address: str, seconds: float) -> _SasToken:
+    token = _request_token(address, seconds)
+    if token is None:
         raise OpenMeteoError("provider_request_failed", retryable=True)
     return token
 
@@ -219,12 +223,13 @@ class _SasTokenAuth(httpx.Auth):
         self._address = address
         self._until = until
         self._fetched_here: _SasToken | None = None
+        self._used = local()
 
     @sensitive_variables()
-    def _current(self, *, replaced: _SasToken | None = None) -> _SasToken:
+    def _current(self) -> _SasToken:
         with _token_lock:
             held = _tokens.get(self._address)
-            if held is not None and held is not replaced and _now() < held.renew_at:
+            if held is not None and _now() < held.renew_at:
                 return held
             _tokens.pop(self._address, None)
             token = _fetch_token(self._address, self._until - monotonic())
@@ -236,21 +241,19 @@ class _SasTokenAuth(httpx.Auth):
             self._fetched_here = token
             return token
 
+    def renew_after_forbidden(self) -> bool:
+        used: _SasToken = self._used.token
+        with _token_lock:
+            if _tokens.get(self._address) is used:
+                _tokens.pop(self._address, None)
+            return used is not self._fetched_here
+
     @sensitive_variables()
     def sync_auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
-        base = request.url
         token = self._current()
-        request.url = base.copy_merge_params(token.params)
-        response = yield request
-        # A cached token may be revoked or expire under clock skew; renew once.
-        if response.status_code == 403 and token is not self._fetched_here:
-            token = self._current(replaced=token)
-            request.url = base.copy_merge_params(token.params)
-            response = yield request
-        if response.status_code == 403:
-            with _token_lock:
-                if _tokens.get(self._address) is token:
-                    _tokens.pop(self._address, None)
+        self._used.token = token
+        request.url = request.url.copy_merge_params(token.params)
+        yield request
 
 
 def read_run(
@@ -264,11 +267,12 @@ def read_run(
     """The run's values and the bytes read for them."""
     token_address = TOKEN_ADDRESSES.get((run.source, road))
     auth = _SasTokenAuth(token_address, monotonic() + seconds) if token_address else None
+    renew_auth = auth.renew_after_forbidden if auth is not None else None
     missing = False
     with store_client(ADDRESSES[run.source, road], auth) as client:
         # Points near each other read the same parts of the ground and of a run.
         reader = SharedObjects if run.source == Source.CLOUD_LAYERS else StoreObjects
-        objects = reader(client, _limits_for(run, road, seconds))
+        objects = reader(client, _limits_for(run, road, seconds, renew_auth=renew_auth))
         try:
             match run.source:
                 case Source.ENSEMBLE:
