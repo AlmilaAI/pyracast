@@ -357,6 +357,27 @@ def test_an_expected_day_of_return_closes_what_is_told_until_it_has_passed(
     assert [row[4:] for row in _rows(notice["rows"])] == [(30.0, 30.0), (0.0, 60.0), (30.0, 30.0)]
 
 
+def test_hours_in_which_the_grid_limit_takes_up_a_loss_get_no_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: DAY_2027)
+    f = _make_plant(
+        "dbp_headroom",
+        dc_mw=100.0,
+        export_limit_mw=60.0,
+        inverter_capacity_mw=90.0,
+        station_count=3,
+        licence_power_mwe=60.0,
+    )
+    loss = _create_outage(
+        f, effect="stations_out", starts_at=_day(6), ends_at=_day(8), stations_out=[1]
+    )
+    _create_outage(f, kind="maintenance", starts_at=_day(7, 10), ends_at=_day(7, 13))
+
+    rows = _notice(f, loss)["rows"]
+    assert _rows(rows) == [(_day(7, 10), _day(7, 13), False, False, 0.0, 60.0)]
+
+
 def test_a_loss_just_under_the_threshold_is_not_rounded_up_to_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

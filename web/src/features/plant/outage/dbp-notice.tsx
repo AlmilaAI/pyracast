@@ -26,6 +26,20 @@ const ISTANBUL = new Intl.DateTimeFormat("en-GB", {
 });
 const FAULT_KINDS = new Set(["inverter", "panels", "multiple"]);
 
+// The platform form's fields, in its order.
+type Field =
+    | "facility"
+    | "eic"
+    | "uevcb"
+    | "plannedUnplanned"
+    | "faultMaintenance"
+    | "eventStatus"
+    | "startDate"
+    | "endDate"
+    | "availableCapacity"
+    | "unavailableCapacity"
+    | "description";
+
 const fmtIst = (ms: number, dateOnly: boolean) => {
     const s = ISTANBUL.format(new Date(ms)).replace(",", "");
     return dateOnly ? s.slice(0, 10) : s;
@@ -88,8 +102,8 @@ export function DbpNoticeNote({ outage }: { outage: OutageRow }) {
     const desc = [outage.title.trim(), outage.notes.trim()]
         .filter(Boolean)
         .join(" — ");
-    // The form's order: the event, one block for each capacity row, the description.
-    const blocks: (readonly (readonly [string, string])[])[] = [
+    // The event, one block for each capacity row, the description.
+    const blocks: (readonly (readonly [Field, string])[])[] = [
         [
             ["facility", notice.facility],
             ["eic", notice.eic ?? missing],
