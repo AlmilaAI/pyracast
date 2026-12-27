@@ -65,8 +65,6 @@ def test_outage_rules_answer_their_own_codes_and_fields() -> None:
     backwards = post(client, path, {**outage, "ends_at": (now - timedelta(hours=3)).isoformat()})
     assert backwards.json()["code"] == "incident_ends_before_start"
     assert set(backwards.json()["fields"]) == {"ends_at"}
-    later = post(client, path, {**outage, "ends_at": (now + timedelta(hours=1)).isoformat()})
-    assert later.json()["code"] == "incident_ends_in_future"
     panels = {
         **outage,
         "effect": "reduced_capacity",
@@ -96,6 +94,8 @@ def test_outage_rules_answer_their_own_codes_and_fields() -> None:
         "message": "The outage changed in the meantime. Check its current values and save again.",
         "current": listed,
     }
+    later = {"expected_revision": 1, "ends_at": (now + timedelta(hours=1)).isoformat()}
+    assert post(client, item + "resolve/", later).json()["code"] == "incident_ends_in_future"
     assert post(client, item + "cancel/", {"expected_revision": 1}).status_code == 200
     closed = post(client, item + "cancel/", {"expected_revision": 2})
     assert closed.status_code == 400
