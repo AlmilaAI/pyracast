@@ -41,22 +41,6 @@
     color: var(--ink);
     font-variant-numeric: tabular-nums;
 }
-.result.result p:last-child {
-    display: flex;
-    gap: var(--space-4);
-}
-.result button {
-    min-height: 44px;
-    padding: 0;
-    border: 0;
-    color: var(--article-link);
-    background: none;
-    font: inherit;
-    font-weight: 600;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    cursor: pointer;
-}
 
 .picture {
     min-width: 0;
@@ -122,18 +106,30 @@
     --energy: 190px;
     --bill: 90px;
     --axis: 36px;
+    --sky: 104px;
 }
-.sky {
-    position: relative;
-    height: 104px;
+.scene::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0 0 auto;
+    height: calc(var(--sky) + var(--energy));
     border-radius: 12px 12px 0 0;
     background:
         radial-gradient(
             circle at 50% 40px,
             var(--amber-220),
-            transparent 110px
+            transparent 130px
         ),
-        linear-gradient(var(--green-139), var(--teal-65));
+        linear-gradient(
+            var(--green-139),
+            var(--teal-65) var(--sky),
+            var(--paper)
+        );
+}
+.sky {
+    position: relative;
+    height: var(--sky);
     container-type: inline-size;
 }
 .ridge {
@@ -251,14 +247,6 @@
     position: relative;
     display: flex;
 }
-.columns::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    inset: 0 0 auto;
-    height: var(--energy);
-    background: linear-gradient(var(--teal-65), var(--paper));
-}
 .column {
     flex: 1 1 0;
     min-width: 0;
@@ -368,6 +356,7 @@ button.column {
     line-height: 18px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    background: var(--paper);
     opacity: 0;
     transform: translate(-50%, calc(var(--paid) * var(--bill) / 100));
 }
@@ -406,12 +395,6 @@ button.column {
     gap: var(--space-4);
     padding-bottom: var(--space-5);
 }
-.settings > label:not(.check) {
-    display: grid;
-    gap: var(--space-1);
-    font-size: 0.9rem;
-    font-weight: 600;
-}
 .settings :is(input:not([type="checkbox"]), select, textarea) {
     width: 100%;
     min-height: 46px;
@@ -438,6 +421,13 @@ button.column {
     font-size: 0.95rem;
     color: var(--ink);
 }
+.settings :global(:is(.field-hint, .field-error)) {
+    font-size: 0.9rem;
+    line-height: 1.4;
+}
+.settings :global(.field) {
+    margin: 0;
+}
 .charges {
     margin: 0;
     padding: 0;
@@ -463,10 +453,10 @@ button.column {
 
 .sum {
     display: grid;
-    gap: var(--space-4);
-    margin-bottom: var(--space-6);
+    gap: var(--space-3);
+    margin-bottom: var(--space-4);
 }
-.sum section > p {
+.sum > div > p {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
@@ -474,15 +464,15 @@ button.column {
     margin: 0;
     color: var(--ink);
 }
-.sum section > p strong {
+.sum > div > p strong {
     margin-left: auto;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
 }
-.sum section > p a {
+.sum > div > p a {
     font-size: 0.85rem;
 }
-.sum section > p strong {
+.sum > div > p strong {
     font-size: 1.15rem;
 }
 .formula {
@@ -505,14 +495,14 @@ button.column {
 .plants {
     display: grid;
     line-height: 1.5;
-    margin-bottom: var(--space-6);
+    margin-bottom: var(--space-4);
 }
 .plants button {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: var(--space-1) var(--space-3);
+    gap: 0 var(--space-3);
     align-items: baseline;
-    padding: var(--space-2) var(--space-3) var(--space-2-5);
+    padding: var(--space-2) var(--space-3);
     margin-inline: calc(-1 * var(--space-3));
     border: 0;
     border-top: 1px solid var(--rule);
@@ -555,7 +545,7 @@ button.column {
 }
 .two dl {
     display: grid;
-    grid-template-columns: repeat(3, auto);
+    grid-template-columns: repeat(auto-fit, minmax(6.4rem, auto));
     justify-content: space-between;
     gap: var(--space-2);
     margin: 0;
@@ -582,6 +572,7 @@ button.column {
     font-size: 0.95rem;
 }
 .two dd {
+    white-space: nowrap;
     margin: 0;
     font-size: clamp(1.1rem, 5cqw, 1.6rem);
     font-weight: 700;
@@ -595,10 +586,8 @@ button.column {
 
 @media (min-width: 64rem) {
     .scene {
+        --sky: 116px;
         --energy: 200px;
-    }
-    .sky {
-        height: 116px;
     }
 }
 @media (min-width: 64rem) and (min-height: 50rem) {
@@ -610,6 +599,11 @@ button.column {
 @media (min-width: 64rem) {
     .money small {
         font-size: 0.85rem;
+    }
+}
+@media (max-width: 63.99rem) {
+    .result.result p {
+        min-height: 3.3em;
     }
 }
 @media (scripting: none) {

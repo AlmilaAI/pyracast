@@ -20,7 +20,7 @@ import { pricesOf } from "../load-prices";
 import { ResultStrip } from "../result-strip";
 import { Share } from "../share";
 import { useCase } from "./case";
-import { csv, linkFields, scenarios } from "./model";
+import { csv, linkFields, scenarios, type View } from "./model";
 import { Scene } from "./scene";
 import { lineOf, priceNote, summaryOf } from "./texts";
 import styles from "./page.module.css";
@@ -34,6 +34,12 @@ export type StageProps = {
 
 export function Stage(props: StageProps) {
     const { view, act, opened } = useCase();
+    const yours: { id: View["show"]; label: string }[] = [
+        ...(view.own ? [{ id: "own", label: "Sizin saatiniz" } as const] : []),
+        ...(view.sheet
+            ? [{ id: "sheet", label: "Yapıştırdığınız gün" } as const]
+            : []),
+    ];
     return (
         <form
             aria-label={copy.form}
@@ -67,6 +73,14 @@ export function Stage(props: StageProps) {
                         }
                         onSelect={(mode) => act({ type: "case", mode })}
                     />
+                    {yours.length > 0 && (
+                        <CaseChips
+                            label="Sizin değerleriniz"
+                            cases={yours}
+                            selected={view.show}
+                            onSelect={(show) => act({ type: "show", show })}
+                        />
+                    )}
                 </div>
                 <p className={styles.line}>{lineOf(view)}</p>
             </div>
@@ -99,7 +113,7 @@ function useField(field: HourField) {
 
 function Ask() {
     const { view, act } = useCase();
-    const { show, columns, picked, label, own, sheet, whole } = view;
+    const { show, columns, picked, label, sheet, whole } = view;
     const settle = () => act({ type: "settle" });
     const day = money(view.total);
     const amount = view.priced ? money(view.charge.amount) : "—";
@@ -160,24 +174,6 @@ function Ask() {
                         </>
                     ) : (
                         priceNote(view)
-                    )}
-                </p>
-                <p>
-                    {own && show !== "own" && (
-                        <button
-                            type="button"
-                            onClick={() => act({ type: "show", show: "own" })}
-                        >
-                            Sizin saatiniz
-                        </button>
-                    )}
-                    {sheet && show !== "sheet" && (
-                        <button
-                            type="button"
-                            onClick={() => act({ type: "show", show: "sheet" })}
-                        >
-                            Yapıştırdığınız gün
-                        </button>
                     )}
                 </p>
             </div>
@@ -249,27 +245,29 @@ function Settings({ start, end, source, period }: StageProps) {
                     )}
                     <a href={source.url}>{source.title}</a>
                 </p>
-                <label>
-                    {copy.kind}
-                    <select
-                        value={kind}
-                        onChange={(event) =>
-                            act({
-                                type: "plant",
-                                plant: {
-                                    kind: event.target.value as PlantKind,
-                                    faults: false,
-                                },
-                            })
-                        }
-                    >
-                        {plantKinds.map((key) => (
-                            <option key={key} value={key}>
-                                {copy.kinds[key].name}
-                            </option>
-                        ))}
-                    </select>
-                </label>
+                <Labelled label={copy.kind}>
+                    {(control) => (
+                        <select
+                            {...control}
+                            value={kind}
+                            onChange={(event) =>
+                                act({
+                                    type: "plant",
+                                    plant: {
+                                        kind: event.target.value as PlantKind,
+                                        faults: false,
+                                    },
+                                })
+                            }
+                        >
+                            {plantKinds.map((key) => (
+                                <option key={key} value={key}>
+                                    {copy.kinds[key].name}
+                                </option>
+                            ))}
+                        </select>
+                    )}
+                </Labelled>
                 {kind === "licensed" && threshold && (
                     <label className={styles.check}>
                         <input

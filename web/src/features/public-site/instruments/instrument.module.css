@@ -201,7 +201,7 @@
     border-top: 2px solid var(--green-225);
 }
 .rail[data-slim="true"] {
-    height: 30px;
+    height: 26px;
 }
 .span {
     position: absolute;
@@ -298,6 +298,7 @@
 }
 .gate span {
     position: relative;
+    white-space: nowrap;
     font-size: 0.95rem;
 }
 .now {
@@ -306,6 +307,12 @@
     left: 0;
     border-left: 3px solid var(--forest);
     transform: translateX(calc(var(--at) * 1cqw - 50%));
+}
+@container (width < 14rem) {
+    .gate span {
+        margin-left: calc(-1 * var(--space-2));
+        font-size: 0.8rem;
+    }
 }
 .delivery {
     grid-area: 2 / 2;
@@ -337,7 +344,7 @@
     font-variant-numeric: tabular-nums;
 }
 .inlineField {
-    width: 5rem;
+    width: 4.5rem;
     text-align: center;
 }
 .inlineField[aria-invalid="true"] {

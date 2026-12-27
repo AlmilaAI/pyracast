@@ -66,7 +66,7 @@ export function Sum() {
             data-part="sum"
             key={opened}
         >
-            <section>
+            <div>
                 <p>
                     Toleransı aşan fark <Article rule={tolerance} />
                     <strong>{energy(beyondToleranceMwh)}</strong>
@@ -128,12 +128,12 @@ export function Sum() {
                             act({ type: "pull", field: "producedMwh", value }),
                     }}
                 />
-            </section>
+            </div>
             {priced && (
-                <section>
+                <div>
                     <p>
                         En yüksek fiyat: {highest} <Article rule={priceFloor} />
-                        <strong>{energyPrice(price)}</strong>
+                        <strong>{decimal(price)} TL</strong>
                     </p>
                     <Ruler
                         domain={[0, frame.priceTop]}
@@ -190,15 +190,15 @@ export function Sum() {
                                 }),
                         }}
                     />
-                </section>
+                </div>
             )}
-            <section>
+            <div>
                 <p>
                     {copy.kinds[plant.kind].name} katsayısı{" "}
                     <Article rule={coefficient} />
                     <strong>{percent(coefficient.value)}</strong>
                 </p>
-            </section>
+            </div>
             {priced && (
                 <>
                     <output className={styles.formula}>

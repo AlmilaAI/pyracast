@@ -53,7 +53,7 @@ KÜPST (kesinleşmiş günlük üretim/tüketim programından sapma tutarı), bi
 
 Fiyat, nihai Piyasa Takas Fiyatı (PTF), Sistem Marjinal Fiyatı (SMF) ve {rule:kupst.priceFloor} tabanın en yükseğidir. Lisanslı ve depolamalıda net üretim (veriş − çekiş), lisanssızda üretim sayılır.
 
-Plan, son KGÜP'ünüzdür. Yük alma talimatı eklenir, yük atma talimatı çıkarılır. Varsa sekonder frekans kontrolü ve sınırlı frekans hassasiyet modu farkları da eklenir.
+Plan, yük alma ve yük atma talimatları işlenmiş son KGÜP'ünüzdür. Varsa sekonder ve sınırlı frekans hizmetinin farkları da eklenir.
 
 Bir saatin fazlası diğerinin eksiğini kapatmaz. KÜPST dengeden sorumlu grup içinde mahsuplaşmaz.
 
@@ -73,7 +73,7 @@ Dengesizlik satışınıza, KÜPST TEİAŞ'a bildirdiğiniz plana bakar. İkisi 
 
 ## Planı ne zamana kadar düzeltebilirsiniz? {% #hangi-plan %}
 
-Gün içi piyasasındaki (GİP) satışınız teslimden {rule:plan.intradayGateBeforeDelivery} önce kapanır. Talimat veya kısıt yoksa planınızı (KGÜP) bundan sonra {rule:plan.updateAfterIntradayGate} daha güncelleyebilirsiniz.
+Gün içi piyasasında (GİP) satış, teslimden {rule:plan.intradayGateBeforeDelivery} önce kapanır. Talimat veya kısıt yoksa planınızı {rule:plan.updateAfterIntradayGate} daha güncelleyebilirsiniz.
 
 {% source rule="plan.intradayGateBeforeDelivery" /%}
 {% source rule="plan.updateAfterIntradayGate" /%}

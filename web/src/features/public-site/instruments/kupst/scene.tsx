@@ -129,10 +129,11 @@ function Energy({ charge, top }: { charge: Column["charge"]; top: number }) {
     );
 }
 
-const barText = (amount: number) =>
-    amount >= 1000
-        ? decimal(Math.round(amount))
-        : amount.toFixed(2).replace(".", ",");
+// Neighbours are whole lira so that their labels fit side by side.
+const barText = (amount: number, exact: boolean) =>
+    amount < 1 || (exact && amount < 100)
+        ? amount.toFixed(2).replace(".", ",")
+        : decimal(Math.round(amount));
 
 export function Scene({
     view,
@@ -210,7 +211,7 @@ export function Scene({
                                     className={kit.hang}
                                     data-seen={amount > 0 && (!dense || active)}
                                 >
-                                    {barText(amount)}
+                                    {barText(amount, active)}
                                 </small>
                             </span>
                         </Cell>

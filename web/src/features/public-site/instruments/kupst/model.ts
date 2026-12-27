@@ -244,7 +244,7 @@ function moved(state: State, action: Action): State {
                 ...state,
                 show: "own",
                 own: withPrices(
-                    { ...currentHour(state), day, prices },
+                    { ...(state.own ?? currentHour(state)), day, prices },
                     state.plant.kind,
                 ),
             };
