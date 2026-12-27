@@ -189,6 +189,15 @@ initialize a new data directory.
 Every other alert's text says what to check. **Project access changed**: expected during a reviewed Terraform
 apply; otherwise read the Admin Activity audit entry, undo the change and revoke the permission used.
 
+### Slow statements and locks
+
+- `slow_statement` lines in an application container's log: a statement of one second or more, without
+  its values, with the database `backend` that ran it and, from five seconds, its plan.
+- `still waiting for` lines in the `postgres` log name the `backend` that holds the lock; its own slow
+  lines say what it ran. `temporary file` lines report files of 16 MB or more.
+- Totals per statement: `pg_stat_statements`, which the application role reads for its own statements.
+  The server log carries no statement text, since a statement holds its values.
+
 ## Restore a backup
 
 1. Pick an archive taken since the release in `/opt/pyracast/current` began serving: `restore` refuses one that
