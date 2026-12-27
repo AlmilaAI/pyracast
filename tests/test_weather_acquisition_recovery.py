@@ -372,6 +372,7 @@ def test_a_busy_claim_released_before_slice_end_is_not_a_processing_failure(
     feed.refresh_from_db()
     assert (feed.status, feed.failures, feed.next_attempt_at) == ("active", 0, None)
     assert not weather.requests
+    weather.clock.advance(delivery.UNSENT_REST)
     weather.slice(feed.pk)
     assert len(weather.requests) == charged(feed) == 1
 
