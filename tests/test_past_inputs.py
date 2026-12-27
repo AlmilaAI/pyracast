@@ -11,6 +11,8 @@ from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.past_inputs import PastInputs
 from pyracast.method_forecasts.runtime import plant_facts
 from pyracast.openmeteo.access import Mode
+from tests.support.centre_weather import keep_history
+from tests.support.meter_periods import job_for, meter_source, snapshot_of
 from tests.support.method_issues import capacity_of
 from tests.support.morning import REFERENCE, TOMORROW, Morning, hold_run
 from tests.support.morning import morning as morning
@@ -61,6 +63,11 @@ def test_one_question_covers_the_columns_read_to_make_the_forecast(morning: Morn
     )
     configuration = plant.current_configuration
     assert configuration is not None
+    previous = TOMORROW - timedelta(days=3)
+    source = meter_source(plant, morning.system.member)
+    job = job_for(source, configuration, "realtime_generation", previous, REFERENCE)
+    snapshot_of(job, previous, REFERENCE)
+    keep_history(site.plant.site, previous, TOMORROW)
     with CaptureQueriesContext(connection) as full:
         inputs.latest_site_facts(plant.pk, plant.region, as_of=REFERENCE)
         inputs.history_refusal(site, (TOMORROW,), issue.HISTORY_THRESHOLDS, as_of=REFERENCE)
@@ -72,6 +79,8 @@ def test_one_question_covers_the_columns_read_to_make_the_forecast(morning: Morn
     assert len(question) == 1
     needed = _columns(full)
     assert ("plants_productionobservation", "energy_mwh") in needed
+    assert ("metering_epiassnapshot", "readings") in needed
+    assert ("weather_centres_centrerun", "content") in needed
     assert not needed - _columns(question)
 
 
