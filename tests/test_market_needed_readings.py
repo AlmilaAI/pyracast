@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from uuid import uuid4
 
 import pytest
 from pytest_django import DjangoAssertNumQueries
@@ -12,11 +13,12 @@ from pyracast.metering.collection_models import (
     MeterRequirement,
     MeterSubscription,
 )
-from pyracast.metering.market_priority import past_plan_turn, settled_days
-from pyracast.metering.models import EpiasConnection, OfficialScheduleJob
+from pyracast.metering.market_priority import covered_by_settlement, past_plan_turn
+from pyracast.metering.models import EpiasConnection, OfficialRequest, OfficialScheduleJob
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
 from pyracast.method_forecasts.background_admission import Resource
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
+from pyracast.method_forecasts.retrospective_throttle import live_work_open
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.meter_acquisition import install_store
@@ -84,6 +86,7 @@ def plant(monkeypatch: pytest.MonkeyPatch) -> tuple[System, Plant, EpiasConnecti
     mapping = automatic_mapping(system, configured, SETTLED_FIRST, NOW)
     enqueue_official_schedule_jobs(NOW)
     OfficialScheduleJob.objects.filter(target_date=TODAY).update(available_at=NOW + DAY)
+    OfficialRequest.objects.all().delete()
     connection = EpiasConnection.objects.get(plant=mapping.plant)
     reads(configured, connection, feed(EpiasSourceKind.REALTIME_GENERATION, 1))
     reads(configured, connection, feed(EpiasSourceKind.SETTLEMENT_INJECTION, 2))
@@ -120,7 +123,7 @@ def test_a_day_of_an_incomplete_month_is_still_needed(
     month(feed(EpiasSourceKind.SETTLEMENT_INJECTION, 2), coverage)
     waiting(feed(EpiasSourceKind.REALTIME_GENERATION, 1), SETTLED_DAY)
 
-    assert not MeterRequirement.objects.filter(settled_days(NOW)).exists()
+    assert not MeterRequirement.objects.filter(covered_by_settlement(NOW)).exists()
     assert not turn()
 
 
@@ -141,11 +144,11 @@ def test_a_shared_day_is_needed_until_every_plant_on_it_holds_the_month(
     )
     reads(other, second, realtime)
 
-    assert not MeterRequirement.objects.filter(settled_days(NOW)).exists()
+    assert not MeterRequirement.objects.filter(covered_by_settlement(NOW)).exists()
 
     reads(other, second, feed(EpiasSourceKind.SETTLEMENT_INJECTION, 2))
 
-    assert list(MeterRequirement.objects.filter(settled_days(NOW))) == [covered]
+    assert list(MeterRequirement.objects.filter(covered_by_settlement(NOW))) == [covered]
 
 
 def test_past_plans_wait_only_for_needed_readings_of_their_rank_or_better(
@@ -163,7 +166,7 @@ def test_past_plans_wait_only_for_needed_readings_of_their_rank_or_better(
     assert not turn()
 
 
-def test_the_settled_days_cost_two_questions_however_many_feeds_wait(
+def test_the_covered_by_settlement_cost_two_questions_however_many_feeds_wait(
     plant: tuple[System, Plant, EpiasConnection], django_assert_num_queries: DjangoAssertNumQueries
 ) -> None:
     month(feed(EpiasSourceKind.SETTLEMENT_INJECTION, 2))
@@ -171,4 +174,25 @@ def test_the_settled_days_cost_two_questions_however_many_feeds_wait(
         waiting(feed(EpiasSourceKind.REALTIME_GENERATION, number), SETTLED_DAY)
 
     with django_assert_num_queries(2):
-        settled_days(NOW)
+        covered_by_settlement(NOW)
+
+
+@pytest.mark.parametrize("state", ["sent", "running"])
+def test_collecting_a_past_plan_is_not_live_work(
+    plant: tuple[System, Plant, EpiasConnection], state: str
+) -> None:
+    job = OfficialScheduleJob.objects.filter(target_date__lt=TODAY).first()
+    assert job is not None
+    held = OfficialScheduleJob.objects.filter(pk=job.pk)
+    assert not live_work_open(NOW)
+
+    if state == "sent":
+        held.update(dispatched_at=NOW, available_at=NOW)
+    else:
+        held.update(status="running", lease_token=uuid4(), lease_expires_at=NOW + DAY)
+
+    assert not live_work_open(NOW)
+
+    held.update(recheck_requested_at=NOW)
+
+    assert live_work_open(NOW)

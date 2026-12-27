@@ -449,7 +449,7 @@ def _joined(months: Iterable[tuple[date, date]]) -> list[tuple[date, date]]:
     return spans
 
 
-def settled_days(now: datetime) -> Q:
+def covered_by_settlement(now: datetime) -> Q:
     """Readings of real-time days that every plant on the feed holds in a complete settled month.
 
     Settlement outranks real-time output hour by hour, so no forecast or screen waits for them."""
@@ -477,17 +477,17 @@ def settled_days(now: datetime) -> Q:
     for feed, shared in held.items():
         feeds[frozenset(shared)].append(feed)
     # Matches nothing and, unlike an empty list, still stands in a CASE of the ORDER BY.
-    settled = Q(period=None)
+    covered = Q(period=None)
     for common, ids in feeds.items():
         # Joined, as one term for each month makes this filter several times as slow.
         for span in _joined(common):
-            settled |= Q(period__collection_id__in=ids, period__period_start__range=span)
-    return settled
+            covered |= Q(period__collection_id__in=ids, period__period_start__range=span)
+    return covered
 
 
 def _needed_readings_wait(now: datetime, rank: int) -> bool:
     """Whether a past reading is due that a plant of this rank or a better one still needs."""
-    waiting = due_requirements(now).filter(~settled_days(now), background=True)
+    waiting = due_requirements(now).filter(~covered_by_settlement(now), background=True)
     if rank < CustomerRank.SILENT:
         ranked = waiting.alias(rank=meter_feed_rank("period__collection"))
         waiting = ranked.filter(rank__lte=rank)

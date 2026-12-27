@@ -36,10 +36,9 @@
   Nightly refreshes cover 7 days and 2 completed months (3 Mondays) unless acquired complete that
   night, repairing 31 older gaps newest-first. Sent pages count unless refused for credentials/429;
   three charged nights without valid replies open an incident; valid incomplete replies leave gaps
-  (empty means unpublished, never zero). Ordinary checks get three attempts; yesterday retries half-hourly
-  until 08:55 (an answer that lacks only hours from 21:00 waits for 02:00, when the hour 23:00 has
-  come), older rolling days get three publication checks and
-  settlement waits for scheduled runs. A month asks for one page, then
+  (empty means unpublished, never zero). Ordinary and older rolling checks get
+  three tries; yesterday retries half-hourly to 08:55, from 02:00 if only 21:00–24:00 lacks;
+  settlement awaits schedules. A month asks for one page, then
   smaller ones.
 - Acquisition commits whole periods and recovers missing stamps/settlements without resending. Identical replies share an
   edition; conflicting revisions/lost hours quarantine while last admitted receipt stays
