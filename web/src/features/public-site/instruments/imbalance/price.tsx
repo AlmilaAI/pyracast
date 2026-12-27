@@ -10,7 +10,7 @@ import { amountOf, baseOf, lira, paymentOf } from "./texts";
 
 export function Price() {
     const { view, act, opened } = useCase();
-    const { settlement, rules, read, priced, seller, unit } = view;
+    const { settlement, rules, read, priced, seller } = view;
     if (!priced || !seller) return null;
     const { dayAheadPrice: ptf, systemMarginalPrice: smf } = read;
     const short = settlement.kind !== "positive";

@@ -91,7 +91,7 @@ export type Action =
     | { type: "plant"; plant: Plant }
     | ({ type: "open" } & Omit<Entries, "corrected">);
 
-export const sells = ({ kind }: Plant) => !kind.startsWith("unlicensed");
+const sells = ({ kind }: Plant) => !kind.startsWith("unlicensed");
 
 const isPrice = (field: Field): field is keyof Prices =>
     field === "dayAheadPrice" || field === "systemMarginalPrice";
@@ -158,7 +158,7 @@ function readTexts(
     };
 }
 
-export const rulesAt = (book: MarketRuleBook, day: string) =>
+const rulesAt = (book: MarketRuleBook, day: string) =>
     imbalanceRules(book, "balanced", day);
 
 export function settle(

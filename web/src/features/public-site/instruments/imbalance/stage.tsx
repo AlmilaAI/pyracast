@@ -204,7 +204,7 @@ function Ask() {
 
 function Corrections({ kgupPath }: Pick<StageProps, "kgupPath">) {
     const { book, view, act } = useCase();
-    const { seller, corrected, read, texts, day, hour, stale } = view;
+    const { seller, corrected, read, day, hour, stale } = view;
     const gates = gatesOf(book, day);
     if (!gates || !seller) return null;
     const enabled = !stale && read.producedMwh >= 0;

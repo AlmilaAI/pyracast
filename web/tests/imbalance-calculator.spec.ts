@@ -359,20 +359,33 @@ test("a date brings its prices and the reader's own hour stays one press away", 
 
 test("the later of two quick dates wins", async ({ page }) => {
     await page.goto(guide.path);
+    await page.waitForLoadState("networkidle");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/*.js*", async (route) => {
+        await held;
+        await route.continue();
+    });
     await settings(page);
     const date = form(page).getByLabel("Tarih");
-    await date.evaluate((input: HTMLInputElement) => {
-        const set = Object.getOwnPropertyDescriptor(
-            HTMLInputElement.prototype,
-            "value",
-        )!.set!;
-        for (const value of ["2026-11-15", "2026-11-16"]) {
-            set.call(input, value);
-            input.dispatchEvent(new Event("input", { bubbles: true }));
-        }
-    });
+    await date.fill("2026-11-15");
+    await date.fill("2026-11-16");
+    release();
     await expect(form(page)).toContainText("16 Kasım 2026: PTF");
     await expect(date).toHaveValue("2026-11-16");
+});
+
+test("prices that cannot be loaded are asked for", async ({ page }) => {
+    await page.goto(guide.path);
+    await page.waitForLoadState("networkidle");
+    await page.route("**/*.js*", (route) => route.abort());
+    const days = page.locator("#eksik-fazla");
+    const hour = days.getByLabel("Karşılaştırma saati");
+    await hour.selectOption("8");
+    await expect(hour).toHaveValue("12");
+    await settings(page);
+    await form(page).getByLabel("Tarih").fill("2026-11-15");
+    await expect(form(page)).toContainText("Bu günün fiyatı burada yok");
 });
 
 test("the SMF on the price ruler and the sun move the same hour by keyboard", async ({

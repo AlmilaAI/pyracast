@@ -17,7 +17,7 @@ export const lira = (value: number) =>
 export const amountOf = (value: number | null) =>
     value === null ? "—" : lira(value);
 
-export const plantName = ({ plant }: View) => plants.kinds[plant.kind].name;
+const plantName = ({ plant }: View) => plants.kinds[plant.kind].name;
 
 export function priceNote({ day, known, priced, read }: View) {
     if (!priced) return "PTF ve SMF'yi girin.";

@@ -137,7 +137,8 @@
 }
 .ray {
     position: absolute;
-    inset-block: 34px 0;
+    top: 34px;
+    bottom: 0;
     left: 0;
     border-left: 2px solid var(--forest);
     transform: translateX(calc(var(--at) * 1cqw - 50%));
@@ -168,13 +169,14 @@
 
 .flag {
     position: absolute;
-    inset: 62px 0 0;
+    inset: 0;
+    top: 62px;
 }
 .flag[data-look="plan"] {
     top: 112px;
 }
 .flag > span[data-look] {
-    inset: 20px 0 auto;
+    inset: var(--space-5) 0 auto;
     height: 13px;
 }
 .pole {
@@ -262,7 +264,7 @@
     margin-top: calc(var(--ground) / 2);
 }
 .scale span:nth-last-child(1) {
-    margin-top: calc(var(--ground) - 18px);
+    margin-top: calc(var(--ground) - var(--space-4));
     border-top: 0;
 }
 .bars {
@@ -270,7 +272,7 @@
     inset-block: 0;
     left: 0;
     display: flex;
-    gap: 4px;
+    gap: var(--space-1);
     transform: translateX(calc(var(--at) * 1cqw - 50%));
 }
 .bars span {
@@ -403,12 +405,12 @@
 }
 .drawing > div:first-child {
     display: flex;
-    gap: 1px;
     height: 100%;
     overflow: hidden;
 }
 .drawing i {
     flex: 1 1 0;
+    border-right: 1px solid var(--paper);
     background: var(--amber);
     transform: translateY(calc((var(--paid) - 100) * 1%));
 }
