@@ -293,7 +293,7 @@ await test("duplicate metadata blocks publication while prose remains advisory",
     }
     const rulesFile = path.join(root, "rules/TR/rules.json");
     const rules = JSON.parse(readFileSync(rulesFile, "utf8"));
-    rules.rules["kupst.priceFloor"][0].underReview = {
+    rules.rules["plan.firstNotice"][0].underReview = {
         since: day,
         gazetteUrl: "https://example.test/yayin",
     };
@@ -312,7 +312,7 @@ sources: [deviationDecision]
     writeFileSync(file, `${frontmatter}\n\n## Ölçüm\n\n${prose}\n`);
     writeFileSync(
         second,
-        frontmatter + "\n\nÜretim için {rule:kupst.priceFloor} kullanılır.\n",
+        frontmatter + "\n\nÜretim için {rule:plan.firstNotice} kullanılır.\n",
     );
     const output = t.mock.method(console, "log", () => {});
     assert.equal(await runCli([root, day, "--json"]), 1);
@@ -466,4 +466,36 @@ exit 2`,
             (g: { code: string }) => g.code === "missing-article-schema",
         ),
     );
+});
+
+await test("the content check takes current rates from the public site", async (t) => {
+    const rates = readFileSync(
+        path.resolve(
+            import.meta.dirname,
+            "../../src/pyracast/market_rules/migrations/TR.json",
+        ),
+        "utf8",
+    );
+    const get = t.mock.method(globalThis, "fetch", () =>
+        Promise.resolve(new Response(rates)),
+    );
+    assert.equal(
+        await runCli([
+            "--live",
+            "--impact",
+            "--rule",
+            "imbalance.formula",
+            repoContent,
+            day,
+        ]),
+        0,
+    );
+    assert.equal(
+        get.mock.calls[0]?.arguments[0],
+        "https://pyracast.app/market-rules.json",
+    );
+    get.mock.mockImplementation(() =>
+        Promise.resolve(new Response(null, { status: 503 })),
+    );
+    await assert.rejects(runCli(["--live"]), /Market rates unavailable/);
 });

@@ -1,3 +1,4 @@
+import Decimal from "big.js";
 import {
     ruleOn,
     ruleOnOrAfter,
@@ -58,13 +59,12 @@ export function kupstRules(
         : undefined;
 }
 
-// Binary fractions would put an hour exactly at the tolerance just beyond it.
-const exact = (value: number) => Number(value.toFixed(9));
-
 export function kupstOfHour(hour: Hour, rules: KupstRules): Charge {
-    const deviationMwh = exact(Math.abs(hour.producedMwh - hour.planMwh));
-    const toleranceMwh = exact(hour.planMwh * rules.tolerance.value);
-    const beyondToleranceMwh = exact(Math.max(0, deviationMwh - toleranceMwh));
+    const deviation = new Decimal(hour.producedMwh).minus(hour.planMwh).abs();
+    const tolerance = new Decimal(hour.planMwh).times(rules.tolerance.value);
+    const beyond = deviation.gt(tolerance)
+        ? deviation.minus(tolerance)
+        : new Decimal(0);
     const price = Math.max(
         rules.priceFloor.value,
         hour.dayAheadPrice,
@@ -72,11 +72,11 @@ export function kupstOfHour(hour: Hour, rules: KupstRules): Charge {
     );
     return {
         ...hour,
-        deviationMwh,
-        toleranceMwh,
-        beyondToleranceMwh,
+        deviationMwh: deviation.toNumber(),
+        toleranceMwh: tolerance.toNumber(),
+        beyondToleranceMwh: beyond.toNumber(),
         price,
-        amount: exact(beyondToleranceMwh * price * rules.coefficient.value),
+        amount: beyond.times(price).times(rules.coefficient.value).toNumber(),
     };
 }
 
@@ -94,11 +94,9 @@ export function kupstExample(
 ) {
     const plant = inputs?.plant ?? "licensed";
     const hour = inputs?.hour ?? exampleHour;
-    const priceFloor = ruleOnOrAfter(rules, "kupst.priceFloor", day);
-    const tolerance = ruleOnOrAfter(rules, `kupst.tolerance.${plant}`, day);
-    const coefficient = ruleOnOrAfter(rules, `kupst.coefficient.${plant}`, day);
-    if (!priceFloor || !tolerance || !coefficient) return null;
-    const selected: KupstRules = { priceFloor, tolerance, coefficient };
+    const selected = kupstRules(rules, plant, false, day);
+    if (!selected) return null;
+    const { priceFloor } = selected;
     return {
         rules: selected,
         charge: kupstOfHour(hour, selected),
@@ -132,3 +130,11 @@ export function planWindow(rules: MarketRuleBook, day: string) {
 }
 
 export type PlanWindowResult = NonNullable<ReturnType<typeof planWindow>>;
+
+export function canPriceKupst(book: MarketRuleBook, day: string) {
+    return (
+        plantKinds.every((kind) => kupstRules(book, kind, false, day)) &&
+        !!kupstRules(book, "licensed", true, day) &&
+        !!ruleOn(book, "kupst.manyFaults", day)
+    );
+}

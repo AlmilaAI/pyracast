@@ -1,3 +1,4 @@
+import { guideRules, marketFile, withRates } from "./market-file";
 import { legacyKupstPath, kupstPath } from "./paths";
 import {
     existsSync,
@@ -99,7 +100,7 @@ let lastGood: {
     bundle: ContentBundle;
 } | null = null;
 
-export function readBundle(root: string = defaultContentRoot()): ContentBundle {
+function readGuides(root: string): ContentBundle {
     try {
         const { dir, version } = resolveReleaseDir(root);
         const file = path.join(dir, "bundle.json");
@@ -121,13 +122,34 @@ export function readBundle(root: string = defaultContentRoot()): ContentBundle {
                 ? { ...article, meta: { ...article.meta, path: kupstPath } }
                 : article,
         );
-        const bundle: ContentBundle = { ...parsed, version, articles };
+        const bundle: ContentBundle = {
+            ...parsed,
+            ruleData: guideRules(parsed.ruleData),
+            version,
+            articles,
+        };
         lastGood = { root, file, stamp, bundle };
         return bundle;
     } catch (error) {
         if (lastGood?.root === root) return lastGood.bundle;
         throw error;
     }
+}
+
+let combined:
+    { guides: ContentBundle; stamp: string; bundle: ContentBundle } | undefined;
+export function readBundle(root: string = defaultContentRoot()): ContentBundle {
+    const guides = readGuides(root);
+    const file = marketFile();
+    if (!file) return guides;
+    if (combined?.guides === guides && combined.stamp === file.stamp)
+        return combined.bundle;
+    const bundle = {
+        ...guides,
+        ruleData: withRates(guides.ruleData, file.rates),
+    };
+    combined = { guides, stamp: file.stamp, bundle };
+    return bundle;
 }
 
 export function tryReadBundle(

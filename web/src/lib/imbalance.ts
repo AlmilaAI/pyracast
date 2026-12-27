@@ -1,6 +1,6 @@
+import Decimal from "big.js";
 import {
     ruleOn,
-    ruleOnOrAfter,
     type MarketRule,
     type MarketRuleBook,
 } from "@/lib/market-rules";
@@ -21,6 +21,7 @@ export type ImbalanceHour = {
 };
 
 export type ImbalanceRules = {
+    formula: MarketRule;
     k: MarketRule;
     l: MarketRule;
     lowPriceThreshold?: MarketRule;
@@ -58,9 +59,6 @@ export type ImbalanceSettlement = ImbalanceHour & {
     netLoss: number;
 };
 
-// Binary fractions would put an hour at the DSG limit or threshold on the wrong side.
-const exact = (value: number) => Number(value.toFixed(9));
-
 export function imbalanceRules(
     rules: MarketRuleBook,
     direction: SystemDirection,
@@ -74,19 +72,21 @@ export function imbalanceRules(
     const groupLimit = ruleOn(rules, "imbalance.groupLimit", day);
     const priceFloor = ruleOn(rules, "market.priceFloor", day);
     const priceCeiling = ruleOn(rules, "market.priceCeiling", day);
-    const hourly = !ruleOn(rules, "balancing.quarterHour", day);
-    return k && l && groupLimit && priceFloor && priceCeiling && hourly
-        ? {
-              k,
-              l,
-              ...(lowPriceThreshold ? { lowPriceThreshold } : {}),
-              ...(lowPriceBase ? { lowPriceBase } : {}),
-              ...(ceilingStep ? { ceilingStep } : {}),
-              groupLimit,
-              priceFloor,
-              priceCeiling,
-          }
-        : undefined;
+    const formula = ruleOn(rules, "imbalance.formula", day);
+    if (
+        !formula?.formula ||
+        !k ||
+        !l ||
+        !groupLimit ||
+        !priceFloor ||
+        !priceCeiling ||
+        ruleOn(rules, "balancing.quarterHour", day)
+    )
+        return;
+    const common = { formula, k, l, groupLimit, priceFloor, priceCeiling };
+    if (formula.formula === "plain") return common;
+    if (lowPriceThreshold && lowPriceBase && ceilingStep)
+        return { ...common, lowPriceThreshold, lowPriceBase, ceilingStep };
 }
 
 // DUY art. 110(1)-(2) (RG 29.12.2025-33122 art. 17) and art. 111(3)-(5) (RG 17.12.2024-32755).
@@ -94,32 +94,29 @@ export function imbalanceOfHour(
     hour: ImbalanceHour,
     rules: ImbalanceRules,
 ): ImbalanceSettlement {
-    const imbalanceMwh = exact(hour.producedMwh - hour.soldMwh);
-    const absImbalanceMwh = exact(Math.abs(imbalanceMwh));
+    const imbalanceMwh = new Decimal(hour.producedMwh)
+        .minus(hour.soldMwh)
+        .toNumber();
+    const absImbalanceMwh = Math.abs(imbalanceMwh);
     const kind: ImbalanceKind =
         imbalanceMwh < 0
             ? "negative"
             : imbalanceMwh > 0
               ? "positive"
               : "balanced";
-
-    const netBuyMwh = exact(
-        Math.max(hour.producedMwh, 0) + Math.max(-hour.soldMwh, 0),
+    const netBuy = new Decimal(Math.max(hour.producedMwh, 0)).plus(
+        Math.max(-hour.soldMwh, 0),
     );
-    const netSellMwh = exact(
-        Math.max(-hour.producedMwh, 0) + Math.max(hour.soldMwh, 0),
+    const netSell = new Decimal(Math.max(-hour.producedMwh, 0)).plus(
+        Math.max(hour.soldMwh, 0),
     );
-    const marketVolumeMwh = exact(Math.max(netBuyMwh, netSellMwh));
-    const groupLimitMwh = hour.inGroup
-        ? exact(marketVolumeMwh * rules.groupLimit.value)
-        : 0;
-    const inGroupMwh = hour.inGroup
-        ? exact(Math.min(absImbalanceMwh, groupLimitMwh))
-        : 0;
-    const billedMwh = hour.inGroup
-        ? exact(Math.max(0, absImbalanceMwh - groupLimitMwh))
-        : absImbalanceMwh;
-
+    const volume = netBuy.gt(netSell) ? netBuy : netSell;
+    const marketVolumeMwh = volume.toNumber();
+    const limit = volume.times(hour.inGroup ? rules.groupLimit.value : 0);
+    const groupLimitMwh = limit.toNumber();
+    const inGroupMwh = Math.min(absImbalanceMwh, groupLimitMwh);
+    const billed = new Decimal(absImbalanceMwh).minus(inGroupMwh);
+    const billedMwh = billed.toNumber();
     if (kind === "balanced") {
         return {
             ...hour,
@@ -145,23 +142,25 @@ export function imbalanceOfHour(
     const threshold = rules.lowPriceThreshold?.value;
     const ceiling = rules.priceCeiling.value;
     let pricingCase: ImbalancePricingCase;
-    let basePrice: number;
-    let unitPrice: number;
+    let base: Decimal;
+    let unit: Decimal;
     let epiasDirection: "takes" | "pays" | "none";
 
     if (kind === "negative") {
         const highest = Math.max(ptf, smf);
         if (rules.ceilingStep && highest >= ceiling) {
             pricingCase = "negativeCeiling";
-            basePrice = exact(ceiling * (1 + rules.ceilingStep.value));
+            base = new Decimal(ceiling).times(
+                new Decimal(1).plus(rules.ceilingStep.value),
+            );
         } else if (threshold !== undefined && highest < threshold) {
             pricingCase = "negativeFloor";
-            basePrice = threshold;
+            base = new Decimal(threshold);
         } else {
             pricingCase = "negativeStandard";
-            basePrice = highest;
+            base = new Decimal(highest);
         }
-        unitPrice = exact(basePrice * (1 + rules.k.value));
+        unit = base.times(new Decimal(1).plus(rules.k.value));
         epiasDirection = billedMwh > 0 ? "takes" : "none";
     } else {
         const lowest = Math.min(ptf, smf);
@@ -172,28 +171,26 @@ export function imbalanceOfHour(
             lowest < threshold
         ) {
             pricingCase = "positiveLowPrice";
-            basePrice = rules.lowPriceBase.value;
-            unitPrice = exact(basePrice * (1 + rules.l.value));
+            base = new Decimal(rules.lowPriceBase.value);
+            unit = base.times(new Decimal(1).plus(rules.l.value));
             epiasDirection = billedMwh > 0 ? "takes" : "none";
         } else {
             pricingCase = "positiveStandard";
-            basePrice = lowest;
-            unitPrice = exact(basePrice * (1 - rules.l.value));
+            base = new Decimal(lowest);
+            unit = base.times(new Decimal(1).minus(rules.l.value));
             epiasDirection = billedMwh > 0 ? "pays" : "none";
         }
     }
 
-    const epiasAmount = exact(billedMwh * unitPrice);
-    const dayAheadAmount = exact(billedMwh * ptf);
-    const netLoss =
-        billedMwh === 0
-            ? 0
-            : kind === "negative"
-              ? exact(epiasAmount - dayAheadAmount)
-              : pricingCase === "positiveLowPrice"
-                ? exact(dayAheadAmount + epiasAmount)
-                : exact(dayAheadAmount - epiasAmount);
-
+    const amount = billed.times(unit);
+    const sale = billed.times(ptf);
+    const netLoss = (
+        kind === "negative"
+            ? amount.minus(sale)
+            : pricingCase === "positiveLowPrice"
+              ? sale.plus(amount)
+              : sale.minus(amount)
+    ).toNumber();
     return {
         ...hour,
         imbalanceMwh,
@@ -204,11 +201,11 @@ export function imbalanceOfHour(
         inGroupMwh,
         billedMwh,
         pricingCase,
-        basePrice,
-        unitPrice,
+        basePrice: base.toNumber(),
+        unitPrice: unit.toNumber(),
         epiasDirection,
-        epiasAmount,
-        dayAheadAmount,
+        epiasAmount: amount.toNumber(),
+        dayAheadAmount: sale.toNumber(),
         netLoss,
     };
 }
@@ -227,26 +224,8 @@ export function imbalanceExample(
     day: string,
     hour: ImbalanceHour = defaultImbalanceHour,
 ) {
-    const pick = (id: string) => ruleOnOrAfter(rules, id, day);
-    const k = pick(`imbalance.k.${hour.direction}`);
-    const l = pick(`imbalance.l.${hour.direction}`);
-    const lowPriceThreshold = ruleOn(rules, "imbalance.lowPriceThreshold", day);
-    const lowPriceBase = ruleOn(rules, "imbalance.lowPriceBase", day);
-    const ceilingStep = ruleOn(rules, "imbalance.ceilingStep", day);
-    const groupLimit = pick("imbalance.groupLimit");
-    const priceFloor = pick("market.priceFloor");
-    const priceCeiling = pick("market.priceCeiling");
-    if (!k || !l || !groupLimit || !priceFloor || !priceCeiling) return null;
-    const selected: ImbalanceRules = {
-        k,
-        l,
-        ...(lowPriceThreshold ? { lowPriceThreshold } : {}),
-        ...(lowPriceBase ? { lowPriceBase } : {}),
-        ...(ceilingStep ? { ceilingStep } : {}),
-        groupLimit,
-        priceFloor,
-        priceCeiling,
-    };
+    const selected = imbalanceRules(rules, hour.direction, day);
+    if (!selected) return null;
     return {
         rules: selected,
         settlement: imbalanceOfHour(hour, selected),
@@ -256,3 +235,9 @@ export function imbalanceExample(
 export type ImbalanceExampleResult = NonNullable<
     ReturnType<typeof imbalanceExample>
 >;
+
+export function canPriceImbalance(book: MarketRuleBook, day: string) {
+    return systemDirections.every((direction) =>
+        imbalanceRules(book, direction, day),
+    );
+}

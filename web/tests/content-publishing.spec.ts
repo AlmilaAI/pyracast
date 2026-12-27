@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
     cpSync,
+    existsSync,
     mkdirSync,
     mkdtempSync,
     readFileSync,
@@ -62,6 +64,9 @@ async function withLiveServer(
             env: {
                 ...process.env,
                 PYRACAST_CONTENT_DIR: root,
+                PYRACAST_MARKET_RULES_DIR: existsSync(path.join(root, "rates"))
+                    ? path.join(root, "rates")
+                    : process.env.PYRACAST_MARKET_RULES_DIR,
                 NODE_ENV: "production",
                 ...(snapshots ? { NODE_V8_COVERAGE: snapshots } : {}),
             },
@@ -330,12 +335,31 @@ test("expired rule renders marked notice, and a newer review reaches the guide, 
     const raw = JSON.parse(readFileSync(rulesFile, "utf8"));
     const gazette =
         "https://www.resmigazete.gov.tr/eskiler/2026/12/20261226-1.htm";
-    raw.rules["kupst.priceFloor"][0].underReview = {
+    raw.rules["plan.updateAfterIntradayGate"][0].underReview = {
         since: "2026-12-26",
         gazetteUrl: gazette,
     };
-    raw.rules["imbalance.k.deficit"][0].validUntil = "2026-12-09";
-    raw.rules["kupst.coefficient.storage"][0].validUntil = "2026-12-24";
+    const rates = JSON.parse(
+        readFileSync(
+            path.join(process.env.PYRACAST_MARKET_RULES_DIR!, "TR.json"),
+            "utf8",
+        ),
+    );
+    for (const [firstDay, code] of [
+        ["2026-12-10", "imbalance.k.deficit"],
+        ["2026-12-25", "kupst.coefficient.storage"],
+    ] as const) {
+        rates.decisions.push({
+            ...rates.decisions[0],
+            firstDay,
+            values: { [code]: [null, "ratio"] },
+        });
+    }
+    rates.checksum = createHash("sha256")
+        .update(JSON.stringify(rates.decisions))
+        .digest("hex");
+    mkdirSync(path.join(root, "rates"));
+    writeFileSync(path.join(root, "rates", "TR.json"), JSON.stringify(rates));
     raw.rules["plan.intradayGateBeforeDelivery"][0].validUntil = "2026-12-24";
     raw.rules["demo.expiredRate"] = [
         {
@@ -549,5 +573,63 @@ sources: [consolidatedDuy]
             "none",
         );
         await context.close();
+    });
+});
+
+test("a content rollback cannot change a rate or hide a damaged register", async () => {
+    const root = makeTempReleaseRoot();
+    const file = path.join(root, "rates", "TR.json");
+    const raw = readFileSync(
+        path.join(process.env.PYRACAST_MARKET_RULES_DIR!, "TR.json"),
+        "utf8",
+    );
+    mkdirSync(path.dirname(file));
+    writeFileSync(file, raw);
+    const v1 = path.join(root, "releases", "v1", "bundle.json");
+    const old = JSON.parse(readFileSync(v1, "utf8"));
+    old.ruleData.rules["imbalance.k.deficit"] = [{ value: 0.99 }];
+    writeFileSync(v1, JSON.stringify(old));
+    await withLiveServer(root, async (origin) => {
+        const rates = () => fetch(origin + "/market-rules.json");
+        const guide = async () =>
+            (await fetch(origin + "/tr/rehber/enerji-dengesizligi/")).text();
+        expect(await (await rates()).json()).toEqual(JSON.parse(raw));
+        expect(await guide()).toContain("1.884");
+        const changed = JSON.parse(raw);
+        changed.decisions.push({
+            ...changed.decisions[0],
+            firstDay: "2026-12-01",
+            values: { "imbalance.k.deficit": ["0.07", "ratio"] },
+        });
+        writeFileSync(file, JSON.stringify(changed));
+        expect((await rates()).status).toBe(503);
+        expect(await guide()).toContain("Bu dönemin oranı henüz açıklanmadı.");
+        changed.checksum = createHash("sha256")
+            .update(JSON.stringify(changed.decisions))
+            .digest("hex");
+        writeFileSync(file, JSON.stringify(changed));
+        expect(await guide()).toContain("1.948");
+        writeFileSync(v1, JSON.stringify({ ...old, version: "legacy" }));
+        expect(await guide()).toContain("1.948");
+        changed.decisions.push({
+            ...changed.decisions[0],
+            firstDay: "2028-01-01",
+            values: { "balancing.quarterHour": [null, "minutes"] },
+        });
+        changed.checksum = createHash("sha256")
+            .update(JSON.stringify(changed.decisions))
+            .digest("hex");
+        writeFileSync(file, JSON.stringify(changed));
+        const postponed = await guide();
+        expect(postponed).toContain("1.948");
+        expect(postponed).not.toContain("Bu dönemin oranı henüz açıklanmadı.");
+        unlinkSync(file);
+        expect((await rates()).status).toBe(503);
+        const missing = await guide();
+        expect(missing).not.toContain("1.948");
+        expect(missing).toContain("Bu dönemin oranı henüz açıklanmadı.");
+        expect((await fetch(origin + "/tr/rehber/feed.xml")).status).toBe(503);
+        writeFileSync(file, raw);
+        expect(await guide()).toContain("1.884");
     });
 });

@@ -2,9 +2,10 @@ import type { ReactNode } from "react";
 import { instrumentRules } from "@/lib/content/instrument-rules";
 import { guidePath, instrumentSlugs } from "@/lib/content/paths";
 import { requestBundle } from "@/lib/content/request";
-import { formatDay, shiftDay } from "@/lib/format/time";
+import { formatDay } from "@/lib/format/time";
 import { selectRules } from "@/lib/market-rules";
 import type { InstrumentProps } from "@/features/public-site/guide-route";
+import { hourlyDays } from "../day-range";
 import { marketHours, marketSample } from "../market-days";
 import { CaseProvider } from "./case";
 import { Days } from "./days";
@@ -41,8 +42,7 @@ export default function Instrument({ ruleData: { rules } }: InstrumentProps) {
     );
     return (
         <Stage
-            start={rules["market.priceCeiling"]![0].validFrom}
-            end={shiftDay(rules["balancing.quarterHour"]![0].validFrom, -1)}
+            days={hourlyDays(rules, "market.priceCeiling")}
             source={{ title, url }}
             period={`${formatDay("tr", period.from)} – ${formatDay("tr", period.through)}`}
             kgupPath={guide && kgupPath}
