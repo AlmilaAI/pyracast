@@ -160,11 +160,6 @@ def _on_the_25th(clock: str) -> datetime:
     return datetime.combine(date(2026, 12, 25), time.fromisoformat(clock), UTC)
 
 
-@pytest.fixture(autouse=True)
-def _reset_refusals() -> None:
-    collection._refusals.cache_clear()
-
-
 def test_the_run_before_the_bid_comes_from_the_files_without_the_paid_service(
     service: WeatherNextService, files: Files, at: Callable[[datetime], None]
 ) -> None:
@@ -172,6 +167,7 @@ def test_the_run_before_the_bid_comes_from_the_files_without_the_paid_service(
     deliver(BID_RUN)
     assert not CentreRun.objects.exists()
 
+    at(_on_the_25th("07:11"))
     files.there = True
     deliver(BID_RUN)
 
@@ -319,6 +315,7 @@ def test_the_run_before_the_bid_waits_for_a_point_that_the_paid_service_lacks(
     assert len(service.requests) == 3
     assert not CentreRun.objects.exists()
 
+    at(now + MINUTE)
     files.there = True
     deliver(BID_RUN)
     tomorrow_row = CentreRun.objects.get(day=DAY)
@@ -334,7 +331,7 @@ def test_the_run_before_the_bid_waits_for_a_point_that_the_paid_service_lacks(
 
 
 @pytest.mark.parametrize(
-    ("clock", "road"), [("00:39", None), ("00:40", "google"), ("04:45", "google")]
+    ("clock", "road"), [("00:39", "google"), ("00:40", "google"), ("04:45", "google")]
 )
 def test_google_is_first_for_the_morning_forecast(
     service: WeatherNextService,
@@ -481,17 +478,21 @@ def test_a_run_read_too_early_or_too_slowly_is_asked_again(
 
 
 def test_numbers_of_the_evening_under_the_name_of_dawn_are_asked_again(
-    service: WeatherNextService, pyracast_logs: pytest.LogCaptureFixture
+    service: WeatherNextService,
+    at: Callable[[datetime], None],
+    pyracast_logs: pytest.LogCaptureFixture,
 ) -> None:
     service.notes = [note_of(EVENING_RUN)]
     deliver(EVENING_RUN)
     service.notes = [note_of(DAWN_RUN)]
-    for _ in range(5):
+    for step in range(5):
+        at(DAWN + step * 5 * MINUTE)
         deliver(DAWN_RUN)
         assert [row.starts_at for row in CentreRun.objects.all()] == [EVENING_RUN.starts_at]
     assert "source=WEATHERNEXT" in pyracast_logs.text
     assert "code=provider_run_not_ready" in pyracast_logs.text
 
+    at(DAWN + 25 * MINUTE)
     service.light = {"39.05": OTHER_LIGHT}
     deliver(DAWN_RUN)
 
@@ -500,7 +501,7 @@ def test_numbers_of_the_evening_under_the_name_of_dawn_are_asked_again(
 
 @pytest.mark.parametrize("change", ["a point more", "a point less"])
 def test_numbers_of_the_evening_are_known_by_the_points_that_both_runs_hold(
-    service: WeatherNextService, change: str
+    service: WeatherNextService, at: Callable[[datetime], None], change: str
 ) -> None:
     if change == "a point less":
         open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
@@ -515,6 +516,7 @@ def test_numbers_of_the_evening_are_known_by_the_points_that_both_runs_hold(
     deliver(DAWN_RUN)
     assert [row.starts_at for row in CentreRun.objects.all()] == [EVENING_RUN.starts_at]
 
+    at(DAWN + 5 * MINUTE)
     service.light["39.05"] = OTHER_LIGHT
     deliver(DAWN_RUN)
     assert CentreRun.objects.filter(gap="").get(starts_at=DAWN_RUN.starts_at).gap == ""
@@ -609,7 +611,7 @@ def test_today_is_kept_once_when_another_collector_was_faster(
     assert CentreRun.objects.filter(day=DAY).count() == 1
 
 
-def test_runs_are_wanted_from_their_usual_hour_and_past_starts_with_dawn() -> None:
+def test_runs_are_wanted_from_two_hours_after_start_and_past_starts_with_dawn() -> None:
     def wanted(now: datetime) -> list[Run]:
         found: list[Run] = []
         while run := collection.next_run(now, without=tuple(run.job for run in found)):
@@ -618,10 +620,9 @@ def test_runs_are_wanted_from_their_usual_hour_and_past_starts_with_dawn() -> No
 
     past, _ = weathernext_runs(DAY - timedelta(days=1))
     afternoon = Run(Source.WEATHERNEXT, datetime(2026, 12, 24, 6, tzinfo=UTC))
-    assert wanted(_on_the_25th("00:39")) == [EVENING_RUN, afternoon, past]
-    assert wanted(_on_the_25th("00:40")) == [DAWN_RUN, EVENING_RUN, afternoon, past]
-    assert wanted(_on_the_25th("06:39")) == [DAWN_RUN, past]
-    assert wanted(_on_the_25th("06:40")) == [BID_RUN, DAWN_RUN, past]
+    assert wanted(_on_the_25th("01:59")) == [DAWN_RUN, EVENING_RUN, afternoon, past]
+    assert wanted(_on_the_25th("02:00")) == [DAWN_RUN, EVENING_RUN, afternoon, BID_RUN, past]
+    assert wanted(_on_the_25th("06:21")) == [BID_RUN, DAWN_RUN, past]
 
 
 @pytest.mark.parametrize("wrong", [None, -1, 1501, 1601, "40"])
@@ -943,13 +944,14 @@ def test_dawn_resumes_after_tomorrow_was_saved_and_adds_a_later_point(
         deliver(DAWN_RUN)
     assert CentreRun.objects.get().day == DAY
     others = [r.job for r in collection._wanted(DAWN, ()) if r != DAWN_RUN]
-    assert collection.next_run(DAWN, without=others) == DAWN_RUN
+    assert collection.next_run(DAWN + MINUTE, without=others) == DAWN_RUN
+    at(DAWN + MINUTE)
     deliver(DAWN_RUN)
-    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN + MINUTE)
     deliver(DAWN_RUN)
     parts = CentreRun.objects.filter(day=today).order_by("part")
     assert [row.layout["points"] for row in parts] == [[[39.05, 35.05]], [[41.27, 32.68]]]
-    assert collection.next_run(DAWN, without=others) != DAWN_RUN
+    assert collection.next_run(DAWN + MINUTE, without=others) != DAWN_RUN
     assert files.asked == [DAWN_RUN] * 3
 
 
@@ -982,10 +984,13 @@ def test_unusable_renewal_points_are_settled_for_their_own_day(
         return files(run, road, points, **options)
 
     monkeypatch.setattr(collection, "read_apart", incomplete)
-    for _ in range(2):
+    for offset in (0, 2):
+        at(EVENING + offset * MINUTE)
         deliver(run)
         assert not CentreRun.objects.filter(day=earlier).exclude(gap="").exists()
+    at(EVENING + 6 * MINUTE)
     deliver(run)
+    at(EVENING + 12 * MINUTE)
     deliver(run)
     assert attempts == [run] * 3
     rows = CentreRun.objects.filter(day=earlier)
@@ -995,5 +1000,5 @@ def test_unusable_renewal_points_are_settled_for_their_own_day(
         [[41.27, 32.68]] if failure == "point" else [[39.05, 35.05], [41.27, 32.68]]
     )
     assert CentreRun.objects.filter(day=DAY, gap="").count() == int(cycle == 12)
-    others = [r.job for r in collection._wanted(EVENING, ()) if r != run]
-    assert collection.next_run(EVENING, without=others) != run
+    others = [r.job for r in collection._wanted(EVENING + 12 * MINUTE, ()) if r != run]
+    assert collection.next_run(EVENING + 12 * MINUTE, without=others) != run

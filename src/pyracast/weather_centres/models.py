@@ -74,3 +74,35 @@ class WeatherNextBox(models.Model):
     first_seen_at = models.DateTimeField()
     downloaded_bytes = models.PositiveBigIntegerField()
     content = models.BinaryField()
+
+
+class CentreRunState(models.Model):
+    """Per-run asking schedule, failure backoff, road waits and renewal refusals.
+
+    Never a second truth about what is stored: held status is always judged from CentreRun rows.
+    """
+
+    source = models.PositiveSmallIntegerField(
+        choices=[(source.value, source.name) for source in Source]
+    )
+    starts_at = models.DateTimeField()
+    next_ask_at = models.DateTimeField(null=True)
+    dispatched_at = models.DateTimeField(null=True)
+    last_asked_at = models.DateTimeField(null=True)
+    broken_answers = models.PositiveIntegerField(default=0, db_default=0)
+    last_error = models.CharField(max_length=64, blank=True, default="")
+    first_seen_at = models.DateTimeField(null=True)
+    held_at = models.DateTimeField(null=True)
+    # Road value -> ISO-8601 UTC timestamp until which 429/503 pauses that road for this run.
+    road_waits = models.JSONField(default=dict)
+    # "YYYY-MM-DD|lat,lon" -> consecutive refusal count before recording a durable renewal gap.
+    point_refusals = models.JSONField(default=dict)
+
+    class Meta:
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(fields=("source", "starts_at"), name="%(class)s_run_uniq"),
+            models.CheckConstraint(
+                condition=models.Q(source__in=[source.value for source in Source]),
+                name="%(class)s_source_chk",
+            ),
+        ]

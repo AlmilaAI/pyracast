@@ -12,7 +12,6 @@ from .reads import CAME_IN_TIME, FOR_TODAY
 from .runs import (
     DAY,
     FIRST_WEATHERNEXT_DAY,
-    HISTORY_DAYS,
     Road,
     Run,
     Source,
@@ -21,6 +20,7 @@ from .runs import (
     last_look,
     weathernext_runs,
 )
+from .runs import HISTORY_DAYS as HISTORY_DAYS
 
 type WeatherPoint = tuple[float, float]
 POINT_SOURCES = (Source.CLOUD_LAYERS, Source.WEATHERNEXT)

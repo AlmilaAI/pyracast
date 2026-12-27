@@ -20,6 +20,7 @@ from pyracast.background.deadlines import (
     HTTP_READ_SECONDS,
 )
 from pyracast.outbound import TIMEOUT, UnboundedResponseError, read_bounded
+from pyracast.provider_retry import retry_after_within_a_day
 
 from ..access import Road
 from ..client import HOSTS, Endpoint, OpenMeteoError
@@ -41,8 +42,15 @@ def unreadable() -> OpenMeteoError:
     return OpenMeteoError("invalid_provider_schema", retryable=False)
 
 
-def _unreachable(status: int | None = None) -> OpenMeteoError:
-    return OpenMeteoError("provider_request_failed", retryable=True, status_code=status)
+def _unreachable(
+    status: int | None = None, *, retry_after_seconds: int | None = None
+) -> OpenMeteoError:
+    return OpenMeteoError(
+        "provider_request_failed",
+        retryable=True,
+        status_code=status,
+        retry_after_seconds=retry_after_seconds,
+    )
 
 
 def store_client(
@@ -186,7 +194,11 @@ class StoreObjects:
     def _may_pass(self, error: OpenMeteoError) -> bool:
         if error.status_code is None:
             return error.retryable and self._limits.stalled_after_seconds is not None
-        return error.status_code >= 500 and self._limits.pause is not None
+        return (
+            error.status_code >= 500
+            and error.retry_after_seconds is None
+            and self._limits.pause is not None
+        )
 
     def _count_request(self) -> None:
         with self._counting:
@@ -215,7 +227,14 @@ class StoreObjects:
                 if response.status_code == 404:
                     raise ObjectMissingError(path)
                 if response.status_code != 206:
-                    raise _unreachable(response.status_code)
+                    retry_after = (
+                        retry_after_within_a_day(
+                            response.headers.get("Retry-After"), "weather_store"
+                        )
+                        if response.status_code in {429, 503}
+                        else None
+                    )
+                    raise _unreachable(response.status_code, retry_after_seconds=retry_after)
                 body = read_bounded(
                     response,
                     until - HTTP_BODY_SECONDS,

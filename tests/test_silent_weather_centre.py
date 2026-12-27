@@ -1,10 +1,10 @@
-"""A source that the forecast can do without falls silent in no figure, so it alarms."""
+"""A watched weather source alarms past its learnt arrival habit or a decision deadline, once per
+source, and clears with the arrival itself."""
 
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
-from django.db.models import F
 from django.utils import timezone
 
 from pyracast.method_forecasts.centre_weather import sources_of
@@ -29,8 +29,9 @@ from tests.support.shared_correction import SITE
 pytestmark = pytest.mark.django_db
 
 DAY = timedelta(days=1)
+HOUR = timedelta(hours=1)
+MINUTE = timedelta(minutes=1)
 TOMORROW = date(2026, 12, 25)
-BEFORE_THE_LAST_LOOK = datetime(2026, 12, 24, 5, 49, tzinfo=UTC)
 AFTER_THE_LAST_LOOK = datetime(2026, 12, 24, 5, 50, tzinfo=UTC)
 KEY = "weather_centre_silent"
 
@@ -57,17 +58,38 @@ def _gap(run: Run) -> None:
     )
 
 
+def _keep_at_delay(run: Run, delay: timedelta) -> CentreRun:
+    (row,) = keep(SITE, run)
+    published = run.starts_at + delay
+    CentreRun.objects.filter(pk=row.pk).update(
+        published_at=published,
+        first_seen_at=published + MINUTE,
+        read_at=published + 2 * MINUTE,
+    )
+    row.refresh_from_db()
+    return row
+
+
 @pytest.mark.parametrize("source", sources_of(PRESENT_VERSION))
-def test_every_source_of_the_version_rings_after_three_days_without_a_run(source: Source) -> None:
-    others = set(sources_of(PRESENT_VERSION)) - {source}
-    keep(SITE, *(_run(other, TOMORROW) for other in others))
-    keep(SITE, _run(source, TOMORROW - 4 * DAY), _run(source, TOMORROW - 3 * DAY))
+def test_silence_uses_second_latest_of_last_14_plus_one_hour_and_ignores_one_outlier(
+    source: Source,
+) -> None:
+    # 13 normal arrivals at +7 h and one bad outlier at +11 h -> second latest is +7 h,
+    # so silence threshold for the next run is +8 h (capped at the morning decision deadline).
+    normal = timedelta(hours=4, minutes=30)
+    outlier = timedelta(hours=8, minutes=30)
+    for back in range(1, 15):
+        _keep_at_delay(_run(source, TOMORROW - back * DAY), outlier if back == 3 else normal)
 
-    assert KEY not in delivery_health(BEFORE_THE_LAST_LOOK).alarms
-    assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 1
+    target = _run(source, TOMORROW)
+    threshold = target.starts_at + normal + HOUR
 
-    keep(SITE, _run(source, TOMORROW - 2 * DAY))
-    assert KEY not in delivery_health(AFTER_THE_LAST_LOOK).alarms
+    assert KEY not in delivery_health(threshold - timedelta(seconds=1)).alarms
+    assert delivery_health(threshold).alarms[KEY] == 1
+
+    # Arrival itself clears the alarm immediately, even if it arrives late.
+    _keep_at_delay(target, normal + 2 * HOUR)
+    assert KEY not in delivery_health(threshold + 2 * HOUR).alarms
 
 
 def test_only_a_kept_run_ends_the_silence() -> None:
@@ -79,22 +101,51 @@ def test_only_a_kept_run_ends_the_silence() -> None:
     assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 1
 
 
-def test_runs_that_come_after_the_last_look_do_not_end_the_silence() -> None:
-    keep(SITE, *(ensemble_run(TOMORROW - back * DAY) for back in range(5)))
-    late = CentreRun.objects.filter(day__gt=TOMORROW - 3 * DAY)
-    late.update(published_at=F("read_at") + DAY)
-
-    assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 1
-
-
-def test_the_run_before_the_bid_ends_no_silence_and_is_no_late_run_of_the_morning() -> None:
-    keep(SITE, *(weathernext_runs(TOMORROW - back * DAY)[0] for back in range(4, 6)))
+def test_late_arrival_and_pre_bid_arrival_end_silence_without_affecting_morning_table() -> None:
+    for back in range(1, 15):
+        _keep_at_delay(weathernext_runs(TOMORROW - back * DAY)[0], timedelta(hours=7))
     before = {state.source: state for state in source_states()}
 
-    keep(SITE, *(bid_run(TOMORROW - back * DAY) for back in range(6)))
+    # At 03:00 UTC (18Z + 9h), WeatherNext 18Z is past its +8h threshold.
+    late_check = datetime(2026, 12, 24, 3, 0, tzinfo=UTC)
+    assert delivery_health(late_check).alarms[KEY] == 1
 
-    assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 1
+    # A late 18Z arrival (after last_look) ends the alarm immediately.
+    _keep_at_delay(weathernext_runs(TOMORROW)[0], timedelta(hours=12, minutes=10))
+    assert KEY not in delivery_health(datetime(2026, 12, 24, 6, 15, tzinfo=UTC)).alarms
+
+    # If the next 18Z is lost but the newer 00Z pre-bid run arrives, silence ends with the arrival,
+    # while Console Settings' morning-run stats stay untouched by pre-bid runs.
+    CentreRun.objects.filter(starts_at=weathernext_runs(TOMORROW)[0].starts_at).delete()
+    assert delivery_health(late_check).alarms[KEY] == 1
+    _keep_at_delay(bid_run(TOMORROW), timedelta(hours=7))
+    assert KEY not in delivery_health(datetime(2026, 12, 24, 7, 10, tzinfo=UTC)).alarms
     assert {state.source: state for state in source_states()} == before
+
+
+def test_decision_deadlines_ring_even_when_habit_drifted_and_never_ring_twice() -> None:
+    # Two slow nights push WeatherNext 18Z second-latest past the 08:40 Istanbul round (05:40 UTC).
+    for back in range(1, 15):
+        delay = timedelta(hours=13) if back in (1, 2) else timedelta(hours=7)
+        _keep_at_delay(weathernext_runs(TOMORROW - back * DAY)[0], delay)
+
+    morning_round = datetime.combine(TOMORROW - DAY, time(5, 40), UTC)
+    assert KEY not in delivery_health(morning_round - MINUTE).alarms
+    assert delivery_health(morning_round).alarms[KEY] == 1
+    # Past both the 08:40 deadline and the drifted habit (+14h = 08:00 UTC): still one alarm.
+    assert delivery_health(datetime.combine(TOMORROW - DAY, time(8, 30), UTC)).alarms[KEY] == 1
+
+    # Pre-bid 00Z run missing by 12:10 Istanbul (09:10 UTC, before 12:30 offer) also warns once.
+    _keep_at_delay(weathernext_runs(TOMORROW)[0], timedelta(hours=7))
+    for back in range(1, 15):
+        delay = timedelta(hours=10) if back in (1, 2) else timedelta(hours=7)
+        _keep_at_delay(bid_run(TOMORROW - back * DAY), delay)
+
+    bid_deadline = datetime.combine(TOMORROW - DAY, time(9, 10), UTC)
+    assert KEY not in delivery_health(bid_deadline - MINUTE).alarms
+    assert delivery_health(bid_deadline).alarms[KEY] == 1
+    _keep_at_delay(bid_run(TOMORROW), timedelta(hours=9, minutes=20))
+    assert KEY not in delivery_health(bid_deadline + 25 * MINUTE).alarms
 
 
 def test_a_source_without_any_run_and_one_the_version_does_not_read_ring_nothing() -> None:

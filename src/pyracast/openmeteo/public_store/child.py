@@ -41,7 +41,14 @@ def read_runs_apart(
 
 def point_answer(answer: dict[str, object]) -> dict[str, object]:
     if "failure" in answer:
-        raise OpenMeteoError(str(answer["failure"]), retryable=True)
+        status = answer.get("status_code")
+        retry_after = answer.get("retry_after_seconds")
+        raise OpenMeteoError(
+            str(answer["failure"]),
+            retryable=True,
+            status_code=status if isinstance(status, int) else None,
+            retry_after_seconds=retry_after if isinstance(retry_after, int) else None,
+        )
     return answer
 
 

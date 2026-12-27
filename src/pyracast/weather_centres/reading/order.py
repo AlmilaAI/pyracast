@@ -22,10 +22,20 @@ def answered(order: dict[str, Any]) -> dict[str, object]:
         try:
             return _read(order, until - monotonic())
         except OpenMeteoError as error:
-            if not order["wait"] or until - monotonic() <= PAUSE_SECONDS:
+            if (
+                not order["wait"]
+                or until - monotonic() <= PAUSE_SECONDS
+                or error.status_code == 429
+                or (error.status_code == 503 and error.retry_after_seconds is not None)
+            ):
                 if isinstance(error, RefusedLightError):
                     return {"refused_light": error.summary}
-                return {"failure": error.code}
+                reply: dict[str, object] = {"failure": error.code}
+                if error.status_code is not None:
+                    reply["status_code"] = error.status_code
+                if error.retry_after_seconds is not None:
+                    reply["retry_after_seconds"] = error.retry_after_seconds
+                return reply
         sleep(PAUSE_SECONDS)
 
 

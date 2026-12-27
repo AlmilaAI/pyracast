@@ -1,4 +1,3 @@
-from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -13,7 +12,6 @@ from django.urls import reverse
 from django.utils import timezone
 from pytest_django import DjangoAssertNumQueries
 
-from pyracast.background.failures import Deferrals
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import Point
@@ -33,6 +31,7 @@ from pyracast.weather_centres.runs import (
     morning_run,
     weathernext_runs,
 )
+from pyracast.weather_centres.schedule import GAP_AFTER
 from pyracast.weather_centres.values import Values, digest, packed
 from tests.support import weather_centres as recorded
 from tests.support.api import verified_admin
@@ -51,9 +50,7 @@ LAYOUT = {"shape": [1, 1, 2], "per_unit": 16}
 
 @pytest.fixture(autouse=True)
 def silent_weather_centres(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Here they are asked, each test with a memory of its own and few days of history."""
-    monkeypatch.setattr(collection, "_deferred", Deferrals(collection.RETRY_AFTER))
-    monkeypatch.setattr(collection, "_tries", Counter())
+    """Here they are asked, each test with few days of history."""
     monkeypatch.setattr(collection, "HISTORY_DAYS", 3)
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 3)
 
@@ -99,6 +96,7 @@ class Roads:
         *,
         seconds: float,
         wait: bool = False,
+        day: date | None = None,
     ) -> ReadRun:
         self.asked.append((road, round(seconds), wait))
         self.points = points
@@ -173,16 +171,28 @@ def test_evening_run_is_history_only_where_the_morning_run_did_not_come_in_time(
 
 @pytest.mark.usefixtures("feed")
 def test_runs_that_fail_do_not_keep_the_older_ones_from_their_turn(
+    at: Callable[[datetime], None],
+    roads: Callable[..., Roads],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(collection, "HISTORY_DAYS", 60)
-    monkeypatch.setattr(collection, "RETRY_OLD_AFTER", timedelta(minutes=2))
     for run in runs_from(NIGHT):
-        if run.starts_at >= NIGHT - collection.GAP_AFTER:
+        if run.starts_at >= NIGHT - GAP_AFTER:
             keep(run)
+    for run in (morning_run(DAY), icon_run(DAY)):
+        keep(run)
+    roads(
+        azure=NOT_READY,
+        google=NOT_READY,
+        aws=NOT_READY,
+        dwd=NOT_READY,
+    )
     actor = MagicMock()
     for tick in range(240):
-        collection.dispatch_centre_run(actor, now=NIGHT + tick * timedelta(seconds=30))
+        now = NIGHT + tick * timedelta(seconds=10)
+        at(now)
+        if collection.dispatch_centre_run(actor, now=now):
+            deliver(Run.of_job(actor.send.call_args.args[0]))
 
     sent = {Run.of_job(call.args[0]) for call in actor.send.call_args_list}
 
@@ -193,7 +203,7 @@ def test_runs_that_fail_do_not_keep_the_older_ones_from_their_turn(
 @pytest.mark.usefixtures("feed")
 @pytest.mark.parametrize(
     ("moment", "expected"),
-    [("05:45:00", 0), ("05:46:00", 1), ("05:49:50", 0), ("05:50:00", 0), ("06:09:00", 0)],
+    [("05:45:00", 1), ("05:46:00", 1), ("05:49:50", 0), ("05:50:00", 0), ("06:19:00", 0)],
 )
 def test_dispatcher_asks_the_database_only_while_a_run_may_start(
     moment: str, expected: int
@@ -211,14 +221,14 @@ def test_dispatcher_asks_the_database_only_while_a_run_may_start(
 @pytest.mark.parametrize(
     ("clock", "expected"),
     [
-        ((5, 26), "history"),
-        ((5, 28), ""),
-        ((5, 45), ""),
+        ((5, 26), "all"),
+        ((5, 28), "mail"),
+        ((5, 45), "mail"),
         ((5, 46), "morning"),
         ((5, 49), "morning"),
         ((5, 50), ""),
-        ((6, 10), ""),
-        ((6, 11), "history"),
+        ((6, 20), ""),
+        ((6, 21), "all"),
     ],
 )
 def test_minutes_before_the_mail_belong_to_the_run_of_the_morning(
@@ -226,8 +236,16 @@ def test_minutes_before_the_mail_belong_to_the_run_of_the_morning(
 ) -> None:
     found = runs_from(MORNING.replace(hour=clock[0], minute=clock[1]))
 
-    assert (found == [morning_run(DAY)]) == (expected == "morning")
-    assert bool(found) == bool(expected)
+    if expected == "morning":
+        assert found == [morning_run(DAY)]
+    elif expected == "mail":
+        assert found
+        assert all(run.day == DAY for run in found)
+        assert morning_run(DAY) in found
+    elif expected == "all":
+        assert any(run.day < DAY for run in found)
+    else:
+        assert found == []
 
 
 def test_nothing_is_collected_before_a_plant_has_weather() -> None:
@@ -264,12 +282,17 @@ def test_question_for_the_next_run_costs_the_same_with_more_runs_kept(
 
 
 @pytest.mark.usefixtures("feed")
-def test_old_run_that_was_not_read_rests_an_hour(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_old_run_that_was_not_read_rests_an_hour(
+    at: Callable[[datetime], None], roads: Callable[..., Roads], monkeypatch: pytest.MonkeyPatch
+) -> None:
     old = morning_run(DAY - timedelta(days=3))
     monkeypatch.setattr(collection, "_wanted", lambda *_: iter([old]))
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+    roads(aws="provider_request_failed", azure=NOT_READY)
 
+    at(NIGHT)
     assert collection.dispatch_centre_run(MagicMock(), now=NIGHT) == 1
+    deliver(old)
     assert collection.dispatch_centre_run(MagicMock(), now=NIGHT + timedelta(minutes=59)) == 0
     assert collection.dispatch_centre_run(MagicMock(), now=NIGHT + timedelta(minutes=61)) == 1
 
@@ -368,6 +391,8 @@ def test_worker_that_ends_in_the_middle_leaves_the_run_to_the_next(
         deliver(run)
     assert not CentreRun.objects.exists()
 
+    # After an interrupted read the run backs off for one minute, then another worker collects it.
+    at(NIGHT + MINUTE)
     roads(azure=answer(run))
     deliver(run)
 
@@ -472,7 +497,7 @@ def test_morning_waits_on_one_road_and_ends_at_the_last_look(
         (morning_run(DAY), MORNING.replace(minute=49, second=50)),
         (morning_run(DAY), MORNING.replace(minute=51)),
         (ensemble_run(DAY), MORNING),
-        (ensemble_run(DAY), MORNING.replace(minute=29)),
+        (ensemble_run(DAY - timedelta(days=1)), MORNING.replace(minute=29)),
     ],
 )
 def test_message_that_waited_into_the_quiet_minutes_reads_nothing(
@@ -529,14 +554,15 @@ def test_clouds_are_read_at_the_points_of_the_plants(
 
 
 @pytest.mark.usefixtures("feed")
-def test_clouds_of_12_utc_are_asked_from_five_hours_thirty_and_short_versions_wait(
+def test_clouds_of_12_utc_are_asked_from_two_hours_and_short_versions_wait(
     roads: Callable[..., Roads], at: Callable[[datetime], None]
 ) -> None:
     run = cloud_run(DAY)
-    before = run.starts_at + timedelta(hours=5, minutes=29)
+    before = run.starts_at + timedelta(hours=1, minutes=59)
+    early = run.starts_at + timedelta(hours=2)
     ready = run.starts_at + timedelta(hours=5, minutes=30)
     assert run not in runs_from(before)
-    assert run in runs_from(ready)
+    assert run in runs_from(early)
 
     # A preliminary +48 h cloud file returns NOT_READY: nothing is stored while live.
     at(ready)
@@ -544,7 +570,8 @@ def test_clouds_of_12_utc_are_asked_from_five_hours_thirty_and_short_versions_wa
     deliver(run)
     assert not CentreRun.objects.filter(source=Source.CLOUD_LAYERS, day=DAY).exists()
 
-    # Once the +72 h first version is available, it is stored for day+2.
+    # Once the +72 h first version is available a minute later, it is stored for day+2.
+    at(ready + MINUTE)
     received = answer(run)
     roads(
         aws=ReadRun(
@@ -563,10 +590,10 @@ def test_clouds_of_12_utc_are_asked_from_five_hours_thirty_and_short_versions_wa
 @pytest.mark.parametrize(
     ("clock", "expected"),
     [
-        ("03:04", False),
-        ("03:05", True),
+        ("01:59", False),
+        ("02:00", True),
         ("05:22", True),
-        ("05:23:30", False),
+        ("05:45", True),
         ("05:48", False),
     ],
 )
@@ -577,20 +604,30 @@ def test_german_run_is_read_before_the_update_window(clock: str, expected: bool)
 
 
 @pytest.mark.usefixtures("feed")
-def test_german_run_comes_before_the_days_before_and_rests_after_each_reading() -> None:
-    for run in (ensemble_run(DAY), evening_run(DAY), cloud_run(DAY), *weathernext_runs(DAY)):
+def test_german_run_comes_before_the_days_before_and_asks_every_minute_in_its_window(
+    at: Callable[[datetime], None], roads: Callable[..., Roads]
+) -> None:
+    for run in (
+        morning_run(DAY),
+        ensemble_run(DAY),
+        evening_run(DAY),
+        cloud_run(DAY),
+        *weathernext_runs(DAY),
+    ):
         keep(run)
+    roads(dwd=NOT_READY)
 
     sent = []
-    for minute in range(25):
+    for minute in range(5):
         actor = MagicMock()
         now = NIGHT.replace(hour=3, minute=10) + timedelta(minutes=minute)
+        at(now)
         collection.dispatch_centre_run(actor, now=now)
         if [Run.of_job(call.args[0]) for call in actor.send.call_args_list] == [icon_run(DAY)]:
             sent.append(minute)
+            deliver(icon_run(DAY))
 
-    # A reading may take seven minutes.
-    assert sent == [0, 10, 20]
+    assert sent == [0, 1, 2, 3, 4]
 
 
 @pytest.mark.usefixtures("feed")
