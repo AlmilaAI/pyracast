@@ -42,7 +42,7 @@ def _bounded(url: str) -> str:
     return urlunsplit(parts._replace(query=urlencode(parameters)))
 
 
-class NoIdleDeclareBroker(RabbitmqBroker):
+class DeclareClosingBroker(RabbitmqBroker):
     def consume(self, queue_name: str, prefetch: int = 1, timeout: int = 5000) -> Consumer:
         # The library declares the queue on this thread's publisher connection and reads from
         # another; nothing serves the first one's heartbeats, so RabbitMQ would drop it.
@@ -58,7 +58,7 @@ def make_broker() -> RabbitmqBroker:
         raise ImproperlyConfigured(MISSING_URL)
     # Semicolons separate failover nodes.
     urls = ";".join(_bounded(url) for url in configured.split(";"))
-    return NoIdleDeclareBroker(url=urls, confirm_delivery=True)
+    return DeclareClosingBroker(url=urls, confirm_delivery=True)
 
 
 @dataclass(frozen=True)

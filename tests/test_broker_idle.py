@@ -2,12 +2,12 @@ import logging
 import os
 import threading
 import time
-import uuid
 
 import dramatiq
 import pytest
 from django.conf import LazySettings
 from dramatiq import Worker
+from dramatiq.common import dq_name, xq_name
 
 from pyracast.background.broker import broker_url, make_broker
 
@@ -23,8 +23,10 @@ IDLE_SECONDS = 4 * HEARTBEAT_SECONDS
 def test_an_idle_worker_holds_no_connection_the_broker_drops(
     settings: LazySettings, caplog: pytest.LogCaptureFixture
 ) -> None:
-    settings.PYRACAST_RABBITMQ_URL = f"{broker_url()}?heartbeat={HEARTBEAT_SECONDS}"
-    queue = f"test_idle_{uuid.uuid4().hex}"
+    url = broker_url()
+    separator = "&" if "?" in url else "?"
+    settings.PYRACAST_RABBITMQ_URL = f"{url}{separator}heartbeat={HEARTBEAT_SECONDS}"
+    queue = "test_idle"
     delivered = threading.Event()
     broker = make_broker()
     actor = dramatiq.actor(broker=broker, actor_name=queue, queue_name=queue, max_retries=0)(
@@ -34,10 +36,14 @@ def test_an_idle_worker_holds_no_connection_the_broker_drops(
     worker.start()
     try:
         time.sleep(IDLE_SECONDS)
+        # A message an earlier, failed run left behind proves nothing about this one.
+        delivered.clear()
         actor.send()
         assert delivered.wait(10), "The idle worker did not take the message."
     finally:
         worker.stop(timeout=10000)
+        for name in (queue, dq_name(queue), xq_name(queue)):
+            broker.channel.queue_delete(name)
         broker.close()
 
     # A connection the broker dropped shows itself when the stopping process closes it.

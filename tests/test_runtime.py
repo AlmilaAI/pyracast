@@ -45,7 +45,7 @@ def test_rabbitmq_broker_configuration(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     constructor = MagicMock()
-    monkeypatch.setattr(broker_module, "NoIdleDeclareBroker", constructor)
+    monkeypatch.setattr(broker_module, "DeclareClosingBroker", constructor)
     settings.PYRACAST_RABBITMQ_URL = "amqp://example.invalid/test"
     broker_module.make_broker()
     parameters = parse_qs(urlsplit(constructor.call_args.kwargs["url"]).query)
