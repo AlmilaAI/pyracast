@@ -1,9 +1,11 @@
 """Boundary tests for continuous forecast refreshes on newer weather and meter data."""
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
+from functools import partial
 from threading import Event
 from unittest.mock import patch
 
@@ -39,7 +41,7 @@ from pyracast.method_forecasts.forecast_update_runtime import _claim_state, deli
 from pyracast.method_forecasts.gate import target_candidates
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.morning_turns import deliver_in_turn, waiting_turns
-from pyracast.method_forecasts.refresh import RefreshPlan, Run, Shown, newer_for_day
+from pyracast.method_forecasts.refresh import Change, RefreshPlan, Run, Shown, newer_for_day
 from pyracast.method_forecasts.refresh_reads import due_refreshes, meter_states, refresh_plans
 from pyracast.method_forecasts.refresh_status import bid_round_settled, day_refresh_state
 from pyracast.method_forecasts.runtime import deliver_method_issue
@@ -206,55 +208,89 @@ def test_morning_is_blocked_only_if_every_shared_run_is_older() -> None:
 _START = datetime.combine(TODAY - DAY, time(18), UTC)
 _NEWEST = _START + 6 * HOUR
 _METER = (TODAY - 2 * DAY).isoformat()
+_HOSTED = {"icon_global": 1, "gfs_global": 2}
+_CENTRES = ("ensemble", "weathernext")
 
 
-@pytest.mark.parametrize(
-    ("lost", "newer", "correction", "meter", "withdrawn", "reason"),
-    [
-        # A source is worth more than a newer run of one other, less than those of two.
-        ((), ("gfs_global",), True, 1, (), ""),
-        (("icon_global",), ("gfs_global",), True, 1, (), "knows_less"),
-        (("icon_global",), ("gfs_global", "weathernext"), True, 1, (), ""),
-        (("icon_global", "ensemble"), ("gfs_global", "weathernext"), True, 1, (), "knows_less"),
-        # The learnt correction is worth more than all newer runs.
-        ((), ("icon_global", "gfs_global", "weathernext", "ensemble"), False, 1, (), "knows_less"),
-        # What is known to be wrong is never kept.
-        (("icon_global",), ("gfs_global",), True, 2, (), ""),
-        ((), ("gfs_global",), False, 2, (), ""),
-        (("icon_global",), ("gfs_global",), True, 1, (1,), ""),
-    ],
-)
-def test_a_forecast_that_knows_less_does_not_replace_the_shown_one(
-    lost: tuple[str, ...],
-    newer: tuple[str, ...],
-    correction: bool,
-    meter: int,
-    withdrawn: tuple[int, ...],
-    reason: str,
-) -> None:
-    hosted, centres = ("icon_global", "gfs_global"), ("ensemble", "weathernext")
-    pin = {"id": 1, "initialised_at": _START.isoformat(), "starts_at": _START.isoformat()}
+def _renewal(
+    lost: tuple[str, ...] = (),
+    *,
+    newer: tuple[str, ...] = ("gfs_global",),
+    meter: int = 1,
+    withdrawn: int | None = None,
+    **calculated: object,
+) -> Change:
+    at = _START.isoformat()
     shown = {
-        "target_runs": dict.fromkeys(hosted, pin),
-        "centre_runs": {"target": dict.fromkeys(centres, pin)},
+        "target_runs": {k: {"id": pk, "initialised_at": at} for k, pk in _HOSTED.items()},
+        "centre_runs": {"target": {k: {"id": 1, "starts_at": at} for k in _CENTRES}},
         "calculation": {"corrected": True},
+        "incident_revision_ids": [3, 4],
+        "capacity_id": 1,
         "meter_state": {_METER: 1},
         "meter_sha256": "1",
     }
-    change = newer_for_day(
+    weather = {
+        name: Run(_NEWEST if name in newer else _START, _HOSTED.get(name, 1))
+        for name in (*_HOSTED, *_CENTRES)
+        if name not in lost
+    }
+    return newer_for_day(
         TOMORROW,
         TOMORROW,
         Shown(REFERENCE, shown),
-        {
-            name: Run(_NEWEST if name in newer else _START, 2)
-            for name in (*hosted, *centres)
-            if name not in lost
-        },
+        weather,
         {_METER: meter},
-        calculated={"calculation": {"corrected": correction}, "meter_sha256": str(meter)},
-        withdrawn=set(withdrawn),
+        calculated={
+            "calculation": {"corrected": True},
+            "incident_revision_ids": [4],
+            "capacity_id": 1,
+            "meter_sha256": str(meter),
+        }
+        | calculated,
+        withdrawn=set() if withdrawn is None else {withdrawn},
     )
-    assert change.reason == reason
+
+
+_UNCORRECTED = {"corrected": False}
+_ALL = (*_HOSTED, *_CENTRES)
+
+
+@pytest.mark.parametrize(
+    ("renewal", "reason"),
+    [
+        (partial(_renewal), ""),
+        # No newer run of others makes up for a lost source or the lost correction.
+        (partial(_renewal, ("icon_global",), newer=("gfs_global", "weathernext")), "knows_less"),
+        (partial(_renewal, ("ensemble",), newer=_ALL), "knows_less"),
+        (partial(_renewal, newer=_ALL, calculation=_UNCORRECTED), "knows_less"),
+        # A change of the plant's record is always shown.
+        (partial(_renewal, ("icon_global",), meter=2), ""),
+        (partial(_renewal, meter=2, calculation=_UNCORRECTED), ""),
+        (partial(_renewal, ("icon_global",), capacity_id=2), ""),
+        (partial(_renewal, ("icon_global",), incident_revision_ids=[4, 5]), ""),
+        # A withdrawn run excuses its own source and no other; a centre run is never withdrawn.
+        (partial(_renewal, ("icon_global",), withdrawn=1), ""),
+        (partial(_renewal, ("icon_global", "ensemble"), withdrawn=1), "knows_less"),
+        (partial(_renewal, ("icon_global", "gfs_global"), withdrawn=1), "knows_less"),
+    ],
+)
+def test_a_forecast_that_knows_less_does_not_replace_the_shown_one(
+    renewal: Callable[[], Change], reason: str
+) -> None:
+    assert renewal().reason == reason
+
+
+def test_a_withdrawn_run_that_is_issued_again_for_its_start_counts_as_newer() -> None:
+    at = _START.isoformat()
+    shown = Shown(REFERENCE, {"target_runs": {"icon_global": {"id": 1, "initialised_at": at}}})
+    again = {"icon_global": Run(_START, 9)}
+
+    def changed(withdrawn: set[int]) -> set[str]:
+        return newer_for_day(TOMORROW, TOMORROW, shown, again, {}, withdrawn=withdrawn).sources
+
+    assert changed({1}) == {"icon_global"}
+    assert changed(set()) == set()
 
 
 def test_a_source_that_is_lost_for_a_while_keeps_the_shown_forecast_until_its_return(
@@ -422,7 +458,7 @@ def test_late_older_run_does_not_open_refresh_and_regression_is_refused(
     _dispatch_method(after_gather + 5 * MINUTE, monkeypatch)
     assert len(_refresh_jobs(plant)) == 1
 
-    # Once no Met Office run remains, neither its absence nor a withdrawal blocks the bid.
+    # A withdrawal excuses the run that was taken back, not the Met Office run that is gone.
     fallback.delete()
     withdrawn = after_gather + 6 * MINUTE
     if standby:
@@ -437,13 +473,19 @@ def test_late_older_run_does_not_open_refresh_and_regression_is_refused(
     _dispatch_method(withdrawn + 2 * MINUTE, monkeypatch)
     _, retry = _refresh_jobs(plant)
     assert deliver_method_issue(retry.pk)
+    retry.refresh_from_db()
+    assert (retry.status, retry.last_error) == (SlotStatus.NO_NEW_RUN, "knows_less")
+
+    _keep_at(morning_run(TOMORROW), at=withdrawn + 3 * MINUTE)
+    _dispatch_method(withdrawn + 6 * MINUTE, monkeypatch)
+    assert deliver_method_issue(_refresh_jobs(plant)[2].pk)
     _, refreshed = _day_issues(plant, TOMORROW)
     if standby:
         assert refreshed.inputs["target_runs"]["icon_global"]["id"] == backup
     else:
         assert "icon_global" not in refreshed.inputs["target_runs"]
     pins = refreshed.inputs["centre_runs"]["target"]
-    assert "met_office" not in pins
+    assert pins["met_office"]["starts_at"] == morning_run(TOMORROW).starts_at.isoformat()
     assert pins["weathernext"]["starts_at"] == bid_run(TOMORROW).starts_at.isoformat()
 
 
@@ -1043,7 +1085,7 @@ def test_scan_isolates_damage_and_skips_solar_work(
     ):
         with CaptureQueriesContext(connection) as queries:
             scheduler._schedule_refreshes(BID_TIME)
-        assert len(queries) <= 9
+        assert len(queries) <= 10
     row = _day_issues(p, TOMORROW)[0]
     row.inputs["centre_runs"]["target"]["weathernext"]["starts_at"] = "broken"
     row.pk = None
@@ -1052,7 +1094,7 @@ def test_scan_isolates_damage_and_skips_solar_work(
     _keep_at(bid_run(TOMORROW), cloud_run(AFTER), at=BID_TIME)
     with CaptureQueriesContext(connection) as opening:
         scheduler._schedule_refreshes(BID_TIME + 2 * MINUTE)
-    assert len(opening) <= 14
+    assert len(opening) <= 15
     assert len(_refresh_jobs(p)) == 1
 
 
@@ -1302,10 +1344,8 @@ def _lose_the_correction_of(day: date) -> list[CentreRun]:
     return lost
 
 
-def test_a_refresh_without_the_correction_is_not_shown_but_a_new_outage_is(
-    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
-) -> None:
-    owner, plant = _setup_morning(monkeypatch, settings)
+def _take_a_little_out(owner: User, plant: Plant, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An outage from today on, small enough for the correction, and the versions it gives."""
     start, _ = local_day_bounds(TODAY, plant.region.timezone)
     monkeypatch.setattr(timezone, "now", lambda: BID_TIME)
     save_incident(
@@ -1314,17 +1354,24 @@ def test_a_refresh_without_the_correction_is_not_shown_but_a_new_outage_is(
         plant.region_id,
         plant.pk,
         kind="inverter",
-        title="Half capacity",
+        title="One inverter",
         notes="",
         starts_at=start,
         ends_at=None,
         effect="reduced_capacity",
         stations_out=[],
-        available_dc_mw=50.0,
+        available_dc_mw=95.0,
     )
     reconcile_forecast_updates(BID_TIME)
     for state in ForecastUpdateState.objects.filter(plant=plant, lane=ForecastUpdateLane.FORWARD):
         deliver_forecast_update(state.pk, lane=ForecastUpdateLane.FORWARD)
+
+
+def test_a_refresh_without_the_correction_is_not_shown_after_an_outage(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    owner, plant = _setup_morning(monkeypatch, settings)
+    _take_a_little_out(owner, plant, monkeypatch)
     _lose_the_correction_of(TOMORROW)
     _keep_at(bid_run(TOMORROW), at=BID_TIME)
     _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch)
@@ -1333,8 +1380,7 @@ def test_a_refresh_without_the_correction_is_not_shown_but_a_new_outage_is(
     job.refresh_from_db()
     assert (job.status, job.last_error) == (SlotStatus.NO_NEW_RUN, "knows_less")
     (row,) = _day_issues(plant, TOMORROW)
-    assert row.inputs["calculation"]["corrected"]
-    assert row.versions.exists()
+    assert row.versions.get().inputs["calculation"]["corrected"]
     _dispatch_method(BID_TIME + 4 * MINUTE, monkeypatch)
     assert _refresh_jobs(plant) == [job]
 
@@ -1360,28 +1406,24 @@ def test_a_corrected_meter_history_is_shown_even_without_the_correction(
     assert not after.inputs["calculation"]["corrected"]
 
 
-def test_a_morning_without_the_correction_of_today_keeps_the_one_of_the_day_before(
+def test_a_renewal_is_measured_against_the_version_that_the_plant_sees(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
-    _, plant = _setup_morning(monkeypatch, settings)
-    lost = _lose_the_correction_of(TOMORROW)
-    keep(SITE, *weathernext_runs(AFTER))
-    next_morning = REFERENCE + DAY
-    run_morning_schedule(plant, monkeypatch, reference=next_morning)
+    owner, plant = _setup_morning(monkeypatch, settings)
+    ensemble = ensemble_run(TOMORROW).source
+    CentreRun.objects.filter(day=TOMORROW, source=ensemble).delete()
+    _take_a_little_out(owner, plant, monkeypatch)
+    (row,) = _day_issues(plant, TOMORROW)
+    assert row.inputs["calculation"]["corrected"]
+    assert not row.versions.get().inputs["calculation"]["corrected"]
 
-    (shown,) = _day_issues(plant, TOMORROW)
-    assert shown.reference_at == REFERENCE
-    # The day ahead always has the morning's own forecast.
-    ahead = _day_issues(plant, AFTER)[-1]
-    assert (ahead.reference_at, ahead.inputs["calculation"]["corrected"]) == (next_morning, False)
-
-    CentreRun.objects.bulk_create(lost)
-    after_mail = PROTECTION_END + DAY
-    _dispatch_method(after_mail, monkeypatch)
-    (job,) = _refresh_jobs(plant, morning=next_morning)
+    # Without the ensemble still: against the issue a loss, against the version a gain.
+    _keep_at(bid_run(TOMORROW), at=BID_TIME)
+    _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch)
+    (job,) = _refresh_jobs(plant)
     assert deliver_method_issue(job.pk)
     _, renewed = _day_issues(plant, TOMORROW)
-    assert (renewed.reference_at, renewed.inputs["calculation"]["corrected"]) == (after_mail, True)
+    assert renewed.inputs["calculation"]["corrected"]
 
 
 def test_withheld_weather_is_not_a_missing_point(

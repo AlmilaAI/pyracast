@@ -8,11 +8,12 @@ from django.contrib.postgres.expressions import ArraySubquery
 from django.db import models as db
 from django.db.models import F, OuterRef, Q, QuerySet
 from django.db.models.aggregates import BitXor
-from django.db.models.functions import JSONObject
+from django.db.models.functions import Coalesce, JSONObject
 
 from pyracast.forecast_method.contract import Member, Site
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecast_method.weather_selection import RunSummary, daylight_starts, hours_on
+from pyracast.hosted_weather.models import HostedRunWithdrawal
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
 from pyracast.hosted_weather.selection import admissible_runs, summaries, summary
 from pyracast.local_time import local_day_bounds
@@ -31,6 +32,7 @@ from pyracast.plants.models import (
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
+    MethodIssueVersion,
     Plant,
     PlantCapacity,
     PlantRegime,
@@ -64,11 +66,27 @@ OPEN_STATUSES = (SlotStatus.PENDING, SlotStatus.RETRY, SlotStatus.RUNNING)
 MARKET_READINGS_KEPT_CURRENT = 7 * DAY
 
 
+def withdrawn_runs(ids: Collection[int], now: datetime) -> set[int]:
+    rows = HostedRunWithdrawal.objects.filter(run_id__in=ids, withdrawn_at__lte=now)
+    return set(rows.values_list("run_id", flat=True))
+
+
+def _weather_pins() -> JSONObject:
+    """What a forecast, or a version of it, was made on; without the history's thousands of runs."""
+    return JSONObject(
+        target_runs="inputs__target_runs",
+        centre_runs=JSONObject(target="inputs__centre_runs__target"),
+        daylight="inputs__daylight",
+        calculation="inputs__calculation",
+        incident_revision_ids="inputs__incident_revision_ids",
+        capacity_id="capacity_id",
+    )
+
+
 def newest_shown_issues(
     plant_ids: Collection[int], days: Collection[date], morning: datetime | None = None
 ) -> dict[tuple[int, date], Shown]:
-    """With a morning only of the plants that it gave a forecast. It can have left a day to the
-    closer one of the day before."""
+    """The forecasts that the plants see: an outage or capacity change shows as a version."""
     live = MethodIssue.objects.customer_visible().filter(
         issue_at_current_location(),
         issue_at_current_basis(),
@@ -78,17 +96,10 @@ def newest_shown_issues(
     )
     rows = live.filter(plant_id__in=plant_ids, target_date__in=days)
     if morning:
-        opened = live.filter(reference_at=morning, plant_id=OuterRef("plant_id"))
+        opened = live.filter(
+            reference_at=morning, plant_id=OuterRef("plant_id"), target_date=OuterRef("target_date")
+        )
         rows = rows.filter(db.Exists(opened))
-    # The history pins can contain thousands of runs. Only targets take part in this comparison.
-    pins = JSONObject(
-        target_runs="inputs__target_runs",
-        centre_runs=JSONObject(target="inputs__centre_runs__target"),
-        daylight="inputs__daylight",
-        meter_state="inputs__meter_state",
-        meter_sha256="inputs__meter_sha256",
-        calculation="inputs__calculation",
-    )
     latest = rows.order_by(
         "plant_id", "target_date", "-reference_at", "-slot_at", "-issued_at", "-pk"
     ).distinct("plant_id", "target_date")
@@ -96,8 +107,20 @@ def newest_shown_issues(
     chosen = MethodIssue.objects.filter(pk__in=latest.values("pk")).order_by(
         "plant_id", "target_date"
     )
-    values = chosen.values_list("plant_id", "target_date", "reference_at", pins)
-    return {(pk, day): Shown(at, inputs) for pk, day, at, inputs in values}
+    version = MethodIssueVersion.objects.filter(issue_id=OuterRef("pk")).order_by("-version_number")
+    values = chosen.values_list(
+        "plant_id",
+        "target_date",
+        "reference_at",
+        # A version keeps the meter readings of its issue.
+        JSONObject(meter_state="inputs__meter_state", meter_sha256="inputs__meter_sha256"),
+        Coalesce(
+            db.Subquery(version.values(pins=_weather_pins())[:1]),
+            _weather_pins(),
+            output_field=db.JSONField(),
+        ),
+    )
+    return {(pk, day): Shown(at, meter | pins) for pk, day, at, meter, pins in values}
 
 
 def _hosted_coverage_by_point(
@@ -354,6 +377,14 @@ def refresh_plans(
             bid_known = bool(run.gap or held)
         if not run.gap and held:
             centres[run.day].append(run)
+    withdrawn = withdrawn_runs(
+        [
+            pin.get("id")
+            for row in shown.values()
+            for pin in (row.inputs["target_runs"] or {}).values()
+        ],
+        now,
+    )
     for (pk, day), row in shown.items():
         p, point, plan, meter = sites[pk], points[pk], plans[pk], meters[pk]
         try:
@@ -366,6 +397,7 @@ def refresh_plans(
                 meter.through(day - METER_LAG_DAYS * DAY),
                 arrivals=meter.arrivals,
                 bid_known=bid_known,
+                withdrawn=withdrawn,
                 revisions=(p.forecast_incident_revision_id or 0, p.cap or 0),
             )
         except (LookupError, AttributeError, TypeError, ValueError, ArithmeticError) as error:
