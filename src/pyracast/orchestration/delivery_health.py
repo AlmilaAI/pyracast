@@ -39,7 +39,6 @@ from pyracast.background.broker import QueueState, queue_states
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, HEARTBEAT_LAG, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable
-from pyracast.background.retry_policy import MAIL
 from pyracast.epias import TIMEZONE
 from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.metering import jobs as metering_jobs
@@ -333,24 +332,22 @@ def _overdue_notifications(window: Window) -> Q:
     # one are late by the time they were promised for.
     late = Q(scheduled_for__lt=window.cutoff) & (Q(gate="") | Q(attempts__gt=0))
     untried = Q(status__in=REMINDER_WAITING, available_at__lt=window.cutoff)
-    failing = Q(status=NotificationDeliveryStatus.RETRY) & (
-        Q(last_error=NotificationDeliveryError.MAIL_PREPARATION_FAILED)
-        | (~Q(last_error="") & Q(attempts__gte=MAIL.max_attempts))
+    return Q(status__in=OPEN_STATUSES) & ~Q(update_decision_reason__in=PARKED) & (late | untried)
+
+
+def _sender_refused(window: Window) -> Q:
+    """One mail account sends every email, so whichever left since proves that it works again. A
+    refusal leaves its own time, or that of the next attempt, in `available_at`."""
+    forecasts = NotificationDelivery.objects.filter(sent_at__gt=OuterRef("available_at"))
+    others = OutboundMail.objects.filter(
+        status=OutboundMailStatus.SENT, finished_at__gt=OuterRef("available_at")
     )
     return (
-        Q(status__in=OPEN_STATUSES)
-        & ~Q(update_decision_reason__in=PARKED)
-        & (late | untried | failing)
+        # Sent emails are kept no longer than this; an older refusal has lost its proof.
+        Q(last_error__in=SENDER_FAILURES, available_at__gt=window.now - outbox.FINISHED_MAIL_KEPT)
+        & ~Q(Exists(forecasts))
+        & ~Q(Exists(others))
     )
-
-
-def _any_mail_sent_since(field: str) -> Q:
-    """One mail account sends every email, so whichever left proves that it works."""
-    forecasts = NotificationDelivery.objects.filter(sent_at__gt=OuterRef(field))
-    others = OutboundMail.objects.filter(
-        status=OutboundMailStatus.SENT, finished_at__gt=OuterRef(field)
-    )
-    return Q(Exists(forecasts)) | Q(Exists(others))
 
 
 def _method_job_regions(jobs: QuerySet[MethodSlotJob]) -> Q:
@@ -714,7 +711,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "mail_authentication_failures",
         "deliveries",
-        lambda _: Q(last_error__in=SENDER_FAILURES) & ~_any_mail_sent_since("scheduled_for"),
+        _sender_refused,
         told=Told.BOTH_ENDS,
     ),
     Check(

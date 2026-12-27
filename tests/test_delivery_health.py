@@ -11,6 +11,7 @@ from django.db import IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from pyracast.accounts.models import OutboundMail
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
@@ -25,6 +26,7 @@ from tests.support.delivery_health import (
     NOW,
     answering_broker,
     dispatched,
+    health_count,
 )
 from tests.support.domain import System, make_system
 from tests.support.metering import connected
@@ -150,6 +152,49 @@ def test_incomplete_and_interrupted_deliveries_remain_visible_to_monitoring() ->
     report = delivery_health(NOW, timedelta(minutes=5))
     assert report.counts["mail_authentication_failures"] == 1
     assert report.healthy is False
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("refused", "sent", "stands"),
+    [
+        (timedelta(hours=1), None, True),
+        # Sent after the email's own time but before the account refused.
+        (timedelta(hours=1), timedelta(hours=2), True),
+        (timedelta(hours=1), timedelta(minutes=30), False),
+        # The email that proved the account sound is purged after seven days.
+        (timedelta(days=7), None, False),
+    ],
+)
+def test_the_mail_account_refuses_until_any_email_leaves_after_the_refusal(
+    refused: timedelta, sent: timedelta | None, stands: bool
+) -> None:
+    system = make_system(approved=True)
+    schedule = ReminderSchedule.objects.create(region=system.region, effective_from=NOW)
+    due = NOW - refused - timedelta(hours=3)
+    NotificationDelivery.objects.create(
+        schedule=schedule,
+        region_revision=system.region.revision,
+        scheduled_for=due,
+        preparation_deadline=due,
+        available_at=NOW - refused,
+        status="failed",
+        last_error="mail_credentials_rejected",
+    )
+    if sent is not None:
+        OutboundMail.objects.create(
+            kind="account/email/password_changed",
+            recipient="someone@example.test",
+            language="en",
+            status="sent",
+            created_at=NOW - sent,
+            available_at=NOW - sent,
+            expires_at=NOW,
+            finished_at=NOW - sent,
+            context={},
+        )
+
+    assert health_count("mail_authentication_failures", NOW) == stands
 
 
 @pytest.mark.django_db(transaction=True)

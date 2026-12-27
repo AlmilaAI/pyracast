@@ -527,16 +527,25 @@ def counter_threshold_policies() -> dict[str, str]:
     }
 
 
+COUNTED = (
+    "access_changes",
+    "delivery_unreadable",
+    "runtime_restarts",
+    "security",
+    "unhandled_errors",
+)
+
+
 def test_every_alert_on_a_count_of_log_lines_is_known() -> None:
-    assert set(counter_threshold_policies()) == {"access_changes", "runtime_restarts", "security"}
+    assert set(counter_threshold_policies()) == set(COUNTED)
 
 
-@pytest.mark.parametrize("policy", ["access_changes", "runtime_restarts", "security"])
+@pytest.mark.parametrize("policy", COUNTED)
 def test_an_alert_on_a_count_of_log_lines_closes_once_its_window_holds_no_line(
     policy: str,
 ) -> None:
     block = counter_threshold_policies()[policy]
-    period = re.search(r'conditions \{ display_name = "[^"]* (?:within|in) ([a-z ]+)"', block)
+    period = re.search(r'conditions \{ display_name = "[^"]* (?:within|in) ([a-z -]+)"', block)
     retest = re.search(r'duration = "(\d+s)"', block)
     window = re.search(r'alignment_period = "(\d+s)"', block)
     closing = re.search(r'auto_close = "(\d+s)"', block)
@@ -548,7 +557,8 @@ def test_an_alert_on_a_count_of_log_lines_closes_once_its_window_holds_no_line(
     assert closing
     # The condition must hold for the retest duration, so the window keeps a line that long more.
     assert seconds(retest[1]) == 60
-    assert seconds(window[1]) == {"one hour": 3600, "ten minutes": 600}[period[1]] + 60
+    named = {"one hour": 3600, "ten minutes": 600, "twenty-five minutes": 1500}
+    assert seconds(window[1]) == named[period[1]] + 60
     assert seconds(closing[1]) >= seconds(window[1])
 
 

@@ -1671,6 +1671,8 @@ FREE_TEXT = frozenset(
         ("metering.OfficialScheduleSnapshot", "content_sha256"),
         ("metering.OfficialScheduleUnit", "uevcb_eic"),
         ("metering.OfficialScheduleUnit", "name"),
+        ("orchestration.HealthFault", "detail"),
+        ("orchestration.HealthFault", "key"),
         ("plants.Plant", "name"),
         ("plants.PlantCapacityRow", "other_generation_kind"),
         ("plants.PlantCapacityArray", "other_description"),

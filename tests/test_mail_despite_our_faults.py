@@ -124,8 +124,8 @@ def _publish(m: Morning, power: float = 50, *, partial: bool = False) -> MethodI
     return stored_again(row, outage_scenarios=stored)
 
 
-def _failed_mails(moment: datetime) -> int:
-    return health_count("failed_notifications", moment)
+def _late_mails(moment: datetime) -> int:
+    return health_count("overdue_notifications", moment)
 
 
 def _unchecked_mails(moment: datetime) -> int:
@@ -529,19 +529,20 @@ def test_the_alarm_for_a_failed_preparation_stands_while_it_is_tried_again(
 ) -> None:
     m = morning
     _publish(m)
-    counted: list[int] = []
+    counted: dict[datetime, int] = {}
 
     def fails(_: Delivery, now: datetime, *__: object) -> None:
-        counted.append(_failed_mails(now))
+        counted[now] = _late_mails(now)
         raise DatabaseError
 
     with m.patch.context() as fault:
         fault.setattr(jobs, "precompute_production", fails)
         assert _dispatch(m, SLOT, at("09:10")) == []
     assert len(counted) > 2
-    assert counted == [0, *[1] * (len(counted) - 1)]
+    assert set(counted.values()) == {0, 1}
+    assert all(late == (now > SLOT + 5 * MINUTE) for now, late in counted.items())
     assert len(_dispatch(m, at("09:11"), at("10:00"))) == 1
-    assert _failed_mails(at("10:00")) == 0
+    assert _late_mails(at("10:00")) == 0
 
 
 def test_a_damaged_outage_record_does_not_hide_the_stored_forecast(morning: Morning) -> None:
@@ -569,16 +570,15 @@ def test_no_email_guesses_while_the_forecast_itself_cannot_be_read(morning: Morn
 
     with revoked("plants_methodissue"):
         assert _dispatch(m, SLOT, SLOT) == []
-    assert _failed_mails(SLOT) == 1
     with revoked("plants_methodissue"):
         assert _dispatch(m, SLOT + MINUTE, at("10:34"), 3 * MINUTE) == []
-    assert _failed_mails(at("10:34")) == 1
+    assert _late_mails(at("10:34")) == 1
     (left,) = _dispatch(m, at("10:35"), at("11:00"))
 
     assert left <= "10:46"
     assert "100.00 MWh" in str(mail.outbox[0].body)
     assert UNCHECKED["en"] not in str(mail.outbox[0].body)
-    assert _failed_mails(at("11:00")) == 0
+    assert _late_mails(at("11:00")) == 0
 
 
 def test_the_stored_forecast_leaves_as_issued_once_it_can_be_read_itself(

@@ -70,13 +70,11 @@ EVENTS: Mapping[str, Event] = {
         "match",
         {
             "notice": "0",
-            "faults": "Eksik tahminler (1 santral)",
-            "advice": "Deneme.",
+            "faults": "Deneme (1 santral)",
+            "advice": "Bu bir deneme.",
         },
     ),
-    "pyracast_fault_ended": Event(
-        "INFO", "match", {"notice": "0", "faults": "Eksik tahminler (1 santral)"}
-    ),
+    "pyracast_fault_ended": Event("INFO", "match", {"notice": "0", "faults": "Deneme (1 santral)"}),
     "pyracast_steps_waiting_for_platform_admin": Event("WARNING", "match", {"plants": 1}),
     "pyracast_release_blocked": Event(
         "WARNING", "match", {"hours": 2.0, "recovery": "migration_may_have_started"}

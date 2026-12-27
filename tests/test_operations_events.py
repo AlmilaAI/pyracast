@@ -313,7 +313,10 @@ def test_each_alerted_event_has_its_own_policy_and_the_existing_keys_keep_their_
     assert {key: rates.get(key, "3600s") for key in alerts} == {
         key: expected_rates.get(key, "3600s") for key in alerts
     }
-    assert '"${each.value.event}: ${each.value.description} ' in policy
+    assert (
+        'content = lookup(each.value, "content", "${each.value.event}: '
+        '${lookup(each.value, "description", "")} '
+    ) in policy
     assert "alert_policy_per_event" not in monitoring()
     assert "alert_policy_per_event" not in VARIABLES.read_text(encoding="utf-8")
 
@@ -496,7 +499,11 @@ def alert_labels() -> dict[str, tuple[str, str]]:
 
 
 def alert_descriptions() -> dict[str, str]:
-    return {key: alert["description"] for key, alert in alert_entries().items()}
+    return {
+        key: alert["description"]
+        for key, alert in alert_entries().items()
+        if "description" in alert
+    }
 
 
 def alert_rates() -> dict[str, str]:
@@ -613,8 +620,7 @@ def test_a_fault_mail_names_the_faults_and_is_sent_once_for_each_notice() -> Non
         assert set(labels) == set(EVENTS[alert["event"]].sample)
         assert alert["subject"].endswith("$${log.extracted_label.faults}")
     assert 'subject = lookup(each.value, "subject", null)' in policy
-    began = alert_entries()["fault_began"]["description"]
-    assert began.startswith("$${log.extracted_label.advice} ")
+    assert alert_entries()["fault_began"]["content"].startswith("$${log.extracted_label.advice}")
 
 
 def test_the_runbook_says_what_to_do_in_each_state_the_host_reports() -> None:

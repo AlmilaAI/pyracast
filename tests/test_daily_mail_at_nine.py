@@ -289,9 +289,11 @@ def test_a_failed_calculation_is_repeated_and_holds_the_email_for_minutes_at_mos
     calculation_fails_until(morning, recovers)
     morning.monkeypatch.setattr(runtime, "next_retry_at", lambda now, _attempts: now + 5 * MINUTE)
 
-    assert dispatch(morning, "08:40", "09:20", each=quiet) == [leaves]
+    assert dispatch(morning, "08:40", "09:09", each=quiet) == [leaves]
+    late = listed(check("overdue_method_jobs"), Window(at("09:11"), 5 * MINUTE))
 
     assert todays_email().forecast_kind == kind
+    assert late.exists() == (recovers == NEVER)
 
 
 def test_a_morning_without_any_calculation_left_to_repeat_leaves_at_nine(

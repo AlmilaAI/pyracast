@@ -106,7 +106,6 @@ def test_notification_filters_match_counter_boundaries_across_schedules(
         ),
         "failed": delivery(schedule, "failed", scheduled=RECENT),
         "uncertain": delivery(schedule, "uncertain"),
-        "refused_often": delivery(schedule, "retry", error="mail_not_sent", attempts=8),
         "refused": delivery(schedule, "retry", error="mail_not_sent", attempts=7),
         "forbidden": delivery(schedule, "retry", error="mail_sender_forbidden"),
         "old_failed": delivery(schedule, "failed", scheduled=RECENT - BEFORE),
@@ -145,7 +144,7 @@ def test_notification_filters_match_counter_boundaries_across_schedules(
     deleted_schedule = ReminderSchedule.objects.create(region=deleted, effective_from=NOW)
     delivery(deleted_schedule, "failed")
     names = {
-        "overdue_notifications": ("pending", "retry", "refused_often", "old_auth"),
+        "overdue_notifications": ("pending", "retry", "old_auth"),
         "failed_notifications": (
             "failed",
             "uncertain",
@@ -163,7 +162,7 @@ def test_notification_filters_match_counter_boundaries_across_schedules(
     }
     assert listed_for(issue).count() == delivery_health(NOW, LAG).counts[issue]
     assert TABLES["deliveries"]().count() == len(rows) + 25
-    assert listed_for("overdue_notifications", timedelta(minutes=6)).count() == 2
+    assert listed_for("overdue_notifications", timedelta(minutes=6)).count() == 1
 
 
 @pytest.mark.parametrize("issue", ["overdue_metering", "interrupted_metering", "failed_metering"])

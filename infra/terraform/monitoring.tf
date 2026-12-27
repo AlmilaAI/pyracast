@@ -80,7 +80,7 @@ locals {
   # existing policy (backup, runtime, host, certificate, secrets and origin_pull existed first):
   # renaming one replaces that policy. rate_limit overrides the hourly notification rate; label
   # names the line field whose values are rate-limited apart, shown in the mail as label_title.
-  # labels names several, of which `notice` numbers each mail, and subject shows them.
+  # labels names several, of which `notice` numbers each mail; content is then the whole mail.
   operations_alerts = {
     backup            = { event = "pyracast_backup_failed", description = "A database backup failed, or none was verified within 90 minutes of the last one or of a maintenance's end." }
     backup_setting    = { event = "pyracast_backup_setting_invalid", description = "daily_backups in the host configuration is neither true nor false; an hourly backup run ends failed." }
@@ -89,8 +89,8 @@ locals {
     rehearsal         = { event = "pyracast_rehearsal_unhealthy", description = "The restore rehearsal failed or none passed within eight days." }
     runtime           = { event = "pyracast_runtime_unhealthy", description = "A service stays unhealthy and the watchdog does not heal it: the heal failed, three heals within an hour were spent, or it is not restarted (heal and reason say which); or pyracast.service is stopped outside a release." }
     delivery          = { event = "pyracast_delivery_unhealthy", description = "Delivery checks have failed for twenty minutes; the line names them in checks, with their counts.", rate_limit = "14400s", label = "checks", label_title = "Checks" }
-    fault_began       = { event = "pyracast_fault_began", description = "$${log.extracted_label.advice} The console's overview shows each of these faults with its plants; one more mail tells when they are over.", rate_limit = "86400s", labels = "notice,faults,advice", subject = "Pyracast: $${log.extracted_label.faults}" }
-    fault_ended       = { event = "pyracast_fault_ended", description = "These faults are over; nothing to do.", rate_limit = "86400s", labels = "notice,faults", subject = "Pyracast, sona erdi: $${log.extracted_label.faults}" }
+    fault_began       = { event = "pyracast_fault_began", content = "$${log.extracted_label.advice}\n\nAyrıntılar konsolun genel bakış sayfasında. Süren bir arıza bitince ayrıca e-posta gelir.", rate_limit = "86400s", labels = "notice,faults,advice", subject = "Pyracast: $${log.extracted_label.faults}" }
+    fault_ended       = { event = "pyracast_fault_ended", content = "Yapmanız gereken bir şey yok.", rate_limit = "86400s", labels = "notice,faults", subject = "Pyracast, sona erdi: $${log.extracted_label.faults}" }
     steps_waiting     = { event = "pyracast_steps_waiting_for_platform_admin", description = "A customer waits for the platform administrator; the line gives the number of plants. Open Health in the console.", rate_limit = "14400s" }
     watchdog_step     = { event = "pyracast_watchdog_step_failed", description = "One watchdog check could not run; the line names the step." }
     release_blocked   = { event = "pyracast_release_blocked", description = "A release keeps the site in maintenance and the host cannot recover it by itself, or has for more than 30 minutes.", label = "recovery", label_title = "State" }
@@ -132,7 +132,7 @@ resource "google_monitoring_alert_policy" "operations" {
   documentation {
     mime_type = "text/markdown"
     subject   = lookup(each.value, "subject", null)
-    content   = "${each.value.event}: ${each.value.description} What to check first and how to recover: the event's row under Alert events in DEPLOYMENT.md. A line with test set to true is a test alert.${lookup(each.value, "label", null) == null ? "" : " ${each.value.label_title}: $${log.extracted_label.${each.value.label}}."}"
+    content   = lookup(each.value, "content", "${each.value.event}: ${lookup(each.value, "description", "")} What to check first and how to recover: the event's row under Alert events in DEPLOYMENT.md. A line with test set to true is a test alert.${lookup(each.value, "label", null) == null ? "" : " ${each.value.label_title}: $${log.extracted_label.${each.value.label}}."}")
   }
 }
 
@@ -334,7 +334,8 @@ resource "google_monitoring_alert_policy" "delivery_unreadable" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "pyracast_delivery_unreadable: the reports on forecasts and emails cannot be read, so no other fault is told until this ends. Test alerts never count. What to check first and how to recover: the event's row under Alert events in DEPLOYMENT.md."
+    subject   = "Pyracast: Arıza raporu okunamıyor"
+    content   = "Tahminlerin ve e-postaların arıza raporu 20 dakikadır okunamıyor; düzelene kadar yeni arızaları bildiremeyiz. Önce sitenin açılıp açılmadığına bakın; nedeni sunucuda `pyracast check_delivery_health` yazar."
   }
 }
 
@@ -347,7 +348,7 @@ resource "google_monitoring_alert_policy" "unhandled_errors" {
 
   # The window is the named period plus the minute the condition must hold (duration).
   conditions {
-    display_name = "An error no code expected within an hour"
+    display_name = "An error no code expected within one hour"
     condition_threshold {
       filter = join(" AND ", [
         "metric.type=\"logging.googleapis.com/user/${google_logging_metric.unhandled_errors.name}\"",
@@ -376,7 +377,8 @@ resource "google_monitoring_alert_policy" "unhandled_errors" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "A page answered with an internal error, a queue message failed or a web worker was ended. Read the ERROR lines of the containers around this time; the same error may meet the next visitor."
+    subject   = "Pyracast: Beklenmeyen hata"
+    content   = "Bir sayfa ya da arka plan işi beklenmeyen bir hatayla durdu; aynı hata yeniden çıkabilir. Nedeni, bu saatlerde kapsayıcıların ERROR satırlarında yazar."
   }
 }
 
@@ -415,7 +417,8 @@ resource "google_monitoring_alert_policy" "processor" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "The host's processor has been busy for thirty minutes, so forecasts and pages get slower. `docker stats` on the host names the container; the console's overview says when one query takes most of the database's time."
+    subject   = "Pyracast: Sunucu yarım saattir çok yoğun"
+    content   = "Sayfalar ve tahminler yavaşlayabilir. Neden tek bir sorguysa konsolun genel bakış sayfasında yazar; değilse sunucuda `docker stats` hangi kapsayıcının yoğun olduğunu gösterir."
   }
 }
 

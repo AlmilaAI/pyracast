@@ -31,6 +31,8 @@ _REGION: dict[Scope, str] = {
     "sites": "pk",
     "deliveries": "schedule__region_id",
 }
+# Listed by its emails, but the one mail account sends for every plant.
+_OF_NO_PLANT = "mail_authentication_failures"
 
 
 def observation(report: HealthReport, window: Window) -> Observation:
@@ -81,7 +83,7 @@ def _unread(report: HealthReport) -> Collection[str]:
 def _states(item: Check, window: Window) -> Iterator[State]:
     """One for each plant where the operator is mailed of it, otherwise one for them all."""
     path = _REGION.get(item.scope)
-    if item.told is Told.NOTHING or path is None:
+    if item.told is Told.NOTHING or path is None or item.key == _OF_NO_PLANT:
         yield State(item.key)
         return
     rows = listed(item, window)

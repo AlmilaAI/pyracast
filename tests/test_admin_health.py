@@ -198,7 +198,7 @@ def test_summary_prioritizes_current_action_without_hiding_other_reasons(
 def test_prepared_notification_reason_does_not_claim_the_message_was_sent() -> None:
     with override("en"):
         check = summarize_health(healthy_report(partial_forecasts=1)).checks[0]
-    assert check.label == "Forecast emails prepared with partial forecasts"
+    assert check.label == "Forecast emails with missing hours"
 
 
 @pytest.mark.parametrize(
@@ -283,13 +283,13 @@ def test_summary_orders_action_then_delay_then_review_in_presentation_order() ->
     [
         (
             "en",
-            "Message queues without a worker",
-            "Forecast or email work is waiting and nothing picks it up.",
+            "Background work is not picked up",
+            "Forecasts or emails are waiting and nothing works on them.",
         ),
         (
             "tr",
-            "\u0130\u015f\u00e7isi olmayan mesaj kuyruklar\u0131",
-            "Tahmin veya e-posta işleri bekliyor, alan yok.",
+            "Arka plan işleri ele al\u0131nm\u0131yor",
+            "Tahminler veya e-postalar bekliyor, üzerlerinde çal\u0131şan yok.",
         ),
     ],
 )

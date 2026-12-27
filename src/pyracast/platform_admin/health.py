@@ -98,8 +98,8 @@ PRESENTATION: Mapping[str, Presentation] = {
     "meter_identity_contradictions": Presentation(
         gettext_lazy("Meter settlement ID contradiction"),
         gettext_lazy(
-            "EPİAŞ reported a different settlement ID for a connected plant. "
-            "Settlement collection is paused until you verify both identities."
+            "EPİAŞ reported a different settlement ID for a plant. No settled production is "
+            "read until you check both in the console; forecasts go on."
         ),
         PLANTS,
         "action",
@@ -107,7 +107,8 @@ PRESENTATION: Mapping[str, Presentation] = {
     "tomorrow_missing": Presentation(
         gettext_lazy("Missing forecasts"),
         gettext_lazy(
-            "The morning update has not saved the next day's forecast 20 minutes after its time."
+            "Tomorrow's forecast was not saved 20 minutes after its time. Without it the daily "
+            "email leaves without a forecast. The plant list gives the reason."
         ),
         PLANTS,
         "action",
@@ -115,8 +116,8 @@ PRESENTATION: Mapping[str, Presentation] = {
     "forecasts_stopped": Presentation(
         gettext_lazy("Forecasts stopped after a change"),
         gettext_lazy(
-            "The plant had forecasts, but none since its location or meter point changed. "
-            "The list says what is missing."
+            "The plant has had no forecast since its location or meter point changed. The plant"
+            " list says what is missing."
         ),
         PLANTS,
         "action",
@@ -144,7 +145,10 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "regular_mail_not_planned": Presentation(
         gettext_lazy("Daily email not planned"),
-        gettext_lazy("The daily email was due, but none was planned."),
+        gettext_lazy(
+            "The daily email's time has passed and nothing will send it. Look at the plant and "
+            "at the dispatcher in Operations."
+        ),
         PLANTS,
         "action",
         recent=False,
@@ -172,7 +176,10 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "overdue_method_jobs": Presentation(
         gettext_lazy("Delayed morning updates"),
-        gettext_lazy("The morning forecast has not started."),
+        gettext_lazy(
+            "The morning forecast is not ready: it has not started or is being tried again. "
+            "Without it tomorrow's forecast is missing."
+        ),
         PLANTS,
         "action",
     ),
@@ -181,7 +188,9 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "failed_method_jobs": Presentation(
         gettext_lazy("Failed morning updates"),
-        gettext_lazy("The list gives the reason."),
+        gettext_lazy(
+            "The plant's new forecast could not be made. The plant list gives the reason."
+        ),
         PLANTS,
         "action",
     ),
@@ -289,17 +298,21 @@ PRESENTATION: Mapping[str, Presentation] = {
         recent=False,
     ),
     "market_refused": Presentation(
-        gettext_lazy("EPİAŞ refuses our requests"),
+        gettext_lazy("EPİAŞ does not answer or refuses us"),
         gettext_lazy(
-            "No production or plan is read until it answers again. Check the market account."
+            "No production or plan is read until it answers again; forecasts go on with what we"
+            " have. If it refused our sign-in, Market collection says so."
         ),
         MARKET,
         "action",
         recent=False,
     ),
     "overdue_market_acquisitions": Presentation(
-        gettext_lazy("Delayed shared meter collection"),
-        gettext_lazy("The shared meter checks have not started on time."),
+        gettext_lazy("Delayed production readings from EPİAŞ"),
+        gettext_lazy(
+            "The readings have not started or will not end before the morning. See Market "
+            "collection."
+        ),
         MARKET,
         "delay",
     ),
@@ -354,28 +367,33 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "overdue_notifications": Presentation(
         gettext_lazy("Delayed forecast emails"),
-        gettext_lazy("Forecast emails are late."),
+        gettext_lazy(
+            "The email's time has passed and it has not left. It is tried again by itself; "
+            "Operations shows the reason."
+        ),
         EMAILS,
         "action",
     ),
     "failed_notifications": Presentation(
-        gettext_lazy("Forecast email outcomes needing review"),
+        gettext_lazy("Forecast emails that failed or may not have arrived"),
         gettext_lazy(
-            "Review failed, unavailable or unknown outcomes. "
-            "Reconcile unknown acceptance before resending."
+            "The customer may have no email today. Before you send it again, look in the mail "
+            "account's sent folder."
         ),
         EMAILS,
         "review",
     ),
     "missed_notifications": Presentation(
-        gettext_lazy("Missed forecast email send times"),
-        gettext_lazy("Check notification worker availability and the delivery deadline."),
+        gettext_lazy("Forecast emails that were never sent"),
+        gettext_lazy(
+            "Their time ran out, so the customer got no email. Operations shows each of them."
+        ),
         EMAILS,
         "review",
     ),
     "mail_authentication_failures": Presentation(
-        gettext_lazy("Email authentication failures"),
-        gettext_lazy("The mail account refused the sign-in. Check its password."),
+        gettext_lazy("The mail account refuses us"),
+        gettext_lazy("No email leaves until its access is renewed."),
         EMAILS,
         "review",
         recent=False,
@@ -391,7 +409,10 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "overdue_outbound_mail": Presentation(
         gettext_lazy("Delayed account and invitation emails"),
-        gettext_lazy("Account and invitation emails are late."),
+        gettext_lazy(
+            "Someone may be waiting for a sign-in code or an invitation. They are tried again "
+            "by themselves."
+        ),
         OUTBOUND,
         "action",
     ),
@@ -416,22 +437,27 @@ PRESENTATION: Mapping[str, Presentation] = {
         "review",
     ),
     "unavailable_forecasts": Presentation(
-        gettext_lazy("Forecast emails prepared without saved forecasts"),
-        gettext_lazy("Open the plant; its page says why no forecast was saved."),
+        gettext_lazy("Forecast emails without a forecast"),
+        gettext_lazy(
+            "The customer got an email without the forecast. The plant's page gives the reason."
+        ),
         EMAILS,
         "review",
     ),
     "partial_forecasts": Presentation(
-        gettext_lazy("Forecast emails prepared with partial forecasts"),
-        gettext_lazy("Review saved forecast coverage; missing intervals are not zero."),
+        gettext_lazy("Forecast emails with missing hours"),
+        gettext_lazy(
+            "The customer got a forecast without some hours. The saved forecast is on the "
+            "plant's page."
+        ),
         EMAILS,
         "review",
     ),
     "unchecked_outage_notifications": Presentation(
         gettext_lazy("Forecast emails sent without checking outages"),
         gettext_lazy(
-            "The outage records could not be read, and nobody has read them since. Restore "
-            "access or repair the damaged record; the check then runs by itself."
+            "The plant's outage records could not be read, so the forecast may ignore an "
+            "outage. Open them; the check runs by itself once they can be read."
         ),
         EMAILS,
         "action",
@@ -545,7 +571,8 @@ class Machinery:
 
     label: StrPromise
     help: StrPromise
-    section: Literal["dispatch", "queues"]
+    # None where the page shows nothing more of it.
+    section: Literal["dispatch", "queues"] | None
     category: HealthCategory = "action"
 
 
@@ -564,8 +591,8 @@ MACHINERY: Mapping[str, Machinery] = {
         "queues",
     ),
     "unconsumed_queues": Machinery(
-        gettext_lazy("Message queues without a worker"),
-        gettext_lazy("Forecast or email work is waiting and nothing picks it up."),
+        gettext_lazy("Background work is not picked up"),
+        gettext_lazy("Forecasts or emails are waiting and nothing works on them."),
         "queues",
     ),
     "missing_queues": Machinery(
@@ -586,8 +613,10 @@ MACHINERY: Mapping[str, Machinery] = {
     ),
     "heavy_statement": Machinery(
         gettext_lazy("One query takes most of the database's time"),
-        gettext_lazy("Pages and forecasts may be slow."),
-        "dispatch",
+        gettext_lazy(
+            "Pages and forecasts may be slow. If it stays for hours, the query needs a repair."
+        ),
+        None,
         "review",
     ),
 }
@@ -599,6 +628,7 @@ _SECTION_LINKS = {
 
 def _machinery_checks(report: HealthReport) -> list[HealthCheck]:
     phases = [str(state.phase.label) for state in report.phases if not state.healthy]
+    operations = reverse("admin:workspace_operations")
     counts = {
         "restore_hold": int(report.restore_hold is not None),
         "broker": int(report.broker_unreachable),
@@ -614,8 +644,8 @@ def _machinery_checks(report: HealthReport) -> list[HealthCheck]:
             label=str(found.label),
             count=counts[key],
             help=f"{found.help} ({', '.join(phases)})" if key == "dispatch" else str(found.help),
-            action_url=f"{reverse('admin:workspace_operations')}#{found.section}-title",
-            action_label=str(_SECTION_LINKS[found.section]),
+            action_url=f"{operations}#{found.section}-title" if found.section else "",
+            action_label=str(_SECTION_LINKS[found.section]) if found.section else "",
             category=found.category,
             recent=False,
         )
@@ -651,8 +681,8 @@ def summarize_health(report: HealthReport) -> HealthSummary:
             if (seen := report.counts[key]) + (silent := report.silent_counts.get(key, 0))
         ),
     ]
-    rows = [replace(row, since=report.since.get(row.key)) for row in _one_market_row(checks)]
-    return titled(rows, report.checked_at)
+    dated = [replace(row, since=report.since.get(row.key)) for row in checks]
+    return titled(_one_market_row(dated), report.checked_at)
 
 
 # One fault, two sources: a shared feed's incident and a plant's own refused answer. The row
@@ -668,7 +698,8 @@ def _one_market_row(checks: list[HealthCheck]) -> list[HealthCheck]:
     # The more severe one speaks, so that a customer's fault keeps its words and its link.
     worse = min(incidents, own, key=lambda item: CATEGORY_ORDER.index(item.category))
     # The same fault is counted by both, so the larger count stands.
-    shown = replace(worse, key=incidents.key, count=max(incidents.count, own.count))
+    since = min((item.since for item in (incidents, own) if item.since), default=None)
+    shown = replace(worse, key=incidents.key, count=max(incidents.count, own.count), since=since)
     return [shown if item is incidents else item for item in checks if item is not own]
 
 

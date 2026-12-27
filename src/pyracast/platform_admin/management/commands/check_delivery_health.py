@@ -1,6 +1,6 @@
 import json
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 from typing import Any
 
@@ -18,7 +18,12 @@ from pyracast.orchestration.delivery_health import (
     read_broker,
 )
 from pyracast.orchestration.fault_observation import observation
-from pyracast.orchestration.standing_faults import Notice, Observation, record
+from pyracast.orchestration.standing_faults import (
+    Notice,
+    Observation,
+    only_report,
+    record,
+)
 from pyracast.orchestration.statement_share import measure_statements
 from pyracast.platform_admin.health import notice_texts
 
@@ -39,6 +44,18 @@ def _read(
         cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         report = delivery_health(window.now, broker=broker, window=window)
         return report, observation(report, window) if faults else None
+
+
+def _reported(lag: timedelta, *, faults: bool) -> tuple[HealthReport, list[Notice]]:
+    window = Window(timezone.now(), lag)
+    if faults:
+        with _bounded():
+            measure_statements(window.now)
+    report, seen = _read(window, read_broker(), faults=faults)
+    if seen is None:
+        return report, []
+    with _bounded():
+        return report, record(seen, window.now)
 
 
 def _printed(notice: Notice) -> dict[str, object]:
@@ -65,15 +82,11 @@ class Command(BaseCommand):
         minutes = options["max_lag_minutes"]
         if minutes < 1:
             raise CommandError("--max-lag-minutes must be positive")
-        window = Window(timezone.now(), timedelta(minutes=minutes))
-        if options["record"]:
-            with _bounded():
-                measure_statements(window.now)
-        report, seen = _read(window, read_broker(), faults=options["record"])
+        lag = timedelta(minutes=minutes)
+        with only_report() if options["record"] else nullcontext():
+            report, notices = _reported(lag, faults=options["record"])
         printed = report.as_json()
-        if seen is not None:
-            with _bounded():
-                notices = record(seen, window.now)
+        if options["record"]:
             printed["notices"] = [_printed(notice) for notice in notices]
         self.stdout.write(json.dumps(printed, sort_keys=True))
         if not report.healthy:
