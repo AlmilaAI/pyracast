@@ -742,11 +742,11 @@ def test_readiness_omits_missing_geometry_and_keeps_specific_mount_facts() -> No
         reason, weather = reasons[0], reasons[1]
         assert (reason.remedy, weather.code) == (remedy, "waiting_for_weather_data")
         assert console_reason_texts(reason)[0].startswith("No production data yet")
-    (reason,) = forecast_reasons_for_state(
+    reasons = forecast_reasons_for_state(
         replace(state, has_facts_in_cell=True, has_meter_evidence=True)
     )
-    assert reason.code == "gathering_history"
-    assert console_reason_texts(reason) == (
+    assert [reason.code for reason in reasons] == ["gathering_history"]
+    assert console_reason_texts(reasons[0]) == (
         "A forecast is made the morning after 7 days of production are in.",
     )
 
