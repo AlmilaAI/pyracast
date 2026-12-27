@@ -264,6 +264,9 @@
         font-size: 1.08rem;
     }
 }
+.lead:has([data-stage]) h1 em {
+    display: block;
+}
 .lead:has([data-stage]) header p {
     font-size: 1rem;
 }
@@ -334,6 +337,28 @@
 }
 .page:has([data-stage]) .date {
     margin-bottom: var(--space-2);
+}
+/* Three narrow columns stay a table on a phone instead of a card per row. */
+@container (width < 24rem) {
+    .page:has([data-stage]) table:not(:has(th:nth-child(4))) {
+        thead {
+            position: static;
+            clip-path: none;
+        }
+        tr {
+            display: table-row;
+        }
+        :is(th, td):not(:first-child) {
+            white-space: nowrap;
+        }
+        :is(th, td) {
+            padding: var(--space-2) var(--space-2) var(--space-2) 0;
+            border-bottom: 1px solid var(--rule);
+        }
+        td span {
+            display: none;
+        }
+    }
 }
 .lead > section:has([data-stage]) > h2 {
     position: absolute;

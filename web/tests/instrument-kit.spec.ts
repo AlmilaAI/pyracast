@@ -160,7 +160,7 @@ test("the market sample retains every local day and keeps its directions", () =>
     expect(marketHours("2026-11-01", 17, 8)).toEqual([]);
 });
 
-test("only the imbalance page downloads the market sample", async ({
+test("no page downloads the market sample before a reader asks for a day", async ({
     page,
 }) => {
     const downloads = async (path: string) => {
@@ -176,9 +176,13 @@ test("only the imbalance page downloads the market sample", async ({
         expect(bodies.length, path).toBeGreaterThan(0);
         return bodies.some((body) => body.includes("610.11,1.28"));
     };
-    for (const path of ["/tr/", "/tr/hesapla/kupst/", "/tr/rehber/kgup/"])
+    for (const path of [
+        "/tr/",
+        "/tr/hesapla/kupst/",
+        "/tr/rehber/kgup/",
+        "/tr/rehber/enerji-dengesizligi/",
+    ])
         expect(await downloads(path), path).toBe(false);
-    expect(await downloads("/tr/rehber/enerji-dengesizligi/")).toBe(true);
 });
 
 test("guide pages style the plant finder and the article links of a calculation", async ({
@@ -215,6 +219,7 @@ test("a refused copy leaves the text to take and print shows the case only on re
         window.print = () => {};
     });
     await page.goto("/tr/rehber/enerji-dengesizligi/");
+    await page.locator("summary", { hasText: "Paylaş" }).click();
     await page.getByRole("button", { name: "Özeti kopyala" }).click();
     const manual = page.getByRole("textbox", { name: "Kopyalanacak metin" });
     await expect(manual).toHaveValue(/TL/);
@@ -330,7 +335,7 @@ test.describe("a thumb over a drawing", () => {
     }) => {
         await page.goto("/tr/rehber/enerji-dengesizligi/");
         await page.waitForLoadState("networkidle");
-        const range = page.getByRole("slider", { name: "Üretimi değiştir" });
+        const range = page.getByRole("slider", { name: "Üretimi sürükleyin" });
         const cdp = await page.context().newCDPSession(page);
         async function swipe(at: number, dx: number, dy: number) {
             await range.evaluate((element) =>
