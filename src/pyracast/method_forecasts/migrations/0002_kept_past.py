@@ -35,8 +35,8 @@ class Migration(migrations.Migration):
                 (
                     "plant",
                     models.ForeignKey(
-                        db_constraint=False,
-                        on_delete=django.db.models.deletion.DO_NOTHING,
+                        db_index=False,
+                        on_delete=django.db.models.deletion.CASCADE,
                         to="plants.plant",
                     ),
                 ),
@@ -50,8 +50,6 @@ class Migration(migrations.Migration):
             },
         ),
         migrations.RunSQL(
-            "ALTER TABLE method_forecasts_keptpast SET UNLOGGED;"
-            "ALTER TABLE method_forecasts_keptpast ADD CONSTRAINT keptpast_plant_fk "
-            "FOREIGN KEY (plant_id) REFERENCES plants_plant(id) ON DELETE CASCADE"
+            "ALTER TABLE method_forecasts_keptpast SET UNLOGGED", migrations.RunSQL.noop
         ),
     ]

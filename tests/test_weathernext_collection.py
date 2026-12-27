@@ -32,7 +32,7 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.weather_centres import collection, point_history
 from pyracast.weather_centres.models import CentreRun, WeatherNextBox
 from pyracast.weather_centres.reading.child import MOST_SECONDS, ReadRun
-from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE, box_cell
+from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE, WRITTEN_LATE, box_cell
 from pyracast.weather_centres.runs import Road, Run, Source, bid_run, last_look, weathernext_runs
 from pyracast.weather_centres.values import MISSING_LIGHT, packed, unpacked
 from tests.support.method_issues import open_point_feed
@@ -160,6 +160,11 @@ def _on_the_25th(clock: str) -> datetime:
     return datetime.combine(date(2026, 12, 25), time.fromisoformat(clock), UTC)
 
 
+@pytest.fixture(autouse=True)
+def _reset_refusals() -> None:
+    collection._refusals.cache_clear()
+
+
 def test_the_run_before_the_bid_comes_from_the_files_without_the_paid_service(
     service: WeatherNextService, files: Files, at: Callable[[datetime], None]
 ) -> None:
@@ -170,15 +175,23 @@ def test_the_run_before_the_bid_comes_from_the_files_without_the_paid_service(
     files.there = True
     deliver(BID_RUN)
 
-    row = CentreRun.objects.get()
-    assert (row.starts_at, row.day, row.road, row.gap) == (
+    tomorrow_row = CentreRun.objects.get(day=DAY)
+    today_row = CentreRun.objects.get(day=DAY - timedelta(days=1))
+    assert (tomorrow_row.starts_at, tomorrow_row.day, tomorrow_row.road, tomorrow_row.gap) == (
         datetime(2026, 12, 25, tzinfo=UTC),
         DAY,
         "google",
         "",
     )
-    assert values(row) == [list(OTHER_LIGHT)]
-    assert (files.asked, service.requests) == ([BID_RUN] * 2, [])
+    assert (today_row.starts_at, today_row.day, today_row.road, today_row.gap) == (
+        datetime(2026, 12, 25, tzinfo=UTC),
+        DAY - timedelta(days=1),
+        "google",
+        "",
+    )
+    assert values(tomorrow_row) == [list(OTHER_LIGHT)]
+    assert values(today_row) == [list(OTHER_LIGHT)]
+    assert (files.asked, service.requests) == ([BID_RUN] * 3, [])
 
 
 @pytest.mark.parametrize(("clock", "road"), [("08:39", None), ("08:40", "paid")])
@@ -228,6 +241,8 @@ def test_the_bid_keeps_a_public_box_point_beside_a_refused_point(
 
     def read(*args: Any, **kwargs: Any) -> ReadRun:
         answer = files(*args, **kwargs)
+        if kwargs.get("day") is not None:
+            return answer
         cell = box_cell(39.05, 35.05)
         assert cell is not None
         values = unpacked(answer.content, BOX_SHAPE, 1)
@@ -241,8 +256,11 @@ def test_the_bid_keeps_a_public_box_point_beside_a_refused_point(
     if whole:
         assert not CentreRun.objects.exists()
     else:
-        assert CentreRun.objects.get(gap="").layout["points"] == [[41.27, 32.68]]
-        assert CentreRun.objects.get(gap="missing").layout["points"] == [[39.05, 35.05]]
+        assert CentreRun.objects.get(day=DAY, gap="").layout["points"] == [[41.27, 32.68]]
+        assert CentreRun.objects.get(day=DAY - timedelta(days=1), gap="").layout["points"] == [
+            [41.27, 32.68]
+        ]
+        assert CentreRun.objects.get(day=DAY, gap="missing").layout["points"] == [[39.05, 35.05]]
     assert service.requests == []
 
 
@@ -303,12 +321,20 @@ def test_the_run_before_the_bid_waits_for_a_point_that_the_paid_service_lacks(
 
     files.there = True
     deliver(BID_RUN)
-    row = CentreRun.objects.get()
-    assert (row.road, row.layout["points"]) == ("google", [[39.05, 35.05], [41.27, 32.68]])
+    tomorrow_row = CentreRun.objects.get(day=DAY)
+    today_row = CentreRun.objects.get(day=DAY - timedelta(days=1))
+    assert (tomorrow_row.road, tomorrow_row.layout["points"]) == (
+        "google",
+        [[39.05, 35.05], [41.27, 32.68]],
+    )
+    assert (today_row.road, today_row.layout["points"]) == (
+        "google",
+        [[39.05, 35.05], [41.27, 32.68]],
+    )
 
 
 @pytest.mark.parametrize(
-    ("clock", "road"), [("01:09", None), ("01:10", "google"), ("04:45", "google")]
+    ("clock", "road"), [("00:39", None), ("00:40", "google"), ("04:45", "google")]
 )
 def test_google_is_first_for_the_morning_forecast(
     service: WeatherNextService,
@@ -591,10 +617,11 @@ def test_runs_are_wanted_from_their_usual_hour_and_past_starts_with_dawn() -> No
         return [run for run in found if run.source == Source.WEATHERNEXT]
 
     past, _ = weathernext_runs(DAY - timedelta(days=1))
-    assert wanted(_on_the_25th("01:09")) == [EVENING_RUN, past]
-    assert wanted(_on_the_25th("01:10")) == [DAWN_RUN, EVENING_RUN, past]
-    assert wanted(_on_the_25th("07:09")) == [DAWN_RUN, past]
-    assert wanted(_on_the_25th("07:10")) == [BID_RUN, DAWN_RUN, past]
+    afternoon = Run(Source.WEATHERNEXT, datetime(2026, 12, 24, 6, tzinfo=UTC))
+    assert wanted(_on_the_25th("00:39")) == [EVENING_RUN, afternoon, past]
+    assert wanted(_on_the_25th("00:40")) == [DAWN_RUN, EVENING_RUN, afternoon, past]
+    assert wanted(_on_the_25th("06:39")) == [DAWN_RUN, past]
+    assert wanted(_on_the_25th("06:40")) == [BID_RUN, DAWN_RUN, past]
 
 
 @pytest.mark.parametrize("wrong", [None, -1, 1501, 1601, "40"])
@@ -829,6 +856,8 @@ def test_live_points_outside_the_box_use_the_paid_road(
     deliver(run)
 
     assert WeatherNextBox.objects.filter(pk=run.starts_at).exists()
+    if bid:
+        assert not CentreRun.objects.filter(day=DAY - timedelta(days=1)).exists()
     assert list(
         CentreRun.objects.filter(road="google", day=run.day).values_list(
             "layout__points", flat=True
@@ -868,3 +897,103 @@ def test_a_replaced_bid_run_is_kept_as_a_gap(
     assert CentreRun.objects.get().gap == "missing"
     deliver(BID_RUN)
     assert files.asked == [BID_RUN]
+
+
+def test_a_new_point_can_use_six_while_the_first_point_already_has_twelve(
+    files: Files, at: Callable[[datetime], None]
+) -> None:
+    at(EVENING)
+    files.there = True
+    afternoon = Run(Source.WEATHERNEXT, EVENING_RUN.starts_at - timedelta(hours=6))
+    deliver(EVENING_RUN)
+    assert set(CentreRun.objects.values_list("day", flat=True)) == {DAY, DAY - timedelta(days=1)}
+    files.asked.clear()
+    deliver(afternoon)
+    assert not files.asked
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", EVENING)
+    deliver(afternoon)
+    assert files.asked == [afternoon]
+    row = CentreRun.objects.get(starts_at=afternoon.starts_at)
+    assert row.day == DAY - timedelta(days=1)
+    assert row.layout["points"] == [[41.27, 32.68]]
+    deliver(EVENING_RUN)
+    parts = CentreRun.objects.filter(starts_at=EVENING_RUN.starts_at, part=1)
+    assert {part.day for part in parts} == {DAY, DAY - timedelta(days=1)}
+    assert all(part.layout["points"] == [[41.27, 32.68]] for part in parts)
+    files.asked.clear()
+    deliver(afternoon)
+    deliver(EVENING_RUN)
+    assert not files.asked
+
+
+def test_dawn_resumes_after_tomorrow_was_saved_and_adds_a_later_point(
+    files: Files, at: Callable[[datetime], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at(DAWN)
+    files.there = True
+    today = DAY - timedelta(days=1)
+
+    def interrupt(run: Run, road: Road, points: Any, **options: Any) -> ReadRun:
+        if options.get("day") == today:
+            raise OpenMeteoError("request_time_spent", retryable=True)
+        return files(run, road, points, **options)
+
+    with monkeypatch.context() as change:
+        change.setattr(collection, "read_apart", interrupt)
+        deliver(DAWN_RUN)
+    assert CentreRun.objects.get().day == DAY
+    others = [r.job for r in collection._wanted(DAWN, ()) if r != DAWN_RUN]
+    assert collection.next_run(DAWN, without=others) == DAWN_RUN
+    deliver(DAWN_RUN)
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    deliver(DAWN_RUN)
+    parts = CentreRun.objects.filter(day=today).order_by("part")
+    assert [row.layout["points"] for row in parts] == [[[39.05, 35.05]], [[41.27, 32.68]]]
+    assert collection.next_run(DAWN, without=others) != DAWN_RUN
+    assert files.asked == [DAWN_RUN] * 3
+
+
+@pytest.mark.parametrize("cycle", [6, 12])
+@pytest.mark.parametrize("failure", ["point", "invalid_provider_schema", "late"])
+def test_unusable_renewal_points_are_settled_for_their_own_day(
+    files: Files,
+    at: Callable[[datetime], None],
+    monkeypatch: pytest.MonkeyPatch,
+    cycle: int,
+    failure: str,
+) -> None:
+    at(EVENING)
+    files.there = True
+    run = Run(Source.WEATHERNEXT, EVENING_RUN.starts_at.replace(hour=cycle))
+    earlier = DAY - timedelta(days=1)
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", EVENING)
+    attempts = []
+
+    def incomplete(run: Run, road: Road, points: Any, **options: Any) -> ReadRun:
+        if options.get("day") == earlier:
+            attempts.append(run)
+            if failure != "point":
+                code = WRITTEN_LATE if failure == "late" else failure
+                raise OpenMeteoError(code, retryable=False)
+            if len(attempts) > 1:
+                assert points == [(41.27, 32.68)]
+                raise OpenMeteoError("invalid_provider_schema", retryable=False)
+            points = points[:1]
+        return files(run, road, points, **options)
+
+    monkeypatch.setattr(collection, "read_apart", incomplete)
+    for _ in range(2):
+        deliver(run)
+        assert not CentreRun.objects.filter(day=earlier).exclude(gap="").exists()
+    deliver(run)
+    deliver(run)
+    assert attempts == [run] * 3
+    rows = CentreRun.objects.filter(day=earlier)
+    assert rows.filter(gap="").count() == int(failure == "point")
+    gap = rows.exclude(gap="").get()
+    assert gap.layout["points"] == (
+        [[41.27, 32.68]] if failure == "point" else [[39.05, 35.05], [41.27, 32.68]]
+    )
+    assert CentreRun.objects.filter(day=DAY, gap="").count() == int(cycle == 12)
+    others = [r.job for r in collection._wanted(EVENING, ()) if r != run]
+    assert collection.next_run(EVENING, without=others) != run

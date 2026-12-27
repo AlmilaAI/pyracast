@@ -82,6 +82,20 @@ export function formatEditableDecimal(
           }).format(value);
 }
 
+export function formatMeasuredPower(
+    locale: string,
+    valueMw: number,
+    units: { scale: UnitScale; power: string },
+): string {
+    const decimals = units.scale === 1000 ? 0 : 1;
+    const text = decimalText(locale, scaleDecimalText(valueMw, units.scale), {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+        roundingMode: ENERGY_ROUNDING_MODE,
+    });
+    return `${text}${UNIT_SPACE}${units.power}`;
+}
+
 export function decimalMark(locale: string): string {
     return new Intl.NumberFormat(locale)
         .formatToParts(1.1)

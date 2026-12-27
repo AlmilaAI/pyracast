@@ -36,7 +36,8 @@ from pyracast.plants.models import (
 from pyracast.plants.present_version import holding, reserve
 from pyracast.stored_data import DamagedStoredDataError, log_fault
 
-from .assemble import canonical_json, slot_day
+from .assemble import canonical_json
+from .gate import slot_day
 from .inputs import recorded_left_out
 from .models import RetrospectiveRefusalReason, RetrospectiveUnit, UnitOutcome
 

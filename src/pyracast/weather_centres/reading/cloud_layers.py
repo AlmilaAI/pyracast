@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import numpy.typing as npt
 
+from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.cells import (
     HEIGHT_GAP_ACCEPTED_M,
     KM_PER_DEGREE,
@@ -15,6 +16,7 @@ from pyracast.openmeteo.public_store.cells import (
     Site,
     read_site,
 )
+from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.public_store.objects import StoredArray, StoreObjects, unreadable
 
 from ..runs import Run
@@ -87,14 +89,18 @@ def read_cloud_layers(
     ):
         raise unreadable()
     steps = [run.hours_to(hour) for hour in HOURS]
+    needed = steps[-1] + 1
     grid = (1, _CELLS)
     layers = [StoredArray(objects, f"{folder}/cloud_cover_{name}.om", grid) for name in LAYERS]
     for layer in layers:
-        times = layer.times()[: steps[-1] + 1]
-        if layer.reference_time() != start or not np.array_equal(
-            times, start + np.arange(steps[-1] + 1) * 3600
-        ):
+        all_times = layer.times()
+        if layer.reference_time() != start or layer.shape != (*grid, len(all_times)):
             raise unreadable()
+        times = all_times[:needed]
+        if not len(times) or not np.array_equal(times, start + np.arange(len(times)) * 3600):
+            raise unreadable()
+        if len(times) < needed:
+            raise OpenMeteoError(NOT_READY, retryable=True)
     published_at = objects.newest_change
     heights = StoredArray(objects, f"data/{_DOMAIN}/static/HSURF.om", grid)
 

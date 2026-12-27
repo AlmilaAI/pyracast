@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from time import monotonic
 
 from django.db.models import Q
@@ -24,9 +24,9 @@ from pyracast.shared_correction.centre_version import (
 from pyracast.shared_correction.old_readings import last_reading
 from pyracast.update_clock import MORNING_UTC
 
-from . import issue, kept_past, past_schedule
-from .assemble import horizons
-from .background_admission import BackgroundKind, may_claim_background
+from . import issue, kept_past
+from .background_admission import BackgroundKind, may_claim_background, may_prepare_past
+from .gate import horizons
 from .inputs import (
     Prepared,
     SharedWork,
@@ -38,11 +38,32 @@ from .inputs import (
 from .kept_past import ZONE, Candidate, members_key, storage
 from .models import KeptPast
 from .past_build import BUILD
+from .past_codec import DamagedPastError
 from .past_inputs import PastInputs
 from .past_schedule import DAY, ORDINARY, WITH_CENTRES
-from .retrospective_throttle import live_priority
 
 logger = logging.getLogger(__name__)
+# A preparation that fails or is cut off leaves the place to the other plants meanwhile.
+_RETRY_AFTER = timedelta(minutes=30)
+
+
+def _without(absent: Member, members: DayMembers) -> DayMembers:
+    return DayMembers(
+        tuple(m for m in members.ordinary if m != absent),
+        tuple(m for m in members.with_centres if m != absent),
+    )
+
+
+_WITHOUT_CENTRES = DayMembers(ORDINARY, ORDINARY)
+_WITHOUT_MET_OFFICE = DayMembers(ORDINARY, (*ORDINARY, ENSEMBLE, WEATHERNEXT))
+# The weather that a day normally has comes first, then what is left when a run stays away.
+_TODAY = (WITH_CENTRES, _without(Member.GFS, WITH_CENTRES))
+_TOMORROW = (WITH_CENTRES, _WITHOUT_MET_OFFICE, _without(Member.GFS, WITH_CENTRES))
+_DAY_AFTER = (
+    _WITHOUT_CENTRES,
+    _without(Member.GFS, _WITHOUT_CENTRES),
+    _without(Member.ICON_GLOBAL, _WITHOUT_CENTRES),
+)
 
 
 def _site(plant_id: int, now: datetime) -> WeatherSite | None:
@@ -110,11 +131,11 @@ def _ensure(candidate: Candidate, prepared: Prepared, members: DayMembers) -> No
         row
         and row.prepared_at
         and row.build == BUILD
-        and (row.inputs == candidate.fingerprint and row.selection == candidate.selection)
+        and (row.inputs == candidate.fingerprint.past and row.selection == candidate.selection)
     ):
         try:
             kept_past.restore(row, candidate.tenant)
-        except ValueError, TypeError, LookupError:
+        except DamagedPastError:
             pass
         else:
             candidate.ready = row.prepared_at
@@ -123,37 +144,29 @@ def _ensure(candidate: Candidate, prepared: Prepared, members: DayMembers) -> No
     candidate.ready = timezone.now()
 
 
-def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, DayMembers]]:
+def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple[DayMembers, ...]]]:
     with read_snapshot():
         site = _site(plant_id, now)
         if site is None:
             return []
-        ahead = horizons(site.slot, site.plant.timezone)
+        tomorrow, day_after = horizons(site.slot, site.plant.timezone)
         shared = SharedWork()
+        # After the morning a renewal reads the records of now, no longer those of the morning.
+        renewal = now if now > site.slot else None
         days = []
-        for group in (ahead, (site.slot.date(),)):
-            prepared = prepare(site, now, {}, target_days=group, shared=shared)
-            for day in group:
-                source = PastInputs(site, day, now, max(site.slot, now))
+        groups: tuple[dict[date, tuple[DayMembers, ...]], ...] = (
+            {tomorrow: _TOMORROW, day_after: _DAY_AFTER},
+            {tomorrow - DAY: _TODAY},
+        )
+        for group in groups:
+            prepared = prepare(
+                site, now, {}, target_days=tuple(group), meter_known_by=renewal, shared=shared
+            )
+            for day, members in group.items():
+                source = PastInputs(site, day, now, renewal or site.slot)
                 prepared.centre(day, OPEN_BLEND_V7)
-                members = DayMembers(ORDINARY, ORDINARY) if day == ahead[1] else WITH_CENTRES
                 days.append((Candidate.of(source, prepared), prepared, members))
         return days
-
-
-def _variants(expected: DayMembers, tomorrow: bool) -> list[DayMembers]:
-    variants = [expected]
-    if tomorrow:
-        variants.append(DayMembers(ORDINARY, (*ORDINARY, ENSEMBLE, WEATHERNEXT)))
-    missing = (Member.GFS,) if expected == WITH_CENTRES else (Member.GFS, Member.ICON_GLOBAL)
-    for absent in missing:
-        variants.append(
-            DayMembers(
-                tuple(m for m in ORDINARY if m != absent),
-                tuple(m for m in expected.with_centres if m != absent),
-            )
-        )
-    return variants
 
 
 def prepare_plant(plant_id: int, now: datetime) -> bool:
@@ -162,8 +175,8 @@ def prepare_plant(plant_id: int, now: datetime) -> bool:
     for candidate, prepared, members in _read(plant_id, now):
         source = candidate.source
         morning = source.site.slot.date()
-        for variant in _variants(members, source.day == morning + DAY):
-            if not past_schedule.available(timezone.now()) or live_priority(timezone.now()):
+        for variant in members:
+            if not may_prepare_past(timezone.now()):
                 return False
             _ensure(candidate, prepared, variant)
         logger.info(
@@ -173,15 +186,17 @@ def prepare_plant(plant_id: int, now: datetime) -> bool:
             source.day,
             monotonic() - start,
         )
-        if judge and _judge(candidate, prepared):
+        if not judge:
+            continue
+        if not may_prepare_past(timezone.now()):
+            return False
+        if _judge(candidate, prepared):
             kept_past.approve(plant_id)
             judge = False
     return True
 
 
 def _claim(pk: int, now: datetime) -> KeptPast | None:
-    if not past_schedule.available(now) or live_priority(now):
-        return None
     with storage():
         if not try_admission_lock() or not may_claim_background(now, BackgroundKind.KEPT_PAST, pk):
             return None
@@ -197,30 +212,47 @@ def _claim(pk: int, now: datetime) -> KeptPast | None:
         )
         if row:
             row.lease_expires_at = now + LEASE
-            row.save(update_fields=["lease_expires_at"])
+            row.due_at = now + _RETRY_AFTER
+            row.save(update_fields=["lease_expires_at", "due_at"])
         return row
+
+
+def _release(claimed: KeptPast) -> None:
+    with storage():
+        KeptPast.objects.filter(pk=claimed.pk, lease_expires_at=claimed.lease_expires_at).update(
+            lease_expires_at=None, dispatched_at=None
+        )
+
+
+def _due_again(claimed: KeptPast, due_at: datetime | None) -> None:
+    """Unless a change since the claim has asked for the plant anew."""
+    with storage():
+        KeptPast.objects.filter(pk=claimed.pk, due_at=claimed.due_at).update(due_at=due_at)
+
+
+def _prepare_claimed(claimed: KeptPast, now: datetime) -> None:
+    try:
+        done = prepare_plant(claimed.plant_id, now)
+    except WithheldError as reason:
+        done = True
+        logger.info(
+            "past_withheld morning=%s plant=%s reason=%s",
+            now.astimezone(ZONE).date(),
+            claimed.plant_id,
+            reason,
+        )
+    _due_again(claimed, None if done else now)
 
 
 def deliver_past(pk: int) -> None:
     now = timezone.now()
     try:
-        row = _claim(pk, now)
-        if not row:
+        claimed = _claim(pk, now)
+        if not claimed:
             return
         try:
-            done = prepare_plant(row.plant_id, now)
-        except WithheldError as reason:
-            done = True
-            logger.info(
-                "past_withheld morning=%s plant=%s reason=%s",
-                now.astimezone(ZONE).date(),
-                row.plant_id,
-                reason,
-            )
-        with storage():
-            owned = KeptPast.objects.filter(pk=pk, lease_expires_at=row.lease_expires_at)
-            if done:
-                owned.filter(due_at=row.due_at).update(due_at=None)
-            owned.update(lease_expires_at=None, dispatched_at=None)
+            _prepare_claimed(claimed, now)
+        finally:
+            _release(claimed)
     except Exception as error:
         logger.warning("past_unavailable row=%s reason=%s", pk, type(error).__name__)

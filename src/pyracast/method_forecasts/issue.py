@@ -46,9 +46,10 @@ from pyracast.shared_correction.version import (
 )
 from pyracast.solar import daylight_window, forecast_cutoff
 
-from .assemble import HistoryCoverageRefusal, HistoryThresholds, horizons, slot_day
+from .assemble import HistoryCoverageRefusal, HistoryThresholds
 from .calculation import Calculation, recorded_calculation
 from .computed_day import ComputedDay, RefusedDay
+from .gate import horizons, slot_day
 from .inputs import Prepared, WeatherSite
 from .payloads import day_diagnostics, figures
 
@@ -94,11 +95,15 @@ def served_after(calculation: Calculation) -> tuple[Calculation, ...]:
     return SERVED[SERVED.index(served) + 1 :] if served in SERVED else SERVED
 
 
-def _refused_above_level(day: DayForecast) -> ComputedDay:
+def stands_above_level(day: DayForecast) -> bool:
     known = day.diagnostics
-    if day.status != "issued" or not isinstance(known, BaseDiagnostics) or not known.is_above_level:
+    return day.status == "issued" and isinstance(known, BaseDiagnostics) and known.is_above_level
+
+
+def _refused_above_level(day: DayForecast) -> ComputedDay:
+    if not stands_above_level(day):
         return day
-    return RefusedDay(day.day, day.members_used, known)
+    return RefusedDay(day.day, day.members_used, day.diagnostics)
 
 
 def refused_by_level(output: MethodOutput) -> tuple[ComputedDay, ...]:

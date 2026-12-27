@@ -31,7 +31,7 @@ const kupstRaw = readFileSync(
     "utf8",
 );
 const ruleData = loadRuleDataFrom(repoContentDir);
-const checkDay = "2026-12-26";
+const checkDay = "2026-12-27";
 
 function makeTempReleaseRoot(): string {
     const root = mkdtempSync(path.join(os.tmpdir(), "pyracast-compile-"));
@@ -95,6 +95,35 @@ await test("validator catches rule, date, link, tag, attribute and multiline err
                     s.replace('updated: "2026-12-27"', 'updated: "2026-02-30"'),
                 "invalid-date",
                 lineOf('updated: "2026-12-27"'),
+            ],
+            [
+                "future updated",
+                (s) =>
+                    s.replace('updated: "2026-12-27"', 'updated: "2027-01-05"'),
+                "future-date",
+                lineOf('updated: "2026-12-27"'),
+            ],
+            [
+                "future published",
+                (s) =>
+                    s
+                        .replace(
+                            'published: "2026-12-25"',
+                            'published: "2027-01-05"',
+                        )
+                        .replace(
+                            'updated: "2026-12-27"',
+                            'updated: "2027-01-05"',
+                        ),
+                "future-date",
+                lineOf('published: "2026-12-25"'),
+            ],
+            [
+                "future checked",
+                (s) =>
+                    s.replace('checked: "2026-12-27"', 'checked: "2027-01-05"'),
+                "future-date",
+                lineOf('checked: "2026-12-27"'),
             ],
             [
                 "unknown tag",

@@ -376,7 +376,7 @@ def test_one_past_answers_changes_to_the_days_power_and_weather() -> None:
 
 
 def test_stored_past_binds_the_inputs_and_reproduces_every_hour() -> None:
-    from pyracast.method_forecasts.past_codec import decode, encode
+    from pyracast.method_forecasts.past_codec import DamagedPastError, decode, encode
 
     past, at_issue = _past_and_issue()
     plant = _record(14).inputs.plant
@@ -384,7 +384,7 @@ def test_stored_past_binds_the_inputs_and_reproduces_every_hour() -> None:
     body = encode(past, key)
     restored = decode(body, key)
     assert apply_day(restored, at_issue, plant) == apply_day(past, at_issue, plant)
-    with pytest.raises(ValueError, match="Invalid past"):
+    with pytest.raises(DamagedPastError):
         decode(body, b"other selection")
-    with pytest.raises(ValueError, match="Invalid past"):
+    with pytest.raises(DamagedPastError):
         decode(body[:-1], key)

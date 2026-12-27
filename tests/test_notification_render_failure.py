@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from django.conf import settings
@@ -707,10 +708,12 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
     db_delivery = NotificationDelivery.objects.get(pk=db_delivery_id)
     db_failures = [OperationalError("Database unavailable during open-loss lookup.")]
 
-    def fail_db_once(plant_id: int, known_at: datetime, tz_name: str) -> tuple[OpenLossPrompt, ...]:
+    def fail_db_once(
+        plant_id: int, known_at: datetime, tz_name: str, **read_before: Any
+    ) -> tuple[OpenLossPrompt, ...]:
         if db_failures:
             raise db_failures.pop()
-        return open_loss_prompts_known_at(plant_id, known_at, tz_name)
+        return open_loss_prompts_known_at(plant_id, known_at, tz_name, **read_before)
 
     monkeypatch.setattr(
         "pyracast.notifications.report_data.open_loss_prompts_known_at", fail_db_once

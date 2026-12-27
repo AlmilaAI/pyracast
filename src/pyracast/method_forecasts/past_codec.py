@@ -81,7 +81,18 @@ def encode(past: DayPast, key: bytes) -> bytes:
     return sha256(key + body).digest() + body
 
 
+class DamagedPastError(ValueError):
+    pass
+
+
 def decode(data: bytes, key: bytes) -> DayPast:
+    try:
+        return _decode(data, key)
+    except (ValueError, TypeError, LookupError, struct.error, zlib.error) as error:
+        raise DamagedPastError("damaged") from error
+
+
+def _decode(data: bytes, key: bytes) -> DayPast:
     checksum, body = data[:32], data[32:]
     if len(data) > 2 * _LIMIT or sha256(key + body).digest() != checksum:
         raise ValueError("Invalid past")

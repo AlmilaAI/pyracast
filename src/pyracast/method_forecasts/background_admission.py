@@ -326,6 +326,16 @@ def ready_forecast_updates(
     )
 
 
+def may_prepare_past(now: datetime) -> bool:
+    forward = ForecastUpdateLane.FORWARD
+    return (
+        past_schedule.available(now)
+        and not live_priority(now, market=False)
+        and not forecast_updates_in_flight(now, forward).exists()
+        and not ready_forecast_updates(now, forward).exists()
+    )
+
+
 def ordinary_background_due(now: datetime) -> bool:
     return (
         ready_production_imports(now).filter(plant__region__tenant__is_internal=False).exists()
@@ -357,7 +367,7 @@ def may_claim_background(
     if kind in (BackgroundKind.WEATHER, BackgroundKind.PRODUCTION):
         return True
     if kind == BackgroundKind.KEPT_PAST:
-        return past_schedule.available(now)
+        return may_prepare_past(now)
     if kind == BackgroundKind.PAST_DAY:
         internal = RetrospectiveUnit.objects.filter(
             pk=job_id, request__plant__region__tenant__is_internal=True

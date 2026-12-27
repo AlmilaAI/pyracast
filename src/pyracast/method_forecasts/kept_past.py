@@ -33,16 +33,16 @@ from pyracast.shared_correction.centre_version import (
     apply_day,
 )
 from pyracast.shared_correction.old_readings import at_age, last_reading
-from pyracast.shared_correction.version import BaseDiagnostics
 from pyracast.update_clock import is_morning
 
 from . import issue, past_codec
-from .assemble import history_digest, horizons, meter_digest
+from .assemble import history_digest, meter_digest
 from .calculation import Calculation
+from .gate import horizons
 from .inputs import DayCalculations, Prepared, WeatherSite
 from .models import KeptPast
 from .past_build import BUILD
-from .past_inputs import PastInputs
+from .past_inputs import Fingerprint, PastInputs
 
 logger = logging.getLogger(__name__)
 _JUDGED = "past:" + BUILD.hex()[:48]
@@ -57,6 +57,10 @@ def _reason(error: Exception) -> str:
     return {"55P03": "locked", "42501": "denied", "42P01": "missing_table", "57014": "timeout"}.get(
         state, type(error).__name__
     )
+
+
+def _morning(slot: datetime) -> date:
+    return slot.astimezone(ZONE).date()
 
 
 def enabled() -> bool:
@@ -210,7 +214,7 @@ def restore(row: KeptPast, tenant: int) -> DayPast:
 @dataclass
 class Candidate:
     source: PastInputs
-    fingerprint: bytes
+    fingerprint: Fingerprint
     selection: bytes
     tenant: int
     reason: str = "missing"
@@ -244,7 +248,7 @@ class Candidate:
             prepared_at=timezone.now(),
             last_read=last,
             build=BUILD,
-            inputs=self.fingerprint,
+            inputs=self.fingerprint.past,
             selection=self.selection,
         )
         row.body = past_codec.encode(past, _key(row, self.tenant))
@@ -263,22 +267,30 @@ class Candidate:
             choices = self.rows().filter(prepared_at__isnull=False)
             if expected:
                 choices = choices.filter(members=members_key(expected))
-            rows = list(choices.order_by("-prepared_at")[:8])
-            if expected and not rows and self.rows().filter(prepared_at__isnull=False).exists():
-                self.reason = "different_weather_models"
+            # The preparation begins with the weather models that a day normally has.
+            rows = list(
+                choices.filter(
+                    build=BUILD, inputs=self.fingerprint.past, selection=self.selection
+                ).order_by("prepared_at")
+            )
+            if not rows:
+                self.reason = self._why_none(choices)
         for row in rows:
-            if row.build != BUILD:
-                self.reason = "build"
-            elif row.inputs != self.fingerprint:
-                self.reason = "inputs"
-            elif row.selection != self.selection:
-                self.reason = "selection"
-            else:
-                try:
-                    return self._apply(row, prepared)
-                except WithheldError as error:
-                    self.reason = str(error)
+            try:
+                return self._apply(row, prepared)
+            except (WithheldError, past_codec.DamagedPastError) as error:
+                self.reason = str(error)
         return None
+
+    def _why_none(self, choices: QuerySet[KeptPast]) -> str:
+        newest = choices.order_by("-prepared_at").values_list("build", "inputs").first()
+        if newest is None:
+            others = self.rows().filter(prepared_at__isnull=False)
+            return "different_weather_models" if others.exists() else "missing"
+        build, inputs = newest
+        if build != BUILD:
+            return "build"
+        return "inputs" if inputs != self.fingerprint.past else "selection"
 
     def _apply(self, row: KeptPast, prepared: Prepared) -> tuple[Calculation, DayForecast]:
         past = restore(row, self.tenant)
@@ -310,7 +322,7 @@ class Candidate:
         if not weather.runs:
             raise WithheldError("no_target_weather")
         result = apply_day(past, weather, data.plant, prepared.inverter_ac)
-        if result.status != "issued" or cast(BaseDiagnostics, result.diagnostics).is_above_level:
+        if result.status != "issued" or issue.stands_above_level(result):
             raise WithheldError("full_record_required")
         self.reason = "ready"
         self.ready = row.prepared_at
@@ -354,7 +366,7 @@ class Trial:
     def _miss(self, site: WeatherSite, day: date, reason: str) -> None:
         logger.info(
             "past_issue morning=%s plant=%s day=%s call=%s state=%s comparison=miss",
-            site.slot.date(),
+            _morning(site.slot),
             site.facts.plant_id,
             day,
             self._call(site.slot),
@@ -425,7 +437,7 @@ class Trial:
         logger.info(
             "past_issue morning=%s plant=%s day=%s call=%s state=%s ready_at=%s "
             "comparison=%s apply_s=%.4f full_group_s=%.4f",
-            prepared.inputs.slot_at.date(),
+            _morning(prepared.inputs.slot_at),
             candidate.plant,
             past.day,
             self._call(prepared.inputs.slot_at),
@@ -437,6 +449,10 @@ class Trial:
         )
 
     def verify(self) -> None:
+        if settings.PYRACAST_KEPT_PAST != "on":
+            # Nothing kept is published, and the caller holds the job's lock.
+            self.candidates.clear()
+            return
         valid = True
         for candidate in self.candidates.values():
             if candidate.used is None:
@@ -451,13 +467,13 @@ class Trial:
             slot = candidate.source.site.slot
             logger.warning(
                 "past_changed morning=%s plant=%s day=%s call=%s reason=%s",
-                slot.date(),
+                _morning(slot),
                 candidate.plant,
                 candidate.source.day,
                 self._call(slot),
                 reason,
             )
         self.candidates.clear()
-        if not valid and settings.PYRACAST_KEPT_PAST == "on":
+        if not valid:
             self.full_only = True
             raise PastChangedError

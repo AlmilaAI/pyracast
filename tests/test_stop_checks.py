@@ -610,14 +610,17 @@ def test_a_loss_of_some_units_stays_open_beside_the_ended_stop(site: Site) -> No
 
 
 @pytest.mark.parametrize("effect", ["reduced_capacity", "unknown"])
-def test_only_a_full_stop_is_compared_with_the_readings(site: Site, effect: str) -> None:
+def test_only_a_full_stop_is_ended_by_the_readings(site: Site, effect: str) -> None:
     midnight = local_day_bounds(MONDAY, site.zone)[0]
     site.clock(site.at(MONDAY, 9))
     panels = 60 if effect == "reduced_capacity" else None
     row = record_outage(site.system, site.plant, midnight, None, effect, panels_mw=panels)
     site.clock(site.at(WEDNESDAY, 9))
     site.measure(TUESDAY, day_hours(9, 16, PRODUCING_MWH))
-    assert site.next_check() is None
+    if effect == "unknown":
+        assert site.next_check() is None
+    else:
+        assert site.next_check() is not None
     site.check()
     assert_open(row)
 

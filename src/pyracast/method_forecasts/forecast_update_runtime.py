@@ -725,7 +725,10 @@ def _recalculate(
         if (stored := valid[row.pk]) is not None
     }
     trial = kept_past.Trial(full_only=True)
-    if changed and max(row.target_date for row in changed) >= known_at.date():
+    if (
+        changed
+        and max(row.target_date for row in changed) >= known_at.astimezone(kept_past.ZONE).date()
+    ):
         prepared = trial.begin(call.site, prepared, known_at)
     computed = _computed_days(changed, prepared)
     trial.finish(prepared, time.monotonic() - started)

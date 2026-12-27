@@ -31,7 +31,12 @@ from pyracast.change_requests.models import ChangeRequest, IncidentChange, Produ
 from pyracast.change_requests.operations import submit_incident, submit_production
 from pyracast.change_requests.serializers import IncidentRequestInput
 from pyracast.incidents.api import IncidentInput, StillOpenInput
-from pyracast.incidents.models import OutageCandidate, PlantIncident, StopDecision
+from pyracast.incidents.models import (
+    OutageCandidate,
+    PartialLossContradiction,
+    PlantIncident,
+    StopDecision,
+)
 from pyracast.incidents.operations import record_open_loss_answer, save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import (
@@ -1022,6 +1027,21 @@ def _stop_decision(monkeypatch: pytest.MonkeyPatch) -> models.Model:
     )
 
 
+def _partial_loss_contradiction(monkeypatch: pytest.MonkeyPatch) -> models.Model:
+    incident = _plant_incident(monkeypatch)
+    assert isinstance(incident, PlantIncident)
+    return PartialLossContradiction.objects.create(
+        plant=incident.plant,
+        incident=incident,
+        revision=incident.revisions.get(revision=incident.revision),
+        starts_at=NOW - timedelta(hours=2),
+        ends_at=NOW,
+        peak_mw=9.8,
+        remaining_cap_mw=6.78,
+        detected_at=NOW,
+    )
+
+
 STORED_VOCABULARIES = (
     StoredVocabulary(MeterCollection, "source_kind", _feed, published=False),
     StoredVocabulary(MeterCollection, "status", _feed, published=False),
@@ -1196,6 +1216,12 @@ STORED_VOCABULARIES = (
     StoredVocabulary(OutageCandidate, "priority", _outage_candidate),
     StoredVocabulary(OutageCandidate, "review_status", _outage_candidate),
     StoredVocabulary(StopDecision, "verdict", _stop_decision, published=False),
+    StoredVocabulary(
+        PartialLossContradiction,
+        "resolution",
+        _partial_loss_contradiction,
+        published=False,
+    ),
     StoredVocabulary(ReminderSchedule, "language", _reminder_schedule),
     StoredVocabulary(ReminderSchedule, "updates", _reminder_schedule),
     StoredVocabulary(ReminderRecipient, "role", _reminder_recipient),

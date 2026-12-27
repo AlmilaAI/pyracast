@@ -1,8 +1,9 @@
 # Delivery health
 
-Internal workspaces count separately except shared spending and personal mail.
-`customers_only` alarms cover plants visible outside Pyracast. Others appear under
-`silent` for console review. Stalled work counts every plant.
+Internal workspaces are counted apart from ordinary alarms; shared spending and personal mail stay visible.
+Checks marked `customers_only` alarm only for plants that somebody outside Pyracast sees: a standing alarm
+of another plant would hide a customer's. The others are counted under `silent`, for review in the console.
+Checks of work that stands still count every plant.
 
 One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog,
 `check_delivery_health` and the read-only console ([platform-console.md](platform-console.md)).
@@ -45,8 +46,6 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 - A forward forecast update that spent its attempts is retried hourly while its day is ahead and counts in
   `failed_forecast_updates` alone: a new try never clears it, only success, a changed target, a refusal, the
   day's end or the plant's removal.
-- `past_difference` stops reuse for every plant until the recorded discrepancy is resolved.
-  Inspect `past_difference` in the worker and background logs for the first differing field.
 - `forecast_version_failed` stands while a plant's newest forecast of a day ahead names a version that failed
   before its own (`pyracast.plants.models.FAILED_VERSIONS`); a newer forecast without one or the day's end
   clears it. A withheld day raises nothing. `forecast_version_broken` alarms once a version has failed for a

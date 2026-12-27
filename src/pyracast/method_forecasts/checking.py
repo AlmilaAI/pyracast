@@ -8,9 +8,9 @@ from pyracast.plants.measurements import meter_configurations_at, select_configu
 from pyracast.plants.models import MethodIssue, MethodIssueStatus, PlantConfiguration
 from pyracast.update_clock import catch_up_checks, check_deadline, grid_passed, window_checks
 
-from .assemble import daylight_starts, horizons, hours_on, slot_day
+from .assemble import daylight_starts, hours_on
 from .fetching import COMPLETE, LATE, SETTLED, RunCheck, RunOutcome
-from .gate import DAY, gate_run
+from .gate import DAY, gate_run, horizons, slot_day
 from .inputs import WeatherSite
 from .issue import day_cutoff
 from .models import SlotPhase

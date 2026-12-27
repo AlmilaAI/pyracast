@@ -11,7 +11,7 @@ from pyracast.forecast_method.contract import Member
 from pyracast.plants.morning_work import issuable_plant
 from pyracast.shared_correction.centre_base import ENSEMBLE, MET_OFFICE, WEATHERNEXT
 from pyracast.shared_correction.centre_version import DayMembers
-from pyracast.update_clock import in_morning_protection
+from pyracast.update_clock import in_bid_closing_quiet, in_morning_protection
 
 from .kept_past import FULL_LOOKS, ZONE, enabled, members_key, storage
 from .models import KeptPast
@@ -160,4 +160,6 @@ def waiting(now: datetime) -> QuerySet[KeptPast]:
 
 
 def available(now: datetime) -> bool:
-    return enabled() and not in_morning_protection(now, LEASE)
+    return (
+        enabled() and not in_morning_protection(now, LEASE) and not in_bid_closing_quiet(now, LEASE)
+    )

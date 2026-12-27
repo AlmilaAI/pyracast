@@ -240,8 +240,8 @@ class RetrospectiveUnit(models.Model):
 
 
 class KeptPast(models.Model):
-    # The database cascades even for plant deletions by a previous release.
-    plant = models.ForeignKey("plants.Plant", on_delete=models.DO_NOTHING, db_constraint=False)
+    # The unique constraint begins with the plant and serves as its index.
+    plant = models.ForeignKey("plants.Plant", on_delete=models.CASCADE, db_index=False)
     target_date = models.DateField()
     members = models.BinaryField()
     prepared_at = models.DateTimeField(null=True)

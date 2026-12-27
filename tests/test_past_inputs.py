@@ -1,20 +1,30 @@
+import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import timedelta
+from pathlib import Path
+from types import FrameType
 
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+import pyracast
+from pyracast import slow_statements
 from pyracast.forecast_method.contract import Member
+from pyracast.incidents.models import StopDecision, StopVerdict
 from pyracast.method_forecasts import inputs, issue
 from pyracast.method_forecasts.gate import gate_run
+from pyracast.method_forecasts.past_build import BUILD, calculation_build, calculation_files
 from pyracast.method_forecasts.past_inputs import PastInputs
 from pyracast.method_forecasts.runtime import plant_facts
 from pyracast.openmeteo.access import Mode
+from pyracast.plants.models import PlantEvent, PlantEventAction
 from tests.support.centre_weather import keep_history
 from tests.support.meter_periods import job_for, meter_source, snapshot_of
 from tests.support.method_issues import capacity_of
-from tests.support.morning import REFERENCE, TOMORROW, Morning, hold_run
+from tests.support.morning import REFERENCE, TODAY, TOMORROW, Morning, hold_run
 from tests.support.morning import morning as morning
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -46,6 +56,77 @@ def _columns(reads: CaptureQueriesContext) -> set[tuple[str, str]]:
     return result
 
 
+@contextmanager
+def _modules_run() -> Iterator[set[Path]]:
+    """The files of the product whose functions are called."""
+    names: set[str] = set()
+
+    def note(frame: FrameType, *_: object) -> None:
+        names.add(frame.f_code.co_filename)
+
+    paths: set[Path] = set()
+    before = sys.getprofile()
+    sys.setprofile(note)
+    try:
+        yield paths
+    finally:
+        sys.setprofile(before)
+        product = Path(pyracast.__file__).parent
+        paths.update(Path(name) for name in names if Path(name).is_relative_to(product))
+
+
+def _site(morning: Morning) -> inputs.WeatherSite:
+    return inputs.WeatherSite(
+        plant_facts(morning.plant.region, morning.facts),
+        morning.facts,
+        capacity_of(morning.plant),
+        REFERENCE,
+        Mode.PAID,
+        "net_export",
+    )
+
+
+def _stop_judged_later(morning: Morning) -> None:
+    StopDecision.objects.create(
+        plant=morning.plant,
+        starts_at=REFERENCE - timedelta(days=3),
+        ends_at=REFERENCE - timedelta(days=3) + timedelta(hours=2),
+        still_standing=False,
+        verdict=StopVerdict.PRICE,
+        evidence={"proven": []},
+        engine_version="1",
+        decided_at=REFERENCE + timedelta(minutes=5),
+    )
+
+
+def _market_connection_ended_later(morning: Morning) -> None:
+    event = PlantEvent.objects.create(
+        plant=morning.plant, action=PlantEventAction.EPIAS_DISCONNECTED
+    )
+    PlantEvent.objects.filter(pk=event.pk).update(created_at=REFERENCE + timedelta(minutes=5))
+
+
+def _newer_reading(morning: Morning) -> None:
+    morning.meter_day(TODAY - timedelta(days=1))
+
+
+@pytest.mark.parametrize(
+    "change", [_stop_judged_later, _market_connection_ended_later, _newer_reading]
+)
+def test_what_the_calculation_reads_past_its_moment_stops_the_publication(
+    morning: Morning, change: Callable[[Morning], None]
+) -> None:
+    cutoff = REFERENCE + timedelta(minutes=1)
+    question = PastInputs(_site(morning), TODAY, cutoff, cutoff)
+    before = question.fingerprint()
+    assert question.fingerprint() == before
+    change(morning)
+    after = question.fingerprint()
+    assert after != before
+    # A reading after the last one learnt from leaves the kept past as it is.
+    assert (after.past == before.past) == (change is _newer_reading)
+
+
 def test_one_question_covers_the_columns_read_to_make_the_forecast(morning: Morning) -> None:
     morning.hold_previous()
     for member in Member:
@@ -53,14 +134,7 @@ def test_one_question_covers_the_columns_read_to_make_the_forecast(morning: Morn
     morning.monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
     morning.meter_day(TOMORROW - timedelta(days=2))
     plant = morning.plant
-    site = inputs.WeatherSite(
-        plant_facts(plant.region, morning.facts),
-        morning.facts,
-        capacity_of(plant),
-        REFERENCE,
-        Mode.PAID,
-        "net_export",
-    )
+    site = _site(morning)
     configuration = plant.current_configuration
     assert configuration is not None
     previous = TOMORROW - timedelta(days=3)
@@ -68,7 +142,7 @@ def test_one_question_covers_the_columns_read_to_make_the_forecast(morning: Morn
     job = job_for(source, configuration, "realtime_generation", previous, REFERENCE)
     snapshot_of(job, previous, REFERENCE)
     keep_history(site.plant.site, previous, TOMORROW)
-    with CaptureQueriesContext(connection) as full:
+    with CaptureQueriesContext(connection) as full, _modules_run() as run:
         inputs.latest_site_facts(plant.pk, plant.region, as_of=REFERENCE)
         inputs.history_refusal(site, (TOMORROW,), issue.HISTORY_THRESHOLDS, as_of=REFERENCE)
         prepared = inputs.prepare(site, REFERENCE, {})
@@ -82,24 +156,25 @@ def test_one_question_covers_the_columns_read_to_make_the_forecast(morning: Morn
     assert ("metering_epiassnapshot", "readings") in needed
     assert ("weather_centres_centrerun", "content") in needed
     assert not needed - _columns(question)
+    assert any(path.name == "repaired_base.py" for path in run)
+    only_measures = Path(slow_statements.__file__)
+    assert run - calculation_files() == {only_measures}
 
 
+@pytest.mark.parametrize(
+    ("touched", "same"), [("navigation.py", True), ("repaired_base.py", False)]
+)
 def test_a_change_to_the_calculation_alone_changes_the_build(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, touched: str, *, same: bool
 ) -> None:
-    from pathlib import Path
-
-    from pyracast.method_forecasts.past_build import BUILD, calculation_build
-
     read = Path.read_bytes
 
     def changed(path: Path) -> bytes:
-        return read(path) + (b"\n" if path.name == "repaired_base.py" else b"")
+        return read(path) + (b"\n" if path.name == touched else b"")
 
     assert BUILD
-    assert calculation_build() == BUILD
     monkeypatch.setattr(Path, "read_bytes", changed)
-    assert calculation_build() != BUILD
+    assert (calculation_build() == BUILD) == same
 
 
 def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(morning: Morning) -> None:
@@ -129,25 +204,16 @@ def test_a_replacement_under_the_same_identity_is_refused_before_publication(
 ) -> None:
     from pyracast.method_forecasts import kept_past
     from pyracast.method_forecasts.models import KeptPast
-    from pyracast.method_forecasts.past_build import BUILD
 
     plant = morning.plant
-    site = inputs.WeatherSite(
-        plant_facts(plant.region, morning.facts),
-        morning.facts,
-        capacity_of(plant),
-        REFERENCE,
-        Mode.PAID,
-        "net_export",
-    )
-    source = PastInputs(site, TOMORROW, REFERENCE, REFERENCE)
+    source = PastInputs(_site(morning), TOMORROW, REFERENCE, REFERENCE)
     fingerprint = source.fingerprint()
     row = KeptPast.objects.create(
         plant=plant,
         target_date=TOMORROW,
         prepared_at=REFERENCE,
         members=b"members",
-        inputs=fingerprint,
+        inputs=fingerprint.past,
         selection=b"selected",
         build=BUILD,
         body=b"original",

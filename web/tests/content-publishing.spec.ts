@@ -6,6 +6,7 @@ import {
     existsSync,
     mkdirSync,
     mkdtempSync,
+    readdirSync,
     readFileSync,
     rmSync,
     symlinkSync,
@@ -26,7 +27,7 @@ import { gzipBytes } from "../testing/bundle-budget";
 import budget from "../bundle-budget.json";
 
 const repoContentDir = defaultContentRoot();
-const checkDay = "2026-12-26";
+const checkDay = "2026-12-27";
 
 function makeTempReleaseRoot(articles?: Record<string, string>): string {
     const root = mkdtempSync(path.join(os.tmpdir(), "pyracast-content-"));
@@ -377,15 +378,23 @@ test("expired rule renders marked notice, and a newer review reaches the guide, 
         path.join(v1, "TR", "tr", "sure-dolmus.md"),
         `---\ntitle: "Eski oran {rule:demo.expiredRate}"\ndescription: "Süresi dolmuş kural testi {rule:demo.expiredRate}."\nmarket: TR\nlanguage: tr\npublished: "2026-11-01"\nupdated: "2026-11-01"\nchecked: "2026-11-01"\nsources:\n  - deviationDecision\nexamples:\n  hour: {kind: kupst, plant: storage, plan: 10, actual: 8, ptf: 600, smf: 400}\n---\n\nBu kural {rule:demo.expiredRate} olarak uygulanıyordu.\n\n## Örnek bölüm {% #ornek role="exercise" %}\n\nBu bölümde hesaplayıcı olmadan başlık görünmelidir.\n\n{% chart name="plan.window" /%}\n\n{% chart name="kupst.hour" /%}\n\n{% source rule="demo.expiredRate" /%}\n`,
     );
-    // Its dated example could not be published with a rule that ends before it.
-    const dated = path.join(v1, "TR", "tr", "enerji-dengesizligi.md");
-    writeFileSync(
-        dated,
-        readFileSync(dated, "utf8").replace(
-            /^.*\{example:.*$/m,
-            "Enerji dengesizliği saat saat hesaplanır.",
-        ),
-    );
+    // Adapt copied guides so the bundle can be published on the historical build day.
+    const trDir = path.join(v1, "TR", "tr");
+    for (const name of readdirSync(trDir)) {
+        if (!name.endsWith(".md")) continue;
+        const filePath = path.join(trDir, name);
+        let text = readFileSync(filePath, "utf8").replaceAll(
+            /^(published|updated|checked): "2026-12-\d\d"$/gm,
+            '$1: "2026-11-15"',
+        );
+        if (name === "enerji-dengesizligi.md") {
+            text = text.replace(
+                /^.*\{example:.*$/m,
+                "Enerji dengesizliği saat saat hesaplanır.",
+            );
+        }
+        writeFileSync(filePath, text);
+    }
     const built = writeContentBundle(v1, "2026-11-15");
     expect(built.bundle).not.toBeNull();
 
