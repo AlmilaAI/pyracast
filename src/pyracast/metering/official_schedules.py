@@ -823,7 +823,15 @@ def read_official_schedule(
     else:
         if deadline is None:
             deadline = monotonic() + DISCOVERY_SECONDS
-        pms_id, identities = _pms_identity(provider, catalogue_code, target_date, deadline)
+        try:
+            pms_id, identities = _pms_identity(provider, catalogue_code, target_date, deadline)
+        except EpiasError as error:
+            unlisted = str(error) == "epias_schedule_discovery_unmatched"
+            if unlisted and error.call == EpiasCall.PLANT_LIST:
+                # The plant list drops rows without an EIC, so the organizations' lists decide.
+                linked = {(unit.uevcb_id, unit.uevcb_eic) for unit in units}
+                _discover_units(provider, linked, target_date, deadline)
+            raise
         if plan_identity(
             mapping.plant_id, catalogue_code, (eic for _, eic in identities)
         ) != mapping_plan_identity(mapping):
