@@ -5,7 +5,7 @@ from http import HTTPStatus
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, QuerySet
+from django.db.models import Exists, F, OuterRef, Q, QuerySet
 from django.utils import timezone
 
 from pyracast.background.claims import claim_unless_contended
@@ -34,6 +34,7 @@ from pyracast.metering.market_priority import (
     delivery_days_open,
     due,
     mark_market_served,
+    past_plan_turn,
     provider_pause_ended,
 )
 from pyracast.metering.models import (
@@ -44,6 +45,7 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_schedule_knowledge import complete_receipts, current_receipts
+from pyracast.metering.official_schedule_policy import DAY
 from pyracast.metering.official_schedule_precedence import preferred_schedule_mappings
 from pyracast.metering.official_schedule_scheduler import (
     PUBLICATION_GAPS,
@@ -57,9 +59,13 @@ from pyracast.metering.official_schedules import (
     SchedulePublication,
     collect_official_schedule,
 )
+from pyracast.metering.plan_months import PlanMonths
+from pyracast.regions.customer_order import plant_rank
 
 ACTOR = "collect_first_kgup"
 PUBLICATION_RETRY = timedelta(minutes=30)
+# Forecasts and stop checks share this thread, and a person waits ten seconds for the account.
+LAST_DAY_START = timedelta(seconds=5)
 FINAL_RETRY_MARGIN = timedelta(minutes=1)
 logger = logging.getLogger(__name__)
 
@@ -252,7 +258,8 @@ def _finish_private(
         return False
     job.last_call, job.last_call_status = refused_call(error)
     job.provider_pause_until, rate_limited = provider_cooldown(now, error)
-    job.attempts -= int(rate_limited or isinstance(error, EpiasCredentialsError))
+    yielded = isinstance(error, EpiasError) and str(error) == "market_account_unavailable"
+    job.attempts -= int(rate_limited or yielded or isinstance(error, EpiasCredentialsError))
     if not _available(job) or (
         isinstance(error, EpiasError) and str(error) == "epias_schedule_mapping_unavailable"
     ):
@@ -336,9 +343,14 @@ def _finish_private(
 
 
 def run_official_schedule_job(
-    job_id: int, *, now: datetime | None = None, extra_live_due: ExtraLiveDue | None = None
+    job_id: int,
+    *,
+    now: datetime | None = None,
+    clock: Clock | None = None,
+    months: PlanMonths | None = None,
+    extra_live_due: ExtraLiveDue | None = None,
 ) -> bool:
-    clock = Clock(now or timezone.now())
+    clock = clock or Clock(now or timezone.now())
     lease = claim_unless_contended(
         ACTOR,
         job_id,
@@ -346,6 +358,8 @@ def run_official_schedule_job(
     )
     if lease is None:
         return False
+    first_try = lease.job.attempts == 1 and not _is_returning(lease.job)
+    history = lease.job.recheck_requested_at is None and lease.job.retry_until is None
     publication = SchedulePublication(
         lease.token,
         clock,
@@ -363,6 +377,8 @@ def run_official_schedule_job(
         else "daily"
         if lease.job.retry_until
         else "history",
+        # After a failure the day's own answer settles it.
+        months=months if history and first_try else None,
     )
     error = None
     collected = False
@@ -398,8 +414,66 @@ def run_official_schedule_job(
     return _finish(lease, clock.now(), error, collected=collected)
 
 
-def deliver_official_schedule(job_id: int, *, extra_live_due: ExtraLiveDue | None = None) -> None:
-    run_official_schedule_job(job_id, extra_live_due=extra_live_due)
+def deliver_official_schedule(
+    job_id: int, *, now: datetime | None = None, extra_live_due: ExtraLiveDue | None = None
+) -> None:
+    """Collect one day and, for a past day, the rest of its month under claims of their own."""
+    clock = Clock(now or timezone.now())
+    months = PlanMonths()
+    following: int | None = job_id
+    while following is not None:
+        run_official_schedule_job(
+            following, clock=clock, months=months, extra_live_due=extra_live_due
+        )
+        following = _following_day(following, clock)
+
+
+def _following_day(job_id: int, clock: Clock) -> int | None:
+    """The next earlier day of the month never asked for, while this plant has the turn.
+
+    Live work, the morning and a pause of the account are checked by the claim itself, and a day
+    that could not be claimed is still due. A fault of the answer ends the piece, so that a changed
+    source cannot fail a month of days in one go.
+    """
+    if clock.elapsed() >= LAST_DAY_START.total_seconds():
+        return None
+    now = clock.now()
+    served = (
+        OfficialScheduleJob.objects.filter(
+            pk=job_id,
+            last_error__in=("", *PUBLICATION_GAPS),
+            retry_until__isnull=True,
+            recheck_requested_at__isnull=True,
+        )
+        .exclude(due(now))
+        .first()
+    )
+    if served is None:
+        return None
+    open_days = OfficialScheduleJob.objects.filter(due(now))
+    day = (
+        open_days.filter(
+            mapping_id=served.mapping_id,
+            target_date__range=(served.target_date.replace(day=1), served.target_date - DAY),
+            # A later try gets the whole time of a piece of its own.
+            attempts=0,
+            automatic_returns=0,
+            retry_until__isnull=True,
+            recheck_requested_at__isnull=True,
+        )
+        .annotate(
+            rank=plant_rank("mapping__plant"),
+            internal=F("mapping__plant__region__tenant__is_internal"),
+        )
+        .order_by("-target_date")
+        .values_list("pk", "rank", "internal")
+        .first()
+    )
+    if day is None:
+        return None
+    following, rank, internal = day
+    turn = past_plan_turn(open_days, now, internal)
+    return following if turn is not None and rank <= turn.rank else None
 
 
 def due_official_collections(now: datetime) -> QuerySet[OfficialScheduleJob]:

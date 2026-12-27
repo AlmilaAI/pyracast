@@ -150,7 +150,7 @@ def serve(
         if str(request.url) == AUTH_URL:
             return httpx.Response(201, text=TICKET)
         body = json.loads(request.content)
-        number = body["page"]["number"]
+        number, size = body["page"]["number"], body["page"]["size"]
         calls.append(number)
         start = datetime.fromisoformat(body["startDate"])
         count = (datetime.fromisoformat(body["endDate"]) - start) // HOUR + 1
@@ -160,9 +160,9 @@ def serve(
                 "hour": index % 24 if "powerplantId" in body else f"{index % 24:02}:00",
                 "total": totals.get(index, 1.5),
             }
-            for index in range((number - 1) * 100, min(number * 100, count))
+            for index in range((number - 1) * size, min(number * size, count))
         ]
-        if number * 100 >= count:
+        if number * size >= count:
             on_last()
         return httpx.Response(200, json={"items": rows, "page": {**body["page"], "total": count}})
 
@@ -230,7 +230,7 @@ def test_settlement_month_retains_full_744_hours_before_clipping_days_1_to_19(
     )
     calls = serve(monkeypatch, {96: 19.4567, 456 + skip - 1: 38.9012})
     assert run_admitted_epias_job(job.pk, now=NOW)
-    assert calls == list(range(1, 9))
+    assert calls == [1]
     private = list(EpiasSnapshot.objects.filter(job=job).order_by("target_date"))
     assert [row.target_date for row in private] == [first + timedelta(days=i) for i in range(12)]
     assert all(row.complete for row in private)
@@ -760,7 +760,7 @@ def test_product_namespaces_identity_changes_and_malformed_pages_stay_isolated(
     calls = serve(monkeypatch, {0: 0, 1: 1.2345})
     assert run_admitted_epias_job(realtime.pk, now=NOW)
     assert run_admitted_epias_job(settlement.pk, now=NOW)
-    assert calls == [1, *range(1, 9)]
+    assert calls == [1, 1]
     assert list(MeterSend.objects.order_by("pk").values_list("page_number", flat=True)) == [
         None,
         *calls,
@@ -795,7 +795,7 @@ def test_product_namespaces_identity_changes_and_malformed_pages_stay_isolated(
     assert edition.readings[0]["total_mwh"] == "0"
     assert edition.readings[1]["total_mwh"] == "1.2345"
     receipt = edition.receipts.get()
-    assert receipt.page_count == 8
+    assert receipt.page_count == 1
     assert receipt.received_item_count == 744
     assert receipt.total_bytes == sum(page["body_bytes"] for page in receipt.pages) > 0
     assert all(len(page["body_sha256"]) == 64 for page in receipt.pages)
@@ -904,6 +904,7 @@ def test_unfinished_second_page_cannot_publish(
     client = EpiasClient(
         httpx.Client(transport=httpx.MockTransport(respond)), username=USERNAME, password=PASSWORD
     )
+    client._whole_months = False
     monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", lambda: client)
     assert not run_admitted_epias_job(job.pk, now=NOW)
     receipt = MeterReceipt.objects.get()
@@ -1361,14 +1362,14 @@ def test_purge_while_the_final_settlement_page_arrives_leaves_only_platform_evid
         monkeypatch, {0: 17.3456, 743: 28.9012}, on_last=lambda: committed_elsewhere(erase)
     )
     assert not run_admitted_epias_job(job.pk, now=NOW)
-    assert calls == list(range(1, 9))
+    assert calls == [1]
     assert not EpiasCollectionJob.objects.exists()
     assert not EpiasSnapshot.objects.exists()
     publication = MeterPublication.objects.get()
     assert publication.edition.readings[0]["total_mwh"] == "17.3456"
     assert publication.edition.readings[-1]["total_mwh"] == "28.9012"
-    assert publication.receipt.page_count == 8
-    assert MeterSend.objects.count() == 9
+    assert publication.receipt.page_count == 1
+    assert MeterSend.objects.count() == 2
 
 
 @pytest.mark.parametrize("number", ["1.234567890123456789", "1e-10000"])

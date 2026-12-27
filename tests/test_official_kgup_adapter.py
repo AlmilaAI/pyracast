@@ -285,6 +285,40 @@ def test_empty_availability_and_unusable_results_remain_distinct(
                 client.first_kgup(ORG, UNIT, DAY)
 
 
+@pytest.mark.parametrize("year", [2027, 2028])
+def test_a_range_is_asked_without_pages_and_gives_only_its_whole_solar_days(year: int) -> None:
+    first, last = date(year, 2, 1), date(year, 3, 1) - timedelta(days=1)
+    mixed, cut = first + timedelta(days=3), first + timedelta(days=5)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == AUTH_URL:
+            return httpx.Response(201, text=TICKET)
+        assert json.loads(request.content) == {
+            "startDate": f"{first}T00:00:00+03:00",
+            "endDate": f"{last}T23:00:00+03:00",
+            "region": "TR1",
+            "organizationId": ORG,
+            "uevcbId": UNIT,
+        }
+        items = [
+            kgup_row(hour, date=f"{day}T{hour:02}:00:00+03:00", ruzgar=1 if day == mixed else 0)
+            for day in (first + timedelta(days=offset) for offset in range(last.day))
+            for hour in range(23 if day == cut else 24)
+        ]
+        return httpx.Response(200, json={"items": items, "page": None})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        client = EpiasClient(http, username=USERNAME, password=PASSWORD)
+        days = client.first_kgup_days(ORG, UNIT, first, last)
+    assert set(days) == {first + timedelta(days=offset) for offset in range(last.day)} - {
+        mixed,
+        cut,
+    }
+    assert {len(day.hours) for day in days.values()} == {24}
+    assert all(answer.target_date == day for day, answer in days.items())
+    assert len({answer.page_digests for answer in days.values()}) == 1
+
+
 @pytest.mark.parametrize(
     ("items", "code"),
     [

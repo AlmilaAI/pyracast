@@ -107,7 +107,7 @@ from pyracast.metering.directory_models import (
     DirectoryScope,
 )
 from pyracast.metering.jobs import pending_epias_ids
-from pyracast.metering.market_admission import reserve
+from pyracast.metering.market_admission import OUTAGE_PAUSE, reserve
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -3334,6 +3334,10 @@ def _run_queued(
                 deliver_weather_feed(message.args[0], monotonic=clock.monotonic, sleep=clock.sleep)
             else:
                 actors[message.actor_name](*message.args)
+            # The clock stands still while work drains, so a minute's pause ends here.
+            MarketAccount.objects.filter(
+                provider_pause_until=clock.now.astimezone(UTC) + OUTAGE_PAUSE
+            ).update(provider_pause_until=None)
             if message.actor_name == METER_ACQUISITION.actor:
                 # The first background turn went through dispatch. Every subsequent
                 # claim at this frozen instant rechecks admission and account priority.

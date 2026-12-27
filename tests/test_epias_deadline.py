@@ -203,7 +203,13 @@ def test_a_job_lets_requests_start_only_inside_its_time_limit(
 
     class Interrupted(SettlementClient):
         def fetch_settlement(
-            self, plant: EpiasPlant, start: date, end: date, *, deadline: float | None = None
+            self,
+            plant: EpiasPlant,
+            start: date,
+            end: date,
+            *,
+            deadline: float | None = None,
+            whole: bool = False,
         ) -> EpiasDay:
             deadlines.append(deadline)
             raise EpiasError("epias_deadline_exceeded")

@@ -9,6 +9,7 @@ import { cadence, useApiList, type Loaded } from "@/lib/api/query";
 import type { PlantAddress } from "@/lib/routes";
 import type { components } from "@/lib/schema";
 import { clampDate, dateBounds } from "@/features/forecast/date-bounds";
+import { DayChoice } from "@/features/forecast/day-choice";
 import {
     useForecastRead,
     type ForecastQuery,
@@ -20,6 +21,7 @@ import { DayNav } from "@/ui/day-nav";
 import { Notice } from "@/ui/ui";
 import { PlantForecast } from "./forecast-reading";
 import { StopNotice } from "../stop-notice";
+import styles from "./forecast-section.module.css";
 
 type ChosenUpdate = { date: string; id: number; at: string };
 
@@ -210,20 +212,24 @@ export function ForecastSection({
         });
         show({ date, forecast: next });
     }
+    function selectDay(next: string) {
+        // Choosing the day again would drop a chosen forecast time.
+        if (next === baseDay) return;
+        show({
+            date: next,
+            forecast: next < today && best ? "best" : undefined,
+        });
+    }
     return (
         <>
             <div className="forecast-controls">
+                <DayChoice date={date} today={today} onSelect={selectDay} />
                 <DayNav
                     date={date}
                     stepFrom={baseDay}
                     first={bounds.min}
                     last={bounds.max}
-                    onSelect={(next) =>
-                        show({
-                            date: next,
-                            forecast: next < today && best ? "best" : undefined,
-                        })
-                    }
+                    onSelect={selectDay}
                 />
                 {isPast && times.length >= 2 && (
                     <ForecastTimeControl
@@ -293,28 +299,27 @@ function ForecastWithLosses({
             productionFromFiles={productionFromFiles}
             onToggleAsIssued={onToggleAsIssued}
             afterTotal={
-                ask &&
-                losses.data?.zero_price_hours && (
-                    <ZeroPriceLine
-                        zeroPrice={losses.data.zero_price_hours}
-                        scope={scope}
-                        timezone={timezone}
-                    />
-                )
-            }
-            afterHours={
                 ask && (
                     <>
+                        <div className={styles.losses}>
+                            <LossQuestions
+                                surface="forecast"
+                                resource={losses}
+                                scope={scope}
+                                timezone={timezone}
+                                onChanged={onChanged}
+                                returnOutcome={outcome}
+                                onReturnOutcome={setOutcome}
+                            />
+                        </div>
                         <StopNotice scope={scope} timezone={timezone} />
-                        <LossQuestions
-                            surface="forecast"
-                            resource={losses}
-                            scope={scope}
-                            timezone={timezone}
-                            onChanged={onChanged}
-                            returnOutcome={outcome}
-                            onReturnOutcome={setOutcome}
-                        />
+                        {losses.data?.zero_price_hours && (
+                            <ZeroPriceLine
+                                zeroPrice={losses.data.zero_price_hours}
+                                scope={scope}
+                                timezone={timezone}
+                            />
+                        )}
                     </>
                 )
             }
