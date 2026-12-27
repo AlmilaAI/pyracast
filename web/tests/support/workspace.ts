@@ -712,6 +712,9 @@ export async function mockApi(
         else if (path.endsWith("/trash/regions/"))
             data = answer("PaginatedTrashedRegionOutputList", paged([]));
         else if (path === "/api/invitations/preview/") data = invitationPreview;
+        // Answered here and not by a second route: a test that mocks again under an open page would leave a gap.
+        else if (/^\/api\/tenants\/\d+\/terms\/$/.test(path) && method === "GET")
+            data = answer("TermsNoticeOutput", { version: null });
         else throw new Error(`Unmocked API: ${method} ${path}`);
         await route.fulfill({
             status: path.startsWith("/api/auth/")
@@ -720,7 +723,6 @@ export async function mockApi(
             json: data,
         });
     });
-    await mockTerms(page);
     return account;
 }
 

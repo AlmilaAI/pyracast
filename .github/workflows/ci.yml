@@ -276,18 +276,25 @@ jobs:
           script: |
             const runningImage = require('./.github/scripts/support_image.cjs');
             await runningImage({ github, context, core }, process.env.NAME);
+      # A transfer can hang; a whole one has taken ten seconds at most.
       - name: Take it from the release that left it
         id: taken
         if: steps.running.outputs.artifact != ''
         continue-on-error: true
-        timeout-minutes: 3
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ steps.running.outputs.artifact }}
-          path: ${{ runner.temp }}/image
-          github-token: ${{ github.token }}
-          run-id: ${{ steps.running.outputs.run }}
-          digest-mismatch: error
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ steps.running.outputs.run }}
+          NAME: ${{ steps.folder.outputs.name }}
+        run: |
+          for attempt in 1 2; do
+            rm -rf "$RUNNER_TEMP/image"
+            if timeout 30 gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name "$NAME" --dir "$RUNNER_TEMP/image"; then
+              exit 0
+            fi
+          done
+          rm -rf "$RUNNER_TEMP/image"
+          exit 1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: &not-taken steps.taken.outcome != 'success'
         timeout-minutes: 3

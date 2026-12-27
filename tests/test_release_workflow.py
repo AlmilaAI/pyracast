@@ -1377,16 +1377,58 @@ def test_a_support_image_is_taken_from_the_release_that_left_it_or_built() -> No
         "await runningImage({ github, context, core }, process.env.NAME);"
     )
     assert take["if"] == "steps.running.outputs.artifact != ''"
-    assert take["with"] == {
-        "artifact-ids": "${{ steps.running.outputs.artifact }}",
-        "path": "${{ runner.temp }}/image",
-        "github-token": "${{ github.token }}",
-        "run-id": "${{ steps.running.outputs.run }}",
-        "digest-mismatch": "error",
+    assert take["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "RUN": "${{ steps.running.outputs.run }}",
+        "NAME": f"${{{{ steps.{name['id']}.outputs.name }}}}",
     }
     assert [candidate["if"] for candidate in building] == [
         f"steps.{take['id']}.outcome != 'success'"
     ] * 3
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the step runs on the hosted Linux")
+@pytest.mark.parametrize(
+    ("answers", "outcome", "tries"),
+    [("ok", 0, 1), ("hang ok", 0, 2), ("fail ok", 0, 2), ("hang fail", 1, 2)],
+)
+def test_a_download_that_hangs_is_tried_once_more_and_never_leaves_a_part_behind(
+    tmp_path: Path, answers: str, outcome: int, tries: int
+) -> None:
+    script = step(ci_jobs()["image_build"], TAKE_RUNNING)["run"]
+    assert "timeout 30 gh run download" in script
+    # The stand-in leaves a part file however it ends; a hang outlasts the shortened limit.
+    stand_in = """gh() { :; }
+    timeout() {
+      echo try >> "$LOG"
+      read -r answer rest < "$ANSWERS"
+      echo "$rest" > "$ANSWERS"
+      mkdir -p "$RUNNER_TEMP/image"
+      if [[ $answer == ok ]]; then touch "$RUNNER_TEMP/image/whole"; return 0; fi
+      touch "$RUNNER_TEMP/image/part"
+      if [[ $answer == hang ]]; then return 124; fi
+      return 1
+    }
+    """
+    (tmp_path / "answers").write_text(answers)
+    finished = subprocess.run(
+        ["bash", "-e", "-c", stand_in + script],
+        env={
+            **os.environ,
+            "RUNNER_TEMP": str(tmp_path),
+            "ANSWERS": str(tmp_path / "answers"),
+            "LOG": str(tmp_path / "log"),
+            "RUN": "1",
+            "NAME": "support-image",
+            "GITHUB_REPOSITORY": "AlmilaAI/pyracast",
+        },
+        check=False,
+    )
+
+    assert finished.returncode == outcome
+    assert (tmp_path / "log").read_text().split() == ["try"] * tries
+    left = tmp_path / "image"
+    assert [path.name for path in left.glob("*")] == ([] if outcome else ["whole"])
 
 
 SUPPORT_IMAGE = ".github/scripts/support_image.cjs"
