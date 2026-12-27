@@ -35,6 +35,7 @@ from pyracast.metering.client import get_epias_client
 from pyracast.metering.collection_models import (
     RESPONSE_FAULTS,
     CallKind,
+    CheckReason,
     CollectionState,
     Coverage,
     EpiasSourceKind,
@@ -56,6 +57,7 @@ from pyracast.metering.market_admission import (
     owns_permit,
     probe_reserved,
     provider_cooldown,
+    release_reservation,
     request_scope,
 )
 from pyracast.metering.market_priority import METER, ExtraLiveDue, meter_priority
@@ -272,6 +274,7 @@ def claim_requirement(
     extra_live_due: ExtraLiveDue | None = None,
 ) -> Claim | None:
     if not MeterRequirement.objects.filter(pk=identifier, status=RequirementState.PENDING).exists():
+        release_reservation(METER, identifier)
         return None
     skipped = probe_reserved(METER, identifier, clock.now(), extra_live_due=extra_live_due)
     with transaction.atomic():
@@ -601,7 +604,12 @@ def _acquire(claim: Claim, clock: Clock) -> EpiasDay:
         client = get_epias_client()
         if feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION:
             data = client.fetch_settlement(
-                plant, period.period_start, period.period_end, deadline=deadline
+                plant,
+                period.period_start,
+                period.period_end,
+                deadline=deadline,
+                whole=claim.requirement.attempts == 1
+                and claim.requirement.reason not in (CheckReason.REPAIR, CheckReason.INCIDENT),
             )
         else:
             data = client.fetch_day(plant, period.period_start, deadline=deadline)

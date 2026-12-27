@@ -333,7 +333,7 @@ def _failed_method_jobs(window: Window) -> Q:
 
 
 def _overdue_market_acquisitions(window: Window) -> Q:
-    # The market account takes one request a cycle, so a night's reads queue for hours by design.
+    # The market account takes one request at a time, so a night's reads queue for hours by design.
     return Q(background=False, status="pending", available_at__lt=window.cutoff) & (
         Q(retry_until__isnull=True)
         | _no_market_request_since(window.cutoff)

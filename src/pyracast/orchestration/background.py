@@ -12,10 +12,12 @@ from pyracast.accounts.fairness import band, rotation
 from pyracast.background.admission import try_admission_lock, try_forward_update_lock
 from pyracast.background.claims import left_unclaimed
 from pyracast.background.failures import log_failure
+from pyracast.metering.market_admission import account_free
 from pyracast.method_forecasts.background_admission import (
     BackgroundKind,
     CycleAdmission,
     Resource,
+    due_background_epias_jobs,
     forecast_updates_in_flight,
     free_places,
     may_start,
@@ -146,20 +148,27 @@ def _dispatch_unit(
 class BackgroundRefill:
     """Fills the places that units leave between two dispatcher cycles.
 
-    A resource without further work rests until the next cycle. The market account stays at one
-    background request a cycle.
+    A resource without further work rests until the next cycle. The market is often busy with a live
+    request or a person's for a moment, so it rests only when no past reading is due.
     """
 
     def __init__(self, actors: BackgroundActors) -> None:
         self._actors = actors
-        self._supplied = {Resource.WEATHER, Resource.COMPUTATION}
+        self._supplied = set(Resource)
 
     def __call__(self) -> None:
         admission = CycleAdmission(timezone.now())
         for resource in tuple(self._supplied):
             try:
-                resting = free_places(timezone.now(), resource) > 0 and not _fill(
-                    resource, self._actors, admission=admission
+                if resource == Resource.MARKET and not account_free(timezone.now()):
+                    continue
+                resting = (
+                    free_places(timezone.now(), resource) > 0
+                    and not _fill(resource, self._actors, admission=admission)
+                    and not (
+                        resource == Resource.MARKET
+                        and due_background_epias_jobs(timezone.now()).exists()
+                    )
                 )
             except Exception as error:
                 log_failure(logger, "background_refill_failed", error, resource=resource)

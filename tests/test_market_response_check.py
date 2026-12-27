@@ -194,6 +194,14 @@ class Clock:
         self.seconds += seconds
 
 
+def pauses_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        market_checks,
+        "sleep",
+        lambda _: MarketAccount.objects.update(provider_pause_until=None),
+    )
+
+
 def stored_readings(day: date, values: list[str | None]) -> list[dict[str, object]]:
     return [
         {
@@ -1088,18 +1096,17 @@ def test_a_rate_limited_plan_is_reported_before_the_paused_account_stops_the_che
 @pytest.mark.parametrize(
     ("answer", "outcome"),
     [
-        pytest.param(
-            lambda: httpx.Response(201, text="not a ticket"),
-            "failed invalid_epias_ticket",
-            id="malformed-ticket",
-        ),
         pytest.param(lambda: httpx.Response(500), "refused 500", id="refused"),
         pytest.param(lambda: httpx.Response(401), "refused 401", id="credentials-rejected"),
     ],
 )
 def test_a_failed_sign_in_is_named_once_and_no_call_is_counted(
-    site: Site, answer: Callable[[], httpx.Response], outcome: str
+    site: Site,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: Callable[[], httpx.Response],
+    outcome: str,
 ) -> None:
+    pauses_pass(monkeypatch)
     stored(site)
     site.market.sign_in = answer
     result = check_responses(site, "--realtime-day", REALTIME_DAY.isoformat())
@@ -1111,6 +1118,15 @@ def test_a_failed_sign_in_is_named_once_and_no_call_is_counted(
         assert outcomes[call] == "not exercised sign-in failed"
     assert site.market.requests == []
     assert result.returncode == 1
+
+
+def test_another_page_in_place_of_the_ticket_ends_the_check(site: Site) -> None:
+    stored(site)
+    site.market.sign_in = lambda: httpx.Response(201, text="not a ticket")
+    result = check_responses(site, "--realtime-day", REALTIME_DAY.isoformat())
+    assert result.outcomes()["sign_in"] == "failed invalid_epias_ticket"
+    assert (result.returncode, result.message) == (2, "market account busy")
+    assert site.market.requests == []
 
 
 def test_a_check_cancelled_before_its_first_request_names_no_sign_in(
@@ -1260,8 +1276,9 @@ def test_corrections_are_measured_from_stored_reads_and_three_old_months(site: S
 
 
 def test_a_month_without_a_stored_read_or_with_a_refused_reread_is_reported_apart(
-    site: Site,
+    site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    pauses_pass(monkeypatch)
     stored_settlement_history(site, months=5)
 
     def refused_june(request: httpx.Request) -> httpx.Response:

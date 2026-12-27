@@ -49,6 +49,7 @@ from pyracast import maintenance
 from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.audit import logger as security_logger
 from pyracast.accounts.authentication import login_identity
+from pyracast.accounts.management.commands import check_release
 from pyracast.accounts.models import Membership, Tenant
 from pyracast.mail import gmail
 from pyracast.method_forecasts import background_admission
@@ -1256,7 +1257,32 @@ def test_a_light_release_starts_every_application_service_and_no_support_service
     # What the dispatcher publishes must never wait for a previous release that serves again.
     assert body.index("worker notifications\n") < body.index("promote\n")
     assert body.index("promote\n") < body.index("dispatcher background\n")
-    assert body.index("dump_database\n") < body.index("begin_maintenance\n")
+
+
+def test_only_a_light_release_dumps_before_its_images_are_here_and_waits_for_the_dump() -> None:
+    script = preflight()
+    ahead = (
+        "  converge_roles\n  discard_dumps\n  dump_database &\n  dump_job=$!\nfi\n"
+        '"${compose[@]}" --profile release pull --quiet\n'
+    )
+
+    assert script.index("\nreason=$(full_release_reason)\nif [[ -z $reason ]]; then\n") < (
+        script.index(ahead)
+    )
+    waited = script.index('\n  wait "$dump_job" || {\n')
+    again = "\nif [[ -z $reason ]]; then reason=$(full_release_reason); fi"
+    assert waited < script.index(again)
+    assert script.endswith(again)
+    assert "dump_database" not in function_body(installer(), "release_lightly")
+    full = full_release()
+    assert full.index("stop -t 100 api\n") < full.index("\ndump_database\n")
+
+
+def test_a_failure_waits_for_the_dump_beside_the_preflight_before_it_acts() -> None:
+    cleanup = function_body(installer(), "cleanup")
+    wait = 'if [[ -n $dump_job ]]; then wait "$dump_job" || true; fi\n'
+
+    assert cleanup.index(wait) < cleanup.index("discard_dumps") < cleanup.index("stop_application")
 
 
 def test_reset_tool_stops_the_application_in_the_installers_drain_order() -> None:
@@ -1277,7 +1303,7 @@ def test_an_ordinary_release_records_the_maintenance_recovery_point_before_migra
     assert script.index("\ndump_database\n") < script.index('"${compose[@]}" up -d postgres')
     assert script.index('"${compose[@]}" up -d rabbitmq') < script.index(guard)
     assert script.index(guard) < script.index(migrate)
-    assert installer().count("release_record.py") == 7
+    assert installer().count("release_record.py") == 6
     serving = 'python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving'
     start = script.index(
         '"${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0\nready\n'
@@ -1299,20 +1325,19 @@ def test_a_failed_release_that_resumes_the_previous_one_clears_the_quiet_dump_fi
 def test_a_release_keeps_no_pre_release_dump_the_held_session_does_not_name() -> None:
     script = text(DEPLOY / "install-release.sh")
     discard = 'python3 "$release/deploy/release_record.py" /etc/pyracast/host.json discard'
-    path = failure_path()
 
-    assert script.count(discard) == 2
-    before = script.rindex(discard)
-    assert script.index("if [[ ! -L /opt/pyracast/current ]]; then") < before
-    assert before < script.index("\nreason=$(full_release_reason)\n")
+    assert script.count(discard) == 1
+    assert function_body(script, "discard_dumps").endswith(f"  {discard}")
+    assert "\n  discard_dumps\n  dump_database &\n" in script
+    assert "\n  discard_dumps\n  release_in_full\n" in script
     assert (
-        "      if (( recorded == 0 )); then\n"
-        f"        {discard} >&2 \\\n"
-        "          || echo 'WARNING: pre-release files in /var/lib/pyracast/reset were not "
+        "    if (( promoted == 0 && recorded == 0 )) "
+        "&& [[ $maintenance_started == 1 || -n $dump_job ]]; then\n"
+        "      discard_dumps >&2 \\\n"
+        "        || echo 'WARNING: pre-release files in /var/lib/pyracast/reset were not "
         "removed; see the line above.' >&2\n"
-        "      fi\n"
-    ) in path
-    assert path.index(discard) < path.index("stop_application")
+        "    fi\n"
+    ) in function_body(script, "cleanup")
 
 
 def test_a_successful_release_ends_the_maintenance_session_without_risking_the_release() -> None:
@@ -1549,7 +1574,9 @@ def test_the_new_gateway_answers_with_the_notice_before_api_and_web_stop() -> No
 def preflight() -> str:
     script = installer()
     return script[
-        script.index("trap cleanup EXIT\n") : script.index("\nreason=$(full_release_reason)\n")
+        script.index("trap cleanup EXIT\n") : script.index(
+            "\n\nif [[ -z $reason ]]; then\n  echo 'Light release: "
+        )
     ]
 
 
@@ -1565,18 +1592,19 @@ def test_preflight_changes_nothing_the_serving_release_reads() -> None:
     assert "switch_runtime" not in body
     assert "switch-runtime" not in body
     assert "/opt/pyracast/current/deploy/runtime_secrets.py" not in body
-    assert 'python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"' in body
+    assert "\n  converge_roles\n" in body
 
 
 def test_staged_secrets_that_cannot_read_the_stored_secrets_refuse_before_maintenance() -> None:
     body = preflight()
-    check = '"${compose[@]}" run --rm --no-deps migrate pyracast check_secrets || {'
+    check = '"${compose[@]}" run --rm --no-deps migrate pyracast check_release || {'
 
     assert check in body
     refusal = body[body.index(check) : body.index("\n}\n", body.index(check))]
     assert "status=$?" in refusal
     assert 'exit "$status"' in refusal
-    assert "api pyracast check_secrets" not in installer()
+    assert f"if (( status != {check_release.MIGRATION_DUE} )); then" in refusal
+    assert "api pyracast check_release" not in installer()
 
 
 def failure_path() -> str:
@@ -1669,7 +1697,7 @@ def test_preflight_proves_the_metadata_guard_and_the_stored_secrets_before_maint
     body = preflight()
 
     assert "169.254.169.254" in body
-    assert "run --rm --no-deps migrate pyracast check_secrets" in body
+    assert "run --rm --no-deps migrate pyracast check_release" in body
     for service in compose_services().values():
         assert "network_mode" not in service
         assert "dns" not in service
@@ -1678,8 +1706,14 @@ def test_preflight_proves_the_metadata_guard_and_the_stored_secrets_before_maint
 def test_every_release_converges_database_provisioning_before_and_after_migrate() -> None:
     full = full_release()
     converge = 'python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"'
-    assert converge in preflight()
-    assert full.index('"${compose[@]}" run --rm --no-deps migrate\n') < full.index(converge)
+    assert function_body(installer(), "converge_roles").endswith(f"  {converge}")
+    decided = preflight().split("\nreason=$(full_release_reason)\n")[1]
+    light, _, full_start = decided.partition("--profile release pull --quiet\n")
+    assert light.index("[[ -z $reason ]]") < light.index("\n  converge_roles\n")
+    assert full_start.index("[[ -n $reason ]]") < full_start.index("\n  converge_roles\n")
+    assert full.index('"${compose[@]}" run --rm --no-deps migrate\n') < full.index(
+        "\nconverge_roles\n"
+    )
     assert "if [[ ! -L /opt/pyracast/current ]]; then\n  begin_maintenance\n" in preflight()
 
 
