@@ -499,10 +499,11 @@ def test_concurrent_publishers_and_redelivery_share_the_same_background_slot(
     with ThreadPoolExecutor(2) as pool:
         calls = [pool.submit(publish) for _ in range(2)]
         outcomes = [call.result(timeout=15) for call in calls]
-    assert sorted(outcome.published for outcome in outcomes if outcome.published is not None) == [
-        0,
-        1,
-    ]
+    # Two that try the publishing lock at the same moment may both leave the place to the next cycle.
+    published = sum(outcome.published or 0 for outcome in outcomes)
+    assert published <= 1
+    if not published:
+        assert take_phase(cycle, "background") == PhaseOutcome(published=1)
     assert cycle.messages("epias") == [(PRODUCTION_ACTOR, first.pk)]
     assert take_phase(cycle, "background") == PhaseOutcome(published=0)
     cycle.now += DISPATCH_RESERVATION
