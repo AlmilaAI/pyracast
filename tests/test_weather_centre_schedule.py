@@ -351,7 +351,7 @@ def test_store_and_child_process_preserve_retry_after_on_429_and_503(
     # Blob store 503 with Retry-After passes straight through StoreObjects without tight retry.
     class _Store503(CentreStores):
         def __call__(self, request: httpx.Request) -> httpx.Response:
-            if "ai4edataeuwest.blob.core.windows.net" in request.url.path:
+            if request.url.path.split("/")[1] == "ai4edataeuwest.blob.core.windows.net":
                 return httpx.Response(503, headers={"Retry-After": "180"})
             return super().__call__(request)
 
