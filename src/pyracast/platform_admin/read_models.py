@@ -1003,7 +1003,6 @@ class ActivityRow:
     label: str
     created_at: datetime
     who: str = ""
-    place: str = ""
     detail: str = ""
 
 
@@ -1063,22 +1062,9 @@ def _audit_label(action: str) -> str:
     return str(AuditAction(action).label) if action in AuditAction else action
 
 
-def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> list[ActivityRow]:
-    """Audit events of live plants; for one plant, its plant events merged in, newest first."""
+def recent_activity_context(region_id: int, *, limit: int = 5) -> list[ActivityRow]:
+    """A live plant's audit and plant events merged, newest first."""
     events = AuditEvent.objects.filter(active_region("region__"))
-    if region_id is None:
-        rows = events.order_by("-created_at", "-pk").values(
-            "action", "created_at", "region__name", "actor__username"
-        )[:limit]
-        return [
-            ActivityRow(
-                _audit_label(row["action"]),
-                row["created_at"],
-                row["actor__username"] or "",
-                row["region__name"],
-            )
-            for row in rows
-        ]
     audit = [
         (
             created_at,
