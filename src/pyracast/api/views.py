@@ -13,6 +13,7 @@ from pyracast import trash
 from pyracast.accounts import support
 from pyracast.accounts.authorization import Support, WorkspaceRequest, access_of
 from pyracast.accounts.models import Membership, SupportVisit, Tenant, WorkspaceRole
+from pyracast.accounts.terms import terms_to_accept
 from pyracast.api.permissions import visit_act
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import (
@@ -44,6 +45,7 @@ def _visited_row(visit: SupportVisit) -> dict[str, Any]:
         "role": WorkspaceRole.ADMIN,
         "pending_review_count": pending_reviews(visit.tenant_id),
         "unread_outcome_count": 0,
+        "terms_to_accept": None,
     }
 
 
@@ -56,8 +58,14 @@ class TenantsView(GenericAPIView[Membership]):
         )
 
     def _member_rows(self, request: Request) -> list[dict[str, Any]]:
+        user = cast(User, request.user)
         page = list(self.paginate_queryset(self.get_queryset()) or [])
-        counters = workspace_counters(cast(User, request.user), page)
+        counters = workspace_counters(user, page)
+        terms = (
+            terms_to_accept(user)
+            if any(membership.role == WorkspaceRole.ADMIN for membership in page)
+            else None
+        )
         return [
             {
                 "id": membership.tenant_id,
@@ -65,6 +73,7 @@ class TenantsView(GenericAPIView[Membership]):
                 "role": membership.role,
                 "pending_review_count": counters[membership.tenant_id][0],
                 "unread_outcome_count": counters[membership.tenant_id][1],
+                "terms_to_accept": terms if membership.role == WorkspaceRole.ADMIN else None,
             }
             for membership in page
         ]
@@ -93,7 +102,8 @@ class TenantsView(GenericAPIView[Membership]):
     def post(self, request: Request) -> Response:
         serializer = TenantInput(data=request.data)
         serializer.is_valid(raise_exception=True)
-        membership = open_workspace(cast(User, request.user), serializer.validated_data["name"])
+        user = cast(User, request.user)
+        membership = open_workspace(user, serializer.validated_data["name"])
         return Response(
             TenantOutput(
                 cast(
@@ -105,6 +115,11 @@ class TenantsView(GenericAPIView[Membership]):
                         "pending_review_count": 0,
                         "unread_outcome_count": 0,
                         "support_changed_at": None,
+                        "terms_to_accept": (
+                            terms_to_accept(user)
+                            if membership.role == WorkspaceRole.ADMIN
+                            else None
+                        ),
                     },
                 )
             ).data,

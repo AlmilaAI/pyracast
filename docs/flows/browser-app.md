@@ -18,9 +18,10 @@ What the private app under `/app/` decides in the browser. Code: `web/src/featur
 - The worker in `web/public/app/sw.js` passes every `/app/` page load to the server and answers only a load
   that failed, with saved figures or a connection notice; it reads no session and sends no API request.
 - Every release serves `/app/sw.js` uncached, since an installed worker stays until an update finds another
-  script. Releases keep no compatibility with open windows: a window never reloads on its own, and once a
-  newer build serves, its next in-app navigation loads a full document after the leave guard asked about
-  unsaved input.
+  script. Releases keep no compatibility with open windows: a window never reloads on its own, and once it
+  has seen a newer build, its next in-app navigation loads a full document after the leave guard asked about
+  unsaved input. A plant section whose code left with the old release loads the new one in full as it is
+  opened.
 - Only customer accounts keep figures on the device, for a bounded number of plants; the server keeps nothing,
   nor do platform accounts or support visits. Keeping starts automatically when the app opens in standalone
   display mode, including on iOS. A browser tab needs an explicit on choice in Account settings. A tab

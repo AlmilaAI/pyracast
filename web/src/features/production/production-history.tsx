@@ -168,7 +168,7 @@ export function ProductionHistory({
             path: scope,
             query: { start_date: date, end_date: date, native_intervals: true },
         },
-        { poll: editor.status === "closed" ? cadence.live : false },
+        { poll: editor.status === "closed" ? cadence.slow : false },
     );
     const apply = (event: ScreenEvent) =>
         setScreen((current) => reduceScreen(current, event));

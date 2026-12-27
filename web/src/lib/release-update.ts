@@ -90,6 +90,12 @@ async function checkForRelease(supersede = false) {
     }
 }
 
+// Asks now instead of at the next poll.
+export async function newerReleaseServed() {
+    await checkForRelease(true);
+    return isReleaseReady();
+}
+
 function onVisibilityChange() {
     if (document.visibilityState === "visible") void checkForRelease(true);
 }

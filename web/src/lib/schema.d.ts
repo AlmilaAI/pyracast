@@ -1115,7 +1115,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get: operations["tenants_terms_retrieve"];
+        get?: never;
         put?: never;
         post: operations["tenants_terms_create"];
         delete?: never;
@@ -4768,14 +4768,12 @@ export interface components {
             readonly unread_outcome_count: number;
             /** Format: date-time */
             readonly support_changed_at: string | null;
+            /** Format: date */
+            readonly terms_to_accept: string | null;
         };
         TermsNoticeInput: {
             /** Format: date */
             version: string;
-        };
-        TermsNoticeOutput: {
-            /** Format: date */
-            version: string | null;
         };
         /**
          * @description * `freestanding` - Freestanding
@@ -10691,54 +10689,6 @@ export interface operations {
             };
             /** @description Use the content type specified for this request. */
             415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description API failure. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    tenants_terms_retrieve: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                tenant_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TermsNoticeOutput"];
-                };
-            };
-            /** @description Sign-in is required. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Access was refused. */
-            403: {
                 headers: {
                     [name: string]: unknown;
                 };

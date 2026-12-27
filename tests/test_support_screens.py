@@ -121,7 +121,10 @@ def test_a_visit_reads_every_tenant_route_as_the_administrator_whether_editing_o
         assert changed == set(personal)
         terms = screens.paths()["terms"]
         version = {"version": str(TERMS_VERSION)}
-        assert answer(visitor, terms, headers) == ({"version": None} if editing else version)
+        assert answer(visitor, "/api/tenants/", headers)["results"][0]["terms_to_accept"] is None
+        assert answer(admin, "/api/tenants/")["results"][0]["terms_to_accept"] == (
+            None if editing else str(TERMS_VERSION)
+        )
         for path, body in (
             (terms, version),
             (hidden + "resume/", {"address": ADDRESS}),

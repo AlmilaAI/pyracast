@@ -58,6 +58,7 @@ const visitRow = {
     pending_review_count: 0,
     unread_outcome_count: 0,
     support_changed_at: null,
+    terms_to_accept: null,
 };
 
 async function visitPage(
@@ -1474,19 +1475,16 @@ test("a retry pending after a busy answer is not sent once an ended answer arriv
     await expect(page.getByRole("heading", { name: plantName })).toBeVisible();
     await readsApplied(page, forecastPath);
     await pauseClock(page);
-    // The forecast polls every 30 s and the plant list every 120 s; the held forecast poll times
+    // Both forecast and plant list poll every 120 s; the held forecast poll times
     // out 105 s after it was sent, long after the busy retry is due.
-    await page.clock.fastForward(60_000);
-    await readsApplied(page, forecastPath);
     holdForecast = true;
-    await page.clock.fastForward(30_000);
-    await arrived;
     const busy = page.waitForResponse(
         (response) =>
             new URL(response.url()).pathname === portfolioPath &&
             response.status() === 429,
     );
-    await page.clock.fastForward(cadence.background - 90_000);
+    await page.clock.fastForward(cadence.background);
+    await arrived;
     await busy;
     await readsApplied(page, portfolioPath);
     const sent = session.requests.length;
@@ -1595,7 +1593,7 @@ test("after a failed Leave the visit shows no figure, sends no workspace request
             new URL(response.url()).pathname === portfolioPath &&
             response.status() === 429,
     );
-    await page.clock.fastForward(cadence.live);
+    await page.clock.fastForward(cadence.background);
     await busy;
     await readsApplied(page, portfolioPath);
     const leave = page.getByRole("button", { name: "Leave" });
@@ -1648,6 +1646,7 @@ test("after a failed Leave the visit shows no figure, sends no workspace request
         "/api/tenants/",
         portfolioPath,
         "/api/tenants/7/regions/11/plants/21/forecast/",
+        "/api/tenants/",
         portfolioPath,
         leavePath,
         leavePath,
@@ -1733,7 +1732,7 @@ test("an ended answer clears the cached workspace answers while the screens are 
     await readsApplied(page, portfolioPath);
     await pauseClock(page);
     hold = true;
-    await page.clock.fastForward(cadence.live);
+    await page.clock.fastForward(cadence.background);
     await arrived;
     await hideScreens(page);
     expect(await page.evaluate(tenantAnswersCached)).toBeGreaterThan(0);

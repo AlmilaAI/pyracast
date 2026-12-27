@@ -3,7 +3,7 @@ import { useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { useState } from "react";
 import type { PlantScope } from "@/lib/api";
-import { sectionUnavailable } from "@/lib/on-demand";
+import { reloadForNewRelease } from "@/lib/on-demand";
 import { plantViews, type PlantAddress, type PlantView } from "@/lib/routes";
 import type { Vocabulary } from "@/lib/vocabulary";
 import {
@@ -18,7 +18,7 @@ const ForecastPerformance = dynamic(
     () =>
         import("@/features/forecast/forecast-performance").then(
             (module) => module.ForecastPerformance,
-            sectionUnavailable,
+            reloadForNewRelease(),
         ),
     { loading: PlantSectionLoading },
 );

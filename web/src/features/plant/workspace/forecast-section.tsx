@@ -79,7 +79,7 @@ export function ForecastSection({
                   data?.forecast_update?.state === "updating" ||
                   data?.refresh_state === "calculating"
                       ? UPDATING_POLL_MS
-                      : cadence.live
+                      : cadence.background
             : false,
     };
     const forecastId = typeof chosen === "number" ? chosen : undefined;
@@ -97,7 +97,7 @@ export function ForecastSection({
         date,
         forecastInterval,
         automaticPast,
-        followsArrivals && cadence.live,
+        followsArrivals && cadence.slow,
     );
     const query: ForecastQuery = { ...read, forecastId, best };
     const current = useForecastRead(query, inRange && !asIssued);

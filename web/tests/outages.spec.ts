@@ -7,7 +7,6 @@ import {
     defaultRowLayout,
     missingPerformanceDay,
     mockApi,
-    mockTerms,
     paged,
     sessionIdentity,
     tenantRow,
@@ -354,10 +353,11 @@ async function workspace(
                           }
                         : null,
             };
+        } else if (path === "/api/auth/browser/v1/config") {
+            data = { status: 200, data: { socialaccount: { providers: [] } } };
         } else throw new Error(`Unmocked ${method} ${path}`);
         await route.fulfill({ json: data });
     });
-    await mockTerms(page);
     await page.goto("/app/");
     await page.getByRole("link", { name: /Outage plant/ }).click();
     return {

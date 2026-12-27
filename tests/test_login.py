@@ -3,6 +3,7 @@ from django.contrib.auth.models import User
 from django.test import Client
 
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
+from pyracast.accounts.terms import TERMS_VERSION
 
 pytestmark = pytest.mark.django_db
 
@@ -34,6 +35,7 @@ def test_tenant_list_includes_only_authenticated_users_memberships() -> None:
                 "pending_review_count": 0,
                 "unread_outcome_count": 0,
                 "support_changed_at": None,
+                "terms_to_accept": str(TERMS_VERSION),
             },
             {
                 "id": second.pk,
@@ -42,6 +44,7 @@ def test_tenant_list_includes_only_authenticated_users_memberships() -> None:
                 "pending_review_count": None,
                 "unread_outcome_count": 0,
                 "support_changed_at": None,
+                "terms_to_accept": None,
             },
         ],
     }

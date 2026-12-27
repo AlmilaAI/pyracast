@@ -41,11 +41,20 @@ const TENANT_API = "/api/tenants/";
 const UPSTREAM_LOST = new Set([502, 504, 520, 521, 522, 523, 524]);
 // The gateway also answers with this refusal for a 502 after the upstream ended, when a change may be committed.
 const MAINTENANCE = "maintenance";
+// Longer than any page takes to open; a screen reached later reads anew.
+const EARLY_KEPT_MS = 10_000;
 
 let csrfToken: string | undefined;
 let supportVisit: SupportVisit | undefined;
 let epoch = 0;
 let serial: Promise<unknown> = Promise.resolve();
+type Early = {
+    tag: string;
+    epoch: number;
+    sentAt: number;
+    answer: Promise<Exchange | undefined>;
+};
+const early = new Map<string, Early>();
 // The tag of the session this tab adopted: "" while signed out, undefined before its first read.
 export type Tag = string | undefined;
 type SessionCheck = {
@@ -112,12 +121,40 @@ function exchange(request: LaneRequest, tag: Tag): Promise<Exchange> {
     return result;
 }
 
+// A read sent before the page knows its session, under the tag this browser last observed. The
+// server answers it only while it holds that tag, so it may serve only a page that adopted the tag.
+export function askEarly(url: string, tag: string) {
+    early.set(url, {
+        tag,
+        epoch,
+        sentAt: Date.now(),
+        answer: attempt({ method: "GET", url }, tag).catch(() => undefined),
+    });
+}
+
+// Taken once, and only where a request sent now would be answered for the same session and state:
+// a support visit's requests name the visit.
+function earlyAnswer({ method, url, download }: LaneRequest, tag: Tag) {
+    const asked = early.get(url);
+    if (!asked || method !== "GET" || download) return undefined;
+    early.delete(url);
+    return asked.tag === tag &&
+        asked.epoch === epoch &&
+        supportVisit === undefined &&
+        Date.now() - asked.sentAt < EARLY_KEPT_MS
+        ? asked.answer
+        : undefined;
+}
+
 // The server refuses a stale tag before any view runs, so one repeat applies nothing twice.
 export async function prepared(request: LaneRequest): Promise<Exchange> {
     if (request.url === SESSION_READ) return exchange(request, undefined);
     const tag = sessionTag();
     refuse(request, tag);
-    let answer = await exchange(request, tag);
+    const asked = earlyAnswer(request, tag);
+    let answer = asked && (await asked);
+    // A refused or failed early read is never shown: the request goes out as if none had.
+    if (!answer?.ok) answer = await exchange(request, tag);
     if (refusedAsChanged(answer) && (await confirmed()) === tag)
         answer = await exchange(request, tag);
     if (tag !== undefined && !session.shows(tag)) throw changedSession();

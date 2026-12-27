@@ -51,12 +51,9 @@ import { LaunchCard } from "@/features/session/app-root";
 import { ReleaseNotice } from "@/features/session/release-notice";
 import { ReplaceDocument } from "@/features/session/replace-document";
 import { RecentDeletionProvider } from "@/features/trash/recent-deletion";
+import { TermsNotice } from "./terms-notice";
 import { chooseWorkspace, rememberWorkspace } from "./workspace-choice";
 import type { PaginatedTenantList } from "./workspace-opening";
-
-const TermsNotice = dynamic(() =>
-    import("./terms-notice").then((module) => module.TermsNotice),
-);
 
 const NewWorkspaceDialog = dynamic(
     () =>
@@ -460,10 +457,13 @@ function Shell({
                     {screen !== "account" && <LanguageUnavailableNotice />}
                     {changed && <Notice>{errors("sessionChanged")}</Notice>}
                     <RefreshFailed resource={tenants} />
-                    {!visit && tenant?.role === "admin" && (
-                        <Suspense fallback={null}>
-                            <TermsNotice key={tenant.id} tenantId={tenant.id} />
-                        </Suspense>
+                    {!visit && tenant?.terms_to_accept && (
+                        <TermsNotice
+                            key={tenant.id}
+                            tenantId={tenant.id}
+                            version={tenant.terms_to_accept}
+                            onAccepted={tenants.reload}
+                        />
                     )}
                     {visit && workspace && (
                         <p className="eyebrow">{workspace.tenant.name}</p>
