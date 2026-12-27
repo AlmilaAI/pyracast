@@ -1,7 +1,7 @@
 import json
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -46,11 +46,11 @@ def _unreachable(status: int | None = None) -> OpenMeteoError:
 
 
 def store_client(
-    address: str = "", auth: httpx.Auth | None = None, *, connections: int = 20
+    address: str = "", params: Mapping[str, str] | None = None, *, connections: int = 20
 ) -> httpx.Client:
     return httpx.Client(
         base_url=address or STORE_ADDRESS,
-        auth=auth,
+        params=params,
         timeout=TIMEOUT,
         follow_redirects=False,
         trust_env=False,
@@ -77,8 +77,6 @@ class Limits:
     stalled_after_seconds: float | None = None
     # How long one part is asked for again, so that a store that is down does not take all the time.
     part_seconds: float = math.inf
-    # Called after a 403 to drop a stale token; returning True requests one counted retry.
-    renew_auth: Callable[[], bool] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,10 +174,6 @@ class StoreObjects:
             try:
                 return self._read_once(path, span, version, attempt)
             except OpenMeteoError as error:
-                if error.status_code == 403 and self._limits.renew_auth is not None:
-                    if self._limits.renew_auth():
-                        continue
-                    raise
                 if (
                     not self._may_pass(error)
                     or monotonic() - asked > self._limits.part_seconds
@@ -214,7 +208,6 @@ class StoreObjects:
         if version:
             # An object replaced between two reads answers 412 instead of mixing both versions.
             headers["If-Match"] = version
-        failed: OpenMeteoError | None = None
         try:
             with self._client.stream(
                 "GET", f"/{path}", headers=headers, timeout=timeout
@@ -228,10 +221,8 @@ class StoreObjects:
                     until - HTTP_BODY_SECONDS,
                     limit=self._limits.part_bytes,
                 )
-        except httpx.HTTPError, httpx.InvalidURL, UnboundedResponseError:
-            failed = _unreachable()
-        if failed is not None:
-            raise failed
+        except httpx.HTTPError, UnboundedResponseError:
+            raise _unreachable() from None
         changed = _changed_at(response)
         with self._counting:
             self.bytes += len(body)

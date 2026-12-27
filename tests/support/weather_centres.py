@@ -102,7 +102,7 @@ class CentreStores:
         self.token_lifetime = timedelta(hours=1)
         self.token_answer: Callable[[str], httpx.Response] | None = None
         self.refused_tokens: set[str] = set()
-        self.clock: Callable[[], datetime] = lambda: roads._now()
+        self.clock: Callable[[], datetime] = lambda: datetime.now(UTC)
         self._issued_tokens: dict[str, dict[str, datetime]] = {host: {} for host in _AZURE_HOSTS}
         self._token_serial = 0
         for url, held in chain(
@@ -217,8 +217,6 @@ def opened(stores: CentreStores, monkeypatch: pytest.MonkeyPatch) -> Iterator[No
         patch.setattr(cloud_layers, "STREAMS", 1)
         patch.setattr(roads, "ADDRESSES", addresses)
         patch.setattr(roads, "TOKEN_ADDRESSES", tokens)
-        patch.setattr(roads, "_tokens", {})
-        patch.setattr(roads, "_active_secrets", {})
         patch.setattr(
             child,
             "PROGRAM",

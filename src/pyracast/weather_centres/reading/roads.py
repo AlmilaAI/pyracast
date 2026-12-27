@@ -1,20 +1,15 @@
 """One run over one road, within one limit of time, requests and bytes."""
 
 import json
-import logging
-import re
-from collections.abc import Callable, Generator, Sequence
-from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime, timedelta
+from collections.abc import Sequence
+from dataclasses import replace
+from datetime import date
 from functools import partial
-from threading import Lock, local
 from time import monotonic, sleep
-from urllib.parse import quote
 
 import httpx
 
 from pyracast.background.deadlines import HTTP_BODY_SECONDS, HTTP_CONNECT_SECONDS
-from pyracast.openmeteo.access import sensitive_variables
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.public_store.objects import (
@@ -61,10 +56,9 @@ TOKEN_ADDRESSES = {
         "https://planetarycomputer.microsoft.com/api/sas/v1/token/ukmoeuwest/deterministic"
     ),
 }
-TOKEN_RENEW_BEFORE = timedelta(minutes=5)
 _TOKEN_SECONDS = 10.0
 _TOKEN_BYTES = 16 * 1024
-# Ensemble Azure has Google and AWS right behind it: recover a brief hiccup, then move on fast.
+# Ensemble Azure has Google and AWS behind it: recover a brief hiccup, then move on.
 _ENSEMBLE_AZURE_PART_SECONDS = 2.0
 _MEGABYTE = 1024 * 1024
 _BUSY_PAUSE_SECONDS = 0.5
@@ -73,52 +67,6 @@ _BUSY_PAUSE_SECONDS = 0.5
 STALLED_AFTER_SECONDS = 15
 # Three tries of a part that stalls, of 15, 30 and 45 seconds: the last begins within this time.
 PART_SECONDS = 60
-_SAS_QUERY = re.compile(r"\?[^\s'\"\]\)>]*?(?:(?<=\?)|&)sig=[^\s'\"\]\)>]*", re.IGNORECASE)
-_WIRE_LOGGERS = (
-    "httpx",
-    "httpcore.connection",
-    "httpcore.http11",
-    "httpcore.http2",
-    "httpcore.proxy",
-    "httpcore.socks",
-)
-
-
-@dataclass(frozen=True, slots=True)
-class _SasToken:
-    params: httpx.QueryParams = field(repr=False)
-    expires_at: datetime
-    renew_at: datetime
-    secrets: frozenset[str] = field(repr=False)
-
-
-_token_lock = Lock()
-_secrets_lock = Lock()
-_tokens: dict[str, _SasToken] = {}
-_active_secrets: dict[str, frozenset[str]] = {}
-
-
-class _TokenRedactionFilter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
-        redacted = _SAS_QUERY.sub("?***", message)
-        with _secrets_lock:
-            secrets = tuple(secret for values in _active_secrets.values() for secret in values)
-        for secret in secrets:
-            redacted = redacted.replace(secret, "***")
-        if redacted != message:
-            record.msg = redacted
-            record.args = ()
-        return True
-
-
-_token_filter = _TokenRedactionFilter()
-for _logger in _WIRE_LOGGERS:
-    logging.getLogger(_logger).addFilter(_token_filter)
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
 
 
 def limits(seconds: float) -> Limits:
@@ -131,9 +79,7 @@ def limits(seconds: float) -> Limits:
     )
 
 
-def _limits_for(
-    run: Run, road: Road, seconds: float, *, renew_auth: Callable[[], bool] | None = None
-) -> Limits:
+def _limits_for(run: Run, road: Road, seconds: float) -> Limits:
     if run.source == Source.WEATHERNEXT:
         # A run takes some 400 MB: every hour's globe is read from the South Pole to the points.
         return replace(limits(seconds), bytes=700 * _MEGABYTE, part_bytes=PART_BYTES)
@@ -145,56 +91,14 @@ def _limits_for(
             part_seconds=PART_SECONDS,
         )
     if (run.source, road) == (Source.ENSEMBLE, Road.AZURE):
-        return replace(
-            limits(seconds), part_seconds=_ENSEMBLE_AZURE_PART_SECONDS, renew_auth=renew_auth
-        )
-    return replace(limits(seconds), renew_auth=renew_auth) if renew_auth else limits(seconds)
+        return replace(limits(seconds), part_seconds=_ENSEMBLE_AZURE_PART_SECONDS)
+    return limits(seconds)
 
 
-def _utc_timestamp(raw: object) -> datetime | None:
-    if not isinstance(raw, str) or not raw:
-        return None
-    try:
-        moment = datetime.fromisoformat(raw)
-    except ValueError:
-        return None
-    return moment.astimezone(UTC) if moment.tzinfo is not None else None
-
-
-@sensitive_variables()
-def _parse_token(payload: object, fetched_at: datetime) -> _SasToken | None:
-    if not isinstance(payload, dict):
-        return None
-    raw = payload.get("token")
-    if (
-        not isinstance(raw, str)
-        or not raw
-        or "#" in raw
-        or any(ord(char) < 32 or ord(char) == 127 for char in raw)
-    ):
-        return None
-    params = httpx.QueryParams(raw)
-    sig = params.get("sig", "")
-    expires_at = _utc_timestamp(payload.get("msft:expiry"))
-    if not sig or expires_at is None:
-        return None
-    if "se" in params:
-        signed_end = _utc_timestamp(params["se"])
-        if signed_end is None:
-            return None
-        expires_at = min(expires_at, signed_end)
-    if expires_at <= fetched_at:
-        return None
-    renew_at = expires_at - min(TOKEN_RENEW_BEFORE, (expires_at - fetched_at) / 2)
-    secrets = frozenset({raw, str(params), sig, quote(sig, safe="")})
-    return _SasToken(params=params, expires_at=expires_at, renew_at=renew_at, secrets=secrets)
-
-
-@sensitive_variables()
-def _request_token(address: str, seconds: float) -> _SasToken | None:
+def _public_token(address: str, seconds: float) -> httpx.QueryParams:
     budget = min(seconds, _TOKEN_SECONDS)
     if budget <= 0:
-        return None
+        raise OpenMeteoError("provider_request_failed", retryable=True)
     deadline = monotonic() + budget
     timeout = httpx.Timeout(budget, connect=min(budget, HTTP_CONNECT_SECONDS))
     try:
@@ -203,57 +107,15 @@ def _request_token(address: str, seconds: float) -> _SasToken | None:
             client.stream("GET", address, headers={"Accept-Encoding": "identity"}) as response,
         ):
             if response.status_code != 200 or monotonic() > deadline:
-                return None
+                raise ValueError
             body = read_bounded(response, deadline - HTTP_BODY_SECONDS, limit=_TOKEN_BYTES)
-            payload = json.loads(body)
+        payload = json.loads(body)
+        token = payload.get("token") if isinstance(payload, dict) else None
+        if not isinstance(token, str) or not token:
+            raise ValueError
+        return httpx.QueryParams(token)
     except httpx.HTTPError, httpx.InvalidURL, UnboundedResponseError, ValueError:
-        return None
-    return _parse_token(payload, _now())
-
-
-def _fetch_token(address: str, seconds: float) -> _SasToken:
-    token = _request_token(address, seconds)
-    if token is None:
-        raise OpenMeteoError("provider_request_failed", retryable=True)
-    return token
-
-
-class _SasTokenAuth(httpx.Auth):
-    def __init__(self, address: str, until: float) -> None:
-        self._address = address
-        self._until = until
-        self._fetched_here: _SasToken | None = None
-        self._used = local()
-
-    @sensitive_variables()
-    def _current(self) -> _SasToken:
-        with _token_lock:
-            held = _tokens.get(self._address)
-            if held is not None and _now() < held.renew_at:
-                return held
-            _tokens.pop(self._address, None)
-            token = _fetch_token(self._address, self._until - monotonic())
-            _tokens[self._address] = token
-            with _secrets_lock:
-                _active_secrets[self._address] = token.secrets | (
-                    held.secrets if held is not None else frozenset()
-                )
-            self._fetched_here = token
-            return token
-
-    def renew_after_forbidden(self) -> bool:
-        used: _SasToken = self._used.token
-        with _token_lock:
-            if _tokens.get(self._address) is used:
-                _tokens.pop(self._address, None)
-            return used is not self._fetched_here
-
-    @sensitive_variables()
-    def sync_auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response]:
-        token = self._current()
-        self._used.token = token
-        request.url = request.url.copy_merge_params(token.params)
-        yield request
+        raise OpenMeteoError("provider_request_failed", retryable=True) from None
 
 
 def read_run(
@@ -266,13 +128,11 @@ def read_run(
 ) -> tuple[Content, int]:
     """The run's values and the bytes read for them."""
     token_address = TOKEN_ADDRESSES.get((run.source, road))
-    auth = _SasTokenAuth(token_address, monotonic() + seconds) if token_address else None
-    renew_auth = auth.renew_after_forbidden if auth is not None else None
-    missing = False
-    with store_client(ADDRESSES[run.source, road], auth) as client:
+    token = _public_token(token_address, seconds) if token_address else None
+    with store_client(ADDRESSES[run.source, road], token) as client:
         # Points near each other read the same parts of the ground and of a run.
         reader = SharedObjects if run.source == Source.CLOUD_LAYERS else StoreObjects
-        objects = reader(client, _limits_for(run, road, seconds, renew_auth=renew_auth))
+        objects = reader(client, _limits_for(run, road, seconds))
         try:
             match run.source:
                 case Source.ENSEMBLE:
@@ -288,9 +148,7 @@ def read_run(
                 case _:
                     content = read_cloud_layers(objects, run, points)
         except ObjectMissingError:
-            missing = True
-    if missing:
-        raise OpenMeteoError(NOT_READY, retryable=True)
+            raise OpenMeteoError(NOT_READY, retryable=True) from None
     if content.published_at is None:
         raise unreadable()
     return screen(run, content, day=day), objects.bytes
