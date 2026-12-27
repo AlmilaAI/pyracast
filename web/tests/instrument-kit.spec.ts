@@ -68,7 +68,6 @@ test("sales and plan close on their own minute for every delivery hour", () => {
         offers: -690,
         results: -600,
         plan: -510,
-        bilateral: -420,
         intradayOpen: -360,
         intradayGate: 60,
         planGate: 30,
@@ -86,9 +85,8 @@ test("sales and plan close on their own minute for every delivery hour", () => {
         });
         expect(saleState(gates, -690, hour)).toEqual({
             open: false,
-            step: "bilateral",
+            step: "wait",
             opens: -360,
-            close: -420,
         });
         expect(saleState(gates, -420, hour)).toEqual({
             open: false,

@@ -132,7 +132,6 @@ export const gateRuleIds = {
     results: "market.dayAheadFinalPrices",
     plan: "plan.firstNotice",
     planWithoutAccess: "plan.firstNoticeWithoutAccess",
-    bilateral: "market.bilateralNoticeClose",
     instructions: "balancing.instructionsFrom",
     intradayOpen: "market.intradayOpen",
     intradayGate: "plan.intradayGateBeforeDelivery",

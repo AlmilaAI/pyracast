@@ -82,7 +82,7 @@ Lisanslı santralleri tek dengeleme biriminde toplayan toplayıcıda tolerans, i
 
 ## Planı ne zamana kadar düzeltebilirsiniz? {% #hangi-plan %}
 
-Gün İçi Piyasası teslimattan {rule:plan.intradayGateBeforeDelivery} önce kapanır. Talimat veya kısıt nedeniyle kilitlenmediyse kesinleşmiş günlük üretim/tüketim programını (KGÜP) kapanıştan sonra {rule:plan.updateAfterIntradayGate} daha güncelleyebilirsiniz.
+Gün İçi Piyasası teslimattan {rule:plan.intradayGateBeforeDelivery} önce kapanır. Talimat veya kısıt nedeniyle kilitlenmediyse kesinleşmiş gün öncesi üretim/tüketim programını (KGÜP) kapanıştan sonra {rule:plan.updateAfterIntradayGate} daha güncelleyebilirsiniz.
 
 Beklenen üretim için son plana yük alma talimatını ekleyip yük atma talimatını çıkarın. Varsa sekonder frekans kontrolü ve sınırlı frekans hassasiyet modu farklarını ekleyin.
 

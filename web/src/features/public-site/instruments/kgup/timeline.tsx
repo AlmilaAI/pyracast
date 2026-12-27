@@ -91,18 +91,6 @@ export function Timeline({
                                                 }}
                                             />
                                             <i
-                                                className="kgup-bilateral"
-                                                style={{
-                                                    left: left(gates.offers),
-                                                    right:
-                                                        100 -
-                                                        position(
-                                                            gates.bilateral,
-                                                        ) +
-                                                        "%",
-                                                }}
-                                            />
-                                            <i
                                                 style={{
                                                     left: left(
                                                         gates.intradayOpen,
