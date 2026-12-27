@@ -36,8 +36,8 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.platform_admin.activity import recent_activity_context
 from pyracast.platform_admin.plants import PlantDetailsForm, SiteForm, save_plant_details
-from pyracast.platform_admin.read_models import recent_activity_context
 from pyracast.regions.models import (
     AuditAction,
     AuditEvent,
@@ -666,7 +666,7 @@ def test_add_plant_asks_for_the_missing_production_start(
     assert f'href="#id_production_start">{label}: {message}</a>'.encode() in response.content
 
 
-def test_location_requests_follow_the_plant_section_and_show_coordinates_only() -> None:
+def test_location_requests_lead_the_plant_page_and_show_coordinates_only() -> None:
     system, _ = console_plant()
     client, _ = verified_admin()
     request_location_change(
@@ -679,7 +679,7 @@ def test_location_requests_follow_the_plant_section_and_show_coordinates_only() 
     )
     page = client.get(f"/admin/plants/{system.region.pk}/")
 
-    headings = (b'id="details-title"', b'id="location-title"', "Plant schedule (KGÜP)".encode())
+    headings = (b'id="location-title"', b'id="details-title"', "Plant schedule (KGÜP)".encode())
     positions = [page.content.index(heading) for heading in headings]
     assert positions == sorted(positions)
     assert b"Requested time zone" not in page.content

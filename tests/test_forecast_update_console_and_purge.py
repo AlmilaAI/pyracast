@@ -8,7 +8,7 @@ from django.urls import reverse
 
 from pyracast.orchestration.delivery_health import CHECKS, delivery_health
 from pyracast.plants.models import Plant
-from pyracast.platform_admin.read_models import operations_context
+from pyracast.platform_admin.operations_page import operations_context
 from pyracast.regions.models import Region
 from pyracast.trash import RETENTION, purge_expired
 from tests.support.api import verified_admin

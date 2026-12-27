@@ -64,11 +64,19 @@
       <a class="btn btn--quiet" href="{{ next_waiting_plant.url }}">{% translate "Open next" %}</a>
     </div>
   {% endif %}
+  {% if location_changes %}{% include "admin/regions/region/location_changes.html" %}{% endif %}
   {% if approves_here and public_record %}
     {% include "admin/regions/region/public_record_review.html" %}
     <details class="disclosure record-details-disclosure"{% if secondary_errors %} open{% endif %}>
       <summary>{% translate "All plant details and actions" %}</summary>
       <div class="record-details-body">
+  {% elif region.status == "pending" %}
+    {% include "admin/regions/region/decision.html" %}
+    <details class="disclosure record-details-disclosure"{% if secondary_errors %} open{% endif %}>
+      <summary>{% translate "All plant details and actions" %}</summary>
+      <div class="record-details-body">
+  {% elif approves_here %}
+    {% include "admin/regions/region/decision.html" %}
   {% endif %}
   {% with decision=review_history.decision %}{% if decision.reason or review_history.resubmitted_at %}
     <section class="panel" aria-labelledby="review-history-title">
@@ -164,7 +172,7 @@
           <li class="row row--block">
             <p><strong>{{ item.get_kind_display }}</strong> · {{ item.reference }}</p>
             {% if item.note %}<p class="row-meta">{{ item.note }}</p>{% endif %}
-            <p class="row-meta">{{ item.checked_by.username }} · <time datetime="{{ item.checked_at|date:'c' }}">{{ item.checked_at|date:"j M Y, H:i" }}</time></p>
+            <p class="row-meta">{% firstof item.checked_by.email item.checked_by.username %} · <time datetime="{{ item.checked_at|date:'c' }}">{{ item.checked_at|date:"j M Y, H:i" }}</time></p>
           </li>
         {% endfor %}
       </ul>
@@ -234,44 +242,6 @@
         <label class="field">{% translate "Reason" %}<textarea name="reason" rows="2" maxlength="500" required></textarea></label>
         <div class="form-actions"><button name="action" value="correct_location" class="btn btn--primary">{% translate "Save corrected location" %}</button></div>
       </form>
-    </section>
-  {% endif %}
-  {% if location_changes %}
-    <section class="panel" aria-labelledby="location-title">
-      <div class="panel-head"><h2 id="location-title">{% translate "Location change requests" %}</h2></div>
-      <p class="row-meta">{% translate "Current location:" %} {{ region.latitude }}°, {{ region.longitude }}° {% translate "· revision" %} {{ region.revision }}</p>
-      <ul class="rows">
-        {% for change in location_changes %}
-          <li class="row row--block">
-            <dl class="facts">
-              <div><dt>{% translate "Requested location" %}</dt><dd>{% include "admin/regions/region/map_link.html" with latitude=change.latitude longitude=change.longitude %}</dd></div>
-              <div><dt>{% translate "Requested by" %}</dt><dd>{{ change.requested_by|default:_("Unknown") }} · <time datetime="{{ change.created_at|date:'c' }}">{{ change.created_at|date:"j M Y, H:i" }}</time></dd></div>
-              <div><dt>{% translate "Based on revision" %}</dt><dd>{{ change.base_revision }}</dd></div>
-              <div><dt>{% translate "Distance of the move" %}</dt><dd>{{ change.distance_km|floatformat:1 }} km</dd></div>
-              <div class="facts-wide"><dt>{% translate "Reason" %}</dt><dd>{{ change.reason|default:_("No reason given") }}</dd></div>
-            </dl>
-            <div class="callout callout--warn">
-              <p>{% translate "The plant will need approval again at its new location." %}</p>
-              {% if region.status == "approved" %}<p>{% translate "Forecasts and emails continue at the current location until you approve this move." %}</p>{% endif %}
-              <p>{{ change.weather.notice }} {% translate "Saved weather history at the current location is kept." %}</p>
-            </div>
-            <form method="post" action="{% url 'admin:workspace_decision' region.pk %}">
-              {% csrf_token %}
-              <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
-              <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
-              <input type="hidden" name="weather_preview_token" value="{{ change.weather.token }}">
-              <input type="hidden" name="{{ review_form.location_change_id.html_name }}" value="{{ change.id|unlocalize }}">
-              <label class="field" for="decision-reason-{{ change.id|unlocalize }}">{{ review_form.decision_reason.label }}</label>
-              <textarea id="decision-reason-{{ change.id|unlocalize }}" name="{{ review_form.decision_reason.html_name }}" rows="2" maxlength="500"></textarea>
-              <div class="form-actions">
-                <button type="submit" name="{{ review_form.action.html_name }}" value="approve_location" class="btn btn--primary">{% translate "Approve location change" %}</button>
-                {% if region.status == "approved" %}<button type="submit" name="action" value="mark_location_error" class="btn btn--danger">{% translate "Suspend for location error" %}</button>{% endif %}
-                <button type="submit" name="{{ review_form.action.html_name }}" value="reject_location" class="btn btn--quiet">{% translate "Reject location change" %}</button>
-              </div>
-            </form>
-          </li>
-        {% endfor %}
-      </ul>
     </section>
   {% endif %}
 
@@ -417,62 +387,38 @@
         {% endif %}
       </div>
     </details>
-  {% elif approves_here or region.status == "pending" or region.status == "approved" %}
+  {% elif region.status == "pending" %}
+      </div>
+    </details>
+  {% elif region.status == "approved" %}
     <section class="panel" aria-labelledby="decision-title">
-      <div class="panel-head"><h2 id="decision-title">{% if region.status == "approved" %}{% translate "Other decisions" %}{% else %}{% translate "Decision" %}{% endif %}</h2></div>
-      {% if approves_here %}
-        {% if layout_refusal_reason %}<p class="callout callout--warn" id="layout-forecast-hint">{{ layout_refusal_reason }}</p>{% endif %}
-        {% if weather_approval %}
-          <p class="row-meta" id="weather-approval-estimate">{{ weather_approval.notice }}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</p>
-        {% endif %}
-        {% if production.approval_market_code or production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
-        {% translate "Approve plant" as button %}
-        {% include "admin/regions/region/approval_form.html" %}
-      {% endif %}
-      {% if region.status == "pending" %}
-        <details class="disclosure">
-          <summary>{% translate "Reject this plant" %}</summary>
-          <p>{% translate "Rejecting closes this review without approval." %}</p>
-          <form method="post" action="{% url 'admin:workspace_decision' region.pk %}" class="form">
-            {% csrf_token %}
-            <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
-            <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
-            <input type="hidden" name="declaration" value="{{ action_form.declaration.value|default:'' }}">
-            <input type="hidden" name="public_record" value="{{ action_form.public_record.value|default:'' }}">
-            <input type="hidden" name="{{ review_form.action.html_name }}" value="reject">
-            <label class="field" for="reject-reason">{% translate "Reason shown to the customer" %}</label>
-            <textarea id="reject-reason" name="{{ review_form.decision_reason.html_name }}" required rows="3" maxlength="500"></textarea>
-            <div class="form-actions"><button type="submit" class="btn btn--danger">{% translate "Reject plant" %}</button></div>
-          </form>
-        </details>
-      {% elif region.status == "approved" %}
-        <details class="disclosure">
-          <summary>{% translate "Mark location error" %}</summary>
-          <p>{% translate "Suspends forecasts and emails immediately without changing the saved coordinates." %}</p>
-          <form method="post" action="{% url 'admin:workspace_decision' region.pk %}" class="form">
-            {% csrf_token %}
-            <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
-            <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
-            <input type="hidden" name="{{ review_form.action.html_name }}" value="mark_location_error">
-            <label class="field" for="location-error-reason">{% translate "Reason shown to the customer" %}</label>
-            <textarea id="location-error-reason" name="{{ review_form.decision_reason.html_name }}" required rows="3" maxlength="500"></textarea>
-            <div class="form-actions"><button type="submit" class="btn btn--danger">{% translate "Suspend for location error" %}</button></div>
-          </form>
-        </details>
-        <details class="disclosure">
-          <summary>{% translate "Suspend this plant" %}</summary>
-          <p>{% translate "Suspending withdraws approval." %}</p>
-          <form method="post" action="{% url 'admin:workspace_decision' region.pk %}" class="form">
-            {% csrf_token %}
-            <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
-            <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
-            <input type="hidden" name="{{ review_form.action.html_name }}" value="suspend">
-            <label class="field" for="suspend-reason">{% translate "Reason shown to the customer" %}</label>
-            <textarea id="suspend-reason" name="{{ review_form.decision_reason.html_name }}" required rows="3" maxlength="500"></textarea>
-            <div class="form-actions"><button type="submit" class="btn btn--danger">{% translate "Suspend plant" %}</button></div>
-          </form>
-        </details>
-      {% endif %}
+      <div class="panel-head"><h2 id="decision-title">{% translate "Other decisions" %}</h2></div>
+      <details class="disclosure">
+        <summary>{% translate "Mark location error" %}</summary>
+        <p>{% translate "Suspends forecasts and emails immediately without changing the saved coordinates." %}</p>
+        <form method="post" action="{% url 'admin:workspace_decision' region.pk %}" class="form">
+          {% csrf_token %}
+          <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
+          <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
+          <input type="hidden" name="{{ review_form.action.html_name }}" value="mark_location_error">
+          <label class="field" for="location-error-reason">{% translate "Reason shown to the customer" %}</label>
+          <textarea id="location-error-reason" name="{{ review_form.decision_reason.html_name }}" required rows="3" maxlength="500"></textarea>
+          <div class="form-actions"><button type="submit" class="btn btn--danger">{% translate "Suspend for location error" %}</button></div>
+        </form>
+      </details>
+      <details class="disclosure">
+        <summary>{% translate "Suspend this plant" %}</summary>
+        <p>{% translate "Suspending withdraws approval." %}</p>
+        <form method="post" action="{% url 'admin:workspace_decision' region.pk %}" class="form">
+          {% csrf_token %}
+          <input type="hidden" name="{{ review_form.expected_revision.html_name }}" value="{{ review_form.expected_revision.value|unlocalize }}">
+          <input type="hidden" name="{{ review_form.expected_status.html_name }}" value="{{ review_form.expected_status.value }}">
+          <input type="hidden" name="{{ review_form.action.html_name }}" value="suspend">
+          <label class="field" for="suspend-reason">{% translate "Reason shown to the customer" %}</label>
+          <textarea id="suspend-reason" name="{{ review_form.decision_reason.html_name }}" required rows="3" maxlength="500"></textarea>
+          <div class="form-actions"><button type="submit" class="btn btn--danger">{% translate "Suspend plant" %}</button></div>
+        </form>
+      </details>
     </section>
   {% endif %}
 

@@ -33,7 +33,8 @@ from pyracast.errors import ConflictError, ErrorCode
 from pyracast.plants.capacity import in_force, local_day, plant_capacity, with_latest_capacity
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.firm_mail import mail_summary
-from pyracast.platform_admin.read_models import summarize_plant, workspace_regions
+from pyracast.platform_admin.member_labels import member_label
+from pyracast.platform_admin.plant_list import summarize_plant, workspace_regions
 from pyracast.regions.models import active_region
 
 if TYPE_CHECKING:
@@ -51,10 +52,6 @@ DELIVERY_LABELS: dict[str, StrPromise] = {
     InvitationDeliveryStatus.FAILED: gettext_lazy("Not sent"),
     InvitationDeliveryStatus.UNCERTAIN: gettext_lazy("Not known whether sent"),
 }
-
-
-def member_label(user: User) -> str:
-    return user.email or user.get_username()
 
 
 def pending_invitations(tenant_id: int | OuterRef) -> QuerySet[WorkspaceInvitation]:

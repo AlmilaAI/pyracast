@@ -95,7 +95,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.platform_admin import read_models
+from pyracast.platform_admin import first_page, plant_list
 from pyracast.trash import RETENTION, purge_expired, trash_region
 from pyracast.xlsx import XLSX_MIME
 from tests.support.api import verified_admin
@@ -1170,20 +1170,20 @@ def _review(a: Applicant, admin: Client, operator: User) -> dict[str, Any]:
     alarms = tuple(
         item.key
         for item in CHECKS
-        if item.scope in read_models.PLANT_SCOPES
+        if item.scope in plant_list.PLANT_SCOPES
         and item.alarm
         and health_count(item.key, now)
         and listed(item, window).filter(pk=region).exists()
     )
     proposals = PlantCodeProposal.objects.open().filter(plant=a.plant)
-    attention = read_models._production_attention(proposals)
+    attention = first_page._production_attention(proposals)
     assert not attention
     result: dict[str, Any] = {
         "alarms": alarms,
         "waiting": waiting,
         "count": regions.count(region),
         "listed": region in regions,
-        "actions": read_models.waiting_step_actions(now).get(region, ()),
+        "actions": plant_list.waiting_step_actions(now).get(region, ()),
         "attention": attention,
     }
     for language in ("en", "tr"):

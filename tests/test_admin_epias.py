@@ -58,7 +58,7 @@ from pyracast.plants.production_changes import (
     ProductionChange,
     change_production,
 )
-from pyracast.platform_admin.read_models import waiting_step_actions
+from pyracast.platform_admin.plant_list import waiting_step_actions
 from pyracast.platform_admin.silent_record import silent_record_of
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.admin_setup import form_fields, submitted_plant

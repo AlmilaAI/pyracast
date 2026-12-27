@@ -957,9 +957,6 @@ msgstr "Arka plan işleri ele alınmıyor"
 msgid "Backtracking"
 msgstr "Geri takip"
 
-msgid "Based on revision"
-msgstr "Esas alınan revizyon"
-
 msgid "Bcc"
 msgstr "Gizli"
 
@@ -3956,9 +3953,6 @@ msgstr ""
 "Bekletme kaldırılana kadar yedekten dönen veritabanının açık tuttuğu hiçbir "
 "şey gönderilmez ve zamanlanmış iş çalışmaz."
 
-msgid "Nothing to do."
-msgstr "Bir şey yapmanız gerekmez."
-
 msgid "Nothing to retry."
 msgstr "Yeniden denenecek yükleme yok."
 
@@ -4474,6 +4468,9 @@ msgstr "Bütün firmalar için dönem"
 
 msgid "Period start (UTC)"
 msgstr "Dönem başlangıcı (UTC)"
+
+msgid "Person"
+msgstr "Kişi"
 
 msgid "Phase"
 msgstr "Aşama"
@@ -8113,9 +8110,6 @@ msgstr "· Pyracast konsolu"
 
 msgid "· Requested"
 msgstr "· Talep tarihi:"
-
-msgid "· revision"
-msgstr "· revizyon"
 
 msgid ""
 "İYS is the state's register for promotional emails. Register before you "

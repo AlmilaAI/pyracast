@@ -20,7 +20,7 @@ from pyracast.method_forecasts.weather_history_progress import weather_history_p
 from pyracast.orchestration.delivery_health import delivery_health
 from pyracast.plants.approval import declarations
 from pyracast.plants.morning_work import method_work_due
-from pyracast.platform_admin.read_models import overview_context
+from pyracast.platform_admin.first_page import overview_context
 from pyracast.platform_admin.weather_history import approval_estimate
 from pyracast.regions.models import RegionLocationChangeRequest
 from tests.support.api import expired_admin, verified_admin

@@ -33,7 +33,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.plants.production_import_runtime import deliver_production_import
-from pyracast.platform_admin.read_models import console_reason_texts
+from pyracast.platform_admin.plant_reasons import console_reason_texts
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
 from tests.support.delivery_health import answering_broker, health_count

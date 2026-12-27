@@ -132,7 +132,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         },
         "notifications/report_data.py": {"issue_choice", "issued_forecasts"},
         "outreach/evidence.py": {"MethodIssue", "MethodIssueOrigin", "issued_forecasts"},
-        "platform_admin/read_models.py": {"issued_forecasts", "latest_current_issue_at"},
+        "platform_admin/plant_list.py": {"issued_forecasts", "latest_current_issue_at"},
         "platform_admin/records.py": {"MethodIssue", "plants_methodissue"},
         "schema_objects.py": tables,
     }.get(relative.as_posix(), set())
@@ -231,7 +231,7 @@ def test_the_console_reads_a_forecast_summary_through_the_shared_selector() -> N
         "latest_current_issue_at(region)\n"
         "MethodIssue.objects.all()"
     )
-    assert _unexpected_forecast_reads(Path("platform_admin/read_models.py"), source) == {
+    assert _unexpected_forecast_reads(Path("platform_admin/plant_list.py"), source) == {
         "MethodIssue",
         "MethodIssue.objects",
     }

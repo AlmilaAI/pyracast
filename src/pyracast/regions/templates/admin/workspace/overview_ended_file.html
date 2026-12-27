@@ -1,0 +1,7 @@
+{% load i18n %}
+<li class="row">
+  <div class="row-main">
+    <a class="row-title" href="{{ item.review_url }}">{{ item.plant_name }}: {% translate "ask for a new production file" %}</a>
+    <p class="row-meta">{% blocktranslate with day=item.last_day|date:"j M Y" %}The last production record is from {{ day }}.{% endblocktranslate %}</p>
+  </div>
+</li>

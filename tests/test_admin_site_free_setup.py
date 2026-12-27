@@ -55,8 +55,8 @@ def steps(html: str) -> list[str]:
 def assert_decision_panel_approves(html: str, title: str, label: str) -> None:
     panels = re.findall(r"<section .*?</section>", html, re.S)
     assert html.count('value="approve"') == 1
-    assert f'<h2 id="decision-title">{title}</h2>' in panels[-1]
-    button = re.search(rf'<button [^>]*value="approve"[^>]*>{label}</button>', panels[-1])
+    assert f'<h2 id="decision-title">{title}</h2>' in panels[0]
+    button = re.search(rf'<button [^>]*value="approve"[^>]*>{label}</button>', panels[0])
     assert button is not None
     assert " disabled" not in button[0]
 

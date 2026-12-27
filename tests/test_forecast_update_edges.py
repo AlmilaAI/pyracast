@@ -129,7 +129,7 @@ from pyracast.plants.models import (
 from pyracast.plants.performance import production_comparison
 from pyracast.plants.plant_days import _forecast_day
 from pyracast.plants.production import NativeProductionDay, NativeSlot
-from pyracast.platform_admin.read_models import operations_context
+from pyracast.platform_admin.operations_page import operations_context
 from pyracast.platform_admin.records import MethodIssueVersionAdmin
 from pyracast.regions.models import Region, RegionStatus
 from tests.support.forecast_replay import (
