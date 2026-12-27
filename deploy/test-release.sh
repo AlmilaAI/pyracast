@@ -60,11 +60,23 @@ elif [[ ${1:-} == */bootstrap_database.py || ${1:-} == */backup.py ]]; then
     cp "$4/runtime.env" /role
   fi
   if [[ ${1:-} == */backup.py ]]; then
-    # A light release dumps while the site is open; any other one dumps a database nobody writes to.
-    if grep -Fxq "$LIGHT" /result; then
-      test ! -e /var/lib/pyracast/release-blocked || exit 90
-    else
-      test -f /var/lib/pyracast/release-blocked || exit 90
+    # A dump with the site open runs beside the preflight, before the release is found light or full;
+    # any other one dumps a database nobody writes to.
+    dump=fixture-prerelease-$RUN
+    if [[ ! -e /var/lib/pyracast/release-blocked ]]; then
+      if grep -Eq '^(Light|Full) release: ' /result; then exit 90; fi
+      dump=fixture-prerelease-$RUN-beside
+      for _ in $(seq 1 100); do
+        if [[ -e /pull-entered ]]; then break; fi
+        sleep 0.1
+      done
+      [[ -e /pull-entered ]] || exit 92
+      case $MODE in
+        light-backup) exit 45 ;;
+        light-killed-dump) if [[ $RUN == 1 ]]; then kill -KILL "$(cat /installer-pid)"; exit 0; fi ;;
+      esac
+      # The other checks end first, so what follows must wait for the dump.
+      sleep 1
     fi
     test ! -e /support-changed || exit 91
     touch /backup-entered
@@ -74,16 +86,17 @@ elif [[ ${1:-} == */bootstrap_database.py || ${1:-} == */backup.py ]]; then
     if [[ $MODE == second-try-after-prepare && $RUN == 1 ]]; then kill -KILL "$PPID"; exit 0; fi
     touch /backup-complete
     release_dir=$(sed -n 's/.* --release-dir \([^ ]*\) .*/\1/p' <<<"$*")
-    object=postgres/fixture-prerelease-$RUN.dump
+    object=postgres/$dump.dump
     if [[ $MODE == *record-invalid || $MODE == resume-after-broker-failed ]]; then
       object='postgres/x.dump; touch /record-injected'
     else
       mkdir -p /var/lib/pyracast/reset
-      printf 'archive of run %s\n' "$RUN" >"/var/lib/pyracast/reset/fixture-prerelease-$RUN.dump"
-      cp /database.rows "/database.rows.fixture-prerelease-$RUN.dump"
+      printf 'archive of run %s\n' "$RUN" >"/var/lib/pyracast/reset/$dump.dump"
+      cp /database.rows "/database.rows.$dump.dump"
     fi
     printf '{"object": "%s", "counts": {"django_migrations": 40, "plants_plant": 3}}\n' "$object" \
       >"$release_dir/prerelease-backup.json"
+    if [[ $dump == *-beside ]]; then echo 'dump beside the preflight complete' >>/calls; fi
   fi
 elif [[ ${1:-} == */release_recovery.py && ${3:-} =~ ^(opening-broker|advice)$ ]]; then
   printf 'python3 %s\n' "$*" >>/calls
@@ -242,7 +255,7 @@ connects() { cmp -s /role "$1/runtime.env" || exit 58; }
 if [[ -e /postgres-stopped ]]; then
   case "$*" in
     *' up '*' postgres') rm -f /postgres-stopped ;;
-    *' python -c import django'* | *' migrate pyracast migrate --plan' | *' migrate pyracast check_secrets' | *' run --rm --no-deps migrate' | *'exec -T postgres'*) exit 1 ;;
+    *' python -c import django'* | *' migrate pyracast check_release' | *' run --rm --no-deps migrate' | *'exec -T postgres'*) exit 1 ;;
   esac
 fi
 # The database as rows: a rewind copies back the dump of the object the session names.
@@ -282,8 +295,15 @@ case "$MODE:$*" in
   success:"$ONE_OFF_SCAN") echo 'pyracast-rehearsal-0123-probe true' ;;
   orphaned-one-off:"$ONE_OFF_SCAN") printf '%s\n' 'pyracast-rehearsal-0123-probe true' 'pyracast-api-run-0123456789ab ' ;;
   preflight:*' --profile release pull --quiet' | redeploy-preflight:*' --profile release pull --quiet') exit 41 ;;
+  light*:*' --profile release pull --quiet')
+    touch /pull-entered
+    if [[ $MODE == light-preflight ]]; then exit 41; fi
+    ;;
   metadata:*169.254.169.254*) exit 55 ;;
-  check-secrets:*' run --rm --no-deps migrate pyracast check_secrets') exit 56 ;;
+  release-check:*' run --rm --no-deps migrate pyracast check_release' | light-release-check:*' run --rm --no-deps migrate pyracast check_release')
+    echo 'CommandError: The migration ledger names unknown Pyracast migrations' >&2
+    exit 1
+    ;;
   resume-failed:*'current/deploy/compose.yaml up -d --wait --wait-timeout 180') exit 57 ;;
   drain:*' stop -t 660 worker background notifications')
     if [[ ! -e /drain-refused ]]; then
@@ -292,11 +312,6 @@ case "$MODE:$*" in
     fi
     ;;
   stop-failed:*' stop -t 660 worker background notifications') exit 47 ;;
-  deploy-check:*' run --rm --no-deps migrate pyracast check --deploy --fail-level WARNING') exit 48 ;;
-  plan:*' run --rm --no-deps migrate pyracast migrate --plan')
-    echo 'CommandError: The migration ledger names unknown Pyracast migrations' >&2
-    exit 49
-    ;;
   support-rabbit:*' up -d rabbitmq' | resume-unready:*' up -d rabbitmq') exit 42 ;;
   support-postgres:*' up -d postgres') exit 46 ;;
   migration:*' run --rm --no-deps migrate' | maintenance-migration:*' run --rm --no-deps migrate' | maintenance-replaced:*' run --rm --no-deps migrate' | maintenance-prepared:*' run --rm --no-deps migrate' | retry-*:*' run --rm --no-deps migrate') exit 43 ;;
@@ -305,17 +320,18 @@ case "$MODE:$*" in
     if [[ $RUN == 1 ]]; then kill -KILL "$PPID"; fi
     ;;
   light-hash-unreadable:*' config --hash '*) exit 14 ;;
-  light-migration:*' run --rm --no-deps migrate pyracast migrate --check') if [[ ! -e /support-changed ]]; then exit 1; fi ;;
+  light-migration*:*' run --rm --no-deps migrate pyracast check_release') exit 3 ;;
+  light-migration-fails:*' run --rm --no-deps migrate') exit 43 ;;
   held-then-rebooted:*' run --rm --no-deps migrate') if [[ $RUN == 1 ]]; then exit 43; fi ;;
   stray-tempfail:*' run --rm --no-deps migrate') exit 75 ;;
   stray-overtaken:*' run --rm --no-deps migrate') exit 4 ;;
-  killed-migration-locked:*' run --rm --no-deps migrate pyracast migrate --plan')
+  killed-migration-locked:*' run --rm --no-deps migrate pyracast check_release')
     if [[ $RUN == 2 ]]; then
       echo 'CommandError: Another Pyracast migration is running. Retry after it completes.' >&2
       exit 1
     fi
     ;;
-  reboot-preflight-fails:*' run --rm --no-deps migrate pyracast check_secrets') if [[ $RUN == 2 ]]; then exit 56; fi ;;
+  reboot-preflight-fails:*' run --rm --no-deps migrate pyracast check_release') if [[ $RUN == 2 ]]; then exit 56; fi ;;
   killed-before-swap:*' exec -T api pyracast check_mail') if [[ $RUN == 1 ]]; then kill -KILL "$PPID"; fi ;;
   killed-promoted-recovery-fails:*' up --detach --wait --wait-timeout 180 postgres rabbitmq') exit 1 ;;
   recovered:*' run --rm --no-deps migrate') if [[ $RUN == 1 ]]; then exit 43; fi ;;
@@ -548,7 +564,7 @@ recovery_point_kept() {
 }
 
 next_run() {
-  rm -f /migration-entered /backup-entered /backup-complete /support-changed
+  rm -f /migration-entered /backup-entered /backup-complete /support-changed /pull-entered
   printf '{"PGUSER":"owner","PGPASSWORD":"password"}\n' >/migration.json
   RUN=$1
   : >/calls
@@ -735,7 +751,7 @@ previous_serves() {
   cmp /role "$PREVIOUS_SECRETS/runtime.env"
   no_rewind
 }
-for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore postgres-major preflight deploy-check plan secrets units-invalid metadata check-secrets image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail stray-overtaken killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off older-than-production light light-unready light-worker-unhealthy light-killed light-killed-promoted light-retry light-unhealthy light-hash-unreadable light-routes light-gateway light-units light-secret light-migration light-dispatch; do
+for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore postgres-major preflight release-check secrets units-invalid metadata image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail stray-overtaken killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off older-than-production light light-preflight light-release-check light-backup light-killed-dump light-migration-fails light-unready light-worker-unhealthy light-killed light-killed-promoted light-retry light-unhealthy light-hash-unreadable light-routes light-gateway light-units light-secret light-migration light-dispatch; do
   export MODE RUN=1
   new_release=$usual_release
   if [[ $MODE == light-gateway ]]; then new_release=$rebuilt_gateway_release; fi
@@ -753,7 +769,7 @@ host.write_text(json.dumps({**json.loads(host.read_text()), 'origin_pull_ca': au
 PY
   fi
   rm -rf /opt/pyracast/current /opt/pyracast/current.next /opt/pyracast/releases/* /run/pyracast /var/lib/pyracast/reset
-  rm -f /var/lib/pyracast/release-blocked /var/lib/pyracast/release-state.json /migration-entered /backup-entered /backup-complete /support-changed /database-initialized
+  rm -f /var/lib/pyracast/release-blocked /var/lib/pyracast/release-state.json /migration-entered /backup-entered /backup-complete /support-changed /pull-entered /database-initialized
   rm -f /etc/needrestart/conf.d/pyracast.conf
   rm -f /role /app-running /resumed-with /switched-while-running /first-session.json /first-marker
   rm -f /seeded-session.json
@@ -943,11 +959,17 @@ PY
       done
       units_installed
       absent daemon-reload
-      # After the dump no call names a support service, the migration or a recovery point.
-      sed '1,/ --kind prerelease$/d' /calls >/after-dump
-      if grep -Ew 'postgres|rabbitmq|gateway|migrate|bootstrap_database.py|opening-broker|record|serving' /after-dump; then exit 1; fi
+      # From the marker on no call names a support service, the migration or a recovery point.
+      sed '1,/^sync -f \/var\/lib\/pyracast\/release-blocked$/d' /calls >/after-marker
+      if grep -Ew 'postgres|rabbitmq|gateway|migrate|bootstrap_database.py|opening-broker|record|serving' /after-marker; then exit 1; fi
+      [[ "$(grep -c ' --kind prerelease$' /calls)" == 1 ]]
+      [[ "$(grep -c ' run --rm ' /calls)" == 3 ]]
       awk '
-        / --kind prerelease$/ { dumped=NR }
+        /bootstrap_database\.py converge / { converged=NR }
+        / --kind prerelease$/ { if (!converged) exit 1; dumping=NR }
+        / migrate pyracast check_release$/ { if (!converged) exit 1; checked=NR }
+        / api python -c import django/ { if (!checked) exit 1; opened=NR }
+        /^dump beside the preflight complete$/ { if (!dumping || !opened) exit 1; dumped=NR }
         /^sync -f \/var\/lib\/pyracast\/release-blocked$/ { if (!dumped) exit 1; marked=NR }
         / up -d --no-deps --wait --wait-timeout 180 maintenance$/ { if (!marked) exit 1; notice=NR }
         / stop -t 660 background$/ { if (!notice) exit 1; background=NR }
@@ -962,6 +984,45 @@ PY
         END { if (!finished) exit 1 }
       ' /calls
       [[ "$(grep -c ' up ' /calls)" == 4 ]]
+      continue
+      ;;
+    light-preflight|light-release-check|light-backup)
+      # Refused with the site open: nothing stopped or started, and the dump left nothing behind.
+      case $MODE in
+        light-preflight) [[ "$result" == 41 ]] ;;
+        light-release-check) [[ "$result" == 1 ]] ;;
+        light-backup) [[ "$result" == 45 ]] ;;
+      esac
+      if [[ $MODE != light-backup ]]; then grep -Fxq 'dump beside the preflight complete' /calls; fi
+      if [[ $MODE == light-release-check ]]; then grep -Fq "Release $revision refused before maintenance: check_release exited 1;" /result; fi
+      if grep -Eq '^(Light|Full) release: ' /result; then exit 1; fi
+      previous_serves
+      no_prerelease_files
+      [[ -e /app-running && ! -e /migration.json && ! -e "$RELEASE_SECRETS/migration.env" ]]
+      absent ' stop '
+      absent ' up '
+      absent 'switch-runtime'
+      continue
+      ;;
+    light-killed-dump)
+      [[ "$result" == 137 && -e /app-running ]]
+      previous_serves
+      PYRACAST_RELEASE_TRY=2 next_run 2
+      [[ "$result" == 0 && ! -e /var/lib/pyracast/release-blocked ]]
+      grep -Fxq "$LIGHT" /result
+      [[ "$(readlink /opt/pyracast/current)" == "$new_release" ]]
+      maintenance_ended
+      continue
+      ;;
+    light-migration-fails)
+      # The recovery point is the dump of the closed site, not the one beside the preflight.
+      [[ "$result" == 43 && -f /var/lib/pyracast/release-blocked ]]
+      grep -Fxq 'Full release: a migration is due.' /result
+      [[ "$(grep -c ' --kind prerelease$' /calls)" == 2 ]]
+      session_names postgres/fixture-prerelease-1.dump quiet
+      recovery_point_kept 1
+      [[ ! -e /var/lib/pyracast/reset/fixture-prerelease-1-beside.dump ]]
+      grep -Fq "$tool restore --confirm postgres/fixture-prerelease-1.dump" /result
       continue
       ;;
     light-unready|light-worker-unhealthy)
@@ -1387,16 +1448,14 @@ PY
         cmp /live-release.env "$new_release/deploy/release.env"
         [[ ! -e /var/lib/pyracast/release-blocked ]]
         ;;
-      preflight|deploy-check|plan|secrets|units-invalid|metadata|check-secrets|postgres-major|redeploy-preflight)
+      preflight|release-check|secrets|units-invalid|metadata|postgres-major|redeploy-preflight)
         case "$MODE" in
           preflight|redeploy-preflight) [[ "$result" == 41 ]] ;;
-          deploy-check) [[ "$result" == 48 ]] ;;
           metadata) [[ "$result" == 55 ]] ;;
-          check-secrets) [[ "$result" == 56 ]] ;;
-          plan)
-            [[ "$result" == 49 ]]
+          release-check)
+            [[ "$result" == 1 ]]
             grep -Fq 'unknown Pyracast migrations' /result
-            grep -q 'migrate pyracast migrate --plan$' /calls
+            grep -Fq "Release $revision refused before maintenance: check_release exited 1;" /result
             ;;
           postgres-major)
             [[ "$result" == 2 ]]
@@ -1737,15 +1796,15 @@ PY
             if (!converged) { if (producer || backup) exit 1; converged=NR }
             else { if (!checked) exit 1; reconverged=NR }
           }
-          / run --rm --no-deps migrate pyracast check_secrets$/ { if (!converged || producer) exit 1; secrets=NR }
+          / run --rm --no-deps migrate pyracast check_release$/ { if (!converged || producer) exit 1; secrets=NR }
           /bootstrap_database\.py switch-runtime / { if (!secrets || (!first && !drained) || backup) exit 1; switched=NR }
-          # Before the drain these two probes only decide whether the release is light.
+          # Before the drain this probe and this dump belong to a release that may still be light.
           / run --rm --no-deps api python -c import django/ { if (!producer && !first) next; if (!switched) exit 1; probed=NR }
-          / --kind prerelease$/ { if (!probed || !guarded || (!first && !drained)) exit 1; backup=NR }
+          / --kind prerelease$/ { if (!producer && !first) next; if (!probed || !guarded || (!first && !drained)) exit 1; backup=NR }
           / up -d postgres$/ { if (!backup) exit 1; postgres=NR }
           / up -d rabbitmq$/ { if (!postgres) exit 1; broker=NR }
           / run --rm --no-deps migrate$/ { if (!broker) exit 1; migration=NR }
-          / migrate pyracast migrate --check$/ { if (!producer && !first) next; if (!migration) exit 1; checked=NR }
+          / migrate pyracast migrate --check$/ { if (!migration) exit 1; checked=NR }
           /^curl / { if (!reconverged) exit 1; ready=NR }
           / up -d --no-deps --wait --wait-timeout 180 background$/ { if (!ready) exit 1; background=NR }
           /^systemctl enable --now / { if (!background) exit 1; installed=NR }

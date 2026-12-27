@@ -365,16 +365,16 @@ jobs:
           deploy_try() {
             local stage="$run_stage-$1" attempt=0 status=0
             stages+=("$stage")
-            "${ssh[@]}" --command="umask 077; sudo install -d -m 0700 -o \"\$(id -u)\" -g \"\$(id -g)\" '$stage' && mkdir '$stage/bundle'" || return 1
-            gcloud compute scp "$local_stage/release.tar.gz" "$local_stage/migration.json" "$GCP_INSTANCE:$stage/" \
-              --project="$GCP_PROJECT_ID" --zone="$GCP_ZONE" --tunnel-through-iap --ssh-key-expire-after=1h --quiet || return 1
-            "${ssh[@]}" --command="tar -xzf '$stage/release.tar.gz' -C '$stage/bundle' && sudo python3 '$stage/bundle/deploy/release_unit.py' start $start_options '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' '$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'" || status=$?
+            # One connection carries the files on standard input and then runs the release; "&&" lets none
+            # start on a cut stream.
+            tar -C "$local_stage" -cf - release.tar.gz migration.json \
+              | "${ssh[@]}" --command="umask 077; { sudo install -d -m 0700 -o \"\$(id -u)\" -g \"\$(id -g)\" '$stage' < /dev/null && tar -xf - -C '$stage' && mkdir '$stage/bundle' && tar -xzf '$stage/release.tar.gz' -C '$stage/bundle'; } || exit 1; sudo python3 '$stage/bundle/deploy/release_unit.py' start $start_options '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' '$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'" || status=$?
             while (( status == 255 && attempt < 30 )); do
               attempt=$((attempt + 1))
               echo "The connection to the host was lost; following the release unit again ($attempt)."
               sleep 20
               status=0
-              "${ssh[@]}" --command="if [ -d '$stage' ]; then sudo python3 '$stage/bundle/deploy/release_unit.py' follow '$stage'; else echo 'The release stage is gone.'; exit 75; fi" || status=$?
+              "${ssh[@]}" --command="if [ -f '$stage/bundle/deploy/release_unit.py' ]; then sudo python3 '$stage/bundle/deploy/release_unit.py' follow '$stage'; else echo 'The release stage is gone.'; exit 75; fi" || status=$?
             done
             return "$status"
           }

@@ -160,11 +160,15 @@ database_log=$("${compose[@]}" logs --no-log-prefix postgres)
 [[ $database_log == *smoke-logged-probe* ]]
 [[ $database_log != *SCRAM-SHA-256* && $database_log != *smoke-rotated* ]]
 [[ $database_log != *smoke-owner-rotated* && $database_log != *'ALTER ROLE pyracast_'* ]]
+# The installer reads exit 3 as a due migration and any other failure as a refusal.
+due=0
+"${compose[@]}" run --rm --no-deps migrate pyracast check_release || due=$?
+[[ $due == 3 ]]
 fi
 "${compose[@]}" run --rm --no-deps migrate
 "${bootstrap[@]}" converge "$temporary" "$temporary"
 if [[ $part == service ]]; then
-"${compose[@]}" run --rm --no-deps migrate pyracast check --deploy --fail-level WARNING
+"${compose[@]}" run --rm --no-deps migrate pyracast check_release
 no_broker=("${compose[@]}" run --rm -T --no-deps --env PYRACAST_RABBITMQ_URL=)
 refused=0
 deploy_check=$("${no_broker[@]}" migrate pyracast check --deploy --fail-level WARNING 2>&1) || refused=$?
