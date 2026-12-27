@@ -187,15 +187,31 @@ def _scenario_envelope(
     }
 
 
+@dataclass(frozen=True)
+class KnownOutages:
+    """`stops` are laid over a forecast that already holds its `losses` of stations or panels; None
+    where nobody looked for them."""
+
+    stops: tuple[IncidentEvidence, ...] = ()
+    losses: tuple[IncidentEvidence, ...] | None = None
+
+
+def known_outages(
+    plant_id: int, start: datetime, end: datetime, known_at: datetime
+) -> KnownOutages:
+    """The records overlapping [start, end) known at `known_at`; those of unknown effect stand
+    with the full stops."""
+    stops: list[IncidentEvidence] = []
+    losses: list[IncidentEvidence] = []
+    for row in select_incidents(plant_id, start, end, known_at):
+        (stops if row.stops_plant or row.effect_unknown else losses).append(row)
+    return KnownOutages(tuple(stops), tuple(losses))
+
+
 def overlay_records(
     plant_id: int, start: datetime, end: datetime, known_at: datetime
 ) -> tuple[IncidentEvidence, ...]:
-    """Full stops and unknown-effect records overlapping [start, end) known at `known_at`."""
-    return tuple(
-        row
-        for row in select_incidents(plant_id, start, end, known_at)
-        if row.stops_plant or row.effect_unknown
-    )
+    return known_outages(plant_id, start, end, known_at).stops
 
 
 def scenario_records(

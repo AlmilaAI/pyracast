@@ -4680,6 +4680,12 @@ msgstr ""
 "Santral bilgileri, güç ve panel bilgileri, sayaç bağlantısı, kullanıcılar, "
 "işlem geçmişi ve hava verisi."
 
+msgid "Plant error cost"
+msgstr "Santral hata maliyeti"
+
+msgid "Plant error cost spreadsheet"
+msgstr "Santral hata maliyeti tablosu"
+
 msgid "Plant events"
 msgstr "Santral olayları"
 

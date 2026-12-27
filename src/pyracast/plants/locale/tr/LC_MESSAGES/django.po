@@ -32,6 +32,22 @@ msgstr[1] "%(days)d gün"
 msgid "%(days)d of %(requested)d days"
 msgstr "%(days)d/%(requested)d gün"
 
+msgid "%(from_day)s–%(to_day)s: %(seller)s"
+msgstr "%(from_day)s–%(to_day)s: %(seller)s"
+
+msgid ""
+"%(from_day)s–%(to_day)s: with %(count)d or more fault entries, deviation "
+"charge rises by %(percent)d%%"
+msgstr ""
+"%(from_day)s–%(to_day)s: ayda %(count)d ve üstü arıza kaydında sapma bedeli "
+"yüzde %(percent)d artar"
+
+msgid "%(hours)d hours, %(days)d days"
+msgstr "%(hours)d saat, %(days)d gün"
+
+msgid "%(imbalance)s TL imbalance · %(kupst)s TL KÜPST"
+msgstr "%(imbalance)s TL dengesizlik · %(kupst)s TL sapma"
+
 msgid "%(name)s 15-minute error, average (%(unit)s)"
 msgstr "%(name)s 15 dakikalık hata, ortalama (%(unit)s)"
 
@@ -99,6 +115,12 @@ msgstr "Dizi paylarının toplamı 1 olmalıdır."
 msgid "Assumed"
 msgstr "Varsayılan"
 
+msgid "Balanced"
+msgstr "Dengede"
+
+msgid "Basis"
+msgstr "Esas"
+
 msgid "Before 10-year purchase period (starts %(date)s)"
 msgstr "10 yıllık alım dönemi öncesi (%(date)s tarihinde başlar)"
 
@@ -107,6 +129,12 @@ msgstr "İkisi de"
 
 msgid "Calculated afterwards"
 msgstr "Sonradan hesaplandı"
+
+msgid "Calculated at"
+msgstr "Hesap zamanı"
+
+msgid "Calculations for this period are not available yet."
+msgstr "Bu dönemin hesabı henüz yok."
 
 msgid "Call letter or connection agreement"
 msgstr "Çağrı mektubu veya bağlantı anlaşması"
@@ -138,6 +166,9 @@ msgstr ""
 msgid "Choose a date range of up to ten years, or export all data."
 msgstr "En fazla on yıllık bir tarih aralığı seçin veya tüm verileri indirin."
 
+msgid "Choose a month with past days."
+msgstr "Geçmiş günleri bulunan bir ay seçin."
+
 msgid "Choose a purchase period start date in 9989 or earlier."
 msgstr "9989 veya daha önceki bir alım dönemi başlangıç tarihi seçin."
 
@@ -168,6 +199,9 @@ msgstr "Santralin lisanslı mı lisanssız mı olduğunu seçin."
 
 msgid "Choose who sells the electricity."
 msgstr "Elektriği kimin sattığını seçin."
+
+msgid "Compared"
+msgstr "Karşılaştırılan"
 
 msgid "Compared hours"
 msgstr "Karşılaştırılan saat"
@@ -292,11 +326,17 @@ msgstr "0 veya daha büyük bir değer girin."
 msgid "Enter a delivery date that exists in the plant's time zone."
 msgstr "Santralin saat diliminde geçerli bir teslimat tarihi girin."
 
+msgid "Enter a month as YYYY-MM."
+msgstr "Ayı YYYY-AA biçiminde girin."
+
 msgid "Enter a past decision time at or before the start of the delivery day."
 msgstr "Teslimat gününün başlangıcını aşmayan, geçmiş bir karar zamanı girin."
 
 msgid "Enter a valid array override."
 msgstr "Geçerli bir dizi düzeltmesi girin."
+
+msgid "Enter a valid month."
+msgstr "Geçerli bir ay girin."
 
 msgid "Enter a value above 0."
 msgstr "0'dan büyük bir değer girin."
@@ -340,6 +380,12 @@ msgstr "Yalnızca bitmiş aralıklar için değer girin."
 msgid "Error"
 msgstr "Hata"
 
+msgid "Estimated calculation · Calculated with settlement output."
+msgstr "Tahmini hesap · Uzlaştırma üretimiyle hesaplandı."
+
+msgid "Estimated calculation."
+msgstr "Tahmini hesap."
+
 msgid "Evidence recorded."
 msgstr "Belge kaydedildi."
 
@@ -354,6 +400,9 @@ msgstr "Şebekeye veriş sınırı beyan edilen inverter gücünün altında."
 
 msgid "Export limit not supported"
 msgstr "Şebekeye veriş sınırı desteklenmiyor"
+
+msgid "Fault entries"
+msgstr "Arıza bildirimleri"
 
 msgid "Feeds a consumer at the same connection point?"
 msgstr "Aynı bağlantı noktasında bir tüketiciyi besliyor mu?"
@@ -374,6 +423,9 @@ msgstr "Tahmin aralığı değiştirildi"
 msgid "Forecast interval saved"
 msgstr "Tahmin aralığı kaydedildi"
 
+msgid "Forecast note"
+msgstr "Tahmin notu"
+
 msgid "Forecast time"
 msgstr "Tahmin saati"
 
@@ -393,8 +445,14 @@ msgstr ""
 msgid "Grid level updated."
 msgstr "Şebeke seviyesi güncellendi."
 
+msgid "Grid outage"
+msgstr "Şebeke kesintisi"
+
 msgid "Ground"
 msgstr "Arazi"
+
+msgid "Group"
+msgstr "Grup"
 
 msgid "Hourly"
 msgstr "Saatlik"
@@ -415,6 +473,16 @@ msgstr ""
 "İşletmedeki elektriksel kurulu gücü 100 MW'ın üzerindeyse lisanslı bir "
 "santral toplayıcı portföyüne giremez."
 
+msgid ""
+"If netted with other plants of your company or a balancing group, the "
+"imbalance amount changes."
+msgstr ""
+"Firmanızın başka santralleriyle veya bir dengeleme grubuyla netleşirse "
+"dengesizlik tutarı değişir."
+
+msgid "Imbalance difference (TL)"
+msgstr "Dengesizlik farkı (TL)"
+
 msgid "Incomplete production"
 msgstr "Eksik üretim"
 
@@ -423,6 +491,9 @@ msgstr "Görevli tedarik şirketi"
 
 msgid "Insulated"
 msgstr "Yalıtımlı"
+
+msgid "Intraday trades, own consumption and instructions are not included."
+msgstr "Gün içi alım satımınız, iç tüketiminiz ve talimatlar hesaba girmedi."
 
 msgid "Inverter"
 msgstr "İnverter"
@@ -460,6 +531,9 @@ msgstr "KGÜP (%(unit)s)"
 msgid "KGÜP − actual (%(unit)s)"
 msgstr "KGÜP − gerçekleşen (%(unit)s)"
 
+msgid "KÜPST difference (TL)"
+msgstr "KÜPST farkı (TL)"
+
 msgid "Less panel capacity in service"
 msgstr "Panellerin bir kısmı devre dışı"
 
@@ -494,6 +568,9 @@ msgstr "Lisans veya bağlantı belgesi kaydedildi"
 msgid "Licensed"
 msgstr "Lisanslı"
 
+msgid "Lost support is not calculated."
+msgstr "Destek kaybı hesaplanmadı."
+
 msgid "Maintenance"
 msgstr "Bakım"
 
@@ -502,6 +579,12 @@ msgstr "Piyasa"
 
 msgid "Market (EIC) code"
 msgstr "Piyasa (EIC) kodu"
+
+msgid "Market rates for this period have not been announced."
+msgstr "Bu dönemin oranı henüz açıklanmadı."
+
+msgid "Month"
+msgstr "Ay"
 
 msgid "Mounting type not supported."
 msgstr "Montaj türü desteklenmiyor."
@@ -530,6 +613,15 @@ msgstr "15:30 öncesi tahmin yok"
 msgid "No production"
 msgstr "Üretim yok"
 
+msgid "No-forecast hours"
+msgstr "Tahmini olmayan saatler"
+
+msgid "No-forecast plan KÜPST (TL)"
+msgstr "Tahminsiz plan KÜPST (TL)"
+
+msgid "No-forecast plan imbalance (TL)"
+msgstr "Tahminsiz plan dengesizliği (TL)"
+
 msgid "Nobody — all used on site"
 msgstr "Kimse — tamamı tesiste tüketiliyor"
 
@@ -545,11 +637,17 @@ msgstr "Kuzeybatı"
 msgid "Not applicable"
 msgstr "Geçerli değil"
 
+msgid "Not calculated hours"
+msgstr "Hesaplanmayan saatler"
+
 msgid "Not counted"
 msgstr "Sayılmayan"
 
 msgid "Not declared yet."
 msgstr "Henüz girilmedi."
+
+msgid "Not included"
+msgstr "Hesaba girmeyenler"
 
 msgid "Not sure"
 msgstr "Bilmiyorum"
@@ -596,6 +694,18 @@ msgstr "Kesinti etkisi bilinmiyor"
 msgid "Outage history rechecked"
 msgstr "Kesinti geçmişi yeniden kontrol edildi"
 
+msgid "Outage hours"
+msgstr "Kesinti saatleri"
+
+msgid "Outage plan KÜPST (TL)"
+msgstr "Kesinti plan KÜPST (TL)"
+
+msgid "Outage plan imbalance (TL)"
+msgstr "Kesinti plan dengesizliği (TL)"
+
+msgid "PTF (TL/MWh)"
+msgstr "PTF (TL/MWh)"
+
 msgid "Panel capacity (%(unit)s)"
 msgstr "Panel gücü (DC, %(unit)s)"
 
@@ -618,8 +728,20 @@ msgstr ""
 "Geçmiş günler bir önceki sabahın tahminini, bugün ve sonrası en güncel "
 "tahmini gösterir."
 
+msgid "Per-plant plans are not published for this period."
+msgstr "Bu dönem için plan yayımlanmıyor."
+
+msgid "Plain"
+msgstr "Yalın"
+
 msgid "Plan (%(unit)s)"
 msgstr "Plan (%(unit)s)"
+
+msgid "Plan KÜPST (TL)"
+msgstr "Plan KÜPST (TL)"
+
+msgid "Plan imbalance (TL)"
+msgstr "Plan dengesizliği (TL)"
 
 msgid "Plan link checked again"
 msgstr "Plan bağlantısı yeniden doğrulandı"
@@ -632,6 +754,9 @@ msgstr "Plan bağlantısı kaldırıldı"
 
 msgid "Plan link started"
 msgstr "Plan bağlantısı başladı"
+
+msgid "Plan missing"
+msgstr "Plan yok"
 
 msgid "Plant code changed"
 msgstr "Santral kodu değiştirildi"
@@ -653,6 +778,9 @@ msgstr "Lisans veya bağlantı anlaşmasındaki güç (MW, isteğe bağlı)"
 
 msgid "Prepared on"
 msgstr "Hazırlandığı gün"
+
+msgid "Price pending"
+msgstr "Fiyat bekleniyor"
 
 msgid "Production"
 msgstr "Üretim"
@@ -690,14 +818,26 @@ msgstr "Alım başlangıcı"
 msgid "Pyracast (%(unit)s)"
 msgstr "Pyracast (%(unit)s)"
 
+msgid "Pyracast KÜPST (TL)"
+msgstr "Pyracast KÜPST (TL)"
+
 msgid "Pyracast and first KGÜP"
 msgstr "Pyracast ve ilk KGÜP"
+
+msgid "Pyracast imbalance (TL)"
+msgstr "Pyracast dengesizliği (TL)"
 
 msgid "Pyracast − actual (%(unit)s)"
 msgstr "Pyracast − gerçekleşen (%(unit)s)"
 
+msgid "Quarter-hour period"
+msgstr "Çeyrek saatlik dönem"
+
 msgid "Quarter-hour values are included for ranges up to 366 days."
 msgstr "15 dakikalık değerler en fazla 366 günlük aralıklar için eklenir."
+
+msgid "Rate not announced"
+msgstr "Oran açıklanmadı"
 
 msgid "Record evidence"
 msgstr "Belge kaydet"
@@ -714,6 +854,9 @@ msgstr "Sona erdi"
 
 msgid "Roof"
 msgstr "Çatı"
+
+msgid "SMF (TL/MWh)"
+msgstr "SMF (TL/MWh)"
 
 msgid "Same"
 msgstr "Aynı"
@@ -744,6 +887,9 @@ msgstr "Uzlaştırmaya esas veriş miktarı (UEVM)"
 
 msgid "Several directions"
 msgstr "Birkaç yöne"
+
+msgid "Short"
+msgstr "Açık"
 
 msgid "Single-axis tracker"
 msgstr "Tek eksenli takip"
@@ -782,6 +928,9 @@ msgstr "İstasyon numaraları inverter istasyonu sayısıyla eşleşmelidir."
 msgid "Stations out"
 msgstr "Devre dışı istasyonlar"
 
+msgid "Stepped"
+msgstr "Eşikli"
+
 msgid "Storage is behind the measured meter."
 msgstr "Ölçülen sayacın arkasında depolama bulunuyor."
 
@@ -794,6 +943,12 @@ msgstr "Başvuru kaydedildi"
 msgid "Support scheme"
 msgstr "Destek mekanizması"
 
+msgid "Surplus"
+msgstr "Fazla"
+
+msgid "System direction"
+msgstr "Sistem yönü"
+
 msgid "System usage agreement"
 msgstr "Sistem kullanım anlaşması"
 
@@ -802,6 +957,15 @@ msgstr "Bu kurulum için teknik varsayımlar Pyracast tarafından yönetilir."
 
 msgid "The first version filed for the day"
 msgstr "Gün için girilen ilk sürüm"
+
+msgid "The forecast for %(count)d of these days was calculated afterwards."
+msgstr "Bu günlerden %(count)d günün tahmini sonradan hesaplandı."
+
+msgid "The forecast for these days was calculated afterwards."
+msgstr "Bu günlerin tahmini sonradan hesaplandı."
+
+msgid "The imbalance calculation for %(year)d is not final."
+msgstr "Dengesizlik hesabı %(year)d için kesinleşmedi."
 
 msgid ""
 "The panel power or export limit from %(date)s is below this inverter "
@@ -819,6 +983,9 @@ msgid ""
 "The power in the licence or connection agreement is above the panel power."
 msgstr "Lisans veya bağlantı anlaşmasındaki güç panel gücünden büyük."
 
+msgid "The share passed on to you depends on your contract."
+msgstr "Bu tutarların size yansıyan kısmı sözleşmenize bağlıdır."
+
 msgid "The values are the same as the period after. Change a value."
 msgstr "Değerler sonraki dönemle aynı. Bir değeri değiştirin."
 
@@ -827,6 +994,13 @@ msgstr "Değerler önceki dönemle aynı. Bir değeri değiştirin."
 
 msgid "There is already a change on this day."
 msgstr "Bu günde zaten bir değişiklik var."
+
+msgid ""
+"These amounts are billed to your aggregator. The share passed on to you "
+"depends on your contract."
+msgstr ""
+"Bu tutarlar toplayıcınıza yazılır. Size yansıyan kısım sözleşmenize "
+"bağlıdır."
 
 msgid "This change cannot be deleted because no current values would remain."
 msgstr "Güncel değerler kalmayacağı için bu değişiklik silinemez."
@@ -916,8 +1090,18 @@ msgstr "Santral ne zaman üretime başladı?"
 msgid "Which way do the panels face?"
 msgstr "Paneller hangi yöne bakıyor?"
 
+msgid "Who is billed"
+msgstr "Tutar kime yazılır"
+
 msgid "Who sells the energy it gives to the grid?"
 msgstr "Şebekeye verdiği enerjiyi kim satıyor?"
+
+msgid ""
+"With %(count)d or more fault entries in a month, the deviation charge rises "
+"by %(percent)d%%."
+msgstr ""
+"Ayda %(count)d veya daha çok arıza bildirimi varsa sapma bedeli yüzde "
+"%(percent)d artar."
 
 msgid "Within 10-year purchase period (until %(date)s)"
 msgstr "10 yıllık alım dönemi içinde (%(date)s tarihine kadar)"
@@ -937,6 +1121,9 @@ msgstr "Evet"
 msgid "Yes, nothing goes to the grid"
 msgstr "Evet, şebekeye hiç verilmiyor"
 
+msgid "Your first plan (KGÜP) was used in place of actual sales."
+msgstr "Satışınız yerine ilk planınız (KGÜP) esas alındı."
+
 msgid "comparison"
 msgstr "karsilastirma"
 
@@ -946,6 +1133,9 @@ msgstr "kısıtlama %(count)d"
 msgid "data"
 msgstr "veri"
 
+msgid "error-cost"
+msgstr "hata-maliyeti"
+
 msgid "missing data %(count)d"
 msgstr "veri eksik %(count)d"
 
@@ -954,3 +1144,12 @@ msgstr "kesinti %(count)d"
 
 msgid "the same as the Pyracast forecast on %(copied)d of %(days)d days"
 msgstr "%(days)d günün %(copied)d gününde Pyracast tahminiyle aynı"
+
+msgid "your aggregator"
+msgstr "toplayıcınız"
+
+msgid "your company"
+msgstr "firmanız"
+
+msgid "your counterparty"
+msgstr "karşı taraf"

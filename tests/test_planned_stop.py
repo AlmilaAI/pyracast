@@ -708,8 +708,8 @@ def plan_tomorrow(
 @pytest.mark.parametrize(
     ("language", "words"),
     [
-        ("en", "Includes the planned full outage. Without it: 100.00 MWh."),
-        ("tr", "Planlı tam kesinti dahil. Tam kesinti olmasaydı: 100,00 MWh."),  # noqa: RUF001 -- Turkish copy.
+        ("en", "Includes the planned full outage.\nWithout an outage: 100.00 MWh"),
+        ("tr", "Planlı tam kesinti dahil.\nKesintisiz: 100,00 MWh"),  # noqa: RUF001 -- Turkish copy.
     ],
 )
 def test_the_regular_mail_names_a_plan_made_before_it(
@@ -756,7 +756,7 @@ def test_the_mail_counts_a_plan_beside_a_loss_of_unknown_effect(
     assert sum(str(cell).endswith(note) for cell in cells) == 1
 
 
-PLANNED = "Includes the planned full outage. Without it: 100.00 MWh."
+PLANNED = "Includes the planned full outage.\nWithout an outage: 100.00 MWh"
 
 
 def test_a_plan_a_minute_before_the_mail_is_in_it_and_sends_no_update(morning: Morning) -> None:

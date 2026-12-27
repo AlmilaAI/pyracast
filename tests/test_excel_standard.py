@@ -16,11 +16,22 @@ import pytest
 from django.utils import translation
 
 from pyracast.accounts.management.commands.check_mail import sample_workbook
+from pyracast.error_cost import Direction
 from pyracast.notifications.workbook import build_workbook
 from pyracast.outreach.comparison_table import comparison_table
 from pyracast.outreach.figures import compare
 from pyracast.plants.comparison_workbook import comparison_workbook
 from pyracast.plants.display_units import display_units_for
+from pyracast.plants.error_cost_month import (
+    BillingSegment,
+    CostPair,
+    DayErrorCost,
+    FaultSurchargeSegment,
+    HourErrorCost,
+    MonthErrorCost,
+    MonthRateNote,
+)
+from pyracast.plants.error_cost_workbook import error_cost_workbook
 from pyracast.plants.performance import ComparedInterval
 from pyracast.plants.plant_export import (
     ExportCapacityStep,
@@ -94,6 +105,98 @@ def _build_server_comparison() -> bytes:
     )
     with translation.override("tr"):
         return comparison_workbook(result)
+
+
+def _build_server_error_cost() -> bytes:
+    start = datetime(2026, 11, 10, 9, tzinfo=UTC)
+    hour = HourErrorCost(
+        start=start,
+        end=start + timedelta(hours=1),
+        group="compared",
+        reason=None,
+        actual_mwh=Decimal("9.000"),
+        plan_mwh=Decimal("10.000"),
+        forecast_mwh=Decimal("9.500"),
+        ptf=Decimal("2000.00"),
+        smf=Decimal("2500.00"),
+        direction=Direction.SHORT,
+        plan_imbalance_tl=Decimal("650.00"),
+        plan_kupst_tl=Decimal("25.00"),
+        forecast_imbalance_tl=Decimal("325.00"),
+        forecast_kupst_tl=Decimal("0.00"),
+        provisional_production=False,
+    )
+    day_row = DayErrorCost(
+        date=date(2026, 11, 10),
+        compared_hours=1,
+        outage_hours=0,
+        no_forecast_hours=0,
+        not_calculated_hours=0,
+        not_calculated_by_reason={},
+        compared_plan=CostPair(Decimal("650.00"), Decimal("25.00")),
+        compared_forecast=CostPair(Decimal("325.00"), Decimal("0.00")),
+        outage_plan=None,
+        no_forecast_plan=None,
+        forecast_slot_at=datetime(2026, 11, 9, 5, 40, tzinfo=UTC),
+        forecast_calculated_afterwards=False,
+        provisional_production=False,
+        hours=(hour,),
+    )
+    data = MonthErrorCost(
+        tenant_id=1,
+        workspace_name="Güneş A.Ş.",
+        region_id=1,
+        plant_id=1,
+        plant_name="Doğu",
+        timezone="Europe/Istanbul",
+        month="2026-11",
+        start_date=date(2026, 11, 1),
+        end_date=date(2026, 11, 30),
+        month_end=date(2026, 11, 30),
+        is_partial_month=False,
+        evaluated_at=datetime(2026, 12, 1, 9, tzinfo=UTC),
+        display_units=display_units_for(None, None),
+        quarter_hour_unsupported=False,
+        rates_missing_all=False,
+        plan_mode="paired",
+        production_basis="settled",
+        compared_hours=1,
+        compared_days=1,
+        calculated_afterwards_days=0,
+        compared_plan=CostPair(Decimal("650.00"), Decimal("25.00")),
+        compared_forecast=CostPair(Decimal("325.00"), Decimal("0.00")),
+        outage_hours=0,
+        outage_plan=None,
+        no_forecast_hours=0,
+        no_forecast_plan=None,
+        not_calculated_hours=0,
+        not_calculated_by_reason={},
+        billing_segments=(BillingSegment("self", None, date(2026, 11, 1), date(2026, 11, 30)),),
+        has_fixed_support=True,
+        imbalance_not_final_year=None,
+        any_rate_not_final=False,
+        fault_surcharge_segments=(
+            FaultSurchargeSegment(30, 60, date(2026, 11, 1), date(2026, 11, 30)),
+        ),
+        rates_used=(
+            MonthRateNote(
+                code="kupst.tolerance.licensed",
+                title="Lisanslı güneş · sapma payı",  # noqa: RUF001
+                unit="ratio",
+                value=Decimal("0.08"),
+                from_day=date(2026, 11, 1),
+                to_day=date(2026, 11, 30),
+                decision_first_day=date(2026, 11, 1),
+                decision_title="14907 sayılı Kurul Kararı",  # noqa: RUF001
+                article="Madde 2 ve 3",
+                gazette_url="https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+                is_final=True,
+            ),
+        ),
+        days=(day_row,),
+    )
+    with translation.override("tr"):
+        return error_cost_workbook(data)
 
 
 def _build_server_refused_rows() -> bytes:
@@ -243,6 +346,11 @@ SERVER_BUILDERS: dict[str, tuple[str, Callable[[], bytes], Profile]] = {
     "server:comparison": (
         "src/pyracast/plants/comparison_workbook.py",
         _build_server_comparison,
+        Profile(allow_filter=True),
+    ),
+    "server:error_cost": (
+        "src/pyracast/plants/error_cost_workbook.py",
+        _build_server_error_cost,
         Profile(allow_filter=True),
     ),
     "server:plant_export": (

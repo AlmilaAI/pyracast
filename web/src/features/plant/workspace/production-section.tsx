@@ -23,6 +23,15 @@ const ForecastPerformance = dynamic(
     { loading: PlantSectionLoading },
 );
 
+const ErrorCost = dynamic(
+    () =>
+        import("@/features/forecast/error-cost").then(
+            (module) => module.ErrorCost,
+            reloadForNewRelease(),
+        ),
+    { loading: PlantSectionLoading },
+);
+
 export function ProductionSection({
     scope,
     timezone,
@@ -30,6 +39,7 @@ export function ProductionSection({
     forecastInterval,
     basis,
     marketReadings,
+    errorCostAvailable,
     view,
     address,
     baseDay,
@@ -46,6 +56,7 @@ export function ProductionSection({
     forecastInterval: number;
     basis: Vocabulary["MeasurementBasis"] | undefined;
     marketReadings: boolean;
+    errorCostAvailable: boolean;
     view: PlantView<"production">;
     address: PlantAddress;
     baseDay: string | undefined;
@@ -58,15 +69,24 @@ export function ProductionSection({
 }) {
     const t = useTranslations("PlantWorkspace");
     const day = address.date;
+    const availableViews: readonly PlantView<"production">[] =
+        errorCostAvailable
+            ? plantViews.production
+            : plantViews.production.filter((name) => name !== "error-cost");
+    const activeView = availableViews.includes(view) ? view : "actuals";
     const [history, setHistory] = useState<ShownDay | null>(null);
-    const [shown, setShown] = useState({ configurationId, view, day });
+    const [shown, setShown] = useState({
+        configurationId,
+        view: activeView,
+        day,
+    });
     const [discarded, setDiscarded] = useState<string | null>(null);
     if (
         shown.configurationId !== configurationId ||
-        shown.view !== view ||
+        shown.view !== activeView ||
         shown.day !== day
     ) {
-        setShown({ configurationId, view, day });
+        setShown({ configurationId, view: activeView, day });
         setDiscarded(
             shown.configurationId !== configurationId && history?.unsent
                 ? history.date
@@ -77,8 +97,8 @@ export function ProductionSection({
         <>
             <ViewNav
                 label={t("productionViews")}
-                views={plantViews.production.map((name) => [name, t(name)])}
-                current={view}
+                views={availableViews.map((name) => [name, t(name)])}
+                current={activeView}
                 onSelect={(next) => show({ view: next })}
             />
             {discarded !== null && discarded === history?.date && (
@@ -89,7 +109,7 @@ export function ProductionSection({
                 inert={leaving}
                 aria-busy={leaving || undefined}
             >
-                {view === "comparison" ? (
+                {activeView === "comparison" ? (
                     <ForecastPerformance
                         key={configurationId}
                         scope={scope}
@@ -99,6 +119,16 @@ export function ProductionSection({
                         show={show}
                         replaceCurrent={replaceCurrent}
                         navigationPending={navigationPending}
+                        keep={keep}
+                    />
+                ) : activeView === "error-cost" ? (
+                    <ErrorCost
+                        key={`error-cost-${configurationId}`}
+                        scope={scope}
+                        timezone={timezone}
+                        address={address}
+                        show={show}
+                        replaceCurrent={replaceCurrent}
                         keep={keep}
                     />
                 ) : (

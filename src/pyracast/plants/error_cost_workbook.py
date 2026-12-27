@@ -1,0 +1,549 @@
+from collections.abc import Iterator
+from datetime import date
+from decimal import Decimal
+from typing import cast
+from zoneinfo import ZoneInfo
+
+from django.utils.translation import gettext as _
+from django.utils.translation import ngettext
+
+from pyracast.error_cost import Direction
+from pyracast.plants.display_units import DisplayUnits
+from pyracast.plants.error_cost_month import (
+    BillingSegment,
+    CostPair,
+    DayErrorCost,
+    ErrorCostGroup,
+    MonthErrorCost,
+    MonthRateNote,
+    NotCalculatedReason,
+    quantize_kurus,
+)
+from pyracast.plants.report_identity import (
+    ReportIdentity,
+    export_stem,
+    time_zone_label,
+    workbook_heading,
+)
+from pyracast.xlsx import (
+    CellValue,
+    Column,
+    ColumnKind,
+    FactRow,
+    FactsSheet,
+    TableSheet,
+    Workbook,
+    clock_time,
+    day,
+    integer,
+    moment,
+    number,
+    render,
+    text,
+)
+
+
+def _identity(data: MonthErrorCost) -> ReportIdentity:
+    return ReportIdentity(data.tenant_id, data.workspace_name, data.region_id, data.plant_name)
+
+
+def error_cost_filename(data: MonthErrorCost) -> str:
+    kind = _("error-cost")
+    return f"{export_stem(_identity(data))}-{data.month}-{kind}.xlsx"
+
+
+def _tl(value: Decimal | None) -> CellValue:
+    return number(quantize_kurus(value) if value is not None else None, decimals=2)
+
+
+def _tl_diff(plan: Decimal | None, forecast: Decimal | None) -> CellValue:
+    if plan is None or forecast is None:
+        return number(None, decimals=2)
+    return number(quantize_kurus(forecast - plan), decimals=2)
+
+
+def _scaled_energy(units: DisplayUnits, value: Decimal | None) -> CellValue:
+    return number(units.scale_decimal_mwh(value), decimals=units.hourly_decimals)
+
+
+def _group_label(group: ErrorCostGroup) -> str:
+    labels: dict[ErrorCostGroup, str] = {
+        "compared": _("Compared"),
+        "outage": _("Outage hours"),
+        "no_forecast": _("No forecast"),
+        "not_calculated": _("Not calculated"),
+    }
+    return labels[group]
+
+
+def _reason_label(reason: NotCalculatedReason | None) -> str | None:
+    if reason is None:
+        return None
+    labels: dict[NotCalculatedReason, str] = {
+        "quarter_hour": _("Quarter-hour period"),
+        "rate_missing": _("Rate not announced"),
+        "curtailed": _("Curtailed"),
+        "grid_outage": _("Grid outage"),
+        "missing_output": _("Production missing"),
+        "missing_plan": _("Plan missing"),
+        "missing_price": _("Price pending"),
+    }
+    return labels[reason]
+
+
+def _direction_label(direction: Direction | None) -> str | None:
+    if direction is None:
+        return None
+    labels: dict[Direction, str] = {
+        Direction.SHORT: _("Short"),
+        Direction.SURPLUS: _("Surplus"),
+        Direction.BALANCED: _("Balanced"),
+    }
+    return labels[direction]
+
+
+def _forecast_time(day_row: DayErrorCost, zone: ZoneInfo) -> CellValue:
+    if day_row.forecast_calculated_afterwards:
+        return text(_("Calculated afterwards"))
+    slot = day_row.forecast_slot_at
+    return moment(slot.astimezone(zone)) if slot is not None else moment(None)
+
+
+def _pair_text(pair: CostPair) -> str:
+    imb = quantize_kurus(pair.imbalance_tl)
+    kupst = quantize_kurus(pair.kupst_tl)
+    return _("%(imbalance)s TL imbalance · %(kupst)s TL KÜPST") % {
+        "imbalance": f"{imb:,.2f}",
+        "kupst": f"{kupst:,.2f}",
+    }
+
+
+def _seller_label(segment: BillingSegment) -> str:
+    if segment.seller == "aggregator":
+        return _("your aggregator")
+    if segment.seller == "self":
+        return _("your company")
+    return segment.seller_other or _("your counterparty")
+
+
+def _billing_text(segments: tuple[BillingSegment, ...]) -> str:
+    if len(segments) == 1:
+        seller = segments[0].seller
+        if seller == "aggregator":
+            return _(
+                "These amounts are billed to your aggregator. "
+                "The share passed on to you depends on your contract."
+            )
+        if seller == "self":
+            return _(
+                "If netted with other plants of your company or a balancing group, "
+                "the imbalance amount changes."
+            )
+        return _("The share passed on to you depends on your contract.")
+    parts = [
+        _("%(from_day)s–%(to_day)s: %(seller)s")  # noqa: RUF001
+        % {
+            "from_day": segment.from_day.isoformat(),
+            "to_day": segment.to_day.isoformat(),
+            "seller": _seller_label(segment),
+        }
+        for segment in segments
+    ]
+    return "; ".join(parts)
+
+
+def _format_rate_value(note: MonthRateNote) -> str:
+    if note.unit == "choice":
+        return _("Stepped") if note.value == "stepped" else _("Plain")
+    if note.unit == "ratio" and isinstance(note.value, Decimal):
+        pct = (note.value * Decimal(100)).normalize()
+        return f"{pct:f}%"
+    if note.unit == "TL/MWh" and isinstance(note.value, Decimal):
+        return f"{note.value.normalize():f} TL/MWh"
+    return f"{note.value} {note.unit}".strip()
+
+
+def _rate_detail(note: MonthRateNote, month_start: date, month_end: date) -> str:
+    value = _format_rate_value(note)
+    span = (
+        f" ({note.from_day.isoformat()}–{note.to_day.isoformat()})"  # noqa: RUF001
+        if note.from_day != month_start or note.to_day != month_end
+        else ""
+    )
+    provisional = f" · {_('Not final')}" if not note.is_final else ""
+    return f"{value}{span} — {note.decision_title}, {note.article}{provisional}"
+
+
+def _day_columns(*, show_plan: bool) -> tuple[Column, ...]:
+    plan_cmp = (
+        (Column(_("Plan imbalance (TL)"), ColumnKind.NUMBER, decimals=2),) if show_plan else ()
+    )
+    diff_imb = (
+        (Column(_("Imbalance difference (TL)"), ColumnKind.NUMBER, decimals=2),)
+        if show_plan
+        else ()
+    )
+    plan_kupst = (Column(_("Plan KÜPST (TL)"), ColumnKind.NUMBER, decimals=2),) if show_plan else ()
+    diff_kupst = (
+        (Column(_("KÜPST difference (TL)"), ColumnKind.NUMBER, decimals=2),) if show_plan else ()
+    )
+    outage_plan = (
+        (
+            Column(_("Outage plan imbalance (TL)"), ColumnKind.NUMBER, decimals=2),
+            Column(_("Outage plan KÜPST (TL)"), ColumnKind.NUMBER, decimals=2),
+        )
+        if show_plan
+        else ()
+    )
+    nofc_plan = (
+        (
+            Column(_("No-forecast plan imbalance (TL)"), ColumnKind.NUMBER, decimals=2),
+            Column(_("No-forecast plan KÜPST (TL)"), ColumnKind.NUMBER, decimals=2),
+        )
+        if show_plan
+        else ()
+    )
+    return (
+        Column(_("Date"), ColumnKind.DAY),
+        Column(_("Compared hours"), ColumnKind.NUMBER),
+        *plan_cmp,
+        Column(_("Pyracast imbalance (TL)"), ColumnKind.NUMBER, decimals=2),
+        *diff_imb,
+        *plan_kupst,
+        Column(_("Pyracast KÜPST (TL)"), ColumnKind.NUMBER, decimals=2),
+        *diff_kupst,
+        Column(_("Outage hours"), ColumnKind.NUMBER),
+        *outage_plan,
+        Column(_("No-forecast hours"), ColumnKind.NUMBER),
+        *nofc_plan,
+        Column(_("Not calculated hours"), ColumnKind.NUMBER),
+        Column(_("Forecast time"), ColumnKind.MOMENT),
+        Column(_("Provisional"), ColumnKind.TEXT),
+    )
+
+
+def _day_rows(
+    data: MonthErrorCost, zone: ZoneInfo, *, show_plan: bool
+) -> Iterator[tuple[CellValue, ...]]:
+    for row in data.days:
+        cmp_p = row.compared_plan
+        cmp_f = row.compared_forecast
+        out_p = row.outage_plan
+        nofc_p = row.no_forecast_plan
+        plan_cmp = (_tl(cmp_p.imbalance_tl if cmp_p else None),) if show_plan else ()
+        diff_imb = (
+            (
+                _tl_diff(
+                    cmp_p.imbalance_tl if cmp_p else None, cmp_f.imbalance_tl if cmp_f else None
+                ),
+            )
+            if show_plan
+            else ()
+        )
+        plan_kupst = (_tl(cmp_p.kupst_tl if cmp_p else None),) if show_plan else ()
+        diff_kupst = (
+            (_tl_diff(cmp_p.kupst_tl if cmp_p else None, cmp_f.kupst_tl if cmp_f else None),)
+            if show_plan
+            else ()
+        )
+        outage_cells = (
+            (
+                _tl(out_p.imbalance_tl if out_p else None),
+                _tl(out_p.kupst_tl if out_p else None),
+            )
+            if show_plan
+            else ()
+        )
+        nofc_cells = (
+            (
+                _tl(nofc_p.imbalance_tl if nofc_p else None),
+                _tl(nofc_p.kupst_tl if nofc_p else None),
+            )
+            if show_plan
+            else ()
+        )
+        yield (
+            day(row.date),
+            integer(row.compared_hours),
+            *plan_cmp,
+            _tl(cmp_f.imbalance_tl if cmp_f else None),
+            *diff_imb,
+            *plan_kupst,
+            _tl(cmp_f.kupst_tl if cmp_f else None),
+            *diff_kupst,
+            integer(row.outage_hours),
+            *outage_cells,
+            integer(row.no_forecast_hours),
+            *nofc_cells,
+            integer(row.not_calculated_hours),
+            _forecast_time(row, zone),
+            text(_("Yes") if row.provisional_production else None),
+        )
+
+
+def _hour_columns(units: DisplayUnits, *, show_plan: bool) -> tuple[Column, ...]:
+    energy_unit = {"unit": units.energy}
+    decimals = units.hourly_decimals
+    plan_energy = (
+        (Column(_("KGÜP (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),)
+        if show_plan
+        else ()
+    )
+    plan_costs = (
+        (
+            Column(_("Plan imbalance (TL)"), ColumnKind.NUMBER, decimals=2),
+            Column(_("Plan KÜPST (TL)"), ColumnKind.NUMBER, decimals=2),
+        )
+        if show_plan
+        else ()
+    )
+    return (
+        Column(_("Date"), ColumnKind.DAY),
+        Column(_("Start"), ColumnKind.TIME),
+        Column(_("End"), ColumnKind.TIME),
+        Column(_("Group"), ColumnKind.TEXT),
+        Column(_("Reason"), ColumnKind.TEXT),
+        Column(_("Actual (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
+        *plan_energy,
+        Column(_("Pyracast (%(unit)s)") % energy_unit, ColumnKind.NUMBER, decimals=decimals),
+        Column(_("PTF (TL/MWh)"), ColumnKind.NUMBER, decimals=2),
+        Column(_("SMF (TL/MWh)"), ColumnKind.NUMBER, decimals=2),
+        Column(_("System direction"), ColumnKind.TEXT),
+        *plan_costs,
+        Column(_("Pyracast imbalance (TL)"), ColumnKind.NUMBER, decimals=2),
+        Column(_("Pyracast KÜPST (TL)"), ColumnKind.NUMBER, decimals=2),
+        Column(_("Provisional"), ColumnKind.TEXT),
+    )
+
+
+def _hour_rows(
+    data: MonthErrorCost, zone: ZoneInfo, units: DisplayUnits, *, show_plan: bool
+) -> Iterator[tuple[CellValue, ...]]:
+    for day_row in data.days:
+        for hour in day_row.hours:
+            start = hour.start.astimezone(zone)
+            end = hour.end.astimezone(zone)
+            crosses_transition = start.utcoffset() != end.utcoffset()
+            plan_energy = (_scaled_energy(units, hour.plan_mwh),) if show_plan else ()
+            plan_costs = (_tl(hour.plan_imbalance_tl), _tl(hour.plan_kupst_tl)) if show_plan else ()
+            yield (
+                day(day_row.date),
+                clock_time(start, show_offset=crosses_transition),
+                clock_time(end, show_offset=crosses_transition),
+                text(_group_label(hour.group)),
+                text(_reason_label(hour.reason)),
+                _scaled_energy(units, hour.actual_mwh),
+                *plan_energy,
+                _scaled_energy(units, hour.forecast_mwh),
+                _tl(hour.ptf),
+                _tl(hour.smf),
+                text(_direction_label(hour.direction)),
+                *plan_costs,
+                _tl(hour.forecast_imbalance_tl),
+                _tl(hour.forecast_kupst_tl),
+                text(_("Yes") if hour.provisional_production else None),
+            )
+
+
+def _compared_about_facts(data: MonthErrorCost, *, show_plan: bool) -> list[FactRow]:
+    rows: list[FactRow] = [
+        FactRow(
+            _("Compared"),
+            text(
+                _("%(hours)d hours, %(days)d days")
+                % {"hours": data.compared_hours, "days": data.compared_days}
+            ),
+        )
+    ]
+    if data.calculated_afterwards_days > 0:
+        rows.append(
+            FactRow(
+                _("Forecast note"),
+                text(
+                    _("The forecast for these days was calculated afterwards.")
+                    if data.calculated_afterwards_days == data.compared_days
+                    else _("The forecast for %(count)d of these days was calculated afterwards.")
+                    % {"count": data.calculated_afterwards_days}
+                ),
+            )
+        )
+    forecast = cast(CostPair, data.compared_forecast)
+    plan = data.compared_plan if show_plan else None
+    if plan is not None:
+        rows.append(FactRow(_("Plan imbalance (TL)"), _tl(plan.imbalance_tl)))
+    rows.append(FactRow(_("Pyracast imbalance (TL)"), _tl(forecast.imbalance_tl)))
+    if plan is not None:
+        rows.append(
+            FactRow(
+                _("Imbalance difference (TL)"),
+                _tl_diff(plan.imbalance_tl, forecast.imbalance_tl),
+            )
+        )
+        rows.append(FactRow(_("Plan KÜPST (TL)"), _tl(plan.kupst_tl)))
+    rows.append(FactRow(_("Pyracast KÜPST (TL)"), _tl(forecast.kupst_tl)))
+    if plan is not None:
+        rows.append(
+            FactRow(
+                _("KÜPST difference (TL)"),
+                _tl_diff(plan.kupst_tl, forecast.kupst_tl),
+            )
+        )
+    return rows
+
+
+def _excluded_about_facts(data: MonthErrorCost) -> list[FactRow]:
+    rows: list[FactRow] = []
+    if data.outage_hours > 0:
+        label = ngettext("%(count)d hour", "%(count)d hours", data.outage_hours) % {
+            "count": data.outage_hours
+        }
+        detail = f"{label} · {_pair_text(data.outage_plan)}" if data.outage_plan else label
+        rows.append(FactRow(_("Outage hours"), text(detail)))
+    if data.no_forecast_hours > 0:
+        label = ngettext("%(count)d hour", "%(count)d hours", data.no_forecast_hours) % {
+            "count": data.no_forecast_hours
+        }
+        detail = (
+            f"{label} · {_pair_text(data.no_forecast_plan)}" if data.no_forecast_plan else label
+        )
+        rows.append(FactRow(_("No forecast"), text(detail)))
+    if data.not_calculated_hours > 0:
+        parts = [
+            f"{_reason_label(reason)}: {count}"
+            for reason, count in data.not_calculated_by_reason.items()
+        ]
+        rows.append(
+            FactRow(
+                _("Not calculated"),
+                text(f"{data.not_calculated_hours} ({', '.join(parts)})"),
+            )
+        )
+    return rows
+
+
+def _about_facts(data: MonthErrorCost, zone: ZoneInfo) -> tuple[FactRow, ...]:
+    identity = _identity(data)
+    show_plan = data.plan_mode != "unpublished_2027"
+    rows: list[FactRow] = [
+        FactRow(_("Workspace"), text(identity.workspace_label)),
+        FactRow(_("Plant"), text(identity.plant_label)),
+        FactRow(_("Month"), text(data.month)),
+        FactRow(_("First day"), day(data.start_date)),
+        FactRow(_("Last day"), day(data.end_date)),
+        FactRow(
+            _("Time zone"),
+            text(
+                time_zone_label(data.timezone, start_date=data.start_date, end_date=data.end_date)
+            ),
+        ),
+        FactRow(_("Calculated at"), moment(data.evaluated_at.astimezone(zone))),
+    ]
+
+    if data.quarter_hour_unsupported:
+        rows.append(
+            FactRow(_("Status"), text(_("Calculations for this period are not available yet.")))
+        )
+    elif data.rates_missing_all:
+        rows.append(
+            FactRow(_("Status"), text(_("Market rates for this period have not been announced.")))
+        )
+    else:
+        basis_text = (
+            _("Estimated calculation · Calculated with settlement output.")
+            if data.production_basis == "settled"
+            else _("Estimated calculation.")
+        )
+        plan_note = (
+            _("Per-plant plans are not published for this period.")
+            if data.plan_mode == "unpublished_2027"
+            else _("Your first plan (KGÜP) was used in place of actual sales.")
+        )
+        rows.append(FactRow(_("Basis"), text(f"{basis_text} {plan_note}")))
+        if data.imbalance_not_final_year is not None:
+            rows.append(
+                FactRow(
+                    _("Imbalance formula"),
+                    text(
+                        _("The imbalance calculation for %(year)d is not final.")
+                        % {"year": data.imbalance_not_final_year}
+                    ),
+                )
+            )
+        if data.compared_hours > 0:
+            rows.extend(_compared_about_facts(data, show_plan=show_plan))
+        rows.extend(_excluded_about_facts(data))
+
+    rows.append(FactRow(_("Who is billed"), text(_billing_text(data.billing_segments))))
+
+    rows.append(
+        FactRow(
+            _("Not included"),
+            text(_("Intraday trades, own consumption and instructions are not included.")),
+        )
+    )
+    if data.fault_surcharge_segments:
+        if len(data.fault_surcharge_segments) == 1:
+            seg = data.fault_surcharge_segments[0]
+            fault_text = _(
+                "With %(count)d or more fault entries in a month, "
+                "the deviation charge rises by %(percent)d%%."
+            ) % {"count": seg.threshold, "percent": seg.increase_percent}
+        else:
+            fault_text = "; ".join(
+                _(
+                    "%(from_day)s–%(to_day)s: with %(count)d or more fault entries, "  # noqa: RUF001
+                    "deviation charge rises by %(percent)d%%"
+                )
+                % {
+                    "from_day": seg.from_day.isoformat(),
+                    "to_day": seg.to_day.isoformat(),
+                    "count": seg.threshold,
+                    "percent": seg.increase_percent,
+                }
+                for seg in data.fault_surcharge_segments
+            )
+        rows.append(FactRow(_("Fault entries"), text(fault_text)))
+    if data.has_fixed_support:
+        rows.append(FactRow(_("Support"), text(_("Lost support is not calculated."))))
+
+    for note in data.rates_used:
+        rows.append(
+            FactRow(
+                note.title,
+                text(_rate_detail(note, data.start_date, data.end_date)),
+            )
+        )
+
+    return tuple(rows)
+
+
+def error_cost_workbook(data: MonthErrorCost) -> bytes:
+    units = data.display_units
+    show_plan = data.plan_mode != "unpublished_2027"
+    zone = ZoneInfo(data.timezone)
+    identity = _identity(data)
+
+    days_sheet = TableSheet(
+        name=_("Days"),
+        columns=_day_columns(show_plan=show_plan),
+        rows=_day_rows(data, zone, show_plan=show_plan),
+        auto_filter=True,
+    )
+    hours_sheet = TableSheet(
+        name=_("Hours"),
+        columns=_hour_columns(units, show_plan=show_plan),
+        rows=_hour_rows(data, zone, units, show_plan=show_plan),
+        auto_filter=True,
+    )
+    about_sheet = FactsSheet(
+        name=_("About"),
+        header=(_("Detail"), _("Value")),
+        facts=_about_facts(data, zone),
+    )
+    return render(
+        Workbook(
+            sheets=(days_sheet, hours_sheet, about_sheet),
+            title=workbook_heading(identity, " " + data.month),
+            constant_memory=True,
+        )
+    )

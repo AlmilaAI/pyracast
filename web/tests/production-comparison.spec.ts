@@ -1641,6 +1641,7 @@ test("a stopped whole plant shows capacity once on Forecast", async ({
                 })),
             },
         },
+        other_figure: { assumption: "no_outage", result: forecast.result },
     }));
     await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
     await expect(page.getByText(/In service:|Assumes:/)).toHaveCount(0);
@@ -1649,7 +1650,7 @@ test("a stopped whole plant shows capacity once on Forecast", async ({
     ).toHaveCount(0);
     await expect(page.locator(".day-total")).toHaveCount(2);
     await expect(page.locator(".day-total > span")).toHaveText([
-        "With full outage",
-        "Without full outage",
+        "Forecast",
+        "Without an outage",
     ]);
 });

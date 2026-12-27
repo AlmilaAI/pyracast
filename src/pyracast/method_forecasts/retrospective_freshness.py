@@ -40,6 +40,7 @@ from .assemble import canonical_json
 from .gate import slot_day
 from .inputs import recorded_left_out
 from .models import RetrospectiveRefusalReason, RetrospectiveUnit, UnitOutcome
+from .part_out import WHOLE_PLANT
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +115,7 @@ class _Stored:
     version: str
     reserve: bool
     calculated: bool
+    keeps_whole_plant: bool
 
     @property
     def meter_known_by(self) -> datetime | None:
@@ -172,6 +174,7 @@ def _stored(plant: Plant, slots: Sequence[Slot]) -> _Days:
             zeros=KeyTransform("false_zeros", "inputs"),
             stands_in=reserve(),
             calculated=Q(origin=MethodIssueOrigin.RETROSPECTIVE),
+            keeps_whole_plant=Q(stages__isnull=False, stages__has_key=WHOLE_PLANT),
         )
         .order_by("calculated", "slot_at", "pk")
         .values_list(
@@ -191,6 +194,7 @@ def _stored(plant: Plant, slots: Sequence[Slot]) -> _Days:
             "version",
             "stands_in",
             "calculated",
+            "keeps_whole_plant",
         )
     ):
         row = _Stored(*pins)
@@ -332,7 +336,7 @@ def _classify_sources(
     for slot, row in stored.items():
         learnt_before = slot_day(slot.slot_at, zone)
         slot_start, _ = local_day_bounds(learnt_before, zone)
-        _, target_end = local_day_bounds(slot.target_date, zone)
+        target_start, target_end = local_day_bounds(slot.target_date, zone)
         end = max(slot_start, target_end)
         current = _overlap(intervals, start, end)
         previous = reads[slot]
@@ -340,7 +344,11 @@ def _classify_sources(
             past = history[previous]
             previous = None if past is None else _overlap(past, start, end)
         explained = tuple(asked for asked in answered if asked[0] < slot_start)
-        fresh = previous == current and row.answered == explained
+        # A forecast with a loss that keeps no whole plant has pushed it through the calculation.
+        laid_over = row.keeps_whole_plant or not any(
+            loss.takes_a_part and loss.overlaps(target_start, target_end) for loss in intervals
+        )
+        fresh = previous == current and row.answered == explained and laid_over
         corrected_at = corrections.made_after(row, learnt_before)
         state = _source_state(row, up_to_date=fresh and corrected_at is None)
         identity: dict[str, object] = {

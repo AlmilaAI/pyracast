@@ -1,8 +1,8 @@
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from django.db.models import F, OuterRef, Subquery
 from django.db.models.functions import Coalesce
@@ -19,6 +19,7 @@ from pyracast.plants.forecasting import (
 )
 from pyracast.plants.incident_forecasts import (
     IncidentEvidence,
+    KnownOutages,
     MethodDayPower,
     decode_scenario_incident,
     incident_scenario,
@@ -69,6 +70,18 @@ class IssueFigureSource:
     capacity_row: Row | None = None
     version_id: int | None = None
     weather_arrived_at: datetime | None = None
+
+
+class OtherFigureReader(Protocol):
+    def __call__(
+        self,
+        issue: MethodIssue,
+        version: MethodIssueVersion | None,
+        shown: Mapping[str, Any],
+        known: KnownOutages,
+        now: datetime,
+    ) -> dict[str, Any] | None:
+        """The figure beside the forecast `shown`; None where there is none."""
 
 
 def issue_figure_source(
@@ -268,26 +281,48 @@ def _decode_issue_result(
     return served_minutes, result
 
 
-def _current_issue(
-    source: MethodIssue | IssueFigureSource, resolution_minutes: int
-) -> tuple[
-    int,
-    dict[str, Any],
-    Issue,
-    tuple[PowerInterval, ...],
-    tuple[PowerInterval, ...],
-]:
+def issued_day(
+    issue: MethodIssue, version: MethodIssueVersion | None, resolution_minutes: int
+) -> tuple[dict[str, Any], Issue, tuple[PowerInterval, ...]]:
+    """The stored figures without any full stop, and their hourly steps."""
     require_resolution(resolution_minutes)
-    figure = (
-        issue_figure_source(source, include_outage_scenarios=False)
-        if isinstance(source, MethodIssue)
-        else source
+    source = issue_figure_source(issue, version, include_outage_scenarios=False)
+    with decoding("method_issue", source.issue_id):
+        _, result, public_issue = _issue_result(source, resolution_minutes)
+        return result, public_issue, _issue_steps(source.steps)
+
+
+def result_to_act_on(
+    result: Mapping[str, Any], scenario: Mapping[str, Any] | None
+) -> Mapping[str, Any]:
+    """With the full stops of the day; an outage of unknown effect changes nothing."""
+    if scenario is None or scenario["status"] == "unknown_impact":
+        return result
+    return cast(Mapping[str, Any], scenario["result"])
+
+
+def stops_laid_on(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    result: Mapping[str, Any],
+    hourly_steps: tuple[PowerInterval, ...],
+    stops: tuple[IncidentEvidence, ...],
+    now: datetime,
+) -> dict[str, Any] | None:
+    configuration = cast(PlantConfiguration, issue.configuration)
+    daylight = daylight_window(
+        issue.target_date, configuration.timezone, configuration.latitude, configuration.longitude
     )
-    with decoding("method_issue", figure.issue_id):
-        served_minutes, result, public_issue = _issue_result(figure, resolution_minutes)
-        hourly_steps = _issue_steps(figure.steps)
-        scenario_steps = issue_power_intervals(result, served_minutes, hourly_steps=hourly_steps)
-        return served_minutes, result, public_issue, hourly_steps, scenario_steps
+    minutes = result["resolution_minutes"]
+    with decoding("method_issue", 0 if issue.pk is None else issue.pk):
+        steps = issue_power_intervals(result, minutes, hourly_steps=hourly_steps)
+    power = MethodDayPower(
+        steps,
+        daylight,
+        capacity_for_source(issue, version),
+        hourly_steps=hourly_steps if minutes == 15 else None,
+    )
+    return incident_scenario(result, configuration, power, stops, minutes, now)
 
 
 def overlay_method_figure(
@@ -300,29 +335,16 @@ def overlay_method_figure(
     version: MethodIssueVersion | None = None,
     extra_quality_flags: Sequence[str] = (),
 ) -> tuple[dict[str, Any], Issue, dict[str, Any] | None]:
-    source = issue_figure_source(issue, version, include_outage_scenarios=False)
-    served_minutes, stored, public_issue, hourly_steps, scenario_steps = _current_issue(
-        source, resolution_minutes
-    )
+    stored, public_issue, hourly_steps = issued_day(issue, version, resolution_minutes)
     result = deepcopy(stored)
     if extra_quality_flags:
         result["quality_flags"].extend(extra_quality_flags)
-    configuration = cast(PlantConfiguration, issue.configuration)
-    daylight = daylight_window(
-        issue.target_date, configuration.timezone, configuration.latitude, configuration.longitude
-    )
-    power = MethodDayPower(
-        scenario_steps,
-        daylight,
-        capacity_for_source(issue, version),
-        hourly_steps=hourly_steps if served_minutes == 15 else None,
-    )
     incidents = (
-        overlay_records(plant.pk, scenario_steps[0].start, scenario_steps[-1].end, now)
+        overlay_records(plant.pk, hourly_steps[0].start, hourly_steps[-1].end, now)
         if overlays is None
         else overlays
     )
-    scenario = incident_scenario(result, configuration, power, incidents, served_minutes, now)
+    scenario = stops_laid_on(issue, version, result, hourly_steps, incidents, now)
     return result, public_issue, scenario
 
 

@@ -1,0 +1,1515 @@
+from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal
+from io import BytesIO
+from time import perf_counter
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
+from django.db import connection
+from django.test import Client
+from django.test.utils import CaptureQueriesContext
+from openpyxl import load_workbook
+
+from pyracast.accounts.authorization import Member as WorkspaceMember
+from pyracast.accounts.models import Membership, WorkspaceRole
+from pyracast.epias import TIMEZONE as MARKET_ZONE
+from pyracast.error_cost import (
+    DeviationTerms,
+    Direction,
+    HourPrices,
+    ImbalanceTerms,
+    PriceSteps,
+    deviation_cost,
+    imbalance_cost,
+)
+from pyracast.incidents.models import IncidentKind, OutageEffect
+from pyracast.incidents.operations import create_incident, finish_incident, save_incident
+from pyracast.local_time import local_day_bounds
+from pyracast.market_rules.models import MarketDecision
+from pyracast.market_rules.register import Entry, record, revision
+from pyracast.metering.market_price_models import (
+    BalanceDirection,
+    MarketPrice,
+    PriceSeries,
+    SystemDirection,
+)
+from pyracast.metering.models import EpiasSourceKind
+from pyracast.plants.capacity import Row as CapacityRow
+from pyracast.plants.capacity import StorageSpec
+from pyracast.plants.error_cost_month import (
+    ErrorCostDayRates,
+    MarketHourPrice,
+    OutageRecord,
+    _classify_hour,
+    parse_month,
+    quantize_kurus,
+)
+from pyracast.plants.models import (
+    LicenceKind,
+    MeasurementBasis,
+    ObservationQuality,
+    ProductionObservation,
+    SchemeKind,
+    SellerKind,
+)
+from pyracast.plants.performance import ComparedInterval
+from pyracast.plants.regime import RegimeRow
+from tests.support.domain import NOW, make_system
+from tests.support.method_issues import enrol_capacity
+from tests.support.production_changes import provider
+from tests.support.provisional_measurements import acquisition
+from tests.support.series_reads import (
+    HOUR,
+    SeriesReads,
+    local_day,
+    official_day,
+    official_mapping,
+    plan_day_start,
+)
+from tests.support.series_reads import series_reads_fixture as series_reads_fixture
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+STEPPED_2026_SHORT = ImbalanceTerms(
+    Decimal("0.06"),
+    Decimal("0.03"),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+)
+STEPPED_2026_SURPLUS = ImbalanceTerms(
+    Decimal("0.03"),
+    Decimal("0.06"),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+)
+STEPPED_2026_BALANCED = ImbalanceTerms(
+    Decimal("0.03"),
+    Decimal("0.03"),
+    PriceSteps(Decimal("100"), Decimal("100"), Decimal("4500"), Decimal("1.05")),
+)
+PLAIN_2025 = ImbalanceTerms(Decimal("0.03"), Decimal("0.03"), None)
+DEV_2026 = DeviationTerms(Decimal("0.08"), Decimal("0.05"), Decimal("750"))
+DEV_2025 = DeviationTerms(Decimal("0.10"), Decimal("0.03"), Decimal("750"))
+
+
+def _seed_market_day(
+    day: date,
+    *,
+    ptf: Decimal = Decimal("2000"),
+    smf: Decimal = Decimal("2500"),
+    direction: str = BalanceDirection.SHORT,
+    publication: int = 1,
+    skip_smf: bool = False,
+    skip_direction: bool = False,
+) -> None:
+    start, end = local_day_bounds(day, MARKET_ZONE.key)
+    hours = int((end - start) // HOUR)
+    ptf_rows = [
+        MarketPrice(
+            series=PriceSeries.DAY_AHEAD,
+            starts_at=start + i * HOUR,
+            publication=publication,
+            price=ptf,
+            first_seen_at=NOW,
+        )
+        for i in range(hours)
+    ]
+    MarketPrice.objects.bulk_create(ptf_rows)
+    if not skip_smf:
+        smf_rows = [
+            MarketPrice(
+                series=PriceSeries.SYSTEM_MARGINAL,
+                starts_at=start + i * HOUR,
+                publication=publication,
+                price=smf,
+                first_seen_at=NOW,
+            )
+            for i in range(hours)
+        ]
+        MarketPrice.objects.bulk_create(smf_rows)
+    if not skip_direction:
+        dir_rows = [
+            SystemDirection(
+                starts_at=start + i * HOUR,
+                publication=publication,
+                direction=direction,
+                first_seen_at=NOW,
+            )
+            for i in range(hours)
+        ]
+        SystemDirection.objects.bulk_create(dir_rows)
+
+
+def _seed_licensed_regime(
+    read: SeriesReads,
+    *,
+    seller: str = SellerKind.SELF,
+    scheme: str | None = SchemeKind.MARKET,
+    scheme_ends_on: date | None = None,
+    first_day: date = date(2025, 1, 1),
+    second_row: RegimeRow | None = None,
+) -> None:
+    from pyracast.plants.models import PlantRegime, PlantRegimeRow, RegimeOrigin
+
+    PlantRegimeRow.objects.filter(regime__plant=read.plant).delete()
+    PlantRegime.objects.filter(plant=read.plant).delete()
+    regime = PlantRegime.objects.create(
+        plant=read.plant,
+        revision=1,
+        origin=RegimeOrigin.WORKSPACE,
+        recorded_at=NOW,
+        actor=read.system.member,
+    )
+    rows = [
+        PlantRegimeRow(
+            plant=read.plant,
+            regime=regime,
+            entry=1,
+            first_day=first_day,
+            licence_kind=LicenceKind.LICENSED,
+            seller=seller,
+            scheme=scheme,
+            scheme_ends_on=scheme_ends_on,
+        )
+    ]
+    if second_row is not None:
+        rows.append(
+            PlantRegimeRow(
+                plant=read.plant,
+                regime=regime,
+                entry=2,
+                first_day=second_row.first_day,
+                licence_kind=second_row.licence_kind,
+                seller=second_row.seller,
+                seller_other=second_row.seller_other,
+                scheme=second_row.scheme,
+                scheme_ends_on=second_row.scheme_ends_on,
+            )
+        )
+    PlantRegimeRow.objects.bulk_create(rows)
+
+
+def _seed_day_data(
+    read: SeriesReads,
+    mapping: Any,
+    offset: int,
+    *,
+    actual_mwh: int | float = 9,
+    plan_mwh: int = 10,
+    forecast_mwh: float | None = 10.0,
+    ptf: Decimal = Decimal("2000"),
+    smf: Decimal = Decimal("2500"),
+    direction: str = BalanceDirection.SHORT,
+    by_hour: dict[int, float] | None = None,
+    curtailed_hour: int | None = None,
+    skip_plan: bool = False,
+    skip_smf: bool = False,
+) -> date:
+    day = local_day(offset)
+    _seed_market_day(day, ptf=ptf, smf=smf, direction=direction, skip_smf=skip_smf)
+    read.meter(offset, energy_mwh=actual_mwh, by_hour=by_hour)
+    if curtailed_hour is not None:
+        start = plan_day_start(read, offset) + curtailed_hour * HOUR
+        existing_id = (
+            ProductionObservation.objects.filter(plant=read.plant, starts_at=start)
+            .values_list("pk", flat=True)
+            .get()
+        )
+        res = read.client.post(
+            read.path("production/changes"),
+            {
+                "configuration_id": read.plant.current_configuration_id,
+                "unit": "MWh",
+                "changes": [
+                    {
+                        "starts_at": start.isoformat(),
+                        "ends_at": (start + HOUR).isoformat(),
+                        "expected_revision_id": existing_id,
+                        "action": "set",
+                        "energy": actual_mwh,
+                        "quality": ObservationQuality.CURTAILED,
+                    }
+                ],
+            },
+            content_type="application/json",
+        )
+        assert res.status_code in (200, 201), res.content
+    if not skip_plan:
+        official_day(read, mapping, offset, energy=dict.fromkeys(range(24), plan_mwh))
+    if forecast_mwh is not None:
+        slot = datetime.combine(day - timedelta(days=1), time(8, 40), MARKET_ZONE).astimezone(UTC)
+        read.issue(offset, slot_at=slot, issued_at=slot, power_mw=forecast_mwh)
+    return day
+
+
+@pytest.mark.parametrize(
+    ("output", "ref", "ptf", "smf", "direction", "terms", "dev_terms", "exp_imb", "exp_kupst"),
+    [
+        # Design §1 worked example: 10 sold, 9 produced, PTF 2000, SMF 2500, short -> 650 / 25
+        ("9", "10", "2000", "2500", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "650", "25"),
+        # cases.json own-long: 8 sold, 9 produced, PTF 2000, SMF 1500, surplus -> 590, dev 36
+        ("9", "8", "2000", "1500", Direction.SURPLUS, STEPPED_2026_SURPLUS, DEV_2026, "590", "36"),
+        # cases.json own-short-with-the-system-long: 8 sold, 7 produced -> 60, dev 36
+        ("7", "8", "2000", "1500", Direction.SURPLUS, STEPPED_2026_SURPLUS, DEV_2026, "60", "36"),
+        # cases.json own-short-with-the-system-short: 8 sold, 7 produced -> 756, dev 46.8
+        ("7", "8", "2000", "2600", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "756", "46.8"),
+        # cases.json own-long-with-the-system-short: 8 sold, 9 produced -> 60, dev 46.8
+        ("9", "8", "2000", "2600", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "60", "46.8"),
+        # cases.json system-balanced: 8 sold, 7 produced -> 60, dev 36
+        ("7", "8", "2000", "2000", Direction.BALANCED, STEPPED_2026_BALANCED, DEV_2026, "60", "36"),
+        # cases.json band-exact: 9.2 on 10 -> dev 0, imb 520
+        ("9.2", "10", "2000", "2500", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "520", "0"),
+        # cases.json band-just-beyond: 9.19 on 10 -> dev 1.25
+        (
+            "9.19",
+            "10",
+            "2000",
+            "2500",
+            Direction.SHORT,
+            STEPPED_2026_SHORT,
+            DEV_2026,
+            "526.5",
+            "1.25",
+        ),
+        # cases.json zero-price-long: 9 on 8, PTF=SMF=0 -> imb 106, dev 13.5
+        ("9", "8", "0", "0", Direction.SURPLUS, STEPPED_2026_SURPLUS, DEV_2026, "106", "13.5"),
+        # cases.json threshold-exact: lo=100 -> paid 94, cost 500 - 94 = 406
+        ("9", "8", "500", "100", Direction.SURPLUS, STEPPED_2026_SURPLUS, DEV_2026, "406", "13.5"),
+        # cases.json threshold-just-under: lo=99.99 -> charged 106, cost 500 - (-106) = 606
+        (
+            "9",
+            "8",
+            "500",
+            "99.99",
+            Direction.SURPLUS,
+            STEPPED_2026_SURPLUS,
+            DEV_2026,
+            "606",
+            "13.5",
+        ),
+        # cases.json ceiling: 7 on 8, PTF=SMF=4500 -> paid 5008.5, cost 508.5, dev 81
+        ("7", "8", "4500", "4500", Direction.SHORT, STEPPED_2026_SHORT, DEV_2026, "508.5", "81"),
+        # cases.json 2025-long: plain 3%, m=10%, n=3% -> imb 545, dev 12
+        ("9", "8", "2000", "1500", Direction.SURPLUS, PLAIN_2025, DEV_2025, "545", "12"),
+        # cases.json 2025-zero-price: plain -> imb 0, dev 4.5
+        ("9", "8", "0", "0", Direction.SURPLUS, PLAIN_2025, DEV_2025, "0", "4.5"),
+        # Negative imbalance cost (gain) when price is negative
+        ("7", "8", "-100", "-100", Direction.BALANCED, PLAIN_2025, DEV_2025, "-3", "4.5"),
+    ],
+)
+def test_pure_error_cost_formulas_match_law_cases(
+    output: str,
+    ref: str,
+    ptf: str,
+    smf: str,
+    direction: Direction,
+    terms: ImbalanceTerms,
+    dev_terms: DeviationTerms,
+    exp_imb: str,
+    exp_kupst: str,
+) -> None:
+    prices = HourPrices(Decimal(ptf), Decimal(smf), direction)
+    assert imbalance_cost(Decimal(output), Decimal(ref), prices, terms) == Decimal(exp_imb)
+    assert deviation_cost(Decimal(output), Decimal(ref), prices, dev_terms) == Decimal(exp_kupst)
+
+
+def test_parse_month_rejects_invalid_and_future_months() -> None:
+    today = date(2026, 12, 27)
+    assert parse_month(None, today) == (date(2026, 12, 1), date(2026, 12, 26), date(2026, 12, 31))
+    assert parse_month("2026-11", today) == (
+        date(2026, 11, 1),
+        date(2026, 11, 30),
+        date(2026, 11, 30),
+    )
+    assert parse_month(None, date(2027, 1, 1)) == (
+        date(2026, 12, 1),
+        date(2026, 12, 31),
+        date(2026, 12, 31),
+    )
+    for bad in ("2026", "2026-13", "2026-00", "2019-12", "2027-01", "abcd-ef"):
+        with pytest.raises(ValidationError):
+            parse_month(bad, today)
+
+
+def test_four_groups_outage_revisions_and_no_false_saving(series_reads: SeriesReads) -> None:
+    read = series_reads
+    _seed_licensed_regime(read, seller=SellerKind.AGGREGATOR, scheme=SchemeKind.YEKDEM)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-40)
+
+    # Day -1 (Nov 8): normal compared day (real zero at 10:00, curtailed at 11:00)
+    d_normal = _seed_day_data(
+        read,
+        mapping,
+        -1,
+        actual_mwh=9,
+        plan_mwh=10,
+        forecast_mwh=9.5,
+        by_hour={10: 0.0},
+        curtailed_hour=11,
+    )
+
+    # Day -2 (Nov 7): partial outage entered AFTER 09:00 D-1 (the Plant C trap -> NO saving!)
+    d_late_outage = _seed_day_data(read, mapping, -2, actual_mwh=5, plan_mwh=10, forecast_mwh=5.0)
+    start_late, end_late = local_day_bounds(d_late_outage, MARKET_ZONE.key)
+    late_inc = create_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Late partial outage",
+        notes="",
+        starts_at=start_late,
+        ends_at=end_late,
+        expected_return_on=None,
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=40.0,
+    )
+
+    # Day -3 (Nov 6): no forecast -> Group 3 (plan cost shown, no difference)
+    d_no_fc = _seed_day_data(read, mapping, -3, actual_mwh=8, plan_mwh=10, forecast_mwh=None)
+
+    # Day -4 (Nov 5): grid outage -> Group 1 (not_calculated: grid_outage)
+    d_grid = _seed_day_data(read, mapping, -4, actual_mwh=6, plan_mwh=10, forecast_mwh=10.0)
+    start_grid, end_grid = local_day_bounds(d_grid, MARKET_ZONE.key)
+    create_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind=IncidentKind.GRID,
+        title="Grid outage",
+        notes="",
+        starts_at=start_grid,
+        ends_at=end_grid,
+        expected_return_on=None,
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=40.0,
+    )
+
+    # Day -5 (Nov 4): partial outage entered before 09:00 D-1 and unchanged -> Group 4 (compared)
+    d_timely = _seed_day_data(read, mapping, -5, actual_mwh=7, plan_mwh=8, forecast_mwh=7.5)
+    start_timely, end_timely = local_day_bounds(d_timely, MARKET_ZONE.key)
+    timely_inc = create_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Timely partial outage",
+        notes="",
+        starts_at=start_timely,
+        ends_at=end_timely,
+        expected_return_on=None,
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=50.0,
+    )
+    # Backdate revision 1 before 09:00 D-1 (Nov 3 08:00 Istanbul).
+    before_gate = datetime.combine(
+        d_timely - timedelta(days=1), time(8, 0), MARKET_ZONE
+    ).astimezone(UTC)
+    timely_inc.revisions.update(created_at=before_gate)
+
+    # Day -6 (Nov 3): price late (SMF missing) -> Group 1 (missing_price)
+    d_late_price = _seed_day_data(
+        read, mapping, -6, actual_mwh=9, plan_mwh=10, forecast_mwh=9.5, skip_smf=True
+    )
+
+    body = read.read("error-cost", month="2026-11")
+    assert body["month"] == "2026-11"
+    assert body["is_partial_month"] is True
+    assert body["has_fixed_support"] is True
+    assert body["billing_segments"][0]["seller"] == "aggregator"
+
+    by_day = {row["date"]: row for row in body["days"]}
+
+    # Day -1: compared hours + 1 curtailed hour; hour 10:00 (real zero) is compared!
+    normal_row = by_day[d_normal.isoformat()]
+    assert normal_row["not_calculated_by_reason"] == {"curtailed": 1}
+    assert normal_row["compared_hours"] == len(normal_row["hours"]) - 1
+    zero_hour = next(
+        h
+        for h in normal_row["hours"]
+        if datetime.fromisoformat(h["start"]).astimezone(MARKET_ZONE).hour == 10
+    )
+    assert zero_hour["group"] == "compared"
+    assert zero_hour["actual_energy_mwh"] == 0.0
+
+    # Day -2 (late partial outage): ALL daylight hours in Group 2 (outage), 0 compared -> NO saving!
+    late_row = by_day[d_late_outage.isoformat()]
+    assert late_row["compared_hours"] == 0
+    assert late_row["outage_hours"] == len(late_row["hours"])
+    assert late_row["compared_plan"] is None
+    assert late_row["compared_forecast"] is None
+    assert late_row["outage_plan"] is not None
+
+    # Day -3 (no forecast): ALL daylight hours in Group 3 (no_forecast)
+    nofc_row = by_day[d_no_fc.isoformat()]
+    assert nofc_row["compared_hours"] == 0
+    assert nofc_row["no_forecast_hours"] == len(nofc_row["hours"])
+    assert nofc_row["no_forecast_plan"] is not None
+
+    # Day -4 (grid outage): ALL daylight hours in Group 1 (grid_outage)
+    grid_row = by_day[d_grid.isoformat()]
+    assert grid_row["compared_hours"] == 0
+    assert grid_row["not_calculated_by_reason"] == {"grid_outage": len(grid_row["hours"])}
+
+    # Day -5 (timely partial outage): stays in Group 4 (compared)
+    timely_row = by_day[d_timely.isoformat()]
+    assert timely_row["compared_hours"] == len(timely_row["hours"])
+    assert timely_row["outage_hours"] == 0
+
+    # Day -6 (SMF missing): ALL daylight hours in Group 1 (missing_price)
+    late_price_row = by_day[d_late_price.isoformat()]
+    assert late_price_row["compared_hours"] == 0
+    assert late_price_row["not_calculated_by_reason"] == {
+        "missing_price": len(late_price_row["hours"])
+    }
+
+    # Conservation invariant across the month
+    total_hours = (
+        body["compared_hours"]
+        + body["outage_hours"]
+        + body["no_forecast_hours"]
+        + body["not_calculated_hours"]
+    )
+    assert total_hours == sum(
+        d["compared_hours"] + d["outage_hours"] + d["no_forecast_hours"] + d["not_calculated_hours"]
+        for d in body["days"]
+    )
+    assert sum(body["not_calculated_by_reason"].values()) == body["not_calculated_hours"]
+
+    # Now mutate outages and verify dynamic recalculation on next opening:
+    # 1. Cancel the late outage -> Day -2 moves back to Group 4 (compared)!
+    finish_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        incident_id=late_inc.pk,
+        expected_revision=late_inc.revision,
+        cancel=True,
+    )
+    # 2. Change size of the timely outage AFTER 09:00 D-1 -> Day -5 moves to Group 2 (outage)!
+    timely_updated = save_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        incident_id=timely_inc.pk,
+        expected_revision=timely_inc.revision,
+        kind=IncidentKind.INVERTER,
+        title="Timely partial outage",
+        notes="",
+        starts_at=start_timely,
+        ends_at=end_timely,
+        expected_return_on=None,
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=30.0,
+    )
+    body_after_edit = read.read("error-cost", month="2026-11")
+    after_by_day = {row["date"]: row for row in body_after_edit["days"]}
+    assert after_by_day[d_late_outage.isoformat()]["compared_hours"] == len(late_row["hours"])
+    assert after_by_day[d_timely.isoformat()]["compared_hours"] == 0
+    assert after_by_day[d_timely.isoformat()]["outage_hours"] == len(timely_row["hours"])
+
+    # 3. Cancel timely outage after 09:00 D-1 -> state still differs from 09:00 D-1 -> Group 2
+    finish_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        incident_id=timely_updated.pk,
+        expected_revision=timely_updated.revision,
+        cancel=True,
+    )
+    body_after_cancel = read.read("error-cost", month="2026-11")
+    cancel_by_day = {row["date"]: row for row in body_after_cancel["days"]}
+    assert cancel_by_day[d_timely.isoformat()]["compared_hours"] == 0
+    assert cancel_by_day[d_timely.isoformat()]["outage_hours"] == len(timely_row["hours"])
+
+
+def test_meter_correction_rate_move_and_excel_match_screen_to_the_kurus(
+    series_reads: SeriesReads,
+) -> None:
+    read = series_reads
+    _seed_licensed_regime(
+        read,
+        seller=SellerKind.SELF,
+        first_day=date(2025, 1, 1),
+        second_row=RegimeRow(
+            entry=2,
+            first_day=date(2026, 10, 15),
+            licence_kind=LicenceKind.LICENSED,
+            seller=SellerKind.AGGREGATOR,
+            scheme=SchemeKind.MARKET,
+        ),
+    )
+    config = read.plant.current_configuration
+    assert config is not None
+    conn = provider(read.system, read.plant)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-45)
+    # Populate full October 2026 (completed month: Oct 1..31) with provisional EpiasSnapshot first
+    oct_days = [date(2026, 10, d) for d in range(1, 32)]
+    for day in oct_days:
+        offset = (day - local_day(0)).days
+        _seed_market_day(
+            day, ptf=Decimal("2000"), smf=Decimal("2500"), direction=BalanceDirection.SHORT
+        )
+        acquisition((config, conn), EpiasSourceKind.REALTIME_GENERATION, day=day, values=["9"] * 24)
+        official_day(read, mapping, offset, energy=dict.fromkeys(range(24), 10))
+        slot = datetime.combine(day - timedelta(days=1), time(8, 40), MARKET_ZONE).astimezone(UTC)
+        read.issue(offset, slot_at=slot, issued_at=slot, power_mw=9.5)
+
+    before = read.read("error-cost", month="2026-10")
+    assert before["is_partial_month"] is False
+    assert before["production_basis"] == "provisional"
+    assert len(before["billing_segments"]) == 2
+    assert before["billing_segments"][0]["seller"] == "self"
+    assert before["billing_segments"][1]["seller"] == "aggregator"
+    assert before["billing_segments"][1]["from_day"] == "2026-10-15"
+
+    # Correct meter to settlement injection with updated MWh (8 instead of 9) for all of October
+    for day in oct_days:
+        acquisition(
+            (config, conn),
+            EpiasSourceKind.SETTLEMENT_INJECTION,
+            day=day,
+            minute=5,
+            values=["8"] * 24,
+        )
+    settled = read.read("error-cost", month="2026-10")
+    assert settled["production_basis"] == "settled"
+    assert Decimal(settled["compared_plan"]["imbalance_tl"]) > Decimal(
+        before["compared_plan"]["imbalance_tl"]
+    )
+
+    # Move a rate mid-month (kupst.coefficient.licensed -> 0.06 from 2026-10-20)
+    assert record(
+        Entry(
+            MarketDecision(
+                first_day=date(2026, 10, 20),
+                title="Mid-month test decision",
+                gazette_url="https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+                article="Test 1",
+                is_final=True,
+                read_on=date(2026, 10, 20),
+            ),
+            {"kupst.coefficient.licensed": Decimal("0.06")},
+        ),
+        expected=revision(),
+    )
+    moved = read.read("error-cost", month="2026-10")
+    assert Decimal(moved["compared_plan"]["kupst_tl"]) > Decimal(
+        settled["compared_plan"]["kupst_tl"]
+    )
+    coeff_notes = [n for n in moved["rates_used"] if n["code"] == "kupst.coefficient.licensed"]
+    assert len(coeff_notes) == 2
+    assert coeff_notes[0]["to_day"] == "2026-10-19"
+    assert coeff_notes[1]["from_day"] == "2026-10-20"
+    assert moved["fault_surcharge_segments"] == [
+        {
+            "threshold": 30,
+            "increase_percent": 60,
+            "from_day": "2026-10-01",
+            "to_day": "2026-10-19",
+        },
+        {
+            "threshold": 30,
+            "increase_percent": 33,
+            "from_day": "2026-10-20",
+            "to_day": "2026-10-31",
+        },
+    ]
+
+    # Excel workbook matches JSON API to the exact kuruş and by the exact same groups
+    export_response = read.client.get(read.path("error-cost/export"), {"month": "2026-10"})
+    assert export_response.status_code == 200
+    assert "spreadsheetml" in export_response["Content-Type"]
+    wb = load_workbook(BytesIO(export_response.content), data_only=True)
+    assert len(wb.sheetnames) == 3
+    about_oct = {str(row[0]): row[1] for row in wb["About"].iter_rows(min_row=2, values_only=True)}
+    assert "2026-10-01" in str(about_oct["Fault entries"])
+    assert "60%" in str(about_oct["Fault entries"])
+    assert "2026-10-20" in str(about_oct["Fault entries"])
+    assert "33%" in str(about_oct["Fault entries"])
+
+    days_ws = wb.worksheets[0]
+    days_headers = [cell.value for cell in days_ws[1]]
+    days_rows = list(days_ws.iter_rows(min_row=2, values_only=True))
+    assert len(days_rows) == 31
+    idx_cmp_h = days_headers.index("Compared hours")
+    idx_plan_imb = days_headers.index("Plan imbalance (TL)")
+    idx_fc_imb = days_headers.index("Pyracast imbalance (TL)")
+    idx_plan_kupst = days_headers.index("Plan KÜPST (TL)")
+    idx_fc_kupst = days_headers.index("Pyracast KÜPST (TL)")
+    assert sum(int(str(row[idx_cmp_h])) for row in days_rows) == moved["compared_hours"]
+    assert quantize_kurus(
+        sum((Decimal(str(row[idx_plan_imb])) for row in days_rows), Decimal(0))
+    ) == Decimal(moved["compared_plan"]["imbalance_tl"])
+    assert quantize_kurus(
+        sum((Decimal(str(row[idx_fc_imb])) for row in days_rows), Decimal(0))
+    ) == Decimal(moved["compared_forecast"]["imbalance_tl"])
+    assert quantize_kurus(
+        sum((Decimal(str(row[idx_plan_kupst])) for row in days_rows), Decimal(0))
+    ) == Decimal(moved["compared_plan"]["kupst_tl"])
+    assert quantize_kurus(
+        sum((Decimal(str(row[idx_fc_kupst])) for row in days_rows), Decimal(0))
+    ) == Decimal(moved["compared_forecast"]["kupst_tl"])
+
+    hours_ws = wb.worksheets[1]
+    hours_rows = list(hours_ws.iter_rows(min_row=2, values_only=True))
+    assert len(hours_rows) == sum(len(d["hours"]) for d in moved["days"])
+
+
+def test_query_count_same_for_one_day_and_full_month_and_route_is_fast(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read = series_reads
+    _seed_licensed_regime(read)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-45)
+    # Full October (31 days) and 1-day November (if today is Nov 2)
+    for day_num in range(1, 32):
+        day = date(2026, 10, day_num)
+        _seed_day_data(read, mapping, (day - local_day(0)).days, actual_mwh=9, plan_mwh=10)
+    nov1 = date(2026, 11, 1)
+    _seed_day_data(read, mapping, (nov1 - local_day(0)).days, actual_mwh=9, plan_mwh=10)
+    # Add one incident so both months exercise the incident branch identically.
+    s_oct, e_oct = local_day_bounds(date(2026, 10, 5), MARKET_ZONE.key)
+    create_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="One outage",
+        notes="",
+        starts_at=s_oct,
+        ends_at=e_oct,
+        expected_return_on=None,
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=50.0,
+    )
+
+    monkeypatch.setattr(
+        "pyracast.plants.error_cost_month.timezone.now",
+        lambda: datetime(2026, 11, 2, 10, tzinfo=UTC),
+    )
+    # Warm up session/cache once before comparing exact query counts for 1 day vs 31 days.
+    assert read.client.get(read.path("error-cost"), {"month": "2026-11"}).status_code == 200
+    with CaptureQueriesContext(connection) as one_day_queries:
+        res_one = read.client.get(read.path("error-cost"), {"month": "2026-11"})
+    assert res_one.status_code == 200
+    assert len(res_one.json()["days"]) == 1
+
+    t0 = perf_counter()
+    with CaptureQueriesContext(connection) as full_month_queries:
+        res_month = read.client.get(read.path("error-cost"), {"month": "2026-10"})
+    elapsed = perf_counter() - t0
+    assert res_month.status_code == 200
+    assert len(res_month.json()["days"]) == 31
+    assert len(full_month_queries) == len(one_day_queries)
+    assert elapsed < 3.0
+
+
+def test_tenancy_viewer_access_and_ineligible_plants(series_reads: SeriesReads) -> None:
+    read = series_reads
+    _seed_licensed_regime(read)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-15)
+    _seed_day_data(read, mapping, -1)
+
+    # Workspace viewer (non-admin member) CAN read both routes
+    viewer = User.objects.create_user(username="viewer@example.com", email="viewer@example.com")
+    Membership.objects.create(user=viewer, tenant=read.system.tenant, role=WorkspaceRole.VIEWER)
+    viewer_client = Client()
+    viewer_client.force_login(viewer)
+    assert viewer_client.get(read.path("error-cost"), {"month": "2026-11"}).status_code == 200
+    assert (
+        viewer_client.get(read.path("error-cost/export"), {"month": "2026-11"}).status_code == 200
+    )
+
+    # Another workspace's member CANNOT access either route
+    other = make_system(label="other-tenant")
+    other_client = Client()
+    other_client.force_login(other.member)
+    assert other_client.get(read.path("error-cost"), {"month": "2026-11"}).status_code == 403
+    assert other_client.get(read.path("error-cost/export"), {"month": "2026-11"}).status_code == 403
+
+    # Storage on record -> 404 on both routes
+    enrol_capacity(
+        read.plant,
+        read.system.admin,
+        NOW,
+        (
+            CapacityRow(
+                entry=1,
+                first_day=date(2025, 1, 1),
+                export_limit_mw=76,
+                dc_capacity_mw=92,
+                storage=StorageSpec(present=True, power_mw=10, energy_mwh=20),
+            ),
+        ),
+    )
+    assert read.client.get(read.path("error-cost"), {"month": "2026-11"}).status_code == 404
+    assert read.client.get(read.path("error-cost/export"), {"month": "2026-11"}).status_code == 404
+
+    # Remove storage, switch to unlicensed -> 404 on both routes
+    enrol_capacity(
+        read.plant,
+        read.system.admin,
+        NOW,
+        (CapacityRow(entry=1, first_day=date(2025, 1, 1), export_limit_mw=76, dc_capacity_mw=92),),
+    )
+    from pyracast.plants.models import PlantRegime, PlantRegimeRow, RegimeOrigin
+
+    PlantRegimeRow.objects.filter(regime__plant=read.plant).delete()
+    PlantRegime.objects.filter(plant=read.plant).delete()
+    unlicensed = PlantRegime.objects.create(
+        plant=read.plant,
+        revision=1,
+        origin=RegimeOrigin.WORKSPACE,
+        recorded_at=NOW,
+        actor=read.system.member,
+    )
+    PlantRegimeRow.objects.create(
+        plant=read.plant,
+        regime=unlicensed,
+        entry=1,
+        first_day=date(2025, 1, 1),
+        licence_kind=LicenceKind.UNLICENSED,
+        seller=SellerKind.INCUMBENT_SUPPLIER,
+    )
+    assert read.client.get(read.path("error-cost"), {"month": "2026-11"}).status_code == 404
+    assert read.client.get(read.path("error-cost/export"), {"month": "2026-11"}).status_code == 404
+
+
+def test_2027_non_final_unpublished_plan_and_2028_quarter_hour(
+    series_reads: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.metering.models import OfficialScheduleJob
+    from pyracast.plants import error_cost_month, performance
+
+    read = series_reads
+    _seed_licensed_regime(read)
+
+    fake_2027 = datetime(2027, 1, 3, 10, tzinfo=UTC)
+    monkeypatch.setattr("pyracast.plants.error_cost_month.timezone.now", lambda: fake_2027)
+    monkeypatch.setattr("pyracast.plants.performance.timezone.now", lambda: fake_2027)
+    jan1 = date(2027, 1, 1)
+    _seed_market_day(jan1, ptf=Decimal("2000"), smf=Decimal("2500"))
+    start_jan1 = local_day_bounds(jan1, MARKET_ZONE.key)[0]
+    read.meter((jan1 - local_day(0)).days, energy_mwh=9)
+    slot = datetime.combine(date(2026, 12, 31), time(8, 40), MARKET_ZONE).astimezone(UTC)
+    read.issue((jan1 - local_day(0)).days, slot_at=slot, issued_at=slot, power_mw=10.0)
+
+    # Delayed/missing 2027 plan WITHOUT nonpublication evidence must NOT claim unpublished!
+    delayed = read.client.get(read.path("error-cost"), {"month": "2027-01"})
+    assert delayed.status_code == 200
+    assert delayed.json()["plan_mode"] == "no_plan"
+    assert delayed.json()["compared_hours"] == 0
+
+    # Record explicit EPİAŞ nonpublication evidence -> standalone unpublished_2027
+    from tests.support.job_states import await_official_schedule_publication
+
+    bad_mapping = official_mapping(
+        read, MeasurementBasis.AC_GENERATION, first_offset=(jan1 - local_day(0)).days - 5
+    )
+    unpub_job = OfficialScheduleJob.objects.create(
+        mapping=bad_mapping,
+        target_date=jan1,
+        available_at=datetime.combine(jan1, time(16, 0), MARKET_ZONE).astimezone(UTC),
+    )
+    await_official_schedule_publication(
+        unpub_job, now=fake_2027, partial=False, competing=(), expect_next=None
+    )
+    res_2027 = read.client.get(read.path("error-cost"), {"month": "2027-01"})
+    assert res_2027.status_code == 200
+    body_2027 = res_2027.json()
+    assert body_2027["plan_mode"] == "unpublished_2027"
+    assert body_2027["imbalance_not_final_year"] == 2027
+    assert body_2027["compared_plan"] is None
+    assert body_2027["compared_forecast"] is not None
+    assert body_2027["compared_difference"] is None
+
+    # Published 2027 plan with incompatible measurement basis must NOT claim unpublished!
+    official_day(read, bad_mapping, (jan1 - local_day(0)).days, energy=dict.fromkeys(range(24), 10))
+    mismatched = read.client.get(read.path("error-cost"), {"month": "2027-01"})
+    assert mismatched.status_code == 200
+    assert mismatched.json()["plan_mode"] == "no_plan"
+    assert mismatched.json()["compared_hours"] == 0
+
+    # 2028-01: quarter-hour balancing stops both sums
+    monkeypatch.setattr(error_cost_month, "plant_today", lambda _plant, _now: date(2028, 1, 3))
+    monkeypatch.setattr(performance, "plant_today", lambda _plant, _now: date(2028, 1, 3))
+    res_2028 = read.client.get(read.path("error-cost"), {"month": "2028-01"})
+    assert res_2028.status_code == 200
+    body_2028 = res_2028.json()
+    assert body_2028["quarter_hour_unsupported"] is True
+    assert body_2028["compared_plan"] is None
+    assert body_2028["compared_forecast"] is None
+    assert start_jan1.tzinfo is not None
+
+
+def test_clock_change_hours_keyed_by_utc_start_do_not_collide() -> None:
+    """Two repeated wall-clock hours on a DST fallback day have distinct UTC starts."""
+    berlin = ZoneInfo("Europe/Berlin")
+    first_02 = datetime(2026, 10, 25, 2, 0, tzinfo=berlin, fold=0).astimezone(UTC)
+    second_02 = datetime(2026, 10, 25, 2, 0, tzinfo=berlin, fold=1).astimezone(UTC)
+    assert first_02 != second_02
+
+    class _NoOutages:
+        def active_in(
+            self, start: datetime, end: datetime, known_at: datetime
+        ) -> tuple[OutageRecord, ...]:
+            return ()
+
+        def pinned_in(
+            self, start: datetime, end: datetime, revision_ids: Any
+        ) -> tuple[OutageRecord, ...]:
+            return ()
+
+    day_rates = ErrorCostDayRates(
+        quarter_hour=False,
+        formula="stepped",
+        imbalance_terms={
+            Direction.SHORT: STEPPED_2026_SHORT,
+            Direction.SURPLUS: STEPPED_2026_SURPLUS,
+            Direction.BALANCED: STEPPED_2026_BALANCED,
+        },
+        deviation_terms=DEV_2026,
+        many_faults_threshold=30,
+        many_faults_coefficient=Decimal("0.08"),
+        used_rules=(),
+    )
+    prices = {
+        first_02: MarketHourPrice(Decimal("2000"), Decimal("2500"), Direction.SHORT),
+        second_02: MarketHourPrice(Decimal("1000"), Decimal("1500"), Direction.SHORT),
+    }
+    row_a = _classify_hour(
+        ComparedInterval(
+            first_02,
+            first_02 + HOUR,
+            Decimal("9"),
+            Decimal("10"),
+            Decimal("10"),
+            None,
+            None,
+            None,
+            False,
+            False,
+            False,
+            True,
+        ),
+        eligible=True,
+        day_rates=day_rates,
+        market_price=prices[first_02],
+        outage_history=_NoOutages(),
+        now=NOW,
+        standalone_2027=False,
+    )
+    row_b = _classify_hour(
+        ComparedInterval(
+            second_02,
+            second_02 + HOUR,
+            Decimal("9"),
+            Decimal("10"),
+            Decimal("10"),
+            None,
+            None,
+            None,
+            False,
+            False,
+            False,
+            True,
+        ),
+        eligible=True,
+        day_rates=day_rates,
+        market_price=prices[second_02],
+        outage_history=_NoOutages(),
+        now=NOW,
+        standalone_2027=False,
+    )
+    assert row_a.start != row_b.start
+    assert row_a.plan_imbalance_tl == Decimal("650")
+    assert row_b.plan_imbalance_tl == Decimal("590")
+
+
+@pytest.mark.django_db
+def test_market_rates_missing_day_and_tolerance_lookup() -> None:
+    from pyracast.market_rules.rates import day_rates, licensed_tolerance
+    from pyracast.market_rules.register import history, timeline
+
+    lines = timeline(history())
+    missing = day_rates(lines, date(2024, 1, 1))
+    assert missing.complete is False
+    assert missing.quarter_hour is False
+    assert missing.imbalance_terms is None
+    assert missing.deviation_terms is None
+    assert missing.used_entries == {}
+
+    with pytest.raises(LookupError, match=r"kupst\.tolerance\.licensed missing on 2024-01-01"):
+        licensed_tolerance(lines, date(2024, 1, 1))
+
+
+def test_classify_hour_quarter_hour_missing_rates_and_missing_plan() -> None:
+    class _NoOutages:
+        def active_in(
+            self, start: datetime, end: datetime, known_at: datetime
+        ) -> tuple[OutageRecord, ...]:
+            return ()
+
+        def pinned_in(
+            self, start: datetime, end: datetime, revision_ids: Any
+        ) -> tuple[OutageRecord, ...]:
+            return ()
+
+    start = datetime(2026, 11, 10, 9, 0, tzinfo=UTC)
+    interval = ComparedInterval(
+        start,
+        start + HOUR,
+        Decimal("9"),
+        Decimal("10"),
+        None,
+        None,
+        None,
+        None,
+        False,
+        False,
+        False,
+        True,
+    )
+    qh = ErrorCostDayRates(True, None, None, None, None, None, ())
+    assert (
+        _classify_hour(
+            interval,
+            eligible=True,
+            day_rates=qh,
+            market_price=None,
+            outage_history=_NoOutages(),
+            now=NOW,
+            standalone_2027=False,
+        ).reason
+        == "quarter_hour"
+    )
+    missing_rates = ErrorCostDayRates(False, None, None, None, None, None, ())
+    assert (
+        _classify_hour(
+            interval,
+            eligible=True,
+            day_rates=missing_rates,
+            market_price=None,
+            outage_history=_NoOutages(),
+            now=NOW,
+            standalone_2027=False,
+        ).reason
+        == "rate_missing"
+    )
+    complete = ErrorCostDayRates(
+        False,
+        "stepped",
+        {
+            Direction.SHORT: STEPPED_2026_SHORT,
+            Direction.SURPLUS: STEPPED_2026_SURPLUS,
+            Direction.BALANCED: STEPPED_2026_BALANCED,
+        },
+        DEV_2026,
+        30,
+        Decimal("0.08"),
+        (),
+    )
+    assert (
+        _classify_hour(
+            interval,
+            eligible=True,
+            day_rates=complete,
+            market_price=MarketHourPrice(Decimal("2000"), Decimal("2500"), Direction.SHORT),
+            outage_history=_NoOutages(),
+            now=NOW,
+            standalone_2027=False,
+        ).reason
+        == "missing_plan"
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_non_turkey_timezone_refused_and_workbook_variants(
+    series_reads: SeriesReads,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+    from dataclasses import replace
+
+    import openpyxl
+
+    from pyracast.method_forecasts.forecast_update_scope import due_call_keys
+    from pyracast.plants import error_cost_month, performance
+    from pyracast.plants.api import (
+        OFFICIAL_PLAN_READ,
+        _read_day_rates,
+        _read_market_prices,
+        _read_outage_history,
+        _read_plan_publication,
+    )
+    from pyracast.plants.error_cost_month import _eligible_on, plant_month_error_cost
+    from pyracast.plants.error_cost_workbook import error_cost_workbook
+    from pyracast.plants.models import PlantRegime, PlantRegimeRow, RegimeOrigin
+
+    def _about_rows(wb: Any) -> list[tuple[str, Any]]:
+        return [(str(row[0]), row[1]) for row in wb["About"].iter_rows(min_row=2, values_only=True)]
+
+    def _about_map(wb: Any) -> dict[str, Any]:
+        return dict(_about_rows(wb))
+
+    assert _eligible_on("Europe/Berlin", (), (), date(2026, 11, 1)) is False
+
+    read = series_reads
+    # Other seller + split billing + workbook variants
+    regime = PlantRegime.objects.create(
+        plant=read.plant,
+        revision=1,
+        origin=RegimeOrigin.WORKSPACE,
+        recorded_at=NOW,
+        actor=read.system.member,
+    )
+    PlantRegimeRow.objects.create(
+        regime=regime,
+        plant=read.plant,
+        entry=1,
+        first_day=date(2024, 1, 1),
+        licence_kind=LicenceKind.LICENSED,
+        seller=SellerKind.OTHER,
+        seller_other="Custom Desk",
+        scheme=None,
+        field_sources={},
+    )
+    # 2024-06 before market rules: rates_missing_all JSON and Excel
+    r_2024 = read.client.get(read.path("error-cost"), {"month": "2024-06"})
+    assert r_2024.status_code == 200
+    assert r_2024.json()["rates_missing_all"] is True
+    assert r_2024.json()["billing_segments"][0]["seller"] == "other"
+    wb_2024 = openpyxl.load_workbook(
+        io.BytesIO(read.client.get(read.path("error-cost/export"), {"month": "2024-06"}).content),
+        data_only=True,
+    )
+    about_2024 = _about_map(wb_2024)
+    assert "not been announced" in str(about_2024["Status"])
+    assert "depends on your contract" in str(about_2024["Who is billed"])
+
+    # Aggregator seller + paired month with outage, no_forecast, missing_price, and compared hours
+    agg_regime = PlantRegime.objects.create(
+        plant=read.plant,
+        revision=2,
+        origin=RegimeOrigin.WORKSPACE,
+        recorded_at=NOW,
+        actor=read.system.member,
+    )
+    PlantRegimeRow.objects.create(
+        regime=agg_regime,
+        plant=read.plant,
+        entry=1,
+        first_day=date(2026, 1, 1),
+        licence_kind=LicenceKind.LICENSED,
+        seller=SellerKind.AGGREGATOR,
+        scheme="yekdem",
+        scheme_ends_on=date(2030, 12, 31),
+        field_sources={},
+    )
+    PlantRegimeRow.objects.create(
+        regime=agg_regime,
+        plant=read.plant,
+        entry=2,
+        first_day=date(2027, 1, 2),
+        licence_kind=LicenceKind.LICENSED,
+        seller=SellerKind.OTHER,
+        seller_other="Custom Desk",
+        scheme=None,
+        field_sources={},
+    )
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-40)
+    nov2 = _seed_day_data(read, mapping, -7, actual_mwh=9, plan_mwh=10, forecast_mwh=9.5)
+    _seed_day_data(read, mapping, -6, actual_mwh=9, plan_mwh=10, forecast_mwh=None)
+    nov4 = _seed_day_data(
+        read, mapping, -5, actual_mwh=9, plan_mwh=10, forecast_mwh=9.5, skip_smf=True
+    )
+    nov4_start, nov4_end = local_day_bounds(nov4, MARKET_ZONE.key)
+    SystemDirection.objects.filter(starts_at__gte=nov4_start, starts_at__lt=nov4_end).delete()
+    # Full outage on nov2, no forecast on nov3 (-6), missing price on nov4 (-5)
+    nov2_start, nov2_end = local_day_bounds(nov2, MARKET_ZONE.key)
+    create_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Full outage Nov 2",
+        notes="",
+        starts_at=nov2_start,
+        ends_at=nov2_end,
+        expected_return_on=None,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    wb_nov = openpyxl.load_workbook(
+        io.BytesIO(read.client.get(read.path("error-cost/export"), {"month": "2026-11"}).content),
+        data_only=True,
+    )
+    about_nov = _about_map(wb_nov)
+    assert "TL imbalance" in str(about_nov["Outage hours"])
+    assert "TL imbalance" in str(about_nov["No forecast"])
+    assert "aggregator" in str(about_nov["Who is billed"])
+    assert "Not calculated" in about_nov
+
+    # 2027-01: empty month (standalone -> no_plan fallback), then confirmed unpublished + export
+    from pyracast.metering.models import OfficialScheduleJob
+    from tests.support.job_states import await_official_schedule_publication
+
+    fake_2027 = datetime(2027, 1, 5, 10, tzinfo=UTC)
+    monkeypatch.setattr("pyracast.plants.error_cost_month.timezone.now", lambda: fake_2027)
+    monkeypatch.setattr("pyracast.plants.performance.timezone.now", lambda: fake_2027)
+    jan1 = date(2027, 1, 1)
+    jan2 = date(2027, 1, 2)
+    jan3 = date(2027, 1, 3)
+    for d in (jan1, jan2, jan3):
+        unpub_job = OfficialScheduleJob.objects.create(
+            mapping=mapping,
+            target_date=d,
+            available_at=datetime.combine(d, time(16, 0), MARKET_ZONE).astimezone(UTC),
+        )
+        await_official_schedule_publication(
+            unpub_job, now=fake_2027, partial=False, competing=(), expect_next=None
+        )
+    # Only jan2 metered without forecast -> standalone_2027 re-runs in paired mode (no_plan)
+    _seed_market_day(jan2, ptf=Decimal("2000"), smf=Decimal("2500"))
+    read.meter((jan2 - local_day(0)).days, energy_mwh=9)
+    r_2027_empty = read.client.get(read.path("error-cost"), {"month": "2027-01"})
+    assert r_2027_empty.status_code == 200
+    assert r_2027_empty.json()["plan_mode"] == "no_plan"
+
+    for d in (jan1, jan3):
+        _seed_market_day(d, ptf=Decimal("2000"), smf=Decimal("2500"))
+        read.meter((d - local_day(0)).days, energy_mwh=9)
+    # Forecast on jan1, outage on jan2, no forecast on jan3
+    retro_slot = datetime.combine(date(2026, 12, 31), time(8, 40), MARKET_ZONE).astimezone(UTC)
+    read.issue(
+        (jan1 - local_day(0)).days,
+        slot_at=retro_slot,
+        issued_at=retro_slot,
+        power_mw=10.0,
+    )
+    jan2_start, jan2_end = local_day_bounds(jan2, MARKET_ZONE.key)
+    create_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Full outage Jan 2",
+        notes="",
+        starts_at=jan2_start,
+        ends_at=jan2_end,
+        expected_return_on=None,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    wb_2027 = openpyxl.load_workbook(
+        io.BytesIO(read.client.get(read.path("error-cost/export"), {"month": "2027-01"}).content),
+        data_only=True,
+    )
+    about_2027_rows = _about_rows(wb_2027)
+    about_2027 = dict(about_2027_rows)
+    assert any(
+        "2027 is not final" in str(v) for k, v in about_2027_rows if k == "Imbalance formula"
+    )
+    assert "Plan imbalance (TL)" not in about_2027
+    assert "Pyracast imbalance (TL)" in about_2027
+
+    # Workbook formatting when days are marked calculated afterwards
+    res_2027 = plant_month_error_cost(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        month="2027-01",
+        official_plan_read=OFFICIAL_PLAN_READ,
+        pending_calls=due_call_keys,
+        market_prices_read=_read_market_prices,
+        day_rates_read=_read_day_rates,
+        outage_history_read=_read_outage_history,
+        plan_publication_read=_read_plan_publication,
+    )
+    after_res = replace(
+        res_2027,
+        calculated_afterwards_days=res_2027.compared_days,
+        days=tuple(replace(d, forecast_calculated_afterwards=True) for d in res_2027.days),
+    )
+    wb_after = openpyxl.load_workbook(io.BytesIO(error_cost_workbook(after_res)), data_only=True)
+    about_after = _about_map(wb_after)
+    assert "calculated afterwards" in str(about_after["Forecast note"])
+
+    # 2028-01 export (quarter-hour unsupported)
+    monkeypatch.setattr(error_cost_month, "plant_today", lambda _plant, _now: date(2028, 1, 3))
+    monkeypatch.setattr(performance, "plant_today", lambda _plant, _now: date(2028, 1, 3))
+    wb_2028 = openpyxl.load_workbook(
+        io.BytesIO(read.client.get(read.path("error-cost/export"), {"month": "2028-01"}).content),
+        data_only=True,
+    )
+    about_2028 = _about_map(wb_2028)
+    assert "not available yet" in str(about_2028["Status"])
+    assert "Fault entries" not in about_2028
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cancelling_late_outage_keeps_pinned_forecast_in_outage_group(
+    series_reads: SeriesReads,
+) -> None:
+    """Finding 1: cancelling a late outage before forecast replacement must not create a saving."""
+    from pyracast.incidents.models import IncidentRevision
+    from pyracast.plants.models import MethodIssue
+    from tests.support.invariants import stored_again
+    from tests.support.updated_forecast_mail import lowered_version
+
+    read = series_reads
+    _seed_licensed_regime(read)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-40)
+
+    # Day -2 (Nov 7): unversioned issue pins a late partial outage entered AFTER 09:00 D-1
+    day = _seed_day_data(read, mapping, -2, actual_mwh=5, plan_mwh=10, forecast_mwh=5.0)
+    day_start, day_end = local_day_bounds(day, MARKET_ZONE.key)
+    late_inc = create_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Late outage",
+        notes="",
+        starts_at=day_start,
+        ends_at=day_end,
+        expected_return_on=None,
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=40.0,
+    )
+    late_rev_id = IncidentRevision.objects.get(incident=late_inc, revision=1).pk
+    issue = MethodIssue.objects.get(plant=read.plant, target_date=day)
+    issue = stored_again(issue, inputs={**issue.inputs, "incident_revision_ids": [late_rev_id]})
+
+    # Day -3 (Nov 6): MethodIssueVersion pins a late partial outage entered AFTER 09:00 D-1
+    day_v = _seed_day_data(read, mapping, -3, actual_mwh=5, plan_mwh=10, forecast_mwh=5.0)
+    day_v_start, day_v_end = local_day_bounds(day_v, MARKET_ZONE.key)
+    late_inc_v = create_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Late version outage",
+        notes="",
+        starts_at=day_v_start,
+        ends_at=day_v_end,
+        expected_return_on=None,
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=40.0,
+    )
+    issue_v = MethodIssue.objects.get(plant=read.plant, target_date=day_v)
+    lowered_version(
+        issue_v,
+        datetime.combine(day_v - timedelta(days=1), time(8, 50), MARKET_ZONE).astimezone(UTC),
+        outages=(late_inc_v,),
+    )
+
+    # Cancel both late outages BEFORE replacement forecasts run -> now == before == empty
+    for inc in (late_inc, late_inc_v):
+        finish_incident(
+            WorkspaceMember(read.system.member),
+            read.system.tenant.pk,
+            read.system.region.pk,
+            read.plant.pk,
+            incident_id=inc.pk,
+            expected_revision=inc.revision,
+            cancel=True,
+        )
+
+    body = read.read("error-cost", month="2026-11")
+    by_day = {d["date"]: d for d in body["days"]}
+    for target in (day, day_v):
+        day_row = by_day[target.isoformat()]
+        assert day_row["compared_hours"] == 0
+        assert day_row["outage_hours"] == len(day_row["hours"])
+    assert body["compared_difference"] is None
+
+    # Once replacement forecast clears incident_revision_ids -> hours move back to compared
+    stored_again(issue, inputs={**issue.inputs, "incident_revision_ids": []})
+    replaced = read.read("error-cost", month="2026-11")
+    replaced_row = next(d for d in replaced["days"] if d["date"] == day.isoformat())
+    assert replaced_row["compared_hours"] == len(replaced_row["hours"])
+    assert replaced_row["outage_hours"] == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_month_without_forecasts_still_excludes_rejected_false_zeros_and_keeps_full_stop(
+    series_reads: SeriesReads,
+) -> None:
+    """Finding 2: ranges without any forecast must keep false-zero refusals and outage overlays."""
+    from pyracast.incidents.candidates import RejectCandidate, review_candidate
+    from pyracast.incidents.models import StopDecision
+    from tests.support.stop_questions import asked_stop
+
+    read = series_reads
+    _seed_licensed_regime(read)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-40)
+
+    # Day -1 (Nov 8): zero forecasts in the whole month; 3 hours with operator-rejected false zeros
+    d_fz = _seed_day_data(
+        read,
+        mapping,
+        -1,
+        actual_mwh=10,
+        plan_mwh=10,
+        forecast_mwh=None,
+        by_hour={10: 0.0, 11: 0.0, 12: 0.0},
+    )
+    h10 = plan_day_start(read, -1) + 10 * HOUR
+    card = asked_stop(read.plant, h10, h10 + 3 * HOUR)
+    review_candidate(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        candidate_id=card.pk,
+        expected_revision=card.revision,
+        decision=RejectCandidate(""),
+    )
+    StopDecision.objects.filter(candidate=card).update(still_standing=False)
+
+    # Day -2 (Nov 7): timely full stop entered BEFORE 09:00 D-1 -> must stay Outage, not No forecast
+    d_stop = _seed_day_data(read, mapping, -2, actual_mwh=0, plan_mwh=10, forecast_mwh=None)
+    stop_start, stop_end = local_day_bounds(d_stop, MARKET_ZONE.key)
+    stop_inc = create_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind=IncidentKind.INVERTER,
+        title="Timely full stop",
+        notes="",
+        starts_at=stop_start,
+        ends_at=stop_end,
+        expected_return_on=None,
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    from pyracast.incidents.models import IncidentRevision
+
+    early_time = datetime.combine(d_stop - timedelta(days=1), time(8, 0), MARKET_ZONE).astimezone(
+        UTC
+    )
+    IncidentRevision.objects.filter(incident=stop_inc).update(created_at=early_time)
+
+    body = read.read("error-cost", month="2026-11")
+    by_day = {d["date"]: d for d in body["days"]}
+    fz_row = by_day[d_fz.isoformat()]
+    # The 3 rejected false zeros are missing_output, NOT charged against the plan!
+    assert fz_row["not_calculated_by_reason"].get("missing_output") == 3
+    assert Decimal(fz_row["no_forecast_plan"]["imbalance_tl"]) == Decimal("0.00")
+    assert Decimal(fz_row["no_forecast_plan"]["kupst_tl"]) == Decimal("0.00")
+
+    stop_row = by_day[d_stop.isoformat()]
+    assert stop_row["outage_hours"] == len(stop_row["hours"])
+    assert stop_row["no_forecast_hours"] == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_unrelated_ended_direction_rate_does_not_suppress_valid_hours(
+    series_reads: SeriesReads,
+) -> None:
+    """Finding 4: ending imbalance.l.surplus must not turn system-short hours into rate_missing."""
+    read = series_reads
+    _seed_licensed_regime(read)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-40)
+
+    d_short = _seed_day_data(
+        read,
+        mapping,
+        -2,
+        actual_mwh=9,
+        plan_mwh=10,
+        forecast_mwh=9.5,
+        direction=BalanceDirection.SHORT,
+    )
+    d_surplus = _seed_day_data(
+        read,
+        mapping,
+        -1,
+        actual_mwh=9,
+        plan_mwh=10,
+        forecast_mwh=9.5,
+        direction=BalanceDirection.SURPLUS,
+    )
+    assert record(
+        Entry(
+            MarketDecision(
+                first_day=d_short,
+                title="End surplus discount only",
+                gazette_url="https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+                article="Test 4",
+                is_final=True,
+                read_on=d_short,
+            ),
+            {"imbalance.l.surplus": None},
+        ),
+        expected=revision(),
+    )
+
+    body = read.read("error-cost", month="2026-11")
+    by_day = {d["date"]: d for d in body["days"]}
+    short_row = by_day[d_short.isoformat()]
+    assert short_row["compared_hours"] == len(short_row["hours"])
+    assert Decimal(short_row["compared_plan"]["imbalance_tl"]) > Decimal(0)
+
+    surplus_row = by_day[d_surplus.isoformat()]
+    assert surplus_row["compared_hours"] == 0
+    assert surplus_row["not_calculated_by_reason"].get("rate_missing") == len(surplus_row["hours"])
+
+
+@pytest.mark.django_db(transaction=True)
+def test_manual_readings_never_claim_settlement_output_and_exact_diff_rounding(
+    series_reads: SeriesReads,
+) -> None:
+    """Findings 5 & 6: manual readings stay provisional; diff rounds once from full precision."""
+    read = series_reads
+    _seed_licensed_regime(read)
+    mapping = official_mapping(read, MeasurementBasis.NET_EXPORT, first_offset=-45)
+    oct_days = [date(2026, 10, d) for d in range(1, 32)]
+    for day in oct_days:
+        offset = (day - local_day(0)).days
+        _seed_day_data(read, mapping, offset, actual_mwh=9, plan_mwh=10, forecast_mwh=9.5)
+
+    body = read.read("error-cost", month="2026-10")
+    assert body["is_partial_month"] is False
+    assert body["production_basis"] == "provisional"
+    wb = load_workbook(
+        BytesIO(read.client.get(read.path("error-cost/export"), {"month": "2026-10"}).content),
+        data_only=True,
+    )
+    about = {str(r[0]): r[1] for r in wb["About"].iter_rows(min_row=2, values_only=True)}
+    assert "settlement output" not in str(about["Basis"]).lower()
+
+    # Exact difference rounding (80.504 vs 80.496 -> diff -0.008 -> -0.01, not -0.00 or +0.01)
+    from pyracast.plants.error_cost_month import CostPair, _diff_payload
+
+    diff = _diff_payload(
+        CostPair(Decimal("80.504"), Decimal("10.00")),
+        CostPair(Decimal("80.496"), Decimal("10.00")),
+    )
+    assert diff == {"imbalance_tl": "-0.01", "kupst_tl": "0.00"}

@@ -180,6 +180,7 @@ class IncidentInterval:
     revision_id: int
     starts_at: datetime
     ends_at: datetime | None
+    takes_a_part: bool
 
     def overlaps(self, start: datetime, end: datetime) -> bool:
         return self.starts_at < end and (self.ends_at is None or self.ends_at > start)
@@ -195,7 +196,12 @@ def _active_interval(
         ends_at = decode_moment(data["ends_at"])
         if start is not None and ends_at is not None and ends_at <= start:
             return None
-        return IncidentInterval(revision.pk, decode_instant(data["starts_at"]), ends_at)
+        return IncidentInterval(
+            revision.pk,
+            decode_instant(data["starts_at"]),
+            ends_at,
+            decode_effect(data["effect"]) in PARTIAL_EFFECTS,
+        )
 
 
 def _active_within(revision: IncidentRevision, start: datetime, end: datetime) -> bool:
@@ -311,6 +317,22 @@ def select_incidents_from_revisions(
         if _active_within(latest, start, end):
             selected.append(_evidence(latest))
     return tuple(selected)
+
+
+def select_pinned_incidents_from_revisions(
+    revisions_by_id: Mapping[int, IncidentRevision],
+    revision_ids: Sequence[int],
+    start: datetime,
+    end: datetime,
+) -> tuple[IncidentEvidence, ...]:
+    """Pinned revisions active in [start, end), evaluated on each revision's own snapshot."""
+    _require_aware_range(start, end, start)
+    return tuple(
+        _evidence(revision)
+        for revision_id in dict.fromkeys(revision_ids)
+        if (revision := revisions_by_id.get(revision_id)) is not None
+        and _active_within(revision, start, end)
+    )
 
 
 def select_incidents(

@@ -24,6 +24,13 @@ HEAVY_READS = [
     pytest.param("days/", {}, "plant_days", id="days"),
     pytest.param("performance/", DAYS, "plant_production_comparison", id="comparison"),
     pytest.param("performance/export/", DAYS, "plant_production_comparison", id="comparison file"),
+    pytest.param("error-cost/", {"month": "2026-01"}, "plant_month_error_cost", id="error cost"),
+    pytest.param(
+        "error-cost/export/",
+        {"month": "2026-01"},
+        "plant_month_error_cost",
+        id="error cost file",
+    ),
 ]
 
 

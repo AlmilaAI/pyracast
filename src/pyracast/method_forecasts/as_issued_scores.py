@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
@@ -226,7 +226,6 @@ def summarise_variant(scores: Sequence[VariantScore]) -> VariantSummary:
     )
 
 
-TOLERANCE = Decimal("0.08")
 _CLEAN = {variant.meter: variant for variant in VARIANTS if variant.without_outages}
 type MissingDay = Literal[
     "recalculated",
@@ -289,17 +288,20 @@ class ScoredHour:
 
 
 def _sample_hours(
-    hours: Sequence[ScoredHour], reference: Mapping[date, Mapping[datetime, float]] | None = None
+    hours: Sequence[ScoredHour],
+    tolerance_for: Callable[[date], Decimal],
+    reference: Mapping[date, Mapping[datetime, float]] | None = None,
 ) -> HourlySample:
     forecast, baseline = HourlyErrors(), HourlyErrors()
     days: set[date] = set()
     for row in hours:
+        tolerance = tolerance_for(row.day)
         if reference is not None:
             value = reference.get(row.day, {}).get(row.hour)
             if value is None or not isfinite(value):
                 continue
-            baseline.add(Decimal(str(value)), row.meter, TOLERANCE)
-        forecast.add(row.forecast, row.meter, TOLERANCE)
+            baseline.add(Decimal(str(value)), row.meter, tolerance)
+        forecast.add(row.forecast, row.meter, tolerance)
         days.add(row.day)
     return HourlySample(
         forecast.hours, len(days), _hourly_figures(forecast), _hourly_figures(baseline)
@@ -334,7 +336,10 @@ def _scored_readings(day: DayEvidence, exclusions: Counter[LeftOutReason]) -> li
 
 
 def score_decision(
-    days: Sequence[DecisionDay], morning: Sequence[DecisionDay] | None = None
+    days: Sequence[DecisionDay],
+    morning: Sequence[DecisionDay] | None = None,
+    *,
+    tolerance_for: Callable[[date], Decimal],
 ) -> DecisionScore:
     hours: list[ScoredHour] = []
     missing = {}
@@ -363,12 +368,14 @@ def score_decision(
         else {}
     )
     return DecisionScore(
-        _sample_hours(hours),
-        _sample_hours(hours, {row.evidence.day: row.evidence.plan or {} for row in days}),
+        _sample_hours(hours, tolerance_for),
+        _sample_hours(
+            hours, tolerance_for, {row.evidence.day: row.evidence.plan or {} for row in days}
+        ),
         missing,
         dict(exclusions),
         len(refreshed),
-        _sample_hours(hours, refreshed) if morning is not None else None,
+        _sample_hours(hours, tolerance_for, refreshed) if morning is not None else None,
     )
 
 
@@ -378,7 +385,7 @@ def _figures(value: HourlyFigures | None) -> str:
     share = "-" if value.mae_percent is None else f"{value.mae_percent:g}%"
     return (
         f"MAE {value.mae_mwh:g} MWh ({share}), "
-        f"bias {value.bias_mwh:+g} MWh, outside 8% {value.outside_percent:g}%"
+        f"bias {value.bias_mwh:+g} MWh, outside band {value.outside_percent:g}%"
     )
 
 

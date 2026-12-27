@@ -533,19 +533,18 @@ const forecastRow = {
     mean_power_mw: 2,
     energy_mwh: 2,
     quality_flags: ["clipped", "estimated"],
-    affected_mean_power_mw: 0,
-    affected_energy_mwh: 0,
-    affected_quality_flags: [],
+    other_mean_power_mw: 0,
+    other_energy_mwh: 0,
 };
 
 const generation = (
-    scenario: "estimated" | "planned" | "unknown_impact" | null,
+    other: "outage_over" | "outage_goes_on" | "no_outage" | null,
     resolutionMinutes?: number,
     row = forecastRow,
     units = plant,
 ) =>
     forecastExport(units, "2026-11-12", [row], {
-        scenario,
+        other,
         file: "generation",
         resolutionMinutes,
     });
@@ -567,33 +566,21 @@ test("an hourly generation file holds the date, times and forecast energy only",
     ]);
 });
 
-for (const [scenario, withoutEn, withEn, withoutTr, withTr] of [
-    ["unknown_impact", "outage", "outage", "Kesinti", "Kesinti"],
-    ["estimated", "full outage", "full outage", "Tam kesinti", "Tam kesinti"],
-    [
-        "planned",
-        "full outage",
-        "planned full outage",
-        "Tam kesinti",
-        "Planlı tam kesinti",
-    ],
+for (const [other, english, turkish] of [
+    ["outage_over", "If the outage ends", "Kesinti biterse"],
+    ["outage_goes_on", "If the outage goes on", "Kesinti sürerse"],
+    ["no_outage", "Without an outage", "Kesintisiz"],
 ] as const)
-    test(`the generation file with ${scenario} outages holds both figures and names the ${withEn}`, () => {
-        expect(lines(generation(scenario, 60))).toEqual([
-            [
-                "Date",
-                "Start",
-                "End",
-                `Without ${withoutEn} (MWh)`,
-                `With ${withEn} (MWh)`,
-            ],
+    test(`the generation file holds the forecast and, under its own name, "${english}"`, () => {
+        expect(lines(generation(other, 60))).toEqual([
+            ["Date", "Start", "End", "Forecast (MWh)", `${english} (MWh)`],
             ["2026-11-12", "11:00", "12:00", 2, 0],
         ]);
-        expect(lines(generation(scenario, 15), "tr")[0]?.slice(3)).toEqual([
-            `${withoutTr} olmadan (MWh)`,
-            `${withTr} dahil (MWh)`,
-            `${withoutTr} olmadan ortalama güç (MW)`,
-            `${withTr} dahil ortalama güç (MW)`,
+        expect(lines(generation(other, 15), "tr")[0]?.slice(3)).toEqual([
+            "Tahmin (MWh)",
+            `${turkish} (MWh)`,
+            "Ortalama güç (MW)",
+            `Ortalama güç, ${turkish.toLowerCase()} (MW)`,
         ]);
     });
 
@@ -603,10 +590,10 @@ test("a quarter-hour forecast adds the average power and rounds half away from z
         end: "2026-11-12T08:15:00Z",
         energy_mwh: 0.30875,
         mean_power_mw: 1.235,
-        affected_energy_mwh: -0,
-        affected_mean_power_mw: -0,
+        other_energy_mwh: -0,
+        other_mean_power_mw: -0,
     };
-    const large = generation("estimated", 15, quarter);
+    const large = generation("outage_over", 15, quarter);
     expect(lines(large)[1]?.slice(3)).toEqual([0.309, 0, 1.24, 0]);
     expect(decimals(large, 3)).toEqual([3]);
     expect(decimals(large, 5)).toEqual([2]);
@@ -636,7 +623,7 @@ test("a quarter-hour forecast adds the average power and rounds half away from z
 test("a missing forecast value stays an empty cell", () => {
     const row = { start: forecastRow.start, end: forecastRow.end };
     const file = forecastExport(plant, "2026-11-12", [row], {
-        scenario: "estimated",
+        other: "outage_over",
         file: "generation",
         resolutionMinutes: 15,
     });
@@ -647,7 +634,7 @@ test("forecast file names keep the date and kind for the longest plant name and 
     const longest = "Güneş ".repeat(34).slice(0, 200);
     const file = (name: string) =>
         forecastExport({ ...plant, name }, "2026-11-14", [], {
-            scenario: null,
+            other: null,
             file: "generation",
         }).filename;
     const generation = file(longest);
@@ -955,7 +942,7 @@ test("an unlicensed plant's technical details are in kWp, kW AC and kW", () => {
 
 test("About keeps polar-night zero, repeated made-at offsets, customer time zones and exact all-plants totals", () => {
     const polar = forecastExport(plant, "2026-12-21", [], {
-        scenario: null,
+        other: null,
         file: "generation",
         complete: true,
         dayTotalMwh: 0,
@@ -972,7 +959,7 @@ test("About keeps polar-night zero, repeated made-at offsets, customer time zone
         "2026-10-25",
         [forecastRow],
         {
-            scenario: null,
+            other: null,
             file: "generation",
             madeAt: "2026-10-25T00:30:00Z",
         },
@@ -1080,7 +1067,7 @@ test("both forecast downloads name unsafe and equal names apart in the file name
         expect(
             forecastExport(ref, methodDate, [forecastRow], {
                 file: "generation",
-                scenario: null,
+                other: null,
             }).filename,
         ).toBe(`${stem}-${methodDate}-generation.xlsx`);
         expect(

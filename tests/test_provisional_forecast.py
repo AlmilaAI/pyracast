@@ -393,13 +393,6 @@ def test_a_station_swapped_in_a_late_record_recomputes_the_short_record_day(
         inverter_station_count=2,
         stations=(CapacityStation(1, ac_capacity_mw=2), CapacityStation(2, ac_capacity_mw=8)),
     )
-    left_mw: list[float | None] = []
-    method = reserve_method([], 9)
-
-    def reserve_forecast(record: BaseRecord, days: Sequence[date]) -> MethodOutput:
-        left_mw.append(record.inverter_ac[-1].ac_mw)
-        return method(record, days)
-
     with _call_reopened_by(
         monkeypatch,
         settings,
@@ -408,7 +401,7 @@ def test_a_station_swapped_in_a_late_record_recomputes_the_short_record_day(
         effect="stations_out",
         stations_out=[1],
     ) as (plant, state):
-        use_reserve(monkeypatch, reserve_forecast)
+        use_reserve(monkeypatch, reserve_method([], 9))
         deliver_forecast_update(state, bypass_admission=True)
         fewer_panels, wrong = PlantIncident.objects.filter(plant=plant.plant).order_by("pk")
         corrected_at = LIVE_SLOT + timedelta(hours=2)
@@ -432,7 +425,6 @@ def test_a_station_swapped_in_a_late_record_recomputes_the_short_record_day(
         reopened = ForecastUpdateState.objects.get(plant=plant.plant, call_scope="ahead")
         deliver_forecast_update(reopened.pk, bypass_admission=True)
 
-    assert left_mw == [8, 2]
     assert (impact.changed_days, impact.first_date) == (3, LIVE_SLOT.date())
     short, usual = (
         MethodIssueVersion.objects.filter(issue=plant.issue_on(day)).order_by("version_number")

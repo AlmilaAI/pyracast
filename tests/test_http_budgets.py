@@ -56,6 +56,8 @@ NOT_POLLED = frozenset(
         f"{PLANT}production/imports/<int:job_id>/refused.xlsx",
         f"{PLANT}performance/",
         f"{PLANT}performance/export/",
+        f"{PLANT}error-cost/",
+        f"{PLANT}error-cost/export/",
     }
 )
 
