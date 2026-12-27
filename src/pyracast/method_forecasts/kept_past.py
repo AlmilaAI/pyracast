@@ -54,15 +54,18 @@ def enabled() -> bool:
 
 @contextmanager
 def storage() -> Iterator[None]:
+    nested = connection.in_atomic_block
     with transaction.atomic(), connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT current_setting('lock_timeout'), current_setting('statement_timeout')"
-        )
-        previous = cursor.fetchone()
+        if nested:
+            cursor.execute(
+                "SELECT current_setting('lock_timeout'), current_setting('statement_timeout')"
+            )
+            previous = cursor.fetchone()
         limits = "SELECT set_config('lock_timeout',%s,true),set_config('statement_timeout',%s,true)"
         cursor.execute(limits, ("20ms", "2s"))
         yield
-        cursor.execute(limits, previous)
+        if nested:
+            cursor.execute(limits, previous)
 
 
 def members_key(members: DayMembers) -> bytes:
@@ -128,7 +131,10 @@ def first_difference(left: Any, right: Any, path: str = "day") -> str:
 
 
 def approved() -> bool:
-    return bool(read_discovery_cursor(_JUDGED)) and not read_discovery_cursor(PAST_DIFFERENCE)
+    states = ServiceCursor.objects.filter(
+        scope__in=(_JUDGED, PAST_DIFFERENCE), workspace_id=0, last_item_id__gt=0
+    ).values_list("scope", flat=True)
+    return list(states) == [_JUDGED]
 
 
 def compare(plant: int, full: DayForecast, applied: DayForecast) -> str:

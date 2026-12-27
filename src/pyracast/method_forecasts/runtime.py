@@ -757,6 +757,7 @@ def _compute_group(
     started = _compute_start(elapsed)
     cutoff = lease.started_at if is_refresh_slot(site.slot) else site.slot
     prepared = lease.trial.begin(site, prepared, cutoff)
+    computing = time.monotonic()
     rows = issue.compute_rows(
         site,
         cast(PlantConfiguration, lease.configuration),
@@ -765,7 +766,7 @@ def _compute_group(
         retry_database_errors=is_refresh_slot(site.slot),
         label=label,
     )
-    lease.trial.finish(prepared, elapsed() - started)
+    lease.trial.finish(prepared, time.monotonic() - computing)
     return rows
 
 
