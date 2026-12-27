@@ -2,7 +2,9 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from itertools import product
+from time import sleep
 
 import httpx
 import numpy as np
@@ -35,7 +37,10 @@ _BATCH_LIMITS = Limits(
     bytes=64 * 1024 * 1024,
     part_bytes=MAX_PART_BYTES,
     seconds=HTTP_BODY_SECONDS,
+    # Many points wait for one part, so it is asked for once more when it stalls.
+    pause=partial(sleep, 0.2),
     stalled_after_seconds=3,
+    part_seconds=5,
 )
 _CLOUDS = (
     Variable.CLOUD_COVER,
