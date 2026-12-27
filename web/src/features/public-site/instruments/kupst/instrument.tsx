@@ -1,70 +1,133 @@
-import { decimal, energy } from "@/lib/content/figures";
+import type { ReactNode } from "react";
 import { requestBundle } from "@/lib/content/request";
+import { money, energy } from "@/lib/content/figures";
+import { guidePath, instrumentSlugs } from "@/lib/content/paths";
 import { formatDay, shiftDay } from "@/lib/format/time";
 import { imbalanceOfHour, imbalanceRules } from "@/lib/imbalance";
 import { kupstOfHour, kupstRules } from "@/lib/kupst";
-import {
-    gateRuleIds,
-    kupstCalculatorRuleIds,
-    selectRules,
-    type MarketRuleBook,
-} from "@/lib/market-rules";
+import { kupstCalculatorRuleIds, selectRules } from "@/lib/market-rules";
 import type { InstrumentProps } from "@/features/public-site/guide-route";
+import { caseFragment } from "../case-fragment";
+import { GateTrack } from "../gate-track";
+import { clock, gatesOf, hourSpan } from "../gates";
 import { marketHours, marketSample } from "../market-days";
-import Calculator from "./calculator";
-import { PlanTime } from "./plan-time";
+import { CaseProvider } from "./case";
+import { OwnImbalance } from "./imbalance-link";
+import { imbalanceFields, sampleDay } from "./model";
+import { Plants } from "./plants";
+import { Stage } from "./stage";
+import { Sum } from "./sum";
+import styles from "./page.module.css";
 
-function comparison(book: MarketRuleBook) {
+const imbalancePath = guidePath(instrumentSlugs["imbalance-instrument"]);
+const kgupPath = guidePath(instrumentSlugs["kgup-instrument"]);
+
+export function KupstFrame({
+    ruleData: { rules },
+    children,
+}: InstrumentProps & { children: ReactNode }) {
+    return (
+        <CaseProvider
+            book={selectRules(rules, kupstCalculatorRuleIds)}
+            prices={marketHours(sampleDay)}
+        >
+            {children}
+        </CaseProvider>
+    );
+}
+
+export default function Instrument({ ruleData: { rules } }: InstrumentProps) {
+    const { period, source } = marketSample;
+    const { title, url } = source;
+    return (
+        <Stage
+            start={rules["kupst.tolerance.licensed"]![0].validFrom}
+            end={shiftDay(rules["balancing.quarterHour"]![0].validFrom, -1)}
+            source={{ title, url }}
+            period={`${formatDay("tr", period.from)} – ${formatDay("tr", period.through)}`}
+        />
+    );
+}
+
+function TwoCharges({ ruleData: { rules } }: InstrumentProps) {
     const day = "2026-12-10";
     const market = marketHours(day, 12, 12)[0]!;
-    const rules = kupstRules(book, "licensed", false, day);
-    const prices = imbalanceRules(book, market.direction, day);
-    if (!rules || !prices) return null;
+    const deviation = kupstRules(rules, "licensed", false, day);
+    const settlement = imbalanceRules(rules, market.direction, day);
+    if (!deviation || !settlement) return null;
     const hour = { ...market, planMwh: 10, producedMwh: 8 };
-    const cost = kupstOfHour(hour, rules);
-    const loss = imbalanceOfHour(
+    const charge = kupstOfHour(hour, deviation);
+    const { netLoss } = imbalanceOfHour(
         { ...hour, soldMwh: hour.planMwh, inGroup: false },
-        prices,
+        settlement,
     );
+    const link = imbalanceFields({
+        day,
+        picked: market.hour,
+        plant: { kind: "licensed", faults: false },
+        charge,
+        direction: market.direction,
+    });
     return (
-        <>
-            Dengesizlik ayrı faturadır. 10 Aralık 2026, 12:00–13:00: aynı{" "}
-            {energy(cost.deviationMwh)} için KÜPST {decimal(cost.amount)} TL,
-            dengesizlik {decimal(loss.netLoss)} TL.
-        </>
+        <div className={styles.two}>
+            <p>
+                {formatDay("tr", day)}, {hourSpan(market.hour)}, lisanslı GES,{" "}
+                {energy(charge.deviationMwh)} eksik:
+            </p>
+            <dl>
+                <div data-look="imbalance">
+                    <dt>Dengesizlik</dt>
+                    <dd>{money(netLoss)}</dd>
+                </div>
+                <div data-look="kupst">
+                    <dt>KÜPST</dt>
+                    <dd>{money(charge.amount)}</dd>
+                </div>
+                <div>
+                    <dt>Toplam</dt>
+                    <dd>{money(netLoss + charge.amount)}</dd>
+                </div>
+            </dl>
+            <a href={imbalancePath + caseFragment(link)}>
+                Bu saatin dengesizliğini hesaplayın →
+            </a>
+            <OwnImbalance path={imbalancePath} />
+        </div>
     );
 }
 
-export default function Instrument({
-    day,
-    ruleData: { rules },
-}: InstrumentProps) {
-    const { period, source } = marketSample;
-    const start = rules["kupst.tolerance.licensed"]![0].validFrom;
-    const end = shiftDay(rules["balancing.quarterHour"]![0].validFrom, -1);
-    const plan = requestBundle().articles.find(
-        ({ meta }) => meta.slug === "kgup",
+function Until({ day, ruleData: { rules } }: InstrumentProps) {
+    const gates = gatesOf(rules, day);
+    if (!gates) return null;
+    const guide = requestBundle().articles.find(
+        ({ meta }) => meta.path === kgupPath,
     );
+    const delivery = 13 * 60;
+    const sale = delivery - gates.intradayGate;
     return (
-        <Calculator
-            today={day}
-            start={start}
-            end={end}
-            book={selectRules(rules, kupstCalculatorRuleIds)}
-            prices={marketHours("2026-11-15")}
-            comparison={comparison(rules)}
-        >
-            <PlanTime book={selectRules(rules, Object.values(gateRuleIds))} />
-            {plan && (
-                <a href={plan.meta.path}>KGÜP bildirim saatlerine bakın →</a>
-            )}
-            <small>
-                <a href={source.url}>{source.title}</a> ·{" "}
-                {formatDay("tr", period.from)} –{" "}
-                {formatDay("tr", period.through)} ·{" "}
-                {period.firstHour.toString().padStart(2, "0")}:00–
-                {period.lastHour + 1}:00
-            </small>
-        </Calculator>
+        <div className={styles.until}>
+            <GateTrack
+                from={delivery - 150}
+                delivery={delivery}
+                now={sale + 10}
+                nowLabel={`örnek ${clock(sale + 10)}`}
+                gates={[
+                    { id: "sale", name: "Satış (GİP)", closes: sale },
+                    {
+                        id: "plan",
+                        name: "Plan (KGÜP)",
+                        closes: delivery - gates.planGate,
+                    },
+                ]}
+            />
+            {guide && <a href={kgupPath}>Şu anda hangi saat açık? →</a>}
+        </div>
     );
 }
+
+export const kupstParts = {
+    "nasil-hesaplanir": Sum,
+    oranlar: Plants,
+    "iki-kalem": TwoCharges,
+    "hangi-plan": Until,
+};

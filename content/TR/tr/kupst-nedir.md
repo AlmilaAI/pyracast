@@ -49,46 +49,34 @@ KÜPST (kesinleşmiş günlük üretim/tüketim programından sapma tutarı), bi
 
 ## KÜPST nasıl hesaplanır? {% #nasil-hesaplanir %}
 
-**KÜPST = toleransı aşan sapma × fiyat × katsayı**
+**KÜPST = toleransı aşan fark × fiyat × katsayı**
 
-1. Plandan farkın mutlak değerini alın. Lisanslı ve depolamalıda net üretimi (veriş − çekiş), lisanssızda üretimi kullanın.
-2. Beklenen üretimi tolerans oranıyla çarpın. Fark tolerans içinde kalırsa KÜPST çıkmaz. Aşıyorsa toleransı çıkarın.
-3. Nihai Piyasa Takas Fiyatı (PTF), Sistem Marjinal Fiyatı (SMF) ve {rule:kupst.priceFloor} arasından en yükseğini alın.
-4. Kalan farkı fiyat ve katsayıyla çarpın.
+Fiyat, nihai Piyasa Takas Fiyatı (PTF), Sistem Marjinal Fiyatı (SMF) ve {rule:kupst.priceFloor} tabanın en yükseğidir. Lisanslı ve depolamalıda net üretim (veriş − çekiş), lisanssızda üretim sayılır.
 
-({example:hour.deviation} − {example:hour.tolerance}) × {example:hour.price} × {rule:kupst.coefficient.licensed} = **{example:hour.amountExact}**.
+Plan, son KGÜP'ünüzdür. Yük alma talimatı eklenir, yük atma talimatı çıkarılır. Varsa sekonder frekans kontrolü ve sınırlı frekans hassasiyet modu farkları da eklenir.
 
 Bir saatin fazlası diğerinin eksiğini kapatmaz. KÜPST dengeden sorumlu grup içinde mahsuplaşmaz.
 
 {% source doc="deviationDecision" article="madde 1" /%}
 {% source rule="kupst.priceFloor" /%}
+{% source doc="amendmentOctober2026" article="Yönetmelik 71/3" /%}
 
-## Santral türüne göre tolerans ve katsayı {% #oranlar %}
+## Aynı fark, beş santral: tolerans ve katsayı {% #oranlar %}
 
-| Santral | Tolerans | Katsayı |
-| --- | ---: | ---: |
-| Lisanslı GES | {rule:kupst.tolerance.licensed} | {rule:kupst.coefficient.licensed} |
-| Lisanslı GES, ayda en az {rule:kupst.manyFaults} arıza kaydı | {rule:kupst.tolerance.licensed} | {rule:kupst.coefficient.licensedManyFaults} |
-| Depolamalı GES | {rule:kupst.tolerance.storage} | {rule:kupst.coefficient.storage} |
-| Lisanssız GES, iletimden bağlı | {rule:kupst.tolerance.unlicensedTransmission} | {rule:kupst.coefficient.unlicensedTransmission} |
-| Lisanssız GES, dağıtımdan bağlı | {rule:kupst.tolerance.unlicensedDistribution} | {rule:kupst.coefficient.unlicensedDistribution} |
-| Toplayıcı topluluğu | Güce göre ağırlıklı | {rule:kupst.coefficient.aggregatorGroup} |
-
-Arıza sayısını PYS’den alın.
-
-Lisanslı santralleri tek dengeleme biriminde toplayan toplayıcıda tolerans, işletmedeki elektriksel kurulu güçle ağırlıklandırılır. Arızalar katsayıyı artırmaz.
+Lisanslı santralleri tek dengeleme biriminde toplayan toplayıcıda tolerans, işletmedeki elektriksel kurulu güçle ağırlıklandırılır. Katsayı {rule:kupst.coefficient.aggregatorGroup}, arızalar artırmaz. Arıza kayıtlarınızı PYS'de görürsünüz.
 
 {% source doc="deviationDecision" article="madde 1/3 ve 2-5, LÜY 5/1 (ç), (d), (e)" /%}
 
+## Aynı eksik, iki kalem: KÜPST ve dengesizlik {% #iki-kalem %}
+
+Dengesizlik satışınıza, KÜPST TEİAŞ'a bildirdiğiniz plana bakar. İkisi de EPİAŞ'ın aylık uzlaştırma bildiriminde ayrı satırdır.
+
 ## Planı ne zamana kadar düzeltebilirsiniz? {% #hangi-plan %}
 
-Gün İçi Piyasası teslimattan {rule:plan.intradayGateBeforeDelivery} önce kapanır. Talimat veya kısıt nedeniyle kilitlenmediyse kesinleşmiş günlük üretim/tüketim programını (KGÜP) kapanıştan sonra {rule:plan.updateAfterIntradayGate} daha güncelleyebilirsiniz.
-
-Beklenen üretim için son plana yük alma talimatını ekleyip yük atma talimatını çıkarın. Varsa sekonder frekans kontrolü ve sınırlı frekans hassasiyet modu farklarını ekleyin.
+Gün içi piyasasındaki (GİP) satışınız teslimden {rule:plan.intradayGateBeforeDelivery} önce kapanır. Talimat veya kısıt yoksa planınızı (KGÜP) bundan sonra {rule:plan.updateAfterIntradayGate} daha güncelleyebilirsiniz.
 
 {% source rule="plan.intradayGateBeforeDelivery" /%}
 {% source rule="plan.updateAfterIntradayGate" /%}
-{% source doc="amendmentOctober2026" article="Yönetmelik 71/3" /%}
 
 ## {from:kupst.coefficient.consumption} düzenlemesi GES'leri etkiliyor mu? {% #ne-degisiyor %}
 
@@ -99,5 +87,3 @@ GES oranları ve taban fiyatı aynı. Tüketim birimlerinde tolerans, Yönetmeli
 ---
 
 [1 Ocak 2027'deki diğer değişiklikler](/tr/rehber/ges-2027-degisiklikleri/)
-
-[Başka bir saati hesaplayın](/tr/hesapla/kupst/#hesapla)

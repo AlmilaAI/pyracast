@@ -1,349 +1,221 @@
+import type { CSSProperties } from "react";
 import { useClientEnabled } from "@/features/public-site/calculator-parts";
-import type { Charge } from "@/lib/kupst";
 import { decimal, money } from "@/lib/content/figures";
-import { linearScale, linePath, svgPoints, type Point } from "../drawing";
+import { linearScale } from "../drawing";
 import { DragRange } from "../drag-range";
-import { expectedCentre, type Cloud } from "./model";
+import kit from "../instrument.module.css";
+import { share } from "../money-scale";
+import { firstHour, forecastCentre, lastHour, type View } from "./model";
+import type { Column } from "./model";
 import styles from "./page.module.css";
 
-function Sky({
-    cloud,
-    position,
-}: {
-    cloud: Cloud;
-    position: (value: number) => number;
-}) {
-    const x = position(cloud.centre) + "%";
-    const predicted = cloud.mode === "late";
-    const absent = cloud.mode === "absent";
-    const outline =
-        "M-43 51a14 14 0 0 1-1-28 19 19 0 0 1 19-14 24 24 0 0 1 39 0 18 18 0 0 1 26 13 15 15 0 1 1 2 29Z";
-    return (
-        <svg width="100%" height="100%" overflow="visible">
-            <defs>
-                <radialGradient id="sunlight">
-                    <stop stopColor="var(--amber)" />
-                    <stop offset="1" stopColor="var(--amber)" stopOpacity="0" />
-                </radialGradient>
-                <linearGradient id="vapour" x2="0" y2="1">
-                    <stop stopColor="white" />
-                    <stop offset=".48" stopColor="var(--teal-65)" />
-                    <stop offset="1" stopColor="var(--green-286)" />
-                </linearGradient>
-                <radialGradient id="wisp">
-                    <stop stopColor="white" />
-                    <stop offset="1" stopColor="white" stopOpacity="0" />
-                </radialGradient>
-                <path id="cloud" d={outline} />
-            </defs>
-            <svg viewBox="0 0 800 210" preserveAspectRatio="none">
-                <path
-                    d="M-60 155Q380 -40 860 125"
-                    stroke="var(--amber-755)"
-                    strokeOpacity=".5"
-                    strokeDasharray="2 4"
-                    fill="none"
-                />
-                <path
-                    fill="var(--teal-729)"
-                    opacity=".11"
-                    d="M0 132l42 7 38 -15 45 24 80 -8 40 20 44 -12 49 19 102 -63 21 4 28 -12 60 27 60 -8 78 -28 33 17 43 -4 38 17v100H0Z"
-                />
-                <path
-                    fill="var(--teal-729)"
-                    opacity=".23"
-                    d="M0 161l64 -14 37 27 79 -23 70 32 104 -44 29 9 68 -14 27 8 35 -17 52 11 32 22 34 5 87 -28 62 20 20 -4v60H0Z"
-                />
-            </svg>
-            <circle cx="55%" cy="54" r="92" fill="url(#sunlight)" />
-            <circle cx="55%" cy="54" r="33" fill="var(--amber)" />
-            {predicted && (
-                <g transform="translate(0 14)">
-                    <use
-                        href="#cloud"
-                        x={position(expectedCentre) + "%"}
-                        stroke="currentColor"
-                        strokeDasharray="4 3"
-                        fill="none"
-                    />
-                    <text
-                        textAnchor="middle"
-                        x={position(expectedCentre) + "%"}
-                        y="40"
-                    >
-                        Planda
-                    </text>
-                </g>
-            )}
-            {!absent && (
-                <svg x={x} overflow="visible">
-                    <path
-                        d="M-39 64L-62 300H62L39 64Z"
-                        fill="var(--forest)"
-                        opacity=".12"
-                    />
-                </svg>
-            )}
-            <use
-                href="#cloud"
-                x={x}
-                y="14"
-                fill={absent ? "none" : "url(#vapour)"}
-                stroke={absent ? "currentColor" : "none"}
-                strokeDasharray="4 3"
-            />
-            {!absent && (
-                <g>
-                    <circle
-                        cx={x}
-                        cy="29"
-                        r="21"
-                        transform="translate(-7)"
-                        fill="url(#wisp)"
-                    />
-                    <circle
-                        cx={x}
-                        cy="38"
-                        r="14"
-                        transform="translate(24)"
-                        fill="url(#wisp)"
-                    />
-                </g>
-            )}
-            <g className={styles.dragHint}>
-                <rect
-                    x={x}
-                    y="65"
-                    transform="translate(-21)"
-                    width="42"
-                    height="20"
-                    rx="10"
-                    fill="currentColor"
-                />
-                <text x={x} y="80" fill="white" textAnchor="middle">
-                    ← →
-                </text>
-            </g>
-        </svg>
-    );
-}
+const vars = (values: Record<string, number>) => values as CSSProperties;
+const skyPlace = linearScale([firstHour, lastHour], [5, 95]);
 
-function Histogram({ rows, selected }: { rows: Charge[]; selected: number }) {
-    const high = Math.max(
-        1,
-        ...rows.flatMap((c) => [c.planMwh + c.toleranceMwh, c.producedMwh]),
-    );
-    const low = Math.min(0, ...rows.map((c) => c.producedMwh));
-    const y = linearScale([low, high], [100, 2]);
-    const w = 100 / rows.length;
-    function path(side: number) {
-        return rows.flatMap((c, i): Point[] => {
-            const height = y(c.planMwh + side * c.toleranceMwh);
-            return [
-                [i * w, height],
-                [(i + 1) * w, height],
-            ];
-        });
-    }
+const outline =
+    "M-43 51a14 14 0 0 1-1-28 19 19 0 0 1 19-14 24 24 0 0 1 39 0 18 18 0 0 1 26 13 15 15 0 1 1 2 29Z";
+
+function Ghost({ centre, seen }: { centre: number; seen: boolean }) {
     return (
         <svg
-            className={styles.histogram}
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
+            className={`${styles.ghost} ${kit.walk}`}
+            style={{ left: skyPlace(centre) + "%" }}
+            data-seen={seen}
+            viewBox="-62 -6 124 60"
         >
-            <defs>
-                <linearGradient id="output" x2="0" y2="1">
-                    <stop stopColor="var(--teal-708)" />
-                    <stop offset="1" stopColor="var(--forest)" />
-                </linearGradient>
-                <pattern
-                    id="excess"
-                    patternUnits="userSpaceOnUse"
-                    width="1"
-                    height="5"
-                >
-                    <rect width="1" height="5" fill="var(--amber)" />
-                    <path
-                        d="M0 5L1 0"
-                        stroke="var(--amber-755)"
-                        strokeWidth=".9"
-                        vectorEffect="non-scaling-stroke"
-                    />
-                </pattern>
-            </defs>
-            {rows.map((c, i) => {
-                const actual = y(c.producedMwh);
-                const edge = y(
-                    c.planMwh +
-                        (c.producedMwh > c.planMwh ? 1 : -1) * c.toleranceMwh,
-                );
-                const x = (i + 0.075) * w;
-                return (
-                    <g key={i}>
-                        <rect
-                            x={x}
-                            width={w * 0.85}
-                            y={Math.min(actual, y(0))}
-                            height={Math.abs(actual - y(0))}
-                            fill="url(#output)"
-                        />
-                        {c.beyondToleranceMwh > 0 && (
-                            <rect
-                                x={x}
-                                width={w * 0.85}
-                                y={Math.min(actual, edge)}
-                                height={Math.abs(edge - actual)}
-                                fill="url(#excess)"
-                                stroke="var(--amber-755)"
-                                vectorEffect="non-scaling-stroke"
-                            />
-                        )}
-                        {i === selected && (
-                            <rect
-                                x={x}
-                                width={w * 0.85}
-                                y="0"
-                                height="100"
-                                fill="white"
-                                opacity=".1"
-                            />
-                        )}
-                    </g>
-                );
-            })}
-            <polygon
-                points={svgPoints([...path(1), ...path(-1).reverse()])}
-                fill="white"
-                fillOpacity=".4"
-                stroke="currentColor"
-                strokeOpacity=".5"
-                vectorEffect="non-scaling-stroke"
-            />
-            <path
-                d={linePath(path(0))}
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                vectorEffect="non-scaling-stroke"
-            />
+            <path d={outline} />
+            <text y="38" textAnchor="middle">
+                Planda
+            </text>
         </svg>
     );
 }
 
+function Sky({ view, move }: { view: View; move: (centre: number) => void }) {
+    const { cloud } = view.example;
+    const { mode, centre } = cloud;
+    const example = view.show === "example";
+    const hour = Math.round(centre);
+    return (
+        <div className={styles.sky}>
+            <svg
+                className={styles.ridge}
+                viewBox="0 0 800 210"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+            >
+                <path d="M0 122l64 -24 37 27 79 -43 70 42 104 -74 29 19 68 -24 27 8 35 -17 52 31 32 12 34 5 87 -38 62 30 20 -4v138H0Z" />
+            </svg>
+            <span className={styles.sun} aria-hidden="true" />
+            {example && (
+                <DragRange
+                    label="Bulutu sürükleyin"
+                    min={firstHour}
+                    max={lastHour}
+                    step={0.1}
+                    value={centre}
+                    valueText={`Saat ${hour}, ${money(view.charge.amount)}`}
+                    onChange={move}
+                    className={styles.cloudRange}
+                />
+            )}
+            <div aria-hidden="true" className={styles.clouds}>
+                <Ghost
+                    centre={forecastCentre}
+                    seen={example && mode === "late"}
+                />
+                <Ghost centre={centre} seen={example && mode === "absent"} />
+                <div
+                    className={`${styles.cloud} ${kit.walk}`}
+                    style={vars({
+                        "--at": skyPlace(centre),
+                        "--from": skyPlace(forecastCentre),
+                    })}
+                    data-mode={mode}
+                    data-seen={example}
+                >
+                    <i className={styles.shade} />
+                    <svg viewBox="-62 -6 124 60">
+                        <defs>
+                            <linearGradient id="vapour" x2="0" y2="1">
+                                <stop stopColor="var(--white)" />
+                                <stop
+                                    offset=".5"
+                                    stopColor="var(--neutral-33)"
+                                />
+                                <stop offset="1" stopColor="var(--green-247)" />
+                            </linearGradient>
+                        </defs>
+                        <path d={outline} fill="url(#vapour)" />
+                    </svg>
+                    <i className={kit.handle} />
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function Energy({ charge, top }: { charge: Column["charge"]; top: number }) {
+    const place = (mwh: number) =>
+        Number((100 * (1 - share(mwh, top))).toFixed(2));
+    const plan = charge?.planMwh ?? 0;
+    const free = charge?.toleranceMwh ?? 0;
+    const made = charge?.producedMwh ?? 0;
+    const over = made > plan + free;
+    const short = made < plan - free;
+    const solid = over ? plan + free : made;
+    const charged = short ? plan - free : solid;
+    return (
+        <span
+            className={styles.energy}
+            style={vars({
+                "--made": place(solid),
+                "--charged": place(over ? made : charged),
+                "--plan": place(plan),
+                "--free": (200 * free) / top,
+            })}
+        >
+            <i className={`${styles.charged} ${kit.walk}`} />
+            <i className={`${styles.made} ${kit.walk}`} />
+            <i
+                className={`${styles.free} ${kit.walk}`}
+                data-seen={!!charge && plan > 0}
+            />
+            <i
+                className={`${styles.plan} ${kit.walk}`}
+                data-seen={!!charge && plan > 0}
+            />
+        </span>
+    );
+}
+
+const barText = (amount: number) =>
+    amount >= 1000
+        ? decimal(Math.round(amount))
+        : amount.toFixed(2).replace(".", ",");
+
 export function Scene({
-    rows,
-    cloud,
-    first,
-    unit,
-    selected,
+    view,
     move,
     select,
 }: {
-    rows: Charge[];
-    cloud?: Cloud;
-    first: number;
-    unit: "Saat" | "Satır";
-    selected: number;
-    move: (value: number) => void;
-    select: (index: number) => void;
+    view: View;
+    move: (centre: number) => void;
+    select: (hour: number) => void;
 }) {
-    const position = linearScale(
-        [first - 0.5, first + rows.length - 0.5],
-        [0, 100],
-    );
-    const max = Math.max(1, ...rows.map((c) => c.amount));
-    const dense = rows.length > 10;
+    const { columns, frame, picked, priced, whole } = view;
     const Cell = useClientEnabled() ? "button" : "div";
+    const dense = columns.length > 12;
     return (
-        <div className={styles.scene} id="sahne">
-            <div className={styles.sky} data-sheet={!cloud}>
-                <div aria-hidden="true">
-                    {cloud && <Sky cloud={cloud} position={position} />}
-                    <Histogram rows={rows} selected={selected} />
+        <div
+            className={styles.scene}
+            data-stale={view.stale}
+            data-dense={dense}
+            data-lone={view.show === "own"}
+        >
+            <Sky view={view} move={move} />
+            <div className={styles.columns}>
+                <div className={styles.scale} aria-hidden="true">
+                    <b>KÜPST</b>
+                    {[0, 1, 2].map((half) => (
+                        <span key={half}>
+                            {decimal((frame.moneyTop * half) / 2)}
+                            {half === 2 && " TL"}
+                        </span>
+                    ))}
                 </div>
-                {cloud && (
-                    <div className={styles.handle}>
-                        <DragRange
-                            label="Bulutu sürükleyin"
-                            min={first}
-                            max={first + rows.length - 1}
-                            step={0.1}
-                            value={cloud.centre}
-                            valueText={`Saat ${Math.round(cloud.centre)}, ${money(rows[Math.round(cloud.centre) - first]!.amount)}`}
-                            onChange={move}
-                        />
-                    </div>
-                )}
-            </div>
-            <div className={styles.hours} data-dense={dense}>
-                {rows.map((c, i) => {
-                    const label = String(first + i).padStart(2, "0");
+                {columns.map(({ id, label, charge }, index) => {
+                    const amount = priced ? (charge?.amount ?? 0) : 0;
+                    const active = id === picked;
                     return (
                         <Cell
+                            key={id}
                             type={Cell === "button" ? "button" : undefined}
-                            key={i}
-                            title={money(c.amount)}
-                            data-active={selected === i}
+                            className={styles.column}
+                            data-active={active}
                             aria-pressed={
-                                Cell === "button" ? selected === i : undefined
+                                Cell === "button" ? active : undefined
                             }
-                            onClick={() => select(i)}
+                            onClick={() => select(id)}
                         >
-                            <span>
-                                <span className={styles.reader}>{unit} </span>
-                                <span
-                                    className={
-                                        dense && i % 3 !== 0
-                                            ? styles.reader
-                                            : undefined
-                                    }
-                                >
+                            <Energy charge={charge} top={frame.energyTop} />
+                            <span className={styles.hour}>
+                                <span className="sr-only">
+                                    {whole ? "Saat " : "Satır "}
+                                </span>
+                                <b data-quiet={dense && index % 3 !== 0}>
                                     {label}
-                                </span>
-                                <span className={styles.reader}>
-                                    , {money(c.amount)}
-                                </span>
+                                </b>
+                                {charge && priced && (
+                                    <span className="sr-only">
+                                        , {money(amount)}
+                                    </span>
+                                )}
                             </span>
-                            {c.amount > 0 && (
-                                <>
-                                    <svg
-                                        width="100%"
-                                        height={Math.max(
-                                            3,
-                                            Math.round((26 * c.amount) / max),
-                                        )}
-                                        aria-hidden="true"
-                                    >
-                                        <rect
-                                            width="100%"
-                                            height="100%"
-                                            rx="2"
-                                            fill="var(--amber)"
-                                            stroke="var(--amber-755)"
-                                        />
-                                    </svg>
-                                    {!dense && (
-                                        <b aria-hidden="true">
-                                            <span>
-                                                {c.amount < 1
-                                                    ? "<1"
-                                                    : decimal(
-                                                          Math.round(c.amount),
-                                                      )}
-                                            </span>
-                                            <span>{money(c.amount)}</span>
-                                        </b>
-                                    )}
-                                </>
-                            )}
+                            <span
+                                className={styles.money}
+                                aria-hidden="true"
+                                style={vars({
+                                    "--paid": Number(
+                                        (
+                                            100 * share(amount, frame.moneyTop)
+                                        ).toFixed(2),
+                                    ),
+                                })}
+                            >
+                                <span>
+                                    <i className={kit.hang} />
+                                </span>
+                                <small
+                                    className={kit.hang}
+                                    data-seen={amount > 0 && (!dense || active)}
+                                >
+                                    {barText(amount)}
+                                </small>
+                            </span>
                         </Cell>
                     );
                 })}
-            </div>
-            <div className={styles.legend}>
-                <span>Plan ve tolerans</span>
-                <span>Üretim</span>
-                <span>Ödenen fark</span>
             </div>
         </div>
     );
