@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 from zoneinfo import ZoneInfo
 
 from django.core.paginator import Paginator
@@ -16,24 +16,20 @@ from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 
-from pyracast.accounts.models import Tenant
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import Member
 from pyracast.json_transforms import KT
 from pyracast.metering.code_state import reviewed_market_code
-from pyracast.metering.directory_models import DirectoryRefresh, DirectoryRefreshStatus
 from pyracast.metering.market_controls import RECHECK_WAIT
-from pyracast.metering.market_priority import METER
 from pyracast.metering.models import (
-    EpiasCollectionJob,
     EpiasJobError,
     EpiasJobStatus,
     LookupOutcome,
-    MarketAccount,
     OfficialRequest,
     OfficialResource,
     PlantCodeProposal,
 )
+from pyracast.metering.official_schedule_status import ScheduleSteps
 from pyracast.metering.plant_code_models import PlantCodeProposalQuerySet
 from pyracast.metering.status import meter_silence
 from pyracast.method_forecasts.forecast_update_reconcile import forecast_update_summary
@@ -107,6 +103,12 @@ from pyracast.plants.morning_work import SlotStatus, morning_phase
 from pyracast.plants.parameters import declaration
 from pyracast.plants.present_version import at_the_morning
 from pyracast.plants.regime import plant_regime, with_latest_regime
+from pyracast.platform_admin.first_page import (
+    mail_today,
+    past_days,
+    past_production,
+    problems,
+)
 from pyracast.platform_admin.forecast_renewal import all_plants_panel, days_left
 from pyracast.platform_admin.forms import ReviewDecisionForm, WorkspaceSettingsForm
 from pyracast.platform_admin.health import (
@@ -118,9 +120,10 @@ from pyracast.platform_admin.health import (
 from pyracast.platform_admin.plan_steps import (
     PLAN_STEPS,
     IssueAction,
+    by_customer,
     plan_page,
     plan_step_actions,
-    plan_steps_overview,
+    plan_step_rows,
     read_plan_steps,
 )
 from pyracast.platform_admin.plant_names import first_plant_name
@@ -818,52 +821,6 @@ class EndedProductionFile:
     last_day: date
 
 
-@dataclass(frozen=True, slots=True)
-class MarketProductionOverview:
-    counts: tuple[tuple[str, int], ...]
-    paused_until: datetime | None
-    last_call: str
-    last_status: str
-    request: str
-    request_url: str
-    attention: tuple[MarketProductionAttention, ...]
-    ended_files: tuple[EndedProductionFile, ...]
-
-    @property
-    def visible(self) -> bool:
-        return bool(
-            self.counts
-            or self.paused_until
-            or self.last_call
-            or self.request
-            or self.attention
-            or self.ended_files
-        )
-
-
-def _market_request(account: MarketAccount | None, now: datetime) -> tuple[str, str]:
-    if account is None or not account.kind or account.work_id is None:
-        return "", ""
-    if (
-        account.lease_token is not None
-        and account.lease_expires_at is not None
-        and account.lease_expires_at > now
-    ):
-        state = _("Market request running")
-    elif account.reserved_until is not None and account.reserved_until > now:
-        state = _("Market request waiting for a worker")
-    else:
-        return "", ""
-    if account.kind != METER:
-        return state, ""
-    region_id = (
-        EpiasCollectionJob.objects.filter(active_plant("plant__"), pk=account.work_id)
-        .values_list("plant__region_id", flat=True)
-        .first()
-    )
-    return state, production_review_url(region_id) if region_id is not None else ""
-
-
 def _production_attention(
     lookups: PlantCodeProposalQuerySet[PlantCodeProposal],
 ) -> tuple[MarketProductionAttention, ...]:
@@ -888,37 +845,6 @@ def _production_attention(
     )
 
 
-def _market_totals(now: datetime, *, internal: bool) -> dict[str, int]:
-    jobs = EpiasCollectionJob.objects.filter(
-        active_plant("plant__"), plant__region__tenant__is_internal=internal
-    )
-    production = jobs.aggregate(
-        running=Count("pk", filter=Q(status=EpiasJobStatus.RUNNING, lease_expires_at__gt=now)),
-        waiting=Count(
-            "pk",
-            filter=Q(status=EpiasJobStatus.PENDING)
-            | Q(status=EpiasJobStatus.RUNNING, lease_expires_at__lte=now),
-        ),
-    )
-    lookups = PlantCodeProposal.objects.open().filter(
-        active_plant("plant__"), plant__region__tenant__is_internal=internal
-    )
-    live = Q(outcome=LookupOutcome.PENDING, manual_only=False) | Q(verification__isnull=False)
-    running = (
-        0
-        if internal
-        else DirectoryRefresh.objects.filter(
-            status=DirectoryRefreshStatus.RUNNING, lease_expires_at__gt=now
-        ).count()
-    )
-    return {
-        "production_waiting": production["waiting"],
-        "production_running": production["running"],
-        "eic_waiting": lookups.filter(live).count(),
-        "eic_running": running,
-    }
-
-
 def _ended_production_files(now: datetime) -> tuple[EndedProductionFile, ...]:
     mailed = Plant.objects.active().filter(
         region__in=mailed_regions().filter(
@@ -931,76 +857,127 @@ def _ended_production_files(now: datetime) -> tuple[EndedProductionFile, ...]:
     )
 
 
-def _market_production_overview(now: datetime) -> MarketProductionOverview:
-    account = MarketAccount.objects.filter(pk=1).first()
-    totals = _market_totals(now, internal=False)
-    lookups = PlantCodeProposal.objects.open().filter(
-        active_plant("plant__"), plant__region__tenant__is_internal=False
-    )
-    counts = (
-        (_("Production jobs waiting"), totals["production_waiting"]),
-        (_("Production jobs running"), totals["production_running"]),
-        (_("EIC checks waiting"), totals["eic_waiting"]),
-        (_("EIC checks running"), totals["eic_running"]),
-    )
-    pause = account.provider_pause_until if account is not None else None
-    request, request_url = _market_request(account, now)
-    return MarketProductionOverview(
-        tuple((label, count) for label, count in counts if count),
-        pause if pause is not None and pause > now else None,
-        str(account.get_last_call_display()) if account is not None else "",
-        account.last_call_status if account is not None else "",
-        request,
-        request_url,
-        _production_attention(lookups),
-        _ended_production_files(now),
-    )
+@dataclass(frozen=True, slots=True)
+class PlantStep:
+    region_id: int
+    name: str
+    company: str
+    actions: tuple[IssueAction, ...]
+    note: str = ""
+
+
+# The review of a plant and of its new location have their own lists on the page.
+_LISTED_APART = frozenset({WaitingStep.PLANT_REVIEW, WaitingStep.LOCATION_CHANGE_REVIEW})
+_PLAN_STEPS = frozenset({WaitingStep.PLAN_LINK_REVIEW, WaitingStep.PLAN_BASIS_UNCONFIRMED})
+
+
+def _plant_steps(
+    plan_steps: Mapping[int, ScheduleSteps],
+    waiting_at: Mapping[int, tuple[WaitingStep, ...]],
+) -> tuple[list[PlantStep], dict[int, str], int, bool]:
+    """The open steps at customers' plants; the names of our own plants with one, by region; how
+    many plants have missed plan days, and whether one of ours does."""
+    rows = plan_step_rows(plan_steps)
+    plants = {plant.region_id: plant for plant, _actions in rows}
+    actions = {plant.region_id: list(found) for plant, found in rows}
+    others = {
+        region_id: rest
+        for region_id, steps in waiting_at.items()
+        if (rest := [step for step in steps if step not in _LISTED_APART | _PLAN_STEPS])
+    }
+    if missing := others.keys() - plants.keys():
+        found = by_customer(Plant.objects.active().filter(region_id__in=missing))
+        plants |= {plant.region_id: plant for plant in found}
+    for region_id, rest in others.items():
+        actions.setdefault(region_id, []).extend(
+            _waiting_step_action(step, region_id, None) for step in rest
+        )
+    yours, ours = [], {}
+    # `by_customer` annotates the rank.
+    for plant in sorted(
+        cast("dict[int, Any]", plants).values(),
+        key=lambda row: (row.rank, row.region.tenant.name, row.name, row.pk),
+    ):
+        if plant.rank == CustomerRank.SILENT:
+            ours[plant.region_id] = plant.name
+        else:
+            company = plant.region.tenant.name
+            step = PlantStep(plant.region_id, plant.name, company, tuple(actions[plant.region_id]))
+            yours.append(step)
+    late = [plant for plant, _actions in rows if plan_steps[plant.pk].missed]
+    return yours, ours, len(late), any(plant.region_id in ours for plant in late)
 
 
 def overview_context() -> dict[str, Any]:
     now = timezone.now()
     regions = workspace_regions().filter(tenant__is_internal=False)
-    internal = Region.objects.active().filter(tenant__is_internal=True)
     location_changes = RegionLocationChangeRequest.objects.filter(
         status=LocationChangeStatus.PENDING
     )
-    totals = internal.aggregate(
-        plants=Count("pk"),
-        location_changes=Count("pk", filter=Exists(location_changes.filter(region=OuterRef("pk")))),
-        **{state: Count("pk", filter=Q(status=state)) for state in RegionStatus.values},
-    )
-    totals["workspaces"] = Tenant.objects.filter(is_internal=True).count()
-    totals.update(_market_totals(now, internal=True))
     plan_steps = read_plan_steps(now)
-    health = delivery_health(now, broker=read_broker(), plan_steps=plan_steps)
+    steps = waiting_steps(now, plan_steps=plan_steps)
+    window = Window(now, DISPATCH_LAG, plan_steps, steps)
+    health = delivery_health(now, broker=read_broker(), window=window)
     waits = waiting(now)
+    plant_steps, our_steps, missed, our_missed = _plant_steps(plan_steps, steps)
+    past = past_production(now)
+    production_lookups = PlantCodeProposal.objects.open().filter(
+        active_plant("plant__"), plant__region__tenant__is_internal=False
+    )
     pending_review = list(
         regions.filter(status=RegionStatus.PENDING).order_by("created_at", "pk")[:6]
     )
     review_verdicts = _pending_record_verdicts(pending_review)
+    past_days_left = days_left()
+    endings = [item for item in (past_days(now), past) if item]
+    reasons = {item.review_url: item for item in _production_attention(production_lookups)}
+    plant_steps = [
+        replace(step, note=found.reason)
+        if (found := reasons.pop(production_review_url(step.region_id), None))
+        else step
+        for step in plant_steps
+    ]
+    attention = tuple(reasons.values())
+    ended_files = _ended_production_files(now)
+    location_change_rows = [
+        {
+            "id": change.pk,
+            "name": change.region.name,
+            "company": change.region.tenant.name,
+            "created_at": change.created_at,
+            "review_url": reverse("admin:workspace_plant", args=(change.region_id,)),
+        }
+        for change in location_changes.filter(
+            active_region("region__"), region__tenant__is_internal=False
+        )
+        .select_related("region__tenant")
+        .order_by("created_at", "pk")[:6]
+    ]
     return {
+        "mail": mail_today(now),
         "waiting": [WaitingRow(line) for line in waits.lines],
-        "without_an_offer": waits.without_an_offer,
-        "past_days_left": days_left(),
-        "stopped_plants": waits.stopped,
-        "internal_counts": totals,
-        "internal_totals": [
-            (label, totals[key])
-            for label, key in (
-                (_("Internal plants"), "plants"),
-                (_("Internal approved"), "approved"),
-                (_("Internal in review"), "pending"),
-                (_("Location changes"), "location_changes"),
-                (_("Suspended"), "suspended"),
-                (_("Internal production jobs waiting"), "production_waiting"),
-                (_("Internal production jobs running"), "production_running"),
-                (_("EIC checks waiting"), "eic_waiting"),
-                (_("EIC checks running"), "eic_running"),
+        "without_an_offer": waits.unanswered,
+        "plant_steps": plant_steps,
+        "retried_together": missed if missed > 1 else 0,
+        "attention": attention,
+        "ended_files": ended_files,
+        "nothing_for_you": not any(
+            (
+                waits.lines,
+                waits.unanswered,
+                plant_steps,
+                attention,
+                ended_files,
+                pending_review,
+                location_change_rows,
+                past_days_left,
+                missed > 1,
             )
-            if totals[key]
-        ],
-        "plan_steps": plan_steps_overview(plan_steps),
-        "market_production": _market_production_overview(now),
+        ),
+        "endings": endings,
+        "nothing_to_do": not any(item.warning for item in endings),
+        "past_days_left": past_days_left,
+        "stopped_plants": waits.stopped,
         "review_plants": [
             summarize_plant(
                 region,
@@ -1009,22 +986,13 @@ def overview_context() -> dict[str, Any]:
             for region in pending_review
         ],
         "health": health,
-        "health_summary": summarize_health(health),
-        "location_change_plants": [
-            {
-                "id": change.pk,
-                "name": change.region.name,
-                "company": change.region.tenant.name,
-                "created_at": change.created_at,
-                "review_url": reverse("admin:workspace_plant", args=(change.region_id,)),
-            }
-            for change in location_changes.filter(
-                active_region("region__"), region__tenant__is_internal=False
-            )
-            .select_related("region__tenant")
-            .order_by("created_at", "pk")[:6]
-        ],
-        "recent_activity": recent_activity_context(limit=8),
+        "health_summary": problems(
+            summarize_health(health),
+            window,
+            our_steps=our_steps,
+            our_missed=our_missed,
+        ),
+        "location_change_plants": location_change_rows,
     }
 
 
@@ -1033,7 +1001,6 @@ class ActivityRow:
     label: str
     created_at: datetime
     who: str = ""
-    place: str = ""
     detail: str = ""
 
 
@@ -1093,22 +1060,9 @@ def _audit_label(action: str) -> str:
     return str(AuditAction(action).label) if action in AuditAction else action
 
 
-def recent_activity_context(region_id: int | None = None, *, limit: int = 5) -> list[ActivityRow]:
-    """Audit events of live plants; for one plant, its plant events merged in, newest first."""
+def recent_activity_context(region_id: int, *, limit: int = 5) -> list[ActivityRow]:
+    """A live plant's audit and plant events merged, newest first."""
     events = AuditEvent.objects.filter(active_region("region__"))
-    if region_id is None:
-        rows = events.order_by("-created_at", "-pk").values(
-            "action", "created_at", "region__name", "actor__username"
-        )[:limit]
-        return [
-            ActivityRow(
-                _audit_label(row["action"]),
-                row["created_at"],
-                row["actor__username"] or "",
-                row["region__name"],
-            )
-            for row in rows
-        ]
     audit = [
         (
             created_at,

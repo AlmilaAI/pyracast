@@ -20,6 +20,13 @@ CATEGORY_ORDER: tuple[HealthCategory, ...] = ("action", "delay", "waiting", "rev
 
 
 @dataclass(frozen=True)
+class PlantLink:
+    name: str
+    url: str
+    note: str = ""
+
+
+@dataclass(frozen=True)
 class HealthCheck:
     key: str
     label: str
@@ -29,6 +36,9 @@ class HealthCheck:
     action_label: str
     category: HealthCategory
     recent: bool = True
+    # The first plants concerned and how many more; then they stand for the count.
+    plants: tuple[PlantLink, ...] = ()
+    more_plants: int = 0
 
 
 @dataclass(frozen=True)
@@ -54,7 +64,7 @@ OUTBOUND = gettext_lazy("Review outbound emails")
 METERING = gettext_lazy("Review production collection")
 MARKET = gettext_lazy("Review market collection")
 IMPORTS = gettext_lazy("Review production imports")
-RECOVERS = gettext_lazy("Check the dispatcher and worker; the dispatcher recovers expired leases.")
+RECOVERS = gettext_lazy("It is tried again by itself.")
 WEATHER_HISTORY_NO_DATA_HELP = gettext_lazy(
     "At least 20 requests yielded no weather data. Check the point in Settings."
 )
@@ -113,7 +123,7 @@ PRESENTATION: Mapping[str, Presentation] = {
         gettext_lazy("Forecasts by the earlier method"),
         gettext_lazy(
             "The newest method failed, so the one before it made the forecast; the email is not "
-            "affected. Look for method_version_failed in the worker's log on the server."
+            "affected."
         ),
         PLANTS,
         "action",
@@ -122,9 +132,8 @@ PRESENTATION: Mapping[str, Presentation] = {
     "forecast_version_broken": Presentation(
         gettext_lazy("Newest forecast method broken"),
         gettext_lazy(
-            "It failed at plant after plant, so the fault is not one plant's and the next "
-            "forecasts will meet it too. The earlier method makes them until it is repaired. Look "
-            "for method_version_failed in the worker's log on the server."
+            "It failed at plant after plant. The earlier method makes the forecasts until it is "
+            "repaired."
         ),
         PLANTS,
         "action",
@@ -132,10 +141,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "regular_mail_not_planned": Presentation(
         gettext_lazy("Daily email not planned"),
-        gettext_lazy(
-            "The daily email was due, but none was planned. Look first at the dispatcher's log "
-            "on the server."
-        ),
+        gettext_lazy("The daily email was due, but none was planned."),
         PLANTS,
         "action",
         recent=False,
@@ -143,10 +149,9 @@ PRESENTATION: Mapping[str, Presentation] = {
     "full_stops_not_checked": Presentation(
         gettext_lazy("Full stops not checked"),
         gettext_lazy(
-            "Production has waited more than two days for the check for full stops. Look first "
-            "at weather access in Settings, then at the worker's log on the server. If both are "
-            "fine, the satellites gave no light for a stop; the alarm then ends by itself three "
-            "days after that stop."
+            "Production has waited more than two days for the check for full stops. Look at "
+            "weather access in Settings. If that is fine, it ends by itself three days after the "
+            "stop."
         ),
         PLANTS,
         "action",
@@ -164,10 +169,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "overdue_method_jobs": Presentation(
         gettext_lazy("Delayed morning updates"),
-        gettext_lazy(
-            "The morning forecast has not started. Look at the dispatcher and worker services "
-            "on the server."
-        ),
+        gettext_lazy("The morning forecast has not started."),
         PLANTS,
         "action",
     ),
@@ -251,8 +253,7 @@ PRESENTATION: Mapping[str, Presentation] = {
         gettext_lazy("Weather source silent"),
         gettext_lazy(
             "One of the additional weather sources has brought nothing in time for three days. "
-            "Forecasts go on without it, a little less exact. Settings names the last run of each; "
-            "look for centre_run_not_read in the worker's log on the server."
+            "Forecasts go on without it, a little less exact."
         ),
         gettext_lazy("Review weather sources"),
         "action",
@@ -269,8 +270,10 @@ PRESENTATION: Mapping[str, Presentation] = {
         recent=False,
     ),
     "open_market_incidents": Presentation(
-        gettext_lazy("Open market collection incidents"),
-        gettext_lazy("One or more shared meter feeds have an unresolved provider failure."),
+        gettext_lazy("EPİAŞ data could not be read"),
+        gettext_lazy(
+            "Days of these plants are missing until EPİAŞ gives an answer that can be used."
+        ),
         MARKET,
         "action",
         recent=False,
@@ -284,9 +287,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "overdue_market_acquisitions": Presentation(
         gettext_lazy("Delayed shared meter collection"),
-        gettext_lazy(
-            "Shared meter checks have not started on time. Check the dispatcher and worker."
-        ),
+        gettext_lazy("The shared meter checks have not started on time."),
         MARKET,
         "delay",
     ),
@@ -296,8 +297,8 @@ PRESENTATION: Mapping[str, Presentation] = {
     "missing_market_prices": Presentation(
         gettext_lazy("Missing day-ahead prices"),
         gettext_lazy(
-            "A day's final prices are missing. Collection retries by itself; "
-            "check the market account and the worker."
+            "A day's final prices are missing. It is tried again by itself; check the market "
+            "account."
         ),
         MARKET,
         "action",
@@ -331,18 +332,17 @@ PRESENTATION: Mapping[str, Presentation] = {
         "action",
     ),
     "market_response_changed": Presentation(
-        gettext_lazy("Market response changed"),
+        gettext_lazy("EPİAŞ data could not be read"),
         gettext_lazy(
-            "EPİAŞ answered in a form or with values this plant cannot use, so its values "
-            "were not updated. Run the market response check on the host and check the "
-            "plant's capacity."
+            "EPİAŞ answered with values that could not be used, so these days are missing. Check "
+            "the plant's capacity."
         ),
         METERING,
         "action",
     ),
     "overdue_notifications": Presentation(
         gettext_lazy("Delayed forecast emails"),
-        gettext_lazy("Forecast emails are late. Look at the notifications service on the server."),
+        gettext_lazy("Forecast emails are late."),
         EMAILS,
         "action",
     ),
@@ -371,9 +371,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "mail_authentication_failures": Presentation(
         gettext_lazy("Email authentication failures"),
-        gettext_lazy(
-            "Review the recorded failure and ask the deployment operator to check mail credentials."
-        ),
+        gettext_lazy("The mail account refused the sign-in. Check its password."),
         EMAILS,
         "review",
     ),
@@ -388,7 +386,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "overdue_outbound_mail": Presentation(
         gettext_lazy("Delayed account and invitation emails"),
-        gettext_lazy("Check the notification worker and the dispatcher."),
+        gettext_lazy("Account and invitation emails are late."),
         OUTBOUND,
         "action",
     ),
@@ -435,7 +433,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "overdue_metering": Presentation(
         gettext_lazy("Delayed production collection"),
-        gettext_lazy("Check the production dispatcher and worker."),
+        gettext_lazy("Production has not been read on time."),
         METERING,
         "action",
     ),
@@ -452,10 +450,7 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "overdue_production_imports": Presentation(
         gettext_lazy("Delayed production imports"),
-        gettext_lazy(
-            "A production file import has not started after the background wait. "
-            "Check the dispatcher and worker."
-        ),
+        gettext_lazy("A production file has waited too long to be read."),
         IMPORTS,
         "action",
     ),
@@ -464,28 +459,22 @@ PRESENTATION: Mapping[str, Presentation] = {
     ),
     "failed_production_imports": Presentation(
         gettext_lazy("Failed production imports"),
-        gettext_lazy(
-            "A production file import stopped in the last 24 hours after exhausting "
-            "its attempts. Review the plant and worker logs."
-        ),
+        gettext_lazy("A production file could not be read in the last 24 hours. Open the plant."),
         IMPORTS,
         "review",
         recent=False,
     ),
     "overdue_forecast_updates": Presentation(
         gettext_lazy("Delayed forecast updates"),
-        gettext_lazy(
-            "A forecast update after an outage or capacity change has waited past "
-            "its target time. Check the dispatcher and worker."
-        ),
+        gettext_lazy("A forecast update after an outage or capacity change is late."),
         PLANTS,
         "action",
     ),
     "failed_forecast_updates": Presentation(
         gettext_lazy("Failed forecast updates"),
         gettext_lazy(
-            "The forecast of a coming day lacks an outage or capacity change. "
-            "The update is tried again every hour; check the worker's logs."
+            "The forecast of a coming day lacks an outage or capacity change. It is tried again "
+            "every hour."
         ),
         PLANTS,
         "action",
@@ -545,12 +534,11 @@ def presented_with_silent(key: str, seen: int, silent: int) -> HealthCheck:
 
 
 def queue_check(key: str, label: str, help_text: str, queues: list[str]) -> HealthCheck:
-    services = sorted({"notifications" if name == "notifications" else "worker" for name in queues})
     return HealthCheck(
         key=key,
         label=label,
         count=len(queues),
-        help=help_text % {"queues": ", ".join(queues), "services": ", ".join(services)},
+        help=help_text,
         action_url=f"{reverse('admin:workspace_operations')}#queues-title",
         action_label=_("Review queues"),
         category="action",
@@ -571,7 +559,7 @@ def summarize_health(report: HealthReport) -> HealthSummary:
                 key="dispatch",
                 label=_("Dispatcher phases needing attention"),
                 count=len(unhealthy_phases),
-                help=_("Check the dispatcher process and its last successful run: %(phases)s.")
+                help=_("Scheduled work has stopped running: %(phases)s.")
                 % {"phases": ", ".join(str(state.phase.label) for state in unhealthy_phases)},
                 action_url=f"{reverse('admin:workspace_operations')}#dispatch-title",
                 action_label=_("Review dispatcher"),
@@ -584,10 +572,7 @@ def summarize_health(report: HealthReport) -> HealthSummary:
             queue_check(
                 "missing_queues",
                 _("Missing message queues"),
-                _(
-                    "Work is not picked up because these queues are missing: %(queues)s. "
-                    "Look at this service on the server: %(services)s."
-                ),
+                _("Forecast or email work is not picked up."),
                 missing,
             ),
         )
@@ -597,10 +582,7 @@ def summarize_health(report: HealthReport) -> HealthSummary:
             queue_check(
                 "unconsumed_queues",
                 _("Message queues without a worker"),
-                _(
-                    "Work waits in these queues and nothing picks it up: %(queues)s. "
-                    "Look at this service on the server: %(services)s."
-                ),
+                _("Forecast or email work is waiting and nothing picks it up."),
                 unconsumed,
             ),
         )
@@ -611,10 +593,7 @@ def summarize_health(report: HealthReport) -> HealthSummary:
                 key="broker",
                 label=_("Message broker not answering"),
                 count=1,
-                help=_(
-                    "Forecast and email work has stopped. Look at the rabbitmq service "
-                    "on the server."
-                ),
+                help=_("Forecast and email work has stopped."),
                 action_url=f"{reverse('admin:workspace_operations')}#queues-title",
                 action_label=_("Review queues"),
                 category="action",
@@ -629,22 +608,42 @@ def summarize_health(report: HealthReport) -> HealthSummary:
                 count=1,
                 help=_(
                     "Nothing the restored database held open is sent and no scheduled work runs "
-                    "until the operator lifts the hold on the server."
+                    "until the hold is lifted."
                 ),
                 action_url=f"{reverse('admin:workspace_operations')}#dispatch-title",
                 action_label=_("Review dispatcher"),
                 category="action",
             ),
         )
-    checks.sort(key=lambda item: CATEGORY_ORDER.index(item.category))
-    categories = {item.category for item in checks}
+    return titled(_one_market_row(checks), report.checked_at)
+
+
+# One fault, two sources: a shared feed's incident and a plant's own refused answer. The row
+# that stays is the incident's, whose page can check again.
+MARKET_UNREAD = ("open_market_incidents", "market_response_changed")
+
+
+def _one_market_row(checks: list[HealthCheck]) -> list[HealthCheck]:
+    found = {item.key: item for item in checks if item.key in MARKET_UNREAD}
+    if len(found) < 2:
+        return checks
+    incidents, own = (found[key] for key in MARKET_UNREAD)
+    # The more severe one speaks, so that a customer's fault keeps its words and its link.
+    worse = min(incidents, own, key=lambda item: CATEGORY_ORDER.index(item.category))
+    # The same fault is counted by both, so the larger count stands.
+    shown = replace(worse, key=incidents.key, count=max(incidents.count, own.count))
+    return [shown if item is incidents else item for item in checks if item is not own]
+
+
+def titled(checks: list[HealthCheck], checked_at: datetime) -> HealthSummary:
+    ordered = tuple(sorted(checks, key=lambda item: CATEGORY_ORDER.index(item.category)))
+    categories = {item.category for item in ordered}
     if "action" in categories:
-        return HealthSummary(_("Action needed"), "attention", tuple(checks), report.checked_at)
+        return HealthSummary(_("Action needed"), "attention", ordered, checked_at)
     if "delay" in categories:
-        return HealthSummary(_("Work is late"), "delay", tuple(checks), report.checked_at)
+        return HealthSummary(_("Work is late"), "delay", ordered, checked_at)
     if "waiting" in categories:
-        title = _("Work is waiting for you")
-        return HealthSummary(title, "waiting", tuple(checks), report.checked_at)
+        return HealthSummary(_("Work is waiting for you"), "waiting", ordered, checked_at)
     if "review" in categories:
-        return HealthSummary(_("Outcomes need review"), "review", tuple(checks), report.checked_at)
-    return HealthSummary(_("Healthy"), "healthy", (), report.checked_at)
+        return HealthSummary(_("Outcomes need review"), "review", ordered, checked_at)
+    return HealthSummary(_("Healthy"), "healthy", (), checked_at)

@@ -1507,7 +1507,7 @@ def test_market_collection_refuses_active_subscriptions_visits_and_workspace_rol
     client, _ = verified_admin()
     body = client.get(page).content.decode()
     assert stop not in body
-    assert link.eic in body
+    assert plant.name in body
     assert client.post(stop, action).status_code == 409
     unconfirmed, _ = expired_admin()
     assert unconfirmed.post(stop, action).status_code == 403
@@ -1532,7 +1532,7 @@ def test_market_collection_refuses_active_subscriptions_visits_and_workspace_rol
 
 @pytest.mark.parametrize("language", ["en", "tr"])
 @pytest.mark.parametrize("status", [503, None])
-def test_market_incident_identifies_the_failed_request(
+def test_a_market_incident_shows_no_request_codes(
     language: str,
     status: int | None,
 ) -> None:
@@ -1587,9 +1587,9 @@ def test_market_incident_identifies_the_failed_request(
     page = "/admin/market-collection/"
     headers = {"Accept-Language": language}
     body = client.get(page, headers=headers).content.decode()
-    assert ("Son istek" if language == "tr" else "Last request") in body
-    assert cause.outcome_code in body
-    assert ("HTTP 503" in body) == bool(status)
+    # The request's codes are for the records, not for this page.
+    assert cause.outcome_code not in body
+    assert "HTTP 503" not in body
     directory = MeterIncident.objects.create(
         collection=feed, fault_kind="directory_omitted", opened_at=NOW
     )

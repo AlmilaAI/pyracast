@@ -392,7 +392,7 @@ def test_admin_audit_activity_shows_each_action_label_translated_once() -> None:
     with translation.override("en"):
         activity = recent_activity_context(system.region.pk, limit=len(expected))
     assert "Plant renamed" in [event.label for event in activity]
-    response = client.get("/admin/")
+    response = client.get("/admin/regions/auditevent/")
     assert response.status_code == 200
     assert "Konum değişikliği talep edildi" in response.content.decode()
     assert "Location change requested" not in response.content.decode()

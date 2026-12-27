@@ -377,18 +377,14 @@ msgid "A comparison of this plant was sent to a company."
 msgstr "Bu santral için bir firmaya karşılaştırma gönderilmiş."
 
 msgid ""
-"A day's final prices are missing. Collection retries by itself; check the "
-"market account and the worker."
+"A day's final prices are missing. It is tried again by itself; check the "
+"market account."
 msgstr ""
-"Bir günün kesinleşmiş fiyatları eksik. Toplama kendiliğinden yeniden "
-"denenir; piyasa hesabını ve çalışanı kontrol edin."
+"Bir günün kesin fiyatları eksik. Kendiliğinden yeniden deneniyor; piyasa "
+"hesabını kontrol edin."
 
-msgid ""
-"A forecast update after an outage or capacity change has waited past its "
-"target time. Check the dispatcher and worker."
-msgstr ""
-"Bir kesinti veya kurulu güç değişikliği sonrasındaki tahmin güncellemesi "
-"hedef süreyi aştı. Dağıtıcıyı ve çalışanı kontrol edin."
+msgid "A forecast update after an outage or capacity change is late."
+msgstr "Duruş veya güç değişikliği sonrası tahmin güncellemesi gecikti."
 
 msgid "A free trial of 30 days"
 msgstr "30 günlük ücretsiz deneme"
@@ -424,18 +420,11 @@ msgid "A previously complete period now has missing readings."
 msgstr "Daha önce tam olan bir dönemde artık eksik okumalar var."
 
 msgid ""
-"A production file import has not started after the background wait. Check "
-"the dispatcher and worker."
-msgstr ""
-"Bir üretim dosyası içe aktarması arka plan beklemesinden sonra başlamadı. "
-"Dağıtıcıyı ve işçiyi denetleyin."
+"A production file could not be read in the last 24 hours. Open the plant."
+msgstr "Son 24 saatte bir üretim dosyası okunamadı. Santrali açın."
 
-msgid ""
-"A production file import stopped in the last 24 hours after exhausting its "
-"attempts. Review the plant and worker logs."
-msgstr ""
-"Bir üretim dosyası içe aktarması son 24 saatte deneme sınırına ulaşarak "
-"durdu. Santrali ve işçi günlüklerini inceleyin."
+msgid "A production file has waited too long to be read."
+msgstr "Bir üretim dosyası çok uzun süredir okunmayı bekliyor."
 
 msgid "A recheck was already requested recently for this incident."
 msgstr "Bu olay için yakın zamanda zaten yeniden kontrol istendi."
@@ -465,6 +454,10 @@ msgstr "AC"
 
 msgid "AC power (MW, optional)"
 msgstr "AC güç (MW, isteğe bağlı)"
+
+#, python-format
+msgid "About %(day)s."
+msgstr "Yaklaşık %(day)s."
 
 #, python-format
 msgid "About %(days)s days to finish"
@@ -501,6 +494,9 @@ msgstr "Kabul edildi: teyidi gönderin"
 
 msgid "Account and alarm emails"
 msgstr "Hesap ve alarm e-postaları"
+
+msgid "Account and invitation emails are late."
+msgstr "Hesap ve davet e-postaları gecikti."
 
 msgid "Account and invitation emails with an unknown outcome"
 msgstr "Sonucu bilinmeyen hesap ve davet e-postaları"
@@ -1102,6 +1098,9 @@ msgstr "Şebekeden şarj"
 msgid "Check again"
 msgstr "Yeniden kontrol et"
 
+msgid "Check it"
+msgstr "Bakın"
+
 msgid "Check notification worker availability and the delivery deadline."
 msgstr ""
 "Bildirim işçisinin kullanılabilirliğini ve teslim son tarihini denetleyin."
@@ -1112,17 +1111,6 @@ msgstr "EPİAŞ kimliklerini ve aşağıdaki mesajı denetleyin."
 msgid "Check the billing dates, existing periods and pending requests."
 msgstr ""
 "Fatura tarihlerini, mevcut dönemleri ve bekleyen istekleri kontrol edin."
-
-msgid ""
-"Check the dispatcher and worker; the dispatcher recovers expired leases."
-msgstr ""
-"Zamanlayıcı ve işleyici servislerini kontrol edin; kesintiye uğrayan işler "
-"otomatik kurtarılır."
-
-#, python-format
-msgid "Check the dispatcher process and its last successful run: %(phases)s."
-msgstr ""
-"Zamanlayıcı servisini ve son başarılı çalışmasını kontrol edin: %(phases)s."
 
 msgid ""
 "Check the free host access. It returns by itself once the service accepts a "
@@ -1139,9 +1127,6 @@ msgstr ""
 "Piyasa birimi kimliklerini ve EIC kodlarını kontrol edin. Her birimi bir kez"
 " girin."
 
-msgid "Check the notification worker and the dispatcher."
-msgstr "Bildirim çalışanını ve dağıtıcıyı kontrol edin."
-
 msgid ""
 "Check the payment or the key. The paid access returns by itself once the "
 "service accepts the same key."
@@ -1151,9 +1136,6 @@ msgstr ""
 
 msgid "Check the plant code"
 msgstr "Santral kodunu kontrol edin"
-
-msgid "Check the production dispatcher and worker."
-msgstr "Üretim dağıtıcısını ve işçisini denetleyin."
 
 msgid "Check the reset and processing limits."
 msgstr "Sıfırlama ve işleme sınırlarını kontrol edin."
@@ -1607,6 +1589,13 @@ msgstr "Yanıtın tarihi"
 msgid "Day"
 msgstr "Gün"
 
+msgid ""
+"Days of these plants are missing until EPİAŞ gives an answer that can be "
+"used."
+msgstr ""
+"EPİAŞ kullanılabilir bir yanıt verene kadar bu santrallerde bazı günler "
+"eksik."
+
 msgid "Days with a forecast"
 msgstr "Tahmini olan gün"
 
@@ -1692,6 +1681,10 @@ msgstr[1] "Tanı: %(calls)s istek · %(weight)s ağırlık"
 msgid "Did not arrive"
 msgstr "Adrese ulaşmadı"
 
+#, python-format
+msgid "Did not get today's email: %(missing)s of %(planned)s."
+msgstr "Bugünün e-postası gitmeyen santral: %(missing)s / %(planned)s."
+
 msgid "Did the company return the invoice?"
 msgstr "Firma faturayı iade mi etti?"
 
@@ -1775,12 +1768,6 @@ msgstr "ECMWF topluluk tahmini"
 msgid "EIC accepted: %(name)s"
 msgstr "EIC kabul edildi: %(name)s"
 
-msgid "EIC checks running"
-msgstr "Çalışan EIC kontrolleri"
-
-msgid "EIC checks waiting"
-msgstr "Bekleyen EIC kontrolleri"
-
 msgid "EIC code"
 msgstr "EIC kodu"
 
@@ -1820,13 +1807,11 @@ msgid "EPİAŞ access unavailable"
 msgstr "EPİAŞ erişimi yok"
 
 msgid ""
-"EPİAŞ answered in a form or with values this plant cannot use, so its values"
-" were not updated. Run the market response check on the host and check the "
-"plant's capacity."
+"EPİAŞ answered with values that could not be used, so these days are "
+"missing. Check the plant's capacity."
 msgstr ""
-"EPİAŞ bu santralin kullanamadığı bir biçimde ya da değerlerle yanıt verdi; "
-"santralin değerleri güncellenmedi. Sunucuda piyasa yanıtı denetimini "
-"çalıştırın ve santralin kapasitesini kontrol edin."
+"EPİAŞ kullanılamayan değerlerle yanıt verdi; bu günler eksik. Santralin "
+"gücünü kontrol edin."
 
 msgid ""
 "EPİAŞ code check is still running; Pyracast will update this once EPİAŞ "
@@ -1841,6 +1826,9 @@ msgstr "EPİAŞ bağlantısı kesildi. Kayıtlı üretim verileri erişilebilir 
 
 msgid "EPİAŞ connection updated."
 msgstr "EPİAŞ bağlantısı güncellendi."
+
+msgid "EPİAŞ data could not be read"
+msgstr "EPİAŞ verisi okunamadı"
 
 msgid "EPİAŞ did not publish a complete plan: %(days)s"
 msgstr "EPİAŞ eksiksiz bir plan yayımlamadı: %(days)s"
@@ -1881,6 +1869,10 @@ msgstr ""
 
 msgid "EPİAŞ verification is currently unavailable."
 msgstr "EPİAŞ doğrulaması şu anda yapılamıyor."
+
+#, python-format
+msgid "EPİAŞ's answer could not be used, so these days are missing: %(days)s."
+msgstr "EPİAŞ'ın yanıtı kullanılamadı; bu günler eksik: %(days)s."
 
 msgid "Each array must have a share above 0."
 msgstr "Her dizinin payı 0'dan büyük olmalıdır."
@@ -1951,6 +1943,10 @@ msgstr "E-posta kimlik doğrulama hataları"
 msgid "Email pages"
 msgstr "E-posta sayfaları"
 
+#, python-format
+msgid "Email time: %(time)s."
+msgstr "E-posta saati: %(time)s."
+
 msgid "Emails"
 msgstr "E-postalar"
 
@@ -2000,6 +1996,9 @@ msgstr "Yeni koşul için kapandı"
 #, python-format
 msgid "Ended on %(day)s"
 msgstr "%(day)s günü bitti"
+
+msgid "Ends by itself"
+msgstr "Kendiliğinden biter"
 
 msgid "Energy (MWh)"
 msgstr "Enerji (MWh)"
@@ -2330,10 +2329,8 @@ msgstr "İnceleme için"
 msgid "Forecast"
 msgstr "Tahmin"
 
-msgid ""
-"Forecast and email work has stopped. Look at the rabbitmq service on the "
-"server."
-msgstr "Tahmin ve e-posta işleri durdu. Sunucuda rabbitmq servisine bakın."
+msgid "Forecast and email work has stopped."
+msgstr "Tahmin ve e-posta işleri durdu."
 
 msgid "Forecast delivery"
 msgstr "Tahmin teslimi"
@@ -2380,9 +2377,8 @@ msgstr "Tahmin e-postası güncellendi"
 msgid "Forecast emails"
 msgstr "Tahmin e-postaları"
 
-msgid ""
-"Forecast emails are late. Look at the notifications service on the server."
-msgstr "Tahmin e-postaları gecikti. Sunucuda notifications servisine bakın."
+msgid "Forecast emails are late."
+msgstr "Tahmin e-postaları gecikti."
 
 msgid "Forecast emails prepared with partial forecasts"
 msgstr "Kısmi tahminle hazırlanan tahmin e-postaları"
@@ -2395,6 +2391,12 @@ msgstr "Kesintiler kontrol edilmeden gönderilen tahmin e-postaları"
 
 msgid "Forecast issues"
 msgstr "Tahmin kayıtları"
+
+msgid "Forecast or email work is not picked up."
+msgstr "Tahmin veya e-posta işleri alınmıyor."
+
+msgid "Forecast or email work is waiting and nothing picks it up."
+msgstr "Tahmin veya e-posta işleri bekliyor, alan yok."
 
 msgid "Forecast still provisional"
 msgstr "Tahmin henüz geçici"
@@ -2559,6 +2561,9 @@ msgstr "Üretim türü"
 
 msgid "German ICON model"
 msgstr "Alman ICON modeli"
+
+msgid "Gets our forecast without an accepted offer"
+msgstr "Kabul edilmiş teklifi olmadan tahminimizi alıyor"
 
 msgid "Give a trial"
 msgstr "Deneme ver"
@@ -2732,21 +2737,6 @@ msgstr "Piyasa biriminde"
 msgid "Internal"
 msgstr "Dahili"
 
-msgid "Internal approved"
-msgstr "Dahili onaylı"
-
-msgid "Internal in review"
-msgstr "Dahili incelemede"
-
-msgid "Internal plants"
-msgstr "Dahili santraller"
-
-msgid "Internal production jobs running"
-msgstr "Çalışan dahili üretim işleri"
-
-msgid "Internal production jobs waiting"
-msgstr "Bekleyen dahili üretim işleri"
-
 msgid "Internal workspace status (separate from ordinary alarms)"
 msgstr "Dahili çalışma alanı durumu (olağan alarmlardan ayrı)"
 
@@ -2873,13 +2863,11 @@ msgid "It did not reach the address"
 msgstr "Adrese ulaşmadı"
 
 msgid ""
-"It failed at plant after plant, so the fault is not one plant's and the next"
-" forecasts will meet it too. The earlier method makes them until it is "
-"repaired. Look for method_version_failed in the worker's log on the server."
+"It failed at plant after plant. The earlier method makes the forecasts until"
+" it is repaired."
 msgstr ""
-"Santral santral hata verdi; sorun tek bir santralin değil, sonraki "
-"tahminleri de etkileyecek. Onarılana kadar tahminleri önceki yöntem yapar. "
-"Sunucuda worker kayıtlarında method_version_failed satırına bakın."
+"Art arda birçok santralde hata verdi. Onarılana kadar tahminleri önceki "
+"yöntem yapıyor."
 
 msgid "It is leaving now and can no longer be stopped."
 msgstr "Şu an gidiyor, artık durdurulamaz."
@@ -2891,6 +2879,9 @@ msgid ""
 msgstr ""
 "Bu teklifin gidip gitmediği bilinmiyor; gitmiş sayılır. Posta kutusunun "
 "gönderilenler klasörüne bakın. Orada yoksa adrese ulaşmadığını kaydedin."
+
+msgid "It is tried again by itself."
+msgstr "Kendiliğinden yeniden deneniyor."
 
 msgid "It pauses between 08:30 and 10:00 in the morning."
 msgstr "Sabah 08:30 ile 10:00 arasında kendiliğinden ara verir."
@@ -2975,9 +2966,6 @@ msgstr "Geçen ay"
 msgid "Last month's figures of %(plant)s cannot be sent. %(reason)s"
 msgstr "%(plant)s için geçen ayın rakamı gönderilemez. %(reason)s"
 
-msgid "Last request"
-msgstr "Son istek"
-
 msgid "Last review decision"
 msgstr "Son inceleme kararı"
 
@@ -3001,6 +2989,9 @@ msgstr "Son güncelleme %(time)s. Yeniden bağlanılıyor."
 
 msgid "Last used %(date)s"
 msgstr "Son kullanım: %(date)s"
+
+msgid "Late"
+msgstr "Gecikti"
 
 msgctxt "invoice"
 msgid "Late"
@@ -3233,25 +3224,11 @@ msgstr ""
 "Piyasa veri toplama durduruldu. Kayıtlı geçmiş ve açık sorunlar korundu. "
 "Diğer akışlar ve planlar devam ediyor."
 
-#, python-format
-msgid ""
-"Market data is temporarily unavailable until <time "
-"datetime=\"%(until_iso)s\">%(until)s</time>."
-msgstr ""
-"Piyasa verisi <time datetime=\"%(until_iso)s\">%(until)s</time> tarihine "
-"kadar kullanılamıyor."
-
 msgid "Market data is temporarily unavailable."
 msgstr "Piyasa verisi geçici olarak kullanılamıyor."
 
 msgid "Market directory evidence is being refreshed. Try again shortly."
 msgstr "Piyasa dizini kanıtı yenileniyor. Kısa süre sonra tekrar deneyin."
-
-msgid "Market request running"
-msgstr "Piyasa isteği işleniyor"
-
-msgid "Market request waiting for a worker"
-msgstr "Piyasa isteği işlenmeyi bekliyor"
 
 msgid "Market response changed"
 msgstr "Piyasa yanıtı değişti"
@@ -3511,6 +3488,9 @@ msgstr "Aramaya uyan firma yok."
 msgid "No comparison"
 msgstr "Karşılaştırma yok"
 
+msgid "No customer email is due today."
+msgstr "Bugün gidecek müşteri e-postası yok."
+
 msgid "No data"
 msgstr "Veri yok"
 
@@ -3706,9 +3686,6 @@ msgstr "Alıcı yok"
 msgid "No record"
 msgstr "Kayıt yok"
 
-msgid "No recorded activity yet."
-msgstr "Henüz kayıtlı etkinlik yok."
-
 msgid "No reminder can be sent: everyone in To does not want our emails."
 msgstr ""
 "Hatırlatma gönderilemez: Kime satırındaki herkes e-posta almak istemiyor."
@@ -3878,6 +3855,10 @@ msgstr "Planlanmadı"
 msgid "Not sent"
 msgstr "Gönderilmedi"
 
+msgctxt "todays email"
+msgid "Not sent"
+msgstr "Gitmedi"
+
 msgid "Not sent yet"
 msgstr "Henüz gitmedi"
 
@@ -3935,6 +3916,9 @@ msgstr "Henüz bildirilmedi"
 msgid "Not used yet"
 msgstr "Henüz kullanılmadı"
 
+msgid "Not yet"
+msgstr "Henüz gitmedi"
+
 msgid "Note for the customer (optional)"
 msgstr "Müşteriye not (isteğe bağlı)"
 
@@ -3944,18 +3928,21 @@ msgstr "Fatura notu"
 msgid "Nothing changed."
 msgstr "Hiçbir şey değişmedi."
 
-msgid "Nothing is waiting for review."
-msgstr "İnceleme bekleyen kayıt yok."
+msgid "Nothing is waiting for you."
+msgstr "Sizden beklenen bir şey yok."
 
 msgid "Nothing leaves between 08:00 and 09:45"
 msgstr "08:00 ile 09:45 arasında e-posta gitmez"
 
 msgid ""
 "Nothing the restored database held open is sent and no scheduled work runs "
-"until the operator lifts the hold on the server."
+"until the hold is lifted."
 msgstr ""
-"Geri yüklenen veritabanında bekleyen hiçbir şey gönderilmiyor; operatör "
-"bekletmeyi sunucuda kaldırana kadar zamanlanmış işler çalışmıyor."
+"Bekletme kaldırılana kadar yedekten dönen veritabanının açık tuttuğu hiçbir "
+"şey gönderilmez ve zamanlanmış iş çalışmaz."
+
+msgid "Nothing to do."
+msgstr "Bir şey yapmanız gerekmez."
 
 msgid "Nothing to retry."
 msgstr "Yeniden denenecek yükleme yok."
@@ -4111,18 +4098,10 @@ msgstr "Bu sorun için tek bir sınırlı yeniden kontrol planlandı."
 
 msgid ""
 "One of the additional weather sources has brought nothing in time for three "
-"days. Forecasts go on without it, a little less exact. Settings names the "
-"last run of each; look for centre_run_not_read in the worker's log on the "
-"server."
+"days. Forecasts go on without it, a little less exact."
 msgstr ""
-"Ek hava durumu kaynaklarından biri üç gündür zamanında veri getirmedi. "
-"Tahminler onsuz, biraz daha az isabetli sürüyor. Her kaynağın son verisi "
-"Ayarlar'da; sunucuda worker kayıtlarında centre_run_not_read satırına bakın."
-
-msgid "One or more shared meter feeds have an unresolved provider failure."
-msgstr ""
-"Bir veya daha fazla paylaşılan sayaç akışında çözülmemiş sağlayıcı hatası "
-"var."
+"Ek hava kaynaklarından biri üç gündür vaktinde veri getirmedi. Tahminler "
+"onsuz, biraz daha az isabetli sürüyor."
 
 msgid "One value far above its neighbours"
 msgstr "Komşularından çok yüksek tek değer"
@@ -4195,9 +4174,6 @@ msgstr "Durdurulmuş resmî birimlerdeki açık olaylar"
 
 msgid "Open loss confirmed as ongoing"
 msgstr "Açık kaybın sürdüğü onaylandı"
-
-msgid "Open market collection incidents"
-msgstr "Açık piyasa toplama sorunları"
 
 msgid "Open next"
 msgstr "Sıradakini aç"
@@ -4406,6 +4382,9 @@ msgstr ""
 
 msgid "Past plans"
 msgstr "Geçmiş planlar"
+
+msgid "Past production is being read from EPİAŞ."
+msgstr "Geçmiş üretim EPİAŞ'tan okunuyor."
 
 msgid "Past-day estimate replacement started for the listed days."
 msgstr "Listelenen günler için geçmiş gün tahmini yenilemesi başlatıldı."
@@ -4648,9 +4627,6 @@ msgstr "Sınırı aşan santraller"
 msgid "Plants read"
 msgstr "Okunan santraller"
 
-msgid "Plants that get our forecast without an accepted offer"
-msgstr "Tahminimizi alan, geçerli teklifi olmayan santraller"
-
 msgid "Plants whose forecasts are off"
 msgstr "Tahminleri kapalı santraller"
 
@@ -4709,6 +4685,9 @@ msgstr "Dönemin bedeli, KDV hariç (TL)"
 msgid "Price, period and terms, with a PDF"
 msgstr "Bedel, dönem ve koşullar; PDF ekli"
 
+msgid "Problems"
+msgstr "Sorunlar"
+
 msgid "Processing slots"
 msgstr "Eşzamanlı işlem sayısı"
 
@@ -4751,16 +4730,17 @@ msgstr "Üretim dosyası bilgileri güncellendi"
 msgid "Production file uploaded"
 msgstr "Üretim dosyası yüklendi"
 
+msgid "Production has not been read on time."
+msgstr "Üretim vaktinde okunamadı."
+
 msgid ""
 "Production has waited more than two days for the check for full stops. Look "
-"first at weather access in Settings, then at the worker's log on the server."
-" If both are fine, the satellites gave no light for a stop; the alarm then "
-"ends by itself three days after that stop."
+"at weather access in Settings. If that is fine, it ends by itself three days"
+" after the stop."
 msgstr ""
-"Üretim verisi iki günden uzun süredir tam duruş denetimini bekliyor. Önce "
-"Ayarlar'da hava verisi erişimine, sonra sunucuda worker kayıtlarına bakın. "
-"İkisi de sağlamsa uydular bir duruş için ışık verisi vermemiştir; uyarı o "
-"duruştan üç gün sonra kendiliğinden kalkar."
+"Üretim iki günden uzun süredir tam duruş kontrolünü bekliyor. Ayarlar'da "
+"hava erişimine bakın. Sorun yoksa duruştan üç gün sonra kendiliğinden "
+"kapanır."
 
 msgid "Production history"
 msgstr "Üretim geçmişi"
@@ -4796,12 +4776,6 @@ msgstr ""
 "Üretim, santral bilgilerine göre fazla yüksek: seviye %(level)s. Panel "
 "gücünü (DC), panel yönünü, ölçüm noktasını ve üretim değerlerinin birimini "
 "kontrol edin."
-
-msgid "Production jobs running"
-msgstr "Çalışan üretim işleri"
-
-msgid "Production jobs waiting"
-msgstr "Bekleyen üretim işleri"
 
 msgid "Production plan import processed"
 msgstr "Üretim planı içe aktarma işlemi tamamlandı"
@@ -5361,13 +5335,6 @@ msgstr ""
 "Daveti çalışma alanı yöneticisi yeniden gönderebilir; çalışma alanı "
 "yöneticisi yokken daveti Pyracast gönderir."
 
-msgid ""
-"Review the recorded failure and ask the deployment operator to check mail "
-"credentials."
-msgstr ""
-"Kayıtlı hatayı inceleyin; sunucudaki e-posta erişim bilgilerini sistem "
-"sorumlusu kontrol etmelidir."
-
 msgid "Review the request"
 msgstr "Talebi incele"
 
@@ -5542,6 +5509,10 @@ msgstr "Hava verisi toplamaya alındı"
 msgid "Scheduled in the last 24 hours"
 msgstr "Son 24 saat için planlanan"
 
+#, python-format
+msgid "Scheduled work has stopped running: %(phases)s."
+msgstr "Zamanlanmış işler durdu: %(phases)s."
+
 msgid "Search"
 msgstr "Ara"
 
@@ -5603,17 +5574,34 @@ msgctxt "emails"
 msgid "Sent"
 msgstr "Gönderilenler"
 
+msgctxt "todays email"
+msgid "Sent"
+msgstr "Gitti"
+
 msgid "Sent emails"
 msgstr "Gönderilen e-postalar"
 
 msgid "Sent for approval again by the customer"
 msgstr "Müşterinin yeniden onaya gönderdiği zaman"
 
+#, python-format
+msgid "Sent so far: %(gone)s of %(planned)s."
+msgstr "Şimdiye kadar giden: %(gone)s / %(planned)s."
+
+#, python-format
+msgid "Sent to %(count)s plant at %(time)s."
+msgid_plural "Sent to %(count)s plants, the last at %(time)s."
+msgstr[0] "%(count)s santrale gitti (%(time)s)."
+msgstr[1] "%(count)s santrale gitti; sonuncusu %(time)s."
+
+msgid "Sent with part of the forecast missing:"
+msgstr "Tahmini eksik giden:"
+
+msgid "Sent without a forecast:"
+msgstr "Tahminsiz giden:"
+
 msgid "Series history checked; continuing"
 msgstr "Seri geçmişi incelendi; devam ediliyor"
-
-msgid "Service health"
-msgstr "Hizmet sağlığı"
 
 msgid ""
 "Set a new effective mapping with the verified market units to resume daily "
@@ -5701,13 +5689,6 @@ msgstr "Gölge"
 
 msgid "Shadow forecasts"
 msgstr "Gölge tahminler"
-
-msgid ""
-"Shared meter checks have not started on time. Check the dispatcher and "
-"worker."
-msgstr ""
-"Paylaşılan sayaç kontrolleri zamanında başlamadı. Dağıtıcı ve çalışanı "
-"kontrol edin."
 
 msgid "Shared meter feeds, open collection incidents, and stop controls."
 msgstr ""
@@ -6117,12 +6098,8 @@ msgstr "Kopyanın gideceği adres: %(address)s."
 msgid "The copy to you:"
 msgstr "Size gelen kopya:"
 
-msgid ""
-"The daily email was due, but none was planned. Look first at the "
-"dispatcher's log on the server."
-msgstr ""
-"Günlük e-postanın saati geldi, ama e-posta planlanmadı. Önce sunucuda "
-"dispatcher kayıtlarına bakın."
+msgid "The daily email was due, but none was planned."
+msgstr "Günlük e-postanın vakti geldi ama planlanmadı."
 
 msgid "The daily forecast goes on for them."
 msgstr "Günlük tahminleri sürer."
@@ -6151,6 +6128,9 @@ msgid ""
 msgstr ""
 "Tarihler doğrulanmış başka bir eşlemeyle çakışıyor. Yeni bir geçerlilik "
 "tarihi seçin veya hatalı eşlemeyi iptal edin."
+
+msgid "The day is not known yet."
+msgstr "Bitiş günü henüz belli değil."
 
 msgid ""
 "The declared plant details changed after this page opened. The details shown"
@@ -6203,11 +6183,11 @@ msgid "The forecast for this day could not be calculated."
 msgstr "Bu günün tahmini hesaplanamadı."
 
 msgid ""
-"The forecast of a coming day lacks an outage or capacity change. The update "
-"is tried again every hour; check the worker's logs."
+"The forecast of a coming day lacks an outage or capacity change. It is tried"
+" again every hour."
 msgstr ""
-"Önümüzdeki bir günün tahmininde bir kesinti veya kurulu güç değişikliği "
-"eksik. Güncelleme her saat yeniden denenir; çalışanın günlüklerine bakın."
+"Gelecek bir günün tahmininde bir duruş veya güç değişikliği eksik. Her saat "
+"yeniden deneniyor."
 
 msgid "The forecasts are off."
 msgstr "Tahminler kapandı."
@@ -6308,9 +6288,8 @@ msgstr[1] ""
 "gün hâlâ geçerliyse yeniden yazın:"
 
 #, python-format
-msgid ""
-"The last production record is from %(day)s. Ask the plant for a new file."
-msgstr "Son üretim kaydı %(day)s. Santralden yeni dosya isteyin."
+msgid "The last production record is from %(day)s."
+msgstr "Son üretim kaydı: %(day)s."
 
 msgid "The last weather came from the German weather service on %(when)s."
 msgstr "Son hava verisi Alman Meteoroloji Servisi'nden geldi: %(when)s."
@@ -6335,6 +6314,9 @@ msgstr "Nedeni listede yazıyor."
 
 msgid "The longest period always stands second in the email."
 msgstr "En uzun dönem her e-postada ikinci sıradadır."
+
+msgid "The mail account refused the sign-in. Check its password."
+msgstr "Posta hesabı girişi reddetti. Parolasını kontrol edin."
 
 msgid ""
 "The mail server's acceptance is unknown. Confirm with the mail provider "
@@ -6368,11 +6350,8 @@ msgstr ""
 msgid "The meter is missing from the directory."
 msgstr "Sayaç dizinde yok."
 
-msgid ""
-"The morning forecast has not started. Look at the dispatcher and worker "
-"services on the server."
-msgstr ""
-"Sabah tahmini başlamadı. Sunucuda dispatcher ve worker servislerine bakın."
+msgid "The morning forecast has not started."
+msgstr "Sabah tahmini başlamadı."
 
 msgid ""
 "The morning update has not saved the next day's forecast 20 minutes after "
@@ -6389,12 +6368,10 @@ msgstr "Sabah güncellemesi kesintiye uğradı."
 
 msgid ""
 "The newest method failed, so the one before it made the forecast; the email "
-"is not affected. Look for method_version_failed in the worker's log on the "
-"server."
+"is not affected."
 msgstr ""
 "En yeni yöntem hata verdi, tahmini bir önceki yöntem yaptı; e-posta "
-"etkilenmedi. Sunucuda worker kayıtlarında method_version_failed satırına "
-"bakın."
+"etkilenmedi."
 
 msgid ""
 "The number of inverter stations changes on %(date)s. Record the days before "
@@ -6478,6 +6455,12 @@ msgstr "Ücretli dönem %(day)s günü bitiyor: yeni teklifi yazın"
 
 msgid "The passkey could not be confirmed. Try again."
 msgstr "Geçiş anahtarı doğrulanamadı. Tekrar deneyin."
+
+#, python-format
+msgid "The past days of %(count)s plant are still being calculated."
+msgid_plural "The past days of %(count)s plants are still being calculated."
+msgstr[0] "%(count)s santralin geçmiş günleri hâlâ hesaplanıyor."
+msgstr[1] "%(count)s santralin geçmiş günleri hâlâ hesaplanıyor."
 
 msgid "The per-point initial limit cannot exceed the monthly limit."
 msgstr "Nokta başına başlangıç sınırı, aylık sınırı aşamaz."
@@ -6711,6 +6694,9 @@ msgid ""
 msgstr ""
 "Kurulum uygulanamadı. Değerleri denetleyin; santral veya hesap değiştiyse "
 "yeniden yükleyin."
+
+msgid "The shared meter checks have not started on time."
+msgstr "Paylaşılan sayaç kontrolleri vaktinde başlamadı."
 
 msgid ""
 "The technical details changed after you opened them. Check the values and "
@@ -7020,6 +7006,10 @@ msgstr ""
 "santralde kullanılıyor."
 
 msgid ""
+"This month's weather request limit is too low for the rest; see Settings."
+msgstr "Bu ayın hava verisi istek sınırı kalanına yetmiyor; Ayarlar'a bakın."
+
+msgid ""
 "This month’s call limit has been reached. Loading can start from %(date)s."
 msgstr ""
 "Bu ayın çağrı sınırına ulaşıldı. Yükleme %(date)s itibarıyla başlayabilir."
@@ -7258,6 +7248,9 @@ msgstr "Kime?"
 
 msgid "Today is the last forecast email: stop, or give more time"
 msgstr "Bugün son tahmin e-postası: kapatın ya da süre verin"
+
+msgid "Today's forecast email"
+msgstr "Bugünün tahmin e-postası"
 
 #, python-format
 msgid "Told on %(day)s"
@@ -7570,9 +7563,6 @@ msgstr "Hava verileri bekleniyor."
 msgid "Waiting for you"
 msgstr "Sizi bekleyenler"
 
-msgid "Waiting for you today"
-msgstr "Bugün elinizi bekleyenler"
-
 msgid "Waiting messages"
 msgstr "Bekleyen mesajlar"
 
@@ -7817,24 +7807,8 @@ msgstr "Doğrulanmış eşlemesi olmayan"
 msgid "Work is late"
 msgstr "İşler gecikti"
 
-#, python-format
-msgid ""
-"Work is not picked up because these queues are missing: %(queues)s. Look at "
-"this service on the server: %(services)s."
-msgstr ""
-"Şu kuyruklar olmadığı için işler alınmıyor: %(queues)s. Sunucuda şu servise "
-"bakın: %(services)s."
-
 msgid "Work is waiting for you"
 msgstr "Sizi bekleyen iş var"
-
-#, python-format
-msgid ""
-"Work waits in these queues and nothing picks it up: %(queues)s. Look at this"
-" service on the server: %(services)s."
-msgstr ""
-"Şu kuyruklarda iş bekliyor ama alan yok: %(queues)s. Sunucuda şu servise "
-"bakın: %(services)s."
 
 msgid "Workers"
 msgstr "Arka plan işleri"
@@ -7973,6 +7947,9 @@ msgid_plural "and %(count)s more plants"
 msgstr[0] "ve %(count)s santral daha"
 msgstr[1] "ve %(count)s santral daha"
 
+msgid "ask for a new production file"
+msgstr "yeni üretim dosyası isteyin"
+
 #, python-format
 msgctxt "past forecasts"
 msgid "at %(count)s plant"
@@ -7985,6 +7962,9 @@ msgstr "%(end)s öncesi"
 
 msgid "days held: %(days)s · late: %(late)s · missing: %(missing)s"
 msgstr "eldeki gün: %(days)s · geç gelen: %(late)s · eksik: %(missing)s"
+
+msgid "give a trial or end it"
+msgstr "deneme verin ya da sona erdirin"
 
 msgid "leaves %(time)s"
 msgstr "gidiş: %(time)s"

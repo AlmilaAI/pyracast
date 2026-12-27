@@ -1788,7 +1788,6 @@ def test_the_console_and_the_api_show_kept_history_under_the_anonymized_name(
     name = f"erased-{person.pk}"
     client, _ = verified_admin()
     pages = [
-        reverse("admin:index"),
         reverse("admin:workspace_plant", args=(seed.system.region.pk,)),
     ]
     for relation, model in history.items():

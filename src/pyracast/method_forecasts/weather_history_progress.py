@@ -86,11 +86,11 @@ def history_budget(now: datetime) -> WeatherHistoryBudget:
         DEFAULT_HISTORY_POINT_REPAIR_CALLS,
         DEFAULT_HISTORY_MONTHLY_CALLS,
     )
-    service = WeatherService.objects.select_related("active_terms").get(
-        mode=primary_road(Mode.PAID)
-    )
+    road = primary_road(Mode.PAID)
+    service = WeatherService.objects.select_related("active_terms").get(mode=road)
     guard = min(month, history_guard(service.active_terms)) if service.active_terms else 0
-    return WeatherHistoryBudget(entry, repair, guard, allowance_used(now), next_month_start(now))
+    used = allowance_used(now, road)
+    return WeatherHistoryBudget(entry, repair, guard, used, next_month_start(now))
 
 
 def weather_counts(conditions: dict[str, Q], now: datetime) -> dict[str, int]:
