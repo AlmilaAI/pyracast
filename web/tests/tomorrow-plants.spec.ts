@@ -729,3 +729,42 @@ test("all-plants tomorrow Excel stays disabled while a plant updates and marks a
     await expect(button).toBeDisabled();
     await expect(notice).toBeVisible();
 });
+
+for (const language of ["en", "tr"] as const)
+    test(`the all-plants download states how many plants carry a previous forecast in ${language}`, async ({
+        page,
+    }) => {
+        await page.clock.install({ time: new Date("2026-11-10T07:00:00Z") });
+        const tr = language === "tr";
+        const replies = new Map<number, Reply>([
+            [11, forecast([1])],
+            [12, forecast([2], update("updating", null, true))],
+            [13, forecast([3], update("updating", null, true))],
+        ]);
+        await serve(
+            page,
+            [site(11, "East"), site(12, "West"), site(13, "North")],
+            replies,
+            language,
+        );
+        await page.goto("/app/w/1/");
+        const fileArea = page.locator(".portfolio-file");
+        const previousLine = fileArea.locator("p.fine");
+        await expect(previousLine).toHaveText(
+            tr
+                ? "Dosyada 2 santral için önceki tahmin var."
+                : "The file has a previous forecast for 2 plants.",
+        );
+
+        replies.set(13, forecast([3]));
+        await page.clock.fastForward(BEAT_MS);
+        await expect(previousLine).toHaveText(
+            tr
+                ? "Dosyada 1 santral için önceki tahmin var."
+                : "The file has a previous forecast for one plant.",
+        );
+
+        replies.set(12, forecast([2]));
+        await page.clock.fastForward(BEAT_MS);
+        await expect(previousLine).toHaveCount(0);
+    });

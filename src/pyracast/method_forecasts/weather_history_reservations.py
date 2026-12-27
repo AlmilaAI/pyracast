@@ -181,7 +181,7 @@ def _extension_limit(
     return None
 
 
-def _reserve(
+def _reserve(  # noqa: C901
     feed_id: int,
     token: UUID,
     item: HistoryItem,

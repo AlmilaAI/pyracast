@@ -318,7 +318,7 @@ def deliver_centre_run(job: int, *, paid_meter: PaidMeter, batch: bool = True) -
             run = following
 
 
-def _deliver(run: Run, paid_meter: PaidMeter, *, until: float | None = None) -> bool:
+def _deliver(run: Run, paid_meter: PaidMeter, *, until: float | None = None) -> bool:  # noqa: C901
     point_run = run.source in POINT_SOURCES and run != bid_run(run.day)
     if not point_run and _held(run):
         return False
@@ -595,7 +595,7 @@ def _buy_clouds(run: Run, points: Points, purpose: str, paid_meter: PaidMeter) -
     return _point_rows(run, points, Road.PAID, answer)
 
 
-def _read_weathernext(
+def _read_weathernext(  # noqa: C901
     run: Run,
     points: Points,
     now: datetime,

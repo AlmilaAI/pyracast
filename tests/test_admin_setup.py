@@ -34,7 +34,6 @@ def test_admin_reviews_and_approves_the_submitted_plant() -> None:
     assert page.status_code == 200
     assert b"Customer solar park" in page.content
     assert b"4.2" in page.content
-    assert page.context["can_approve"] is True
     assert setup_url(system).encode() in client.get("/admin/regions/region/").content
     approval = {**form_fields(page.content, "approve"), "action": "approve"}
     assert client.post(setup_url(system), approval).status_code == 302

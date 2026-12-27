@@ -938,16 +938,18 @@ refused_handshake "${edge[@]}"
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 120 gateway
 ready
 # After a reboot no program is in memory, its file pages count against the container that reads them,
-# and all start at once from a slow disk.
+# and all start at once from a slow disk on the two processors of the smallest server.
 if [[ ${CI:-} == true ]]; then
   "${compose[@]}" stop -t 30
   sync
   sudo sh -c 'echo 3 >/proc/sys/vm/drop_caches'
   disk=$(realpath -e "/sys/dev/block/$(findmnt -rno MAJ:MIN -T /var/lib/docker)")
   if [[ -e $disk/partition ]]; then disk=${disk%/*}; fi
-  printf 'services: {gateway: {blkio_config: {device_read_bps: [{path: /dev/%s, rate: 8mb}]}}}\n' "${disk##*/}" \
-    > "$temporary/slow-disk.yaml"
-  "${compose[@]}" -f "$temporary/slow-disk.yaml" up -d --wait --wait-timeout 180
+  {
+    printf 'x-slow: &slow {device_read_bps: [{path: /dev/%s, rate: 8mb}]}\nservices:\n' "${disk##*/}"
+    "${compose[@]}" config --services | sed 's/.*/  &: {cpuset: "0,1"}/; s/^  gateway: {/&blkio_config: *slow, /'
+  } > "$temporary/slow-start.yaml"
+  "${compose[@]}" -f "$temporary/slow-start.yaml" up -d --wait --wait-timeout 180
   ready
   for container in $("${compose[@]}" ps -q); do
     group=/sys/fs/cgroup$(cut -d: -f3 "/proc/$(docker inspect --format '{{.State.Pid}}' "$container")/cgroup")

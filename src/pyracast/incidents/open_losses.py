@@ -528,7 +528,7 @@ def _unrecorded_stop_prompts(
     )
 
 
-def _recorded_loss_prompts(
+def _recorded_loss_prompts(  # noqa: C901
     plant_id: int, known_at: datetime, zone: ZoneInfo
 ) -> tuple[OpenLossPrompt, ...]:
     today = known_at.astimezone(zone).date()

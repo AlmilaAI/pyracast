@@ -1,0 +1,197 @@
+{
+  "content-tools/cli.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "content-tools/compile.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "content-tools/package.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "content-tools/quality.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "content-tools/rendered-check.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/account/security-reauthentication.tsx": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/features/auth/auth.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/forecast/forecast-panel.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/forecast/forecast-performance.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/forecast/panel/forecast-summary.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/inbox/request/request-detail.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/plant/forecast-notice.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/plant/open-loss-check.tsx": {
+    "complexity": {
+      "count": 2
+    }
+  },
+  "src/features/plant/outage/candidate-review.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/plant/outage/model.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/plant/outage/outage-editor.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/plant/outages.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/plant/pending-plant-summary.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/plant/plant-workspace.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/plant/workspace/capacity-list.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/plant/workspace/forecast-section.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/plant/workspace/plant-code.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/portfolio/found-plant-draft.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/portfolio/found-plant-review.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/portfolio/plant-onboarding.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/portfolio/portfolio.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/portfolio/registration-body.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/portfolio/registration-state.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/portfolio/review-summary.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/production/history/interval-editor.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/production/history/proposal-draft.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/production/history/screen.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/production/production-history.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/production/production-import.tsx": {
+    "complexity": {
+      "count": 3
+    }
+  },
+  "src/features/public-site/landscape.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/features/workspace/workspace-shell.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/api/lane.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/lib/content/impact.ts": {
+    "complexity": {
+      "count": 1
+    }
+  },
+  "src/ui/form.tsx": {
+    "complexity": {
+      "count": 1
+    }
+  }
+}

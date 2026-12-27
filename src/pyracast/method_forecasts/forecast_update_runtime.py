@@ -752,7 +752,7 @@ def _recalculate(
     return recalculated
 
 
-def deliver_forecast_update(
+def deliver_forecast_update(  # noqa: C901
     state_id: int, lane: ForecastUpdateLane | None = None, *, bypass_admission: bool = False
 ) -> None:
     """`lane` is the one the actor serves; a state that moved to the other is left to that actor."""

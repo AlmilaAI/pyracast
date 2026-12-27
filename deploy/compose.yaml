@@ -141,7 +141,9 @@ services:
         mode: blocking
         cache-max-size: 10m
         cache-max-file: "5"
-    mem_limit: 512m
+    # Beside the 160 MB of its processes: two password checks (Argon2, 100 MB each), a release's mail
+    # check and a support shell (about 100 MB each).
+    mem_limit: 640m
     cpus: 1.0
     pids_limit: 100
     stop_grace_period: 100s
@@ -225,7 +227,7 @@ services:
     command: [pyracast, dispatch, --loop, --poll-seconds, "30", --heartbeat-file, /tmp/dispatcher-heartbeat]
     stop_grace_period: 660s
     mem_limit: 384m
-    cpus: 0.5
+    cpus: 1.0
     pids_limit: 100
     # 300 s is check_delivery_health's default lag.
     healthcheck:

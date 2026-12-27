@@ -464,6 +464,7 @@ class MarketAccount(models.Model):
     lease_token = models.UUIDField(null=True)
     lease_expires_at = models.DateTimeField(null=True)
     provider_pause_until = models.DateTimeField(null=True)
+    history_paused_until = models.DateTimeField(null=True)
     last_call = models.CharField(max_length=20, choices=MarketCall, blank=True, default="")
     last_call_status = models.CharField(max_length=12, blank=True, default="")
 

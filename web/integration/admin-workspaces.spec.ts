@@ -116,20 +116,13 @@ test("a platform administrator creates a workspace, adds a plant and manages mem
         .getByRole("region", { name: "Decision", exact: true })
         .getByRole("button", { name: "Approve plant", exact: true });
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(approve).toBeDisabled();
-    await expect(page.locator("#approve-hint")).toContainText(
-        "Record the licence or connection evidence",
-    );
-    await page.getByText("Record evidence", { exact: true }).click();
-    await page.getByLabel(/^Evidence type/).selectOption("epdk_licence");
-    await page
-        .getByLabel(/^Document or registry reference/)
-        .fill("EÜ/12345-6/09876");
-    await page
-        .getByRole("button", { name: "Save evidence", exact: true })
-        .click();
-    await expect(page.getByText("Evidence recorded.")).toBeVisible();
-    await expect(approve).toBeEnabled();
+    const reference = page.getByLabel(/^Document or registry reference/);
+    await expect(page.getByLabel(/^Evidence type/)).toHaveValue("epdk_licence");
+    await approve.click();
+    await expect(reference).toBeFocused();
+    await expect(
+        page.getByRole("link", { name: /satellite map/ }),
+    ).toHaveAttribute("href", /^https:\/\/www\.google\.com\/maps\//);
     await expect(
         page.getByText(
             "Fixed array direction is assumed. Declare the direction the panels face.",

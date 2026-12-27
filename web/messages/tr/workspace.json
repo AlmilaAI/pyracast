@@ -208,7 +208,6 @@
         "submittedRecord": "Gönderilen kayıt",
         "inReview": "Pyracast bilgilerinizi inceliyor; sonucu e-postayla bildireceğiz.",
         "inReviewReadonly": "Pyracast bilgilerinizi inceliyor.",
-        "forecastEmailAfterApproval": "Santral onaylanınca tahmin e-postası santrali ekleyen kişiye açılır.",
         "automaticMarketReadings": "Onaydan sonra Pyracast bu santralin üretimini piyasa sayacından kendisi okur.",
         "directionSupportAction": "Panellerinizin baktığı yönü Pyracast'e yazın: {contact}"
     },
@@ -520,7 +519,6 @@
         "noOutagesRecorded": "Kayıtlı kesinti yok.",
         "availablePanels": "Devrede kalan panel gücü: {value} {unit}",
         "editReport": "Kesintiyi düzenle",
-        "resolveOutage": "Kesintiyi sonlandır",
         "save": "Kaydet",
         "cancelOutage": "Kaydı iptal et",
         "enterTheOutageStart": "Kesintinin başlangıcını girin.",
@@ -992,6 +990,7 @@
     },
     "OpenLosses": {
         "heading": "Devam eden kesintiler",
+        "endedHeading": "Süresi dolan kesintiler",
         "stationsState": "{count, plural, one {{numbers} numaralı inverter istasyonu, {since} tarihinden beri devre dışı.} other {{numbers} numaralı inverter istasyonları, {since} tarihinden beri devre dışı.}}",
         "panelsState": "{since} tarihinden beri devredeki panel gücü {panels} olarak kayıtlı.",
         "stoppedState": "Kayıtlara göre santral {since} itibarıyla duruyor.",

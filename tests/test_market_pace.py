@@ -148,9 +148,32 @@ def html(status: int) -> Answer:
     return lambda _: httpx.Response(status, text="<html>Request rejected</html>")
 
 
+def allowance(remaining: int, reset: int, *, limit: str = "60;w=60") -> dict[str, str]:
+    return {
+        "RateLimit-Limit": limit,
+        "RateLimit-Remaining": str(remaining),
+        "RateLimit-Reset": str(reset),
+    }
+
+
+def published_with(headers: dict[str, str]) -> Answer:
+    def answer(request: httpx.Request) -> httpx.Response:
+        response = published(request)
+        response.headers.update(headers)
+        return response
+
+    return answer
+
+
 REFUSALS = [
     pytest.param(lambda _: httpx.Response(429, headers={"Retry-After": "120"}), 2, 0, id="429"),
     pytest.param(lambda _: httpx.Response(429), 15, 0, id="429-without-a-time"),
+    pytest.param(
+        lambda _: httpx.Response(429, headers=allowance(0, 600, limit="3600;w=3600")),
+        10,
+        0,
+        id="429-with-the-end-of-its-window",
+    ),
     pytest.param(html(403), 15, 1, id="403"),
     pytest.param(html(200), 15, 1, id="html"),
     pytest.param(html(302), 15, 1, id="redirect"),
@@ -187,6 +210,73 @@ def test_a_refusal_stops_every_request_and_loses_no_piece(
     assert len(source.sizes) == 1
     assert source.ask(waiting, pause()).status == "completed"
     assert source.ask(refused, AT + HOUR).status == "completed"
+
+
+def history_pause() -> datetime | None:
+    return MarketAccount.objects.get().history_paused_until
+
+
+def test_the_last_calls_of_the_minute_are_left_to_live_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = Source(monkeypatch, published_with(allowance(9, 40)))
+    first, past = days(2)
+
+    assert source.ask(first).status == "completed"
+
+    live = reading(AT.date() - timedelta(days=1), background=False)
+    paused = history_pause()
+    assert paused is not None
+    assert timedelta(seconds=41) <= paused - AT < timedelta(seconds=45)
+    assert MarketAccount.objects.get().provider_pause_until is None
+    within = paused - timedelta(seconds=1)
+    assert reserve(within, METER, background_meter_id=past.pk) is None
+    assert source.ask(past, within).attempts == 0
+    assert source.ask(live, within).status == "completed"
+    resumed = history_pause()
+    assert resumed is not None
+    assert reserve(resumed, METER, background_meter_id=past.pk) == (METER, past.pk)
+
+
+def test_a_spent_minute_costs_only_its_own_rest_however_often_it_comes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = Source(monkeypatch, published_with(allowance(0, 20)))
+    for minute, piece in enumerate(days(6)):
+        asked = AT + minute * MINUTE
+        assert source.ask(piece, asked).status == "completed"
+        paused = history_pause()
+        assert paused is not None
+        assert paused - asked < timedelta(seconds=25)
+
+
+@pytest.mark.parametrize(
+    ("headers", "seconds"),
+    [
+        pytest.param({}, None, id="nothing-stated"),
+        pytest.param(allowance(10, 40), None, id="enough-left"),
+        pytest.param(allowance(1, 40, limit="6;w=60"), None, id="small-limit-enough-left"),
+        pytest.param(allowance(0, 40, limit="6;w=60"), 41, id="small-limit-spent"),
+        pytest.param(allowance(0, 0), 1, id="window-ends-now"),
+        pytest.param(allowance(0, 61), None, id="longer-than-the-window"),
+        pytest.param(allowance(-1, 40), None, id="unreadable"),
+        pytest.param(allowance(0, 40, limit="60"), None, id="no-window"),
+        pytest.param({"RateLimit-Remaining": "0"}, None, id="incomplete"),
+    ],
+)
+def test_only_a_stated_and_nearly_spent_allowance_pauses_history(
+    monkeypatch: pytest.MonkeyPatch, headers: dict[str, str], seconds: int | None
+) -> None:
+    source = Source(monkeypatch, published_with(headers))
+
+    assert source.ask(days(1)[0]).status == "completed"
+
+    paused = history_pause()
+    if seconds is None:
+        assert paused is None
+    else:
+        assert paused is not None
+        assert timedelta(0) <= paused - AT - timedelta(seconds=seconds) < timedelta(seconds=4)
 
 
 def test_a_refusal_holds_although_the_worker_dies_right_after_the_answer(

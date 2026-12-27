@@ -4,8 +4,11 @@ import os
 import subprocess
 import sys
 from collections.abc import Iterator
+from importlib.util import resolve_name
 from pathlib import Path
 from sys import stdlib_module_names
+
+import pytest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "src" / "pyracast"
 
@@ -106,14 +109,28 @@ BACK_EDGES: dict[tuple[str, str], str] = {
     ("plants.production", "metering.models"): "plant analytics read metering and incidents",
 }
 
-# Each entry is a function-level pyracast import that breaks a cycle, with its reason.
-FUNCTION_IMPORTS: dict[tuple[str, str], str] = {
+# Each entry is a pyracast import deferred by a function or lazy syntax, with its reason.
+DEFERRED_IMPORTS: dict[tuple[str, str], str] = {
     (
         "accounts.operations",
         "notifications.recipients",
     ): "member removal and administrator change call notifications explicitly",
     ("metering.jobs", "plants.stop_checks"): "breaks an import cycle",
     ("metering.operations", "metering.scheduler"): "breaks an import cycle",
+    (
+        "method_forecasts.weather_feeds",
+        "method_forecasts.weather_extension_discovery",
+    ): "breaks the cycle through background_admission, which imports weather_feeds",
+    ("openmeteo.access", "openmeteo.client"): "breaks the cycle with client, which imports Access",
+    ("outreach.offer_mail", "outreach.offer_pdf"): "keeps the PDF library out of the workers",
+    (
+        "platform_admin.outreach_forms",
+        "outreach.offer_pdf",
+    ): "keeps the PDF library out of start-up",
+    (
+        "platform_admin.outreach_offer_forms",
+        "outreach.offer_pdf",
+    ): "keeps the PDF library out of start-up",
     ("plants.operations", "metering.models"): "plant configuration schedules metering",
     ("plants.operations", "metering.scheduler"): "plant configuration schedules metering",
     ("trash", "change_requests.models"): "a purge removes change requests",
@@ -139,6 +156,15 @@ def _rank(module: str) -> int:
     return next(index for index, names in enumerate(LAYERS) if _layer(module) in names)
 
 
+def _parse_module(path: Path, package: str) -> ast.Module:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level:
+            node.module = resolve_name("." * node.level + (node.module or ""), package)
+            node.level = 0
+    return tree
+
+
 def _modules() -> Iterator[tuple[str, ast.Module]]:
     for path in sorted(PACKAGE.rglob("*.py")):
         relative = path.relative_to(PACKAGE).with_suffix("")
@@ -146,35 +172,39 @@ def _modules() -> Iterator[tuple[str, ast.Module]]:
             continue
         parts = relative.parts[:-1] if relative.name == "__init__" else relative.parts
         if parts:
-            yield ".".join(parts), ast.parse(path.read_text(encoding="utf-8"))
+            package = ".".join(("pyracast", *relative.parent.parts))
+            yield ".".join(parts), _parse_module(path, package)
 
 
 def _names(node: ast.Import | ast.ImportFrom) -> list[str]:
     if isinstance(node, ast.Import):
         return [alias.name for alias in node.names]
+    assert node.level == 0
     # Each name may be a submodule; _internal trims it to the longest module that exists.
     return [f"{node.module}.{alias.name}" for alias in node.names]
 
 
 def _imports(tree: ast.Module) -> Iterator[tuple[str, bool]]:
-    def walk(node: ast.AST, nested: bool) -> Iterator[tuple[str, bool]]:
+    def walk(node: ast.AST, deferred: bool) -> Iterator[tuple[str, bool]]:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.If) and ast.unparse(child.test) == "TYPE_CHECKING":
                 continue
             if isinstance(child, ast.Import | ast.ImportFrom):
-                yield from ((name, nested) for name in _names(child))
-            yield from walk(child, nested or isinstance(child, ast.FunctionDef))
+                yield from ((name, deferred or bool(child.is_lazy)) for name in _names(child))
+            yield from walk(
+                child, deferred or isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef)
+            )
 
     return walk(tree, False)
 
 
 def _internal(tree: ast.Module, modules: set[str]) -> Iterator[tuple[str, bool]]:
-    for name, nested in _imports(tree):
+    for name, deferred in _imports(tree):
         if name.startswith("pyracast."):
             parts = name.removeprefix("pyracast.").split(".")
             while len(parts) > 1 and ".".join(parts) not in modules:
                 parts.pop()
-            yield ".".join(parts), nested
+            yield ".".join(parts), deferred
 
 
 def back_edges() -> set[tuple[str, str]]:
@@ -182,18 +212,18 @@ def back_edges() -> set[tuple[str, str]]:
     return {
         (module, imported)
         for module, tree in modules.items()
-        for imported, _nested in _internal(tree, set(modules))
+        for imported, _deferred in _internal(tree, set(modules))
         if _rank(module) < _rank(imported)
     }
 
 
-def function_imports() -> set[tuple[str, str]]:
+def deferred_imports() -> set[tuple[str, str]]:
     modules = dict(_modules())
     return {
         (module, imported)
         for module, tree in modules.items()
-        for imported, nested in _internal(tree, set(modules))
-        if nested
+        for imported, deferred in _internal(tree, set(modules))
+        if deferred
     }
 
 
@@ -202,15 +232,43 @@ def framework_imports_in_pure_modules() -> set[tuple[str, str]]:
         (module, name)
         for module, tree in _modules()
         if _layer(module) in PURE
-        for name, _nested in _imports(tree)
+        for name, _deferred in _imports(tree)
         if name.split(".")[0] in FRAMEWORKS
     }
 
 
 def test_a_module_imported_from_its_package_keeps_its_own_layer() -> None:
     tree = ast.parse("from pyracast.plants import views\nfrom pyracast import errors\n")
-    imported = {name for name, _nested in _internal(tree, {"plants", "plants.views"})}
+    imported = {name for name, _deferred in _internal(tree, {"plants", "plants.views"})}
     assert imported == {"plants.views", "errors"}
+
+
+def test_relative_imports_report_upward_edges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(f"{__name__}.PACKAGE", tmp_path)
+    plants = tmp_path / "plants"
+    plants.mkdir()
+    (plants / "__init__.py").write_text("from . import views\n", encoding="utf-8")
+    (plants / "views.py").touch()
+    (plants / "report.py").write_text("from .. import method_forecasts\n", encoding="utf-8")
+    (tmp_path / "method_forecasts.py").touch()
+    assert back_edges() == {
+        ("plants", "plants.views"),
+        ("plants.report", "method_forecasts"),
+    }
+
+
+def test_lazy_imports_are_reported_as_deferred(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(f"{__name__}.PACKAGE", tmp_path)
+    (tmp_path / "accounts.py").touch()
+    (tmp_path / "regions.py").touch()
+    (tmp_path / "plants.py").write_text(
+        "lazy import pyracast.accounts\nlazy from pyracast import regions\n", encoding="utf-8"
+    )
+    assert deferred_imports() == {("plants", "accounts"), ("plants", "regions")}
 
 
 def test_every_module_belongs_to_a_layer() -> None:
@@ -222,8 +280,8 @@ def test_imports_follow_the_layer_order_except_listed_back_edges() -> None:
     assert back_edges() == set(BACK_EDGES)
 
 
-def test_function_level_imports_are_only_the_listed_cycle_breakers() -> None:
-    assert function_imports() == set(FUNCTION_IMPORTS)
+def test_only_listed_imports_are_deferred() -> None:
+    assert deferred_imports() == set(DEFERRED_IMPORTS)
 
 
 def test_pure_modules_import_no_framework() -> None:
@@ -255,10 +313,7 @@ def test_hosted_inputs_do_not_enter_customer_paths() -> None:
     scripts = PACKAGE.parents[1] / "scripts"
     trees = [
         *modules.items(),
-        *(
-            (path.stem, ast.parse(path.read_text(encoding="utf-8")))
-            for path in scripts.glob("*.py")
-        ),
+        *((path.stem, _parse_module(path, scripts.name)) for path in scripts.glob("*.py")),
     ]
     for source, tree in trees:
         for target, _ in _internal(tree, set(modules)):
@@ -277,31 +332,11 @@ def test_hosted_inputs_do_not_enter_customer_paths() -> None:
                 }
 
 
-def _relative_imports(source: str, tree: ast.Module, *, is_package: bool) -> Iterator[str]:
-    parts = source.split(".")
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.level:
-            parents = parts[: len(parts) - node.level + is_package]
-            module = [node.module] if node.module else []
-            for alias in node.names:
-                yield ".".join(("pyracast", *parents, *module, alias.name))
-
-
 def _importers(modules: dict[str, ast.Module]) -> dict[str, set[str]]:
-    """Who imports each module, relative imports included."""
     importers: dict[str, set[str]] = {name: set() for name in modules}
     for source, tree in modules.items():
-        is_package = any(name.startswith(f"{source}.") for name in modules)
-        relative = ast.Module(
-            [
-                ast.Import([ast.alias(name)])
-                for name in _relative_imports(source, tree, is_package=is_package)
-            ],
-            [],
-        )
-        for imports in (tree, relative):
-            for target, _ in _internal(imports, set(modules)):
-                importers.setdefault(target, set()).add(source)
+        for target, _ in _internal(tree, set(modules)):
+            importers.setdefault(target, set()).add(source)
     return importers
 
 

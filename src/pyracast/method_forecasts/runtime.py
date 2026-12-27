@@ -496,7 +496,7 @@ def _take_lease(
     )
 
 
-def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek | None:
+def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek | None:  # noqa: C901
     with transaction.atomic():
         job = scope.lock()
         now = timezone.now()

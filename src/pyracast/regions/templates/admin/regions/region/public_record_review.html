@@ -63,12 +63,8 @@
         <p class="row-meta">{% translate "Pending replacement (not part of this approval)" %} · {{ pending.code }} · {{ pending.state }}{% if pending.registered_name and pending.registered_name not in pending.state %} · {{ pending.registered_name }}{% endif %}</p>
       {% endif %}
     {% endwith %}
-    <form method="post" class="form-actions">
-      {% csrf_token %}
-      {% for field in action_form.hidden_fields %}{{ field }}{% endfor %}
-      <button type="submit" name="action" value="approve" class="btn btn--primary"{% if not can_approve %} disabled{% endif %}{% if approval_descriptions %} aria-describedby="{{ approval_descriptions }}"{% endif %}>{% if public_record.verdict == "differs" %}{% translate "Approve despite the differences" %}{% else %}{% translate "Approve" %}{% endif %}</button>
-    </form>
-    {% if approval_refusal %}<p class="row-meta" id="approve-hint">{{ approval_refusal }}</p>{% endif %}
+    {% if public_record.verdict == "differs" %}{% translate "Approve despite the differences" as button %}{% else %}{% translate "Approve" as button %}{% endif %}
+    {% include "admin/regions/region/approval_form.html" %}
     {% if region.status == "pending" %}
       <details class="disclosure">
         <summary>{% translate "Reject this plant" %}</summary>

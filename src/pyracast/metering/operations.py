@@ -585,7 +585,7 @@ def evidence_head(connection: EpiasConnection | None) -> MeterEvidenceHead:
     return MeterEvidenceHead(revision, latest, hold_id)
 
 
-def plan_connection_write(
+def plan_connection_write(  # noqa: C901
     connection: EpiasConnection | None,
     meter: VerifiedMeter,
     *,

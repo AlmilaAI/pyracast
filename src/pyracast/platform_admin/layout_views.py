@@ -50,7 +50,7 @@ def _parse_draft_float(raw: str) -> float | None:
     return value if isfinite(value) else None
 
 
-def _draft_not_forecast_yet(
+def _draft_not_forecast_yet(  # noqa: C901
     data: QueryDict,
     all_rows: tuple[Row, ...],
     target: Row,

@@ -1486,7 +1486,7 @@ def assess_single_call(
     return next(iter(assessment.due), None)
 
 
-def assess_plant_calls(
+def assess_plant_calls(  # noqa: C901
     plant: Plant,
     now: datetime,
     *,

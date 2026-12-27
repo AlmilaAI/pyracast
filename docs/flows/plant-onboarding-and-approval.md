@@ -50,14 +50,17 @@ console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/pyrac
 - A live connection takes precedence; approval leaves open EIC proposals untouched.
 - A licence-and-sales declaration needs documentary evidence, a live market connection or (for first
   approval) an unrestricted local match even before confirmation; pending reconnection alone is
-  insufficient. Same-code use elsewhere does not block approval; if another active non-internal workspace
+  insufficient. Without any of them the approval asks for the checked document's kind and number and stores
+  it with the approval or not at all. Same-code use elsewhere does not block approval; if another active non-internal workspace
   holds the code, the console flags the list and warns on the review page that both keep separate plants and
   neither sees the other's, without ever naming that firm to the asking firm.
+- The approval names the workspace's verified administrator, whom the decision mail reaches, not the last
+  submitter, who may be the operator; the location opens a satellite map.
 - The approver checks panel direction and inverter AC (without which partial outages do not lower noon
   forecasts on a new plant). Approval needs a declared plant; reject and suspend need a customer-visible
   reason. Each decision mails workspace administrators; repeated decisions record and mail nothing.
 - Approval forms identify connected meters or qualifying proposals by code, registered name and IDs;
   pending replacements appear separately. Workspace administrators confirm one unrestricted real-time match
   with at most one settlement result; local evidence, versions, receipts and private IDs pin consent across
-  refreshes and live switches. Plant review displays Licence and sales warnings and lets operators record
-  documentary evidence or correct unlicensed grid levels.
+  refreshes and live switches. Plant review displays Licence and sales warnings and lets operators correct
+  unlicensed grid levels and, on approved plants, record further documentary evidence.

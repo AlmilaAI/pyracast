@@ -5,7 +5,11 @@ import { plantDay } from "@/lib/format/time";
 import { ExportDownload } from "@/ui/export-download";
 import type { TomorrowReads } from "./tomorrow";
 import type { RunningSite } from "./tomorrow-sheet";
-import { isRecomputing, tomorrowReadState } from "./tomorrow-state";
+import {
+    hasPreviousForecast,
+    isRecomputing,
+    tomorrowReadState,
+} from "./tomorrow-state";
 
 // A suspended plant still produces, so its column stays and says that no forecast covers it.
 const isRunning = (site: Site): site is RunningSite =>
@@ -37,6 +41,9 @@ export function TomorrowFile({
         ({ data }) => data && dayTotal(data).kind !== "none",
     );
     if (!first || !others.length || (!waiting && !anyForecast)) return null;
+    const previous = reads.filter((read) =>
+        hasPreviousForecast(read, stalled),
+    ).length;
     // Taken with the figures: a press just after midnight still saves the day the list shows.
     const date = plantDay(first.timezone, 1);
     return (
@@ -66,6 +73,11 @@ export function TomorrowFile({
             </div>
             {recomputing && (
                 <p className="fine">{forecast("downloadWaitsForUpdate")}</p>
+            )}
+            {!waiting && previous > 0 && (
+                <p className="fine">
+                    {t("tomorrowFileHasPrevious", { count: previous })}
+                </p>
             )}
         </div>
     );

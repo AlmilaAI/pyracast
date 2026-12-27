@@ -179,9 +179,9 @@ test("a planned outage is changed and cancelled in one step each", async ({
     await signIn(page);
     const server = await serveOutageWrites(page, answers(), [plannedOutage]);
     await openPlant(page, "Outages");
-    await expect(page.getByRole("button", { name: "End outage" })).toHaveCount(
-        0,
-    );
+    await expect(
+        page.getByRole("button", { name: "Production resumed" }),
+    ).toHaveCount(0);
     await page
         .getByRole("button", { name: "Edit outage", exact: true })
         .click();
@@ -297,7 +297,7 @@ test("a planned outage that has begun is ended like any other", async ({
     await openPlant(page, "Outages");
     await expect(page.getByText("Ongoing", { exact: true })).toBeVisible();
     await expect(
-        page.getByRole("button", { name: "End outage", exact: true }),
+        page.getByRole("button", { name: "Production resumed", exact: true }),
     ).toBeVisible();
 });
 
