@@ -189,8 +189,6 @@ def test_a_running_job_ends_early_or_later_by_its_last_day(
 ) -> None:
     row = job(plant_day, TODAY, TODAY + 3 * DAY, 3)
     monkeypatch.setattr(timezone, "now", lambda: ELEVEN + DAY)
-    assert resolve(plant_day, row, TOMORROW).json()["code"] == "incident_closed"
-
     until_today = edit(plant_day, row, ends_at=midnight(TOMORROW + DAY).isoformat())
     assert (until_today.status_code, until_today.json()["status"]) == (200, "active")
     row.refresh_from_db()
@@ -202,6 +200,24 @@ def test_a_running_job_ends_early_or_later_by_its_last_day(
     assert stations_out(plant_day, TODAY) == {3}
     assert stations_out(plant_day, TOMORROW) == set()
     assert asked(plant_day, monkeypatch, ELEVEN + DAY) is None
+
+
+def test_stations_back_before_their_stated_end_are_reported_by_day(
+    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = out(plant_day, TODAY, 3, 4, ends_at=midnight(TODAY + 5 * DAY))
+    monkeypatch.setattr(timezone, "now", lambda: ELEVEN + DAY)
+
+    assert resolve(plant_day, row, DAY_AFTER, stations_back=[3]).status_code == 200
+    row.refresh_from_db()
+    assert (row.stations_out, row.ends_at) == ([4], midnight(TODAY + 5 * DAY))
+    answered = resolve(plant_day, row, DAY_AFTER)
+
+    assert (answered.status_code, answered.json()["status"]) == (200, "active")
+    assert stations_out(plant_day, TOMORROW) == {3, 4}
+    assert stations_out(plant_day, DAY_AFTER) == set()
+    assert plant_day.read("outages", scope="open_loss")["results"] == []
+    assert open_loss_prompts_known_at(plant_day.plant.pk, ELEVEN + 2 * DAY, ZONE) == ()
 
 
 def test_a_full_stop_planned_for_tomorrow_becomes_a_job_on_some_stations(
@@ -220,17 +236,16 @@ def test_a_full_stop_planned_for_tomorrow_becomes_a_job_on_some_stations(
     ("values", "field"),
     [
         ({"ends_at": None}, "ends_at"),
-        ({"ends_at": midnight(TODAY + 16 * DAY)}, "ends_at"),
-        ({"starts_at": midnight(TOMORROW) + 10 * timedelta(hours=1)}, "starts_at"),
-        ({"ends_at": midnight(TOMORROW) + 15 * timedelta(hours=1)}, "ends_at"),
         (
-            {"effect": "reduced_capacity", "stations_out": [], "available_dc_mw": 90.0},
+            {"starts_at": midnight(TODAY + 16 * DAY), "ends_at": midnight(TODAY + 17 * DAY)},
             "starts_at",
         ),
+        ({"starts_at": midnight(TOMORROW) + 10 * timedelta(hours=1)}, "starts_at"),
+        ({"ends_at": midnight(TOMORROW) + 15 * timedelta(hours=1)}, "ends_at"),
     ],
-    ids=["no end", "beyond 14 days", "start hour", "end hour", "panels"],
+    ids=["no end", "beyond 14 days", "start hour", "end hour"],
 )
-def test_a_job_covers_whole_days_within_the_next_fourteen(
+def test_a_job_covers_whole_days_and_begins_within_the_next_fourteen(
     plant_day: SeriesReads, values: dict[str, Any], field: str
 ) -> None:
     with pytest.raises(DomainError) as refused:
@@ -254,7 +269,7 @@ def test_a_job_that_may_have_run_over_is_asked_about_once_and_reopened(
         "say\u0131l\u0131yor. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?"
     ) in text
     [listed] = plant_day.read("outages")["results"]
-    assert (listed["status"], listed["expected_return_on"]) == ("resolved", None)
+    assert listed["status"] == "resolved"
 
     answered = answer_not_yet(plant_day, row)
 
@@ -387,6 +402,7 @@ def test_more_ended_jobs_take_no_more_queries(
         return len(captured)
 
     job(plant_day, TOMORROW, TOMORROW, 1)
+    job(plant_day, TOMORROW, DAY_AFTER, 11)
     queries()  # The first request of a session asks more.
     one = queries()
     for station in range(2, 6):
@@ -419,7 +435,9 @@ def test_a_stop_ended_at_midnight_and_a_reported_return_are_not_asked_about(
     assert answer_not_yet(plant_day, stop).json()["code"] == "incident_closed"
 
     monkeypatch.setattr(timezone, "now", lambda: ELEVEN + DAY)
-    back_tomorrow = out(plant_day, TODAY, 3, ends_at=midnight(TODAY + 2 * DAY))
+    back_tomorrow = out(plant_day, TODAY, 3)
+    assert resolve(plant_day, back_tomorrow, DAY_AFTER).status_code == 200
+    back_tomorrow.refresh_from_db()
     monkeypatch.setattr(timezone, "now", lambda: morning)
     assert open_loss_prompts_known_at(plant_day.plant.pk, morning, ZONE) == ()
     assert answer_not_yet(plant_day, back_tomorrow).json()["code"] == "incident_closed"
@@ -525,7 +543,9 @@ def test_forecast_lists_the_ended_records_that_the_mail_asks_about(
         starts_at=ELEVEN - 2 * HOUR,
         ends_at=midnight(TOMORROW),
     )
-    person_ended = out(plant_day, TODAY - DAY, 7, ends_at=midnight(TOMORROW))
+    person_ended = out(plant_day, TODAY - DAY, 7)
+    assert resolve(plant_day, person_ended, TOMORROW).status_code == 200
+    estimated = out(plant_day, TODAY, 8, ends_at=midnight(TOMORROW))
 
     morning = ELEVEN + DAY
     monkeypatch.setattr(timezone, "now", lambda: morning)
@@ -536,9 +556,15 @@ def test_forecast_lists_the_ended_records_that_the_mail_asks_about(
     assert {(row["id"], row["open_loss_question"]) for row in scoped} == {
         (station_job.pk, "ran_over"),
         (reported_stop.pk, "ran_over"),
+        (estimated.pk, "ran_over"),
     }
     assert person_ended.pk not in {row["id"] for row in scoped}
-    assert {row["id"] for row in listed_all} == {station_job.pk, reported_stop.pk, person_ended.pk}
+    assert {row["id"] for row in listed_all} == {
+        station_job.pk,
+        reported_stop.pk,
+        person_ended.pk,
+        estimated.pk,
+    }
     assert sorted(row["open_loss_question"] for row in scoped) == sorted(
         prompt.question for prompt in mailed
     )

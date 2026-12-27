@@ -8,9 +8,7 @@ import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.core import mail
-from django.db import connection
 from django.test import Client
-from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
@@ -149,14 +147,24 @@ def test_the_next_morning_asks_once_whether_the_plant_runs_and_silence_leaves_it
     assert asked(plant_day, monkeypatch, NEXT_MORNING + DAY) == []
 
 
-def test_the_question_about_an_ended_stop_reads_no_answers(plant_day: SeriesReads) -> None:
-    stop(plant_day, TRIPPED, TONIGHT)
+def test_a_person_confirms_that_the_plant_runs_as_stated(
+    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    row = stop(plant_day, TRIPPED, NEXT_MORNING - 2 * HOUR)
+    assert asked(plant_day, monkeypatch, NEXT_MORNING - 3 * HOUR) == []
+    assert asked(plant_day, monkeypatch, NEXT_MORNING) == ["ran_over"]
+    assert "26 Aral\u0131k 2026 09:00" in mail_text(plant_day, NEXT_MORNING).replace("\n", " ")
 
-    with CaptureQueriesContext(connection) as queries:
-        prompts = open_loss_prompts_known_at(plant_day.plant.pk, NEXT_MORNING, ZONE)
+    confirmed = plant_day.client.post(
+        plant_day.path(f"outages/{row.pk}/resolve"),
+        {"expected_revision": 1, "ends_at": (NEXT_MORNING - 2 * HOUR).isoformat()},
+        content_type="application/json",
+    )
 
-    assert [prompt.question for prompt in prompts] == ["ran_over"]
-    assert not any("openlossanswer" in query["sql"] for query in queries)
+    assert confirmed.status_code == 200, confirmed.json()
+    assert asked(plant_day, monkeypatch, NEXT_MORNING) == []
+    row.refresh_from_db()
+    assert (row.revision, row.ends_at) == (1, NEXT_MORNING - 2 * HOUR)
 
 
 def test_still_stopped_opens_the_record_again(

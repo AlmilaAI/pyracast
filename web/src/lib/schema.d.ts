@@ -1628,8 +1628,6 @@ export interface components {
             eic: string | null;
             uevcb: string | null;
             rows: components["schemas"]["DbpCapacityRowOutput"][];
-            /** Format: date */
-            return_on: string | null;
         };
         /**
          * @description * `MWp` - MWp
@@ -2150,8 +2148,6 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
-            /** Format: date */
-            expected_return_on?: string | null;
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
             /** Format: double */
@@ -2197,8 +2193,6 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
-            /** Format: date */
-            expected_return_on?: string | null;
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
             /** Format: double */
@@ -2219,8 +2213,6 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
-            /** Format: date */
-            expected_return_on?: string | null;
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
             /** Format: double */
@@ -2256,8 +2248,6 @@ export interface components {
             readonly ends_at: string | null;
             readonly planned: boolean;
             readonly ended_from_production: boolean;
-            /** Format: date */
-            readonly expected_return_on: string | null;
             readonly effect: components["schemas"]["OutageEffectEnum"];
             readonly stations_out: number[];
             /** Format: double */
@@ -2283,6 +2273,8 @@ export interface components {
             /** Format: date */
             readonly open_loss_confirmed_on: string | null;
             readonly open_loss_stations_back: number[];
+            /** Format: date-time */
+            readonly open_loss_reopened_from: string | null;
             open_loss_contradiction?:
                 components["schemas"]["OpenLossContradictionOutput"] | null;
             dbp_notice?: components["schemas"]["DbpNoticeOutput"] | null;
@@ -2299,8 +2291,6 @@ export interface components {
             readonly ends_at: string | null;
             readonly planned: boolean;
             readonly ended_from_production: boolean;
-            /** Format: date */
-            readonly expected_return_on: string | null;
             readonly effect: components["schemas"]["OutageEffectEnum"];
             readonly stations_out: number[];
             /** Format: double */
@@ -2370,8 +2360,6 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
-            /** Format: date */
-            expected_return_on?: string | null;
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
             /** Format: double */
@@ -2806,13 +2794,13 @@ export interface components {
         };
         /**
          * @description * `still_so` - Still so
-         *     * `expected_return` - Expected return
          *     * `ran_over` - Ran over
+         *     * `reopened` - Reopened by the meter
          *     * `meter_contradiction` - Meter contradicts outage
          * @enum {string}
          */
         OpenLossQuestionKindEnum:
-            "still_so" | "expected_return" | "ran_over" | "meter_contradiction";
+            "still_so" | "ran_over" | "reopened" | "meter_contradiction";
         OutageCandidate: {
             readonly id: number;
             readonly revision: number;
@@ -2851,8 +2839,6 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at?: string | null;
-            /** Format: date */
-            expected_return_on?: string | null;
             effect: components["schemas"]["OutageEffectEnum"];
             stations_out?: number[];
             /** Format: double */
@@ -4739,8 +4725,6 @@ export interface components {
             readonly ends_at: string | null;
             readonly planned: boolean;
             readonly ended_from_production: boolean;
-            /** Format: date */
-            readonly expected_return_on: string | null;
             readonly effect: components["schemas"]["OutageEffectEnum"];
             readonly stations_out: number[];
             /** Format: double */
@@ -4766,6 +4750,8 @@ export interface components {
             /** Format: date */
             readonly open_loss_confirmed_on: string | null;
             readonly open_loss_stations_back: number[];
+            /** Format: date-time */
+            readonly open_loss_reopened_from: string | null;
             open_loss_contradiction?:
                 components["schemas"]["OpenLossContradictionOutput"] | null;
             dbp_notice?: components["schemas"]["DbpNoticeOutput"] | null;

@@ -924,7 +924,7 @@ def _prompt_key(item: Mapping[str, Any]) -> tuple[object, ...]:
         None if panels is None else float(panels),
         item["stations_out_count"],
         tuple(item.get("stations_out") or ()),
-        item.get("expected_return_on"),
+        item.get("stated_end"),
         contradiction_key,
     )
 

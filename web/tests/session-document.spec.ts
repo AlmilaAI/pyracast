@@ -1,3 +1,4 @@
+import { effectChoice, endChoice, writeTitle } from "./support/plant-screens";
 import { expect, test, type Page } from "./support/test";
 import {
     answer,
@@ -392,12 +393,10 @@ test("an action still running when another user's session arrives sends nothing 
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
-    await page.getByLabel("Effect").selectOption({ label: "Full outage" });
-    await page
-        .getByRole("radio", { name: "Yes, the end is not known" })
-        .check();
-    await page.getByLabel("Type", { exact: true }).selectOption("inverter");
-    await page.getByLabel("Title").fill("Inverter disconnected");
+    await effectChoice(page, "plant_stopped").check();
+    await endChoice(page, "unknown").check();
+    await page.getByLabel("Reason", { exact: true }).selectOption("inverter");
+    await writeTitle(page, "Inverter disconnected");
     await page.getByLabel("Start", { exact: true }).fill("2026-11-11T09:00");
     await markDocument(page);
     const outstanding = await outstandingAnswers(page);

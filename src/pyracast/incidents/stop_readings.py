@@ -3,6 +3,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 from pyracast.local_time import local_day_bounds
@@ -64,6 +65,30 @@ def read_stop(hours: Iterable[DaylightHour], stated_at: datetime) -> StopReading
             return StopReading(resumed_at=previous.starts_at)
         previous = hour
     return StopReading(standing_at=standing_at)
+
+
+@dataclass(frozen=True, slots=True)
+class AfterEnd:
+    """What the readings right after a stated end say: the plant ran, or it went on standing."""
+
+    stood: bool
+    resumed_at: datetime | None = None
+
+
+def read_after_end(hours: Iterable[DaylightHour]) -> AfterEnd | None:
+    """None while the first hours that decide it are missing; a gap proves nothing."""
+    following = list(hours)
+    for hour, next_hour in pairwise(following):
+        if Output.UNKNOWN in (hour.output, next_hour.output):
+            return None
+        if next_hour.starts_at - hour.starts_at != _HOUR:
+            continue
+        if hour.stands_still_with(next_hour):
+            later = read_stop(following, stated_at=following[0].starts_at)
+            return AfterEnd(stood=True, resumed_at=later.resumed_at)
+        if hour.output is next_hour.output is Output.PRODUCING:
+            return AfterEnd(stood=False)
+    return None
 
 
 def daylight_hours(

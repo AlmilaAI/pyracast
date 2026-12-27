@@ -1,4 +1,9 @@
-import { serveImport } from "./support/plant-screens";
+import {
+    effectChoice,
+    endChoice,
+    serveImport,
+    writeTitle,
+} from "./support/plant-screens";
 import type { components } from "../src/lib/schema";
 import { errorBody } from "./support/errors";
 import { forecastIssue } from "./support/forecast-series";
@@ -871,10 +876,9 @@ for (const { language, width, height } of MATRIX) {
                 name: tr ? "Kesinti bildir" : "Report outage",
             })
             .click();
-        await page.getByLabel(tr ? "Başlık" : "Title").fill("String trip");
-        await page
-            .getByLabel(tr ? "Etki" : "Effect")
-            .selectOption("reduced_capacity");
+        await effectChoice(page, "reduced_capacity").check();
+        await endChoice(page, "unknown").check();
+        await writeTitle(page, "String trip");
         await expect(
             page.getByText(tr ? "Kurulu: 800 kWp" : "Installed: 800 kWp", {
                 exact: true,

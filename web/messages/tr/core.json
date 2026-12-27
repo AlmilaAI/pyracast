@@ -334,7 +334,7 @@
             "actual_kwh": "Gerçekleşen (kWh)",
             "status": "Durum",
             "source": "Kaynak",
-            "type": "Tür",
+            "type": "Neden",
             "title": "Başlık",
             "effect": "Etki",
             "stations_out": "Devre dışı istasyonlar",

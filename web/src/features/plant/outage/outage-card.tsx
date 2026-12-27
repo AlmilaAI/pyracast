@@ -11,12 +11,12 @@ import { usePlantUnits } from "@/ui/plant-units";
 import { Notice } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useOutageTitle } from "./outage-title";
-import { endsAhead, plannedDays } from "@/lib/outage-days";
+import { endsAhead, lastDayOf } from "@/lib/outage-days";
 import { isPartial } from "@/lib/outages";
 import type { Outage, OutageChange, OutageRow, Workflow } from "./model";
 import {
-    OutageTimeField,
-    plantInstant,
+    pastInstant,
+    PastTimeField,
     startOfCurrentMinute,
 } from "./outage-time";
 import styles from "./outage-editor.module.css";
@@ -48,10 +48,14 @@ function OutagePeriod({
     const lines = [];
     // The heading of a record without a title names its kind.
     if (outage.title) lines.push(label("IncidentKind", outage.kind));
-    if (status !== "cancelled" && endsAhead(outage, timezone)) {
-        const { first, last } = plannedDays(outage, timezone);
-        lines.push(t("firstDayLine", { day: format.day(first) }));
-        lines.push(t("lastDayLine", { day: format.day(last) }));
+    if (ends_at && endsAhead(outage, timezone)) {
+        const last = lastDayOf(ends_at, timezone);
+        lines.push(
+            t(status === "active" ? "sinceLine" : "firstDayLine", {
+                day: format.date(starts_at, timezone),
+            }),
+            t("lastDayLine", { day: format.day(last) }),
+        );
     } else if (isPartial(outage.effect)) {
         const day = format.date(starts_at, timezone);
         lines.push(
@@ -168,7 +172,6 @@ export function OutageCard({
 }) {
     const { timezone, controls } = form;
     const t = useTranslations("Outages");
-    const format = useFormat();
     const title = useOutageTitle()(outage);
     const lossSlotRef = useCallback(
         (node: HTMLDivElement | null) => {
@@ -196,15 +199,6 @@ export function OutageCard({
             </div>
             <OutagePeriod outage={outage} timezone={timezone} />
             <OutageEffect outage={outage} />
-            {outage.status === "active" &&
-                isPartial(outage.effect) &&
-                outage.expected_return_on && (
-                    <p>
-                        {t("expectedBackOnLine", {
-                            day: format.day(outage.expected_return_on),
-                        })}
-                    </p>
-                )}
             {outage.notes && <p>{outage.notes}</p>}
             <LossRecord outage={outage} timezone={timezone} />
             {outage.dbp_notice && <DbpNoticeNote outage={outage} />}
@@ -305,7 +299,7 @@ function ResolveOutageForm({
     const partial = isPartial(outage.effect);
     const changeOf = (data: FormData): OutageChange => {
         if (partial) return partialReturn(data, outage, timezone, losses);
-        const ends = plantInstant(data, "ends_at", timezone, t);
+        const ends = pastInstant(data, timezone, t);
         if (!ends) throw new DisplayError(t("chooseEndTime"));
         if (Date.parse(ends) <= Date.parse(outage.starts_at))
             throw new DisplayError(t("resolutionAfterStart"));
@@ -333,12 +327,10 @@ function ResolveOutageForm({
                     timezone={timezone}
                 />
             ) : (
-                <OutageTimeField
+                <PastTimeField
                     label={t("resolvedAt")}
-                    name="ends_at"
                     timezone={timezone}
                     filledFrom={openedAt}
-                    required
                 />
             )}
         </OutageWorkflowForm>

@@ -190,8 +190,7 @@ test("inbox auto-opens a single waiting edited outage and shows only the changed
                 title: "Panel repair",
                 kind: "panels" as const,
                 starts_at: "2026-12-10T00:00:00Z",
-                ends_at: null,
-                expected_return_on: "2026-12-16",
+                ends_at: "2026-12-15T21:00:00Z",
                 effect: "stations_out" as const,
                 stations_out: [1],
                 available_dc_mw: null,
@@ -201,8 +200,7 @@ test("inbox auto-opens a single waiting edited outage and shows only the changed
                 title: "Panel repair",
                 kind: "panels" as const,
                 starts_at: "2026-12-10T00:00:00Z",
-                ends_at: null,
-                expected_return_on: "2026-12-20",
+                ends_at: "2026-12-19T21:00:00Z",
                 effect: "stations_out" as const,
                 stations_out: [1],
                 available_dc_mw: null,
@@ -245,8 +243,8 @@ test("inbox auto-opens a single waiting edited outage and shows only the changed
     // Single waiting request is auto-opened and shows only the changed field in short style.
     const rows = card.locator("dl.incident-proposal-values > div");
     await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText("Expected return");
-    await expect(rows.first()).toContainText("16 Dec → 20 Dec");
+    await expect(rows.first()).toContainText("End");
+    await expect(rows.first()).toContainText("16 Dec, 00:00 → 20 Dec, 00:00");
     await expect(
         card.getByRole("button", { name: "Approve", exact: true }),
     ).toBeVisible();
@@ -294,7 +292,6 @@ test("inbox keeps an automatically opened request and rejection draft when a pol
                 kind: "panels" as const,
                 starts_at: "2026-12-10T00:00:00Z",
                 ends_at: null,
-                expected_return_on: "2026-12-16",
                 effect: "stations_out" as const,
                 stations_out: [1],
                 available_dc_mw: null,
@@ -305,7 +302,6 @@ test("inbox keeps an automatically opened request and rejection draft when a pol
                 kind: "panels" as const,
                 starts_at: "2026-12-10T00:00:00Z",
                 ends_at: null,
-                expected_return_on: "2026-12-20",
                 effect: "stations_out" as const,
                 stations_out: [1],
                 available_dc_mw: null,
@@ -436,7 +432,6 @@ test("unread decided request shows visual dot and accessible text, clears after 
                 kind: "panels" as const,
                 starts_at: "2026-12-10T00:00:00Z",
                 ends_at: null,
-                expected_return_on: "2026-12-16",
                 effect: "stations_out" as const,
                 stations_out: [1],
                 available_dc_mw: null,
@@ -447,7 +442,6 @@ test("unread decided request shows visual dot and accessible text, clears after 
                 kind: "panels" as const,
                 starts_at: "2026-12-10T00:00:00Z",
                 ends_at: null,
-                expected_return_on: "2026-12-20",
                 effect: "stations_out" as const,
                 stations_out: [1],
                 available_dc_mw: null,
@@ -807,7 +801,6 @@ test("inbox shows zoned short times when a pending request crosses a daylight-sa
                 kind: "grid" as const,
                 starts_at: "2026-10-25T00:00:00Z",
                 ends_at: "2026-10-25T03:00:00Z",
-                expected_return_on: null,
                 effect: "plant_stopped" as const,
                 stations_out: [],
                 available_dc_mw: null,

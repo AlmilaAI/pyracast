@@ -36,7 +36,6 @@ function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
         ends_at: null,
         planned: false,
         ended_from_production: false,
-        expected_return_on: null,
         effect,
         stations_out: [],
         available_dc_mw: null,
@@ -52,6 +51,7 @@ function outage(id: number, fields: Partial<OutageRow> = {}): OutageRow {
         open_loss_recorded_by: null,
         open_loss_confirmed_on: null,
         open_loss_stations_back: [],
+        open_loss_reopened_from: null,
         ...fields,
     };
 }
@@ -135,7 +135,6 @@ const valuesOf = (row: Outage): Values => ({
     notes: row.notes,
     starts_at: row.starts_at,
     ends_at: row.ends_at,
-    expected_return_on: row.expected_return_on,
     effect: row.effect,
     stations_out: row.stations_out,
     available_dc_mw: row.available_dc_mw,
@@ -1211,7 +1210,7 @@ test("a direct edit refused as stale ends as saved only when an unanswered try o
         { notes: "" },
         { starts_at: "2026-11-09T08:00:01Z" },
         { ends_at: "2026-11-09T10:30:00Z" },
-        { expected_return_on: "2026-11-16" },
+
         { effect: "reduced_capacity", stations_out: [], available_dc_mw: 2 },
         { stations_out: [3] },
         { stations_out: [3, 8] },
@@ -1294,8 +1293,9 @@ test("a workflow whose outage closed meanwhile cannot send, and discarding its s
         events.send(states["resolve4/idle"]),
         outage(4, {
             revision: 3,
+            status: "resolved",
             effect: "reduced_capacity",
-            ends_at: "2999-01-05T00:00:00Z",
+            ends_at: "2026-11-10T00:00:00Z",
         }),
     );
     expect(outageControls(returnStated.screen, returnStated.live).send).toBe(
@@ -1590,9 +1590,11 @@ test("a loss can be reported back until its return is recorded", () => {
         openLossPlacement(row, { propose: false, hasCard: true }).card
             .showResolveAction;
     expect(offersReturn(loss)).toBe(true);
-    expect(offersReturn({ ...loss, ends_at: "2999-01-05T00:00:00Z" })).toBe(
-        false,
-    );
+    // A return recorded for the next day is left to stand; a last day further ahead can still come sooner.
+    const inHours = (hours: number) =>
+        new Date(performance.timeOrigin + hours * 3_600_000).toISOString();
+    expect(offersReturn({ ...loss, ends_at: inHours(12) })).toBe(false);
+    expect(offersReturn({ ...loss, ends_at: inHours(72) })).toBe(true);
 });
 
 test("a stop that has begun can end, also before a planned end, and one still to come cannot", () => {
@@ -1676,46 +1678,41 @@ test("only a return for an active loss with a known effect gets a return receipt
     ).toBeNull();
 });
 
-test("expected return day changes appear in stale diffs and expected_return placement hides the card resolve button", () => {
-    const base = outage(4, {
-        effect: "reduced_capacity",
-        available_dc_mw: 122,
-        expected_return_on: null,
-    });
-    const setDay = { ...base, expected_return_on: "2026-12-16" };
-    const movedDay = { ...base, expected_return_on: "2026-12-20" };
-    expect(changedFields(base, setDay)).toEqual(["expected_return_on"]);
-    expect(changedFields(setDay, movedDay)).toEqual(["expected_return_on"]);
-    expect(changedFields(setDay, base)).toEqual(["expected_return_on"]);
-    expect(changedFields(setDay, { ...setDay })).toEqual([]);
+test("a moved end shows as the only change of a stale outage", () => {
+    const base = outage(4, { effect: "plant_stopped" });
+    const stated = { ...base, ends_at: "2026-12-16T10:00:00Z" };
+    expect(changedFields(base, stated)).toEqual(["ends_at"]);
+    expect(changedFields(stated, base)).toEqual(["ends_at"]);
+    expect(changedFields(stated, { ...stated })).toEqual([]);
+});
 
-    const due = outage(4, {
-        effect: "reduced_capacity",
-        available_dc_mw: 122,
-        expected_return_on: "2026-12-16",
-        open_loss_question: "expected_return",
+test("a question about a stated end keeps every action beside it", () => {
+    const ran = outage(4, {
+        effect: "plant_stopped",
+        status: "resolved",
+        ends_at: "2026-11-10T09:00:00Z",
+        open_loss_question: "ran_over",
     });
-    expect(
-        openLossPlacement(due, {
-            propose: false,
-            hasCard: true,
-        }),
-    ).toEqual({
-        upper: {
-            kind: "loss",
-            question: "expected_return",
-            returnHeld: false,
-            link: null,
-        },
-        card: { showResolveAction: false, link: null },
+    const reopened = outage(5, {
+        effect: "plant_stopped",
+        open_loss_question: "reopened",
     });
+    for (const row of [ran, reopened])
+        expect(
+            openLossPlacement(row, { propose: false, hasCard: true }),
+        ).toEqual({
+            upper: {
+                kind: "loss",
+                question: row.open_loss_question,
+                returnHeld: false,
+                link: null,
+            },
+            card: { showResolveAction: false, link: null },
+        });
     expect(
         openLossPlacement(
-            { ...due, pending_return_request_id: 9 },
-            {
-                propose: true,
-                hasCard: true,
-            },
+            { ...reopened, pending_return_request_id: 9 },
+            { propose: true, hasCard: true },
         ),
     ).toEqual({
         upper: {

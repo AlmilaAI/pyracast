@@ -699,6 +699,10 @@ msgstr "Pyracast − gerçekleşen (%(unit)s)"
 msgid "Quarter-hour values are included for ranges up to 366 days."
 msgstr "15 dakikalık değerler en fazla 366 günlük aralıklar için eklenir."
 
+msgctxt "outage"
+msgid "Reason"
+msgstr "Neden"
+
 msgid "Record evidence"
 msgstr "Belge kaydet"
 
@@ -876,9 +880,6 @@ msgstr "Tek eksenli takip"
 
 msgid "Transmission"
 msgstr "İletim"
-
-msgid "Type"
-msgstr "Tür"
 
 msgid "Türkiye time (UTC+3)"
 msgstr "Türkiye saati (UTC+3)"

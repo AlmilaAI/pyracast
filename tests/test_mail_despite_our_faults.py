@@ -411,7 +411,7 @@ def test_a_plant_behind_a_failed_read_gets_its_checked_email_once_the_lock_is_go
 
 
 def _damage(stop: PlantIncident, **fields: object) -> None:
-    record = IncidentRevision.objects.filter(incident=stop)
+    record = IncidentRevision.objects.filter(incident=stop, revision=1)
     record.update(snapshot=record.get().snapshot | fields)
 
 
@@ -429,7 +429,10 @@ def test_a_damaged_question_does_not_hide_a_stop_behind_a_failed_read(morning: M
     other = mail_plant(morning.patch, label="other")
     for m in (morning, other):
         _publish(m)
-    _damage(other.outage(at("08:50")), expected_return_on="soon")
+    stop = other.outage(at("08:50"))
+    other.outage(at("08:52"), previous=stop, title="Renamed")
+    # Only the question reads what was recorded before the present revision.
+    _damage(stop, starts_at="soon")
     enqueue_due(SLOT)
 
     with locked(OUTAGES):

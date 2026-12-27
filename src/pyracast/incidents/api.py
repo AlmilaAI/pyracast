@@ -28,7 +28,6 @@ from pyracast.incidents import operations
 from pyracast.incidents.capacity_timeline import CapacityInService, PartialOutage
 from pyracast.incidents.dbp_notice import DbpNotice, dbp_notices_for_list
 from pyracast.incidents.models import (
-    OPEN_LOSS_EFFECTS,
     PARTIAL_EFFECTS,
     IncidentKind,
     IncidentStatus,
@@ -40,6 +39,7 @@ from pyracast.incidents.open_losses import (
     OpenLossQuestionState,
     ongoing_or_asked,
     open_loss_states_for_incidents,
+    return_is_awaited,
 )
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.capacity_save import StatedStations, with_stated_stations
@@ -122,9 +122,6 @@ class IncidentInput(InputSerializer):
     notes = serializers.CharField(max_length=2000, allow_blank=True, default="")
     starts_at = AwareDateTime()
     ends_at = AwareDateTime(allow_null=True, default=None)
-    expected_return_on = serializers.DateField(
-        allow_null=True, default=None, input_formats=["iso-8601"]
-    )
     effect = serializers.ChoiceField(choices=OutageEffect.choices)
     stations_out = serializers.ListField(
         child=serializers.IntegerField(min_value=1, max_value=MOST_INVERTER_STATIONS),
@@ -231,23 +228,10 @@ RECEIPT_FIELDS = ("forecast_update", "change_follow_up", "tomorrow_forecast")
 
 class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
     declared_configuration_id = serializers.IntegerField()
-    expected_return_on = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
     forecast_update = _OptionalForecastUpdateField(required=False, allow_null=True)
     change_follow_up = _OptionalChangeFollowUpField(required=False, allow_null=True)
     tomorrow_forecast = _OptionalTomorrowForecastField(required=False, allow_null=True)
-
-    @extend_schema_field(serializers.DateField(allow_null=True))
-    def get_expected_return_on(self, obj: PlantIncident) -> str | None:
-        states: dict[int, OpenLossQuestionState] | None = self.context.get("open_loss_states")
-        if states is not None:
-            state = states.get(obj.pk)
-            return (
-                None
-                if state is None or state.expected_return_on is None
-                else state.expected_return_on.isoformat()
-            )
-        return None if obj.expected_return_on is None else obj.expected_return_on.isoformat()
 
     @extend_schema_field(serializers.ChoiceField(choices=IncidentStatus.choices))
     def get_status(self, obj: PlantIncident) -> str:
@@ -271,7 +255,6 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
             "ends_at",
             "planned",
             "ended_from_production",
-            "expected_return_on",
             "effect",
             "stations_out",
             "available_dc_mw",
@@ -302,7 +285,6 @@ class DbpNoticeOutput(serializers.Serializer[dict[str, Any]]):
     eic = serializers.CharField(allow_null=True)
     uevcb = serializers.CharField(allow_null=True)
     rows = DbpCapacityRowOutput(many=True)
-    return_on = serializers.DateField(allow_null=True)
 
 
 @extend_schema_field(DbpNoticeOutput(allow_null=True))
@@ -359,6 +341,7 @@ class IncidentListOutput(IncidentOutput):
     open_loss_recorded_by = serializers.SerializerMethodField()
     open_loss_confirmed_on = serializers.SerializerMethodField()
     open_loss_stations_back = serializers.SerializerMethodField()
+    open_loss_reopened_from = serializers.SerializerMethodField()
 
     def _pending(self, obj: PlantIncident) -> OwnPendingOutage:
         pending: dict[int, OwnPendingOutage] = self.context["pending"]
@@ -374,7 +357,7 @@ class IncidentListOutput(IncidentOutput):
 
     @extend_schema_field(serializers.IntegerField(allow_null=True))
     def get_pending_return_request_id(self, obj: PlantIncident) -> int | None:
-        if obj.cancelled_at or obj.ends_at or obj.effect not in OPEN_LOSS_EFFECTS:
+        if not return_is_awaited(obj, timezone.now()):
             return None
         return self._pending(obj).latest_return
 
@@ -413,6 +396,11 @@ class IncidentListOutput(IncidentOutput):
         state = self._open_loss(obj)
         return [] if state is None else list(state.stations_back)
 
+    @extend_schema_field(serializers.DateTimeField(allow_null=True))
+    def get_open_loss_reopened_from(self, obj: PlantIncident) -> datetime | None:
+        state = self._open_loss(obj)
+        return None if state is None else state.reopened_from
+
     class Meta(IncidentOutput.Meta):
         fields = (
             *(f for f in IncidentOutput.Meta.fields if f not in RECEIPT_FIELDS),
@@ -424,6 +412,7 @@ class IncidentListOutput(IncidentOutput):
             "open_loss_recorded_by",
             "open_loss_confirmed_on",
             "open_loss_stations_back",
+            "open_loss_reopened_from",
             "open_loss_contradiction",
             "dbp_notice",
         )

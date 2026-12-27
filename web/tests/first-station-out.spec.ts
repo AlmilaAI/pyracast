@@ -8,6 +8,9 @@ import {
     openPlant,
     serveOutageWrites,
     signIn,
+    effectChoice,
+    endChoice,
+    writeTitle,
 } from "./support/plant-screens";
 import {
     answer,
@@ -106,11 +109,15 @@ async function refuseOnce(page: Page, status: number, json: ErrorBody) {
     });
 }
 
-async function reportOutage(page: Page, effect: string) {
+async function reportOutage(
+    page: Page,
+    effect: "stations_out" | "reduced_capacity" | "plant_stopped",
+) {
     await page
         .getByRole("button", { name: /^(Report outage|Kesinti bildir)$/ })
         .click();
-    await page.getByLabel(/^(Effect|Etki)$/).selectOption({ label: effect });
+    await effectChoice(page, effect).check();
+    await endChoice(page, "unknown").check();
 }
 
 const station = (page: Page, name: string) =>
@@ -123,7 +130,7 @@ test("an administrator says how many stations there are inside the outage form",
     const served = await servePlant(page, [uncounted]);
     const server = await serveOutageWrites(page, answers());
     await openPlant(page, "Kesintiler");
-    await reportOutage(page, "İnverter istasyonları devre dışı");
+    await reportOutage(page, "stations_out");
     const count = page.getByLabel("Kaç inverter istasyonu var?");
     await expect(count).toHaveValue("");
     await expect(page.getByRole("checkbox")).toHaveCount(0);
@@ -157,7 +164,7 @@ test("an administrator says how many stations there are inside the outage form",
         stations: { inverter_station_count: 12, inverter_capacity_mw: 4.2 },
     });
 
-    await reportOutage(page, "İnverter istasyonları devre dışı");
+    await reportOutage(page, "stations_out");
     await expect(station(page, "İstasyon 12")).toBeVisible();
     await expect(count).toHaveCount(0);
 });
@@ -169,7 +176,7 @@ test("a refused save keeps the number, the power and the chosen station", async 
     await servePlant(page, [uncounted], unlicensed800KwUnits);
     const server = await serveOutageWrites(page, answers());
     await openPlant(page, "Outages");
-    await reportOutage(page, "Inverter stations out");
+    await reportOutage(page, "stations_out");
     const count = page.getByLabel("How many inverter stations are there?");
     const power = page.getByLabel(/^Total inverter power \(kW AC\)/);
     const save = page.getByRole("button", { name: "Save", exact: true });
@@ -224,7 +231,7 @@ test("a number a colleague entered meanwhile replaces the question and keeps the
     const served = await servePlant(page, [uncounted]);
     await serveOutageWrites(page, answers());
     await openPlant(page, "Outages");
-    await reportOutage(page, "Inverter stations out");
+    await reportOutage(page, "stations_out");
     const count = page.getByLabel("How many inverter stations are there?");
     await count.fill("10");
     await station(page, "Station 3").check();
@@ -250,10 +257,8 @@ test("a job whose answer was lost is saved once although the plant holds the num
     const served = await servePlant(page, [uncounted]);
     const server = await serveOutageWrites(page, answers("abort"));
     await openPlant(page, "Outages");
-    await page
-        .getByRole("button", { name: "Plan an outage", exact: true })
-        .click();
-    await page.getByRole("radio", { name: "Some stations" }).check();
+    await reportOutage(page, "stations_out");
+    await page.getByLabel("Start", { exact: true }).fill("2026-11-12");
     const count = page.getByLabel("How many inverter stations are there?");
     await count.fill("12");
     await station(page, "Station 5").check();
@@ -329,8 +334,8 @@ test("a number a colleague entered meanwhile replaces the question on a found st
         .getByRole("button", { name: "Record as outage", exact: true })
         .click();
     const form = page.getByRole("region", { name: "Record as outage" });
-    await form.getByLabel("Effect").selectOption("stations_out");
-    await form.getByLabel("Back in service on (optional)").fill("");
+    await effectChoice(form, "stations_out").check();
+    await endChoice(form, "unknown").check();
     const count = form.getByLabel("How many inverter stations are there?");
     await count.fill("10");
     await station(page, "Station 3").check();
@@ -357,10 +362,10 @@ test("the number of another period is offered with its day", async ({
     ]);
     await serveOutageWrites(page, answers());
     await openPlant(page, "Outages");
-    await reportOutage(page, "Inverter stations out");
+    await reportOutage(page, "stations_out");
     const count = page.getByLabel("How many inverter stations are there?");
     await expect(count).toHaveCount(0);
-    await page.getByLabel("Started on", { exact: true }).fill("2026-11-03");
+    await page.getByLabel("Start", { exact: true }).fill("2026-11-03");
     await expect(count).toHaveValue("12");
     await expect(
         page.getByText(/^Taken from the record of 8 November 2026\./),
@@ -375,39 +380,23 @@ test("a member reads what can be reported today and keeps what was typed", async
     await servePlant(page, [uncounted]);
     await serveOutageWrites(page, answers(), [], { member: true });
     await openPlant(page, "Outages");
-    await reportOutage(page, "Inverter stations out");
-    await page.getByLabel("Title (optional)").fill("Fan of station 4");
-    await page.getByLabel("Started on", { exact: true }).fill("2026-11-08");
+    await reportOutage(page, "stations_out");
+    await writeTitle(page, "Fan of station 4");
+    await page.getByLabel("Start", { exact: true }).fill("2026-11-08");
     await expect(
         page.getByText(
-            "You can choose stations once the workspace administrator enters how many there are. To report it now, choose the effect “Some panels out”.",
+            "You can choose stations once the workspace administrator enters how many there are. To report it now, choose “Some of the panels”.",
             { exact: true },
         ),
     ).toBeVisible();
     await expect(
         page.getByLabel("How many inverter stations are there?"),
     ).toHaveCount(0);
-    await page
-        .getByLabel("Effect", { exact: true })
-        .selectOption({ label: "Some panels out" });
-    await expect(page.getByLabel("Title (optional)")).toHaveValue(
-        "Fan of station 4",
-    );
-    await expect(page.getByLabel("Started on", { exact: true })).toHaveValue(
+    await effectChoice(page, "reduced_capacity").check();
+    await expect(page.getByLabel("Title")).toHaveValue("Fan of station 4");
+    await expect(page.getByLabel("Start", { exact: true })).toHaveValue(
         "2026-11-08",
     );
-
-    await page.getByRole("button", { name: "Close", exact: true }).click();
-    await page
-        .getByRole("button", { name: "Plan an outage", exact: true })
-        .click();
-    await page.getByRole("radio", { name: "Some stations" }).check();
-    await expect(
-        page.getByText(
-            "You can choose stations once the workspace administrator enters how many there are.",
-            { exact: true },
-        ),
-    ).toBeVisible();
 });
 
 test("stations of an open record are marked and not chosen again", async ({
@@ -417,7 +406,7 @@ test("stations of an open record are marked and not chosen again", async ({
     await servePlant(page, [counted]);
     await serveOutageWrites(page, answers(), stationsOut);
     await openPlant(page, "Kesintiler");
-    await reportOutage(page, "İnverter istasyonları devre dışı");
+    await reportOutage(page, "stations_out");
     await expect(
         page.getByText(
             "Zaten devre dışı: 4, 10 (9 Kasım 2026 tarihinden beri)",
@@ -440,11 +429,12 @@ test("stations of an open record are marked and not chosen again", async ({
     expect(await accessibilityViolations(page)).toEqual([]);
 
     // An earlier fault that was over before the open record began is another fact.
-    await page.getByLabel("Başladığı gün", { exact: true }).fill("2026-11-01");
-    const back = page.getByLabel("Devreye girdiği gün (isteğe bağlı)");
-    await back.fill("2026-11-03");
+    await page.getByLabel("Başlangıç", { exact: true }).fill("2026-11-01");
+    await endChoice(page, "given").check();
+    const last = page.getByLabel("Son gün", { exact: true });
+    await last.fill("2026-11-02");
     await seventh.check();
-    await back.fill("2026-11-06");
+    await last.fill("2026-11-05");
     await expect(seventh).toBeDisabled();
     await expect(seventh).not.toBeChecked();
 });
@@ -474,13 +464,14 @@ test("a job is planned on a station that is out, and asks for the number where i
     const served = await servePlant(page, [counted]);
     const server = await serveOutageWrites(page, answers(), stationsOut);
     await openPlant(page, "Outages");
-    const plan = page.getByRole("button", {
-        name: "Plan an outage",
-        exact: true,
-    });
-    const some = page.getByRole("radio", { name: "Some stations" });
-    await plan.click();
-    await some.check();
+    const planStations = async () => {
+        await page
+            .getByRole("button", { name: "Report outage", exact: true })
+            .click();
+        await effectChoice(page, "stations_out").check();
+        await page.getByLabel("Start", { exact: true }).fill("2026-11-12");
+    };
+    await planStations();
     await station(page, "Station 4, out since 9 Nov 2026").check();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect.poll(() => server.writes.length).toBe(1);
@@ -488,8 +479,7 @@ test("a job is planned on a station that is out, and asks for the number where i
 
     served.change([uncounted]);
     await page.reload();
-    await plan.click();
-    await some.check();
+    await planStations();
     await page.getByLabel("How many inverter stations are there?").fill("12");
     await station(page, "Station 5").check();
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -508,7 +498,7 @@ test("a second full stop names the record that stands and opens it", async ({
         { ...activeOutage, starts_at: "2026-11-10T06:40:00Z" },
     ]);
     await openPlant(page, "Kesintiler");
-    await reportOutage(page, "Tam kesinti");
+    await reportOutage(page, "plant_stopped");
     const notice = page.getByText(
         /^Santral zaten duruyor olarak kayıtlı \(başlangıç: .*09:40\)\./,
     );
@@ -518,10 +508,12 @@ test("a second full stop names the record that stands and opens it", async ({
     await page
         .getByLabel("Başlangıç", { exact: true })
         .fill("2026-11-09T09:00");
-    const end = page.getByLabel("Bitiş (isteğe bağlı)", { exact: true });
-    await end.fill("2026-11-09T11:00");
+    await endChoice(page, "given").check();
+    await page
+        .getByLabel("Bitiş günü ve saati", { exact: true })
+        .fill("2026-11-09T11:00");
     await expect(notice).toHaveCount(0);
-    await end.fill("");
+    await endChoice(page, "unknown").check();
     await page.getByRole("button", { name: "Kaydı aç", exact: true }).click();
     await expect(
         page.getByRole("heading", {
@@ -529,7 +521,7 @@ test("a second full stop names the record that stands and opens it", async ({
             exact: true,
         }),
     ).toBeFocused();
-    await expect(page.getByLabel("Etki", { exact: true })).toHaveCount(0);
+    await expect(effectChoice(page, "plant_stopped")).toHaveCount(0);
 });
 
 test("a stop a colleague recorded meanwhile is named after the refusal", async ({
@@ -556,11 +548,11 @@ test("a stop a colleague recorded meanwhile is named after the refusal", async (
         });
     });
     await openPlant(page, "Outages");
-    await reportOutage(page, "Full outage");
+    await reportOutage(page, "plant_stopped");
     await page.getByLabel("Start", { exact: true }).fill("2026-11-10T09:00");
-    await page.getByRole("radio", { name: /^Yes/ }).check();
+
     await page
-        .getByLabel("Type", { exact: true })
+        .getByLabel("Reason", { exact: true })
         .selectOption({ label: "Grid" });
     const record = page.getByRole("button", { name: "Open the record" });
     await expect(record).toHaveCount(0);
@@ -568,7 +560,7 @@ test("a stop a colleague recorded meanwhile is named after the refusal", async (
     await expect(record).toBeVisible();
 });
 
-test("total inverter power is asked once when station count is already set, with a blank path on, and expected return states its forecast rule", async ({
+test("total inverter power is asked once when station count is already set, with a blank path on", async ({
     page,
 }) => {
     await signIn(page, { language: "tr" });
@@ -581,7 +573,7 @@ test("total inverter power is asked once when station count is already set, with
     const served = await servePlant(page, [countedWithoutAc]);
     const server = await serveOutageWrites(page, answers());
     await openPlant(page, "Kesintiler");
-    await reportOutage(page, "İnverter istasyonları devre dışı");
+    await reportOutage(page, "stations_out");
 
     const power = page.getByLabel(
         "İnverterlerin toplam gücü (MW AC), bilmiyorsanız boş bırakın",
@@ -595,15 +587,6 @@ test("total inverter power is asked once when station count is already set, with
     ).toBeVisible();
     await expect(page.getByLabel("Kaç inverter istasyonu var?")).toHaveCount(0);
 
-    // Expected return day clearly states it does not change the forecast.
-    await page.getByText("Beklenen dönüş günü ekle", { exact: true }).click();
-    await expect(
-        page.getByText(
-            "Tahmini değiştirmez; o gün yeniden devrede olup olmadığını sorarız.",
-            { exact: true },
-        ),
-    ).toBeVisible();
-
     // Leaving inverter power blank submits cleanly without modifying capacity.
     await station(page, "İstasyon 2").check();
     await page.getByRole("button", { name: "Kaydet", exact: true }).click();
@@ -611,7 +594,7 @@ test("total inverter power is asked once when station count is already set, with
     expect(server.writes[0]!.body).not.toHaveProperty("stations");
 
     // Entering inverter power saves it alongside the outage, after which it is not asked again.
-    await reportOutage(page, "İnverter istasyonları devre dışı");
+    await reportOutage(page, "stations_out");
     await power.fill("52");
     await station(page, "İstasyon 3").check();
     served.change([{ ...countedWithoutAc, inverter_capacity_mw: 52 }]);
@@ -624,7 +607,7 @@ test("total inverter power is asked once when station count is already set, with
         },
     });
 
-    await reportOutage(page, "İnverter istasyonları devre dışı");
+    await reportOutage(page, "stations_out");
     await expect(power).toHaveCount(0);
     expect(await accessibilityViolations(page)).toEqual([]);
 });
@@ -670,7 +653,7 @@ test("panel power left shows in-service power now and persistence note while oth
         }),
     );
     await openPlant(page, "Kesintiler");
-    await reportOutage(page, "Panellerin bir kısmı devre dışı");
+    await reportOutage(page, "reduced_capacity");
 
     await expect(
         page.getByText("Kurulu: 60 MWp · Şu an devrede: 45\u00a0MWp", {
@@ -684,10 +667,10 @@ test("panel power left shows in-service power now and persistence note while oth
         ),
     ).toBeVisible();
 
-    // Entering an end date (closed outage) returns to the plain installed ceiling.
-    await page
-        .getByLabel("Devreye girdiği gün (isteğe bağlı)")
-        .fill("2026-11-11");
+    // An outage that is over returns to the plain installed ceiling.
+    await page.getByLabel("Başlangıç", { exact: true }).fill("2026-11-09");
+    await endChoice(page, "given").check();
+    await page.getByLabel("Son gün", { exact: true }).fill("2026-11-09");
     await expect(
         page.getByText("Kurulu: 60 MWp", { exact: true }),
     ).toBeVisible();

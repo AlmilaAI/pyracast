@@ -53,7 +53,6 @@ def _state_loss(
     panels: float | None = None,
     at: datetime = PUBLISHED - 12 * HOUR,
     until: date | None = None,
-    expected: date | None = None,
 ) -> PlantIncident:
     morning.at(at)
     return save_incident(
@@ -66,7 +65,6 @@ def _state_loss(
         effect="stations_out" if stations else "reduced_capacity",
         stations_out=list(stations),
         available_dc_mw=panels,
-        expected_return_on=expected,
     )
 
 
@@ -282,14 +280,12 @@ def test_no_line_says_what_is_in_service_on_a_day_no_hour_runs(
         ),
         pytest.param(
             False,
-            "Inverter stations 4, 17 out since 9 Nov 2026, counted as out for tomorrow; "
-            "expected return 10 Nov 2026. Back to normal?",
+            "Inverter stations 4, 17 out since 9 Nov 2026, counted as out for tomorrow. Still out?",
             "4, 17 numaral\u0131 inverter istasyonlar\u0131 9 Kas\u0131m 2026 tarihinden beri "
-            "devre d\u0131\u015f\u0131 (beklenen d\u00f6n\u00fc\u015f 10 Kas\u0131m 2026); "
-            "yar\u0131n\u0131n tahmininde de devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
-            "Normale d\u00f6nd\u00fc m\u00fc?",
+            "devre d\u0131\u015f\u0131; yar\u0131n\u0131n tahmininde de devre d\u0131\u015f\u0131 "
+            "say\u0131l\u0131yor. H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?",
             26,
-            id="open-with-its-expected-day",
+            id="open",
         ),
     ],
 )
@@ -305,7 +301,6 @@ def test_the_question_about_a_loss_says_what_the_forecast_counts(
         stations=(4, 17),
         at=PUBLISHED - (2 * DAY if ended else 12 * HOUR),
         until=yesterday if ended else None,
-        expected=None if ended else TODAY,
     )
     issue = _publish(morning, loss)
 

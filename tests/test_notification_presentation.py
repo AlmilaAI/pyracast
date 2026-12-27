@@ -980,7 +980,6 @@ def test_mail_and_workbook_match_browser_rounding_and_keep_power_notes(
             "question": "still_so",
             "panels_mwp": 24.134999999999998,
             "stations_out_count": None,
-            "expected_return_on": None,
         }
     ]
     below_message = rendered(below_source, language)

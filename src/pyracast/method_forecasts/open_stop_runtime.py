@@ -8,7 +8,7 @@ from functools import partial
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
-from django.db.models import Max, QuerySet
+from django.db.models import Max, Q, QuerySet
 from django.utils import timezone
 
 from pyracast.background.claims import claim_unless_contended
@@ -16,6 +16,7 @@ from pyracast.background.failures import BACK_OFF, ItemsFailedError, isolate
 from pyracast.incidents.evidence import incident_evidence
 from pyracast.incidents.models import (
     PARTIAL_EFFECTS,
+    WHOLE_PLANT_EFFECTS,
     ContradictionResolution,
     IncidentRevision,
     OpenLossAnswer,
@@ -23,16 +24,28 @@ from pyracast.incidents.models import (
     PartialLossContradiction,
     PlantIncident,
 )
-from pyracast.incidents.open_losses import unchanged_loss_state_revisions
-from pyracast.incidents.operations import end_stop_from_production
+from pyracast.incidents.open_losses import (
+    END_WATCHED_FOR,
+    meter_may_move,
+    stated_as_estimate,
+    stated_before_its_end,
+    unchanged_loss_state_revisions,
+)
+from pyracast.incidents.operations import move_end_from_production
 from pyracast.incidents.partial_contradictions import (
     DetectedContradiction,
     detect_partial_contradictions,
 )
-from pyracast.incidents.stop_readings import StopReading, daylight_hours, read_stop
+from pyracast.incidents.stop_readings import (
+    AfterEnd,
+    StopReading,
+    daylight_hours,
+    read_after_end,
+    read_stop,
+)
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.runtime import lock_plant_for_forecast
-from pyracast.plants.models import Plant, active_plant
+from pyracast.plants.models import Plant, PlantConfiguration, active_plant
 from pyracast.plants.production import plant_today
 
 PLANTS_PER_CYCLE = 10
@@ -74,11 +87,28 @@ class _PartialCheck:
 
 
 @dataclass(frozen=True, slots=True)
-class _Finding:
+class _RunningCheck:
+    """A full stop that lasts until its readings or a person end it."""
+
+    revision: IncidentRevision
     reading: StopReading
-    revision: IncidentRevision | None
-    answered_on: date | None = None
-    partials: tuple[_PartialCheck, ...] = ()
+    answered_on: date | None
+
+
+@dataclass(frozen=True, slots=True)
+class _EndCheck:
+    """A stated end that has come; no reading of it means that the hours after it still lack."""
+
+    revision: IncidentRevision
+    reading: AfterEnd | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Finding:
+    # By id, the full stops whose end the meter may move, with their revision.
+    stops: Mapping[int, int]
+    checks: tuple[_RunningCheck | _EndCheck, ...]
+    partials: tuple[_PartialCheck, ...]
 
 
 def _check(plant_id: int) -> None:
@@ -101,17 +131,18 @@ def _record(read: Plant, finding: _Finding, now: datetime) -> None:
     # Whatever changed the stop or the readings meanwhile moved the due time and checks again.
     if plant is None or plant.next_stop_check_at != read.next_stop_check_at:
         return
-    row = _open_stop(plant, lock=True)
-    revision = finding.revision
-    if (row and row.revision) != (revision and revision.revision):
+    locked = {row.pk: row for row in _movable_stops(plant, now, lock=True)}
+    if {pk: row.revision for pk, row in locked.items()} != finding.stops:
         return
+    settled = [
+        _record_running(plant, locked[check.revision.incident_id], check, now)
+        if isinstance(check, _RunningCheck)
+        else _record_end(plant, locked[check.revision.incident_id], check, now)
+        for check in finding.checks
+    ]
     next_check = None
-    if row is not None and revision is not None:
-        if finding.reading.resumed_at is not None:
-            end_stop_from_production(plant, row, finding.reading.resumed_at)
-        else:
-            next_check = now + RECHECK_AFTER
-            _rest_question(plant, revision, finding, now)
+    if not all(settled) or any(row.ends_at and row.ends_at > now for row in locked.values()):
+        next_check = now + RECHECK_AFTER
     if _record_partials(plant, finding.partials, now):
         # At midnight today's readings become a completed day, in time for the morning email.
         midnight = local_day_bounds(plant_today(plant, now), plant.region.timezone)[1]
@@ -119,9 +150,31 @@ def _record(read: Plant, finding: _Finding, now: datetime) -> None:
     Plant.objects.filter(pk=plant.pk).update(next_stop_check_at=next_check)
 
 
+def _record_running(plant: Plant, row: PlantIncident, check: _RunningCheck, now: datetime) -> bool:
+    """Whether the meter has nothing more to say about the stop."""
+    if check.reading.resumed_at is not None:
+        move_end_from_production(plant, row, check.reading.resumed_at)
+        return True
+    if row.ends_at is None:
+        _rest_question(plant, check, now)
+    return False
+
+
+def _record_end(plant: Plant, row: PlantIncident, check: _EndCheck, now: datetime) -> bool:
+    if check.reading is None:
+        return False
+    if check.reading.stood:
+        move_end_from_production(plant, row, check.reading.resumed_at)
+        return check.reading.resumed_at is not None
+    OpenLossAnswer.objects.create(
+        revision=check.revision, actor=None, answered_at=now, answered_on=plant_today(plant, now)
+    )
+    return True
+
+
 def _record_partials(plant: Plant, checks: Sequence[_PartialCheck], now: datetime) -> bool:
     """Persist or retract contradictions on open partial losses; return whether to recheck."""
-    locked = {row.pk: row for row in _open_partials(plant).select_for_update(nowait=True)}
+    locked = {row.pk: row for row in _open_partials(plant, now).select_for_update(nowait=True)}
     if not locked:
         return False
     # Read under the lock: a person may have answered while the readings were compared.
@@ -154,34 +207,33 @@ def _record_contradiction(plant: Plant, check: _PartialCheck, now: datetime) -> 
     )
 
 
-def _rest_question(
-    plant: Plant, revision: IncidentRevision, finding: _Finding, now: datetime
-) -> None:
+def _rest_question(plant: Plant, check: _RunningCheck, now: datetime) -> None:
     """A measured standstill answers the question that a person would be asked."""
-    if finding.reading.standing_at is None:
+    if check.reading.standing_at is None:
         return
-    standing_on = finding.reading.standing_at.astimezone(ZoneInfo(plant.region.timezone)).date()
-    if finding.answered_on is None or finding.answered_on < standing_on:
+    standing_on = check.reading.standing_at.astimezone(ZoneInfo(plant.region.timezone)).date()
+    if check.answered_on is None or check.answered_on < standing_on:
         OpenLossAnswer.objects.create(
-            revision=revision, actor=None, answered_at=now, answered_on=standing_on
+            revision=check.revision, actor=None, answered_at=now, answered_on=standing_on
         )
 
 
-def _open_stop(plant: Plant, *, lock: bool = False) -> PlantIncident | None:
+def _movable_stops(plant: Plant, now: datetime, *, lock: bool = False) -> list[PlantIncident]:
     stops = PlantIncident.objects.filter(
+        Q(ends_at__isnull=True) | Q(ends_at__gt=now - END_WATCHED_FOR),
         plant=plant,
         effect=OutageEffect.PLANT_STOPPED,
-        ends_at__isnull=True,
         cancelled_at__isnull=True,
-    )
-    return (stops.select_for_update(nowait=True) if lock else stops).first()
+    ).order_by("starts_at", "pk")
+    rows = stops.select_for_update(nowait=True) if lock else stops
+    return [row for row in rows if meter_may_move(row, now)]
 
 
-def _open_partials(plant: Plant) -> QuerySet[PlantIncident]:
+def _open_partials(plant: Plant, now: datetime) -> QuerySet[PlantIncident]:
     return PlantIncident.objects.filter(
+        Q(ends_at__isnull=True) | Q(ends_at__gt=now, starts_at__lte=now),
         plant=plant,
         effect__in=PARTIAL_EFFECTS,
-        ends_at__isnull=True,
         cancelled_at__isnull=True,
     ).order_by("pk")
 
@@ -210,7 +262,7 @@ def _dismissed(revisions: Mapping[int, Sequence[IncidentRevision]]) -> set[int]:
 
 def _find_partials(plant: Plant, now: datetime) -> tuple[_PartialCheck, ...]:
     configuration = plant.current_configuration
-    open_partials = list(_open_partials(plant))
+    open_partials = list(_open_partials(plant, now))
     if configuration is None or not open_partials:
         return ()
     revisions = _revisions(row.pk for row in open_partials)
@@ -225,23 +277,68 @@ def _find_partials(plant: Plant, now: datetime) -> tuple[_PartialCheck, ...]:
 
 
 def _find(plant: Plant, now: datetime) -> _Finding:
-    partials = _find_partials(plant, now)
-    row = _open_stop(plant)
-    if row is None:
-        return _Finding(StopReading(), None, partials=partials)
-    revisions = list(IncidentRevision.objects.filter(incident=row).order_by("-revision"))
+    stops = _movable_stops(plant, now)
+    checks: list[_RunningCheck | _EndCheck] = []
     configuration = plant.current_configuration
-    if configuration is None:
-        return _Finding(StopReading(), revisions[0], partials=partials)
-    since, stated_at = _statement(row, revisions)
+    if configuration is not None:
+        for row in stops:
+            if row.ends_at is not None and row.ends_at <= now:
+                if ended := _check_end(plant, configuration, row, now):
+                    checks.append(ended)
+            elif row.ends_at is None or stated_as_estimate(row.starts_at, row.created_at):
+                checks.append(_check_running(plant, configuration, row, now))
     return _Finding(
-        read_stop(daylight_hours(plant, configuration, since, now), stated_at),
-        revisions[0],
-        OpenLossAnswer.objects.filter(
-            revision__in=unchanged_loss_state_revisions(revisions)
-        ).aggregate(latest=Max("answered_on"))["latest"],
-        partials=partials,
+        {row.pk: row.revision for row in stops}, tuple(checks), _find_partials(plant, now)
     )
+
+
+def _check_running(
+    plant: Plant, configuration: PlantConfiguration, row: PlantIncident, now: datetime
+) -> _RunningCheck:
+    revisions = _all_revisions(row)
+    since, stated_at = _statement(row, revisions)
+    answers = OpenLossAnswer.objects.filter(revision__in=unchanged_loss_state_revisions(revisions))
+    return _RunningCheck(
+        revisions[0],
+        read_stop(daylight_hours(plant, configuration, since, now), stated_at),
+        answers.aggregate(latest=Max("answered_on"))["latest"],
+    )
+
+
+def _check_end(
+    plant: Plant, configuration: PlantConfiguration, row: PlantIncident, now: datetime
+) -> _EndCheck | None:
+    """None where somebody has already told how the stop ended."""
+    revisions = _all_revisions(row)
+    suffix = unchanged_loss_state_revisions(revisions)
+    if (
+        row.ends_at is None
+        or not stated_before_its_end(row, suffix)
+        or OpenLossAnswer.objects.filter(revision__in=suffix).exists()
+        or _outlasted_by_another(row, row.ends_at, now)
+    ):
+        return None
+    hours = daylight_hours(plant, configuration, row.ends_at, now)
+    return _EndCheck(revisions[0], read_after_end(hours))
+
+
+def _outlasted_by_another(row: PlantIncident, ends_at: datetime, now: datetime) -> bool:
+    """A zero after the end belongs to the record that covers it."""
+    return (
+        PlantIncident.objects.filter(
+            Q(ends_at__isnull=True) | Q(ends_at__gt=ends_at),
+            plant_id=row.plant_id,
+            effect__in=WHOLE_PLANT_EFFECTS,
+            cancelled_at__isnull=True,
+            starts_at__lte=now,
+        )
+        .exclude(pk=row.pk)
+        .exists()
+    )
+
+
+def _all_revisions(row: PlantIncident) -> list[IncidentRevision]:
+    return list(IncidentRevision.objects.filter(incident=row).order_by("-revision"))
 
 
 def _statement(
@@ -249,13 +346,16 @@ def _statement(
 ) -> tuple[datetime, datetime]:
     """From when readings speak about the stop, and when people last began to state it.
 
-    A record that was reopened or became a full stop later counts from that statement: earlier
-    production was known then. `revisions` run from the newest.
+    A record that became a full stop later, or whose end somebody changed, counts from that
+    statement: earlier production was known then. One that the meter reopened counts from the end
+    it had. `revisions` run from the newest.
     """
-    stated_at = revisions[0].created_at
+    newer = revisions[0]
     for revision in revisions[1:]:
         earlier = incident_evidence(revision)
-        if earlier.ends_at is not None or not earlier.stops_plant:
-            return max(row.starts_at, stated_at), stated_at
-        stated_at = revision.created_at
-    return row.starts_at, stated_at
+        if earlier.ends_at != row.ends_at or not earlier.stops_plant:
+            ended_at = earlier.ends_at if newer.actor_id is None else None
+            since = ended_at or newer.created_at
+            return max(row.starts_at, since), newer.created_at
+        newer = revision
+    return row.starts_at, newer.created_at

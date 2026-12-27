@@ -9657,11 +9657,6 @@
                         "items": {
                             "$ref": "#/components/schemas/DbpCapacityRowOutput"
                         }
-                    },
-                    "return_on": {
-                        "type": "string",
-                        "format": "date",
-                        "nullable": true
                     }
                 },
                 "required": [
@@ -9671,7 +9666,6 @@
                     "filer",
                     "overlaps",
                     "planned",
-                    "return_on",
                     "rows",
                     "uevcb"
                 ]
@@ -10500,11 +10494,6 @@
                         "format": "date-time",
                         "nullable": true
                     },
-                    "expected_return_on": {
-                        "type": "string",
-                        "format": "date",
-                        "nullable": true
-                    },
                     "effect": {
                         "$ref": "#/components/schemas/OutageEffectEnum"
                     },
@@ -10645,11 +10634,6 @@
                         "format": "date-time",
                         "nullable": true
                     },
-                    "expected_return_on": {
-                        "type": "string",
-                        "format": "date",
-                        "nullable": true
-                    },
                     "effect": {
                         "$ref": "#/components/schemas/OutageEffectEnum"
                     },
@@ -10711,11 +10695,6 @@
                     "ends_at": {
                         "type": "string",
                         "format": "date-time",
-                        "nullable": true
-                    },
-                    "expected_return_on": {
-                        "type": "string",
-                        "format": "date",
                         "nullable": true
                     },
                     "effect": {
@@ -10796,12 +10775,6 @@
                     },
                     "ended_from_production": {
                         "type": "boolean",
-                        "readOnly": true
-                    },
-                    "expected_return_on": {
-                        "type": "string",
-                        "format": "date",
-                        "nullable": true,
                         "readOnly": true
                     },
                     "effect": {
@@ -10899,6 +10872,12 @@
                         },
                         "readOnly": true
                     },
+                    "open_loss_reopened_from": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true,
+                        "readOnly": true
+                    },
                     "open_loss_contradiction": {
                         "allOf": [
                             {
@@ -10923,7 +10902,6 @@
                     "effect",
                     "ended_from_production",
                     "ends_at",
-                    "expected_return_on",
                     "id",
                     "kind",
                     "notes",
@@ -10932,6 +10910,7 @@
                     "open_loss_next_ask_on",
                     "open_loss_question",
                     "open_loss_recorded_by",
+                    "open_loss_reopened_from",
                     "open_loss_stations_back",
                     "pending_request_id",
                     "pending_return_request_id",
@@ -10988,12 +10967,6 @@
                     },
                     "ended_from_production": {
                         "type": "boolean",
-                        "readOnly": true
-                    },
-                    "expected_return_on": {
-                        "type": "string",
-                        "format": "date",
-                        "nullable": true,
                         "readOnly": true
                     },
                     "effect": {
@@ -11075,7 +11048,6 @@
                     "effect",
                     "ended_from_production",
                     "ends_at",
-                    "expected_return_on",
                     "id",
                     "kind",
                     "notes",
@@ -11208,11 +11180,6 @@
                     "ends_at": {
                         "type": "string",
                         "format": "date-time",
-                        "nullable": true
-                    },
-                    "expected_return_on": {
-                        "type": "string",
-                        "format": "date",
                         "nullable": true
                     },
                     "effect": {
@@ -12129,12 +12096,12 @@
             "OpenLossQuestionKindEnum": {
                 "enum": [
                     "still_so",
-                    "expected_return",
                     "ran_over",
+                    "reopened",
                     "meter_contradiction"
                 ],
                 "type": "string",
-                "description": "* `still_so` - Still so\n* `expected_return` - Expected return\n* `ran_over` - Ran over\n* `meter_contradiction` - Meter contradicts outage"
+                "description": "* `still_so` - Still so\n* `ran_over` - Ran over\n* `reopened` - Reopened by the meter\n* `meter_contradiction` - Meter contradicts outage"
             },
             "OutageCandidate": {
                 "type": "object",
@@ -12279,11 +12246,6 @@
                     "ends_at": {
                         "type": "string",
                         "format": "date-time",
-                        "nullable": true
-                    },
-                    "expected_return_on": {
-                        "type": "string",
-                        "format": "date",
                         "nullable": true
                     },
                     "effect": {
@@ -17255,12 +17217,6 @@
                         "type": "boolean",
                         "readOnly": true
                     },
-                    "expected_return_on": {
-                        "type": "string",
-                        "format": "date",
-                        "nullable": true,
-                        "readOnly": true
-                    },
                     "effect": {
                         "allOf": [
                             {
@@ -17356,6 +17312,12 @@
                         },
                         "readOnly": true
                     },
+                    "open_loss_reopened_from": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true,
+                        "readOnly": true
+                    },
                     "open_loss_contradiction": {
                         "allOf": [
                             {
@@ -17407,7 +17369,6 @@
                     "effect",
                     "ended_from_production",
                     "ends_at",
-                    "expected_return_on",
                     "id",
                     "kind",
                     "notes",
@@ -17416,6 +17377,7 @@
                     "open_loss_next_ask_on",
                     "open_loss_question",
                     "open_loss_recorded_by",
+                    "open_loss_reopened_from",
                     "open_loss_stations_back",
                     "pending_request_id",
                     "pending_return_request_id",

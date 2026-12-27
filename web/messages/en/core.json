@@ -334,7 +334,7 @@
             "actual_kwh": "Actual (kWh)",
             "status": "Status",
             "source": "Source",
-            "type": "Type",
+            "type": "Reason",
             "title": "Title",
             "effect": "Effect",
             "stations_out": "Stations out",

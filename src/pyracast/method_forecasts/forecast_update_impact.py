@@ -433,13 +433,16 @@ def tomorrow_forecast(
         return None
     zone = plant.region.timezone
     today = now.astimezone(ZoneInfo(zone)).date()
-    midnight = local_day_bounds(today, zone)[1]
-    if row.starts_at > now or (row.ends_at is not None and not now < row.ends_at <= midnight):
-        return None
     tomorrow = today + timedelta(days=1)
+    begins, ends = local_day_bounds(tomorrow, zone)
+    stands_through = row.ends_at is None or row.ends_at >= ends
+    if row.starts_at > now or not (
+        stands_through or (row.ends_at is not None and now < row.ends_at <= begins)
+    ):
+        return None
     if not eligible_live_issues(plant, today=today).filter(target_date=tomorrow).exists():
         return None
-    if row.ends_at is None:
+    if stands_through:
         return TomorrowForecast.ZERO
     if any(impact.updates(tomorrow) for impact in impacts):
         return None

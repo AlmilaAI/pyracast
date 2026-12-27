@@ -21,7 +21,7 @@ import { thousandsDotText } from "@/ui/thousands-dot-warning";
 import { Notice } from "@/ui/ui";
 import type { OutageRow } from "./model";
 import { useOutageTitle } from "./outage-title";
-import { OutageFields, outageValues, type Ceilings } from "./outage-editor";
+import { OutageFields, outageValues, type Ceilings } from "./outage-fields";
 import { useHeldFocus } from "./outage-workflow-form";
 import { useStatedStations } from "./station-choice";
 
@@ -158,8 +158,7 @@ export function CandidateReview({
     // The forecasts this record would change; sending it again confirms them.
     const [largeUpdate, setLargeUpdate] =
         useState<LargeUpdateConfirmation | null>(null);
-    const { starts_at, ends_at, observed_through } = accepted;
-    const stillStanding = !ends_at;
+    const { starts_at, ends_at } = accepted;
     const settled = candidate.review_status !== "pending";
     const changed = accepted.revision !== candidate.revision;
     const usable = permitted && !settled;
@@ -218,7 +217,7 @@ export function CandidateReview({
                             timezone,
                             outagesText,
                             inputUnits.scale,
-                        ),
+                        ).values,
                         ...(largeUpdate && { confirm_large_update: true }),
                     },
                 };
@@ -357,9 +356,7 @@ export function CandidateReview({
                             <OutageFields
                                 candidate={{
                                     starts_at,
-                                    ends_at: stillStanding
-                                        ? observed_through
-                                        : ends_at,
+                                    ends_at,
                                     effect: "plant_stopped",
                                     title: t("recordTitle"),
                                 }}
@@ -378,9 +375,6 @@ export function CandidateReview({
                                     setDotIssue(null);
                                 }}
                             />
-                            {stillStanding && (
-                                <p className="fine">{t("stillStanding")}</p>
-                            )}
                         </>
                     ) : decision === "link" ? (
                         !emptyLink && (

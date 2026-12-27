@@ -328,7 +328,6 @@ def test_stale_notice_partial_loss_question_no_forecast_and_duplicate_filename(
                 "question": "still_so",
                 "panels_mwp": None,
                 "stations_out_count": 2,
-                "expected_return_on": None,
             }
         ],
     )

@@ -70,7 +70,6 @@ class PlantIncident(models.Model):
     # Stated before its end: an intention the meter confirms hour by hour, not an observation.
     planned = models.BooleanField(default=False, db_default=False)
     ended_from_production = models.BooleanField(default=False, db_default=False)
-    expected_return_on = models.DateField(null=True)
     effect = models.CharField(max_length=20, choices=OutageEffect)
     # Station numbers within the station count of the capacity row, ascending and distinct.
     stations_out = ArrayField(models.PositiveSmallIntegerField(), default=list)
@@ -116,11 +115,6 @@ class PlantIncident(models.Model):
             choices_check("kind", IncidentKind),
             choices_check("effect", OutageEffect),
             models.CheckConstraint(condition=effect_shape(), name="%(class)s_effect_shape_chk"),
-            models.CheckConstraint(
-                condition=Q(expected_return_on__isnull=True)
-                | Q(cancelled_at__isnull=True, ends_at__isnull=True, effect__in=PARTIAL_EFFECTS),
-                name="%(class)s_expected_return_chk",
-            ),
             models.CheckConstraint(
                 condition=Q(ended_from_production=False)
                 | Q(ends_at__isnull=False, effect=OutageEffect.PLANT_STOPPED),

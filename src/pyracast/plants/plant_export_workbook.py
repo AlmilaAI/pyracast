@@ -5,6 +5,7 @@ from typing import IO
 from zoneinfo import ZoneInfo
 
 from django.utils.translation import gettext as _
+from django.utils.translation import pgettext
 
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.plant_export import (
@@ -208,7 +209,7 @@ def _outage_effect_label(effect: str) -> str:
 def _outage_columns(units: DisplayUnits) -> tuple[Column, ...]:
     return (
         Column(_("Title"), ColumnKind.TEXT),
-        Column(_("Type"), ColumnKind.TEXT),
+        Column(pgettext("outage", "Reason"), ColumnKind.TEXT),
         Column(_("Status"), ColumnKind.TEXT),
         Column(_("Start"), ColumnKind.MOMENT),
         Column(_("End"), ColumnKind.MOMENT),

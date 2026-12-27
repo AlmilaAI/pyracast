@@ -33,7 +33,7 @@ type Placement = {
     };
 };
 
-// A job is asked about on the morning after its last day, when it has already ended.
+// An outage whose stated end has come is asked about although it counts as ended.
 export function isAskedAbout(row: OutageRow): boolean {
     return (
         isCheckedLoss(row.effect) &&
@@ -130,6 +130,15 @@ export function classifyReturnChange(
     const { outage } = change;
     if (outage.status !== "active" || !isCheckedLoss(outage.effect))
         return null;
+    return returnOutcome(change, proposal, forecastUpdate);
+}
+
+export function returnOutcome(
+    change: Extract<OutageChange, { action: "resolve" } | { action: "update" }>,
+    proposal: Proposal | null,
+    forecastUpdate: ForecastUpdateReceipt | null,
+): ReturnOutcome {
+    const { outage } = change;
     const targetId = outage.id;
     if (proposal)
         return {

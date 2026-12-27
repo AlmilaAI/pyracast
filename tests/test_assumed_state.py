@@ -195,7 +195,6 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
             "question": "still_so",
             "panels_mwp": 122.0,
             "stations_out_count": None,
-            "expected_return_on": None,
         }
     ]
     for language, prompt in (
@@ -250,7 +249,6 @@ def test_the_mail_asks_whether_an_open_full_stop_still_stands(
             "question": "still_so",
             "panels_mwp": None,
             "stations_out_count": None,
-            "expected_return_on": None,
         }
     ]
     for language, prompt in (
@@ -650,7 +648,6 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
         effect="stations_out",
         stations_out=[4, 5, 6, 7],
         available_dc_mw=None,
-        expected_return_on=date(2027, 1, 5),
     )
     monkeypatch.setattr(timezone, "now", lambda: at)
     offset = (at.date() + DAY - NOW.date()).days
@@ -660,16 +657,16 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
     for language, expected, forbidden in (
         (
             "en",
-            "Inverter stations 4\u20137 out since 3 Jan 2027, counted as out for tomorrow; "
-            "expected return 5 Jan 2027. Back to normal?",
+            "Inverter stations 4\u20137 out since 3 Jan 2027, counted as out for tomorrow. "
+            "Still out?",
             ("In service:", "Private crew note"),
         ),
         (
             "tr",
             "4\u20137 numaral\u0131 inverter istasyonlar\u0131 3 Ocak 2027 tarihinden beri "
-            "devre d\u0131\u015f\u0131 (beklenen d\u00f6n\u00fc\u015f 5 Ocak 2027); "
+            "devre d\u0131\u015f\u0131; "
             "yar\u0131n\u0131n tahmininde de devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
-            "Normale d\u00f6nd\u00fc m\u00fc?",
+            "H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?",
             ("Devrede:", "Private crew note"),
         ),
     ):
@@ -692,8 +689,8 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
     prepare_delivery(delivery, at)
     msg_in = build_message(delivery)
     expected_in = (
-        "Inverter stations 4\u20137 out since 3 Jan 2027, not counted as out for tomorrow; "
-        "expected return 5 Jan 2027. Back to normal?"
+        "Inverter stations 4\u20137 out since 3 Jan 2027, not counted as out for tomorrow. "
+        "Still out?"
     )
     for body in (msg_in.body, unescape(str(msg_in.alternatives[0][0])).replace("\xa0", " ")):
         assert body.count(expected_in) == 1
@@ -733,7 +730,6 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
                     "panels_mwp": None,
                     "stations_out_count": 1,
                     "stations_out": [True],
-                    "expected_return_on": None,
                 }
             ]
         )

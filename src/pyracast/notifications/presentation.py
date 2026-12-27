@@ -6,6 +6,7 @@ from math import fsum
 from typing import Any, Literal, cast
 
 from pyracast.change_requests.zero_price_hours import ZeroPriceHours
+from pyracast.incidents.evidence import decode_moment
 from pyracast.incidents.models import OutageEffect
 from pyracast.incidents.open_losses import (
     ContradictionEvidence,
@@ -472,7 +473,7 @@ def _open_loss_prompt(row: Mapping[str, Any]) -> OpenLossPrompt:
         panels_mwp=None if panels is None else float(panels),
         stations_out_count=cast(int | None, row["stations_out_count"]),
         stations_out=stations_out,
-        expected_return_on=decode_optional_day(row.get("expected_return_on")),
+        stated_end=decode_moment(row.get("stated_end")),
         contradiction=_contradiction(row.get("contradiction")),
     )
 
