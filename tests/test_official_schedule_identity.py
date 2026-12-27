@@ -160,6 +160,7 @@ class DatedCatalog(EpiasClient):
             TODAY: {OWNER: (UNIT,)},
             PAST: {OWNER: (UNIT,)},
         }
+        self.codes: dict[date, tuple[str, ...]] = {}
         self.one_org: list[tuple[date, int]] = []
         self.batch_reads: list[tuple[date, tuple[int, ...]]] = []
         self.roster_reads: list[date] = []
@@ -172,7 +173,7 @@ class DatedCatalog(EpiasClient):
         self.deadlines.append(deadline)
         return tuple(
             EpiasPmsPlant(22 if target_date == TODAY else 17, code)
-            for code in (PLANT_CODE, "40X000000000001R")
+            for code in self.codes.get(target_date, (PLANT_CODE, "40X000000000001R"))
         )
 
     def pms_schedule_units(
@@ -2458,26 +2459,44 @@ def test_withheld_plan_uses_company_only_for_wholly_unavailable_ranges_in_api_an
             assert not _workbook_contains_number(export.content, value)
 
 
+OTHERS_ONLY = {PAST_OWNER: (EpiasScheduleUnit(999, OTHER_EIC, "Other unit"),)}
+NAMED = {PAST_OWNER: (UNIT,)}
+OTHER_PLANT = (PLANT_CODE,)
+
+
 @pytest.mark.parametrize(
-    ("now", "roster", "settled"),
+    ("now", "codes", "roster", "settled"),
     [
-        (NOW, {PAST_OWNER: (EpiasScheduleUnit(999, OTHER_EIC, "Other unit"),)}, True),
-        (NOW, {PAST_OWNER: ()}, False),
-        # The same answer on the delivery day itself.
-        (NOW - timedelta(days=7), {PAST_OWNER: (EpiasScheduleUnit(999, OTHER_EIC, "x"),)}, False),
+        (NOW, None, OTHERS_ONLY, True),
+        (NOW, OTHER_PLANT, OTHERS_ONLY, True),
+        (NOW, OTHER_PLANT, NAMED, False),
+        (NOW, None, {PAST_OWNER: ()}, False),
+        # The same answers on the delivery day itself.
+        (NOW - timedelta(days=7), None, OTHERS_ONLY, False),
+        (NOW - timedelta(days=7), OTHER_PLANT, OTHERS_ONLY, False),
     ],
-    ids=["past_day_without_the_unit", "empty_lists", "today"],
+    ids=[
+        "unit_unlisted",
+        "plant_unlisted",
+        "plant_row_dropped",
+        "no_units",
+        "today_unit",
+        "today_plant",
+    ],
 )
-def test_a_past_day_on_which_no_organization_listed_the_unit_has_no_plan(
+def test_a_past_day_on_which_the_market_did_not_list_the_plant_has_no_plan(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     now: datetime,
+    codes: tuple[str, ...] | None,
     roster: dict[int, tuple[EpiasScheduleUnit, ...]],
     settled: bool,
 ) -> None:
     provider = DatedCatalog()
     mapping = _bootstrap(monkeypatch, provider)
     provider.units[PAST] = roster
+    if codes is not None:
+        provider.codes[PAST] = codes
     monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
     job = OfficialScheduleJob.objects.create(mapping=mapping, target_date=PAST, available_at=now)
 
