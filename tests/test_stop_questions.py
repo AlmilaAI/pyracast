@@ -39,6 +39,7 @@ from pyracast.incidents.stop_decisions import (
     judged_from,
     plants_with_readings_missing,
     proven_stops,
+    settle_unseen_stop_questions,
 )
 from pyracast.method_forecasts import stop_judgement_runtime, stop_light
 from pyracast.method_forecasts.stop_judgement_runtime import (
@@ -61,6 +62,7 @@ from pyracast.plants.measurements import select_production_measurements
 from pyracast.plants.models import LicenceKind, Plant, SchemeKind
 from pyracast.retention import RETENTION
 from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
+from tests.support.customer_ranks import only_pyracast_looks
 from tests.support.delivery_health import alarm_count
 from tests.support.domain import make_system
 from tests.support.method_issues import enrol_capacity
@@ -191,6 +193,36 @@ def test_the_morning_mail_asks_only_while_the_plant_still_stands(site: StandingP
     ]
     site.review(site.questions()[0], RejectCandidate("cleaning"))
     assert mail_lines(site) == []
+
+
+def test_the_question_of_an_ended_stop_closes_only_while_nobody_outside_sees_the_plant(
+    site: StandingPlant,
+) -> None:
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    [card] = site.questions()
+    settle_unseen_stop_questions(timezone.now())
+    assert site.questions() == [card]
+
+    address = site.system.member.email
+    only_pyracast_looks(site.system)
+    settle_unseen_stop_questions(timezone.now())
+    settle_unseen_stop_questions(timezone.now())
+    assert site.questions() == []
+
+    User.objects.filter(pk=site.system.member.pk).update(email=address)
+    settle_unseen_stop_questions(timezone.now())
+    assert site.questions() == [card]
+
+
+def test_the_question_of_a_standing_plant_that_nobody_outside_sees_stays(
+    site: StandingPlant,
+) -> None:
+    site.measure(MONDAY, range(10, 17))
+    site.judge()
+    only_pyracast_looks(site.system)
+    settle_unseen_stop_questions(timezone.now())
+    assert len(site.questions()) == 1
 
 
 def test_a_correction_moves_or_withdraws_an_open_question(site: StandingPlant) -> None:

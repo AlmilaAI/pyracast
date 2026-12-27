@@ -32,6 +32,7 @@ from pyracast.metering import period_store
 from pyracast.metering.acquisition import expire_requirements, reconcile_completed_requirements
 from pyracast.metering.collection_models import (
     ANSWERED,
+    OPEN,
     MeterPeriod,
     MeterRequirement,
     MeterSubscription,
@@ -807,6 +808,27 @@ def _retry_exhausted_jobs(now: datetime) -> None:
     )
 
 
+def _answered_elsewhere(withdrawn_editions: Collection[int]) -> Q:
+    """Jobs still waiting for a publication whose period another job has since read whole, under a
+    newer requirement. Projection would queue again a job whose own requirement is still open.
+    """
+    read_whole = EpiasCollectionJob.objects.alias(
+        last_day=Coalesce("period_end_day", "target_date")
+    ).filter(
+        status=EpiasJobStatus.SUCCEEDED,
+        connection_id=OuterRef("connection_id"),
+        configuration_id=OuterRef("configuration_id"),
+        source_kind=OuterRef("source_kind"),
+        target_date=OuterRef("target_date"),
+        last_day=Coalesce(OuterRef("period_end_day"), OuterRef("target_date")),
+    )
+    return Q(
+        Exists(read_whole),
+        _newer_admitted_requirement(withdrawn_editions),
+        status=EpiasJobStatus.AWAITING_PUBLICATION,
+    ) & ~Q(requirement__status__in=OPEN)
+
+
 def _supersede_stale_jobs(now: datetime) -> None:
     withdrawn = fully_withdrawn_editions(now)
     own_withdrawn = Q(requirement__receipt__edition_id__in=withdrawn) if withdrawn else Q(pk__in=())
@@ -826,6 +848,9 @@ def _supersede_stale_jobs(now: datetime) -> None:
         **RELEASED,
         active_meter_request=None,
         dispatched_at=None,
+    )
+    EpiasCollectionJob.objects.filter(_answered_elsewhere(withdrawn)).update(
+        status=EpiasJobStatus.SUPERSEDED
     )
     EpiasCollectionJob.objects.filter(
         status=EpiasJobStatus.PENDING,

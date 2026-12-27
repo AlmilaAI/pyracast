@@ -22,6 +22,7 @@ from pyracast.background.failures import (
     queue_full,
     run_steps,
 )
+from pyracast.incidents.stop_decisions import settle_unseen_stop_questions
 from pyracast.metering.directory_reconcile import (
     reconcile_market_directory,
     reconcile_pending_proposals,
@@ -38,6 +39,7 @@ from pyracast.metering.market_prices import watch_market_prices
 from pyracast.metering.market_priority import ExtraLiveDue, due_directory_refreshes
 from pyracast.metering.official_schedule_discovery import enqueue_discovery
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
+from pyracast.metering.official_schedules import set_unseen_plan_bases
 from pyracast.metering.periods import reconcile_pending_meter_publications
 from pyracast.metering.scheduler import SWEEP_TURNS, enqueue_due_epias_jobs
 from pyracast.method_forecasts.access_probe import dispatch_access_probe
@@ -155,6 +157,7 @@ def _schedule_market(now: datetime, sweep_turn: int | None = None) -> None:
         partial(enqueue_due_epias_jobs, now=now, turn=sweep_turn),
         partial(enqueue_official_schedule_jobs, now),
         partial(enqueue_discovery, now),
+        set_unseen_plan_bases,
         partial(expire_meter_jobs, now),
         partial(reconcile_market_directory, now),
         partial(watch_market_prices, now),
@@ -237,6 +240,12 @@ def _outages(judge: Actor[[int], None], now: datetime) -> PhaseOutcome:
     except Exception as error:
         failure = type(error).__name__
         log_failure(logger, "open_stop_checks_failed", error)
+        close_old_connections()
+    try:
+        settle_unseen_stop_questions(now)
+    except Exception as error:
+        failure = failure or type(error).__name__
+        log_failure(logger, "stop_question_settling_failed", error)
         close_old_connections()
     try:
         published = dispatch_stop_judgements(judge, now=now)

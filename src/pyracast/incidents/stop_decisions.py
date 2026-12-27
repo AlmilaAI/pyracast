@@ -33,6 +33,7 @@ from pyracast.outage_engine.stops import (
 )
 from pyracast.plants.regime import latest_regime, paid_market_price, regime_rows
 from pyracast.plants.stop_checks import request_stop_judgement, stop_evidence_changed
+from pyracast.regions.customer_order import customer_regions, region_ids
 
 DAY = timedelta(days=1)
 # Older stops, which a file of past production brings, no longer change a plan.
@@ -149,6 +150,34 @@ def plants_with_readings_missing() -> QuerySet[StopDecision, int]:
         .values_list("plant_id", flat=True)
         .distinct()
     )
+
+
+def settle_unseen_stop_questions(now: datetime) -> None:
+    """Nobody answers for a plant nobody outside Pyracast sees: once it runs again, its question
+    is no longer asked. It is asked again where somebody has come to see the plant since.
+
+    Only these keep a retired card on their decision: any other retirement parts the two.
+    """
+    seen = Q(plant__region__in=region_ids(customer_regions()))
+    waiting = OutageCandidate.objects.filter(
+        kind=OutageCandidateKind.FULL_STOP,
+        status=OutageCandidateStatus.RECOVERED,
+        review_status=OutageReviewStatus.PENDING,
+        stop_decision__withdrawn_at__isnull=True,
+        stop_decision__isnull=False,
+    )
+    moved = waiting.filter(Q(~seen, retired_at=None) | Q(seen, retired_at__isnull=False))
+    found = list(moved.values_list("pk", "retired_at"))
+    for retired_at, ids in (
+        (now, [pk for pk, was in found if was is None]),
+        (None, [pk for pk, was in found if was is not None]),
+    ):
+        # Asked again of the row itself: an answer or a judgement given meanwhile stands.
+        OutageCandidate.objects.filter(
+            pk__in=ids,
+            status=OutageCandidateStatus.RECOVERED,
+            review_status=OutageReviewStatus.PENDING,
+        ).update(retired_at=retired_at)
 
 
 def stop_refused(card: OutageCandidate) -> None:
@@ -425,6 +454,7 @@ def _ask(
     support = [[stop.starts_at.isoformat(), stop.ends_at.isoformat()]]
     for name, value in values.items():
         setattr(card, name, value)
+    card.retired_at = None
     card.algorithm_version = ENGINE_VERSION
     card.evidence_start = card.tracked_from = stop.starts_at
     card.evidence_end = card.tracked_through = stop.ends_at

@@ -1472,7 +1472,7 @@ def test_idle_one_plant_quiet_cycle_stays_within_statement_budget(
     broker.close()
     assert first <= 144, (first, first_phases)
     assert first_phases["reconcile"] <= 20, first_phases
-    assert first_phases["metering"] <= 53, first_phases
+    assert first_phases["metering"] <= 54, first_phases
     assert ordinary <= 142, (ordinary, ordinary_phases)
     assert ordinary_phases["reconcile"] <= 18, ordinary_phases
 

@@ -10,6 +10,7 @@ from django.db.models import (
     BooleanField,
     Case,
     CharField,
+    Exists,
     F,
     OuterRef,
     Q,
@@ -64,6 +65,7 @@ from pyracast.metering.official_schedule_knowledge import (
     mapping_units,
     record_knowledge,
     record_mapping_state,
+    standing_basis_confirmations,
 )
 from pyracast.metering.official_schedule_precedence import (
     covers_day,
@@ -109,6 +111,7 @@ from pyracast.plants.models import (
     PlantEventAction,
 )
 from pyracast.plants.plan_source import OfficialPlanHour
+from pyracast.regions.customer_order import region_ids, silent_by
 from pyracast.regions.models import Region
 
 MAX_SCHEDULE_UNITS = 8
@@ -654,16 +657,52 @@ def confirm_official_schedule_basis(
     if mapping is None:
         raise EpiasError("invalid_epias_schedule_period", retryable=False)
     first = mapping.starts_on if starts_on is None else starts_on
-    confirmations = OfficialScheduleBasis.objects.filter(mapping=mapping)
-    latest = confirmations.filter(starts_on=first).order_by("-confirmed_at", "-pk").first()
+    # A value we set ourselves is no answer: a person's is stored even where it agrees.
+    latest = (
+        OfficialScheduleBasis.objects.filter(
+            mapping=mapping, starts_on=first, confirmed_by__isnull=False
+        )
+        .order_by("-confirmed_at", "-pk")
+        .first()
+    )
     if latest is not None:
         if latest.measurement_basis == measurement_basis:
             return latest
         if starts_on is None:
             raise EpiasError("official_schedule_basis_confirmed", retryable=False)
-    confirmation = confirmations.create(
+    return _record_basis(mapping, first, measurement_basis, actor)
+
+
+def set_unseen_plan_bases() -> None:
+    """Nobody is asked what a plan measures while nobody outside Pyracast sees the plant: it is
+    taken as net export at the meter, until a person answers."""
+    unset = eligible_mappings().filter(
+        ~Exists(OfficialScheduleBasis.objects.filter(mapping_id=OuterRef("pk"))),
+        silent_by("plant__region", region_ids),
+        source=OfficialScheduleSource.EPIAS_PMS,
+    )
+    for mapping in unset.select_related("plant__region").order_by("pk"):
+        _set_unseen_basis(mapping)
+
+
+@transaction.atomic
+def _set_unseen_basis(candidate: OfficialScheduleMapping) -> None:
+    _lock_plan_scope(candidate.plant)
+    mapping = eligible_mappings().select_for_update(of=("self",)).filter(pk=candidate.pk).first()
+    if mapping is None or mapping.basis_confirmations.exists():
+        return
+    _record_basis(mapping, mapping.starts_on, MeasurementBasis.NET_EXPORT, None)
+
+
+def _record_basis(
+    mapping: OfficialScheduleMapping,
+    starts_on: date,
+    measurement_basis: MeasurementBasis,
+    actor: User | None,
+) -> OfficialScheduleBasis:
+    confirmation = OfficialScheduleBasis.objects.create(
         mapping=mapping,
-        starts_on=first,
+        starts_on=starts_on,
         measurement_basis=measurement_basis,
         confirmed_by=actor,
         confirmed_at=timezone.now(),
@@ -674,7 +713,7 @@ def confirm_official_schedule_basis(
         actor=actor,
         details={
             "mapping_id": mapping.pk,
-            "starts_on": first.isoformat(),
+            "starts_on": starts_on.isoformat(),
             "measurement_basis": measurement_basis,
         },
     )
@@ -1153,7 +1192,7 @@ def official_schedule_hours(
     meter = Subquery(
         known.order_by("-available_at", "-sequence", "-pk").values("comparison_eic")[:1]
     )
-    confirmations = OfficialScheduleBasis.objects.filter(
+    confirmations = standing_basis_confirmations().filter(
         mapping_id=OuterRef("snapshot__mapping_id"),
         starts_on__lte=OuterRef("snapshot__target_date"),
         knowledge__in=known,

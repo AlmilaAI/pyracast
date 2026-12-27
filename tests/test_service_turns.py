@@ -73,6 +73,7 @@ from tests.support.official_schedule_jobs import (
     JobProvider,
     manual_mapping,
 )
+from tests.support.outbox import after_the_quiet
 from tests.support.plant_operations import make_plant
 from tests.support.weather_loads import AS_OF, WeatherScenario
 from tests.support.weather_loads import weather as weather
@@ -230,11 +231,12 @@ def test_approval_already_queued_is_suppressed_after_designation(site_free: Site
     ]
     event = OutboundMail.objects.get(kind=OutboundMailKind.PLANT_APPROVED)
     published: list[int] = []
-    assert publish_due_mail(published.append, APPROVED_AT) == 1
+    due = after_the_quiet(APPROVED_AT)
+    assert publish_due_mail(published.append, due) == 1
     assert published == [event.pk]
     Tenant.objects.filter(pk=site_free.region.tenant_id).update(is_internal=True)
     with lock_order() as order:
-        assert not send_outbound_mail(event.pk, APPROVED_AT)
+        assert not send_outbound_mail(event.pk, due)
     assert order.late == []
     assert order.row_locks == [
         ["accounts_tenant", "notifications_outboundmail"],
