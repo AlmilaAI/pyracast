@@ -1080,7 +1080,7 @@ def test_host_paths_agree_between_scripts_units_and_helpers() -> None:
     assert "/run/lock" not in installer + harness + template
     assert f"mv -T {blocked}.next {blocked}" in installer
     assert f"/usr/bin/test ! -e {blocked}\n" in template
-    assert f"flock --timeout 330 /var/lib/pyracast/start.lock true\n" in installer
+    assert "flock --timeout 330 /var/lib/pyracast/start.lock true\n" in installer
     assert int(application["TimeoutStartSec"]) < 330
     for name in (
         "pyracast-backup.service",

@@ -174,11 +174,8 @@ def test_prepare_refuses_when_the_site_is_not_ready(
 def test_prepare_refuses_while_the_unit_is_starting_the_site(
     host: Host, commands: FakeCommands, uploads: dict[str, bytes]
 ) -> None:
-    busy = "pyracast.service is starting the site"
-    with (
-        reset_database.exclusive_lock(host.start_lock, busy),
-        pytest.raises(RefusedError, match=busy),
-    ):
+    commands.unit_starting = True
+    with pytest.raises(RefusedError, match=r"pyracast\.service is starting the site"):
         reset_database.prepare(host)
     assert not host.marker.exists()
     assert commands.running == APPLICATION | EDGE | SUPPORT

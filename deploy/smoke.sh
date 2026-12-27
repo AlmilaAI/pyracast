@@ -929,9 +929,9 @@ if [[ ${CI:-} == true ]]; then
   "${compose[@]}" stop -t 30
   sync
   sudo sh -c 'echo 3 >/proc/sys/vm/drop_caches'
-  part=$(realpath "/sys/dev/block/$(findmnt -no MAJ:MIN -T /var/lib/docker)")
-  if [[ -e $part/partition ]]; then part=${part%/*}; fi
-  printf 'services: {gateway: {blkio_config: {device_read_bps: [{path: /dev/%s, rate: 8mb}]}}}\n' "${part##*/}" \
+  disk=$(realpath "/sys/dev/block/$(findmnt -no MAJ:MIN -T /var/lib/docker)")
+  if [[ -e $disk/partition ]]; then disk=${disk%/*}; fi
+  printf 'services: {gateway: {blkio_config: {device_read_bps: [{path: /dev/%s, rate: 8mb}]}}}\n' "${disk##*/}" \
     > "$temporary/slow-disk.yaml"
   "${compose[@]}" -f "$temporary/slow-disk.yaml" up -d --wait --wait-timeout 180
   ready

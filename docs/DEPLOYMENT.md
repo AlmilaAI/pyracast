@@ -46,8 +46,9 @@ redirects off (ACME HTTP-01 needs port 80), and the managed transform Remove vis
 Cloudflare appends); add no Worker, proxy or cache rule for sign-in, API or console answers
 ([edge-gateway-and-tls](flows/edge-gateway-and-tls.md)). The startup script runs at every boot; after an apply
 that changes its input, run `sudo google_metadata_script_runner startup` over IAP SSH. An apply that changes
-the machine restarts the VM. After a change of machine, memory limit or start order, watch one
-cold start: a road back never walked does not count. Releases never apply Terraform: apply a change under `infra/terraform/` yourself.
+the machine restarts the VM. After a change of machine, memory limit or start order, watch one cold start: a
+road back never walked does not count. Releases never apply Terraform: apply a change under
+`infra/terraform/` yourself.
 
 ### 2. Add secrets
 
