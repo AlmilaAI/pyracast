@@ -33,6 +33,7 @@ from pyracast.platform_admin import (
     last_mail_day,
     layout_views,
     market_collection,
+    market_rules,
     outreach,
     outreach_comparison,
     outreach_invoices,
@@ -178,6 +179,7 @@ class PlatformAdminSite(admin.AdminSite):
     def get_urls(self) -> list[URLPattern | URLResolver]:
         console: tuple[tuple[str, Callable[..., Any], str], ...] = (
             ("plants/", partial(pages.plants, site=self), "workspace_plants"),
+            ("market-rules/", partial(market_rules.index, site=self), "workspace_market_rules"),
             (
                 "market-collection/",
                 partial(market_collection.index, site=self),

@@ -18,7 +18,7 @@ The marketing, legal and market-law pages: `web/src/features/public-site`,
   and pictures in `content/media/` (authoring reference: `content/README.md`).
   `npm --prefix web run content:build` validates them with Zod, YAML and Markdoc and writes `bundle.json`
   with its `schemaVersion`; rule references stay references so values follow the day.
-- At runtime the web app reads only `bundle.json` through the `current` symlink in `PYRACAST_CONTENT_DIR`
+- At runtime the web app combines [console rates](publishing.md#market-rates) with `bundle.json` through the `current` symlink in `PYRACAST_CONTENT_DIR`
   (defaulting to `content/`), keeping the last valid bundle in memory if the pointer is missing, broken or
   incompatible. Interactive calculators (`marketPages` in `web/src/lib/public-metadata.ts`) ship with the app.
 - The list page (`/tr/rehber/`), Atom feed (`/tr/rehber/feed.xml`), dynamic sitemap and `web/src/proxy.ts`
@@ -39,14 +39,13 @@ The marketing, legal and market-law pages: `web/src/features/public-site`,
   Gazete. To watch another public source, add a watcher function returning `Finding` records to
   `run_watch` in `scripts/watch_market_rules.py`.
 - Each matching publication opens one deduplicated GitHub issue (`market-rules` label, via `gh`) with
-  title, date, link, the changed clause (or a scanned-PDF notice), and the `content/rules/TR/rules.json`
+  title, date, link, the changed clause (or a scanned-PDF notice), and the register
   rows it may touch (or `not placed`). Any fetch error or 7-day Gazette silence exits non-zero so GitHub
   notifies of the failed run. Scheduled GitHub workflows auto-disable after 60 days without a commit.
 - The script also warns 30 days before any register row's last `validUntil` without a successor, or before
   `balancing.quarterHour` enters force, so a new row is prepared before tests turn red.
-- From a finding issue, a new dated row is proposed in `content/rules/TR/rules.json` (keeping the old row
-  with its `validUntil`) and in `docs/MARKET.md`, a second person compares every figure with the primary
-  text and the page copy follows; the `content` branch publishes both.
+- Compare each finding with the primary text. Record rates in the console and other rules on the content
+  branch. Update affected guides there and keep `docs/MARKET.md` current.
 - `Metinlerle son karşılaştırma` (`web/src/features/public-site/checked-on.tsx`) shows the earliest
   `readOn` across non-expired versions of the register. A quiet watcher day never advances `readOn`,
   `updated`, or `lastmod`: watching the index is not a re-read of the consolidated texts.

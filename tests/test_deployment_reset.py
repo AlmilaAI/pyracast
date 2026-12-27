@@ -602,6 +602,7 @@ def test_restore_brings_back_the_kept_archive_with_owners_and_starts_the_previou
         for predicate in (
             "pyracast_reset_probe",
             reset_database.CONNECT_CHECK,
+            "dispatcher pyracast publish_market_rules",
             "up --detach --wait --wait-timeout 180",
         )
     ]

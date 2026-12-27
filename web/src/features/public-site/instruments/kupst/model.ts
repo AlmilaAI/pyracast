@@ -1,4 +1,5 @@
 import {
+    canPriceKupst,
     kupstOfHour,
     kupstRules,
     plantKinds,
@@ -499,7 +500,7 @@ export function openLink(
         !kind ||
         !/^(0|1)$/.test(faults ?? "") ||
         !/^([0-9]|1[0-9]|2[0-3])$/.test(hour) ||
-        !kupstRules(book, kind, faults === "1", day)
+        !canPriceKupst(book, day)
     )
         return null;
     const read = readHour(text, kind);

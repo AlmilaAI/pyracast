@@ -1258,6 +1258,18 @@ def test_a_light_release_keeps_forecasts_and_mail_running_while_long_jobs_drain(
     ]
 
 
+def test_rates_are_published_before_the_reader_starts() -> None:
+    full = function_body(installer(), "release_in_full")
+    light = function_body(installer(), "release_lightly")
+    publish = "dispatcher pyracast publish_market_rules"
+    assert full.index("migrate --check") < full.index(publish) < full.index("--scale background=0")
+    assert light.index("dispatcher notifications") < light.index(publish) < light.index("api web")
+    services = compose_services()
+    for name in ("web", "api", "dispatcher"):
+        mode = "rw" if name == "dispatcher" else "ro"
+        assert any(v.endswith(f":/market-rules:{mode}") for v in services[name]["volumes"])
+
+
 def test_a_light_release_starts_every_application_service_and_no_support_service() -> None:
     body = function_body(installer(), "release_lightly")
     started = re.findall(

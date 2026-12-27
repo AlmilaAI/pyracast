@@ -67,7 +67,7 @@ await test("validator catches rule, date, link, tag, attribute and multiline err
                 (s) =>
                     s.replace(
                         "{rule:kupst.coefficient.aggregatorGroup}",
-                        "{rule:kupst.coefficient.aggregatorGroup@2026-10-01}",
+                        "{rule:kupst.coefficient.aggregatorGroup@2024-10-01}",
                     ),
                 "rule-out-of-force",
                 lineOf("{rule:kupst.coefficient.aggregatorGroup}"),
@@ -166,7 +166,7 @@ await test("any rule id, Markdown tables, inlines, SVG media and frontmatter pla
         const v1 = path.join(root, "releases", "v1");
         const rulesPath = path.join(v1, "rules", "TR", "rules.json");
         const raw = JSON.parse(readFileSync(rulesPath, "utf8"));
-        raw.rules["imbalance.k.deficit"] = [
+        raw.rules["example.penalty"] = [
             {
                 value: 0.06,
                 unit: "ratio",
@@ -255,7 +255,7 @@ EPİAŞ {obs:noon.period} döneminde {obs:noon.days} gün incelendi.
         assert.ok(!feed.includes("{rule:"));
         assert.ok(feed.includes("Dengesizlik oranı %6"));
 
-        raw.rules["imbalance.k.deficit"][0].source = "nonExistentSource";
+        raw.rules["example.penalty"][0].source = "nonExistentSource";
         writeFileSync(rulesPath, JSON.stringify(raw, null, 4));
         assert.equal(
             buildContentBundle(root, checkDay).issues[0]?.code,
@@ -591,12 +591,12 @@ await test("a withdrawn guide, a broken rules file, and an absent question ancho
         assert.deepEqual(buildContentBundle(root, checkDay).issues, []);
 
         const rules = JSON.parse(readFileSync(rulesPath, "utf8"));
-        delete rules.rules["imbalance.ceilingStep"];
+        rules.rules["imbalance.ceilingStep"] = rules.rules["plan.firstNotice"];
         writeFileSync(rulesPath, JSON.stringify(rules));
         assert.equal(
             buildContentBundle(root, checkDay).issues.some(
                 (i) =>
-                    i.code === "unknown-rule" &&
+                    i.code === "invalid-rules" &&
                     i.message.includes("imbalance.ceilingStep"),
             ),
             true,
@@ -608,13 +608,13 @@ await test("a withdrawn guide, a broken rules file, and an absent question ancho
                 "utf8",
             ),
         );
-        freshRules.rules["kupst.priceFloor"][0].value = "750";
+        freshRules.rules["plan.firstNotice"][0].value = "750";
         writeFileSync(rulesPath, JSON.stringify(freshRules));
         const wrongNumber = buildContentBundle(root, checkDay);
         assert.equal(wrongNumber.bundle, null);
         assert.match(
             wrongNumber.issues[0]?.message ?? "",
-            /rules\.kupst\.priceFloor\.0\.value:.*expected number/i,
+            /rules\.plan\.firstNotice\.0\.value:.*expected number/i,
         );
 
         writeFileSync(rulesPath, "{");
@@ -778,4 +778,32 @@ sources: [consolidatedDuy]
         ruleData: reviewed,
     });
     assert.match(notice?.suggestion ?? "", /\/tr\/hesapla\/kupst\//);
+});
+
+await test("a guide cannot supply a calculator rate", () => {
+    const raw = JSON.parse(
+        readFileSync(
+            path.join(repoContentDir, "rules", "TR", "rules.json"),
+            "utf8",
+        ),
+    );
+    for (const code of [
+        "imbalance.k.deficit",
+        "kupst.priceFloor",
+        "market.priceCeiling",
+        "balancing.quarterHour",
+        "yekdem.solarJ",
+    ]) {
+        assert.throws(
+            () =>
+                parseRuleData({
+                    ...raw,
+                    rules: {
+                        ...raw.rules,
+                        [code]: raw.rules["plan.firstNotice"],
+                    },
+                }),
+            /Set this rate in the console/,
+        );
+    }
 });

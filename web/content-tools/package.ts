@@ -10,6 +10,7 @@ import {
 } from "@/lib/content/blocks";
 import { compileArticle } from "./compile";
 import { scanMediaDir } from "./media";
+import { guideRules, marketRates, withRates } from "@/lib/content/market-file";
 import { parseRuleData } from "./rules-schema";
 import { resolveReleaseDir } from "@/lib/content/store";
 import { plantDay } from "@/lib/format/time";
@@ -55,15 +56,35 @@ function listArticles(releaseDir: string) {
         }));
 }
 
-export const loadRuleDataFrom = (releaseDir: string): RuleData =>
-    parseRuleData(
-        JSON.parse(
-            readFileSync(
-                path.join(releaseDir, "rules", "TR", "rules.json"),
-                "utf8",
+export const loadRuleDataFrom = (
+    releaseDir: string,
+    rates = localRates(),
+): RuleData =>
+    withRates(
+        parseRuleData(
+            JSON.parse(
+                readFileSync(
+                    path.join(releaseDir, "rules", "TR", "rules.json"),
+                    "utf8",
+                ),
             ),
         ),
+        rates,
     );
+
+function localRates() {
+    const root =
+        process.env.PYRACAST_MARKET_RULES_DIR ??
+        path.resolve(
+            process.cwd(),
+            path.basename(process.cwd()) === "web"
+                ? "../src/pyracast/market_rules/migrations"
+                : "src/pyracast/market_rules/migrations",
+        );
+    return marketRates(
+        JSON.parse(readFileSync(path.join(root, "TR.json"), "utf8")),
+    );
+}
 
 function loadWithdrawnFrom(releaseDir: string): {
     slugs: string[];
@@ -111,12 +132,13 @@ export function buildContentBundle(
     root: string,
     day: string = plantDay("Europe/Istanbul"),
     publicDir: string | undefined = defaultPublicDir(),
+    rates?: RuleData["rules"],
 ): { bundle: ContentBundle | null; issues: ContentIssue[] } {
     const issues: ContentIssue[] = [];
     const { dir: releaseDir, version } = resolveReleaseDir(root);
     let ruleData: RuleData;
     try {
-        ruleData = loadRuleDataFrom(releaseDir);
+        ruleData = loadRuleDataFrom(releaseDir, rates);
     } catch (error) {
         issues.push({
             file: "rules/TR/rules.json",
@@ -269,14 +291,15 @@ export function writeContentBundle(
     root: string,
     day: string = plantDay("Europe/Istanbul"),
     outFile?: string,
+    rates?: RuleData["rules"],
 ): { bundle: ContentBundle | null; issues: ContentIssue[] } {
-    const result = buildContentBundle(root, day);
+    const result = buildContentBundle(root, day, undefined, rates);
     if (result.bundle) {
         const target =
             outFile ?? path.join(resolveReleaseDir(root).dir, "bundle.json");
         writeFileSync(
             target,
-            `${JSON.stringify(result.bundle, null, 4)}\n`,
+            `${JSON.stringify({ ...result.bundle, ruleData: guideRules(result.bundle.ruleData) }, null, 4)}\n`,
             "utf8",
         );
     }
