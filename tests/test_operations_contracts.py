@@ -1079,7 +1079,9 @@ def test_host_paths_agree_between_scripts_units_and_helpers() -> None:
     assert f"['/usr/bin/flock', '{lock}', " in harness
     assert "/run/lock" not in installer + harness + template
     assert f"mv -T {blocked}.next {blocked}" in installer
-    assert application["ExecCondition"].endswith(f"test ! -e {blocked}'")
+    assert f"/usr/bin/test ! -e {blocked}\n" in template
+    assert f"flock --timeout 330 /var/lib/pyracast/start.lock true\n" in installer
+    assert int(application["TimeoutStartSec"]) < 330
     for name in (
         "pyracast-backup.service",
         "pyracast-rehearsal.service",
@@ -1560,7 +1562,7 @@ def function_body(script: str, name: str) -> str:
 
 
 def test_preflight_changes_nothing_the_serving_release_reads() -> None:
-    body = preflight()
+    body = preflight().split('\nmkdir -p "$release"\n')[1]
 
     assert '"${old[@]}"' not in body
     assert "switch_runtime" not in body
@@ -1622,7 +1624,7 @@ def test_a_resume_starts_the_previous_release_as_pyracast_service_starts_it() ->
         render == "python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json"
     )
     assert unit["ExecStart"].endswith(
-        "--env-file deploy/release.env -f deploy/compose.yaml up --detach"
+        "docker compose --env-file deploy/release.env -f deploy/compose.yaml up --detach'"
     )
     assert resume.index(render) < resume.index(start) < resume.index("rm -f")
 
@@ -1653,7 +1655,8 @@ def test_only_the_attempt_that_creates_the_marker_records_when_the_block_began()
 
     assert "touch" not in body
     assert created < recorded < replaced < body.index("  fi\n")
-    assert body.endswith("  sync -f /var/lib/pyracast/release-blocked && sync -f /var/lib/pyracast")
+    durable = body.index("sync -f /var/lib/pyracast/release-blocked && sync -f /var/lib/pyracast ")
+    assert body.index("  fi\n") < durable < body.index("/var/lib/pyracast/start.lock true")
 
 
 def test_pruning_runs_after_promotion_and_never_fails_the_release() -> None:

@@ -79,12 +79,6 @@ one_offs=$(docker ps --filter label=com.docker.compose.project=pyracast --filter
 # A marker that already exists belongs to a reset or an earlier failed release: never resume then.
 blocked_before=0
 if [[ -e /var/lib/pyracast/release-blocked ]]; then blocked_before=1; fi
-# systemd would start the previous release beside this one, and it deletes /run/pyracast after each failed start.
-retrying=0
-if [[ $(systemctl show --property=ActiveState --value pyracast.service) == activating ]]; then
-  retrying=1
-  systemctl stop pyracast.service
-fi
 mkdir -p /run/pyracast
 chmod 700 /run/pyracast
 session=$(mktemp -d /run/pyracast/release.XXXXXX)
@@ -117,7 +111,9 @@ begin_maintenance() {
       >/var/lib/pyracast/release-blocked.next || return 1
     mv -T /var/lib/pyracast/release-blocked.next /var/lib/pyracast/release-blocked || return 1
   fi
-  sync -f /var/lib/pyracast/release-blocked && sync -f /var/lib/pyracast
+  # A start of the unit that met no marker ends first, within its 300 s; every later one meets the marker.
+  sync -f /var/lib/pyracast/release-blocked && sync -f /var/lib/pyracast \
+    && flock --timeout 330 /var/lib/pyracast/start.lock true
 }
 read_site_address() {
   site_address=$(sed -n 's/^SITE_ADDRESS=//p' "$release/deploy/release.env")
@@ -237,9 +233,6 @@ cleanup() {
   fi
   rm -f -- "$migration" "${secrets:-$session}/migration.env"
   rm -rf -- "$session"
-  if (( retrying == 1 )) && [[ ! -e /var/lib/pyracast/release-blocked ]]; then
-    systemctl start --no-block pyracast.service || echo 'WARNING: pyracast.service was not started again.' >&2
-  fi
   exit "$result"
 }
 probe_database() {
@@ -371,6 +364,8 @@ if [[ $previous == "$release" ]]; then
       failed='the unit install'
     elif ! { systemctl reset-failed pyracast.service && systemctl start pyracast.service; }; then
       failed='the service start'
+    elif ! "${old[@]}" up -d --wait --wait-timeout 180; then
+      failed='the wait for healthy containers'
     elif ! ready; then
       failed='the readiness probe'
     fi

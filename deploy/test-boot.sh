@@ -232,7 +232,7 @@ absent 'systemctl restart'
 absent 'systemctl stop'
 absent network-guard
 timers_enabled
-[[ $(tail -n 1 /calls) == 'systemctl start pyracast.service' ]]
+[[ $(tail -n 1 /calls) == 'systemctl start --no-block pyracast.service' ]]
 echo 'Boot regression passed: unchanged boot'
 
 render '{"domain":"example.com","acme_email":"ops@example.com","origin_pull_ca":""}'

@@ -123,17 +123,20 @@ Restart=on-failure
 RestartSec=30s
 RestartSteps=4
 RestartMaxDelaySec=300s
-# Read before every try; systemd skips unit conditions on a repeated one. Without the disk (255) it
-# tries again, under the maintenance marker (1) it stays down until the maintenance starts it.
-ExecCondition=/bin/sh -c 'mountpoint --quiet /var/lib/pyracast || exit 255; test ! -e /var/lib/pyracast/release-blocked'
 WorkingDirectory=/opt/pyracast/current
 RuntimeDirectory=pyracast
 RuntimeDirectoryMode=0700
+# Releases stage their secrets there as well, so a try that fails must not delete it.
+RuntimeDirectoryPreserve=yes
 UMask=0077
+# Read by every try: systemd checks a unit's conditions only before the first.
+ExecStartPre=/usr/bin/mountpoint --quiet /var/lib/pyracast
+ExecStartPre=/usr/bin/test ! -e /var/lib/pyracast/release-blocked
 ExecStartPre=/usr/local/sbin/pyracast-network-guard
 ExecStartPre=/usr/bin/python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json
+# A maintenance takes this lock once after writing its marker: a start ends before it goes on, or meets the marker.
 # No --wait: one container that is slow to turn healthy must not fail the start; the watchdog heals it.
-ExecStart=/usr/bin/docker compose --env-file deploy/release.env -f deploy/compose.yaml up --detach
+ExecStart=/usr/bin/flock /var/lib/pyracast/start.lock /bin/sh -c 'test ! -e /var/lib/pyracast/release-blocked && exec docker compose --env-file deploy/release.env -f deploy/compose.yaml up --detach'
 ExecStop=/usr/bin/flock /var/lib/pyracast/release.lock /usr/bin/docker compose --env-file deploy/release.env -f deploy/compose.yaml stop --timeout 660
 TimeoutStartSec=300
 TimeoutStopSec=960
@@ -218,5 +221,5 @@ if [[ -e /etc/docker/pyracast-restart-pending ]]; then
   fi
 fi
 if test -f /opt/pyracast/current/deploy/compose.yaml; then
-  systemctl start pyracast.service
+  systemctl start --no-block pyracast.service
 fi

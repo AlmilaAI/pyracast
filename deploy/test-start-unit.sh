@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts pyracast.service under this machine's systemd, with the disk missing, a start that fails and a
+# Starts pyracast.service under this machine's systemd with the disk missing, a start that fails and a
 # maintenance marker in turn: it must come up by itself once nothing is in its way.
 set -euo pipefail
 
@@ -17,12 +17,13 @@ trap 'journalctl -u "$unit" --no-pager -o cat | tail -n 20 >&2' ERR
 
 state() { systemctl show --property=ActiveState --value "$unit"; }
 count() { wc -l <"$tries"; }
-becomes() {
+# Waits until the unit is in a state after more than a number of tries.
+reaches() {
   for _ in {1..60}; do
-    if [[ $(state) == "$1" ]]; then return 0; fi
+    if [[ $(state) == "$1" && $(count) -gt $2 ]]; then return 0; fi
     sleep 0.5
   done
-  echo "$unit is $(state) instead of $1." >&2
+  echo "$unit is $(state) after $(count) tries instead of $1 after more than $2." >&2
   return 1
 }
 
@@ -36,11 +37,14 @@ cat >"/etc/systemd/system/$unit.d/test.conf" <<UNIT
 RestartSec=200ms
 RestartMaxDelaySec=1s
 ExecStartPre=
+$(grep -E '^ExecStartPre=/usr/bin/(mountpoint|test) ' "/etc/systemd/system/$unit")
 ExecStart=
 ExecStart=/bin/sh -c 'echo try >>$tries; test ! -e $fails'
 ExecStop=
 UNIT
-printf '[Mount]\nWhat=/dev/disk/by-id/absent\nWhere=%s\nType=ext4\n' "$data" >/etc/systemd/system/var-lib-pyracast.mount
+[[ $(grep -c '^ExecStartPre=/usr' "/etc/systemd/system/$unit.d/test.conf") == 2 ]]
+# A mount that fails at once; an absent device would hold each try for the 90 s systemd waits for it.
+printf '[Mount]\nWhat=/absent\nWhere=%s\nOptions=bind\n' "$data" >/etc/systemd/system/var-lib-pyracast.mount
 systemctl daemon-reload
 systemd-analyze verify "$unit"
 [[ $(systemctl show --property=RestartSteps --value "$unit") == 4 ]]
@@ -50,26 +54,26 @@ touch "$fails"
 
 systemctl start --no-block "$unit"
 sleep 5
-[[ $(state) == activating && $(count) == 0 ]]
+reaches activating -1
+[[ $(count) == 0 ]]
 echo 'Without the data disk nothing starts, and the unit goes on trying.'
 
 mount -t tmpfs tmpfs "$data"
-sleep 10
-[[ $(state) == activating && $(count) -gt 5 ]]
-echo 'A start that fails is tried again more often than five times.'
+install -d /run/pyracast/releases
+touch /run/pyracast/releases/staged
+reaches activating 6
+[[ -e /run/pyracast/releases/staged ]]
+echo 'A start that fails is tried again more often than five times and keeps what a release staged.'
 
 touch "$marker"
-becomes inactive
-tried=$(count)
-sleep 3
-[[ $(count) == "$tried" ]]
-echo 'A maintenance marker ends the tries.'
-
-rm "$marker"
-systemctl start --no-block "$unit"
 sleep 2
-rm "$fails"
-becomes active
-echo 'The unit came up by itself once its cause was gone.'
+tried=$(count)
+sleep 5
+[[ $(state) == activating && $(count) == "$tried" ]]
+echo 'Nothing starts while the maintenance marker stands.'
+
+rm "$marker" "$fails"
+reaches active "$tried"
+echo 'The unit came up by itself once nothing was in its way.'
 systemctl stop "$unit"
 umount "$data"
