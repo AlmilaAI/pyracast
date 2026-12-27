@@ -1126,3 +1126,38 @@ test("a section chunk that fails while a newer release is served reloads onto th
     await expect(page).toHaveURL("/app/w/1/plants/11/outages/");
     expect(await isMarked(page)).toBe(false);
 });
+
+test("a section left while its release check runs does not reload the screen now open", async ({
+    page,
+}) => {
+    await openForecast(page);
+    await markDocument(page);
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<void>();
+    await page.route("**/app/version/", async (route) => {
+        asked.resolve();
+        await answer.promise;
+        await route.fulfill({
+            status: 200,
+            headers: { "Cache-Control": "private, no-store" },
+            json: { build: "next-release-build" },
+        });
+    });
+    await page.route(chunks, async (route) => {
+        const response = await route.fetch();
+        const body = await response.text();
+        return readingTexts("Outages")(body)
+            ? route.fulfill({ status: 404, body: "Not found" })
+            : route.fulfill({ response, body });
+    });
+    await tab(page, "Outages").click();
+    await asked.promise;
+    await page.goBack();
+    await expect(page).toHaveURL("/app/w/1/plants/11/forecast/");
+    const served = page.waitForResponse("**/app/version/");
+    answer.resolve();
+    await (await served).finished();
+    await page.waitForTimeout(500);
+    await expect(page).toHaveURL("/app/w/1/plants/11/forecast/");
+    expect(await isMarked(page)).toBe(true);
+});

@@ -309,12 +309,17 @@ export function sessionOwner(session: Session | undefined) {
     return session?.user ? `${session.user.id}:${tagOf(session)}` : undefined;
 }
 
-export function observedTag(): string | null {
+function observedTag(): string | null {
     try {
         return window.localStorage.getItem(observedTagKey);
     } catch {
         return null;
     }
+}
+
+// The tag to ask beside the session read; none once a sign-out began in this tab.
+export function lastSessionTag() {
+    return readShownOwner()?.signOut ? null : observedTag();
 }
 
 function observedRevision() {

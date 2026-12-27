@@ -5,7 +5,7 @@ import { appQuery, routes, screenOf } from "@/lib/routes";
 import {
     clearDraftsWith,
     clearInvitationWith,
-    observedTag,
+    lastSessionTag,
     openSession,
 } from "@/lib/session-client";
 import { askSocialProviders } from "@/lib/social-providers";
@@ -31,7 +31,7 @@ export function openApp({ pathname, search }: Location) {
 // What the screen at the address waits for after the session, asked beside it: the sign-in
 // options where no one was last seen signed in, else the workspaces and the address's plants.
 function askBesideSession(pathname: string) {
-    const tag = observedTag();
+    const tag = lastSessionTag();
     if (!tag) return askSocialProviders();
     askEarly("/api/tenants/", tag);
     const screen = screenOf(pathname);

@@ -15,13 +15,16 @@ export function reloadPage() {
 }
 
 // A change between a plant's sections asks the server for no page, so a release may first show as
-// a section whose code is gone.
-export async function reloadForNewRelease(cause: unknown): Promise<never> {
-    if (await newerReleaseServed()) {
-        reloadPage();
-        return new Promise<never>(() => {});
-    }
-    return sectionUnavailable(cause);
+// a section whose code is gone. Call when the code is asked for: a screen since left is not reloaded.
+export function reloadForNewRelease() {
+    const asked = window.location.href;
+    return async (cause: unknown): Promise<never> => {
+        if ((await newerReleaseServed()) && window.location.href === asked) {
+            reloadPage();
+            return new Promise<never>(() => {});
+        }
+        return sectionUnavailable(cause);
+    };
 }
 
 export function reloadAfter(settled: Promise<unknown>, reload = reloadPage) {

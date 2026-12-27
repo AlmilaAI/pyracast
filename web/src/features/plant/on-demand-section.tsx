@@ -14,7 +14,7 @@ export function onDemandSection<Props extends object>(
 ) {
     let arrived: ComponentType<Props> | undefined;
     const fetchCode = () => load().then((section) => (arrived = section));
-    const Awaited = dynamic(() => fetchCode().catch(reloadForNewRelease));
+    const Awaited = dynamic(() => fetchCode().catch(reloadForNewRelease()));
     function Section(props: Props) {
         const [Shown] = useState<ComponentType<Props>>(
             () => arrived ?? Awaited,

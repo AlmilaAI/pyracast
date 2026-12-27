@@ -190,7 +190,10 @@ test("a confirmed sign-out ends the document even when every request after it fa
     expect(server.deletes).toEqual(["tag-a"]);
     expect(afterSignOut.length).toBeGreaterThan(0);
     expect(new Set(afterSignOut)).toEqual(
-        new Set(["GET /api/session/ untagged"]),
+        new Set([
+            "GET /api/session/ untagged",
+            "GET /api/auth/browser/v1/config untagged",
+        ]),
     );
     await page.unroute("**/api/**", failAfterSignOut);
     await page.getByRole("button", { name: "Try again" }).click();
