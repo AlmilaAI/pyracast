@@ -635,7 +635,12 @@ class _Recalculated:
 def _uncorrected(row: MethodIssue, answer: _Answer) -> dict[str, object]:
     if answer.calculation.corrected:
         return {}
-    return issue.uncorrected(answer.withheld or row.diagnostics["correction_withheld"])
+    reason = answer.withheld or getattr(row, "correction_withheld", None)
+    if reason is None:
+        if "diagnostics" in row.get_deferred_fields():
+            raise KeyError("correction_withheld")
+        reason = row.diagnostics["correction_withheld"]
+    return issue.uncorrected(reason)
 
 
 def _centre_runs_match(row: MethodIssue, prepared: Prepared) -> bool:

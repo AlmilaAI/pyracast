@@ -20,6 +20,7 @@ from pyracast.incidents.evidence import (
     select_incidents_from_revisions,
 )
 from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentRevision
+from pyracast.json_transforms import KT
 from pyracast.local_time import local_day_bounds
 from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import (
@@ -202,6 +203,7 @@ def eligible_call_issues(plant: Plant, call_key: CallKey, *, today: date) -> lis
     candidates = list(
         eligible_live_issues(plant, today=today)
         .filter(reference_at=call_key.reference_at, slot_at=call_key.slot_at)
+        .annotate(correction_withheld=KT("diagnostics__correction_withheld"))
         .defer(*_ISSUE_DEFERRED_BLOBS)
         .select_related("configuration", "facts", "capacity")
         .prefetch_related("capacity__rows__arrays", "capacity__rows__stations")

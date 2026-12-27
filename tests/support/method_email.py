@@ -152,6 +152,8 @@ def issue(
         "model_version": version,
         "quality_flags": [],
     }
+    if diagnostics is None:
+        diagnostics = {"method": {"record_days": 30}} if status == "issued" else {}
     return MethodIssue.objects.create(
         plant_id=facts.plant_id,
         capacity=capacity_of(facts.plant),
@@ -180,7 +182,7 @@ def issue(
             "meter_snapshot_ids": [],
             **(inputs or {}),
         },
-        diagnostics=diagnostics or {},
+        diagnostics=diagnostics,
         **({"stages": stages} if stages is not None else {}),
     )
 

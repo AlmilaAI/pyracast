@@ -50,6 +50,7 @@ from tests.support.forecast_replay import (
     HOUR,
     ReplayPlant,
     replay_plant,
+    rewrite,
     without_reconcile_time_budget,
 )
 from tests.support.method_issues import (
@@ -233,7 +234,33 @@ def test_worker_delivery_verifies_only_claimed_call_and_skips_blobs_on_long_hist
     assert not any(
         'FROM "plants_methodissue"' in s and '"reference_at"' not in s for s in queries_after_lock
     )
-    assert MethodIssueVersion.objects.filter(issue=rp_long.issue_on(FIRST)).count() == 1
+    issued = rp_long.issue_on(FIRST)
+    updated = MethodIssueVersion.objects.get(issue=issued)
+    assert updated.diagnostics["correction_withheld"] == issued.diagnostics["correction_withheld"]
+
+
+def test_missing_reason_retries_without_fetching_the_whole_diagnostics(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    rp = _seed_plant(monkeypatch, settings)
+    rp.morning(LIVE_SLOT)
+    row = rp.issue_on(FIRST)
+    diagnostics = dict(row.diagnostics)
+    del diagnostics["correction_withheld"]
+    rewrite(row, diagnostics=diagnostics)
+    start, _ = local_day_bounds(LIVE_SLOT.date(), ZONE)
+    rp.outage(start, None, recorded_at=LIVE_SLOT + HOUR, effect="reduced_capacity", panels_mw=60)
+    now = LIVE_SLOT + HOUR + timedelta(minutes=1)
+    rp.at(now)
+    with without_reconcile_time_budget():
+        reconcile_forecast_updates(now)
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    with CaptureQueriesContext(connection) as queries:
+        deliver_forecast_update(state.pk, bypass_admission=True)
+    state.refresh_from_db()
+    assert (state.status, state.last_error) == ("retry", "KeyError")
+    assert not MethodIssueVersion.objects.filter(plant=rp.plant).exists()
+    assert not any(_selects_blob_columns(query["sql"]) for query in queries)
 
 
 def test_incident_impact_projects_only_required_columns_without_loading_blobs(
