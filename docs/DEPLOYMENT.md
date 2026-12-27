@@ -193,11 +193,12 @@ apply; otherwise read the Admin Activity audit entry, undo the change and revoke
 ### Slow statements and locks
 
 - `slow_statement` lines in an application container's log: a statement of one second or more, without
-  its values, with the database `backend` that ran it and, from five seconds, its plan.
+  its values, with the database `backend` that ran it and, from five seconds, the outline of its plan.
 - `still waiting for` lines in the `postgres` log name the `backend` that holds the lock; its own slow
   lines say what it ran. `temporary file` lines report files of 16 MB or more.
 - Totals per statement: `pg_stat_statements`, which the application role reads for its own statements.
-  The server log carries no statement text, since a statement holds its values.
+  No error, lock wait or temporary file line of the server carries a statement's text, which holds its
+  values. A broken constraint or a deadlock report can still name values.
 
 ## Restore a backup
 

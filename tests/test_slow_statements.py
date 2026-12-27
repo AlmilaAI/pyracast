@@ -130,6 +130,21 @@ def test_a_long_statement_keeps_its_start_and_its_end(
     assert len(line) < 2200
 
 
+def test_a_plan_that_fails_keeps_the_line_and_the_callers_transaction(
+    lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thresholds(monkeypatch, 0, 0)
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("CREATE TEMPORARY TABLE slow_probe (id int) ON COMMIT DROP")
+        # PostgreSQL explains no LOCK, so asking for its plan fails.
+        monkeypatch.setattr(slow_statements, "EXPLAINABLE", ("LOCK",))
+        cursor.execute("LOCK TABLE slow_probe")
+        assert Tenant.objects.count() == 0
+
+    locked = next(line for line in logged(lines) if "statement=LOCK" in line)
+    assert locked.endswith("plan=unavailable:SyntaxError")
+
+
 def test_a_report_that_fails_leaves_the_statement_alone(
     lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -137,7 +152,7 @@ def test_a_report_that_fails_leaves_the_statement_alone(
         raise ValueError(PERSONAL)
 
     thresholds(monkeypatch, 0, 0)
-    monkeypatch.setattr(slow_statements, "plan_of", fail)
+    monkeypatch.setattr(slow_statements, "shown_text", fail)
     with connection.cursor() as cursor:
         cursor.execute("SELECT 1")
         assert cursor.fetchone() == (1,)

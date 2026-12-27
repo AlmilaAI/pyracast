@@ -24,8 +24,8 @@ REVOKE EXECUTE ON FUNCTION public.pg_stat_statements(boolean), public.pg_stat_st
 GRANT SELECT ON public.pg_stat_statements, public.pg_stat_statements_info TO pyracast_app;
 GRANT EXECUTE ON FUNCTION public.pg_stat_statements(boolean), public.pg_stat_statements_info()
     TO pyracast_app;
--- A statement's text carries its values, so no error, lock wait or temporary file writes it into
--- the server log; the application logs its slow statements without values.
+-- A statement's text carries its values, so no error, lock wait or temporary file line repeats it
+-- in the server log; the application logs its slow statements without values.
 DO $$
 BEGIN
   EXECUTE format('ALTER DATABASE %I SET log_min_error_statement = panic', current_database());

@@ -35,9 +35,9 @@ def plan_outline(node: dict[str, Any]) -> str:
     return f"{text} ({inner})" if inner else text
 
 
-def without_literals(statement: sql.Composable, connection: BaseDatabaseWrapper) -> str:
+def template_of(statement: sql.Composable, connection: BaseDatabaseWrapper) -> str:
     if isinstance(statement, sql.Composed):
-        return "".join(without_literals(part, connection) for part in statement)
+        return "".join(template_of(part, connection) for part in statement)
     if isinstance(statement, sql.Literal):
         return "?"
     return statement.as_string(connection.connection)
@@ -45,7 +45,7 @@ def without_literals(statement: sql.Composable, connection: BaseDatabaseWrapper)
 
 def shown_text(connection: BaseDatabaseWrapper, statement: str | sql.Composable) -> str:
     if not isinstance(statement, str):
-        statement = without_literals(statement, connection)
+        statement = template_of(statement, connection)
     text = " ".join(statement.split())
     if len(text) <= SHOWN_START + SHOWN_END:
         return text
@@ -59,9 +59,13 @@ def plan_of(connection: BaseDatabaseWrapper, statement: str | sql.Composable, pa
     # EXPLAIN covers the first statement of a text only: a second one would run again.
     if ";" in text or not text.lstrip().startswith(EXPLAINABLE):
         return "-"
-    with raw.transaction(force_rollback=True), raw.cursor() as cursor:
-        cursor.execute("EXPLAIN (FORMAT JSON) " + text, params)
-        (plans,) = cursor.fetchone()
+    try:
+        with raw.transaction(force_rollback=True), raw.cursor() as cursor:
+            cursor.execute("EXPLAIN (FORMAT JSON) " + text, params)
+            (plans,) = cursor.fetchone()
+    except Exception as error:
+        # Its message may quote values, so only the type is written.
+        return f"unavailable:{type(error).__name__}"
     root = (json.loads(plans) if isinstance(plans, str) else plans)[0]["Plan"]
     return f"cost={root['Total Cost']} {plan_outline(root)}"
 
@@ -95,7 +99,6 @@ def log_when_slow(
                     plan_of(connection, statement, params) if planned else "-",
                 )
             except Exception as error:
-                # Its message may quote values, so only the type is written.
                 logger.warning("slow_statement_unreported error_type=%s", type(error).__name__)
 
 
