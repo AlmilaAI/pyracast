@@ -582,7 +582,7 @@ def planned_nights(
     A feed for which `schedule_night` would write must get None: give it no write of its own.
     """
     window = istanbul_nightly_window(now)
-    if not window:
+    if not window or not feed_ids:
         return lambda feed: []
     today = now.astimezone(TIMEZONE).date()
     slots: dict[str, tuple[tuple[date, date], ...]] = {

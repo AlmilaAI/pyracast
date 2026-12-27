@@ -255,6 +255,8 @@ def _history_mappings(floor: date, today: date) -> list[OfficialScheduleMapping]
         )
         .order_by(F("last_history").asc(nulls_first=True), "pk")
     )
+    if not mappings:
+        return []
     held = Counter(dict(jobs.values_list("mapping_id").annotate(days=Count("pk"))))
 
     def lacks_days(mapping: OfficialScheduleMapping) -> bool:
