@@ -37,6 +37,7 @@ from pyracast.method_forecasts.gate import (
     history_candidates,
     target_candidates,
 )
+from pyracast.update_clock import QUIET_BEFORE, is_refresh_slot, morning_reference
 
 
 @dataclass(frozen=True)
@@ -75,11 +76,13 @@ def slot_day(slot: datetime, zone: str) -> date:
 
 
 def morning_day_over(slot_at: datetime, zone: str, now: datetime) -> bool:
+    if is_refresh_slot(slot_at):
+        return now >= morning_reference(slot_at) + DAY - QUIET_BEFORE
     return slot_day(slot_at, zone) < slot_day(now, zone)
 
 
 def horizons(slot: datetime, zone: str) -> tuple[date, date]:
-    today = slot_day(slot, zone)
+    today = slot_day(morning_reference(slot), zone)
     return today + DAY, today + 2 * DAY
 
 

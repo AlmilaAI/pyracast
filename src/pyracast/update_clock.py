@@ -38,11 +38,8 @@ def is_morning(moment: datetime) -> bool:
 
 
 def morning_reference(reference: datetime) -> datetime:
-    """That of the same day's morning, also for a later round: the corrections learn what the
-    mornings read."""
-    if reference < ONE_REFERENCE_FROM:
-        return reference
-    return datetime.combine(reference.astimezone(UTC).date(), MORNING_UTC)
+    """Corrections learn what the last morning read, even after local or UTC midnight."""
+    return reference if reference < ONE_REFERENCE_FROM else morning_of(reference)
 
 
 def window_checks(reference: datetime) -> tuple[datetime, ...]:
