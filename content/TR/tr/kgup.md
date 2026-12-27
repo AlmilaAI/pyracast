@@ -68,7 +68,8 @@ KUDÜP (kesinleşmiş uzlaştırma dönemi üretim/tüketim planı), güncelleme
 
 DGP (Dengeleme Güç Piyasası), TEİAŞ'ın üretimle tüketimi gerçek zamanda dengelediği piyasadır. TEİAŞ teklifinize talimat verirse veya biriminizi kısıt listesine alırsa plan o anda kesinleşir. Teslime {rule:plan.frozenBeforeDelivery} kalması beklenmez.
 
-**↑ YAL (yük alma)**, üretimi artırma talimatıdır. **↓ YAT (yük atma)**, üretimi azaltma talimatıdır.
+- **↑ YAL (yük alma):** Üretimi artırma talimatıdır.
+- **↓ YAT (yük atma):** Üretimi azaltma talimatıdır.
 
 ## Arıza kaçta DBP'de olmalı? {% #dbp %}
 
