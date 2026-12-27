@@ -5,8 +5,10 @@ import json
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
+from django.core.exceptions import ImproperlyConfigured
 from django.core.management import CommandError, call_command
 
 from pyracast.epias import kgup_day_bounds
@@ -17,13 +19,15 @@ from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.orchestration.fault_observation import MACHINERY as OBSERVED_MACHINERY
 from pyracast.orchestration.models import HealthFault
 from pyracast.orchestration.standing_faults import Notice, standing_since
+from pyracast.plants.models import Plant
 from pyracast.platform_admin.health import MACHINERY, PRESENTATION, notice_texts
 from tests.support.api import verified_admin
 from tests.support.command_output import process_streams
-from tests.support.delivery_health import answering_broker, dispatched
+from tests.support.delivery_health import AnsweringBroker, answering_broker, dispatched
 from tests.support.domain import make_system
 from tests.support.meter_periods import job_for
 from tests.support.metering import connected, unconnected
+from tests.support.restore_hold import hold
 from tests.support.weather_loads import weather_feed
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -224,6 +228,57 @@ def test_a_stopped_dispatcher_is_told_and_its_end_too(watchdog: Watchdog) -> Non
         (start + timedelta(minutes=30), "began", words("dispatch")),
         (start + timedelta(minutes=65), "over", words("dispatch")),
     ]
+
+
+class _NobodyConsumes:
+    def queue_declare(self, queue: str, passive: bool = False) -> SimpleNamespace:
+        return SimpleNamespace(method=SimpleNamespace(message_count=1, consumer_count=0))
+
+
+class BusyBroker(AnsweringBroker):
+    channel = _NobodyConsumes()
+
+
+def test_queues_nobody_could_look_at_are_not_over(
+    watchdog: Watchdog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = datetime(2026, 12, 24, 6, tzinfo=UTC)
+
+    def unreachable() -> None:
+        raise ImproperlyConfigured
+
+    monkeypatch.setattr("pyracast.background.broker.make_broker", BusyBroker)
+    watchdog.run(start)
+    monkeypatch.setattr("pyracast.background.broker.make_broker", unreachable)
+    watchdog.run(start + FIVE)
+    assert standing_since()["unconsumed_queues"] == start
+
+    answering_broker(monkeypatch)
+    watchdog.run(start + 2 * FIVE)
+    assert "unconsumed_queues" not in standing_since()
+
+
+def test_a_mail_not_planned_before_a_restore_hold_is_not_over_under_it(
+    watchdog: Watchdog,
+) -> None:
+    start = datetime(2026, 12, 24, 6, tzinfo=UTC)
+    system = make_system(approved=True)
+    HealthFault.objects.create(key="regular_mail_not_planned", region=system.region, began_at=start)
+    hold()
+
+    watchdog.run(start + FIVE)
+
+    assert {"regular_mail_not_planned", "restore_hold"} <= standing_since().keys()
+
+
+def test_each_step_a_plant_waits_for_is_a_fault_of_its_own(watchdog: Watchdog) -> None:
+    system = make_system()
+    Plant.objects.create(region=system.region, name="New solar park")
+
+    watchdog.run(datetime(2026, 12, 24, 6, tzinfo=UTC))
+
+    steps = HealthFault.objects.filter(key="steps_waiting_for_platform_admin")
+    assert [(row.region, bool(row.detail)) for row in steps] == [(system.region, True)]
 
 
 @pytest.mark.parametrize(

@@ -804,12 +804,7 @@ def check_delivery(run: Run, compose: list[str]) -> None:
 
 
 def failing_delivery(output: str) -> FailingDelivery | None:
-    try:
-        printed = json.loads(output)
-    except ValueError:
-        return None
-    if not isinstance(printed, dict):
-        return None
+    printed = json.loads(output)
     alarms = printed.get("alarms")
     phases = printed.get("unhealthy_dispatch_phases")
     broker = printed.get("broker")
