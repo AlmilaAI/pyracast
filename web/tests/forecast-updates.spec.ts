@@ -1331,7 +1331,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             .locator("article.provenance")
             .filter({ hasText: "Grid fault" });
         await gridCard
-            .getByRole("button", { name: "End outage", exact: true })
+            .getByRole("button", { name: "Production resumed", exact: true })
             .click();
         const resolveSubmit = gridCard
             .locator("form")

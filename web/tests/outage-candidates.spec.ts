@@ -954,7 +954,7 @@ const recordedOutage = {
         forecastTab: "Forecast",
         loading: "Checking for possible outages…",
         noOutages: "No outages recorded.",
-        endOutage: "End outage",
+        endOutage: "Production resumed",
         retry: "Try again",
         refreshFailed: "Could not refresh",
         network:
@@ -964,7 +964,7 @@ const recordedOutage = {
         forecastTab: "Tahmin",
         loading: "Olası kesintiler kontrol ediliyor…",
         noOutages: "Kayıtlı kesinti yok.",
-        endOutage: "Kesintiyi sonlandır",
+        endOutage: "Üretim başladı",
         retry: "Tekrar dene",
         refreshFailed: "Yenilenemedi",
         network:

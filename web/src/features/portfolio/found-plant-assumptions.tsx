@@ -93,10 +93,17 @@ export function FoundPlantAssumptions({
             {preview.kind === "loading" && !shownData && (
                 <p role="status">{t("loadingReview")}</p>
             )}
-            {preview.kind === "error" && !shownData && (
+            {preview.kind === "error" && (
                 <div className="review-error">
                     <Notice error>
-                        {displayMessage(preview.error, t("previewFailed"))}
+                        {shownData
+                            ? t("refreshFailedKeepChange", {
+                                  reason: displayMessage(
+                                      preview.error,
+                                      t("refreshFailed"),
+                                  ),
+                              })
+                            : displayMessage(preview.error, t("previewFailed"))}
                     </Notice>
                     <button
                         type="button"

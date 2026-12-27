@@ -41,6 +41,12 @@ export function isAskedAbout(row: OutageRow): boolean {
     );
 }
 
+export function returnActionKey(
+    effect: OutageRow["effect"],
+): "productionResumed" | "backInService" {
+    return effect === "plant_stopped" ? "productionResumed" : "backInService";
+}
+
 export function openLossPlacement(
     row: OutageRow,
     {

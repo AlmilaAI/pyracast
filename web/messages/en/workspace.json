@@ -208,7 +208,6 @@
         "submittedRecord": "Submitted record",
         "inReview": "Pyracast is reviewing your details; we will email you the result.",
         "inReviewReadonly": "Pyracast is reviewing your details.",
-        "forecastEmailAfterApproval": "When the plant is approved, the forecast email is switched on for the person who added it.",
         "automaticMarketReadings": "After approval, Pyracast reads this plant's production from the market meter automatically.",
         "directionSupportAction": "Write to Pyracast ({contact}) with the direction your panels face."
     },
@@ -521,7 +520,6 @@
         "noOutagesRecorded": "No outages recorded.",
         "availablePanels": "Panel capacity in service: {value} {unit}",
         "editReport": "Edit outage",
-        "resolveOutage": "End outage",
         "save": "Save",
         "cancelOutage": "Cancel this record",
         "enterTheOutageStart": "Enter the outage start.",
@@ -993,6 +991,7 @@
     },
     "OpenLosses": {
         "heading": "Ongoing outages",
+        "endedHeading": "Outages past their end",
         "stationsState": "{count, plural, one {Inverter station {numbers} out since {since}.} other {Inverter stations {numbers} out since {since}.}}",
         "panelsState": "Panel capacity in service is recorded as {panels} since {since}.",
         "stoppedState": "The plant is recorded as stopped since {since}.",

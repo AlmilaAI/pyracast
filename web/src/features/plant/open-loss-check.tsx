@@ -15,6 +15,7 @@ import { OutageApproval } from "./outage/outage-approval";
 import {
     classifyReturnChange,
     openLossPlacement,
+    returnActionKey,
     type OpenLossQuestion,
     type ReturnOutcome,
 } from "./outage/loss-placement";
@@ -806,11 +807,7 @@ export function OpenLossCheck({
                                     })
                                 }
                             >
-                                {t(
-                                    row.effect === "plant_stopped"
-                                        ? "productionResumed"
-                                        : "backInService",
-                                )}
+                                {t(returnActionKey(row.effect))}
                             </button>
                         )}
                     </div>
@@ -840,18 +837,37 @@ export function OpenLossCheck({
             ? shown.flatMap((row) => {
                   const body = renderLossBody(row, false);
                   if (!body) return [];
+                  // An open form keeps its card where it is, or a refresh would drop what was typed.
+                  const { status } =
+                      editing?.row.id === row.id ? editing.row : row;
                   return [
-                      <div
-                          key={row.id}
-                          className="outage-candidate"
-                          role="group"
-                          aria-labelledby={`${heading}-${row.id}`}
-                      >
-                          {body}
-                      </div>,
+                      {
+                          outNow: status === "active",
+                          card: (
+                              <div
+                                  key={row.id}
+                                  className="outage-candidate"
+                                  role="group"
+                                  aria-labelledby={`${heading}-${row.id}`}
+                              >
+                                  {body}
+                              </div>
+                          ),
+                      },
                   ];
               })
             : [];
+    const sections = [
+        { id: heading, title: t("heading"), outNow: true },
+        { id: `${heading}-ended`, title: t("endedHeading"), outNow: false },
+    ]
+        .map((section) => ({
+            ...section,
+            cards: forecastCards
+                .filter((item) => item.outNow === section.outNow)
+                .map((item) => item.card),
+        }))
+        .filter((section) => section.cards.length > 0);
     const outagePortals =
         surface === "outages" && visible && slots
             ? shown.flatMap((row) => {
@@ -902,16 +918,19 @@ export function OpenLossCheck({
                     }
                 />
             )}
-            {forecastCards.length > 0 && (
+            {sections.map((section, index) => (
                 <section
-                    aria-labelledby={heading}
+                    key={section.id}
+                    aria-labelledby={section.id}
                     className="outage-candidates"
                 >
-                    <h3 id={heading}>{t("heading")}</h3>
-                    {forecastCards}
-                    {questions && limit && <p>{limits(reason)}</p>}
+                    <h3 id={section.id}>{section.title}</h3>
+                    {section.cards}
+                    {index === sections.length - 1 && questions && limit && (
+                        <p>{limits(reason)}</p>
+                    )}
                 </section>
-            )}
+            ))}
             {outagePortals}
         </>
     );

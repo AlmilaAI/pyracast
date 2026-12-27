@@ -261,6 +261,7 @@
         "tomorrowReading": "Yarının tahmini yükleniyor…",
         "tomorrowUnreadable": "Yarının tahmini şu an okunamıyor.",
         "tomorrowAllPlants": "Yarın, tüm santraller (Excel)",
+        "tomorrowFileHasPrevious": "Dosyada {count, number} santral için önceki tahmin var.",
         "stationsInService": "{working}/{count} istasyon devrede",
         "panelsInService": "{panels} devrede",
         "needsReply": "yanıt bekliyor",

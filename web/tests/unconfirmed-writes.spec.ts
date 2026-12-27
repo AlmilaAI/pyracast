@@ -74,11 +74,11 @@ const labels = {
         saveOutage: "Save",
         editReport: "Edit outage",
         saveChanges: "Save",
-        resolve: "End outage",
+        resolve: "Production resumed",
         saveResolution: "Save",
         cancelEntry: "Cancel this record",
         cancelOutage: "Cancel this record",
-        proposeResolution: "End outage",
+        proposeResolution: "Production resumed",
         sent: "Sent for approval.",
         outageSent:
             "Sent for approval. The forecast stays as it is until an administrator approves.",
@@ -110,11 +110,11 @@ const labels = {
         saveOutage: "Kaydet",
         editReport: "Kesintiyi düzenle",
         saveChanges: "Kaydet",
-        resolve: "Kesintiyi sonlandır",
+        resolve: "Üretim başladı",
         saveResolution: "Kaydet",
         cancelEntry: "Kaydı iptal et",
         cancelOutage: "Kaydı iptal et",
-        proposeResolution: "Kesintiyi sonlandır",
+        proposeResolution: "Üretim başladı",
         sent: "Onaya gönderildi.",
         outageSent:
             "Onaya gönderildi. Yönetici onaylayana kadar tahmin değişmez.",
@@ -787,7 +787,9 @@ test("a member's lost resolution is told without the advice after a promotion, a
         () => direct,
     );
     await openPlant(page, "Outages");
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Production resumed", exact: true })
+        .click();
     const card = outageCard(page);
     const send = card.getByRole("button", {
         name: "Send for approval",
@@ -930,7 +932,9 @@ test("a member's lost outage proposal that arrived is held by the read that show
     await signIn(page, { role: "viewer" });
     const server = await serveOutageProposals(page, answers("abort"));
     await openPlant(page, "Outages");
-    await page.getByRole("button", { name: "End outage", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Production resumed", exact: true })
+        .click();
     const card = outageCard(page);
     await card
         .getByRole("button", { name: "Send for approval", exact: true })
@@ -2036,7 +2040,10 @@ test("a lost end of an outage sent again after opening the cancellation of anoth
     ]);
     await openPlant(page, "Outages");
     const card = outageCard(page);
-    const end = card.getByRole("button", { name: "End outage", exact: true });
+    const end = card.getByRole("button", {
+        name: "Production resumed",
+        exact: true,
+    });
     const save = card.getByRole("button", { name: "Save", exact: true });
     await end.click();
     await save.click();

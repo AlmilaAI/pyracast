@@ -180,7 +180,7 @@ test("a stop reported with its return tomorrow is no planned outage and ends in 
     const card = page.getByRole("article");
     await expect(card.getByText("Full outage", { exact: true })).toBeVisible();
     await expect(
-        card.getByRole("button", { name: "End outage", exact: true }),
+        card.getByRole("button", { name: "Production resumed", exact: true }),
     ).toBeVisible();
 });
 

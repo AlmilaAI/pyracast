@@ -1119,3 +1119,49 @@ test("unlisted or unlicensed roof plant completes today's 5-step flow at 390 px"
         production_start: "2024-05-01",
     });
 });
+
+test("found-plant review shows refresh failure with retry while keeping older assumptions", async ({
+    page,
+}) => {
+    await openOnboarding(page);
+    let previewCalls = 0;
+    await page.route("**/api/tenants/1/sites/preview/", (route) => {
+        previewCalls += 1;
+        if (previewCalls === 2) {
+            return route.fulfill({
+                status: 500,
+                json: {
+                    code: "server_error",
+                    message: "Temporary preview error.",
+                },
+            });
+        }
+        return route.fulfill({
+            json: previewResponse(
+                route.request().postDataJSON() as Record<string, unknown>,
+            ),
+        });
+    });
+
+    await page
+        .getByRole("searchbox", { name: "Plant name or EIC code" })
+        .fill(HAMAL_EIC);
+    await page.getByRole("button", { name: /Hamal GES/ }).click();
+    const assumptions = page.locator("details.review-technical-details");
+    await expect(assumptions).toBeVisible();
+
+    await page.getByRole("button", { name: /Panel power \(DC\)/ }).click();
+    await page.getByLabel("Panel power (DC)").fill("11.2");
+    await page.getByRole("button", { name: "Done" }).click();
+
+    const errorBlock = page.locator(".review-error");
+    await expect(errorBlock).toContainText(
+        "Temporary preview error. Your change is kept.",
+    );
+    await expect(assumptions).toBeVisible();
+
+    await errorBlock.getByRole("button", { name: "Try again" }).click();
+    await expect(errorBlock).toHaveCount(0);
+    await expect(assumptions).toBeVisible();
+    expect(previewCalls).toBe(3);
+});
