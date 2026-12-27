@@ -504,7 +504,7 @@ class _NightChecks:
     answered: set[int]
     active: dict[int, MeterRequirement]
 
-    def requirements(self, periods: list[MeterPeriod]) -> list[MeterRequirement]:
+    def tonight_of(self, periods: list[MeterPeriod]) -> list[MeterRequirement]:
         return [r for p in periods for r in self.tonight.get(p.pk, ())]
 
 
@@ -531,7 +531,7 @@ def _night_plan(
     today = now.astimezone(TIMEZONE).date()
     settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
     rolling = (3 if today.weekday() == 0 else 2) if settlement else ROLLING_DAYS
-    repaired = {r.period_id for r in checks.requirements(periods) if r.reason == CheckReason.REPAIR}
+    repaired = {r.period_id for r in checks.tonight_of(periods) if r.reason == CheckReason.REPAIR}
     repaired.update(p.pk for p in periods if p.last_repair_night == today)
     remaining = REPAIRS_PER_NIGHT - len(repaired)
     superseded = []
@@ -606,7 +606,7 @@ def planned_nights(
                 return None
             periods.append(period)
         superseded, pending = _night_plan(feed, periods, checks, window, now)
-        tonight = checks.requirements(periods)
+        tonight = checks.tonight_of(periods)
         if superseded or pending or any(r.available_at == now for r in tonight):
             return None
         return [r.pk for r in tonight]
