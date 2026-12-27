@@ -82,7 +82,7 @@ def test_single_predicate_governs_all_undated_method_readers(
     facts = enroll(system, plant, monkeypatch, at=CHECK_AT - timedelta(minutes=20), with_feed=False)
     admin_client, _ = verified_admin()
 
-    # Baseline assumed OPEN_BLEND_V2_TRACKER plant is served by all 6 undated readers.
+    # Baseline assumed DEFAULT_TRACKER plant is served by all 6 undated readers.
     cap = current_capacity(plant.pk)
     assert refusal(plant.current_configuration, cap, facts, system.region, CHECK_AT.date()) is None
     assert computable_period(plant, CHECK_AT) is not None

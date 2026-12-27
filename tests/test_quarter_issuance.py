@@ -532,7 +532,7 @@ def test_figures_isolates_missing_dated_facts_and_mismatched_cap(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     from pyracast.forecast_method.contract import DatedFacts, DatedLayout, PlantFacts, Site
-    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.forecast_method.method import DEFAULT_TRACKER
     from pyracast.method_forecasts.payloads import figures
     from tests.support.method_issues import VERSION
 
@@ -566,7 +566,7 @@ def test_figures_isolates_missing_dated_facts_and_mismatched_cap(
             Site(configuration.latitude, configuration.longitude, 1000.0),
             configuration.timezone,
             (DatedFacts(HISTORY_FROM, 92.0, 55.0),),
-            (DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),),
+            (DatedLayout(HISTORY_FROM, (DEFAULT_TRACKER,)),),
         )
 
     caplog.clear()
@@ -593,7 +593,7 @@ def test_quarters_keep_to_the_inverter_ac_that_an_outage_leaves(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from pyracast.forecast_method.contract import DatedFacts, DatedLayout, PlantFacts, Site
-    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.forecast_method.method import DEFAULT_TRACKER
     from pyracast.method_forecasts.payloads import figures
     from pyracast.shared_correction.base_record import InverterAcInService
 
@@ -618,7 +618,7 @@ def test_quarters_keep_to_the_inverter_ac_that_an_outage_leaves(
         Site(configuration.latitude, configuration.longitude, 1000.0),
         configuration.timezone,
         (DatedFacts(HISTORY_FROM, 92.0, 55.0),),
-        (DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),),
+        (DatedLayout(HISTORY_FROM, (DEFAULT_TRACKER,)),),
     )
 
     def quarter_powers(*inverter_ac: InverterAcInService) -> list[float]:

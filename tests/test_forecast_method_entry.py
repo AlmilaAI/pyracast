@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from math import isfinite
@@ -9,8 +9,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pytest
 
-from pyracast.forecast_method import chain, method, sun
-from pyracast.forecast_method.candidates import replay_forecast
+from pyracast.forecast_method import chain, sun
 from pyracast.forecast_method.chain import LayoutInService
 from pyracast.forecast_method.contract import (
     ChainMatrices,
@@ -26,19 +25,21 @@ from pyracast.forecast_method.contract import (
     MethodOutput,
     Mount,
     PanelArray,
-    PlantFacts,
     SingleAxisMount,
     Site,
     WeatherHour,
 )
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
-from pyracast.forecast_method.open_blend import World, issue_day
+from pyracast.forecast_method.method import DEFAULT_TRACKER
+from pyracast.shared_correction.base_record import BaseRecord
+from tests.support.analog_7a088f26 import MIN_REFERENCE_MW
 from tests.support.open_blend import (
     FIRST_DAY,
     ExpectedDay,
     ParityFixture,
+    base_output,
     case_chains,
     case_inputs,
+    fallback_days,
     fixed_weather_inputs,
     member_runs,
     one_layout,
@@ -46,26 +47,7 @@ from tests.support.open_blend import (
     with_layouts,
 )
 
-VERSION = "open-blend-v2"
-CANDIDATE = "open-blend-v3"
-V4 = "open-blend-v4"
-PARITY_CASES = (
-    "full",
-    "icon_missing",
-    "lone_member",
-    "partial_slot_day",
-    "short_analog",
-    "short_meter",
-)
-type Forecast = Callable[[str, MethodInput], MethodOutput]
 type IrradianceField = Literal["ghi", "dni", "dhi"]
-
-
-@pytest.fixture(scope="module")
-def run_forecast() -> Forecast:
-    from pyracast.forecast_method.method import forecast
-
-    return forecast
 
 
 @pytest.fixture(scope="module")
@@ -78,9 +60,7 @@ def full_inputs(parity: ParityFixture) -> MethodInput:
     return case_inputs(parity, next(case for case in parity["cases"] if case["name"] == "full"))
 
 
-def test_the_method_issues_the_local_slot_day(
-    run_forecast: Forecast, full_inputs: MethodInput
-) -> None:
+def test_the_method_issues_the_local_slot_day(full_inputs: MethodInput) -> None:
     day = full_inputs.target_days[0]
     slot = datetime.combine(day, datetime.min.time(), ZoneInfo(full_inputs.plant.timezone))
     inputs = replace(
@@ -89,12 +69,12 @@ def test_the_method_issues_the_local_slot_day(
         target_days=(day,),
         runs=tuple(run for run in full_inputs.runs if run.day == day),
     )
-    (result,) = run_forecast(VERSION, inputs).days
+    (result,) = base_output(inputs).days
     assert (result.day, result.status) == (day, "issued")
 
 
 def test_tomorrows_forecast_is_the_same_with_or_without_the_second_day(
-    run_forecast: Forecast, full_inputs: MethodInput
+    full_inputs: MethodInput,
 ) -> None:
     tomorrow, _ = full_inputs.target_days
     alone = replace(
@@ -102,9 +82,9 @@ def test_tomorrows_forecast_is_the_same_with_or_without_the_second_day(
         target_days=(tomorrow,),
         runs=tuple(run for run in full_inputs.runs if run.day == tomorrow),
     )
-    first, _ = run_forecast(VERSION, full_inputs).days
+    first, _ = base_output(full_inputs).days
     assert (first.day, first.status) == (tomorrow, "issued")
-    assert run_forecast(VERSION, alone).days == (first,)
+    assert base_output(alone).days == (first,)
 
 
 @pytest.mark.parametrize("member", tuple(Member))
@@ -133,9 +113,7 @@ def test_member_weather_matches_the_reference_chain_matrices(
     zone = ZoneInfo(full_inputs.plant.timezone)
     dc = np.array([92.0 if instant.astimezone(zone).month == 1 else 100.0 for instant in instants])
 
-    actual = chain.hourly_chain(
-        full_inputs.plant.site, one_layout((OPEN_BLEND_V2_TRACKER, dc)), series
-    )
+    actual = chain.hourly_chain(full_inputs.plant.site, one_layout((DEFAULT_TRACKER, dc)), series)
 
     np.testing.assert_allclose(actual.power_mw, reference[member].power_mw, atol=1e-6, rtol=0)
     np.testing.assert_allclose(actual.clear_mw, reference[member].clear_mw, atol=1e-6, rtol=0)
@@ -175,22 +153,21 @@ def _assert_reference_day(actual: DayForecast, expected: ExpectedDay, inputs: Me
     "name",
     ["full", "icon_missing", "lone_member", "partial_slot_day", "short_analog", "short_meter"],
 )
-def test_forecast_matches_the_synthetic_reference(
-    run_forecast: Forecast, parity: ParityFixture, name: str
-) -> None:
+def test_forecast_matches_the_synthetic_reference(parity: ParityFixture, name: str) -> None:
     case = next(case for case in parity["cases"] if case["name"] == name)
     inputs = case_inputs(parity, case)
 
-    actual = run_forecast(VERSION, inputs)
+    # The synthetic reference fixes the low-sun boundary at 2 MW for every cap.
+    with patch(
+        "pyracast.forecast_method.open_blend.reference_boundary_mw", return_value=MIN_REFERENCE_MW
+    ):
+        actual = fallback_days(inputs)
 
-    assert actual.version == VERSION
-    for day, expected in zip(actual.days, case["expected"], strict=True):
+    for day, expected in zip(actual, case["expected"], strict=True):
         _assert_reference_day(day, expected, inputs)
 
 
-def test_forecast_is_independent_of_the_order_of_runs_and_meter(
-    run_forecast: Forecast, full_inputs: MethodInput
-) -> None:
+def test_forecast_is_independent_of_the_order_of_runs_and_meter(full_inputs: MethodInput) -> None:
     rng = np.random.default_rng(20261130)
 
     def shuffled[T](values: tuple[T, ...]) -> tuple[T, ...]:
@@ -203,12 +180,10 @@ def test_forecast_is_independent_of_the_order_of_runs_and_meter(
         meter=shuffled(full_inputs.meter),
     )
 
-    assert run_forecast(VERSION, reordered) == run_forecast(VERSION, full_inputs)
+    assert base_output(reordered) == base_output(full_inputs)
 
 
-def test_earlier_weather_without_production_changes_no_figure(
-    run_forecast: Forecast, full_inputs: MethodInput
-) -> None:
+def test_earlier_weather_without_production_changes_no_figure(full_inputs: MethodInput) -> None:
     first_day = min(run.day for run in full_inputs.history)
     unpaired = tuple(run for run in full_inputs.history if run.day == first_day)
     hours = {hour.start for run in unpaired for hour in run.hours}
@@ -218,15 +193,13 @@ def test_earlier_weather_without_production_changes_no_figure(
     without_unpaired = replace(
         with_unpaired, history=tuple(run for run in full_inputs.history if run.day != first_day)
     )
-    days = run_forecast(VERSION, with_unpaired).days
+    days = base_output(with_unpaired).days
 
     assert {day.status for day in days} == {"issued"}
-    assert days == run_forecast(VERSION, without_unpaired).days
+    assert days == base_output(without_unpaired).days
 
 
-def test_an_issued_day_keeps_zero_night_hours_without_weather(
-    run_forecast: Forecast, full_inputs: MethodInput
-) -> None:
+def test_an_issued_day_keeps_zero_night_hours_without_weather(full_inputs: MethodInput) -> None:
     def without_night(hour: WeatherHour) -> WeatherHour:
         return WeatherHour(hour.start, None, None, None, None, None)
 
@@ -238,7 +211,7 @@ def test_an_issued_day_keeps_zero_night_hours_without_weather(
         for run in full_inputs.runs
     )
 
-    actual = run_forecast(VERSION, replace(full_inputs, runs=runs)).days[-1]
+    actual = base_output(replace(full_inputs, runs=runs)).days[-1]
 
     assert actual.status == "issued"
     assert actual.members_used == tuple(Member)
@@ -252,7 +225,7 @@ def _assert_chain_received_irradiance(
     start = np.datetime64(hour.start.astimezone(UTC).replace(tzinfo=None), "s")
     assert any(
         np.any((weather.starts == start) & (getattr(weather, field) == value))
-        for _, _, weather in (call.args for call in plant_chain.call_args_list)
+        for _, _, weather, _ in (call.args for call in plant_chain.call_args_list)
     )
 
 
@@ -266,7 +239,6 @@ def _assert_chain_received_irradiance(
     ],
 )
 def test_negative_night_irradiance_reaches_the_chain_and_preserves_the_forecast(
-    run_forecast: Forecast,
     full_inputs: MethodInput,
     run_group: Literal["runs", "history"],
     field: IrradianceField,
@@ -287,17 +259,17 @@ def test_negative_night_irradiance_reaches_the_chain_and_preserves_the_forecast(
             return replace(full_inputs, runs=runs)
         return replace(full_inputs, history=runs)
 
-    expected = run_forecast(VERSION, with_irradiance(0.0))
+    expected = base_output(with_irradiance(0.0))
 
     with patch.object(chain, "hourly_chain", wraps=chain.hourly_chain) as plant_chain:
-        actual = run_forecast(VERSION, with_irradiance(negative))
+        actual = base_output(with_irradiance(negative))
 
     assert actual == expected
     _assert_chain_received_irradiance(plant_chain, hour, field, negative)
 
 
 def test_negative_daylight_ghi_reaches_the_chain_and_keeps_hourly_power_bounded(
-    run_forecast: Forecast, full_inputs: MethodInput
+    full_inputs: MethodInput,
 ) -> None:
     run, *other_runs = full_inputs.runs
     noon = 12
@@ -307,7 +279,7 @@ def test_negative_daylight_ghi_reaches_the_chain_and_keeps_hourly_power_bounded(
     inputs = replace(full_inputs, runs=(replace(run, hours=hours), *other_runs))
 
     with patch.object(chain, "hourly_chain", wraps=chain.hourly_chain) as plant_chain:
-        actual = run_forecast(VERSION, inputs)
+        actual = base_output(inputs)
 
     _assert_chain_received_irradiance(plant_chain, hour, "ghi", negative)
     for day, target in zip(actual.days, inputs.target_days, strict=True):
@@ -325,9 +297,9 @@ def test_negative_daylight_ghi_reaches_the_chain_and_keeps_hourly_power_bounded(
 
 
 def test_null_daylight_weather_keeps_the_run_and_leaves_the_hour_missing(
-    run_forecast: Forecast, full_inputs: MethodInput
+    full_inputs: MethodInput,
 ) -> None:
-    baseline = run_forecast(VERSION, full_inputs)
+    baseline = base_output(full_inputs)
     target = baseline.days[-1]
     index = next(
         index
@@ -342,7 +314,7 @@ def test_null_daylight_weather_keeps_the_run_and_leaves_the_hour_missing(
         for run in full_inputs.runs
     )
 
-    actual = run_forecast(VERSION, replace(full_inputs, runs=runs))
+    actual = base_output(replace(full_inputs, runs=runs))
     day = actual.days[-1]
 
     assert day.status == "missing_hours"
@@ -373,122 +345,15 @@ def _berlin_inputs(day: date) -> MethodInput:
     ],
 )
 def test_forecast_returns_each_utc_hour_of_a_daylight_saving_transition_once(
-    run_forecast: Forecast, day: date, first: datetime, count: int
+    day: date, first: datetime, count: int
 ) -> None:
-    (actual,) = run_forecast(VERSION, _berlin_inputs(day)).days
+    (actual,) = base_output(_berlin_inputs(day)).days
 
     assert actual.status == "issued"
     assert [hour.start for hour in actual.hours] == [
         first + timedelta(hours=offset) for offset in range(count)
     ]
     assert all(hour.start.tzinfo is UTC for hour in actual.hours)
-
-
-def test_open_blend_v2_and_v3_are_issued_and_replayable_versions(
-    full_inputs: MethodInput,
-) -> None:
-    from pyracast.forecast_method.candidates import CANDIDATES, replayable_versions
-    from pyracast.forecast_method.method import VERSIONS
-
-    assert set(VERSIONS) == {VERSION, CANDIDATE, V4}
-    assert set(CANDIDATES) == set()
-    assert set(replayable_versions()) == {VERSION, CANDIDATE, V4}
-    assert method.forecast(CANDIDATE, full_inputs).version == CANDIDATE
-    assert method.forecast(V4, full_inputs).version == V4
-
-
-def _parity_inputs(parity: ParityFixture, name: str) -> MethodInput:
-    if name in PARITY_CASES:
-        return case_inputs(parity, next(case for case in parity["cases"] if case["name"] == name))
-    if name == "budget":
-        targets = (date(2026, 11, 30), date(2026, 12, 1))
-        return fixed_weather_inputs(targets, 395, Site(39, 35, 1000), "Europe/Istanbul")
-    return _berlin_inputs(date.fromisoformat(name))
-
-
-def _handed_to_issue_day(
-    monkeypatch: pytest.MonkeyPatch, version: str, inputs: MethodInput
-) -> tuple[MethodOutput, list[Mapping[Member, ChainMatrices]]]:
-    handed: list[Mapping[Member, ChainMatrices]] = []
-
-    def recording(
-        world: World,
-        chains: Mapping[Member, ChainMatrices],
-        day: date,
-        *,
-        minimum_reference_mw: float | None = None,
-    ) -> DayForecast:
-        handed.append(chains)
-        return issue_day(world, chains, day, minimum_reference_mw=minimum_reference_mw)
-
-    with monkeypatch.context() as patched:
-        patched.setattr(method, "issue_day", recording)
-        output = replay_forecast(version, inputs)
-    return output, handed
-
-
-@pytest.mark.parametrize("name", [*PARITY_CASES, "2026-03-29", "2026-10-25", "budget"])
-def test_the_candidate_gives_the_live_tracker_exactly_the_issued_figures(
-    parity: ParityFixture, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
-    inputs = _parity_inputs(parity, name)
-    assert inputs.plant.layouts_by_date == (
-        DatedLayout(inputs.plant.facts_by_date[0].first_day, (OPEN_BLEND_V2_TRACKER,)),
-    )
-
-    issued, issued_chains = _handed_to_issue_day(monkeypatch, VERSION, inputs)
-    candidate, candidate_chains = _handed_to_issue_day(monkeypatch, CANDIDATE, inputs)
-
-    assert (issued.version, candidate.version) == (VERSION, CANDIDATE)
-    assert repr(candidate.days) == repr(issued.days)
-    assert len(candidate_chains) == len(issued_chains) == len(inputs.target_days)
-    for candidate_day, issued_day in zip(candidate_chains, issued_chains, strict=True):
-        assert list(candidate_day) == list(issued_day)
-        for member, matrices in issued_day.items():
-            for field in ("power_mw", "clear_mw"):
-                expected, actual = getattr(matrices, field), getattr(candidate_day[member], field)
-                assert (actual.shape, actual.dtype) == (expected.shape, expected.dtype)
-                assert actual.tobytes() == expected.tobytes()
-
-
-def _empty_inputs() -> MethodInput:
-    site = PlantFacts(Site(39, 35, 1000), "Europe/Istanbul", (), ())
-    return MethodInput(site, datetime(2026, 11, 28, 5, 40, tzinfo=UTC), (), (), (), ())
-
-
-def test_a_candidate_version_is_replayable_and_never_issued(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from types import MappingProxyType
-
-    from pyracast.forecast_method import candidates, method
-
-    output = MethodOutput("candidate-v0", ())
-    monkeypatch.setattr(
-        candidates, "CANDIDATES", MappingProxyType({"candidate-v0": lambda _: output})
-    )
-    inputs = _empty_inputs()
-
-    with pytest.raises(ValueError, match="Unknown forecast version: candidate-v0"):
-        method.forecast("candidate-v0", inputs)
-    assert candidates.replay_forecast("candidate-v0", inputs) is output
-    assert set(candidates.replayable_versions()) == {VERSION, CANDIDATE, V4, "candidate-v0"}
-    with pytest.raises(ValueError, match="Unknown forecast version: elsewhere"):
-        candidates.replay_forecast("elsewhere", inputs)
-
-
-def test_a_candidate_may_not_reuse_an_issued_version_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    from types import MappingProxyType
-
-    from pyracast.forecast_method import candidates
-
-    output = MethodOutput(VERSION, ())
-    monkeypatch.setattr(candidates, "CANDIDATES", MappingProxyType({VERSION: lambda _: output}))
-
-    with pytest.raises(ValueError, match="both issued and a candidate"):
-        candidates.replayable_versions()
-    with pytest.raises(ValueError, match="both issued and a candidate"):
-        candidates.replay_forecast(VERSION, _empty_inputs())
 
 
 EAST = PanelArray(0.5, FixedMount(10, 90), -0.004, 15, 0)
@@ -559,13 +424,13 @@ def refusal_inputs() -> dict[str, MethodInput]:
         return with_layouts(base, replace(layout, arrays=declared))
 
     def mounted(mount: Mount) -> MethodInput:
-        return arrays(replace(OPEN_BLEND_V2_TRACKER, mount=mount))
+        return arrays(replace(DEFAULT_TRACKER, mount=mount))
 
     def shares(*values: float) -> MethodInput:
         return arrays(*(replace(EAST, dc_share=value) for value in values))
 
     return {
-        "unknown version": base,
+        "valid": base,
         "naive slot": replace(base, slot_at=slot.replace(tzinfo=None)),
         "naive run initialisation": replace(
             base, history=(replace(base.history[0], initialised_at=slot.replace(tzinfo=None)),)
@@ -651,24 +516,21 @@ def refusal_inputs() -> dict[str, MethodInput]:
         "zero rotation limit": mounted(replace(TRACKER_MOUNT, max_angle=0.0)),
         "rotation limit above 90": mounted(replace(TRACKER_MOUNT, max_angle=91.0)),
         "backtracking of 1": mounted(replace(TRACKER_MOUNT, backtrack=cast(bool, 1))),
-        "zero constant heat loss": arrays(replace(OPEN_BLEND_V2_TRACKER, u_c=0.0)),
-        "negative wind heat loss": arrays(replace(OPEN_BLEND_V2_TRACKER, u_v=-1.0)),
+        "zero constant heat loss": arrays(replace(DEFAULT_TRACKER, u_c=0.0)),
+        "negative wind heat loss": arrays(replace(DEFAULT_TRACKER, u_v=-1.0)),
         "non-finite temperature coefficient": arrays(
-            replace(OPEN_BLEND_V2_TRACKER, gamma_pdc=float("inf"))
+            replace(DEFAULT_TRACKER, gamma_pdc=float("inf"))
         ),
         "negative wind under a wind-cooled array": replace(
-            arrays(replace(ROOF, dc_share=0.4), replace(OPEN_BLEND_V2_TRACKER, dc_share=0.6)),
+            arrays(replace(ROOF, dc_share=0.4), replace(DEFAULT_TRACKER, dc_share=0.6)),
             history=_with_wind(base.history, -3.0),
         ),
-        "east-west for the issued version": arrays(EAST, WEST),
-        "another tracker for the issued version": mounted(replace(TRACKER_MOUNT, gcr=0.40)),
     }
 
 
 @pytest.mark.parametrize(
     ("reason", "message"),
     [
-        ("unknown version", "Unknown forecast version"),
         ("naive slot", "Slot must be timezone-aware"),
         ("naive run initialisation", "Run initialisation must be timezone-aware"),
         ("naive weather hour", "Weather hour must be timezone-aware"),
@@ -707,99 +569,81 @@ def refusal_inputs() -> dict[str, MethodInput]:
     ids=lambda value: value.lower().replace(" ", "-"),
 )
 def test_invalid_forecast_inputs_are_refused_before_solar_or_power_calculations(
-    run_forecast: Forecast,
     refusal_inputs: dict[str, MethodInput],
     monkeypatch: pytest.MonkeyPatch,
     reason: str,
     message: str,
 ) -> None:
     _forbid_calculations(monkeypatch)
-    version = "unknown" if reason == "unknown version" else VERSION
 
     with pytest.raises(ValueError, match=message):
-        run_forecast(version, refusal_inputs[reason])
+        _ = BaseRecord(refusal_inputs[reason]).world
 
 
 @pytest.mark.parametrize(
-    ("version", "reason", "message"),
+    ("reason", "message"),
     [
-        (CANDIDATE, "missing layouts", "Dated layouts must cover the first world day"),
-        (CANDIDATE, "unsorted layouts", "Dated layouts must be strictly increasing"),
-        (CANDIDATE, "repeated layouts", "Dated layouts must be strictly increasing"),
+        ("missing layouts", "Dated layouts must cover the first world day"),
+        ("unsorted layouts", "Dated layouts must be strictly increasing"),
+        ("repeated layouts", "Dated layouts must be strictly increasing"),
         (
-            CANDIDATE,
             "layouts start after the first world day",
             "Dated layouts must cover the first world day",
         ),
-        (CANDIDATE, "layout without arrays", "A dated layout must have at least one array"),
-        (CANDIDATE, "shares sum to 0.9", "The DC shares of a layout must sum to 1"),
-        (CANDIDATE, "shares sum to 1.1", "The DC shares of a layout must sum to 1"),
-        (CANDIDATE, "zero share", "DC share must be above 0 and at most 1"),
-        (CANDIDATE, "negative share", "DC share must be above 0 and at most 1"),
-        (CANDIDATE, "non-finite share", "DC share must be above 0 and at most 1"),
-        (CANDIDATE, "share above 1", "DC share must be above 0 and at most 1"),
-        (CANDIDATE, "dual-axis mount", "^Unsupported mount: DualAxisMount$"),
-        (CANDIDATE, "dict mount", "^Unsupported mount: dict$"),
-        (CANDIDATE, "negative tilt", "Tilt must be between 0 and 90 degrees"),
-        (CANDIDATE, "tilt above 90", "Tilt must be between 0 and 90 degrees"),
-        (CANDIDATE, "non-finite tilt", "Tilt must be between 0 and 90 degrees"),
-        (CANDIDATE, "negative azimuth", "Azimuth must be at least 0 and below 360 degrees"),
-        (CANDIDATE, "azimuth of 360", "Azimuth must be at least 0 and below 360 degrees"),
-        (CANDIDATE, "axis azimuth of 360", "Azimuth must be at least 0 and below 360 degrees"),
-        (CANDIDATE, "zero ground coverage", "Ground coverage ratio must be above 0 and at most 1"),
+        ("layout without arrays", "A dated layout must have at least one array"),
+        ("shares sum to 0.9", "The DC shares of a layout must sum to 1"),
+        ("shares sum to 1.1", "The DC shares of a layout must sum to 1"),
+        ("zero share", "DC share must be above 0 and at most 1"),
+        ("negative share", "DC share must be above 0 and at most 1"),
+        ("non-finite share", "DC share must be above 0 and at most 1"),
+        ("share above 1", "DC share must be above 0 and at most 1"),
+        ("dual-axis mount", "^Unsupported mount: DualAxisMount$"),
+        ("dict mount", "^Unsupported mount: dict$"),
+        ("negative tilt", "Tilt must be between 0 and 90 degrees"),
+        ("tilt above 90", "Tilt must be between 0 and 90 degrees"),
+        ("non-finite tilt", "Tilt must be between 0 and 90 degrees"),
+        ("negative azimuth", "Azimuth must be at least 0 and below 360 degrees"),
+        ("azimuth of 360", "Azimuth must be at least 0 and below 360 degrees"),
+        ("axis azimuth of 360", "Azimuth must be at least 0 and below 360 degrees"),
+        ("zero ground coverage", "Ground coverage ratio must be above 0 and at most 1"),
         (
-            CANDIDATE,
             "ground coverage above 1",
             "Ground coverage ratio must be above 0 and at most 1",
         ),
-        (CANDIDATE, "zero rotation limit", "Rotation limit must be above 0 and at most 90"),
-        (CANDIDATE, "rotation limit above 90", "Rotation limit must be above 0 and at most 90"),
-        (CANDIDATE, "backtracking of 1", "Backtracking must be true or false"),
-        (CANDIDATE, "zero constant heat loss", "Constant heat loss must be finite and positive"),
+        ("zero rotation limit", "Rotation limit must be above 0 and at most 90"),
+        ("rotation limit above 90", "Rotation limit must be above 0 and at most 90"),
+        ("backtracking of 1", "Backtracking must be true or false"),
+        ("zero constant heat loss", "Constant heat loss must be finite and positive"),
         (
-            CANDIDATE,
             "negative wind heat loss",
             "Wind heat loss must be finite and non-negative",
         ),
         (
-            CANDIDATE,
             "non-finite temperature coefficient",
             "Temperature coefficient must be finite",
         ),
         (
-            CANDIDATE,
             "negative wind under a wind-cooled array",
             "Wind speed must not be negative",
-        ),
-        (
-            VERSION,
-            "east-west for the issued version",
-            "open-blend-v2 computes only its single-axis tracker",
-        ),
-        (
-            VERSION,
-            "another tracker for the issued version",
-            "open-blend-v2 computes only its single-axis tracker",
         ),
     ],
     ids=lambda value: value.lower().replace(" ", "-"),
 )
-def test_layouts_a_version_cannot_compute_are_refused_before_solar_or_power_calculations(
+def test_invalid_layouts_are_refused_before_solar_or_power_calculations(
     refusal_inputs: dict[str, MethodInput],
     monkeypatch: pytest.MonkeyPatch,
-    version: str,
     reason: str,
     message: str,
 ) -> None:
     _forbid_calculations(monkeypatch)
 
     with pytest.raises(ValueError, match=message):
-        replay_forecast(version, refusal_inputs[reason])
+        base_output(refusal_inputs[reason])
 
 
 @pytest.fixture
 def wind_inputs(refusal_inputs: dict[str, MethodInput]) -> MethodInput:
-    return refusal_inputs["unknown version"]
+    return refusal_inputs["valid"]
 
 
 @dataclass(frozen=True)
@@ -815,19 +659,19 @@ class _RecordedReplay:
     chain_calls: tuple[_ChainCall, ...]
 
 
-def _recorded_replay(version: str, inputs: MethodInput) -> _RecordedReplay:
+def _recorded_replay(inputs: MethodInput) -> _RecordedReplay:
     calls: list[_ChainCall] = []
     hourly_chain = chain.hourly_chain
 
     def recorded(
-        site: Site, layouts: Sequence[LayoutInService], weather: HourlyWeather
+        site: Site, layouts: Sequence[LayoutInService], weather: HourlyWeather, path: sun.SunPath
     ) -> ChainMatrices:
-        result = hourly_chain(site, layouts, weather)
+        result = hourly_chain(site, layouts, weather, path)
         calls.append(_ChainCall(tuple(layouts), weather, result))
         return result
 
     with patch.object(chain, "hourly_chain", recorded):
-        output = replay_forecast(version, inputs)
+        output = base_output(inputs)
     return _RecordedReplay(output, tuple(calls))
 
 
@@ -858,7 +702,7 @@ def test_shares_that_sum_to_one_are_used_as_given(
     (layout,) = wind_inputs.plant.layouts_by_date
     (facts,) = wind_inputs.plant.facts_by_date
 
-    replay = _recorded_replay(CANDIDATE, with_layouts(wind_inputs, replace(layout, arrays=arrays)))
+    replay = _recorded_replay(with_layouts(wind_inputs, replace(layout, arrays=arrays)))
 
     assert [day.day for day in replay.output.days] == list(wind_inputs.target_days)
     assert len(replay.chain_calls) == len(Member)
@@ -871,15 +715,10 @@ def test_shares_that_sum_to_one_are_used_as_given(
             np.testing.assert_array_equal(array.dc_mw, expected)
 
 
-@pytest.mark.parametrize("version", [VERSION, CANDIDATE, V4])
-def test_a_negative_wind_is_accepted_where_no_array_reads_wind(
-    wind_inputs: MethodInput, version: str
-) -> None:
-    calm = _recorded_replay(version, wind_inputs)
+def test_a_negative_wind_is_accepted_where_no_array_reads_wind(wind_inputs: MethodInput) -> None:
+    calm = _recorded_replay(wind_inputs)
 
-    windy = _recorded_replay(
-        version, replace(wind_inputs, history=_with_wind(wind_inputs.history, -3.0))
-    )
+    windy = _recorded_replay(replace(wind_inputs, history=_with_wind(wind_inputs.history, -3.0)))
 
     _assert_negative_wind_leaves_forecast_unchanged(calm, windy)
 
@@ -906,11 +745,11 @@ def test_a_negative_wind_is_refused_only_on_days_whose_layout_reads_wind(
     )
 
     _assert_negative_wind_leaves_forecast_unchanged(
-        _recorded_replay(CANDIDATE, inputs), _recorded_replay(CANDIDATE, before)
+        _recorded_replay(inputs), _recorded_replay(before)
     )
     with pytest.raises(ValueError, match="Wind speed must not be negative"):
-        replay_forecast(CANDIDATE, on_first_day)
-    assert replay_forecast(CANDIDATE, never_in_force).days
+        base_output(on_first_day)
+    assert base_output(never_in_force).days
 
 
 def test_a_layout_from_a_skipped_local_day_hands_its_hours_to_the_next_layout() -> None:
@@ -924,4 +763,4 @@ def test_a_layout_from_a_skipped_local_day_hands_its_hours_to_the_next_layout() 
         replace(layout, first_day=skipped + timedelta(days=1)),
     )
 
-    assert replay_forecast(CANDIDATE, dated) == replay_forecast(CANDIDATE, inputs)
+    assert base_output(dated) == base_output(inputs)

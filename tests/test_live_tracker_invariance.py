@@ -11,7 +11,7 @@ from dramatiq.brokers.stub import StubBroker
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.forecast_method.contract import DatedFacts, DatedLayout
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+from pyracast.forecast_method.method import DEFAULT_TRACKER
 from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
@@ -150,9 +150,7 @@ def test_live_tracker_morning_issue_email_and_shadow_stay_unchanged(
     tomorrow_row = issued_rows[1]
     prepared = prepare_recorded_issue(tomorrow_row)
     assert recorded_inputs_match(tomorrow_row, prepared)
-    assert prepared.inputs.plant.layouts_by_date == (
-        DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),
-    )
+    assert prepared.inputs.plant.layouts_by_date == (DatedLayout(HISTORY_FROM, (DEFAULT_TRACKER,)),)
     assert prepared.inputs.plant.facts_by_date == (
         DatedFacts(HISTORY_FROM, 92.0, 70.0),
         DatedFacts(date(2026, 11, 30), 100.0, 76.0),

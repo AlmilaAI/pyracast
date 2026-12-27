@@ -8,7 +8,7 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+from pyracast.forecast_method.method import DEFAULT_TRACKER
 from pyracast.plants.capacity import (
     ARRAY_SHARES_SUM,
     POSITIVE_CAPACITY,
@@ -48,7 +48,7 @@ from pyracast.plants.regime import (
 )
 
 DEFAULT_ROOF_TILT = 10.0
-DEFAULT_GAMMA_PDC = OPEN_BLEND_V2_TRACKER.gamma_pdc
+DEFAULT_GAMMA_PDC = DEFAULT_TRACKER.gamma_pdc
 SHARE_HALF = Decimal("0.500000")
 HIGH_DC_MW: Mapping[str, float] = {
     LicenceKind.LICENSED: 1000.0,

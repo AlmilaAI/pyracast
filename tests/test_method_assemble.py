@@ -302,7 +302,7 @@ def test_prepare_declares_the_tracker_from_the_first_capacity_row_and_keeps_the_
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     from pyracast.forecast_method.contract import DatedLayout
-    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.forecast_method.method import DEFAULT_TRACKER
     from tests.support.forecast_replay import (
         FIRST,
         HOUR,
@@ -336,7 +336,7 @@ def test_prepare_declares_the_tracker_from_the_first_capacity_row_and_keeps_the_
         outage_day,
         second_row.first_day,
     ]
-    assert plant.layouts_by_date == (DatedLayout(first_row.first_day, (OPEN_BLEND_V2_TRACKER,)),)
+    assert plant.layouts_by_date == (DatedLayout(first_row.first_day, (DEFAULT_TRACKER,)),)
     from pyracast.plants.measurement_policy import MEASUREMENT_POLICY
 
     assert set(prepared.manifest) == {
@@ -381,7 +381,7 @@ def test_prepare_builds_dated_layouts_from_stored_arrays_and_merges_equal_runs(
         PanelArray,
         SingleAxisMount,
     )
-    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.forecast_method.method import DEFAULT_TRACKER
     from pyracast.method_forecasts.inputs import WeatherSite, prepare
     from pyracast.method_forecasts.runtime import plant_facts
     from pyracast.openmeteo.access import Mode
@@ -424,7 +424,7 @@ def test_prepare_builds_dated_layouts_from_stored_arrays_and_merges_equal_runs(
         {},
     )
     assert prepared_v2.inputs.plant.layouts_by_date == (
-        DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),
+        DatedLayout(HISTORY_FROM, (DEFAULT_TRACKER,)),
     )
 
     # (b) 2 consecutive equal semi_integrated east-west roof rows + 3-face insulated/freestanding.

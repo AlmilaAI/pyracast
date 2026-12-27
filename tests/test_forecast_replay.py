@@ -124,12 +124,12 @@ def mismatched(replay: ReplayPlant, first: date, last: date, *options: str) -> d
 
 def assert_one_tracker_layout(replay: ReplayPlant) -> None:
     from pyracast.forecast_method.contract import DatedLayout
-    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.forecast_method.method import DEFAULT_TRACKER
 
     calls = (*replay.issued_calls, *replay.candidate_calls)
     assert calls
     assert {inputs.plant.layouts_by_date for inputs in calls} == {
-        (DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),)
+        (DatedLayout(HISTORY_FROM, (DEFAULT_TRACKER,)),)
     }
 
 

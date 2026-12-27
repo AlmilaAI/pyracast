@@ -22,7 +22,7 @@ from pyracast.forecast_method.contract import (
     Site,
 )
 from pyracast.forecast_method.levels import fit_levels
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+from pyracast.forecast_method.method import DEFAULT_TRACKER
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.centre_light import CentreWeather
 from pyracast.shared_correction.centre_version import OPEN_BLEND_V7, centre_forecast
@@ -250,7 +250,7 @@ def test_a_past_day_is_what_the_base_gave_on_the_morning_before_it() -> None:
     )
     inputs = with_layouts(
         inputs,
-        DatedLayout(first, (OPEN_BLEND_V2_TRACKER,)),
+        DatedLayout(first, (DEFAULT_TRACKER,)),
         DatedLayout(changed, (ROOF,)),
     )
     inputs = without_meter_days(inputs, lambda day: date(2026, 11, 25) <= day <= date(2026, 11, 28))
@@ -352,7 +352,7 @@ def test_a_plant_counts_as_tracking_when_half_its_panels_turn(
     inputs = invented_plant(TARGETS[:1], 65)
     first = inputs.plant.facts_by_date[0].first_day
     mixed = (
-        replace(OPEN_BLEND_V2_TRACKER, dc_share=tracking),
+        replace(DEFAULT_TRACKER, dc_share=tracking),
         replace(ROOF, dc_share=1 - tracking),
     )
     inputs = with_layouts(

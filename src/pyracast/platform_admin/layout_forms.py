@@ -9,7 +9,7 @@ from django.core.exceptions import ValidationError
 from django.forms import BaseFormSet, formset_factory
 from django.utils.translation import gettext_lazy as _
 
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+from pyracast.forecast_method.method import DEFAULT_TRACKER
 from pyracast.plants.capacity import (
     AC_MATCH_TOLERANCE,
     ARRAY_SHARES_SUM,
@@ -489,7 +489,7 @@ class BaseArrayFormSet(_ArrayFormSetBase):
                     )
                     thermal_assumed = True
                 if gamma_pdc is None:
-                    gamma_pdc = OPEN_BLEND_V2_TRACKER.gamma_pdc
+                    gamma_pdc = DEFAULT_TRACKER.gamma_pdc
                     gamma_assumed = True
             candidate = CapacityArray(
                 dc_share=share,

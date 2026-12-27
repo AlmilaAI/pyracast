@@ -9,7 +9,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.accounts.models import Membership, SupportChange, Tenant, WorkspaceRole
 from pyracast.forecast_method.contract import DatedLayout
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+from pyracast.forecast_method.method import DEFAULT_TRACKER
 from pyracast.metering.models import PlantCodeProposal
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.orchestration.delivery_health import delivery_health
@@ -309,9 +309,7 @@ def test_registered_tracker_matches_method_serving_and_outputs(morning: Morning)
         (AFTER, "open-blend-v7", "issued"),
     ]
     prepared = prepare_recorded_issue(registered_issues[1])
-    assert prepared.inputs.plant.layouts_by_date == (
-        DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),
-    )
+    assert prepared.inputs.plant.layouts_by_date == (DatedLayout(HISTORY_FROM, (DEFAULT_TRACKER,)),)
 
 
 def test_registration_power_device_basis_seller_and_equipment_matrix(
