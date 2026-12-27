@@ -99,7 +99,8 @@ def test_a_heavy_read_cannot_bring_back_a_session_that_signed_out_meanwhile(
     url = f"{base}{plant['id']}/days/"
 
     with held_in(monkeypatch, "plant_days", lambda: browser.get(url)) as reading:
-        assert same_browser(client).delete(AUTH + "auth/session").status_code == 401
+        signed_out = same_browser(client).delete(AUTH + "auth/session")
+        assert signed_out.status_code == 401
         assert same_browser(client).get(url).status_code == 401
 
     assert settings.SESSION_COOKIE_NAME not in reading.result().cookies
