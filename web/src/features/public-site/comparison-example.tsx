@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { clock } from "./solar";
+import { linePath, linearScale, svgPoints } from "./instruments/drawing";
 import styles from "./home.module.css";
 
 import { clearDay as clear } from "./example-day";
@@ -21,9 +22,11 @@ const cases = [
 const last = clear.length - 1;
 const outage = 2;
 const entry = 8;
-const percent = (index: number) => (100 * index) / last + "%";
+const horizontal = linearScale([0, last], [0, 100]);
+const vertical = linearScale([0, 10], [100, 0]);
+const percent = (index: number) => horizontal(index) + "%";
 const points = (values: number[]) =>
-    values.map((v, i) => i * 10 + "," + (100 - v * 10)).join(" ");
+    values.map((value, index) => [index * 10, vertical(value)] as const);
 
 export function ComparisonExample({ tr }: { tr: boolean }) {
     const [scenario, select] = useState(1);
@@ -81,17 +84,17 @@ export function ComparisonExample({ tr }: { tr: boolean }) {
                             aria-hidden="true"
                             preserveAspectRatio="none"
                         >
-                            <polygon points={points(series[1]!)} />
+                            <polygon points={svgPoints(points(series[1]!))} />
                             {scenario === outage && (
                                 <path
                                     className={styles.before}
-                                    d={"M" + points(clear)}
+                                    d={linePath(points(clear))}
                                 />
                             )}
                             {series.map((line, i) => (
                                 <polyline
                                     key={labels[i]}
-                                    points={points(line)}
+                                    points={svgPoints(points(line))}
                                 />
                             ))}
                         </svg>

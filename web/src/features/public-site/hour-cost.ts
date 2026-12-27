@@ -1,21 +1,24 @@
 import { imbalanceOfHour, imbalanceRules } from "@/lib/imbalance";
 import { kupstOfHour, kupstRules } from "@/lib/kupst";
 import type { MarketRuleBook } from "@/lib/market-rules";
-import { prices } from "./hour-prices";
+import { marketHours } from "./instruments/market-days";
 import { konya } from "./places";
 import { solarDay } from "./solar";
 
-const { day, hours, systemDirection } = prices;
+const day = "2026-12-10";
+const hours = marketHours(day, 9, 16);
 const output = solarDay(konya, day, 10).hours;
 const roundMwh = (n: number) => Number(n.toFixed(2));
 const cloud: Record<number, number> = { 12: -0.5, 13: -2, 14: -1.5, 15: -0.5 };
 
 export function pricedDay(rules: MarketRuleBook) {
     const deviation = kupstRules(rules, "licensed", false, day);
-    const imbalance = imbalanceRules(rules, systemDirection, day);
-    if (!deviation || !imbalance) return null;
+    const settlement = hours.map(({ direction }) =>
+        imbalanceRules(rules, direction, day),
+    );
+    if (!deviation || settlement.some((rule) => !rule)) return null;
 
-    const columns = hours.map(({ hour, ...price }) => {
+    const columns = hours.map(({ hour, direction, ...price }, index) => {
         const soldMwh = roundMwh(output[hour]!.fixed);
         const cost = (change: number, revise = false) => {
             const producedMwh = roundMwh(soldMwh + change);
@@ -25,10 +28,10 @@ export function pricedDay(rules: MarketRuleBook) {
                     ...price,
                     soldMwh,
                     producedMwh,
-                    direction: systemDirection,
+                    direction,
                     inGroup: false,
                 },
-                imbalance,
+                settlement[index]!,
             );
             const { amount } = kupstOfHour(
                 { ...price, planMwh, producedMwh },

@@ -1,3 +1,6 @@
+import { findImpact } from "./find-impact";
+import { parseRuleData } from "./rules-schema";
+import { collectQuarantineNotices } from "./quality";
 import assert from "node:assert/strict";
 import {
     cpSync,
@@ -88,25 +91,29 @@ await test("validator catches rule, date, link, tag, attribute and multiline err
             [
                 "invalid date",
                 (s) =>
-                    s.replace('updated: "2026-12-25"', 'updated: "2026-02-30"'),
+                    s.replace('updated: "2026-12-27"', 'updated: "2026-02-30"'),
                 "invalid-date",
-                lineOf('updated: "2026-12-25"'),
+                lineOf('updated: "2026-12-27"'),
             ],
             [
                 "unknown tag",
                 (s) =>
                     s.replace(
-                        '{% chart name="kupst.hour" /%}',
+                        "{% kupst-instrument /%}",
                         '{% widget name="bar" /%}',
                     ),
                 "tag-undefined",
-                lineOf('{% chart name="kupst.hour" /%}'),
+                lineOf("{% kupst-instrument /%}"),
             ],
             [
                 "duplicate attr",
-                (s) => s.replace("plan=10 actual=8", "plan=10 plan=9 actual=8"),
+                (s) =>
+                    s.replace(
+                        "{% kupst-instrument /%}",
+                        '{% chart name="kupst.hour" name="kupst.floor" /%}',
+                    ),
                 "duplicate-attribute",
-                lineOf("plan=10 actual=8"),
+                lineOf("{% kupst-instrument /%}"),
             ],
         ];
         for (const [name, mutate, code, expectedLine] of cases) {
@@ -137,10 +144,7 @@ await test("validator catches rule, date, link, tag, attribute and multiline err
         const forbidden = compileArticle(
             "TR/tr/bad.md",
             "bad",
-            kupstRaw.replace(
-                '{% chart name="kupst.hour" /%}',
-                "```js\nalert(1)\n```",
-            ),
+            kupstRaw.replace("{% kupst-instrument /%}", "```js\nalert(1)\n```"),
             ruleData,
             checkDay,
         );
@@ -618,4 +622,157 @@ await test("a withdrawn guide, a broken rules file, and an absent question ancho
     } finally {
         rmSync(root, { recursive: true, force: true });
     }
+});
+
+await test("the content package accepts each reserved instrument and rejects unknown, misplaced and duplicate blocks", () => {
+    const frontmatter = `---
+title: "Üretim planı"
+heading: "Kapılar kapanmadan"
+headingAccent: "planı güncelleyin"
+description: "Güneş santralinin planını bildirdiği saat."
+market: TR
+language: tr
+published: "2026-12-26"
+updated: "2026-12-26"
+checked: "2026-12-26"
+sources: [consolidatedDuy]
+---
+
+Üretim planını {rule:plan.firstNotice} sonrasında güncelleyin.
+
+## Hesap {% #hesapla role="exercise" %}
+
+`;
+    const compile = (slug: string, text: string) =>
+        compileArticle(
+            `TR/tr/${slug}.md`,
+            slug,
+            frontmatter + text,
+            ruleData,
+            checkDay,
+        );
+    for (const [slug, name, url] of [
+        ["kupst-nedir", "kupst-instrument", "/tr/hesapla/kupst/"],
+        [
+            "enerji-dengesizligi",
+            "imbalance-instrument",
+            "/tr/rehber/enerji-dengesizligi/",
+        ],
+        ["kgup", "kgup-instrument", "/tr/rehber/kgup/"],
+    ]) {
+        const result = compile(slug!, `{% ${name} /%}`);
+        assert.deepEqual(result.issues, []);
+        assert.equal(result.article?.meta.path, url);
+        assert.equal(result.article?.meta.headingAccent, "planı güncelleyin");
+        assert.deepEqual(result.article?.exercise?.blocks, [
+            { tag: "instrument", name },
+        ]);
+        const impact = findImpact(
+            {
+                schemaVersion: 1,
+                version: "test",
+                articles: [result.article],
+                ruleData,
+            },
+            { rule: "market.dayAheadOfferClose" },
+        );
+        assert.deepEqual(impact.calculators, [
+            { title: "Üretim planı", path: url, embedded: true },
+        ]);
+    }
+    const incompleteRules = { ...ruleData.rules };
+    delete incompleteRules["imbalance.k.deficit"];
+    const missingRule = compileArticle(
+        "TR/tr/enerji-dengesizligi.md",
+        "enerji-dengesizligi",
+        frontmatter + "{% imbalance-instrument /%}",
+        { ...ruleData, rules: incompleteRules },
+        checkDay,
+    );
+    assert.ok(
+        missingRule.issues.some(
+            ({ code, message }) =>
+                code === "unknown-rule" &&
+                message.includes("imbalance.k.deficit"),
+        ),
+    );
+    for (const [slug, block, issue] of [
+        ["kgup", "{% future-instrument /%}", "tag-undefined"],
+        ["kgup", "{% kupst-instrument /%}", "instrument-placement"],
+        [
+            "kgup",
+            "{% kgup-instrument /%}\n\n{% kgup-instrument /%}",
+            "instrument-placement",
+        ],
+        ["kgup", '{% kgup-instrument value="oops" /%}', "invalid-attribute"],
+    ]) {
+        const result = compile(slug!, block!);
+        assert.equal(result.article, null);
+        assert.ok(result.issues.some(({ code }) => code === issue));
+    }
+});
+
+await test("the rule register rejects a clock outside the local day or between minutes", () => {
+    const raw = JSON.parse(
+        readFileSync(path.join(repoContentDir, "rules/TR/rules.json"), "utf8"),
+    );
+    const rule = raw.rules["plan.firstNotice"][0];
+    for (const value of [-1, 0.5, 1440]) {
+        rule.value = value;
+        assert.throws(
+            () => parseRuleData(raw),
+            /clockMinutes must be whole minutes from 0 through 1439/,
+        );
+    }
+    for (const value of [0, 1439]) {
+        rule.value = value;
+        assert.equal(
+            parseRuleData(raw).rules["plan.firstNotice"]?.[0].value,
+            value,
+        );
+    }
+});
+
+await test("the calculator, chart and note tags of published guides still compile", () => {
+    const compiled = compileArticle(
+        "TR/tr/kupst-nedir.md",
+        "kupst-nedir",
+        `---
+title: "KÜPST hesaplama"
+description: "Güneş santralinin teslim saati için uygulanacak piyasa adımları."
+market: TR
+language: tr
+published: "2026-12-25"
+updated: "2026-12-25"
+checked: "2026-12-25"
+sources: [consolidatedDuy]
+---
+
+{% calc kind="kupst" title="Saatinizi hesaplayın" plant="licensed" plan=10 actual=8 ptf=600 smf=400 /%}
+
+{% chart name="imbalance.hour" /%}
+
+{% note text="Oranlar değişmiyor." /%}
+`,
+        ruleData,
+        checkDay,
+    );
+    assert.deepEqual(compiled.issues, []);
+    assert.ok(compiled.article);
+    assert.deepEqual(
+        compiled.article.answer.map(({ tag }) => tag),
+        ["calc", "chart", "note"],
+    );
+    const reviewed = structuredClone(ruleData);
+    reviewed.rules["kupst.priceFloor"]![0].underReview = {
+        since: checkDay,
+        gazetteUrl: "https://example.test/yayin",
+    };
+    const [notice] = collectQuarantineNotices({
+        schemaVersion: 2,
+        version: "test",
+        articles: [compiled.article],
+        ruleData: reviewed,
+    });
+    assert.match(notice?.suggestion ?? "", /\/tr\/hesapla\/kupst\//);
 });

@@ -2,7 +2,7 @@ import { headers } from "next/headers";
 import { articleLocalData, withFigures } from "@/lib/content/figures";
 import { tryRequestBundle } from "@/lib/content/request";
 import { plantDay } from "@/lib/format/time";
-import { marketPages } from "@/lib/public-metadata";
+import { kupstPath } from "@/lib/content/paths";
 import { ContactEmail } from "@/ui/contact-email";
 import { homeCopy, type PublicLanguage } from "./home-copy";
 import { operatorDetails } from "./legal-copy";
@@ -50,10 +50,14 @@ function Guides() {
 }
 
 function HourCost() {
-    const day = pricedDay(tryRequestBundle()?.ruleData.rules ?? {});
+    const bundle = tryRequestBundle();
+    const day = pricedDay(bundle?.ruleData.rules ?? {});
+    const hasGuide = bundle?.articles.some(
+        ({ meta }) => meta.path === kupstPath,
+    );
     return (
         day && (
-            <PriceExample day={day} href={marketPages.kupstCalculator.path} />
+            <PriceExample day={day} href={hasGuide ? kupstPath : undefined} />
         )
     );
 }

@@ -1,3 +1,8 @@
+import {
+    instrumentSlugs,
+    kupstPath,
+    legacyKupstPath,
+} from "@/lib/content/paths";
 import { NextResponse, type NextRequest } from "next/server";
 import { isLanguage, type Language } from "@/i18n/language";
 import {
@@ -98,6 +103,13 @@ export function proxy(request: NextRequest) {
     const development = process.env.NODE_ENV === "development";
     const policy = contentSecurityPolicy(nonce, development);
     const pathname = request.nextUrl.pathname;
+    const withSlash = pathname.endsWith("/") ? pathname : `${pathname}/`;
+    if (withSlash === legacyKupstPath)
+        return NextResponse.redirect(
+            new URL(kupstPath + request.nextUrl.search, request.url),
+            308,
+        );
+
     const bundle = tryReadBundle();
     if (isContentBackedPath(pathname)) {
         if (!bundle) {
@@ -112,7 +124,11 @@ export function proxy(request: NextRequest) {
             });
         }
         const guideMatch = /^\/tr\/rehber\/([a-z0-9-]+)\/?$/.exec(pathname);
-        if (guideMatch?.[1] && bundle.withdrawn?.includes(guideMatch[1])) {
+        const slug =
+            withSlash === kupstPath
+                ? instrumentSlugs["kupst-instrument"]
+                : guideMatch?.[1];
+        if (slug && bundle.withdrawn?.includes(slug)) {
             return new NextResponse("Withdrawn", {
                 status: 410,
                 headers: {

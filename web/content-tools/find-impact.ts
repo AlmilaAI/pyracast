@@ -4,7 +4,8 @@ import {
     imbalanceCalculatorRuleIds,
     kupstCalculatorRuleIds,
 } from "@/lib/market-rules";
-import { marketPages } from "@/lib/public-metadata";
+import { instrumentRules } from "@/lib/content/instrument-rules";
+import { kupstPath } from "@/lib/content/paths";
 
 type ImpactResult = {
     rules: string[];
@@ -45,21 +46,7 @@ export function findImpact(
         if (hitRule || hitVersion) matchedRules.add(id);
     }
 
-    const kupstSet = new Set<string>(kupstCalculatorRuleIds);
-    const imbalanceSet = new Set<string>(imbalanceCalculatorRuleIds);
-    const touchesKupst = [...matchedRules].some((id) => kupstSet.has(id));
-    const touchesImbalance = [...matchedRules].some((id) =>
-        imbalanceSet.has(id),
-    );
-    const calculators: ImpactResult["calculators"] = touchesKupst
-        ? [
-              {
-                  title: marketPages.kupstCalculator.title,
-                  path: marketPages.kupstCalculator.path,
-                  embedded: false,
-              },
-          ]
-        : [];
+    const calculators: ImpactResult["calculators"] = [];
     const pages: ImpactResult["pages"] = [];
     for (const article of bundle.articles) {
         const blocks = allBlocksOf(article);
@@ -85,18 +72,23 @@ export function findImpact(
             title: article.meta.title,
             path: article.meta.path,
         });
-        for (const b of blocks) {
-            if (
-                b.tag === "calc" &&
-                ((b.inputs.kind === "kupst" && touchesKupst) ||
-                    (b.inputs.kind === "imbalance" && touchesImbalance))
-            ) {
-                calculators.push({
-                    title: b.title,
-                    path: article.meta.path,
-                    embedded: true,
-                });
-            }
+        for (const block of blocks) {
+            if (block.tag !== "calc" && block.tag !== "instrument") continue;
+            const rules =
+                block.tag === "instrument"
+                    ? instrumentRules[block.name]
+                    : block.inputs.kind === "kupst"
+                      ? kupstCalculatorRuleIds
+                      : imbalanceCalculatorRuleIds;
+            if (!rules.some((id) => matchedRules.has(id))) continue;
+            calculators.push({
+                title: block.tag === "calc" ? block.title : article.meta.title,
+                path: article.meta.path,
+                embedded:
+                    block.tag !== "calc" ||
+                    article.meta.path !== kupstPath ||
+                    block.folded === true,
+            });
         }
     }
     return { rules: [...matchedRules], pages, calculators };

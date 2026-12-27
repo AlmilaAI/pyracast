@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { runInNewContext } from "node:vm";
 
 type ClientManifest = {
@@ -12,6 +13,15 @@ export type Budget = {
     firstLoad: Record<string, number>;
     onDemand: Record<string, number>;
     otherOnDemand: number;
+    instruments?: {
+        guideShell: { scriptGzip: number; cssGzip: number };
+        routes: string[];
+        scriptGzip: number;
+        cssGzip: number;
+        htmlGzip: number;
+        fontBytes: number;
+        fonts: string[];
+    };
 };
 export type Measured = { name: string; bytes: number; limit: number };
 
@@ -61,6 +71,50 @@ const bytes = (dist: string, files: Iterable<string>) =>
         (total, file) => total + statSync(path.join(dist, file)).size,
         0,
     );
+
+export function gzipBytes(body: string | Uint8Array) {
+    return gzipSync(body).byteLength;
+}
+
+export function measureInstrumentAssets(
+    dist: string,
+    budget: NonNullable<Budget["instruments"]>,
+    publicDir: string,
+): Measured[] {
+    const sizes = (route: string) =>
+        [...firstLoadFiles(dist, route)].reduce(
+            (sum, file) => {
+                const size = gzipBytes(readFileSync(path.join(dist, file)));
+                if (file.endsWith(".js")) sum.script += size;
+                if (file.endsWith(".css")) sum.css += size;
+                return sum;
+            },
+            { script: 0, css: 0 },
+        );
+    const baseline = budget.guideShell;
+    return [
+        ...budget.routes.flatMap((route) => {
+            const { script, css } = sizes(route);
+            return [
+                {
+                    name: `${route} script gzip above guide shell`,
+                    bytes: Math.max(0, script - baseline.scriptGzip),
+                    limit: budget.scriptGzip,
+                },
+                {
+                    name: `${route} CSS gzip above guide shell`,
+                    bytes: Math.max(0, css - baseline.cssGzip),
+                    limit: budget.cssGzip,
+                },
+            ];
+        }),
+        {
+            name: "instrument fonts",
+            bytes: bytes(publicDir, budget.fonts),
+            limit: budget.fontBytes,
+        },
+    ];
+}
 
 export function routeBytes(dist: string, route: string) {
     return bytes(dist, firstLoadFiles(dist, route));

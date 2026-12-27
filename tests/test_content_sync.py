@@ -557,6 +557,20 @@ def test_content_command_line_reports_refusals(
     assert after == before
 
 
+@pytest.mark.parametrize("version", [1, 2])
+def test_current_and_previous_schema_are_served(
+    installed_root: Path, fake_server: FakeServer, version: int
+) -> None:
+    fake_server.publish(
+        2,
+        make_tarball(make_bundle(["second"], schema_version=version)),
+        schema_version=version,
+    )
+
+    assert content_sync.sync(installed_root, fake_server.base_url, min_free_bytes=0) == 0
+    assert os.readlink(installed_root / "current") == "releases/2"
+
+
 @pytest.mark.parametrize(
     ("manifest_version", "bundle_version", "message"),
     [

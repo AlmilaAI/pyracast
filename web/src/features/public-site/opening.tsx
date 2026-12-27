@@ -5,6 +5,7 @@ import { type Plant } from "./match-plant";
 import { province } from "./places";
 import { type Place } from "./solar";
 import { Daylight } from "./daylight";
+import { SiteClose } from "./site-close";
 import styles from "./home.module.css";
 
 export function Opening({
@@ -44,10 +45,9 @@ export function Opening({
                 />
             </section>
             {children}
-            <section className={styles.close}>
-                <PlantFinder {...finder} closing />
+            <SiteClose tr={tr} selection={finder}>
                 {contact}
-            </section>
+            </SiteClose>
         </>
     );
 }

@@ -6,6 +6,7 @@ export const ruleUnits = [
     "ratio",
     "count",
     "minutes",
+    "clockMinutes",
     "hours",
     "days",
     "MWh",
@@ -126,11 +127,36 @@ export const imbalanceCalculatorRuleIds = [
     ...imbalanceOptionalRuleIds,
 ] as const;
 
+export const gateRuleIds = {
+    offers: "market.dayAheadOfferClose",
+    results: "market.dayAheadFinalPrices",
+    plan: "plan.firstNotice",
+    planWithoutAccess: "plan.firstNoticeWithoutAccess",
+    bilateral: "market.bilateralNoticeClose",
+    instructions: "balancing.instructionsFrom",
+    intradayOpen: "market.intradayOpen",
+    intradayGate: "plan.intradayGateBeforeDelivery",
+    updateAfter: "plan.updateAfterIntradayGate",
+    frozenBeforeDelivery: "plan.frozenBeforeDelivery",
+} as const;
+
 export type KupstRuleId = (typeof kupstCalculatorRuleIds)[number];
 export type MarketRuleBook = Record<
     string,
     readonly [MarketRule, ...MarketRule[]]
 >;
+
+export function selectRules(
+    rules: MarketRuleBook,
+    ids: readonly string[],
+): MarketRuleBook {
+    const selected: MarketRuleBook = {};
+    for (const id of ids) {
+        const versions = rules[id];
+        if (Object.hasOwn(rules, id) && versions) selected[id] = versions;
+    }
+    return selected;
+}
 
 export type RuleData = {
     market: MarketCode;

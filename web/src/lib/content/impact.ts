@@ -1,3 +1,4 @@
+import { instrumentRules } from "./instrument-rules";
 import type { Block, GuideArticle, Inline } from "@/lib/content/blocks";
 import { formatDay } from "@/lib/format/time";
 import {
@@ -66,6 +67,8 @@ export function ruleIdsOfArticle(
     const addText = (s: string) => addTextRules(s, ruleData, out);
     addText(article.meta.title);
     addText(article.meta.description);
+    if (article.meta.heading) addText(article.meta.heading);
+    if (article.meta.headingAccent) addText(article.meta.headingAccent);
     if (article.exercise) addText(article.exercise.title);
     for (const s of article.sections) addText(s.title);
     for (const block of allBlocksOf(article)) {
@@ -114,6 +117,10 @@ export function ruleIdsOfArticle(
                         if (Object.hasOwn(ruleData.rules, id)) out.add(id);
                     }
                 }
+                break;
+            case "instrument":
+                for (const id of instrumentRules[block.name])
+                    if (Object.hasOwn(ruleData.rules, id)) out.add(id);
                 break;
             case "sources":
                 for (const ref of block.refs) {

@@ -1,0 +1,136 @@
+.range {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: ew-resize;
+    touch-action: pan-y;
+}
+
+.range:focus-visible {
+    opacity: 1;
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: inherit;
+    appearance: none;
+    background: transparent;
+}
+
+.range:focus-visible::-webkit-slider-thumb {
+    width: 16px;
+    height: 16px;
+    appearance: none;
+}
+
+.range:focus-visible::-moz-range-thumb {
+    opacity: 0;
+}
+
+@media (forced-colors: active) {
+    .range,
+    .range:focus-visible {
+        opacity: 1;
+        appearance: auto;
+    }
+}
+
+.chips,
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.chips button,
+.actions button {
+    min-block-size: 44px;
+    padding-inline: var(--space-3);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius);
+    color: var(--ink);
+    background: var(--paper);
+    font: inherit;
+    cursor: pointer;
+}
+
+.chips button[aria-pressed="true"] {
+    border-color: currentColor;
+    color: var(--article-link);
+    font-weight: 700;
+}
+
+.steps {
+    width: 100%;
+    min-width: 0;
+    table-layout: fixed;
+    border-collapse: collapse;
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+
+.steps :is(th, td) {
+    text-align: start;
+    vertical-align: top;
+    white-space: normal;
+    padding: var(--space-2);
+    border-block-end: 1px solid var(--rule);
+}
+
+.steps td a {
+    color: var(--article-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.manual {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-block-size: 8rem;
+    padding: var(--space-2);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius);
+    color: var(--ink);
+    background: var(--paper);
+    font: inherit;
+}
+
+.clockDigits {
+    display: inline-grid;
+    grid-template-columns: repeat(2, 1ch) 0.55ch repeat(2, 1ch);
+    text-align: center;
+}
+
+.steps td:nth-child(2) {
+    font-variant-numeric: tabular-nums;
+}
+
+.sheet {
+    display: none;
+}
+
+@media print {
+    body:has(> .sheet) > :not(.sheet) {
+        display: none !important;
+    }
+
+    .sheet {
+        display: block;
+        color: var(--forest);
+        background: var(--white);
+    }
+
+    .sheet p {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+}
+
+@media (scripting: none) {
+    .range,
+    .controls {
+        display: none !important;
+    }
+}

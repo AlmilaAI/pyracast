@@ -90,6 +90,11 @@
 .reading article {
     min-width: 0;
 }
+.lead h1 em {
+    font:
+        italic 450 1em/1 News,
+        serif;
+}
 .lead header p {
     margin-top: var(--space-4);
     font-size: 1.08rem;
@@ -228,6 +233,10 @@
         padding-block: var(--space-12);
         gap: var(--space-16);
     }
+    .page[data-instrument-page] .lead {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--space-6);
+    }
     .lead header p {
         margin-top: var(--space-6);
         font-size: 1.2rem;
@@ -272,5 +281,15 @@
     }
     .page form h2 {
         font-size: 1.15rem;
+    }
+}
+
+.legacyCalculator {
+    margin-block-start: var(--space-4);
+}
+
+@media (scripting: none) {
+    .legacyCalculator {
+        display: none;
     }
 }

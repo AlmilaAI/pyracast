@@ -14,19 +14,30 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { test, expect } from "./support/test";
+import type { ContentBundle } from "../src/lib/content/blocks";
 import { MISSING_RULE_NOTICE } from "../src/lib/content/figures";
 import { writeContentBundle } from "../content-tools/package";
 import { defaultContentRoot } from "../src/lib/content/store";
 import { ingestServerSnapshot, runSnapshot } from "../testing/server-coverage";
 import { coverageRun } from "./support/server";
+import { gzipBytes } from "../testing/bundle-budget";
+import budget from "../bundle-budget.json";
 
 const repoContentDir = defaultContentRoot();
 const checkDay = "2026-12-26";
 
-function makeTempReleaseRoot(): string {
+function makeTempReleaseRoot(articles?: Record<string, string>): string {
     const root = mkdtempSync(path.join(os.tmpdir(), "pyracast-content-"));
     const v1 = path.join(root, "releases", "v1");
     cpSync(repoContentDir, v1, { recursive: true });
+    if (articles) {
+        const guides = path.join(v1, "TR", "tr");
+        rmSync(guides, { recursive: true });
+        mkdirSync(guides, { recursive: true });
+        for (const [slug, markdown] of Object.entries(articles)) {
+            writeFileSync(path.join(guides, slug + ".md"), markdown);
+        }
+    }
     expect(writeContentBundle(v1, checkDay).bundle).not.toBeNull();
     symlinkSync("releases/v1", path.join(root, "current"));
     return root;
@@ -120,7 +131,7 @@ questions:
 
 Taban fiyat {rule:kupst.priceFloor} düzeyindedir ve lisanslı GES toleransı {rule:kupst.tolerance.licensed} olarak uygulanır.
 
-**Üretim planı**, *piyasa kapanmadan* [güncellenebilir](/tr/rehber/kupst-nedir/). [EPİAŞ](https://www.epias.com.tr/) veriyi yayımlar.
+**Üretim planı**, *piyasa kapanmadan* [güncellenebilir](/tr/hesapla/kupst/). [EPİAŞ](https://www.epias.com.tr/) veriyi yayımlar.
 
 {% image src="ornek.svg" alt="Saatlik üretim" caption="Ölçüm grafiği" /%}
 
@@ -177,23 +188,18 @@ test("a running site keeps the last good package during a failed publication", a
         cpSync(v1, v2, { recursive: true });
         writeFileSync(
             path.join(v2, "TR/tr/kupst-nedir.md"),
-            guide
-                .replace(
-                    "[Enerji dengesizliğinden](/tr/rehber/enerji-dengesizligi/)",
-                    "Enerji dengesizliğinden",
-                )
-                .replace(
-                    " Diğer 2027 değişiklikleri için [1 Ocak 2027 rehberine](/tr/rehber/ges-2027-degisiklikleri/) bakın.",
-                    "",
-                ),
+            guide.replace(
+                "[1 Ocak 2027'deki diğer değişiklikler](/tr/rehber/ges-2027-degisiklikleri/)",
+                "",
+            ),
         );
         expect(writeContentBundle(v2, checkDay).issues).toEqual([]);
         unlinkSync(pointer);
         symlinkSync("releases/v2", pointer);
         const healthy = await (await fetch(feedPath)).text();
-        expect(healthy).toContain("<updated>2026-12-25T00:00:00Z</updated>");
+        expect(healthy).toContain("<updated>2026-12-27T00:00:00Z</updated>");
         expect(healthy).toContain("45,00");
-        expect(healthy).toContain("EPİAŞ nihai uzlaştırma");
+        expect(healthy).toContain("Başka bir saati hesaplayın");
         expect(healthy).not.toMatch(/\{%|%\}|\{rule:/);
         expect(await (await fetch(feedPath)).text()).toBe(healthy);
 
@@ -225,7 +231,7 @@ test("feed works and unknown guide paths carry noindex", async ({
     expect(feedRes.status()).toBe(200);
     expect(feedRes.headers()["content-type"]).toContain("application/atom+xml");
     expect(await feedRes.text()).toContain(
-        "https://pyracast.app/tr/rehber/kupst-nedir/",
+        "https://pyracast.app/tr/hesapla/kupst/",
     );
     const missing = await request.get("/tr/rehber/olmayan-rehber/");
     expect(missing.status()).toBe(404);
@@ -290,7 +296,7 @@ test("a second article serves live with list, feed, sitemap, noindex guard and r
                 .find((b) =>
                     b.includes("https://pyracast.app/tr/rehber/</loc>"),
                 ),
-        ).toContain("<lastmod>2026-12-26</lastmod>");
+        ).toContain("<lastmod>2026-12-27</lastmod>");
 
         const missing = await fetch(`${origin}/tr/rehber/yok-boyle-yazi/`);
         expect(missing.status).toBe(404);
@@ -328,6 +334,7 @@ test("expired rule renders marked notice, and a newer review reaches the guide, 
         since: "2026-12-26",
         gazetteUrl: gazette,
     };
+    raw.rules["imbalance.k.deficit"][0].validUntil = "2026-12-09";
     raw.rules["kupst.coefficient.storage"][0].validUntil = "2026-12-24";
     raw.rules["plan.intradayGateBeforeDelivery"][0].validUntil = "2026-12-24";
     raw.rules["demo.expiredRate"] = [
@@ -345,6 +352,15 @@ test("expired rule renders marked notice, and a newer review reaches the guide, 
     writeFileSync(
         path.join(v1, "TR", "tr", "sure-dolmus.md"),
         `---\ntitle: "Eski oran {rule:demo.expiredRate}"\ndescription: "Süresi dolmuş kural testi {rule:demo.expiredRate}."\nmarket: TR\nlanguage: tr\npublished: "2026-11-01"\nupdated: "2026-11-01"\nchecked: "2026-11-01"\nsources:\n  - deviationDecision\nexamples:\n  hour: {kind: kupst, plant: storage, plan: 10, actual: 8, ptf: 600, smf: 400}\n---\n\nBu kural {rule:demo.expiredRate} olarak uygulanıyordu.\n\n## Örnek bölüm {% #ornek role="exercise" %}\n\nBu bölümde hesaplayıcı olmadan başlık görünmelidir.\n\n{% chart name="plan.window" /%}\n\n{% chart name="kupst.hour" /%}\n\n{% source rule="demo.expiredRate" /%}\n`,
+    );
+    // Its dated example could not be published with a rule that ends before it.
+    const dated = path.join(v1, "TR", "tr", "enerji-dengesizligi.md");
+    writeFileSync(
+        dated,
+        readFileSync(dated, "utf8").replace(
+            /^.*\{example:.*$/m,
+            "Enerji dengesizliği saat saat hesaplanır.",
+        ),
     );
     const built = writeContentBundle(v1, "2026-11-15");
     expect(built.bundle).not.toBeNull();
@@ -372,7 +388,7 @@ test("expired rule renders marked notice, and a newer review reaches the guide, 
         );
 
         const guideHtml = await (
-            await fetch(`${origin}/tr/rehber/kupst-nedir/`)
+            await fetch(`${origin}/tr/hesapla/kupst/`)
         ).text();
         expect(guideHtml).toContain(
             "Bu kural 26 Aralık 2026 değişti, metni yeniliyoruz.",
@@ -382,6 +398,7 @@ test("expired rule renders marked notice, and a newer review reaches the guide, 
         const calcHtml = await (
             await fetch(`${origin}/tr/hesapla/kupst/`)
         ).text();
+        expect(calcHtml).not.toContain("Dengesizlik ayrı faturadır");
         expect(
             (
                 calcHtml.match(
@@ -389,5 +406,148 @@ test("expired rule renders marked notice, and a newer review reaches the guide, 
                 ) ?? []
             ).length,
         ).toBeGreaterThanOrEqual(2);
+    });
+});
+
+test("deployed instrument slots stay private until valid Markdoc is published", async () => {
+    const guide = (title: string) => `---
+title: "${title}"
+description: "Güneş santralinin teslim saati için uygulanacak piyasa adımları."
+market: TR
+language: tr
+published: "2026-12-26"
+updated: "2026-12-26"
+checked: "2026-12-26"
+sources: [consolidatedDuy]
+---
+
+Üretim planını bildirin.
+
+`;
+    const anchors = [
+        "hesapla",
+        "nasil-hesaplanir",
+        "oranlar",
+        "hangi-plan",
+        "ne-degisiyor",
+    ];
+    const root = makeTempReleaseRoot({
+        "kupst-nedir":
+            guide("KÜPST hesaplama") +
+            anchors
+                .map(
+                    (id) => `## KÜPST ${id} {% #${id} %}
+
+`,
+                )
+                .join(""),
+        "enerji-dengesizligi": guide("Enerji dengesizliği"),
+    });
+    const release = path.join(root, "releases/v1");
+    const kgup = path.join(release, "TR/tr/kgup.md");
+    const bundleFile = path.join(release, "bundle.json");
+    const previous = JSON.parse(
+        readFileSync(bundleFile, "utf8"),
+    ) as ContentBundle;
+    previous.articles.find(
+        ({ meta }) => meta.slug === "kupst-nedir",
+    )!.meta.path = "/tr/rehber/kupst-nedir/";
+    writeFileSync(bundleFile, JSON.stringify(previous));
+    const sources = [
+        ["kupst-nedir", "kupst-instrument", "/tr/hesapla/kupst/"],
+        [
+            "enerji-dengesizligi",
+            "imbalance-instrument",
+            "/tr/rehber/enerji-dengesizligi/",
+        ],
+        ["kgup", "kgup-instrument", "/tr/rehber/kgup/"],
+    ] as const;
+    await withLiveServer(root, async (origin) => {
+        const fetchAt = (pathname: string) =>
+            fetch(origin + pathname, { redirect: "manual" });
+        const html = async (pathname: string) =>
+            (await fetchAt(pathname)).text();
+        const old = await fetchAt("/tr/rehber/kupst-nedir/?case=1");
+        expect(old.status).toBe(308);
+        expect(new URL(old.headers.get("location")!, origin).href).toBe(
+            origin + "/tr/hesapla/kupst/?case=1",
+        );
+        const canonical = await html("/tr/hesapla/kupst/");
+        for (const id of anchors) expect(canonical).toContain(`id="${id}"`);
+        expect((await fetchAt("/tr/rehber/kgup/")).status).toBe(404);
+        for (const listing of [
+            "/sitemap.xml",
+            "/tr/rehber/feed.xml",
+            "/tr/rehber/",
+        ]) {
+            const body = await html(listing);
+            expect(body).not.toContain("/tr/rehber/kgup/");
+            expect(body).not.toContain("/tr/rehber/kupst-nedir/");
+            expect(body).toContain("/tr/hesapla/kupst/");
+        }
+
+        const kgupArticle = guide("Üretim planı");
+        writeFileSync(kgup, kgupArticle + "\n{% future-instrument /%}\n");
+        expect(writeContentBundle(release, checkDay).issues).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({ code: "tag-undefined" }),
+            ]),
+        );
+        expect((await fetchAt("/tr/rehber/kgup/")).status).toBe(404);
+
+        writeFileSync(kgup, kgupArticle);
+        for (const [slug, name] of sources) {
+            const filename = path.join(release, "TR/tr", slug + ".md");
+            writeFileSync(
+                filename,
+                readFileSync(filename, "utf8") + `\n{% ${name} /%}\n`,
+            );
+        }
+        expect(writeContentBundle(release, checkDay).issues).toEqual([]);
+        for (const [, name, href] of sources) {
+            const article = await fetchAt(href);
+            expect(article.status).toBe(200);
+            const body = await article.text();
+            expect(body).toContain(`<div data-instrument="${name}">`);
+            expect(body).toContain("BreadcrumbList");
+            expect(gzipBytes(body)).toBeLessThanOrEqual(
+                budget.instruments.htmlGzip,
+            );
+        }
+        expect(await html("/sitemap.xml")).toContain("/tr/rehber/kgup/");
+    });
+});
+
+test("an old calculator article leaves no empty box without scripts", async ({
+    browser,
+}) => {
+    const root = makeTempReleaseRoot({
+        "kupst-nedir": `---
+title: "KÜPST hesaplama"
+description: "Güneş santralinin teslim saati için uygulanacak piyasa adımları."
+market: TR
+language: tr
+published: "2026-12-26"
+updated: "2026-12-26"
+checked: "2026-12-26"
+sources: [consolidatedDuy]
+---
+
+Üretim planını bildirin.
+
+## Saatinizi hesaplayın {% #hesapla role="exercise" %}
+
+{% calc kind="kupst" title="Saatinizi hesaplayın" plant="licensed" plan=10 actual=8 ptf=600 smf=400 /%}
+`,
+    });
+    await withLiveServer(root, async (origin) => {
+        const context = await browser.newContext({ javaScriptEnabled: false });
+        const page = await context.newPage();
+        await page.goto(origin + "/tr/hesapla/kupst/");
+        await expect(page.locator("#gunluk-hesap")).toHaveCSS(
+            "display",
+            "none",
+        );
+        await context.close();
     });
 });

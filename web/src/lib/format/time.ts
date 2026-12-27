@@ -260,6 +260,11 @@ export function formatRestoreDeadline(
     return `${shortDate}, ${clock}`;
 }
 
+export function formatClockMinutes(minutes: number): string {
+    const minute = ((Math.floor(minutes) % 1440) + 1440) % 1440;
+    return `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`;
+}
+
 export function formatClock(value: Instant, timeZone: string): string {
     const date = instant(value);
     return date ? clockOf(date, timeZone) : MISSING;

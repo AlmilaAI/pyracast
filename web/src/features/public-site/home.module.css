@@ -104,7 +104,7 @@
 .field input::placeholder {
     color: var(--neutral-624);
 }
-.home button {
+:is(.home, .close) button {
     background: none;
     color: inherit;
     border: none;
@@ -122,11 +122,11 @@
     margin-top: var(--space-2);
     color: var(--muted);
 }
-.home .elsewhere {
+:is(.home, .close) .elsewhere {
     margin-top: var(--space-1);
 }
-.home .elsewhere a,
-.home .results a {
+:is(.home, .close) .elsewhere a,
+:is(.home, .close) .results a {
     text-decoration: underline;
     text-underline-offset: 4px;
 }
@@ -144,11 +144,11 @@
     overflow: auto;
     overscroll-behavior: contain;
 }
-.home .results [role="option"] {
+:is(.home, .close) .results [role="option"] {
     width: 100%;
     text-align: left;
 }
-.home .results [role="option"],
+:is(.home, .close) .results [role="option"],
 .results a {
     display: block;
     cursor: pointer;
@@ -170,8 +170,8 @@
     margin-top: var(--space-3);
     font-size: 0.94rem;
 }
-.home .action,
-.home .fallback {
+.action,
+.fallback {
     display: inline-flex;
     align-items: center;
     gap: var(--space-6);
@@ -183,8 +183,8 @@
     background: var(--forest);
     color: var(--white);
 }
-.home .action:hover,
-.home .fallback:hover {
+.action:hover,
+.fallback:hover {
     color: var(--white);
     background: var(--teal-729);
 }
@@ -211,10 +211,13 @@
 .opening .selected ~ small {
     visibility: hidden;
 }
+.close .fallback {
+    color: var(--white);
+}
 .close .selected ~ small {
     display: none;
 }
-.home .fallback {
+.fallback {
     display: none;
 }
 .instrument {
@@ -350,6 +353,8 @@
 }
 .axis input,
 .chart input {
+    top: auto;
+    right: auto;
     appearance: none;
     position: absolute;
     bottom: calc(20% - 9px);
@@ -880,12 +885,12 @@
         --strip: 0px;
     }
     .home .instrument,
-    .home .search,
+    .search,
     .home .choices,
     .chart input {
         display: none;
     }
-    .home .fallback {
+    .fallback {
         display: inline-flex;
     }
     .opening:has(.canvas) .lead {

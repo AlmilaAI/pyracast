@@ -1,3 +1,4 @@
+import type { InstrumentName } from "./paths";
 import type { GroupMode, SystemDirection } from "@/lib/imbalance";
 import type { PlantKind } from "@/lib/kupst";
 import type {
@@ -8,7 +9,7 @@ import type {
 } from "@/lib/market-rules";
 
 export const MIN_SCHEMA_VERSION = 1 as const;
-export const SCHEMA_VERSION = 1 as const;
+export const SCHEMA_VERSION = 2 as const;
 
 // Computed drawings only; static illustrations use pictures in content/media/.
 export const chartNames = [
@@ -62,6 +63,7 @@ export type Block =
           align?: (TableAlign | null)[];
       }
     | { tag: "chart"; name: ChartName }
+    | { tag: "instrument"; name: InstrumentName }
     | {
           tag: "image";
           src: string;
@@ -92,6 +94,8 @@ export type GuideMeta = {
     market: MarketCode;
     language: "tr";
     title: string;
+    heading?: string;
+    headingAccent?: string;
     description: string;
     published: string;
     updated: string;

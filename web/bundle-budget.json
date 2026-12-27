@@ -29,5 +29,18 @@
         "english": 95697,
         "turkish": 101662
     },
-    "otherOnDemand": 117018
+    "otherOnDemand": 117018,
+    "instruments": {
+        "guideShell": { "scriptGzip": 174520, "cssGzip": 20747 },
+        "routes": [
+            "/tr/hesapla/kupst",
+            "/tr/rehber/enerji-dengesizligi",
+            "/tr/rehber/kgup"
+        ],
+        "scriptGzip": 20000,
+        "cssGzip": 8000,
+        "htmlGzip": 25000,
+        "fontBytes": 30000,
+        "fonts": ["solar/dm.woff2", "solar/nr.woff2"]
+    }
 }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
     cpSync,
     mkdtempSync,
+    readdirSync,
     readFileSync,
     rmSync,
     writeFileSync,
@@ -19,7 +20,7 @@ const day = "2026-12-26";
 const repoContent = path.resolve(import.meta.dirname, "../../content");
 const guide = "TR/tr/kupst-nedir.md";
 const markdown = readFileSync(path.join(repoContent, guide), "utf8");
-const guidePath = "/tr/rehber/kupst-nedir/";
+const guidePath = "/tr/hesapla/kupst/";
 const indexPath = "/tr/rehber/";
 const origin = "http://127.0.0.1:3291";
 
@@ -146,8 +147,7 @@ await test("the publisher can compile, validate, and identify the pages affected
     assert.ok(
         bySource.calculators.some(
             (calculator: { path: string; embedded: boolean }) =>
-                calculator.path === "/tr/hesapla/kupst/" &&
-                !calculator.embedded,
+                calculator.path === "/tr/hesapla/kupst/" && calculator.embedded,
         ),
     );
     assert.equal(
@@ -287,11 +287,10 @@ await test("duplicate metadata blocks publication while prose remains advisory",
     fake("lychee", "exit 0");
     const file = path.join(root, guide);
     const second = path.join(root, "TR/tr/ikinci.md");
-    for (const extra of [
-        "TR/tr/enerji-dengesizligi.md",
-        "TR/tr/ges-2027-degisiklikleri.md",
-    ])
-        rmSync(path.join(root, extra), { force: true });
+    for (const name of readdirSync(path.dirname(file))) {
+        if (name.endsWith(".md") && name !== path.basename(file))
+            rmSync(path.join(path.dirname(file), name));
+    }
     const rulesFile = path.join(root, "rules/TR/rules.json");
     const rules = JSON.parse(readFileSync(rulesFile, "utf8"));
     rules.rules["kupst.priceFloor"][0].underReview = {
@@ -369,7 +368,7 @@ await test("rendered gates report different metadata, missing citations and brok
     const fake = fakeCheckers(t);
     fake(
         "lychee",
-        `for file do case "$file" in */kupst-nedir/index.html) break;; esac; done
+        `for file do case "$file" in */kupst/index.html) break;; esac; done
 printf '{"error_map":{"%s":[{"url":"/missing/#bolum","span":{"line":6}}]}}' "$file"
 exit 2`,
     );
@@ -388,7 +387,7 @@ exit 2`,
 <meta name="description" content="Farklı açıklama">
 <link href="https://example.test/old/" rel="canonical">
 <script type="application/ld+json">{"@graph":[null,"x",{"@type":"FAQPage"}]}</script>
-<script type="application/ld+json">{"@type":"Article","citation":[{"url":"https://example.test/reference"},{},"https://example.test/reference"]}</script>
+<script type="application/ld+json">{"@graph":[{"@type":"BreadcrumbList"},{"@type":"Article","citation":[{"url":"https://example.test/reference"},{},"https://example.test/reference"]}]}</script>
 <script type="application/ld+json">{ invalid }</script>
 `,
                     { headers: { "X-Robots-Tag": "noindex" } },

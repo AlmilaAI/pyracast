@@ -181,7 +181,7 @@ test("every rule has a version that has not ended, and its versions follow each 
                 ...(also ?? []).map((entry) => entry.source),
             ]) {
                 expect(cited.url, id).toMatch(
-                    /^https:\/\/www\.(?:resmigazete\.gov\.tr\/eskiler|epias\.com\.tr)\//,
+                    /^https:\/\/www\.(?:resmigazete\.gov\.tr\/eskiler|mevzuat\.gov\.tr\/File|epias\.com\.tr)\//,
                 );
                 expect(cited.readOn <= today, id).toBe(true);
             }
@@ -236,13 +236,13 @@ test("a text takes its figures from the rule of the day", () => {
     const id = "kupst.coefficient.consumption";
     expect(
         withFigures(
-            `{rule:kupst.priceFloor}, {rule:${id}@2027-01-01}, {from:${id}}, {before:balancing.quarterHour}, {rule:kupst.manyFaults}, {example:hour.amount}, {example:hour.amountWithoutFloor}, {example:hour.intradayClose}, {example:hour.lastPlanUpdate}, {example:hour.deliveryHour}, {obs:noonFloor.period}, {obs:noonFloor.days}, {obs:noonFloor.below}`,
+            `{rule:kupst.priceFloor}, {rule:${id}@2027-01-01}, {from:${id}}, {before:balancing.quarterHour}, {rule:kupst.manyFaults}, {example:hour.amount}, {example:hour.amountExact}, {example:hour.amountWithoutFloor}, {example:hour.intradayClose}, {example:hour.lastPlanUpdate}, {example:hour.deliveryHour}, {obs:noonFloor.period}, {obs:noonFloor.days}, {obs:noonFloor.below}`,
             ruleData,
             lastOf2026,
             articleLocalData(kupstGuide.meta),
         ).replaceAll("\u00a0", " "),
     ).toBe(
-        "750 TL/MWh, %1, 1 Ocak 2027, 31 Aralık 2027, 30, 45 TL, 36 TL, 13:00, 13:30, 14:00, 1 Ocak–21 Aralık 2026, 355, 132",
+        "750 TL/MWh, %1, 1 Ocak 2027, 31 Aralık 2027, 30, 45 TL, 45,00 TL, 36,61 TL, 13:00, 13:30, 14:00, 1 Ocak–21 Aralık 2026, 355, 132",
     );
 });
 

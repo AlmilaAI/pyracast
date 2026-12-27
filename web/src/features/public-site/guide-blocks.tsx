@@ -1,5 +1,5 @@
 import Image from "next/image";
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import type { Block, Inline, SourceRef } from "@/lib/content/blocks";
 import {
     inlineToPlain,
@@ -203,22 +203,32 @@ const missingNotice = (key: number) => (
 
 export function GuideBlocks({
     blocks,
+    calculations,
     ruleData,
     day,
     localData,
     kupstInput,
     imbalanceInput,
+    instrument,
 }: {
     blocks: Block[];
+    calculations: Record<"kupst" | "imbalance", RuleData>;
     ruleData: RuleData;
     day: string;
     localData?: LocalFigureData;
     kupstInput?: KupstExampleData;
     imbalanceInput?: ImbalanceExampleData;
+    instrument?: ReactNode;
 }) {
     const ctx: RenderCtx = { ruleData, day, localData };
     return blocks.map((block, index) => {
         switch (block.tag) {
+            case "instrument":
+                return (
+                    <div key={index} data-instrument={block.name}>
+                        {instrument}
+                    </div>
+                );
             case "sources":
                 return (
                     <Sources
@@ -348,7 +358,7 @@ export function GuideBlocks({
                         <ImbalanceBlock
                             key={index}
                             inputs={block.inputs}
-                            ruleData={ruleData}
+                            ruleData={calculations.imbalance}
                             day={day}
                             title={title}
                             folded={block.folded}
@@ -358,7 +368,7 @@ export function GuideBlocks({
                         <KupstBlock
                             key={index}
                             inputs={block.inputs}
-                            ruleData={ruleData}
+                            ruleData={calculations.kupst}
                             day={day}
                             title={title}
                             folded={block.folded}

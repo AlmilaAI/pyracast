@@ -8,6 +8,7 @@ import {
     ruleUnits,
     type MarketRule,
     type MarketRuleBook,
+    type RuleUnit,
     type RuleData,
 } from "@/lib/market-rules";
 
@@ -17,10 +18,23 @@ const isoDay = z
 const idKey = /^[a-zA-Z][a-zA-Z0-9_.]*$/;
 const dataKey = /^[a-zA-Z][a-zA-Z0-9_]*$/;
 
+const clockMinute = {
+    check: ({ value, unit }: { value: number; unit: RuleUnit }) =>
+        unit !== "clockMinutes" ||
+        (Number.isInteger(value) && value >= 0 && value < 1440),
+    issue: {
+        message: "clockMinutes must be whole minutes from 0 through 1439",
+        path: ["value"],
+    },
+};
+
 const figureScalarSchema = z.union([
     z.string().trim().min(1),
     z.number().finite(),
-    z.object({ value: z.number().finite(), unit: z.enum(ruleUnits) }).strict(),
+    z
+        .object({ value: z.number().finite(), unit: z.enum(ruleUnits) })
+        .strict()
+        .refine(clockMinute.check, clockMinute.issue),
 ]);
 
 const kupstExampleSchema = z
@@ -96,6 +110,7 @@ const ruleVersionSchema = z
         also: z.array(citationSchema).optional(),
     })
     .strict()
+    .refine(clockMinute.check, clockMinute.issue)
     .refine((v) => !v.validUntil || v.validUntil >= v.validFrom, {
         message: "validUntil must not precede validFrom",
         path: ["validUntil"],
