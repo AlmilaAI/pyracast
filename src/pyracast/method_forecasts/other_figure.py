@@ -124,13 +124,15 @@ def other_figure(
 ) -> OtherFigure | None:
     """`shown` is the forecast, full stops included. `known` holds the records that last beyond
     `now` or touch the day; an end stated since the forecast counts, though it moves no figure. None
-    where nothing else would read differently."""
+    where nothing else would read differently, or the day's loss is not in the forecast yet."""
     configuration = cast(PlantConfiguration, issue.configuration)
     with decoding("method_issue", issue.pk):
         day = DayWithoutLosses.recorded((version or issue).stages)
     counted = day.losses if day else ()
     losses = counted if known.losses is None else partial_outages(known.losses)
     start, end = local_day_bounds(issue.target_date, configuration.timezone)
+    if day is None and any(_covers(row, start, end) for row in losses):
+        return None
     full_stops = tuple(row for row in known.stops if row.stops_plant)
     for assumption, left in assumed_instead((*full_stops, *losses), start, end, now):
         result: Mapping[str, Any]

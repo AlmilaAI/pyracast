@@ -329,9 +329,27 @@ test("a viewer proposes one planned interval", async ({ page }) => {
     expect(proposals.direct).toEqual([]);
 });
 
-for (const [language, shown, without, unknown] of [
-    ["en", "Forecast", "Without an outage", "Outage impact is unknown."],
-    ["tr", "Tahmin", "Kesintisiz", "Kesintinin üretime etkisi bilinmiyor."],
+for (const [language, shown, without, unknown, lines] of [
+    [
+        "en",
+        "Forecast",
+        "Without an outage",
+        "An outage of unknown effect is not included in the forecast.",
+        [
+            "In service outside the full outage: 27/28 stations, 88.71 MWp",
+            "2 inverter stations count as in service again from this day.",
+        ],
+    ],
+    [
+        "tr",
+        "Tahmin",
+        "Kesintisiz",
+        "Etkisi bilinmeyen kesinti tahmine dahil değil.",
+        [
+            "Tam kesinti dışında devrede: 27/28 istasyon, 88,71 MWp",
+            "2 inverter istasyonu bu günden itibaren yeniden devrede sayılıyor.",
+        ],
+    ],
 ] as const) {
     test(`the forecast names a planned outage beside the day without it and a loss of unknown effect (${language})`, async ({
         page,
@@ -355,6 +373,14 @@ for (const [language, shown, without, unknown] of [
                     assumption: "no_outage",
                     result: forecast.result,
                 },
+                assumed_state: {
+                    stations_in_service: 27,
+                    station_count: 28,
+                    panels_mwp: 88.71,
+                    since: null,
+                    whole_plant: false,
+                    stations_back: 2,
+                },
             };
         });
         await openPlant(page);
@@ -362,6 +388,8 @@ for (const [language, shown, without, unknown] of [
             await expect(
                 page.locator(".day-total").getByText(name, { exact: true }),
             ).toBeVisible();
+        for (const line of lines)
+            await expect(page.getByText(line, { exact: true })).toBeVisible();
         const notice = page.getByRole("status").filter({ hasText: unknown });
         await expect(notice.getByRole("link")).toHaveAttribute(
             "href",

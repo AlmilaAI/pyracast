@@ -55,7 +55,7 @@ function forecastResult(complete = true) {
     };
 }
 
-test("an outage with no usable intervals does not present unknown energy as zero", async ({
+test("an outage of unknown effect leaves the day with its forecast", async ({
     page,
 }) => {
     const affected = forecastResult(false);
@@ -72,8 +72,8 @@ test("an outage with no usable intervals does not present unknown energy as zero
     await openForecast(page, forecastResult(), {
         outage_scenario: { status: "unknown_impact", result: affected },
     });
-    await expect(page.locator(".day-total")).toHaveCount(0);
-    await expect(stat(page, /^(If|Without)/)).toHaveCount(0);
+    await expect(page.locator(".day-total")).toHaveCount(1);
+    await expect(stat(page, /^Daily total/)).toContainText("30.00 MWh");
 });
 
 test("generation preserves a complete zero energy estimate", async ({
@@ -226,7 +226,7 @@ test("the forecast with a full stop and the other figure show their daylight ene
 });
 
 for (const member of [false, true]) {
-    test(`an outage of unknown impact omits an incomplete total and ${member ? "tells a member nothing to enter" : "links the administrator to the outage record"}`, async ({
+    test(`an outage of unknown effect is named as left out and ${member ? "tells a member nothing to enter" : "links the administrator to the outage record"}`, async ({
         page,
     }) => {
         const affected = forecastResult(false);
@@ -243,13 +243,11 @@ for (const member of [false, true]) {
             },
             { member },
         );
-        await expect(page.locator(".day-total")).toHaveCount(0);
-        await expect(stat(page, /^(If|Without)/)).toHaveCount(0);
         const notice = page.locator("section.panel").getByRole("status");
         await expect(notice).toHaveText(
             member
-                ? "Outage impact is unknown."
-                : "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record to update the forecast.",
+                ? "An outage of unknown effect is not included in the forecast."
+                : "An outage of unknown effect is not included in the forecast. Enter the stations out or the panel capacity still in service in the outage record to update the forecast.",
         );
         if (!member) {
             await expect(
@@ -318,7 +316,7 @@ test("mixed full-stop and unknown-impact outages keep known zero intervals in th
     };
     await openForecast(page, normal, {
         outage_scenario: {
-            status: "unknown_impact",
+            status: "estimated",
             incidents: [
                 { id: 10, effect: "plant_stopped" },
                 { id: 11, effect: "unknown" },
@@ -356,7 +354,7 @@ test("mixed full-stop and unknown-impact outages keep known zero intervals in th
     };
     await openForecast(page, normal, {
         outage_scenario: {
-            status: "unknown_impact",
+            status: "estimated",
             incidents: [
                 { id: 10, effect: "plant_stopped" },
                 { id: 12, effect: "unknown" },

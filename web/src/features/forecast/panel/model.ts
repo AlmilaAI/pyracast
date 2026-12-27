@@ -28,9 +28,15 @@ export function shownDay(forecast: Forecast): ShownDay {
     return { kind: "none" };
 }
 
+/** The day with its full stops; an outage of unknown effect changes no figure. */
+export const stoppedDay = ({
+    outage_scenario: scenario,
+}: Pick<Forecast, "outage_scenario">) =>
+    scenario?.status === "unknown_impact" ? null : (scenario ?? null);
+
 /** The forecast to act on: with the full stops of the day. */
 export const forecastResult = (forecast: Forecast) =>
-    forecast.outage_scenario?.result ?? forecast.result ?? null;
+    stoppedDay(forecast)?.result ?? forecast.result ?? null;
 
 /** The names of the other figure in the message catalogs. */
 export const OTHER_FIGURE = {
@@ -284,7 +290,7 @@ export function forecastIntervals(
     forecast: Pick<Forecast, "result" | "outage_scenario" | "other_figure">,
 ): Interval[] {
     const rows: Interval[] = forecast.result?.intervals ?? [];
-    const scenario = forecast.outage_scenario;
+    const scenario = stoppedDay(forecast);
     const other = forecast.other_figure;
     if (!scenario && !other) return rows;
     const stopped = scenario && byBounds(scenario.result.intervals ?? []);

@@ -927,6 +927,9 @@ class AssumedStateOutput(serializers.Serializer[dict[str, Any]]):
     panels_mwp = serializers.FloatField()
     since = serializers.DateField(allow_null=True)
     whole_plant = serializers.BooleanField()
+    stations_back = serializers.IntegerField(
+        help_text="Stations out on the day before that this day counts as in service."
+    )
 
 
 class ForecastBasisOutput(serializers.Serializer[dict[str, Any]]):

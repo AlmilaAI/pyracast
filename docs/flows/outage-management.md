@@ -1,7 +1,7 @@
 # Outages
 
-Recorded outages and the review of possible ones (`src/pyracast/incidents/`); how a stop of the whole plant is
-found: [full-stops.md](full-stops.md).
+Recorded outages and the review of possible ones (`src/pyracast/incidents/`); finding stops:
+[full-stops.md](full-stops.md).
 
 - Every outage states one effect: full outage, inverter stations out (within the station count), some panels out
   (the rest stored in MWp, entered in `dc_power`), or effect unknown. The type names an untitled outage and follows
@@ -29,9 +29,8 @@ found: [full-stops.md](full-stops.md).
 - Daily capacity in service loses the panels behind each station out, by its recorded share of the inverter power
   (else equal shares), capped by the lowest panel total; every station out is refused. Capacity edits keep records
   within the row's stations and panels. Training per effect:
-  [FORECAST_METHOD.md](../FORECAST_METHOD.md#conventions), of a forecast day:
-  [a part of the plant out](../FORECAST_METHOD.md#a-part-of-the-plant-out); the other figure:
-  [forecast-and-comparison.md](forecast-and-comparison.md).
+  [conventions](../FORECAST_METHOD.md#conventions); forecast:
+  [a part of the plant out](../FORECAST_METHOD.md#a-part-of-the-plant-out).
 - An open full outage is compared with the readings right after either changes and once a day
   (`src/pyracast/method_forecasts/open_stop_runtime.py`). It ends at the first of two consecutive daylight
   hours that produced. Production that only ran on from the recorded start until the outage was recorded,

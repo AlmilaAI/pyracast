@@ -174,9 +174,10 @@ def _forecast_context(
 
 
 def _parse_text_hours(body: str) -> list[tuple[str, str]]:
+    """The first figure of each hour, the forecast."""
     rows: list[tuple[str, str]] = []
     for line in body.splitlines():
-        match = re.fullmatch(r"(\d{2}:\d{2})\s+([\d.,]+)", line.strip())
+        match = re.fullmatch(r"(\d{2}:\d{2})\s+([\d.,]+)(?:\s+[\d.,]+)?", line.strip())
         if match:
             rows.append((match.group(1), match.group(2)))
     return rows

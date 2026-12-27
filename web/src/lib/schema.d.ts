@@ -1226,6 +1226,8 @@ export interface components {
             /** Format: date */
             since: string | null;
             whole_plant: boolean;
+            /** @description Stations out on the day before that this day counts as in service. */
+            stations_back: number;
         };
         /**
          * @description * `outage_over` - outage_over

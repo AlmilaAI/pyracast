@@ -99,9 +99,7 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     assert sheet["D7"].value is None
     workbook_text = sheet_text(sheet)
     assert "full outage" not in message.body + workbook_text
-    assert ("The recorded outage is not included in this figure." in message.body) is (
-        effect == "unknown"
-    )
+    assert ("An outage of unknown effect is not included." in message.body) is (effect == "unknown")
     assert "Enter the capacity still in service" not in message.body
 
 

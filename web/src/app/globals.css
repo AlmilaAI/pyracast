@@ -1474,6 +1474,13 @@ button.capacity-row:hover {
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
+/* The figure to act on comes first; the other one stands beside it. */
+.day-total + .day-total strong {
+    color: var(--muted);
+    font-size: 18px;
+    letter-spacing: -0.02em;
+    line-height: 35px;
+}
 .day-total small {
     font-size: 13px;
     font-weight: 500;

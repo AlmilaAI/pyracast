@@ -178,7 +178,7 @@ def figure(day: ReportDay) -> Figure:
     if not day.has_outage:
         return Figure(day.total, "", "")
     if day.outage_status == "unknown_impact":
-        return Figure(day.total, "", "unknown")
+        return Figure(day.total, "", "unknown", outage_unknown=True)
     if day.outage_total is None:
         return Figure(day.total, "", "excluded")
     return Figure(
@@ -197,14 +197,16 @@ def interval_value(item: ReportInterval, shown: Figure) -> float | None:
 
 
 def listed_intervals(
-    items: tuple[ReportInterval, ...], units: DisplayUnits
+    items: tuple[ReportInterval, ...], units: DisplayUnits, other: OtherDay | None
 ) -> tuple[ReportInterval, ...]:
-    """Without the first and last hours or quarters whose forecast reads 0. One that a stop brings
-    to zero stays, as does one without a forecast."""
+    """Without the first and last hours or quarters whose forecast reads 0, here and in the other
+    figure. One that a stop brings to zero stays, as does one without a forecast."""
     shown = [
         position
         for position, item in enumerate(items)
-        if not item.complete or units.round_hourly(item.energy) != 0
+        if not item.complete
+        or units.round_hourly(item.energy) != 0
+        or (other and units.round_hourly(other.energy(item)))
     ]
     return items[shown[0] : shown[-1] + 1] if shown else items
 

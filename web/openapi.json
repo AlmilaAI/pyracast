@@ -8616,12 +8616,17 @@
                     },
                     "whole_plant": {
                         "type": "boolean"
+                    },
+                    "stations_back": {
+                        "type": "integer",
+                        "description": "Stations out on the day before that this day counts as in service."
                     }
                 },
                 "required": [
                     "panels_mwp",
                     "since",
                     "station_count",
+                    "stations_back",
                     "stations_in_service",
                     "whole_plant"
                 ]

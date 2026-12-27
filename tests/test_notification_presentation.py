@@ -322,13 +322,13 @@ def test_the_clock_of_an_updated_forecast_names_only_its_file(language: str) -> 
             "unknown",
             "en",
             "2.50",
-            "The recorded outage is not included in this figure.</p>",
+            "An outage of unknown effect is not included.</p>",
         ),
         (
             "unknown",
             "tr",
             "2,50",
-            "Kay\u0131tl\u0131 kesinti bu rakama dahil değildir.</p>",
+            "Etkisi bilinmeyen kesinti dahil değildir.</p>",
         ),
         ("excluded", "en", "2.50", "The recorded outage is not included in this figure.</p>"),
         ("excluded", "tr", "2,50", "Kay\u0131tl\u0131 kesinti bu rakama dahil değildir.</p>"),
@@ -544,7 +544,8 @@ def tomorrow_message(
 
 
 def body_hours(message: dict[str, str]) -> list[tuple[str, str]]:
-    return re.findall(r"^(\d\d:\d\d)  (\S+)$", message["body"], re.MULTILINE)
+    """Each hour with its forecast; the other figure of a day with an outage follows it."""
+    return re.findall(r"^(\d\d:\d\d)  (\S+)(?:  \S+)?$", message["body"], re.MULTILINE)
 
 
 def tomorrow_file(
@@ -650,6 +651,21 @@ def test_a_stop_at_the_edge_of_the_day_keeps_its_hours_as_zero() -> None:
         ("10:00", "1.500"),
     ]
     assert tomorrow_file(day, normal, outage)["Hourly values"][0] == ("08:00", "09:00", 0, 1.5)
+
+
+def test_an_hour_that_only_the_other_figure_fills_is_listed_in_mail_and_file() -> None:
+    day = date(2026, 12, 25)
+    evening = {"17:00": 0.0}
+    stopped = _with_energy(solar_day(day), evening)
+    message = tomorrow_message(day, solar_day(day), stopped)
+    assert re.search(r"^17:00  0\.000  1\.500$", message["body"], re.MULTILINE)
+    assert "Hour  Forecast (MWh)  Without an outage (MWh)" in message["body"]
+    assert tomorrow_file(day, solar_day(day), stopped)["Hourly values"][-1] == (
+        "17:00",
+        "18:00",
+        0,
+        1.5,
+    )
 
 
 def test_a_stopped_daylight_hour_stays_in_the_file_as_zero() -> None:

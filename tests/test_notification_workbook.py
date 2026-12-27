@@ -240,12 +240,12 @@ def test_each_day_without_a_total_or_with_an_excluded_outage_has_one_note(langua
         "en": [
             "The forecast could not be updated. Last update: 26 Oct 2026, 14:02",
             "Tue 27 Oct 2026: data is missing for part of the day; no daily total.",
-            "Mon 26 Oct 2026: the recorded outage is not included.",
+            "Mon 26 Oct 2026: an outage of unknown effect is not included.",
         ],
         "tr": [
             "Tahmin güncellenemedi. Son güncelleme: 26 Ekim 2026, 14:02",
             "27 Ekim 2026 Sal\u0131: günün bir bölümünde veri eksik; günlük toplam yok.",
-            "26 Ekim 2026 Pazartesi: kay\u0131tl\u0131 kesinti dahil değildir.",
+            "26 Ekim 2026 Pazartesi: etkisi bilinmeyen kesinti dahil değildir.",
         ],
     }[language]
     note_rows = [sheet.cell(row, 1).value for row in (9, 10, 11, 12)]

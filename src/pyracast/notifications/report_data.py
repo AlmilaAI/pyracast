@@ -47,6 +47,7 @@ from pyracast.stored_data import DamagedStoredDataError, log_fault
 logger = logging.getLogger(__name__)
 LAST_MAIL_FAILED = "notification_last_mail_line_failed"
 OPEN_LOSS_PROMPT_FAILED = "notification_open_loss_prompt_failed"
+OTHER_FIGURE_FAILED = "notification_other_figure_failed"
 PREVIOUS_TOTAL_FAILED = "notification_previous_total_failed"
 UPDATE_DETAILS_FAILED = "notification_update_details_failed"
 

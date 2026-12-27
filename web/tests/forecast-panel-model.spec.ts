@@ -58,6 +58,13 @@ test("a loss of a part of the plant has another figure without a full stop", () 
     ]);
 });
 
+test("an outage of unknown effect changes no figure of the day", () => {
+    const rows = [interval(7, 2)];
+    const day = dayOf(rows, [interval(7, null)]);
+    day.outage_scenario!.status = "unknown_impact";
+    expect(forecastIntervals(day)).toBe(rows);
+});
+
 test("hours with sun stay listed on a day a stop leaves at zero", () => {
     const unstopped = [interval(6, 0), interval(7, 2), interval(8, 1)];
     const stopped = unstopped.map((row) => ({

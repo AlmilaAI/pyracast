@@ -15,7 +15,7 @@ from pyracast.notifications.report_notes import (
     NBSP,
     assumed_state_line,
     back_in_service_notes,
-    other_figure_name,
+    figure_columns,
     stale_notice,
     unchecked_outages_line,
     update_status_line,
@@ -69,7 +69,7 @@ def _notes(
             )
         elif shown.outage_unknown:
             notes.append(_("%(date)s: an outage of unknown effect is not included.") % values)
-        elif shown.outage in ("excluded", "unknown"):
+        elif shown.outage == "excluded":
             notes.append(_("%(date)s: the recorded outage is not included.") % values)
     today, tomorrow = report.days[0].day, report.days[-1].day
     if state := report.state_in_service:
@@ -102,12 +102,8 @@ def _zone_text(report: ForecastReport) -> str:
 def _value_columns(
     report: ForecastReport, other: OtherDay | None, *, span: int
 ) -> tuple[DocumentColumn, ...]:
-    unit = report.display_units.energy
-    forecast = _("Forecast (%(unit)s)") % {"unit": unit}
-    if other is None:
-        return (DocumentColumn(forecast, span=span),)
-    name = other_figure_name(other.assumption)
-    return DocumentColumn(forecast), DocumentColumn(f"{name} ({unit})")
+    names = figure_columns(report.display_units, other)
+    return tuple(DocumentColumn(name, span=span if other is None else 1) for name in names)
 
 
 def _daily_block(
@@ -163,7 +159,7 @@ def _interval_section(
         start, end = local_day_bounds(item.day, report.timezone)
         offset = end - start != timedelta(days=1)
         rows: list[tuple[CellValue, ...]] = []
-        for slot in listed_intervals(intervals, units):
+        for slot in listed_intervals(intervals, units, item.other):
             cells: list[CellValue] = [
                 clock_time(slot.start.astimezone(zone), show_offset=offset),
                 clock_time(slot.end.astimezone(zone), show_offset=offset),

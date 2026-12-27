@@ -27,6 +27,7 @@ import {
     forecastUpdateState,
     shownForecastTime,
     shownUpdateTime,
+    stoppedDay,
     summaryTotals,
     unknownScenarioIncident,
     type ForecastResult,
@@ -98,6 +99,9 @@ export function ForecastSummary({
     const { manage } = useWorkspaceCapabilities();
     const figure = dayFigure(result);
     const scenario = forecast.outage_scenario ?? null;
+    const stopped = stoppedDay(forecast) !== null;
+    const state =
+        stopped && figure.energy === 0 ? null : forecast.assumed_state;
     const other = forecast.other_figure ?? null;
     const otherFigure = dayFigure(other?.result);
     const today = plantDay(plant.timezone);
@@ -303,12 +307,18 @@ export function ForecastSummary({
                     </button>
                 </p>
             )}
-            {forecast.assumed_state && (
+            {state && (
                 <AssumedPlantState
-                    state={forecast.assumed_state}
+                    state={state}
+                    stopped={stopped}
                     forecastDate={forecast.date}
                     today={today}
                 />
+            )}
+            {!isPast && state && state.stations_back > 0 && (
+                <p className="fine">
+                    {t("stationsBack", { count: state.stations_back })}
+                </p>
             )}
             {forecast.freshness === "stale" && (
                 <Notice warning>{freshness("stale")}</Notice>
@@ -365,9 +375,7 @@ export function ForecastSummary({
                     )}
                 </Notice>
             )}
-            {scenario?.status !== "unknown_impact" && (
-                <DayFigureNotice {...notice} />
-            )}
+            <DayFigureNotice {...notice} />
         </>
     );
 }

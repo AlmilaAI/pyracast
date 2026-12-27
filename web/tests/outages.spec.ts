@@ -894,7 +894,7 @@ test("an edit sent again after an unanswered try to an outage cancelled meanwhil
     });
 });
 
-test("unknown impact remains missing and stale edits show a conflict", async ({
+test("an unknown effect leaves the forecast and stale edits show a conflict", async ({
     page,
 }) => {
     const state = await workspace(page, true);
@@ -912,24 +912,21 @@ test("unknown impact remains missing and stale edits show a conflict", async ({
     await page.getByRole("button", { name: "Forecast", exact: true }).click();
     const notice = page.locator("section.panel").getByRole("status");
     await expect(notice).toHaveText(
-        "Outage impact is unknown. Enter the stations out or the panel capacity still in service in the outage record to update the forecast.",
+        "An outage of unknown effect is not included in the forecast. Enter the stations out or the panel capacity still in service in the outage record to update the forecast.",
     );
     const outageLink = notice.getByRole("link", { name: "outage record" });
     await expect(outageLink).toHaveAttribute(
         "href",
         `/app/w/1/plants/11/outages/#outage-${state.incident()!.id}`,
     );
-    await expect(page.locator(".day-total")).toHaveCount(0);
+    await expect(page.locator(".day-total")).toContainText("2.00 MWh");
     await expect(page.getByText(/full outage/i)).toHaveCount(0);
     await expect(page.getByRole("table").getByRole("columnheader")).toHaveText([
         "Time",
         "Forecast (MWh)",
     ]);
     const intervalValues = page.getByRole("table").locator(".interval-value");
-    await expect(intervalValues).toHaveText(["—"]);
-    await expect(
-        page.getByRole("table").getByRole("cell", { name: /No value\./ }),
-    ).toHaveCount(1);
+    await expect(intervalValues).toHaveText(["2.000"]);
 
     // Following the link opens the Outages tab and focuses the outage card's heading.
     await outageLink.click();

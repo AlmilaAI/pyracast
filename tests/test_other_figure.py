@@ -19,10 +19,12 @@ from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timelin
 from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import _snapshot
 from pyracast.local_time import local_day_bounds
+from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import other_figure as module
 from pyracast.method_forecasts.other_figure import Assumption, assumed_instead
 from pyracast.method_forecasts.part_out import DayWithoutLosses, parts_in_service
 from pyracast.notifications.jobs import process_notification
+from pyracast.notifications.presentation import OtherDay
 from pyracast.plants import api
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.models import MethodIssue, Plant
@@ -30,6 +32,7 @@ from pyracast.shared_correction.part_out import WholeHour, WholePlantDay
 from tests.support.invariants import stored_again
 from tests.support.method_email import TODAY, TOMORROW
 from tests.support.method_email import local_mail as local_mail
+from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, attached_sheet
 from tests.support.refused_tables import application_role as application_role
 from tests.support.refused_tables import locked, revoked
@@ -329,6 +332,29 @@ def test_an_end_stated_after_the_forecast_changes_the_question(morning: Morning)
 
 
 @pytest.mark.django_db(transaction=True)
+def test_an_end_stated_while_the_mail_waits_changes_the_question(morning: Morning) -> None:
+    _publish(morning, OPEN)
+    row = morning.regular()
+
+    def refuse(_: EmailMessage) -> None:
+        raise NotSentError
+
+    with replying(refuse):
+        assert not process_notification(row.pk, SLOT)
+    row.refresh_from_db()
+    assert "If the outage ends: 100.00 MWh" in (row.prepared_message or {})["body"]
+
+    _at(morning, SLOT + timedelta(seconds=1))
+    incident = PlantIncident.objects.get()
+    incident.ends_at, incident.revision = END + HOUR, incident.revision + 1
+    incident.save()
+    _revise(incident)
+
+    assert process_notification(row.pk, _at(morning, row.available_at))
+    assert "Without an outage: 100.00 MWh" in str(mail.outbox[0].body)
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("application_role")
 @pytest.mark.parametrize("fault", [revoked, locked])
 def test_the_mail_has_both_figures_while_the_outages_cannot_be_read(
@@ -371,3 +397,32 @@ def test_a_figure_that_fails_costs_page_and_mail_only_itself(
     assert ": 85.71 MWh" in str(mail.outbox[0].body)
     assert "If the outage ends" not in str(mail.outbox[0].body)
     assert "other_figure_failed" in caplog.text
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_figure_that_cannot_be_written_leaves_the_mail_with_its_forecast(
+    morning: Morning, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*_: object) -> None:
+        raise KeyError
+
+    monkeypatch.setattr(OtherDay, "energy", broken)
+    _publish(morning, OPEN)
+
+    morning.sent()
+
+    (message,) = mail.outbox
+    assert ": 85.71 MWh" in str(message.body)
+    assert "If the outage ends" not in str(message.body)
+    assert attached_sheet(message)["D7"].value is None
+    assert "notification_other_figure_failed" in caplog.text
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_loss_that_the_forecast_does_not_hold_yet_gives_no_figure(morning: Morning) -> None:
+    _record(_publish(morning), OPEN)
+
+    page = _page(morning)
+
+    assert page["result"]["energy_mwh"] == 100
+    assert page["other_figure"] is None
