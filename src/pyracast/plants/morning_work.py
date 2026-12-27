@@ -1,30 +1,19 @@
-from datetime import UTC, date, datetime
-from zoneinfo import ZoneInfo
+from datetime import datetime
 
 from django.db import models
 from django.db.models import Q
-from django.db.models.functions import TruncTime
-from django.db.models.lookups import GreaterThanOrEqual
 from django.utils.translation import gettext_lazy
 
 from pyracast.background.deadlines import LEASE
-from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant, active_plant
+from pyracast.plants.present_version import at_the_morning
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import (
-    MORNING_UTC,
     ONE_REFERENCE_FROM,
     QUALIFIED_ZONES,
-    ROUND_PROTECT_AFTER,
     in_bid_closing_quiet,
     in_morning_protection,
     morning_of,
-)
-
-_REFRESH_EARLIEST_UTC = (
-    (datetime.combine(date(2000, 1, 1), MORNING_UTC) + ROUND_PROTECT_AFTER)
-    .time()
-    .replace(tzinfo=None)
 )
 
 
@@ -52,23 +41,13 @@ def morning_phase(path: str = "") -> Q:
 
 
 def at_a_refresh_slot(path: str = "") -> Q:
-    """Slot timestamps belonging to a post-morning refresh (from 06:20 UTC)."""
-    slot_time = TruncTime(f"{path}slot_at", tzinfo=UTC)
-    return Q(**{f"{path}slot_at__gte": ONE_REFERENCE_FROM}) & Q(
-        GreaterThanOrEqual(slot_time, _REFRESH_EARLIEST_UTC)
-    )
+    return Q(**{f"{path}slot_at__gte": ONE_REFERENCE_FROM}) & ~at_the_morning(f"{path}slot_at")
 
 
 def live_slot(at: datetime, path: str = "") -> Q:
-    """Every morning slot, plus today's refresh slots while they may run."""
-    morning = morning_of(at)
-    day_ends = max(
-        local_day_bounds(morning.astimezone(ZoneInfo(zone)).date(), zone)[1]
-        for zone in QUALIFIED_ZONES
-    )
-    if in_morning_protection(at, LEASE) or in_bid_closing_quiet(at, LEASE) or at >= day_ends:
+    if in_morning_protection(at, LEASE) or in_bid_closing_quiet(at, LEASE):
         return ~at_a_refresh_slot(path)
-    return ~at_a_refresh_slot(path) | Q(**{f"{path}slot_at__gte": morning})
+    return ~at_a_refresh_slot(path) | Q(**{f"{path}slot_at__gte": morning_of(at)})
 
 
 def issuable_plant(path: str = "") -> Q:

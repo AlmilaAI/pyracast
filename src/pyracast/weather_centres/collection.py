@@ -33,7 +33,7 @@ from pyracast.openmeteo.access import OPEN_FILES, Access, Mode, configured_acces
 from pyracast.openmeteo.client import Endpoint, ExchangeKind, ExchangeMeter, OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.stored_data import DamagedStoredDataError, decoding
-from pyracast.update_clock import update_windows
+from pyracast.update_clock import morning_of, update_windows
 
 from .boxes import cut_box
 from .models import CentreRun, Gap, WeatherNextBox
@@ -41,7 +41,7 @@ from .point_history import (
     POINT_SOURCES,
     Coverage,
     WeatherPoint,
-    coverage_for_today,
+    collected_points,
     past_work,
     point_coverage,
     point_pairs,
@@ -69,6 +69,7 @@ from .runs import (
     icon_run,
     last_look,
     last_use,
+    later_runs,
     morning_run,
     weathernext_runs,
 )
@@ -192,12 +193,30 @@ def _wanted(now: datetime, in_time: Collection[Run]) -> Iterator[Run]:
             yield icon_run(day)
             yield bid_run(day)
             yield from weathernext_runs(day)
+            if day == morning_of(now).date() + 2 * DAY:
+                yield later_runs(day - DAY)[1]
 
 
 def _past(run: Run, now: datetime) -> bool:
     if run.source == Source.WEATHERNEXT:
         return run != bid_run(run.day) and now >= last_use(run)
     return run.day <= now.astimezone(UTC).date()
+
+
+def _renewal_points(
+    run: Run, points: set[WeatherPoint], earlier: Mapping[Run, Coverage], now: datetime
+) -> set[WeatherPoint]:
+    # Leave one full turn for ICON before the morning pause.
+    if _in_update_window(now, MOST_SECONDS + most_seconds(Source.ICON)):
+        return set()
+    if _wants_today(run, now):
+        points = points_in_box(points)
+    cover = earlier.get(run, Coverage())
+    missing = points - cover.points - cover.gaps
+    for held, newer in earlier.items():
+        if held.source == run.source and held.day == run.day and held.starts_at > run.starts_at:
+            missing -= newer.points
+    return missing
 
 
 def next_run(
@@ -220,7 +239,8 @@ def next_run(
         .values_list("source", "starts_at", "in_time")
     }
     in_time = {run for run, came in on_record.items() if came}
-    point_rows = point_coverage(now)
+    point_rows, earlier = collected_points(now)
+    evening, afternoon = later_runs(morning_of(now).date() + DAY)
     boxes = set(
         WeatherNextBox.objects.filter(
             starts_at__gte=datetime.combine(first - 2 * DAY, time(), UTC)
@@ -230,6 +250,13 @@ def next_run(
     def wanted(run: Run) -> bool:
         if run == bid_run(run.day):
             return run not in point_rows
+        if run in (evening, afternoon) or (
+            not past_only and run.starts_at in boxes and _wants_today(run, now)
+        ):
+            if _renewal_points(run, points, earlier, now):
+                return True
+            if run == afternoon:
+                return False
         if run.source in POINT_SOURCES:
             if _past(run, now):
                 return False
@@ -238,10 +265,6 @@ def next_run(
         return run not in on_record
 
     live = [run for run in _wanted(now, in_time) if wanted(run)]
-    if not past_only:
-        dawn = weathernext_runs(now.astimezone(TIMEZONE).date() + DAY)[0]
-        if dawn.starts_at in boxes and _points_without_today(dawn, now):
-            live.append(dawn)
     history = [run for run, _points in past_work(now, points, point_rows, boxes=boxes)]
     absent = [
         run
@@ -308,9 +331,13 @@ def deliver_centre_run(job: int, *, paid_meter: PaidMeter, batch: bool = True) -
         if not free:
             return
         now = timezone.now()
-        if not batch or not _past(run, now) or _points_without_today(run, now):
+        _, afternoon = later_runs(run.day - DAY)
+        if run == afternoon:
+            _deliver_renewal(run, now)
+            return
+        if not batch or not _past(run, now) or _wants_today(run, now):
             _deliver(run, paid_meter)
-            _deliver_today(run)
+            _deliver_renewal(run, timezone.now())
             return
         while until - monotonic() >= LEAST_SECONDS:
             if not _deliver(run, paid_meter, until=until):
@@ -426,34 +453,30 @@ def _wants_today(run: Run, now: datetime) -> bool:
     )
 
 
-def _points_without_today(run: Run, now: datetime) -> Points:
-    """Those whose hours of the day under way are not kept yet of a run that has them too. A point
-    can come, or be collected again, after the run was read for the others."""
-    # Leave the shared collector one full turn for tomorrow before the morning pause.
-    if not _wants_today(run, now) or _in_update_window(
-        now, MOST_SECONDS + most_seconds(Source.ICON)
-    ):
-        return []
-    cover = coverage_for_today(run)
-    return sorted(points_in_box(_points(run)) - cover.points - cover.gaps)
-
-
-def _deliver_today(run: Run) -> None:
-    points = _points_without_today(run, timezone.now())
-    if not points or not WeatherNextBox.objects.filter(pk=run.starts_at).exists():
+def _deliver_renewal(run: Run, now: datetime) -> None:
+    day = run.day - DAY
+    if _wants_today(run, now):
+        if not WeatherNextBox.objects.filter(pk=run.starts_at).exists():
+            return
+    elif run not in later_runs(morning_of(now).date() + DAY):
         return
-    today = run.day - DAY
-    part = coverage_for_today(run).last_part + 1
+    if not _seconds_for(run, now):
+        return
+    _, earlier = collected_points(now, day=day)
+    points = sorted(_renewal_points(run, set(_points(run)), earlier, now))
+    if not points:
+        return
+    part = earlier.get(run, Coverage()).last_part + 1
     started = monotonic()
     try:
-        answer = read_apart(run, Road.GOOGLE, points, seconds=most_seconds(run.source), day=today)
-    except RefusedLightError:
-        rows = [_gap(run, Gap.UNREADABLE, points, day=today)]
+        answer = read_apart(run, Road.GOOGLE, points, seconds=most_seconds(run.source), day=day)
     except OpenMeteoError as error:
         _log_not_read(run, Road.GOOGLE, error)
-        return
+        if error.code not in (WRITTEN_LATE, "invalid_provider_schema"):
+            return
+        rows = [_gap(run, Gap.UNREADABLE, points, day=day)]
     else:
-        rows = _point_rows(run, points, Road.GOOGLE, answer, day=today)
+        rows = _point_rows(run, points, Road.GOOGLE, answer, day=day)
     _keep(run, rows, part, started, asked=len(points))
 
 

@@ -32,7 +32,7 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.weather_centres import collection, point_history
 from pyracast.weather_centres.models import CentreRun, WeatherNextBox
 from pyracast.weather_centres.reading.child import MOST_SECONDS, ReadRun
-from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE, box_cell
+from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE, WRITTEN_LATE, box_cell
 from pyracast.weather_centres.runs import Road, Run, Source, bid_run, last_look, weathernext_runs
 from pyracast.weather_centres.values import MISSING_LIGHT, packed, unpacked
 from tests.support.method_issues import open_point_feed
@@ -591,8 +591,9 @@ def test_runs_are_wanted_from_their_usual_hour_and_past_starts_with_dawn() -> No
         return [run for run in found if run.source == Source.WEATHERNEXT]
 
     past, _ = weathernext_runs(DAY - timedelta(days=1))
-    assert wanted(_on_the_25th("01:09")) == [EVENING_RUN, past]
-    assert wanted(_on_the_25th("01:10")) == [DAWN_RUN, EVENING_RUN, past]
+    afternoon = Run(Source.WEATHERNEXT, datetime(2026, 12, 24, 6, tzinfo=UTC))
+    assert wanted(_on_the_25th("01:09")) == [EVENING_RUN, afternoon, past]
+    assert wanted(_on_the_25th("01:10")) == [DAWN_RUN, EVENING_RUN, afternoon, past]
     assert wanted(_on_the_25th("07:09")) == [DAWN_RUN, past]
     assert wanted(_on_the_25th("07:10")) == [BID_RUN, DAWN_RUN, past]
 
@@ -868,3 +869,97 @@ def test_a_replaced_bid_run_is_kept_as_a_gap(
     assert CentreRun.objects.get().gap == "missing"
     deliver(BID_RUN)
     assert files.asked == [BID_RUN]
+
+
+def test_a_new_point_can_use_six_while_the_first_point_already_has_twelve(
+    files: Files, at: Callable[[datetime], None]
+) -> None:
+    at(EVENING)
+    files.there = True
+    afternoon = Run(Source.WEATHERNEXT, EVENING_RUN.starts_at - timedelta(hours=6))
+    deliver(EVENING_RUN)
+    assert set(CentreRun.objects.values_list("day", flat=True)) == {DAY, DAY - timedelta(days=1)}
+    files.asked.clear()
+    deliver(afternoon)
+    assert not files.asked
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", EVENING)
+    deliver(afternoon)
+    assert files.asked == [afternoon]
+    row = CentreRun.objects.get(starts_at=afternoon.starts_at)
+    assert row.day == DAY - timedelta(days=1)
+    assert row.layout["points"] == [[41.27, 32.68]]
+    deliver(EVENING_RUN)
+    parts = CentreRun.objects.filter(starts_at=EVENING_RUN.starts_at, part=1)
+    assert {part.day for part in parts} == {DAY, DAY - timedelta(days=1)}
+    assert all(part.layout["points"] == [[41.27, 32.68]] for part in parts)
+    files.asked.clear()
+    deliver(afternoon)
+    deliver(EVENING_RUN)
+    assert not files.asked
+
+
+def test_dawn_resumes_after_tomorrow_was_saved_and_adds_a_later_point(
+    files: Files, at: Callable[[datetime], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    at(DAWN)
+    files.there = True
+    today = DAY - timedelta(days=1)
+
+    def interrupt(run: Run, road: Road, points: Any, **options: Any) -> ReadRun:
+        if options.get("day") == today:
+            raise OpenMeteoError("request_time_spent", retryable=True)
+        return files(run, road, points, **options)
+
+    with monkeypatch.context() as change:
+        change.setattr(collection, "read_apart", interrupt)
+        deliver(DAWN_RUN)
+    assert CentreRun.objects.get().day == DAY
+    others = [r.job for r in collection._wanted(DAWN, ()) if r != DAWN_RUN]
+    assert collection.next_run(DAWN, without=others) == DAWN_RUN
+    deliver(DAWN_RUN)
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    deliver(DAWN_RUN)
+    parts = CentreRun.objects.filter(day=today).order_by("part")
+    assert [row.layout["points"] for row in parts] == [[[39.05, 35.05]], [[41.27, 32.68]]]
+    assert collection.next_run(DAWN, without=others) != DAWN_RUN
+    assert files.asked == [DAWN_RUN] * 3
+
+
+@pytest.mark.parametrize("cycle", [6, 12])
+@pytest.mark.parametrize("failure", ["point", "invalid_provider_schema", "late"])
+def test_unusable_renewal_points_are_settled_for_their_own_day(
+    files: Files,
+    at: Callable[[datetime], None],
+    monkeypatch: pytest.MonkeyPatch,
+    cycle: int,
+    failure: str,
+) -> None:
+    at(EVENING)
+    files.there = True
+    run = Run(Source.WEATHERNEXT, EVENING_RUN.starts_at.replace(hour=cycle))
+    earlier = DAY - timedelta(days=1)
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", EVENING)
+    attempts = []
+
+    def incomplete(run: Run, road: Road, points: Any, **options: Any) -> ReadRun:
+        if options.get("day") == earlier:
+            attempts.append(run)
+            if failure != "point":
+                code = WRITTEN_LATE if failure == "late" else failure
+                raise OpenMeteoError(code, retryable=False)
+            points = points[:1]
+        return files(run, road, points, **options)
+
+    monkeypatch.setattr(collection, "read_apart", incomplete)
+    deliver(run)
+    deliver(run)
+    assert attempts == [run]
+    rows = CentreRun.objects.filter(day=earlier)
+    assert rows.filter(gap="").count() == int(failure == "point")
+    gap = rows.exclude(gap="").get()
+    assert gap.layout["points"] == (
+        [[41.27, 32.68]] if failure == "point" else [[39.05, 35.05], [41.27, 32.68]]
+    )
+    assert CentreRun.objects.filter(day=DAY, gap="").count() == int(cycle == 12)
+    others = [r.job for r in collection._wanted(EVENING, ()) if r != run]
+    assert collection.next_run(EVENING, without=others) != run

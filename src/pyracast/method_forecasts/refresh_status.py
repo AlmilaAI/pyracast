@@ -7,7 +7,7 @@ from pyracast.plants.models import Plant
 from pyracast.update_clock import bid_sale_quiet_start
 
 from .models import SlotStatus
-from .refresh import DAY, SOURCES
+from .refresh import DAY, SOURCES, refresh_paused
 from .refresh_reads import OPEN_STATUSES, jobs, refresh_plans
 
 _READ_LIMIT = timedelta(milliseconds=500)
@@ -48,6 +48,6 @@ def _state(plant: Plant, target_date: date, morning: datetime, now: datetime) ->
     if plan and (change := plan.days.get(target_date)) and not change.reason:
         if plan.tried.get(change.digest) == SlotStatus.FAILED:
             return "failed"
-        if plan.active and target_date in plan.pending:
+        if plan.active and target_date in plan.pending and not refresh_paused(now):
             return "calculating"
     return "none"

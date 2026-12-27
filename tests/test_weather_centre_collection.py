@@ -141,16 +141,17 @@ def test_night_collects_the_day_ahead_first_and_then_the_days_before() -> None:
 
     found = runs_from(NIGHT)
 
-    assert found[:4] == [
+    assert found[:5] == [
         ensemble_run(DAY),
         evening_run(DAY),
         cloud_run(DAY),
         weathernext_runs(DAY)[1],
+        Run(Source.WEATHERNEXT, datetime(2026, 12, 23, 6, tzinfo=UTC)),
     ]
-    assert found[4:7] == [morning_run(before), ensemble_run(before), evening_run(before)]
+    assert found[5:8] == [morning_run(before), ensemble_run(before), evening_run(before)]
     assert {run.day for run in found} == {DAY - timedelta(days=back) for back in range(4)}
     assert [run.source for run in found].count(Source.CLOUD_LAYERS) == 4
-    assert [run.source for run in found].count(Source.WEATHERNEXT) == 4
+    assert [run.source for run in found].count(Source.WEATHERNEXT) == 5
 
 
 @pytest.mark.usefixtures("feed")
