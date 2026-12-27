@@ -168,6 +168,9 @@ test("Turkish card shows quiet DBP note after save, unfolds fields in DBP order 
     const note = page.locator('[data-dbp-notice="card"]');
     await expect(note).toBeVisible();
     await expect(note).toContainText("Bu kesintide yaklaşık 40 MW devre dışı.");
+    await expect(note).toContainText(
+        "gecikmeksizin, ortaya çıktığı andan itibaren en geç 1 saat içinde",
+    );
     await expect(note).toContainText("Pyracast bu girişi yapmaz.");
     await expect(
         note.getByRole("link", { name: "DBP duyurusunu aç" }),
@@ -179,7 +182,7 @@ test("Turkish card shows quiet DBP note after save, unfolds fields in DBP order 
     await expect(note.locator("dt")).toHaveText([
         "Santral/Tesis",
         "Santral/Tesis EIC Kodu",
-        "UEVÇB",
+        "UEVÇB EIC Kodu",
         "Planlı/Plansız",
         "Arıza/Bakım",
         "Olay Durumu",
@@ -353,6 +356,9 @@ test("a running fault is copied as unplanned with its loss row by row", async ({
     const note = page.locator('[data-dbp-notice="card"]');
     await expect(note).toContainText(
         "Çakışan kesintilerle birlikte en fazla 40 MW devre dışı.",
+    );
+    await expect(note).toContainText(
+        "aynı saatleri diğer kesintinin kartından yeniden girmeyin",
     );
     await note.locator("summary").click();
     await expect(note.locator("dd")).toHaveText([

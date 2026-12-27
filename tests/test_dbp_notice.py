@@ -357,6 +357,133 @@ def test_an_expected_day_of_return_closes_what_is_told_until_it_has_passed(
     assert [row[4:] for row in _rows(notice["rows"])] == [(30.0, 30.0), (0.0, 60.0), (30.0, 30.0)]
 
 
+def test_a_loss_just_under_the_threshold_is_not_rounded_up_to_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: DAY_2027)
+    f = _make_plant(
+        "dbp_under",
+        dc_mw=84.0,
+        export_limit_mw=69.99,
+        inverter_capacity_mw=69.99,
+        station_count=7,
+        licence_power_mwe=69.99,
+    )
+    loss = _create_outage(f, effect="stations_out", starts_at=_day(5), stations_out=[1, 2, 3])
+    assert "dbp_notice" not in _list_by_id(f)[loss["id"]]
+
+
+def test_a_loss_is_not_counted_beside_others_after_the_day_it_is_expected_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = DAY_2027
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    f = _six_stations("dbp_back_beside")
+    _create_outage(
+        f,
+        effect="stations_out",
+        starts_at=_day(5),
+        stations_out=[1, 2],
+        expected_return_on="2027-01-07",
+    )
+    job = _create_outage(
+        f,
+        kind="maintenance",
+        effect="stations_out",
+        starts_at=_day(8),
+        ends_at=_day(9),
+        stations_out=[3],
+    )
+    assert "dbp_notice" not in _list_by_id(f)[job["id"]]
+
+    # The day passed and nobody said it is back.
+    now = _day(8, 9)
+    assert _peak(_notice(f, job)) == 30.0
+
+
+def test_a_day_of_return_answered_not_yet_is_no_longer_offered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = DAY_2027
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    f = _six_stations("dbp_not_yet")
+    loss = _create_outage(
+        f,
+        effect="stations_out",
+        starts_at=_day(5),
+        stations_out=[1, 2, 3],
+        expected_return_on="2027-01-07",
+    )
+    now = _day(7, 13)
+    assert _notice(f, loss)["return_on"] == "2027-01-07"
+    answered = f.client.post(
+        f.url(f"{loss['id']}/still-open/"),
+        {"expected_revision": 1, "question": "expected_return", "previous_answer_id": None},
+        content_type="application/json",
+    )
+    assert answered.status_code == 200, answered.content
+    assert _notice(f, loss)["return_on"] is None
+
+
+def test_the_filer_is_the_seller_of_the_time_still_ahead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = DAY_2027
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    f = _make_plant("dbp_seller_change")
+    stop = _create_outage(f)
+    PlantRegimeRow.objects.create(
+        regime=PlantRegime.objects.get(plant=f.plant),
+        plant=f.plant,
+        entry=2,
+        first_day=date(2027, 1, 6),
+        licence_kind=LicenceKind.LICENSED,
+        seller=SellerKind.AGGREGATOR,
+        licence_power_mwe=40.0,
+        field_sources={"licence_kind": "declared", "seller": "declared"},
+    )
+    assert _notice(f, stop)["filer"] == "plant"
+
+    now = _day(7, 9)
+    assert _notice(f, stop)["filer"] == "aggregator"
+
+
+def test_a_stop_beginning_where_a_loss_ends_gives_that_end_no_hour(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: DAY_2027)
+    f = _six_stations("dbp_midnight")
+    loss = _create_outage(
+        f, effect="stations_out", starts_at=_day(5), ends_at=_day(7), stations_out=[1, 2, 3]
+    )
+    _create_outage(f, kind="maintenance", starts_at=_day(7), ends_at=_day(7, 13))
+
+    assert _rows(_notice(f, loss)["rows"]) == [(_day(5), _day(7), True, True, 30.0, 30.0)]
+
+
+def test_a_record_cancelled_since_the_page_was_read_gets_no_card(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: DAY_2027)
+    f = _six_stations("dbp_cancelled_since")
+    loss = _create_outage(
+        f, effect="stations_out", starts_at=_day(6), ends_at=_day(8), stations_out=[1, 2, 3]
+    )
+    plan = _create_outage(f, kind="maintenance", starts_at=_day(6, 10), ends_at=_day(6, 13))
+    page = list(PlantIncident.objects.filter(plant=f.plant))
+    cancelled = f.client.post(
+        f.url(f"{plan['id']}/cancel/"),
+        {"expected_revision": plan["revision"]},
+        content_type="application/json",
+    )
+    assert cancelled.status_code == 200, cancelled.content
+
+    notices = dbp_notices_for_list(f.plant, page, now=DAY_2027, proposed_at=outages_proposed_at)
+
+    assert list(notices) == [loss["id"]]
+    assert [row.unavailable_mw for row in notices[loss["id"]].rows] == [30.0]
+
+
 def test_the_notices_ask_the_database_no_more_for_more_outages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

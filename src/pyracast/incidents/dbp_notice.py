@@ -9,6 +9,7 @@ from django.db.models import Q
 from pyracast.incidents.capacity_timeline import CapacityInService
 from pyracast.incidents.capacity_timeline import in_force as covers
 from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentKind, OutageEffect, PlantIncident
+from pyracast.incidents.open_losses import open_loss_states_for_incidents
 from pyracast.incidents.operations import partial_outage
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import is_operator_hold
@@ -59,6 +60,16 @@ class DbpNotice:
     uevcb: str | None
     rows: tuple[DbpCapacityRow, ...]
     # The expected day of return, while it has not passed; the form asks for an hour as well.
+    return_on: date | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Counted:
+    """A record as the notice counts it."""
+
+    incident: PlantIncident
+    # Its recorded end, else the close of a day of return still awaited.
+    until: datetime | None
     return_on: date | None
 
 
@@ -135,11 +146,11 @@ def _power_out_mw(
 def _change_points(
     start: datetime,
     end: datetime | None,
-    records: Sequence[PlantIncident],
+    records: Sequence[_Counted],
     days: Iterable[date],
 ) -> list[datetime]:
     zone = MARKET_ZONE.key
-    edges = {edge for item in records for edge in (item.starts_at, item.ends_at) if edge}
+    edges = {edge for item in records for edge in (item.incident.starts_at, item.until) if edge}
     edges.update(local_day_bounds(day, zone)[0] for day in (*days, DBP_EFFECTIVE_FROM))
     inner = (edge for edge in edges if start < edge and (end is None or edge < end))
     return [start, *sorted(inner)]
@@ -148,7 +159,7 @@ def _change_points(
 def _stretch(
     starts_at: datetime,
     ends_at: datetime | None,
-    records: Sequence[PlantIncident],
+    records: Sequence[_Counted],
     capacities: Sequence[Row],
     regimes: Sequence[RegimeRow],
 ) -> _Stretch:
@@ -157,9 +168,14 @@ def _stretch(
     limit = None if capacity is None else _grid_limit_mw(capacity, regime)
     lost_mw, has_unknown = 0.0, False
     if capacity is not None and limit is not None:
-        active = [item for item in records if covers((item.starts_at, item.ends_at), starts_at)]
+        active = [
+            item.incident
+            for item in records
+            if covers((item.incident.starts_at, item.until), starts_at)
+        ]
         power_out, has_unknown = _power_out_mw(day, capacity, limit, active)
-        lost_mw = round(min(limit, power_out), 2)
+        # Float noise only: a loss just under the threshold must not round up to it.
+        lost_mw = round(min(limit, power_out), 6)
     return _Stretch(starts_at, ends_at, day, regime, limit, lost_mw, has_unknown)
 
 
@@ -181,19 +197,23 @@ def _concern(stretch: _Stretch) -> _Concern | None:
 
 
 def _capacity_rows(
-    stretches: Sequence[_Stretch], records: Sequence[PlantIncident]
+    outage: PlantIncident, stretches: Sequence[_Stretch], records: Sequence[_Counted]
 ) -> tuple[DbpCapacityRow, ...]:
     hours_known = {
         edge
         for item in records
-        if item.effect not in PARTIAL_EFFECTS
-        for edge in (item.starts_at, item.ends_at)
+        if item.incident.effect not in PARTIAL_EFFECTS
+        for edge in (item.incident.starts_at, item.incident.ends_at)
     }
+    if outage.effect in PARTIAL_EFFECTS:
+        # A stop that begins at the midnight where this loss ends says nothing of its last hour.
+        hours_known -= {outage.starts_at, outage.ends_at}
     rows: list[DbpCapacityRow] = []
     for stretch in stretches:
         limit, unavailable, available = stretch.limit_mw, None, None
         if limit is not None and stretch.lost_mw > 0:
-            unavailable, available = stretch.lost_mw, round(limit - stretch.lost_mw, 2)
+            unavailable = round(stretch.lost_mw, 2)
+            available = round(limit - stretch.lost_mw, 2)
         elif limit is not None and not stretch.has_unknown:
             continue
         row = DbpCapacityRow(
@@ -216,65 +236,69 @@ def _capacity_rows(
     return tuple(rows)
 
 
-def _expected_return(outage: PlantIncident, today: date) -> date | None:
-    expected = outage.expected_return_on
-    return expected if not outage.ends_at and expected and expected >= today else None
+def _counted(incident: PlantIncident, awaited: date | None, today: date) -> _Counted:
+    """A day of return that passed, or that a later answer used up, closes nothing."""
+    return_on = awaited if not incident.ends_at and awaited and awaited >= today else None
+    until = incident.ends_at
+    if return_on:
+        until = local_day_bounds(return_on, MARKET_ZONE.key)[1]
+    return _Counted(incident, until, return_on)
 
 
-def _overlaps(
-    outage: PlantIncident, records: Sequence[PlantIncident], until: datetime | None
-) -> bool:
+def _overlaps(outage: _Counted, records: Sequence[_Counted]) -> bool:
     return any(
-        item.pk != outage.pk
-        and item.effect != OutageEffect.UNKNOWN
-        and (until is None or item.starts_at < until)
-        and (item.ends_at is None or item.ends_at > outage.starts_at)
+        item.incident.pk != outage.incident.pk
+        and item.incident.effect != OutageEffect.UNKNOWN
+        and (outage.until is None or item.incident.starts_at < outage.until)
+        and (item.until is None or item.until > outage.incident.starts_at)
         for item in records
     )
 
 
 def _evaluate_outage(
-    outage: PlantIncident,
-    records: Sequence[PlantIncident],
-    today: date,
+    outage: _Counted,
+    records: Sequence[_Counted],
+    now: datetime,
     capacities: Sequence[Row],
     regimes: Sequence[RegimeRow],
 ) -> _Evaluation | None:
     zone = MARKET_ZONE.key
-    start, end = outage.starts_at, outage.ends_at
+    start, end = outage.incident.starts_at, outage.incident.ends_at
     start_day = local_day(start, zone)
     horizon = (
         local_day(end - timedelta(microseconds=1), zone)
         if end
-        else max(start_day, today, outage.expected_return_on or start_day)
+        else max(start_day, local_day(now, zone), outage.return_on or start_day)
     )
     if horizon < DBP_EFFECTIVE_FROM:
         return None
-    return_on = _expected_return(outage, today)
-    # An expected day of return closes what is told of this outage, not the outage itself.
-    last_edge = end or (local_day_bounds(return_on, zone)[0] if return_on else None)
     days = [row.first_day for row in capacities] + [row.first_day for row in regimes]
-    points = _change_points(start, last_edge, records, days)
+    points = _change_points(start, outage.until, records, days)
     stretches = [
         _stretch(since, until, records, capacities, regimes)
         for since, until in zip(points, [*points[1:], end], strict=True)
     ]
     duty_from = local_day_bounds(DBP_EFFECTIVE_FROM, zone)[0]
     concerns = [
-        concern
+        (stretch.ends_at is None or stretch.ends_at > now, concern)
         for stretch in stretches
         if stretch.starts_at >= duty_from and (concern := _concern(stretch))
     ]
     if not concerns:
         return None
-    gravest = max(concerns, key=lambda item: (item.certainty == "required", item.lost_mw or -1.0))
+    # Who files follows the seller of the time still ahead; a duty already met in the past stays.
+    _, current = max(
+        concerns,
+        key=lambda item: (item[0], item[1].certainty == "required", item[1].lost_mw or -1.0),
+    )
+    required = any(concern.certainty == "required" for _, concern in concerns)
     return _Evaluation(
-        gravest.certainty,
-        gravest.filer,
-        gravest.day,
-        _capacity_rows(stretches, records),
-        _overlaps(outage, records, last_edge),
-        return_on,
+        "required" if required else "possible",
+        current.filer,
+        current.day,
+        _capacity_rows(outage.incident, stretches, records),
+        _overlaps(outage, records),
+        outage.return_on,
     )
 
 
@@ -286,7 +310,9 @@ def _records_beside(plant: Plant, listed: Sequence[PlantIncident]) -> list[Plant
             Q(ends_at__isnull=True) | Q(ends_at__gt=since),
             plant=plant,
             cancelled_at__isnull=True,
-        ).exclude(kind=IncidentKind.PRICE)
+        )
+        .exclude(kind=IncidentKind.PRICE)
+        .select_related("declared_configuration")
     )
 
 
@@ -318,12 +344,27 @@ def dbp_notices_for_list(
         _, capacities = plant_capacity(plant)
     except PlantCapacity.DoesNotExist:
         capacities = ()
+    incidents = _records_beside(plant, open_outages)
+    states = open_loss_states_for_incidents(
+        plant, [item for item in incidents if item.expected_return_on], now
+    )
     today = local_day(now, MARKET_ZONE.key)
-    records = _records_beside(plant, open_outages)
+    records = [
+        _counted(
+            item,
+            states[item.pk].expected_return_on if item.pk in states else item.expected_return_on,
+            today,
+        )
+        for item in incidents
+    ]
+    # Read again here, so a record cancelled or ended since the page was read gets no card.
+    listed = {item.pk for item in open_outages}
     evaluated = {
-        item: result
-        for item in open_outages
-        if (result := _evaluate_outage(item, records, today, capacities, regimes))
+        item.incident: result
+        for item in records
+        if item.incident.pk in listed
+        and (not item.incident.ends_at or item.incident.ends_at > now)
+        and (result := _evaluate_outage(item, records, now, capacities, regimes))
     }
     if not evaluated:
         return {}
