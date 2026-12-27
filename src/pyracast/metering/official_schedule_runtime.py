@@ -16,6 +16,7 @@ from pyracast.background.lease import held, owns, release, take
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.epias import (
     CREDENTIALS_MISSING,
+    TIMEZONE,
     EpiasCall,
     EpiasCredentialsError,
     EpiasError,
@@ -57,6 +58,7 @@ from pyracast.metering.official_schedule_scheduler import (
 from pyracast.metering.official_schedules import (
     CapacityRefusalError,
     SchedulePublication,
+    UnitsNotListedError,
     collect_official_schedule,
 )
 from pyracast.metering.plan_months import PlanMonths
@@ -240,11 +242,21 @@ def _daily_plan_not_ready(job: OfficialScheduleJob, now: datetime, error: EpiasE
     )
 
 
-def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collected: bool) -> bool:
-    awaiting_publication = isinstance(error, EpiasError) and _daily_plan_not_ready(
-        lease.job, now, error
+def _had_no_unit(job: OfficialScheduleJob, now: datetime, error: Exception | None) -> bool:
+    """A unit in no organization on a past day has no plan, though the plant's own list names it.
+
+    Today's list may still change, so there it stays a failure.
+    """
+    return (
+        isinstance(error, UnitsNotListedError) and job.target_date < now.astimezone(TIMEZONE).date()
     )
-    if not finish_permit(lease.token, now, None if awaiting_publication else error):
+
+
+def _finish(lease: JobLease, now: datetime, error: Exception | None, *, collected: bool) -> bool:
+    answered = _had_no_unit(lease.job, now, error) or (
+        isinstance(error, EpiasError) and _daily_plan_not_ready(lease.job, now, error)
+    )
+    if not finish_permit(lease.token, now, None if answered else error):
         return False
     return _finish_private(lease, now, error=error, collected=collected)
 
@@ -305,7 +317,7 @@ def _finish_private(
             reason = EpiasJobError.RESPONSE_CHANGED
             retryable = False
             job.response_changed_at = now
-        elif error is None:
+        elif error is None or _had_no_unit(job, now, error):
             reason = EpiasJobError.UNPUBLISHED_DATA
         elif isinstance(error, EpiasError) and str(error) == "epias_official_schedule_partial":
             reason = EpiasJobError.PARTIAL_DATA
@@ -401,15 +413,16 @@ def run_official_schedule_job(
             )
     except Exception as failed:
         error = failed
-        call, status = refused_call(failed)
-        log_failure(
-            logger,
-            "official_schedule_fetch_failed",
-            failed,
-            job=job_id,
-            call=call or "-",
-            status=status or "-",
-        )
+        if not _had_no_unit(lease.job, clock.now(), failed):
+            call, status = refused_call(failed)
+            log_failure(
+                logger,
+                "official_schedule_fetch_failed",
+                failed,
+                job=job_id,
+                call=call or "-",
+                status=status or "-",
+            )
     lease.retry_at = publication.retry_at
     return _finish(lease, clock.now(), error, collected=collected)
 
