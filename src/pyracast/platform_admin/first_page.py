@@ -9,12 +9,11 @@ from typing import Any
 from django.db.models import BooleanField, ExpressionWrapper, Q, Value
 from django.urls import reverse
 from django.utils.translation import gettext as _
-from django.utils.translation import ngettext
+from django.utils.translation import gettext_lazy, ngettext
 
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.history_loading import history_loading
 from pyracast.notifications.models import (
-    PAUSED_DELIVERY_ERRORS,
     NotificationDelivery,
     NotificationDeliveryError,
     NotificationDeliveryStatus,
@@ -48,11 +47,21 @@ NAMES_SHOWN = 3
 
 # Left unsent on purpose: a list the company emptied or overfilled, a plant whose first forecast is
 # not settled, or a send that may have left before a restore.
-_HELD = (
-    *PAUSED_DELIVERY_ERRORS,
-    NotificationDeliveryError.PROVISIONAL_FORECAST,
-    NotificationDeliveryError.RESTORED,
-)
+_HELD = {
+    NotificationDeliveryError.NO_RECIPIENTS: gettext_lazy("The recipient list is empty."),
+    NotificationDeliveryError.RECIPIENT_LIMIT_EXCEEDED: gettext_lazy(
+        "The recipient list is over the limit."
+    ),
+    NotificationDeliveryError.INVALID_RECIPIENT: gettext_lazy(
+        "The recipient list holds an invalid address."
+    ),
+    NotificationDeliveryError.PROVISIONAL_FORECAST: gettext_lazy(
+        "The first forecast is not settled yet."
+    ),
+    NotificationDeliveryError.RESTORED: gettext_lazy(
+        "It may have left before the database was restored."
+    ),
+}
 _OPEN_MAIL = (
     NotificationDeliveryStatus.PENDING,
     NotificationDeliveryStatus.RETRY,
@@ -73,6 +82,7 @@ class MailToday:
     missing: tuple[PlantLink, ...]
     without_forecast: tuple[PlantLink, ...]
     partial: tuple[PlantLink, ...]
+    held: tuple[PlantLink, ...]
 
 
 @dataclass
@@ -82,6 +92,7 @@ class _Mail:
     missing: list[PlantLink]
     without_forecast: list[PlantLink]
     partial: list[PlantLink]
+    held: list[PlantLink]
 
 
 def _file(found: _Mail, row: Any, now: datetime) -> None:
@@ -93,6 +104,8 @@ def _file(found: _Mail, row: Any, now: datetime) -> None:
             found.without_forecast.append(link)
         elif row["forecast_complete"] is False:
             found.partial.append(link)
+    elif status == NotificationDeliveryStatus.SKIPPED and row["last_error"] in _HELD:
+        found.held.append(replace(link, note=str(_HELD[row["last_error"]])))
     elif status in _OPEN_MAIL and now < row["scheduled_for"] + MAIL_OUT_WITHIN:
         found.due.append(row["scheduled_for"])
     else:
@@ -132,11 +145,9 @@ def mail_today(now: datetime) -> MailToday:
     for row in rows:
         if latest.get(row["schedule_id"], {}).get("status") != NotificationDeliveryStatus.SENT:
             latest[row["schedule_id"]] = row
-    found = _Mail([], [], [], [], [])
+    found = _Mail([], [], [], [], [], [])
     for row in latest.values():
-        held = row["status"] == NotificationDeliveryStatus.SKIPPED and row["last_error"] in _HELD
-        if not held:
-            _file(found, row, now)
+        _file(found, row, now)
     unplanned = running_schedules(now).filter(
         region__in=mailed_regions(), region__tenant__is_internal=False
     )
@@ -160,6 +171,7 @@ def mail_today(now: datetime) -> MailToday:
         missing=tuple(found.missing),
         without_forecast=tuple(found.without_forecast),
         partial=tuple(found.partial),
+        held=tuple(found.held),
     )
 
 

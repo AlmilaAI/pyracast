@@ -13,7 +13,7 @@ from pyracast.orchestration.delivery_health import (
     Window,
     listed,
 )
-from pyracast.orchestration.standing_faults import Event, Observation, State
+from pyracast.orchestration.standing_faults import STILL_NEWS, Event, Observation, State
 
 # Faults of the machinery itself, which no check counts.
 QUEUE_FAULTS = ("missing_queues", "unconsumed_queues", "dead_letters")
@@ -47,9 +47,10 @@ def observation(report: HealthReport, window: Window) -> Observation:
             Event(item.key, region_id, delivery_id)
             for item in counted
             if item.event
-            for region_id, delivery_id in listed(item, window).values_list(
-                "schedule__region_id", "pk"
-            )
+            # The console lists them for longer than one is news.
+            for region_id, delivery_id in listed(item, window)
+            .filter(scheduled_for__gte=window.now - STILL_NEWS)
+            .values_list("schedule__region_id", "pk")
         ],
         unread=_unread(report),
         told=[key for key, ends in told.items() if ends is not Told.NOTHING],

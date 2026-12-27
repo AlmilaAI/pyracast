@@ -14,4 +14,5 @@
   (`fault_notice_sent`), so a refused line comes again and the cloud mails a number once. Only one beginning
   and one end wait at a time, for the cloud drops the third new mail of a minute; an end that waits is
   withdrawn when its fault is back.
+- The mail names no plant, since it passes through the cloud log; it links the console, which does.
 - A condition must not read a field that a retry moves, such as `available_at` of a tried job alone.

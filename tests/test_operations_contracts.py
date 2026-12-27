@@ -2235,9 +2235,7 @@ def test_the_smoke_tells_an_enforcing_entrypoint_from_one_whose_authority_is_rej
     assert rejected.index('refused_handshake "${edge[@]}"\n') < rejected.index("\nready\n")
 
 
-def test_only_the_watchdog_runs_the_delivery_health_check_and_it_splits_the_waiting_steps() -> None:
-    from pyracast.orchestration.delivery_health import check
-
+def test_only_the_watchdog_runs_the_delivery_health_check() -> None:
     runners = sorted(
         path.relative_to(ROOT).as_posix()
         for folder in ("deploy", ".github")
@@ -2251,4 +2249,3 @@ def test_only_the_watchdog_runs_the_delivery_health_check_and_it_splits_the_wait
     )
 
     assert runners == ["deploy/watchdog.py"]
-    assert check(watchdog.STEPS_WAITING).key == watchdog.STEPS_WAITING

@@ -56,6 +56,7 @@ def test_the_first_page_says_whether_todays_customer_email_left(
     late = section(first_page(), "mail-title")
     assert "Not sent" in late
     assert "Did not get today's email: 1 of 1." in late
+    assert "on purpose" not in late
     assert f">{plant.name}</a> · Late" in late
 
     plant.region.refresh_from_db()
@@ -94,9 +95,18 @@ def test_the_first_page_says_whether_todays_customer_email_left(
 
     unsent = {"sent_at": None, "forecast_kind": "", "forecast_complete": None, "prepared_at": None}
     # An email left unsent on purpose is not one that failed to leave.
-    for reason in ("no_recipients", "provisional_forecast"):
+    for reason, why in (
+        ("no_recipients", "The recipient list is empty."),
+        ("recipient_limit_exceeded", "The recipient list is over the limit."),
+        ("provisional_forecast", "The first forecast is not settled yet."),
+        ("restored", "It may have left before the database was restored."),
+    ):
         delivery.update(status="skipped", last_error=reason, **unsent)
         assert (overview_context()["mail"].planned, overview_context()["mail"].missing) == (0, ())
+        held = section(first_page(), "mail-title")
+        assert "Gets none today on purpose:" in held
+        assert f">{plant.name}</a> · {why}" in held
+        assert "No customer email is due today." not in held
     delivery.update(status="skipped", last_error="missed_schedule")
     assert [link.note for link in overview_context()["mail"].missing] == ["Skipped"]
     delivery.update(last_error="")

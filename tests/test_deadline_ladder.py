@@ -15,7 +15,7 @@ import yaml
 from django.conf import LazySettings, settings
 from dramatiq.brokers.stub import StubBroker
 
-from deploy import lasting_failures, watchdog
+from deploy import watchdog
 from pyracast import outbound
 from pyracast.background import broker as broker_module
 from pyracast.background import deadlines
@@ -23,6 +23,7 @@ from pyracast.metering import jobs as metering_jobs
 from pyracast.method_forecasts.background_admission import COMPUTATIONS, WEATHER_POINTS
 from pyracast.notifications import jobs as notification_jobs
 from pyracast.notifications import outbox
+from pyracast.orchestration import standing_faults
 from pyracast.orchestration.kinds import BACKGROUND_QUEUE, CENTRE_RUN, register_actors
 from pyracast.orchestration.management.commands import dispatch, worker
 from scripts import dev as launcher
@@ -366,7 +367,7 @@ def watchdog_period() -> timedelta:
 
 
 def test_a_delivery_failure_lasts_longer_than_the_symptoms_of_a_heal_or_a_broker_outage() -> None:
-    lasting = timedelta(seconds=lasting_failures.LASTING_SECONDS)
+    lasting = standing_faults.LASTING
     # A stuck thread's rows wait from its lease's end until the heal, after the longest run of any
     # actor, the slack and the health retries; then a watchdog run, a dispatcher poll and a rerun.
     heal = (

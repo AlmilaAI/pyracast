@@ -29,10 +29,8 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
   change or one promoted before it was interrupted, never an operator's
   ([DEPLOYMENT.md](../DEPLOYMENT.md#host-recovery-states)). A failed recovery try is a journal line until
   its three tries are spent, which alerts.
-- A delivery failure is sent once it has lasted 20 minutes, longer than any heal or catch-up needs
-  (`deploy/lasting_failures.py`). A release restarts that count; a second, which only a report without the
-  failure or a reboot ends, sends it after 60 minutes. A new set is sent at once, the same set at most every
-  four hours.
+- What the health report finds is mailed [once when it begins and once when it is over](fault-mails.md); the
+  host itself mails only that the report cannot be read.
 - `/health/live/` skips the database (container check); `/health/ready/` runs one query (releases, uptime).
 - Each host event is declared once in `deploy/operations_events.py`, with its policy in
   `infra/terraform/monitoring.tf` or its reason to stay silent, and its row under

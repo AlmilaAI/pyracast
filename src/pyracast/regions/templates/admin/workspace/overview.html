@@ -19,8 +19,12 @@
       <p>{% blocktranslate with time=mail.due_at|date:"H:i" %}Email time: {{ time }}.{% endblocktranslate %}{% if mail.gone %} {% blocktranslate with gone=mail.gone planned=mail.planned %}Sent so far: {{ gone }} of {{ planned }}.{% endblocktranslate %}{% endif %}</p>
     {% elif mail.gone %}
       <p>{% blocktranslate count count=mail.gone with time=mail.sent_at|date:"H:i" %}Sent to {{ count }} plant at {{ time }}.{% plural %}Sent to {{ count }} plants, the last at {{ time }}.{% endblocktranslate %}</p>
-    {% elif not mail.missing %}
+    {% elif not mail.missing and not mail.held %}
       <p>{% translate "No customer email is due today." %}</p>
+    {% endif %}
+    {% if mail.held %}
+      <p>{% translate "Gets none today on purpose:" %}</p>
+      <ul class="plain-list">{% for plant in mail.held %}<li><a class="text-link" href="{{ plant.url }}">{{ plant.name }}</a> · {{ plant.note }}</li>{% endfor %}</ul>
     {% endif %}
     {% if mail.without_forecast %}<p class="callout callout--warn">{% translate "Sent without a forecast:" %} {% for plant in mail.without_forecast %}<a class="text-link" href="{{ plant.url }}">{{ plant.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
     {% if mail.partial %}<p class="callout callout--warn">{% translate "Sent with part of the forecast missing:" %} {% for plant in mail.partial %}<a class="text-link" href="{{ plant.url }}">{{ plant.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}

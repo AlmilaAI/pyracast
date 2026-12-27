@@ -444,7 +444,7 @@ def test_repeated_late_weather_is_listed_for_review_in_turkish(
     overview = client.get("/admin/").content.decode()
     assert "Outcomes need review" in overview
     assert "Morning weather data late" in overview
-    assert "Scheduled in the last 24 hours" not in overview
+    assert "Scheduled in the last 7 days" not in overview
     assert "For review" not in overview
 
     UserLanguagePreference.objects.create(user=admin, language="tr")
@@ -591,7 +591,7 @@ def test_unreadable_review_lists_each_model_and_keeps_a_bounded_query_count(
     assert "Weather data unreadable" in overview
     assert "The weather service sent data that could not be read." in overview
     assert "Review affected plants" in overview
-    assert "Scheduled in the last 24 hours" not in overview
+    assert "Scheduled in the last 7 days" not in overview
 
     for _ in range(2):
         other = sibling_plant(system)
@@ -798,14 +798,14 @@ def test_a_height_only_change_names_the_event_in_turkish(monkeypatch: pytest.Mon
             "Weather grid height changed",
             "The weather service reported a new height for a weather series. "
             "Open occurrences stay visible until reviewed.",
-            "Scheduled in the last 24 hours",
+            "Scheduled in the last 7 days",
         ),
         (
             "tr",
             "Hava \u0131zgaras\u0131n\u0131n rak\u0131m\u0131 değişti",
             "Hava servisi bir hava serisi için yeni bir rak\u0131m bildirdi. "
             "Aç\u0131k kay\u0131tlar incelenene kadar görünür kal\u0131r.",
-            "Son 24 saat için planlanan",
+            "Son 7 gün için planlanan",
         ),
     ],
 )

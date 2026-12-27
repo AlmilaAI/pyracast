@@ -26,7 +26,6 @@ IDENTIFYING = re.compile(r"mail|address|name|key|domain|site|host|url|message|st
 # are that mapping; a new such call fails the scan until its keys can be checked here.
 EXPANDED: Mapping[tuple[str, str], tuple[str, ...]] = {
     ("watchdog.py", "pyracast_watchdog_heartbeat"): ("supervise", "recover", "check_runtime"),
-    ("watchdog.py", "pyracast_delivery_unhealthy"): ("failing_delivery",),
     ("rehearsal.py", "pyracast_rehearsal_passed"): ("rehearse",),
 }
 # Only operations_log.py names the log and its endpoint; no other script or template writes it.
@@ -304,8 +303,6 @@ def test_each_alerted_event_has_its_own_policy_and_the_existing_keys_keep_their_
     )
     rates = alert_rates()
     expected_rates = {
-        "steps_waiting": "14400s",
-        "delivery": "14400s",
         "fault_began": "86400s",
         "fault_ended": "86400s",
         "reboot_required": "86400s",
@@ -390,7 +387,7 @@ def test_no_event_field_identifies_a_customer_an_address_or_a_key() -> None:
     fields = {field for calls in writes().values() for call in calls for field in call.fields}
     fields |= {field for event in EVENTS.values() for field in event.sample}
 
-    assert {"unit_state", "missing_queues", "recovery_seconds"} <= fields
+    assert {"unit_state", "faults", "recovery_seconds"} <= fields
     assert not [field for field in fields if IDENTIFYING.search(field)]
 
 
@@ -489,15 +486,6 @@ def test_a_test_alert_names_an_event_of_the_vocabulary(
     assert "invalid choice" in capsys.readouterr().err
 
 
-def alert_labels() -> dict[str, tuple[str, str]]:
-    """Each labelled policy's extracted line field and its word in the mail; a label needs both."""
-    return {
-        key: (alert["label"], alert["label_title"])
-        for key, alert in alert_entries().items()
-        if "label" in alert or "label_title" in alert
-    }
-
-
 def alert_descriptions() -> dict[str, str]:
     return {
         key: alert["description"]
@@ -510,30 +498,6 @@ def alert_rates() -> dict[str, str]:
     return {
         key: alert["rate_limit"] for key, alert in alert_entries().items() if "rate_limit" in alert
     }
-
-
-def test_steps_waiting_page_through_their_own_policy_at_most_every_four_hours(
-    written: Callable[[str, bool], dict[str, Any]],
-) -> None:
-    event = EVENTS["pyracast_steps_waiting_for_platform_admin"]
-    line = written("pyracast_steps_waiting_for_platform_admin", True)
-    policy = " ".join(
-        resources(monitoring(), "google_monitoring_alert_policy")["operations"].split()
-    )
-
-    assert (event.severity, event.alerts, dict(event.sample)) == ("WARNING", "match", {"plants": 1})
-    assert [key for key, terms in log_policies().items() if matches(terms, line)] == [
-        "steps_waiting"
-    ]
-    assert operations_alerts()["delivery"] == "pyracast_delivery_unhealthy"
-    assert alert_rates() == {
-        "steps_waiting": "14400s",
-        "delivery": "14400s",
-        "fault_began": "86400s",
-        "fault_ended": "86400s",
-        "reboot_required": "86400s",
-    }
-    assert 'period = lookup(each.value, "rate_limit", "3600s")' in policy
 
 
 RELEASE_RECOVERY_STATES = {
@@ -620,7 +584,10 @@ def test_a_fault_mail_names_the_faults_and_is_sent_once_for_each_notice() -> Non
         assert set(labels) == set(EVENTS[alert["event"]].sample)
         assert alert["subject"].endswith("$${log.extracted_label.faults}")
     assert 'subject = lookup(each.value, "subject", null)' in policy
-    assert alert_entries()["fault_began"]["content"].startswith("$${log.extracted_label.advice}")
+    content = alert_entries()["fault_began"]["content"]
+    assert content.startswith("$${log.extracted_label.advice}")
+    # The mail names no plant; the page behind its link does.
+    assert "https://${var.domain}/admin/" in content
 
 
 def test_the_runbook_says_what_to_do_in_each_state_the_host_reports() -> None:
@@ -641,45 +608,6 @@ def test_the_runbook_says_what_to_do_in_each_state_the_host_reports() -> None:
     assert "`unit_start_unfinished`" in means
     for path in RECOVERY_TEXTS:
         assert "within a minute" not in path.read_text(encoding="utf-8"), path
-
-
-def test_the_delivery_alert_is_labelled_by_its_lasting_checks_and_repeats_every_four_hours(
-    written: Callable[[str, bool], dict[str, Any]],
-) -> None:
-    line = written("pyracast_delivery_unhealthy", True)
-
-    assert alert_labels() == {
-        "release_blocked": ("recovery", "State"),
-        "delivery": ("checks", "Checks"),
-    }
-    assert line["jsonPayload"]["checks"] == "overdue_method_jobs"
-    assert alert_rates()["delivery"] == "14400s"
-    assert alert_descriptions()["delivery"] == (
-        "Delivery checks have failed for twenty minutes; the line names them in checks, with "
-        "their counts."
-    )
-
-
-def test_the_delivery_line_names_its_lasting_checks_and_both_queue_lists() -> None:
-    (unhealthy, check, _) = {row[0]: row[1:] for row in runbook_rows()}[
-        "`pyracast_delivery_unhealthy`"
-    ]
-
-    assert EVENTS["pyracast_delivery_unhealthy"].sample == {
-        "alarms": {"overdue_method_jobs": 1},
-        "dispatch_phases": [],
-        "broker_unreachable": False,
-        "missing_queues": [],
-        "unconsumed_queues": [],
-        "checks": "overdue_method_jobs",
-    }
-    assert {call.fields for call in writes()["pyracast_delivery_unhealthy"]} == {
-        frozenset(EVENTS["pyracast_delivery_unhealthy"].sample),
-        frozenset({"outcome", "exit_status", "checks"}),
-    }
-    for term in ("20 minutes", "`checks`", "`unconsumed_queues`"):
-        assert term in unhealthy
-    assert "pyracast check_delivery_health" in check
 
 
 def test_the_policy_texts_say_what_the_lines_say() -> None:

@@ -123,7 +123,7 @@ from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus, RestoreHold
 from pyracast.orchestration.restore_hold import standing_hold
-from pyracast.orchestration.standing_faults import standing_since
+from pyracast.orchestration.standing_faults import LASTING, standing_since
 from pyracast.orchestration.statement_share import heavy_share
 from pyracast.outreach.models import SenderDetails
 from pyracast.plants import production_import_jobs as import_jobs
@@ -153,7 +153,7 @@ logger = logging.getLogger(__name__)
 
 # The console uses the dispatcher's heartbeat lag; the command takes it as its default.
 DISPATCH_LAG = HEARTBEAT_LAG
-RECENT_WINDOW = timedelta(days=1)
+RECENT_WINDOW = timedelta(days=7)
 PRODUCTION_IMPORT_WAIT = QUIET_BEFORE + QUIET_AFTER + LEASE
 
 type Scope = Literal[
@@ -516,6 +516,7 @@ CHECKS: tuple[Check, ...] = (
         "forecast_version_broken",
         "plants",
         lambda window: _regions(regions_with_broken_version(window.now)),
+        told=Told.BOTH_ENDS,
     ),
     Check("regular_mail_not_planned", "plants", _regular_mail_not_planned, told=Told.BOTH_ENDS),
     Check(
@@ -605,6 +606,7 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda window: Q(pk__in=regions_with_changed_market_responses()),
         customers_only=True,
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "open_market_incidents",
@@ -1093,8 +1095,15 @@ class HealthReport:
             and not self.broker_unreachable
             and not self.missing_queues
             and not self.unconsumed_queues
+            and not self.lasting_dead_letters
             and not self.alarms
         )
+
+    @property
+    def lasting_dead_letters(self) -> bool:
+        """Messages that failed for good, seen for as long as any fault needs to be one."""
+        since = self.since.get("dead_letters")
+        return bool(self.dead_letters) and since is not None and since <= self.checked_at - LASTING
 
     @property
     def alarms(self) -> dict[str, int]:
