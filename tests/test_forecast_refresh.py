@@ -63,6 +63,7 @@ from pyracast.plants.models import (
     PlantRegimeRow,
     ProductionObservation,
 )
+from pyracast.update_clock import morning_of
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.runs import (
     bid_run,
@@ -1410,6 +1411,47 @@ def test_what_a_person_does_to_an_old_day_counts_at_once(
     (job,) = _refresh_jobs(plant)
     assert deliver_method_issue(job.pk)
     assert len(_meters_used(plant)) == 2
+
+
+def test_midnight_alone_makes_no_forecast_due(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    owner, plant = _market_plant(monkeypatch, settings)
+    # Entered days, and a market reading that leaves the week at midnight.
+    _market_reading(plant, meter_source(plant, owner), TODAY - 7 * DAY, REFERENCE - HOUR)
+    run_morning_schedule(plant, monkeypatch)
+    midnight = local_day_bounds(TOMORROW, plant.region.timezone)[0]
+    next_morning = REFERENCE + DAY
+    for at in (midnight - MINUTE, midnight, midnight + HOUR, next_morning - MINUTE):
+        _dispatch_method(at, monkeypatch)
+        assert not due_refreshes(morning_of(at), at)
+        assert not MethodSlotJob.objects.filter(plant=plant).exclude(slot_at=REFERENCE).exists()
+
+    run_morning_schedule(plant, monkeypatch, reference=next_morning)
+    states = [row.inputs["meter_state"] for row in _day_issues(plant, TOMORROW)]
+    assert states[0].keys() != states[1].keys()
+    for minutes in (41, 60, 200):
+        _dispatch_method(next_morning + minutes * MINUTE, monkeypatch)
+        assert not _refresh_jobs(plant, morning=next_morning)
+
+
+def test_a_kept_state_of_an_earlier_form_costs_one_calculation_and_shows_nothing_new(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, plant = _market_plant(monkeypatch, settings)
+    run_morning_schedule(plant, monkeypatch)
+    for day in (TODAY, TOMORROW, AFTER):
+        (row,) = _day_issues(plant, day)
+        stored_again(row, inputs=row.inputs | {"meter_state": {"2026-01-01": 1}})
+    _dispatch_method(UPLOAD_1000, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == (SlotStatus.NO_NEW_RUN, "not_newer")
+    _dispatch_method(UPLOAD_1000 + 5 * MINUTE, monkeypatch)
+    assert _refresh_jobs(plant) == [job]
+    # Without a new issue there is nothing an update mail could be about.
+    assert [len(_day_issues(plant, day)) for day in (TODAY, TOMORROW, AFTER)] == [1, 1, 1]
 
 
 def test_an_old_outage_changes_the_shown_forecast_without_a_refresh(
