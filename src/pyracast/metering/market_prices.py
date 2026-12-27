@@ -39,18 +39,22 @@ MARKET_OPENED = date(2011, 12, 1)
 logger = logging.getLogger(__name__)
 
 
+def _series_prices(
+    series: PriceSeries, day: date, *, known_at: datetime | None = None
+) -> tuple[MarketPrice, ...]:
+    start, stop = kgup_day_bounds(day)
+    rows = MarketPrice.objects.filter(series=series, starts_at__gte=start, starts_at__lt=stop)
+    if known_at is not None:
+        rows = rows.filter(first_seen_at__lte=known_at)
+    return tuple(rows.order_by("starts_at", "-publication").distinct("starts_at"))
+
+
 def day_ahead_prices(day: date, *, known_at: datetime | None = None) -> tuple[MarketPrice, ...]:
     """Every hour of the day in order, or nothing until the final prices are collected.
 
     `known_at` answers with the values a reader saw at that time.
     """
-    start, stop = kgup_day_bounds(day)
-    rows = MarketPrice.objects.filter(
-        series=PriceSeries.DAY_AHEAD, starts_at__gte=start, starts_at__lt=stop
-    )
-    if known_at is not None:
-        rows = rows.filter(first_seen_at__lte=known_at)
-    return tuple(rows.order_by("starts_at", "-publication").distinct("starts_at"))
+    return _series_prices(PriceSeries.DAY_AHEAD, day, known_at=known_at)
 
 
 def missing_price_condition(now: datetime, *, watched_since: datetime) -> Q:
@@ -94,6 +98,7 @@ def watch_market_prices(now: datetime) -> None:
 @dataclass(frozen=True, slots=True)
 class Claim:
     feed_id: int
+    series: str
     token: UUID
     first: date
     last: date
@@ -103,14 +108,14 @@ def _days_back(newest: date, first: date) -> Iterator[date]:
     return (newest - offset * DAY for offset in range((newest - first).days + 1))
 
 
-def _wanted_days(series: str, now: datetime) -> tuple[date, date] | None:
+def _wanted_days(feed: MarketPriceFeed, now: datetime) -> tuple[date, date] | None:
     newest = newest_priced_day(now)
     production_start = connected_plants().aggregate(
         day=Min("plant__current_configuration__production_start")
     )["day"]
     first = max(min(production_start or newest, newest - DAY), MARKET_OPENED)
     stored = set(
-        MarketPrice.objects.filter(series=series, starts_at__gte=kgup_day_bounds(first)[0])
+        MarketPrice.objects.filter(series=feed.series, starts_at__gte=kgup_day_bounds(first)[0])
         .values_list(TruncDate("starts_at", tzinfo=TIMEZONE), flat=True)
         .distinct()
     )
@@ -130,9 +135,11 @@ def _wanted_days(series: str, now: datetime) -> tuple[date, date] | None:
     return max(first, missing - (HISTORY_CHUNK_DAYS - 1) * DAY), missing
 
 
-def _next_check(claim: Claim, series: str, now: datetime, error: Exception | None) -> datetime:
+def _next_check(
+    claim: Claim, feed: MarketPriceFeed, now: datetime, error: Exception | None
+) -> datetime:
     newest = newest_priced_day(now)
-    wanted = _wanted_days(series, now)
+    wanted = _wanted_days(feed, now)
     next_final = datetime.combine(newest, PRICES_FINAL, TIMEZONE)
     if wanted is None:
         return next_final
@@ -165,10 +172,10 @@ def _claim(
         if feed is None:
             return None
         newest = newest_priced_day(now)
-        wanted = _wanted_days(feed.series, now) or (newest - DAY, newest)
+        wanted = _wanted_days(feed, now) or (newest - DAY, newest)
         token = uuid4()
         market_admission.grant(PRICE, feed_id, token, now + ACTORS[PRICE].lease)
-        return Claim(feed_id, token, *wanted)
+        return Claim(feed_id, feed.series, token, *wanted)
 
 
 def _store(series: str, days: Mapping[date, tuple[EpiasPrice, ...]], seen_at: datetime) -> None:
@@ -201,7 +208,7 @@ def _finish(
     feed = MarketPriceFeed.objects.select_for_update().get(pk=claim.feed_id)
     if not isinstance(result, Exception):
         _store(feed.series, result, now)
-    feed.available_at = _next_check(claim, feed.series, now, error)
+    feed.available_at = _next_check(claim, feed, now, error)
     feed.answered_at = now if error is None else None
     feed.save(update_fields=("available_at", "answered_at"))
     return error is None

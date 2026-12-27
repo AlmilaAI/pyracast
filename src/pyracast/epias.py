@@ -720,31 +720,53 @@ def _kgup_day(
     )
 
 
-def _whole_price_days(
-    items: Iterable[object], first: date, last: date
-) -> dict[date, tuple[EpiasPrice, ...]]:
-    presence = _TolerantKeyPresence(EpiasCall.DAY_AHEAD_PRICE)
+def _whole_day_items(payload: dict[str, object]) -> list[object]:
+    items = payload.get("items")
+    if not isinstance(items, list):
+        raise EpiasError("invalid_epias_schema")
+    page = payload.get("page")
+    if page is not None:
+        total = _object(page).get("total")
+        if total is not None and (isinstance(total, bool) or total != len(items)):
+            raise EpiasError("invalid_epias_pagination")
+    return items
+
+
+def _whole_days[T](
+    items: Iterable[object],
+    first: date,
+    last: date,
+    call: EpiasCall,
+    read_row: Callable[[dict[str, object], datetime], T | None],
+    starts_at: Callable[[T], datetime],
+) -> dict[date, tuple[T, ...]]:
+    presence = _TolerantKeyPresence(call)
     seen: set[datetime] = set()
-    days: dict[date, list[EpiasPrice]] = {}
+    days: dict[date, list[T]] = {}
     for item in items:
         row = _object(item)
         presence.add(row)
         start = _hour_start(row.get("date"), first, last)
-        if row.get("hour") != start.strftime("%H:%M"):
-            raise EpiasError("invalid_epias_interval")
+        entry = read_row(row, start)
         instant = start.astimezone(UTC)
         if instant in seen:
             raise EpiasError("duplicate_epias_timestamps")
         seen.add(instant)
-        price = _price(row.get("price"))
-        if price is not None:
-            days.setdefault(start.date(), []).append(EpiasPrice(instant, price))
+        if entry is not None:
+            days.setdefault(start.date(), []).append(entry)
     presence.require_each_key()
     return {
-        day: tuple(sorted(prices, key=lambda price: price.starts_at))
-        for day, prices in days.items()
-        if len(prices) == _hours_between(*kgup_day_bounds(day))
+        day: tuple(sorted(entries, key=starts_at))
+        for day, entries in days.items()
+        if len(entries) == _hours_between(*kgup_day_bounds(day))
     }
+
+
+def _day_ahead_price_row(row: dict[str, object], start: datetime) -> EpiasPrice | None:
+    if row.get("hour") != start.strftime("%H:%M"):
+        raise EpiasError("invalid_epias_interval")
+    price = _price(row.get("price"))
+    return EpiasPrice(start.astimezone(UTC), price) if price is not None else None
 
 
 def _wire_decimal(value: Decimal) -> float | str:
@@ -1201,6 +1223,32 @@ class EpiasClient:
                 return
             number += 1
 
+    def _market_days[T](
+        self,
+        endpoint: str,
+        first: date,
+        last: date,
+        deadline: float | None,
+        *,
+        call: EpiasCall,
+        base: str,
+        read_row: Callable[[dict[str, object], datetime], T | None],
+        starts_at: Callable[[T], datetime],
+    ) -> dict[date, tuple[T, ...]]:
+        payload = self._data(
+            endpoint,
+            # Unlike the plan service, these take whole days: both ends at midnight.
+            {
+                "startDate": kgup_day_bounds(first)[0].isoformat(),
+                "endDate": kgup_day_bounds(last)[0].isoformat(),
+            },
+            deadline,
+            call=call,
+            base=base,
+        )
+        with _answer(call):
+            return _whole_days(_whole_day_items(payload), first, last, call, read_row, starts_at)
+
     def day_ahead_prices(
         self, first: date, last: date, *, deadline: float | None = None
     ) -> dict[date, tuple[EpiasPrice, ...]]:
@@ -1208,25 +1256,16 @@ class EpiasClient:
 
         The provider lists prices still open to objection in a service of its own, `interim-mcp`.
         """
-        payload = self._data(
+        return self._market_days(
             "mcp",
-            # Unlike the plan service, this one takes whole days: both ends at midnight.
-            {
-                "startDate": kgup_day_bounds(first)[0].isoformat(),
-                "endDate": kgup_day_bounds(last)[0].isoformat(),
-            },
+            first,
+            last,
             deadline,
             call=EpiasCall.DAY_AHEAD_PRICE,
             base=DAY_AHEAD_URL,
+            read_row=_day_ahead_price_row,
+            starts_at=lambda price: price.starts_at,
         )
-        with _answer(EpiasCall.DAY_AHEAD_PRICE):
-            items = payload.get("items")
-            if not isinstance(items, list):
-                raise EpiasError("invalid_epias_schema")
-            page = payload.get("page")
-            if page is not None and _object(page).get("total") not in (None, len(items)):
-                raise EpiasError("invalid_epias_pagination")
-            return _whole_price_days(items, first, last)
 
     def list_plants(self, *, deadline: float | None = None) -> tuple[EpiasPlant, ...]:
         return self._list_plants("powerplant-list", EpiasCall.REALTIME_DIRECTORY, deadline)
