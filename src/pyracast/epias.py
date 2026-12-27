@@ -777,7 +777,7 @@ class EpiasClient:
         self._ticket = ""
         self._ticket_expires = 0.0
         self._ticket_lock = Lock()
-        self._allowance_logged: dict[EpiasCall | None, float] = {}
+        self._allowance_log_after: dict[EpiasCall | None, float] = {}
         self._sign_in_pause = 0
         self._sign_in_after = 0.0
         self._observer = observer
@@ -828,10 +828,10 @@ class EpiasClient:
     ) -> None:
         """The documentation names no limit for data; only an answer's headers can state one."""
         now = time.monotonic()
-        logged = self._allowance_logged.get(call)
-        if not refused and logged is not None and now - logged < ALLOWANCE_LOG_SECONDS:
-            return
-        self._allowance_logged[call] = now
+        if not refused:
+            if now < self._allowance_log_after.get(call, now):
+                return
+            self._allowance_log_after[call] = now + ALLOWANCE_LOG_SECONDS
         stated = " ".join(
             f"{name}={value}"
             for name, value in response.headers.items()
@@ -841,7 +841,7 @@ class EpiasClient:
             "market_allowance call=%s status=%s stated=%s",
             call,
             response.status_code,
-            stated[:300] or "-",
+            stated[:1000] or "-",
         )
 
     def _refuse(self, url: str, response: httpx.Response, call: EpiasCall | None) -> NoReturn:
