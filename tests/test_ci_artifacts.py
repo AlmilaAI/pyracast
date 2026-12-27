@@ -16,7 +16,7 @@ REPORTS = (
 GUARD = "Require the artifacts the producing jobs uploaded"
 NEEDS_OUTPUT = re.compile(r"\$\{\{ needs\.(?P<job>[\w-]+)\.outputs\.(?P<key>[\w-]+) \}\}")
 # A merge queue group that reuses its pull request run reads that run's reports instead.
-REUSED_REPORT = re.compile(r"needs\.merge_proof\.outputs\.(?:web-)?coverage \|\| ")
+REUSED_REPORT = re.compile(r"needs\.merge_proof\.outputs\.web-coverage \|\| ")
 ENV = re.compile(r"\$\{\{ env\.(?P<name>\w+) \}\}")
 UPLOADED_ID = re.compile(r"steps\.(?P<step>[\w-]+)\.outputs\.artifact-id")
 SHA = "a" * 40
@@ -115,8 +115,7 @@ def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
             legs = ci_jobs()[identifier]["strategy"]["matrix"]["include"]
             assert {(identifier, leg["image"]) for leg in legs} <= read
         elif name.startswith("ci-tree-"):
-            assert (source, identifier) == ("ci.yml", "same_tree")
-            assert "listArtifactsForRepo" in str(ci_jobs()[identifier]["steps"])
+            assert (source, identifier) == ("ci.yml", "ci_result")
         elif name.startswith(release_authorization.REUSED_RUN_PREFIX):
             assert (source, identifier) == ("ci.yml", "merge_proof")
         elif name.startswith(("python-part-", "web-part-")):
@@ -193,14 +192,11 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
         assert job.get("permissions") == {"contents": "read", "actions": "read"}, identifier
 
 
-def test_sonar_reads_both_reports_and_their_run_from_the_same_source() -> None:
+def test_sonar_reads_the_web_report_and_its_run_from_the_same_source() -> None:
     sonar = ci_jobs()["sonar"]
 
     assert sonar["env"] == {
         "COVERAGE_RUN": "${{ needs.merge_proof.outputs.run || github.run_id }}",
-        "COVERAGE_ARTIFACT": (
-            "${{ needs.merge_proof.outputs.coverage || needs.python_coverage.outputs.coverage }}"
-        ),
         "WEB_COVERAGE_ARTIFACT": (
             "${{ needs.merge_proof.outputs.web-coverage || "
             "needs.web_coverage.outputs.web-coverage }}"
@@ -209,7 +205,7 @@ def test_sonar_reads_both_reports_and_their_run_from_the_same_source() -> None:
     assert "[[ $COVERAGE_RUN =~ ^[0-9]+$ ]]" in step(sonar, GUARD)["run"].splitlines()
 
 
-def test_sonar_stages_the_archive_of_each_report_its_producer_uploaded() -> None:
+def test_sonar_stages_the_archive_of_the_report_its_producer_uploaded() -> None:
     jobs = ci_jobs()
     sonar = jobs["sonar"]
     delivered: dict[str, str] = {}
@@ -222,10 +218,9 @@ def test_sonar_stages_the_archive_of_each_report_its_producer_uploaded() -> None
         delivered[download["with"]["path"]] = report
 
     assert delivered == {
-        "${{ runner.temp }}/sonar-python": "coverage.xml",
         "${{ runner.temp }}/sonar-web": "web/coverage/lcov.info",
     }
-    stage = step(sonar, "Stage only the coverage reports")
+    stage = step(sonar, "Stage only the coverage report")
     assert stage["run"] == "python3 -m scripts.sonar_coverage --stage"
     assert sonar["steps"].index(stage) == sonar["steps"].index(downloads(sonar)[-1]) + 1
 

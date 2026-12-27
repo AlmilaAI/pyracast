@@ -31,7 +31,7 @@ PROVEN = {
     "Web coverage": "skipped",
     "Scientific libraries": "skipped",
     "Static checks": "skipped",
-    "Browser scenarios": "skipped",
+    "Web static checks": "skipped",
     "Dependency audit": "skipped",
     "Deployment checks": "skipped",
     "Production images": "skipped",
@@ -172,7 +172,7 @@ def test_a_commit_superseded_during_report_preparation_cannot_scan(
     assert f"main is now at {HEAD}" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("name", ["Sonar quality gate", "Static checks", "Browser scenarios"])
+@pytest.mark.parametrize("name", ["Sonar quality gate", "Static checks", "Web static checks"])
 def test_a_missing_ci_job_conclusion_fails_visibly(
     landing: tuple[dict[str, Any], Path, Path], name: str
 ) -> None:
@@ -188,7 +188,7 @@ def test_a_missing_ci_job_conclusion_fails_visibly(
     assert not output.exists()
 
 
-@pytest.mark.parametrize("name", ["Static checks", "Browser scenarios"])
+@pytest.mark.parametrize("name", ["Static checks", "Web static checks"])
 def test_a_repeated_independent_ci_job_conclusion_fails_visibly(
     landing: tuple[dict[str, Any], Path, Path], name: str
 ) -> None:
@@ -229,7 +229,6 @@ def facts() -> dict[str, Any]:
             "completed_at": "2026-12-07T09:07:00Z",
         }
         for name in (
-            "Browser scenarios",
             "CI result",
             "Dependency audit",
             "Deployment checks",
@@ -240,6 +239,7 @@ def facts() -> dict[str, Any]:
             "Static checks",
             "Web coverage",
             "Web production build",
+            "Web static checks",
         )
     ]
     jobs.extend(
@@ -249,7 +249,7 @@ def facts() -> dict[str, Any]:
             "started_at": "2026-12-07T09:01:00Z",
             "completed_at": "2026-12-07T09:01:00Z",
         }
-        for name in ("Check each tree once", "Proof from merge queue run")
+        for name in ("Proof from merge queue run",)
     )
     return {
         "sha": MAIN,
@@ -283,10 +283,7 @@ def facts() -> dict[str, Any]:
                         "head_sha": MAIN,
                         "created_at": created,
                     }
-                    for identifier, name, created in (
-                        (22, "coverage", "2026-12-07T09:05:02Z"),
-                        (23, "web-coverage", "2026-12-07T09:06:32Z"),
-                    )
+                    for identifier, name, created in ((23, "web-coverage", "2026-12-07T09:06:32Z"),)
                 ],
             }
         ],
@@ -313,7 +310,6 @@ def test_reports_come_from_the_merge_queue_run_that_proved_the_landing(
 ) -> None:
     assert sonar_coverage.select_reports(facts, CHECKOUT, MAIN) == {
         "run": 10,
-        "python": 22,
         "web": 23,
     }
 
@@ -335,19 +331,14 @@ def test_reports_come_from_the_pull_request_run_a_group_reused(
         lambda _root, _facts, _sha: release_authorization.Proof(10, 8),
     )
 
-    assert sonar_coverage.select_reports(facts, CHECKOUT, MAIN) == {
-        "run": 8,
-        "python": 32,
-        "web": 23,
-    }
+    assert sonar_coverage.select_reports(facts, CHECKOUT, MAIN) == {"run": 8, "web": 32}
 
 
-def test_the_step_hands_on_both_reports_and_their_run(command_output: Path) -> None:
+def test_the_step_hands_on_the_web_report_and_its_run(command_output: Path) -> None:
     sonar_coverage.main()
 
     assert command_output.read_text(encoding="utf-8").splitlines() == [
         "run=10",
-        "python=22",
         "web=23",
     ]
 
@@ -382,7 +373,7 @@ def test_reports_from_another_repositorys_run_cannot_be_used(facts: dict[str, An
 def test_the_web_report_must_belong_to_its_successful_job(
     facts: dict[str, Any], changes: dict[str, Any]
 ) -> None:
-    facts["runs"][0]["artifacts"][1].update(changes)
+    facts["runs"][0]["artifacts"][0].update(changes)
     with pytest.raises(
         ValueError, match="Expected one live web-coverage artifact from Web coverage"
     ):
@@ -393,64 +384,63 @@ def test_a_coverage_report_from_outside_its_job_is_not_selected(facts: dict[str,
     artifacts = facts["runs"][0]["artifacts"]
     artifacts.append(artifacts[0] | {"id": 21, "created_at": "2026-12-07T09:04:58Z"})
 
-    assert sonar_coverage.select_reports(facts, CHECKOUT, MAIN)["python"] == 22
+    assert sonar_coverage.select_reports(facts, CHECKOUT, MAIN)["web"] == 23
 
 
-def test_ambiguous_python_coverage_is_refused(facts: dict[str, Any]) -> None:
+def test_ambiguous_web_coverage_is_refused(facts: dict[str, Any]) -> None:
     artifacts = facts["runs"][0]["artifacts"]
     artifacts.append(artifacts[0] | {"id": 25})
     with pytest.raises(
-        ValueError, match="Expected one live coverage artifact from Python coverage"
+        ValueError, match="Expected one live web-coverage artifact from Web coverage"
     ):
         sonar_coverage.select_reports(facts, CHECKOUT, MAIN)
 
 
 @pytest.fixture
-def downloaded_reports(tmp_path: Path) -> tuple[Path, Path]:
+def downloaded_report(tmp_path: Path) -> tuple[Path, Path]:
     downloads = tmp_path / "downloads"
-    for language, member in (("python", "coverage.xml"), ("web", "lcov.info")):
-        directory = downloads / f"sonar-{language}"
-        directory.mkdir(parents=True)
-        with ZipFile(directory / "artifact.zip", "w") as archive:
-            archive.writestr(member, f"{language} report")
+    directory = downloads / "sonar-web"
+    directory.mkdir(parents=True)
+    with ZipFile(directory / "artifact.zip", "w") as archive:
+        archive.writestr("lcov.info", "web report")
     return downloads, tmp_path / "checkout"
 
 
-def test_staging_streams_the_reports_to_the_scanner_paths(
-    downloaded_reports: tuple[Path, Path],
+def test_staging_streams_the_report_to_the_scanner_path(
+    downloaded_report: tuple[Path, Path],
 ) -> None:
-    downloads, checkout = downloaded_reports
+    downloads, checkout = downloaded_report
     configuration = (WORKFLOWS.parents[1] / "sonar-project.properties").read_text(encoding="utf-8")
-    properties = dict(line.split("=", 1) for line in configuration.splitlines())
+    properties = dict(
+        line.split("=", 1) for line in configuration.splitlines() if not line.startswith("#")
+    )
 
-    sonar_coverage.stage_reports(downloads, checkout)
+    sonar_coverage.stage_report(downloads, checkout)
 
-    assert (
-        checkout / properties["sonar.python.coverage.reportPaths"]
-    ).read_bytes() == b"python report"
     assert (
         checkout / properties["sonar.javascript.lcov.reportPaths"]
     ).read_bytes() == b"web report"
+    assert "sonar.python.coverage.reportPaths" not in properties
 
 
 @pytest.mark.parametrize(
     "entries",
     [
-        {"coverage.xml": ""},
-        {"coverage.xml": "report", "../unexpected": "payload"},
-        {"nested/coverage.xml": "report"},
+        {"lcov.info": ""},
+        {"lcov.info": "report", "../unexpected": "payload"},
+        {"nested/lcov.info": "report"},
     ],
 )
 def test_staging_refuses_an_unexpected_or_empty_report(
-    downloaded_reports: tuple[Path, Path], entries: dict[str, str]
+    downloaded_report: tuple[Path, Path], entries: dict[str, str]
 ) -> None:
-    downloads, checkout = downloaded_reports
-    with ZipFile(downloads / "sonar-python/artifact.zip", "w") as archive:
+    downloads, checkout = downloaded_report
+    with ZipFile(downloads / "sonar-web/artifact.zip", "w") as archive:
         for name, content in entries.items():
             archive.writestr(name, content)
 
-    with pytest.raises(SystemExit, match=r"Expected only a nonempty coverage\.xml in the archive"):
-        sonar_coverage.stage_reports(downloads, checkout)
+    with pytest.raises(SystemExit, match=r"Expected only a nonempty lcov\.info in the archive"):
+        sonar_coverage.stage_report(downloads, checkout)
 
     assert not checkout.exists()
     assert not (checkout.parent / "unexpected").exists()
@@ -458,14 +448,14 @@ def test_staging_refuses_an_unexpected_or_empty_report(
 
 @pytest.mark.parametrize("extra_archive", [False, True])
 def test_staging_refuses_an_invalid_or_ambiguous_download(
-    downloaded_reports: tuple[Path, Path], extra_archive: bool
+    downloaded_report: tuple[Path, Path], extra_archive: bool
 ) -> None:
-    downloads, checkout = downloaded_reports
+    downloads, checkout = downloaded_report
     name = "another.zip" if extra_archive else "artifact.zip"
-    (downloads / "sonar-python" / name).write_bytes(b"not a ZIP archive")
+    (downloads / "sonar-web" / name).write_bytes(b"not a ZIP archive")
 
     with pytest.raises(SystemExit, match="Cannot stage Sonar coverage"):
-        sonar_coverage.stage_reports(downloads, checkout)
+        sonar_coverage.stage_report(downloads, checkout)
 
     assert not checkout.exists()
 
@@ -741,7 +731,7 @@ def test_main_and_ci_scan_with_the_same_configuration_and_producer_names() -> No
             "web_coverage",
             "scientific",
             "static",
-            "browser_scenarios",
+            "web_static",
             "sonar",
         )
     } == {
@@ -750,25 +740,22 @@ def test_main_and_ci_scan_with_the_same_configuration_and_producer_names() -> No
         "web_coverage": "Web coverage",
         "scientific": "Scientific libraries",
         "static": "Static checks",
-        "browser_scenarios": "Browser scenarios",
+        "web_static": "Web static checks",
         "sonar": "Sonar quality gate",
     }
 
-    for language, artifact in (("python", "coverage"), ("web", "web-coverage")):
-        (upload,) = [
-            candidate
-            for candidate in ci[f"{language}_coverage"]["steps"]
-            if candidate.get("id") == artifact
-        ]
-        assert upload["with"]["name"] == artifact
-        reference = f"${{{{ steps.reports.outputs.{language} }}}}"
-        (download,) = [
-            candidate["with"]
-            for candidate in prior
-            if candidate.get("with", {}).get("artifact-ids") == reference
-        ]
-        assert download["run-id"] == "${{ steps.reports.outputs.run }}"
-        assert download["github-token"] == "${{ github.token }}"
-        assert download["digest-mismatch"] == "error"
-        assert download["skip-decompress"] is True
-        assert download["path"] == f"${{{{ runner.temp }}}}/sonar-{language}"
+    (upload,) = [
+        candidate
+        for candidate in ci["web_coverage"]["steps"]
+        if candidate.get("id") == "web-coverage"
+    ]
+    assert upload["with"]["name"] == "web-coverage"
+    (download,) = [
+        candidate["with"] for candidate in prior if "artifact-ids" in candidate.get("with", {})
+    ]
+    assert download["artifact-ids"] == "${{ steps.reports.outputs.web }}"
+    assert download["run-id"] == "${{ steps.reports.outputs.run }}"
+    assert download["github-token"] == "${{ github.token }}"
+    assert download["digest-mismatch"] == "error"
+    assert download["skip-decompress"] is True
+    assert download["path"] == "${{ runner.temp }}/sonar-web"

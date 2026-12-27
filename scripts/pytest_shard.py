@@ -354,7 +354,33 @@ class ShardResults:
         (self.output / "results.json").write_text(json.dumps(self.results), encoding="utf-8")
 
 
+class CollectedPart:
+    """One of the equal slices of the collected tests, for a suite no weights describe."""
+
+    def __init__(self, index: int, count: int) -> None:
+        self.index, self.count = index, count
+
+    # Last, so that the slices share what the marker expression kept.
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(
+        self, config: pytest.Config, items: list[pytest.Item]
+    ) -> None:
+        kept = set(sorted(item.nodeid for item in items)[self.index - 1 :: self.count])
+        if not kept:
+            raise pytest.UsageError("The test part is empty")
+        config.hook.pytest_deselected(items=[item for item in items if item.nodeid not in kept])
+        items[:] = [item for item in items if item.nodeid in kept]
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--part", type=parse_shard, help="run only part INDEX/COUNT of the collected tests"
+    )
+
+
 def pytest_configure(config: pytest.Config) -> None:
+    if part := config.getoption("part"):
+        config.pluginmanager.register(CollectedPart(*part))
     shard = os.environ.get("PYRACAST_TEST_SHARD")
     if shard is not None:
         config.pluginmanager.register(PartSelection(shard, config))

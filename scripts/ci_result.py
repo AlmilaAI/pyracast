@@ -22,6 +22,7 @@ PROVEN_JOBS = frozenset(
         "web_coverage",
         "scientific",
         "static",
+        "web_static",
         "browser_scenarios",
     }
 )
@@ -37,13 +38,13 @@ JOB_NAMES = {
     "merge_proof": "Proof from merge queue run",
     "python_coverage": "Python coverage",
     "python_part": "Python tests",
-    "same_tree": "Check each tree once",
     "scientific": "Scientific libraries",
     SHIPPED_JOB: "Shipped web tests",
     "sonar": "Sonar quality gate",
     "static": "Static checks",
     "web_coverage": "Web coverage",
     "web_part": "Web tests",
+    "web_static": "Web static checks",
     "web_production": "Web production build",
 }
 FAILURE_LABELS = {"failure": "Failed", "cancelled": "Cancelled", "skipped": "Not run"}
@@ -72,19 +73,15 @@ def skippable(
     # The verdict judges Sonar's prerequisites even when the scan is skipped; the run that tests
     # what lands on main must also pass the scan while Sonar is on.
     base = frozenset() if event == "merge_group" and sonar_enabled else frozenset({SONAR_JOB})
-    if event in {"push", "workflow_dispatch", "merge_group"}:
-        base |= {"same_tree"}
     if not releasable(event, ref):
         base |= {SHIPPED_JOB}
-    if event not in {"push", "merge_group", "pull_request"}:
+    if event not in {"push", "merge_group"}:
         return base | {PROOF_JOB}
     return base | reused_jobs(event) if proven(needs) else base
 
 
 def reused_jobs(event: str) -> frozenset[str]:
-    if event == "merge_group":
-        return PROVEN_JOBS - QUEUE_JOBS
-    return PROVEN_JOBS if event == "push" else PROVEN_JOBS - {SHIPPED_JOB}
+    return PROVEN_JOBS - QUEUE_JOBS if event == "merge_group" else PROVEN_JOBS
 
 
 def failures(

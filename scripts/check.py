@@ -80,6 +80,11 @@ def arguments(argv: list[str] | None) -> tuple[argparse.Namespace, list[str]]:
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--static-only", action="store_true", help="skip pytest")
     scope.add_argument("--tests-only", action="store_true", help="run only pytest")
+    parser.add_argument(
+        "--without-web-static",
+        action="store_true",
+        help="leave the web's static checks to `check_web.py static`",
+    )
     args = parser.parse_args(argv[:split])
     if args.combine_shards and (args.static_only or args.tests_only or pytest_arguments):
         parser.error("--combine-shards takes no stage selection or pytest arguments")
@@ -98,6 +103,8 @@ def arguments(argv: list[str] | None) -> tuple[argparse.Namespace, list[str]]:
         parser.error("--changed-coverage requires pytest arguments after -- naming a test path")
     if args.base and not args.changed_coverage:
         parser.error("--base requires --changed-coverage")
+    if args.without_web_static and not args.static_only:
+        parser.error("--without-web-static requires --static-only")
     if args.static_only and (args.shard or pytest_arguments):
         parser.error("--static-only takes no --shard or pytest arguments")
     if args.shard:
@@ -151,7 +158,7 @@ def python_static_stages() -> list[Stage]:
 
 
 def web_gate_stages(
-    root: Path, environment: dict[str, str]
+    root: Path, environment: dict[str, str], *, web_static: bool = True
 ) -> tuple[list[Stage], dict[str, str | None]]:
     hosted = environment.get("GITHUB_ACTIONS") == "true"
     outcome = environment.get("PYRACAST_WEB_DEPENDENCIES")
@@ -175,7 +182,7 @@ def web_gate_stages(
         return [], {}
     stages = [
         Stage("API schema", [sys.executable, "scripts/generate_api_schema.py", "--check"]),
-        *web_static_stages(npm or "npm"),
+        *(web_static_stages(npm or "npm") if web_static else []),
     ]
     return [replace(stage, requires=(WEB_DEPENDENCIES, *stage.requires)) for stage in stages], {
         WEB_DEPENDENCIES: problem
@@ -292,12 +299,6 @@ def floor_stage(floor: int) -> Stage:
     )
 
 
-def write_step_output(environment: dict[str, str], name: str, value: object) -> None:
-    if output := environment.get("GITHUB_OUTPUT"):
-        with Path(output).open("a", encoding="utf-8") as stream:
-            stream.write(f"{name}={value}\n")
-
-
 def write_json(path: Path, content: object) -> None:
     path.write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")
 
@@ -390,7 +391,6 @@ def combine_shards(
         if reported:
             return reported
         write_json(root / "test-results.json", dict(sorted(evidence.results.items())))
-        write_step_output(environment, "failed-tests", len(failures))
         if not failures:
             # A failed or bounded test's time is not its healthy time.
             write_json(root / "test-durations.json", evidence.durations())
@@ -542,7 +542,9 @@ def main(argv: list[str] | None = None) -> int:
     stages: list[Stage] = []
     inputs: dict[str, str | None] = {}
     if not args.tests_only:
-        web_stages, inputs = web_gate_stages(root, environment)
+        web_stages, inputs = web_gate_stages(
+            root, environment, web_static=not args.without_web_static
+        )
         stages = [*python_static_stages(), *web_stages]
     if not args.static_only:
         stages += [CATALOGS, pytest_stage(args, settings, coverage_floor, pytest_arguments)]
