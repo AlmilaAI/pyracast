@@ -459,19 +459,22 @@ def covered_by_settlement(now: datetime) -> Q:
     """Readings of real-time days that every plant on the feed holds in a complete settled month.
 
     Settlement outranks real-time output hour by hour, so no forecast, past day or screen waits for
-    them."""
+    them. The feed's month alone is not enough: a plant can refuse it, or not have its copy yet."""
     floor = prior_day(now.astimezone(TIMEZONE).date(), 2 * HORIZON_DAYS)
     months: defaultdict[tuple[int, int], set[tuple[date, date]]] = defaultdict(set)
-    for connection, meter_period, first, last in MeterSubscription.objects.filter(
-        active=True,
-        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
-        collection__meterperiod__coverage_state=Coverage.COMPLETE,
-        collection__meterperiod__period_end__gte=floor,
+    for connection, meter_period, first, last in EpiasCollectionJob.objects.filter(
+        status=EpiasJobStatus.SUCCEEDED,
+        subscription__active=True,
+        subscription__source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        subscription__collection__meterperiod__coverage_state=Coverage.COMPLETE,
+        subscription__collection__meterperiod__period_start=F("target_date"),
+        subscription__collection__meterperiod__period_end=F("period_end_day"),
+        period_end_day__gte=floor,
     ).values_list(
         "connection_id",
-        "meter_period_start",
-        "collection__meterperiod__period_start",
-        "collection__meterperiod__period_end",
+        "subscription__meter_period_start",
+        "target_date",
+        "subscription__collection__meterperiod__period_end",
     ):
         months[connection, meter_period].add((first, last))
     held: dict[int, set[tuple[date, date]]] = {}

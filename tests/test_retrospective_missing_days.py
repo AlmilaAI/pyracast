@@ -24,6 +24,7 @@ from pyracast.local_time import local_day_bounds
 from pyracast.metering.collection_models import Coverage
 from pyracast.metering.models import (
     EpiasCollectionJob,
+    EpiasJobError,
     MeterCollection,
     MeterPeriod,
     MeterRequirement,
@@ -261,14 +262,22 @@ def test_past_days_are_shown_once_the_months_are_settled_and_the_weather_is_in(
     assert any(hour.forecast_energy_mwh is not None for hour in compared.days[0].hours)
 
 
-def test_a_settled_month_covers_nothing_for_a_plant_that_lost_it(site: Morning) -> None:
+@pytest.mark.parametrize("lost", ["withdrawn", "refused"])
+def test_past_days_wait_for_the_real_time_days_of_a_month_the_plant_does_not_hold(
+    site: Morning, lost: str
+) -> None:
     connect(site.plant, site.system.admin, Meter(settlement=77))
-    months = EpiasCollectionJob.objects.filter(source_kind="settlement_injection")
-    collected(months, site.now)
+    jobs = EpiasCollectionJob.objects.filter(source_kind="settlement_injection")
+    collected(jobs, site.now)
     weather_arrives(site)
-    MeterPeriod.objects.filter(
-        period_start=date(2026, 11, 1), collection__source_kind="settlement_injection"
-    ).update(coverage_state=Coverage.WITHDRAWN)
+    newest = date(2026, 11, 1)
+    if lost == "withdrawn":
+        months = MeterPeriod.objects.filter(collection__source_kind="settlement_injection")
+        months.filter(period_start=newest).update(coverage_state=Coverage.WITHDRAWN)
+    else:
+        jobs.filter(target_date=newest).update(
+            status="failed", last_error=EpiasJobError.RESPONSE_CHANGED
+        )
     plans_nothing(site)
 
 
