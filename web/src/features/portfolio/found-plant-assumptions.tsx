@@ -14,7 +14,11 @@ import {
 import { AssumedBadge } from "./assumed-badge";
 import { powerInUnit, powerToMw } from "./onboarding-steps";
 import type { PowerUnit, ReviewCorrections } from "./registration-draft";
-import type { PreviewState } from "./review-summary";
+import type { PreviewState } from "./registration-state";
+import {
+    measurementPointKey,
+    useTechnicalAssumptions,
+} from "./technical-assumptions";
 import styles from "./found-plant-review.module.css";
 
 type PreviewOutput = components["schemas"]["RegistrationPreviewOutput"];
@@ -46,12 +50,7 @@ export function FoundPlantAssumptions({
     const [inverterText, setInverterText] = useState("");
     const [inverterError, setInverterError] = useState("");
 
-    const shownData: PreviewOutput | undefined =
-        preview.kind === "ready"
-            ? preview.data
-            : preview.kind === "loading" || preview.kind === "error"
-              ? preview.previous
-              : undefined;
+    const shownData = preview.data;
 
     const noticeText = (reason: PreviewOutput["forecast_reasons"][number]) =>
         formatForecastReason(config, t, reason, {
@@ -82,53 +81,12 @@ export function FoundPlantAssumptions({
         setInverterError("");
     };
 
-    const array0 = shownData?.arrays[0];
-    const arrayLines: string[] = array0
-        ? [
-              ...(array0.tilt !== null
-                  ? [`${t("tiltLabel")}: ${format.recorded(array0.tilt)}°`]
-                  : []),
-              ...(array0.mount === "single_axis"
-                  ? [
-                        t("trackerGcr", {
-                            percent: format.percent(array0.gcr ?? 0.45, 2),
-                        }),
-                        array0.axis_azimuth === 0 || array0.axis_azimuth === 180
-                            ? t("trackerAxisNorthSouth")
-                            : t("trackerAxisFromNorth", {
-                                  deg: format.recorded(
-                                      array0.axis_azimuth ?? 180,
-                                  ),
-                              }),
-                        ...(array0.max_angle !== null
-                            ? [
-                                  `${layout("rotationLimit")}: ${format.recorded(array0.max_angle)}°`,
-                              ]
-                            : []),
-                        ...(array0.backtrack !== null
-                            ? [
-                                  `${layout("shadeAvoidance")}: ${layout(array0.backtrack ? "on" : "off")}`,
-                              ]
-                            : []),
-                    ]
-                  : []),
-              ...(array0.gamma_pdc !== null
-                  ? [
-                        t("heatLoss", {
-                            value: format.percent(
-                                Math.abs(array0.gamma_pdc),
-                                4,
-                            ),
-                        }),
-                    ]
-                  : []),
-              ...(array0.thermal_class !== null
-                  ? [
-                        `${t("airFlowLabel")}: ${t(`airFlow.${array0.thermal_class}`)}`,
-                    ]
-                  : []),
-          ]
-        : [];
+    const lines = useTechnicalAssumptions(shownData?.arrays[0]);
+    const tilt = shownData?.arrays[0]?.tilt;
+    const arrayLines =
+        tilt == null
+            ? lines
+            : [`${t("tiltLabel")}: ${format.recorded(tilt)}°`, ...lines];
 
     return (
         <>
@@ -187,7 +145,11 @@ export function FoundPlantAssumptions({
                                             />
                                         </span>
                                         <span className={styles.rowValue}>
-                                            {config("netExport")}
+                                            {config(
+                                                measurementPointKey(
+                                                    shownData.measurement_basis,
+                                                ),
+                                            )}
                                         </span>
                                     </div>
                                 </div>

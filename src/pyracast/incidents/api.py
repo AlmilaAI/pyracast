@@ -4,7 +4,7 @@ from contextlib import AbstractContextManager
 from datetime import date, datetime
 from typing import Any, cast
 
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers
@@ -32,6 +32,7 @@ from pyracast.incidents.models import (
 from pyracast.incidents.open_losses import (
     OpenLossQuestionKind,
     OpenLossQuestionState,
+    ongoing_or_asked,
     open_loss_states_for_incidents,
 )
 from pyracast.local_time import local_day_bounds
@@ -66,6 +67,7 @@ class ChangeFollowUpOutput(serializers.Serializer[dict[str, Any]]):
     leaves_at = serializers.TimeField(format="%H:%M", allow_null=True)
     files_plan = serializers.BooleanField()
     all_day_reaches = serializers.BooleanField()
+    misses_open_hours = serializers.BooleanField()
 
 
 def change_receipts(plant: Plant, impacts: Sequence[ForecastUpdateImpact]) -> dict[str, Any]:
@@ -308,6 +310,7 @@ class IncidentListOutput(IncidentOutput):
     open_loss_answer_id = serializers.SerializerMethodField()
     open_loss_recorded_by = serializers.SerializerMethodField()
     open_loss_confirmed_on = serializers.SerializerMethodField()
+    open_loss_stations_back = serializers.SerializerMethodField()
 
     def _pending(self, obj: PlantIncident) -> OwnPendingOutage:
         pending: dict[int, OwnPendingOutage] = self.context["pending"]
@@ -357,6 +360,11 @@ class IncidentListOutput(IncidentOutput):
             else state.latest_answer_on.isoformat()
         )
 
+    @extend_schema_field(serializers.ListField(child=serializers.IntegerField()))
+    def get_open_loss_stations_back(self, obj: PlantIncident) -> list[int]:
+        state = self._open_loss(obj)
+        return [] if state is None else list(state.stations_back)
+
     class Meta(IncidentOutput.Meta):
         fields = (
             *(f for f in IncidentOutput.Meta.fields if f not in RECEIPT_FIELDS),
@@ -367,6 +375,7 @@ class IncidentListOutput(IncidentOutput):
             "open_loss_answer_id",
             "open_loss_recorded_by",
             "open_loss_confirmed_on",
+            "open_loss_stations_back",
             "dbp_notice",
         )
         read_only_fields = tuple(f for f in fields if f != "dbp_notice")
@@ -512,13 +521,19 @@ class IncidentsView(ScopedView[PlantIncident]):
             .select_related("created_by", "declared_configuration")
             .order_by("-starts_at", "-id")
         )
+        listed: QuerySet[PlantIncident] | list[PlantIncident] = rows
+        open_loss_states = None
         if query.validated_data["scope"] == "open_loss":
-            rows = rows.filter(
-                cancelled_at__isnull=True, ends_at__isnull=True, effect__in=OPEN_LOSS_EFFECTS
-            )
-        page = cast(list[PlantIncident], self.paginate_queryset(rows))
+            listed, open_loss_states = ongoing_or_asked(plant, rows, now)
+        page = cast(list[PlantIncident], self.paginate_queryset(listed))
         response = self.get_paginated_response(
-            outage_rows(authority, plant, page, dbp_notices=_safe_dbp_notices(plant, page, now))
+            outage_rows(
+                authority,
+                plant,
+                page,
+                open_loss_states=open_loss_states,
+                dbp_notices=_safe_dbp_notices(plant, page, now),
+            )
         )
         response.data.update(outage_proposal(authority, plant))
         if query.validated_data.get("page", 1) == 1:

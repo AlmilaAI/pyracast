@@ -25,6 +25,8 @@ from pyracast.notifications import event_messages
 from pyracast.notifications.event_messages import compose_event_mail
 from pyracast.notifications.first_schedule import start_forecast_email
 from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
+from pyracast.plants.models import LicenceKind, Plant, RegimeOrigin, SellerKind
+from pyracast.plants.regime import InitialRegime, declare_initial_regime
 from pyracast.platform_admin import plant_review
 from pyracast.regions.models import AuditAction, AuditEvent, RegionStatus
 from tests.support.admin_setup import form_fields, submitted_plant
@@ -230,6 +232,7 @@ def test_a_plant_approved_once_and_pending_again_can_still_save_its_schedule() -
 ASKED = ForecastReasonActor.WORKSPACE_ADMIN
 DETAILS_PAGE = "settings/?view=configuration"
 CODE_PAGE = f"{DETAILS_PAGE}#plant-code"
+EMAIL_PAGE = "settings/?view=reminders"
 
 
 def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
@@ -290,9 +293,9 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
         (
             (ForecastReason(ForecastWaitCode.GATHERING_HISTORY),),
             "tr",
-            "Yapman\u0131z gereken bir şey yok.",
-            "Santrali aç",
-            "forecast/",
+            "Teklifi veya KGÜP'ü başkas\u0131 haz\u0131rl\u0131yorsa onun adresini de ekleyin.",
+            "Tahmin e-postas\u0131n\u0131 ayarla",
+            EMAIL_PAGE,
         ),
         (
             (
@@ -309,7 +312,13 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
             "Upload production file",
             "production/",
         ),
-        ((), "en", "There is nothing for you to do.", "Open plant", "forecast/"),
+        (
+            (),
+            "en",
+            "If someone else prepares the bids or the plan, add their address too.",
+            "Set up the forecast email",
+            EMAIL_PAGE,
+        ),
         (
             (ForecastReason(ForecastWaitCode.EXPORT_LIMIT_NOT_KNOWN, ASKED, date(2026, 1, 1)),),
             "en",
@@ -355,6 +364,29 @@ def test_the_approval_mail_says_the_one_next_step(
     assert message.body.endswith(f"\n\n{text}\n\n{label}: {link}")
     assert message.body.count("https://") == 1
     assert switched_on in message.body
+
+
+def test_the_approval_mail_of_a_plant_without_a_plan_asks_for_nobody_who_files_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = registered(language="en")
+    approve(system)
+    plant = Plant.objects.get(region=system.region)
+    declare_initial_regime(
+        system.member,
+        plant,
+        system.region,
+        InitialRegime(LicenceKind.UNLICENSED, SellerKind.INCUMBENT_SUPPLIER),
+        date(2026, 1, 1),
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    monkeypatch.setattr(event_messages, "plant_forecast_reasons", lambda plant: ())
+
+    message = compose_event_mail(OutboundMail.objects.get(kind=OutboundMailKind.PLANT_APPROVED))
+
+    assert isinstance(message, EmailMultiAlternatives)
+    assert "There is nothing for you to do." in message.body
+    assert "switched on for the person who added the plant" in message.body
 
 
 @pytest.mark.parametrize("creator_left", [False, True])

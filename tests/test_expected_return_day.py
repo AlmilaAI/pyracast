@@ -332,11 +332,13 @@ def test_expected_return_day_validation_entry_paths_and_db_checks(
     assert exc_info.value.field == "expected_return_on"
 
     # Accepts future expected_return_on via direct create, and past (> first_day) via direct edit.
+    set_clock(monkeypatch, local_dt(day_d - timedelta(days=1), 10, 0))
     created = admin_client.post(
         outages_url(system, plant),
         partial_payload(first_day, expected_return_on="2026-12-16"),
         content_type="application/json",
     )
+    set_clock(monkeypatch, local_dt(day_d, 10, 0))
     assert created.status_code == 201, created.content
     created_body = created.json()
     assert created_body["expected_return_on"] == "2026-12-16"
@@ -409,7 +411,8 @@ def test_expected_return_day_validation_entry_paths_and_db_checks(
         IncidentChange.objects.filter(request_id=req_id).update(ends_at=midnight(day_d))
     assert isinstance(cr_err.value.__cause__, CheckViolation)
 
-    # Approve on 18 Dec (after 16 Dec passed): succeeds and immediately asks expected_return.
+    # Approve on 18 Dec (after 16 Dec passed): succeeds, rests on the day of recording, and asks
+    # expected_return the next day.
     set_clock(monkeypatch, local_dt(date(2026, 12, 18), 9, 0))
     detail = request_detail(Member(system.member), system.tenant.pk, req_id)
     assert detail["incident"]["values"]["expected_return_on"] == date(2026, 12, 16)
@@ -422,7 +425,13 @@ def test_expected_return_day_validation_entry_paths_and_db_checks(
     approved_rows = admin_client.get(outages_url(system, plant)).json()["results"]
     proposed_row = next(r for r in approved_rows if r["title"] == "Proposed station fault")
     assert proposed_row["expected_return_on"] == "2026-12-16"
-    assert proposed_row["open_loss_question"] == "expected_return"
+    assert proposed_row["open_loss_question"] is None
+    assert proposed_row["open_loss_next_ask_on"] == "2026-12-19"
+    set_clock(monkeypatch, local_dt(date(2026, 12, 19), 9, 0))
+    next_day_rows = admin_client.get(outages_url(system, plant)).json()["results"]
+    proposed_next = next(r for r in next_day_rows if r["title"] == "Proposed station fault")
+    assert proposed_next["expected_return_on"] == "2026-12-16"
+    assert proposed_next["open_loss_question"] == "expected_return"
 
 
 def test_create_idempotency_replay_and_finish_clear_expected_return_on(
@@ -797,6 +806,7 @@ def test_expected_return_lifecycle_not_yet_carry_forward_and_stale_guards(
 
     # Setting a past/today expected_return_on (2026-12-15) after a 16 Dec Still so (on a loss with
     # no consumed day) wakes expected_return immediately instead of being swallowed.
+    set_clock(monkeypatch, local_dt(date(2026, 12, 15), 12, 0))
     plain_loss = save_incident(
         *scope,
         kind="inverter",
@@ -808,6 +818,7 @@ def test_expected_return_lifecycle_not_yet_carry_forward_and_stale_guards(
         stations_out=[3],
         available_dc_mw=None,
     )
+    set_clock(monkeypatch, local_dt(date(2026, 12, 16), 12, 0))
     record_open_loss_answer(
         *scope,
         incident_id=plain_loss.pk,
@@ -1759,12 +1770,13 @@ def test_the_page_names_who_recorded_an_open_loss_and_its_last_confirmation(
     User.objects.filter(pk=system.member.pk).update(first_name="Ay\u015fe", last_name="Kaya")
     client = Client()
     client.force_login(system.member)
-    set_clock(monkeypatch, local_dt(date(2026, 12, 14), 10, 0))
+    set_clock(monkeypatch, local_dt(date(2026, 12, 13), 10, 0))
     recorded = client.post(
         outages_url(system, plant),
         partial_payload(date(2026, 12, 7)),
         content_type="application/json",
     ).json()
+    set_clock(monkeypatch, local_dt(date(2026, 12, 14), 10, 0))
 
     def shown() -> tuple[str | None, str | None]:
         row = client.get(outages_url(system, plant)).json()["results"][0]

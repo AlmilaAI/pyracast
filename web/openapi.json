@@ -9100,13 +9100,17 @@
                     },
                     "all_day_reaches": {
                         "type": "boolean"
+                    },
+                    "misses_open_hours": {
+                        "type": "boolean"
                     }
                 },
                 "required": [
                     "all_day_reaches",
                     "email",
                     "files_plan",
-                    "leaves_at"
+                    "leaves_at",
+                    "misses_open_hours"
                 ]
             },
             "ChangeRequestKindEnum": {
@@ -10898,6 +10902,13 @@
                         "nullable": true,
                         "readOnly": true
                     },
+                    "open_loss_stations_back": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "readOnly": true
+                    },
                     "dbp_notice": {
                         "allOf": [
                             {
@@ -10923,6 +10934,7 @@
                     "open_loss_next_ask_on",
                     "open_loss_question",
                     "open_loss_recorded_by",
+                    "open_loss_stations_back",
                     "pending_request_id",
                     "pending_return_request_id",
                     "planned",
@@ -12606,6 +12618,19 @@
                 ],
                 "type": "string",
                 "description": "* `south` - South\n* `south_east` - South-east\n* `south_west` - South-west\n* `east` - East\n* `west` - West\n* `north_east` - North-east\n* `north_west` - North-west\n* `north` - North\n* `east_west` - East and west (both)\n* `several_directions` - Several directions\n* `not_sure` - Not sure"
+            },
+            "PanelDirectionOutput": {
+                "type": "object",
+                "properties": {
+                    "direction": {
+                        "$ref": "#/components/schemas/PanelDirectionEnum"
+                    },
+                    "azimuth": {
+                        "type": "number",
+                        "format": "double"
+                    }
+                },
+                "required": ["azimuth", "direction"]
             },
             "PerformanceDay": {
                 "type": "object",
@@ -15606,6 +15631,12 @@
                     "measurement_basis_source": {
                         "$ref": "#/components/schemas/ValueSourceEnum"
                     },
+                    "directions": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/PanelDirectionOutput"
+                        }
+                    },
                     "arrays": {
                         "type": "array",
                         "items": {
@@ -15627,6 +15658,11 @@
                                 "$ref": "#/components/schemas/NullEnum"
                             }
                         ]
+                    },
+                    "assumed_inverter_capacity_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
                     },
                     "export_limit_mw": {
                         "type": "number",
@@ -15682,6 +15718,8 @@
                 },
                 "required": [
                     "arrays",
+                    "assumed_inverter_capacity_mw",
+                    "directions",
                     "export_limit_mw",
                     "forecast_reasons",
                     "grid_level",
@@ -17247,6 +17285,13 @@
                         "nullable": true,
                         "readOnly": true
                     },
+                    "open_loss_stations_back": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "readOnly": true
+                    },
                     "dbp_notice": {
                         "allOf": [
                             {
@@ -17299,6 +17344,7 @@
                     "open_loss_next_ask_on",
                     "open_loss_question",
                     "open_loss_recorded_by",
+                    "open_loss_stations_back",
                     "pending_request_id",
                     "pending_return_request_id",
                     "planned",

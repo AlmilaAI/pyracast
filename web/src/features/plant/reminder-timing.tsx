@@ -4,6 +4,7 @@ import { ChoiceCards } from "@/features/portfolio/choice-cards";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { Select } from "@/ui/form";
+import { usePlantUnits } from "@/ui/plant-units";
 import type { Form } from "./reminder-body";
 import { updatesFollow, type Answer, type Draft } from "./reminder-draft";
 
@@ -50,6 +51,7 @@ export function ReminderTiming({
 }) {
     const t = useTranslations("Reminders");
     const format = useFormat();
+    const sells = usePlantUnits().regime !== "unlicensed";
     const next = answer.next_send_at;
     const today =
         !!next && plantDay(timezone, 0, new Date(next)) === plantDay(timezone);
@@ -85,7 +87,9 @@ export function ReminderTiming({
                 ))}
             </Select>
             {answer.files_plan && form.sendTime >= OFFERS_NEAR && (
-                <p className="fine">{t("marketDeadlines")}</p>
+                <p className="fine">
+                    {t(sells ? "marketDeadlines" : "planDeadline")}
+                </p>
             )}
             {timezone === MARKET_ZONE && (
                 <ChoiceCards
@@ -107,7 +111,8 @@ export function ReminderTiming({
                                   {
                                       value: "day" as const,
                                       label: t("updates.day"),
-                                      description: noMore("day"),
+                                      description:
+                                          noMore("day") ?? t("dayChanges"),
                                   },
                               ]
                             : []),

@@ -210,6 +210,7 @@ export function ForecastUpdatingReceipt({
                                     : "updateIfLarge",
                               { time: followUp.leaves_at ?? "" },
                           )}
+                    {followUp.misses_open_hours && <> {t("missesOpenHours")}</>}
                     {followUp.all_day_reaches && (
                         <>
                             {" "}

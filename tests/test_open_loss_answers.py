@@ -139,8 +139,9 @@ def test_admin_still_so_persists_rests_seven_plant_days_returns_on_day_eight_and
     system = make_system(approved=True)
     plant = make_plant(system, tz=ISTANBUL)
     day_d = date(2026, 12, 14)
-    set_clock(monkeypatch, local_dt(day_d, 10, 0, ISTANBUL))
+    set_clock(monkeypatch, local_dt(day_d - timedelta(days=1), 10, 0, ISTANBUL))
     incident = create_partial(system, plant, date(2026, 12, 7))
+    set_clock(monkeypatch, local_dt(day_d, 10, 0, ISTANBUL))
 
     client = Client()
     client.force_login(system.member)
@@ -213,10 +214,11 @@ def test_admin_still_so_persists_rests_seven_plant_days_returns_on_day_eight_and
     ):
         dst_system = make_system(approved=True, label=label)
         dst_plant = make_plant(dst_system, tz=BERLIN)
-        set_clock(monkeypatch, local_dt(answer_day, 9, 0, BERLIN))
+        set_clock(monkeypatch, local_dt(answer_day - timedelta(days=1), 9, 0, BERLIN))
         dst_incident = create_partial(
             dst_system, dst_plant, answer_day - timedelta(days=2), tz=BERLIN
         )
+        set_clock(monkeypatch, local_dt(answer_day, 9, 0, BERLIN))
         dst_client = Client()
         dst_client.force_login(dst_system.member)
         res = dst_client.post(
@@ -242,8 +244,9 @@ def test_concurrent_admins_edits_delayed_retries_and_role_boundaries(
     system = make_system(approved=True)
     plant = make_plant(system, tz=ISTANBUL)
     day_d = date(2026, 12, 14)
-    set_clock(monkeypatch, local_dt(day_d, 10, 0, ISTANBUL))
+    set_clock(monkeypatch, local_dt(day_d - timedelta(days=1), 10, 0, ISTANBUL))
     incident = create_partial(system, plant, date(2026, 12, 7))
+    set_clock(monkeypatch, local_dt(day_d, 10, 0, ISTANBUL))
 
     # (a) Concurrent workspace admin and editing support visit
     support_client, visit = operator_in_visit(system.tenant)
@@ -314,7 +317,9 @@ def test_concurrent_admins_edits_delayed_retries_and_role_boundaries(
     assert delayed.json()["current"]["open_loss_question"] == "still_so"
 
     # (b) Concurrent PUT loss-state edit vs still-open/
+    set_clock(monkeypatch, local_dt(date(2026, 12, 20), 10, 0, ISTANBUL))
     incident2 = create_partial(system, plant, date(2026, 12, 8), available_dc_mw=120.0)
+    set_clock(monkeypatch, local_dt(date(2026, 12, 21), 10, 0, ISTANBUL))
     barrier2 = Barrier(2)
 
     def do_edit() -> tuple[str, int, dict[str, Any]]:
@@ -375,7 +380,12 @@ def test_concurrent_admins_edits_delayed_retries_and_role_boundaries(
         latest_row = admin_client.get(outages_url(system, plant)).json()["results"]
         row2 = next(item for item in latest_row if item["id"] == incident2.pk)
         assert row2["revision"] == 2
-        assert row2["open_loss_question"] == "still_so"
+        assert row2["open_loss_question"] is None
+        assert row2["open_loss_next_ask_on"] == "2026-12-22"
+        set_clock(monkeypatch, local_dt(date(2026, 12, 22), 10, 0, ISTANBUL))
+        latest_next = admin_client.get(outages_url(system, plant)).json()["results"]
+        row2_next = next(item for item in latest_next if item["id"] == incident2.pk)
+        assert row2_next["open_loss_question"] == "still_so"
 
     # Deterministic stale expected_revision -> 409 with rev 2 current
     stale_rev = admin_client.post(
@@ -480,7 +490,7 @@ def test_lifecycle_transitions_preserve_or_clear_hold(
     system = case.system
     plant = case.plant
     day_d = date(2026, 12, 14)
-    set_clock(monkeypatch, local_dt(day_d, 10, 0, ISTANBUL))
+    set_clock(monkeypatch, local_dt(day_d - timedelta(days=1), 10, 0, ISTANBUL))
     enrol_capacity(
         plant,
         system.admin,
@@ -490,6 +500,7 @@ def test_lifecycle_transitions_preserve_or_clear_hold(
     incident = create_partial(
         system, plant, date(2026, 12, 7), effect="stations_out", stations_out=[2]
     )
+    set_clock(monkeypatch, local_dt(day_d, 10, 0, ISTANBUL))
     client = Client()
     client.force_login(system.member)
 
@@ -660,7 +671,7 @@ def test_lifecycle_transitions_preserve_or_clear_hold(
     assert res.status_code == 200
     assert res.json()["open_loss_question"] is None
 
-    # Change stations_out -> asks immediately; revert back to [2] -> still asks!
+    # Change stations_out -> breaks 7-day hold (asks next day); revert back to [2] -> still broken!
     save_incident(
         Member(system.member),
         system.tenant.pk,
@@ -677,6 +688,10 @@ def test_lifecycle_transitions_preserve_or_clear_hold(
         stations_out=[2, 3],
         available_dc_mw=None,
     )
+    row = client.get(outages_url(system, plant)).json()["results"][0]
+    assert row["open_loss_question"] is None
+    assert row["open_loss_next_ask_on"] == "2026-12-31"
+    set_clock(monkeypatch, local_dt(date(2026, 12, 31), 10, 0, ISTANBUL))
     row = client.get(outages_url(system, plant)).json()["results"][0]
     assert row["open_loss_question"] == "still_so"
     save_incident(
@@ -696,9 +711,13 @@ def test_lifecycle_transitions_preserve_or_clear_hold(
         available_dc_mw=None,
     )
     row = client.get(outages_url(system, plant)).json()["results"][0]
+    assert row["open_loss_question"] is None
+    assert row["open_loss_next_ask_on"] == "2027-01-01"
+    set_clock(monkeypatch, local_dt(date(2027, 1, 1), 10, 0, ISTANBUL))
+    row = client.get(outages_url(system, plant)).json()["results"][0]
     assert row["open_loss_question"] == "still_so"
 
-    # Resolve then reopen -> asks immediately
+    # Resolve then reopen -> breaks 7-day hold (asks next day)
     res = client.post(
         still_open_url(system, plant, incident.pk),
         {"expected_revision": 5, "question": "still_so", "previous_answer_id": None},
@@ -731,9 +750,13 @@ def test_lifecycle_transitions_preserve_or_clear_hold(
         available_dc_mw=None,
     )
     row = client.get(outages_url(system, plant)).json()["results"][0]
+    assert row["open_loss_question"] is None
+    assert row["open_loss_next_ask_on"] == "2027-01-02"
+    set_clock(monkeypatch, local_dt(date(2027, 1, 2), 10, 0, ISTANBUL))
+    row = client.get(outages_url(system, plant)).json()["results"][0]
     assert row["open_loss_question"] == "still_so"
 
-    # Answer rev 7, then change effect to reduced_capacity -> asks immediately;
+    # Answer rev 7, then change effect to reduced_capacity -> breaks hold (asks next day);
     # then answer and change available_dc_mw, then starts_at, then cancel
     assert (
         client.post(
@@ -759,6 +782,10 @@ def test_lifecycle_transitions_preserve_or_clear_hold(
         stations_out=[],
         available_dc_mw=122.0,
     )
+    row = client.get(outages_url(system, plant)).json()["results"][0]
+    assert row["open_loss_question"] is None
+    assert row["open_loss_next_ask_on"] == "2027-01-03"
+    set_clock(monkeypatch, local_dt(date(2027, 1, 3), 10, 0, ISTANBUL))
     assert (
         client.get(outages_url(system, plant)).json()["results"][0]["open_loss_question"]
         == "still_so"
@@ -787,6 +814,10 @@ def test_lifecycle_transitions_preserve_or_clear_hold(
         stations_out=[],
         available_dc_mw=118.0,
     )
+    row = client.get(outages_url(system, plant)).json()["results"][0]
+    assert row["open_loss_question"] is None
+    assert row["open_loss_next_ask_on"] == "2027-01-04"
+    set_clock(monkeypatch, local_dt(date(2027, 1, 4), 10, 0, ISTANBUL))
     assert (
         client.get(outages_url(system, plant)).json()["results"][0]["open_loss_question"]
         == "still_so"
@@ -815,6 +846,10 @@ def test_lifecycle_transitions_preserve_or_clear_hold(
         stations_out=[],
         available_dc_mw=118.0,
     )
+    row = client.get(outages_url(system, plant)).json()["results"][0]
+    assert row["open_loss_question"] is None
+    assert row["open_loss_next_ask_on"] == "2027-01-05"
+    set_clock(monkeypatch, local_dt(date(2027, 1, 5), 10, 0, ISTANBUL))
     assert (
         client.get(outages_url(system, plant)).json()["results"][0]["open_loss_question"]
         == "still_so"
@@ -850,7 +885,7 @@ def test_answering_still_so_writes_no_revision_and_leaves_forecasts_unchanged(
     # dated_facts_in_service, assumed_state_for_issue and incident_scenario are identical
     read = series_reads
     at = NOW
-    set_clock(monkeypatch, at)
+    set_clock(monkeypatch, at - timedelta(days=1))
     enrol_capacity(
         read.plant,
         read.system.admin,
@@ -858,6 +893,7 @@ def test_answering_still_so_writes_no_revision_and_leaves_forecasts_unchanged(
         (Row(1, HISTORY_FROM, 100, 130.48, 28),),
     )
     loss_inc = create_partial(read.system, read.plant, NOW.date() - timedelta(days=1))
+    set_clock(monkeypatch, at)
     issue = read.issue(1, issued_at=at)
     evidence_before = select_incidents(
         read.plant.pk, at - timedelta(days=2), at + timedelta(days=2), at
@@ -994,8 +1030,9 @@ def test_still_open_response_and_list_rows_stay_on_their_own_revision(
     system = make_system(approved=True)
     plant = make_plant(system, tz=ISTANBUL)
     now = local_dt(date(2026, 12, 14), 10, 0, ISTANBUL)
-    set_clock(monkeypatch, now)
+    set_clock(monkeypatch, now - timedelta(days=1))
     incident = create_partial(system, plant, date(2026, 12, 8), available_dc_mw=120.0)
+    set_clock(monkeypatch, now)
     rev1_snapshot = PlantIncident.objects.get(pk=incident.pk)
 
     answered = Event()
@@ -1062,9 +1099,17 @@ def test_still_open_response_and_list_rows_stay_on_their_own_revision(
     live = next(item for item in live_rows if item["id"] == incident.pk)
     assert live["revision"] == 2
     assert live["available_dc_mw"] == 115.0
-    assert live["open_loss_question"] == "still_so"
-    assert live["open_loss_next_ask_on"] is None
+    assert live["open_loss_question"] is None
+    assert live["open_loss_next_ask_on"] == "2026-12-15"
     assert live["open_loss_answer_id"] is None
+    set_clock(monkeypatch, now + timedelta(days=1))
+    next_day = next(
+        item
+        for item in admin_client.get(outages_url(system, plant)).json()["results"]
+        if item["id"] == incident.pk
+    )
+    assert next_day["open_loss_question"] == "still_so"
+    set_clock(monkeypatch, now)
 
     # List and conflict serialization also bound evaluation to the supplied row's revision.
     rev1_states = open_loss_states_for_incidents(plant, [rev1_snapshot], now)

@@ -1393,6 +1393,7 @@ export interface components {
             leaves_at: string | null;
             files_plan: boolean;
             all_day_reaches: boolean;
+            misses_open_hours: boolean;
         };
         /**
          * @description * `production` - Production
@@ -2264,6 +2265,7 @@ export interface components {
             readonly open_loss_recorded_by: string | null;
             /** Format: date */
             readonly open_loss_confirmed_on: string | null;
+            readonly open_loss_stations_back: number[];
             dbp_notice?: components["schemas"]["DbpNoticeOutput"] | null;
         };
         IncidentOutput: {
@@ -3022,6 +3024,11 @@ export interface components {
             | "east_west"
             | "several_directions"
             | "not_sure";
+        PanelDirectionOutput: {
+            direction: components["schemas"]["PanelDirectionEnum"];
+            /** Format: double */
+            azimuth: number;
+        };
         PerformanceDay: {
             /** Format: date */
             date: string;
@@ -4094,6 +4101,7 @@ export interface components {
             timezone: string;
             measurement_basis: components["schemas"]["MeasurementBasisEnum"];
             measurement_basis_source: components["schemas"]["ValueSourceEnum"];
+            directions: components["schemas"]["PanelDirectionOutput"][];
             arrays: components["schemas"]["CapacityArrayOutput"][];
             /** Format: double */
             inverter_capacity_mw: number | null;
@@ -4103,6 +4111,8 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
+            /** Format: double */
+            assumed_inverter_capacity_mw: number | null;
             /** Format: double */
             export_limit_mw: number | null;
             seller: components["schemas"]["SellerKindEnum"];
@@ -4709,6 +4719,7 @@ export interface components {
             readonly open_loss_recorded_by: string | null;
             /** Format: date */
             readonly open_loss_confirmed_on: string | null;
+            readonly open_loss_stations_back: number[];
             dbp_notice?: components["schemas"]["DbpNoticeOutput"] | null;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;

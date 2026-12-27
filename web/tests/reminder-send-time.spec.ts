@@ -3,9 +3,12 @@ import { plantPath } from "./support/forecast-series";
 import { expect, test, type Page } from "./support/test";
 import {
     paged,
+    plant,
+    region,
     reminderApi,
     sessionIdentity,
     tenantRow,
+    unlicensed800KwUnits,
 } from "./support/workspace";
 
 test.use({ locale: "en-US" });
@@ -19,8 +22,13 @@ const labels = {
         none: "Do not send again",
         untilPlan: "Send again until the plan is due (15:30)",
         untilTime: "Send again until 15:30",
-        allDay: "Send again throughout the day (intraday market, until 20:00)",
+        allDay: "Send again until 20:00, also for today's remaining hours",
         deadlines: "Bids close at 12:30, the plan at 15:30.",
+        dayChanges:
+            "In the afternoon, mostly your outage and capacity records change the forecast.",
+        planCloses: "The plan closes at 15:30.",
+        planFiler:
+            "If someone else prepares the bids or the plan, add their address too.",
         noMore: "Nothing is sent again after the time you chose.",
         now: "This time has passed today; today's email leaves when you save.",
         save: "Save",
@@ -40,8 +48,13 @@ const labels = {
         none: "Tekrar gönderilmesin",
         untilPlan: "KGÜP saatine kadar tekrar gönderilsin (15:30)",
         untilTime: "15:30'a kadar tekrar gönderilsin",
-        allDay: "Gün boyunca tekrar gönderilsin (gün içi piyasa, 20:00'ye kadar)",
+        allDay: "20:00'ye kadar tekrar gönderilsin, bugünün kalan saatleri için de",
         deadlines: "Teklifler 12:30'da, KGÜP 15:30'da kapanır.",
+        dayChanges:
+            "Öğleden sonra tahmini çoğunlukla kesinti ve kapasite kayıtlarınız değiştirir.",
+        planCloses: "KGÜP 15:30'da kapanır.",
+        planFiler:
+            "Teklifi veya KGÜP'ü başkası hazırlıyorsa onun adresini de ekleyin.",
         noMore: "Seçtiğiniz saatten sonra tekrar gönderilmez.",
         now: "Bu saat bugün geçti; bugünkü e-posta kaydedince gider.",
         save: "Kaydet",
@@ -179,7 +192,9 @@ for (const language of ["en", "tr"] as const) {
         await time.selectOption("16:00");
 
         await expect(page.getByText(words.noMore)).toHaveCount(1);
-        await expect(day).toHaveAccessibleName(words.allDay);
+        await expect(day).toHaveAccessibleName(
+            `${words.allDay} ${words.dayChanges}`,
+        );
         await noOverflow(page);
         expect(await accessibilityViolations(page)).toEqual([]);
         const saved = page.waitForRequest(
@@ -197,6 +212,50 @@ for (const language of ["en", "tr"] as const) {
         await expect(day).toBeChecked();
         await time.selectOption("20:00");
         await expect(page.getByText(words.noMore)).toHaveCount(2);
+    });
+
+    test(`a plant that cannot sell reads the plan's hour alone in ${language}`, async ({
+        page,
+    }) => {
+        const { account } = await reminderApi(page, {
+            enabled: true,
+            sendTime: "14:00",
+        });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        await page.route("**/api/tenants/1/sites/", (route) =>
+            route.fulfill({
+                json: paged([
+                    {
+                        ...region,
+                        plant: {
+                            ...plant,
+                            display_units: unlicensed800KwUnits,
+                        },
+                        reminder: null,
+                    },
+                ]),
+            }),
+        );
+        await page.goto(`${plantPath}/settings/?view=reminders`);
+        await expect(page.getByText(words.planCloses)).toBeVisible();
+        await expect(page.getByText(words.deadlines)).toHaveCount(0);
+    });
+
+    test(`the settings ask for whoever files the plan until a second person gets the email in ${language}`, async ({
+        page,
+    }) => {
+        const { account } = await reminderApi(page, { enabled: true });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language },
+            }),
+        );
+        await page.goto(`${plantPath}/settings/?view=reminders`);
+        await expect(page.getByText(words.planFiler)).toBeVisible();
     });
 
     for (const [updates, offered] of [
