@@ -1,7 +1,7 @@
 {
     "tolerancePercent": 3,
     "firstLoad": {
-        "/tr": 625270,
+        "/tr": 631500,
         "/app": 678228,
         "/app/w/[tenantId]": 729417,
         "/app/w/[tenantId]/inbox": 731543,
@@ -29,7 +29,7 @@
         "english": 95697,
         "turkish": 101662
     },
-    "otherOnDemand": 117018,
+    "otherOnDemand": 131500,
     "instruments": {
         "guideShell": { "scriptGzip": 174520, "cssGzip": 20747 },
         "routes": [

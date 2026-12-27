@@ -10,7 +10,7 @@
     text-underline-offset: 3px;
 }
 .stage [data-stale="true"],
-.sum[data-stale="true"] :is(strong, output, p + div),
+.sum[data-stale="true"] :is(p > strong, output, p + div),
 .plants[data-stale="true"] {
     opacity: 0.75;
 }
@@ -290,7 +290,6 @@ button.column {
 }
 .free {
     background: var(--green-139);
-    mix-blend-mode: normal;
     opacity: 0;
     transform: translateY(calc(var(--plan) * 1% - 50%))
         scaleY(calc(var(--free) / 100));

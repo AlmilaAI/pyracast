@@ -125,9 +125,10 @@ function Until({ day, ruleData: { rules } }: InstrumentProps) {
     );
 }
 
+// Server parts, so that the whole rule book is not sent to the browser.
 export const kupstParts = {
-    "nasil-hesaplanir": Sum,
-    oranlar: Plants,
+    "nasil-hesaplanir": () => <Sum />,
+    oranlar: () => <Plants />,
     "iki-kalem": TwoCharges,
     "hangi-plan": Until,
 };
