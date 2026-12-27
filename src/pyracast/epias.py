@@ -548,15 +548,19 @@ def _day_query(target_date: date) -> dict[str, object]:
     }
 
 
-def _kgup_hour(
-    row: dict[str, object], target_date: date, organization_id: int, uevcb_id: int
-) -> OfficialKgupHour | None:
+def _check_plan_owner(row: dict[str, object], organization_id: int, uevcb_id: int) -> None:
     if any(
         _schedule_id(row[key]) != expected
         for key, expected in (("organizationId", organization_id), ("uevcbId", uevcb_id))
         if key in row
     ):
         raise EpiasError("epias_schedule_identity_mismatch")
+
+
+def _kgup_hour(
+    row: dict[str, object], target_date: date, organization_id: int, uevcb_id: int
+) -> OfficialKgupHour | None:
+    _check_plan_owner(row, organization_id, uevcb_id)
     try:
         stamp = datetime.fromisoformat(_text(row.get("date")))
     except ValueError:
@@ -1020,12 +1024,15 @@ class EpiasClient:
         )
         by_day: dict[date, list[object]] = {}
         with _answer(EpiasCall.PLAN):
-            items = _catalog_rows(payload)
-            if len(items) > _hours_between(start, end):
+            for item in _catalog_rows(payload):
+                row = _object(item)
+                _check_plan_owner(row, organization_id, uevcb_id)
+                day = _hour_start(row.get("date"), first, last).date()
+                by_day.setdefault(day, []).append(row)
+            if any(
+                len(rows) > _hours_between(*kgup_day_bounds(day)) for day, rows in by_day.items()
+            ):
                 raise EpiasError("invalid_epias_pagination")
-            for item in items:
-                day = _hour_start(_object(item).get("date"), first, last).date()
-                by_day.setdefault(day, []).append(item)
         digest = publication_digest(payload)
         days = {}
         for day, rows in by_day.items():

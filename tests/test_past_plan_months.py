@@ -236,13 +236,30 @@ def _repeated_hour(rows: list[dict[str, object]]) -> list[dict[str, object]]:
     return [rows[0], *rows[:-1]]
 
 
+def _empty_repeat_for_a_lost_hour(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    return [rows[-30] | {"toplam": None, "gunes": None}, *rows[1:]]
+
+
+def _another_unit_behind_other_power(rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    return [rows[0] | {"ruzgar": 1}, rows[1] | {"uevcbId": UNIT + 1}, *rows[2:]]
+
+
 def _no_list(_rows: object) -> None:
     return None
 
 
 @pytest.mark.parametrize(
     "answer",
-    [_another_unit, _first_page, _plausible_but_wrong, _twice, _repeated_hour, _no_list],
+    [
+        _another_unit,
+        _another_unit_behind_other_power,
+        _first_page,
+        _plausible_but_wrong,
+        _twice,
+        _repeated_hour,
+        _empty_repeat_for_a_lost_hour,
+        _no_list,
+    ],
 )
 def test_a_month_that_does_not_repeat_the_held_day_stores_nothing(
     source: Source,
@@ -402,16 +419,49 @@ def test_a_long_piece_hands_the_worker_back(
     assert set(_stored(mapping)) == set(MONTH[-3:])
 
 
-def test_a_day_that_failed_before_is_settled_by_its_own_answer(
+def test_a_day_that_failed_before_is_asked_alone_in_a_piece_of_its_own(
     source: Source, mapping: OfficialScheduleMapping
 ) -> None:
-    OfficialScheduleJob.objects.filter(target_date=MONTH[-2]).update(attempts=1)
+    failed = OfficialScheduleJob.objects.get(target_date=MONTH[-2])
+    OfficialScheduleJob.objects.filter(pk=failed.pk).update(attempts=1)
     _collect(mapping)
-    assert source.plans[:3] == [
-        (YESTERDAY, YESTERDAY),
-        (MONTH[-2], MONTH[-2]),
-        (FIRST, YESTERDAY),
-    ]
+    assert _stored(mapping) == _published(*(day for day in MONTH if day != failed.target_date))
+    source.asked.clear()
+    deliver_official_schedule(failed.pk, now=NOW)
+    assert source.plans == [(failed.target_date, failed.target_date)]
+
+
+def test_a_day_that_contradicts_the_month_meanwhile_ends_its_use(
+    source: Source, mapping: OfficialScheduleMapping
+) -> None:
+    def corrected(route: str, day: date) -> None:
+        if (route, day) == ("organization-list", MONTH[3]):
+            edition = OfficialEdition.objects.get(product="plan", target_date=MONTH[5])
+            edition.pk, edition.edition_number, edition.payload = (
+                None,
+                2,
+                [[stamp, "0.010000"] for stamp, _ in edition.payload],
+            )
+            edition.save(force_insert=True)
+
+    source.before = corrected
+    _collect(mapping)
+    alone = [first for first, last in source.plans if first == last]
+    assert alone == [YESTERDAY, *reversed(MONTH[:4])]
+    assert len(source.ranges) == 1
+
+
+def test_a_day_corrected_to_another_owner_does_not_vouch_for_the_first_one(
+    source: Source, mapping: OfficialScheduleMapping
+) -> None:
+    OfficialScheduleJob.objects.filter(target_date__lt=YESTERDAY).update(available_at=NOW + LEASE)
+    _collect(mapping)
+    edition = OfficialEdition.objects.get(product="plan")
+    edition.pk, edition.edition_number, edition.organization_id = None, 2, SUCCESSOR
+    edition.save(force_insert=True)
+    source.asked.clear()
+    _collect(mapping, NOW + LEASE)
+    assert source.plans[:2] == [(MONTH[-2], MONTH[-2]), (FIRST, YESTERDAY)]
 
 
 def test_an_answer_that_changed_ends_the_piece_after_one_day(

@@ -38,73 +38,72 @@ class PlanMonths:
         deadline: float | None,
     ) -> OfficialKgupDay | None:
         first = day.replace(day=1)
+        last = min((first + timedelta(days=31)).replace(day=1), today) - timedelta(days=1)
+        held = _held_plans(resource, identity, first, last)
+        if day > last or not any(
+            Decimal(energy) for payload in held.values() for _, energy in payload
+        ):
+            return None
         key = identity, first
         if key not in self._read:
-            following = (first + timedelta(days=31)).replace(day=1)
-            last = min(following, today) - timedelta(days=1)
-            held = _held_plans(resource, identity, first, last)
-            if day > last or not any(
-                Decimal(energy) for payload in held.values() for _, energy in payload
-            ):
-                return None
-            self._read[key] = _confirmed_month(
-                provider, resource, identity, held, first, last, deadline
+            self._read[key] = _month(provider, identity, first, last, deadline)
+        days = self._read[key]
+        # Asked of every day: one collected alone meanwhile can contradict the month.
+        different = [
+            held_day
+            for held_day, payload in held.items()
+            if days and _payload(days.get(held_day), identity) != payload
+        ]
+        if different:
+            logger.warning(
+                "official_schedule_month_differs resource=%s month=%s days=%s",
+                resource.pk,
+                first,
+                ",".join(map(str, different)),
             )
-        return self._read[key].get(day)
+            days = self._read[key] = {}
+        return days.get(day)
 
 
 def _held_plans(
     resource: OfficialResource, identity: UnitIdentity, first: date, last: date
 ) -> dict[date, list[Any]]:
-    return dict(
+    newest = (
         OfficialEdition.objects.filter(
-            resource=resource,
-            product="plan",
-            target_date__range=(first, last),
-            organization_id=identity.organization_id,
-            uevcb_id=identity.uevcb_id,
+            resource=resource, product="plan", target_date__range=(first, last)
         )
         .order_by("target_date", "-edition_number")
         .distinct("target_date")
-        .values_list("target_date", "payload")
     )
+    return {
+        edition.target_date: edition.payload
+        for edition in newest
+        if (edition.organization_id, edition.uevcb_id)
+        == (identity.organization_id, identity.uevcb_id)
+    }
 
 
-def _confirmed_month(
+def _month(
     provider: EpiasClient,
-    resource: OfficialResource,
     identity: UnitIdentity,
-    held: dict[date, list[Any]],
     first: date,
     last: date,
     deadline: float | None,
 ) -> PlanDays:
     try:
-        days = provider.first_kgup_days(
+        return provider.first_kgup_days(
             identity.organization_id, identity.uevcb_id, first, last, deadline=deadline
         )
     except EpiasError as error:
         if not _month_unusable(error):
             raise
         logger.warning(
-            "official_schedule_month_unusable resource=%s month=%s error=%s",
-            resource.pk,
+            "official_schedule_month_unusable unit=%s month=%s error=%s",
+            identity.uevcb_id,
             first,
             error,
         )
         return {}
-    different = [
-        day for day, payload in held.items() if _payload(days.get(day), identity) != payload
-    ]
-    if different:
-        logger.warning(
-            "official_schedule_month_differs resource=%s month=%s days=%s",
-            resource.pk,
-            first,
-            ",".join(map(str, different)),
-        )
-        return {}
-    return days
 
 
 def _payload(day: OfficialKgupDay | None, identity: UnitIdentity) -> list[Any] | None:

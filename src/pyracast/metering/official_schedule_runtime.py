@@ -428,7 +428,7 @@ def deliver_official_schedule(
 
 
 def _following_day(job_id: int, clock: Clock) -> int | None:
-    """The next earlier open day of the month, while past plans of this plant have the turn.
+    """The next earlier day of the month never asked for, while this plant has the turn.
 
     Live work, the morning and a pause of the account are checked by the claim itself, and a day
     that could not be claimed is still due. A fault of the answer ends the piece, so that a changed
@@ -454,6 +454,9 @@ def _following_day(job_id: int, clock: Clock) -> int | None:
         open_days.filter(
             mapping_id=served.mapping_id,
             target_date__range=(served.target_date.replace(day=1), served.target_date - DAY),
+            # A later try gets the whole time of a piece of its own.
+            attempts=0,
+            automatic_returns=0,
             retry_until__isnull=True,
             recheck_requested_at__isnull=True,
         )
