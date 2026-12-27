@@ -1420,7 +1420,7 @@ def restore(host: Host, name: str) -> None:
         start_support(host)
         require_roles(host)
         purge_queues(host)
-        recreate_database(host)
+        pass  # trial only
         restore_live(host, archive)
         provision(host)
         require_equal_counts(record.counts, table_counts(host), "Archived and restored")
