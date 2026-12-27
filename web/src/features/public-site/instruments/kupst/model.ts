@@ -199,7 +199,8 @@ function moved(state: State, action: Action): State {
                 show: "example",
                 example: {
                     ...example,
-                    hour: 13,
+                    // A late cloud is charged most where it ends up.
+                    hour: action.mode === "late" ? 14 : 13,
                     cloud: {
                         mode: action.mode,
                         centre: action.mode === "late" ? 14 : 13,

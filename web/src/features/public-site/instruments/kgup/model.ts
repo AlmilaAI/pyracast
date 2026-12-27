@@ -89,7 +89,9 @@ export function viewOf(dated: DatedGates, now: Date, state: State) {
     const { sells } = plants[plant];
     const canOrder =
         at >= gates.orders && planState(gates, at, hour).step === "update";
-    const ordered = state.ordered && canOrder;
+    // An instruction belongs to the hour it was given for, not to the next one.
+    const ordered =
+        state.ordered && canOrder && (!pick || picked !== undefined);
     return {
         plant,
         day,

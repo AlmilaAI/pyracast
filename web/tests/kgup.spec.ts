@@ -120,6 +120,11 @@ test("an instruction counts only between its start at 17:00 and the close of the
     expect(hours.filter(({ plan }) => plan).map(({ id }) => id)).toEqual([
         13, 15, 16, 17,
     ]);
+    // The order stays with its hour when the day turns under an open page.
+    expect(
+        read("20:40:00", { ...ordered, pick: { day: "2026-12-31", hour: 13 } })
+            .ordered,
+    ).toBe(false);
 });
 
 test("the advice says who acts and what is left to do", () => {

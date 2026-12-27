@@ -71,7 +71,8 @@ test("the cloud decides which hours cost and nothing is charged when it keeps to
     await expect(caption(page)).toContainText(/223,09\sTL/);
     await expect(form).toContainText("bulut öğleden sonra geldi");
     await expect(column(page, "11")).toHaveAccessibleName(/31,80/);
-    await column(page, "14").click();
+    // The amount follows the cloud to the hour it now costs most.
+    await expect(column(page, "14")).toHaveAttribute("aria-pressed", "true");
     await expect(result(page)).toHaveText(/^144,04\sTL$/);
     await expect(field(page, "Net üretim (MWh)")).toHaveValue("7,4");
     for (let i = 0; i < 25; i++) await cloud(page).press("ArrowLeft");
