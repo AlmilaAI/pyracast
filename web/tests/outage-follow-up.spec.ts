@@ -23,6 +23,7 @@ const nobodyWrites: FollowUp = {
     leaves_at: null,
     files_plan: true,
     all_day_reaches: false,
+    late_for_today: false,
 };
 
 async function openOutages(
@@ -106,7 +107,7 @@ for (const { name, language, update, followUp, lines, link } of [
         followUp: { ...nobodyWrites, all_day_reaches: true },
         lines: [
             "Yarının tahmini bu kesinti yüzünden 0 MWh. Tahmini göster",
-            "Bugün bunun için e-posta beklemeyin; planı giren kişiye siz haber verin. Gün boyunca tekrar gönderimi aç",
+            "Bugün bunun için e-posta beklemeyin; planı giren kişiye siz haber verin. 20:00'ye kadar tekrar gönderimi aç",
         ],
         link: true,
     },
@@ -129,6 +130,22 @@ for (const { name, language, update, followUp, lines, link } of [
         lines: [
             "Tomorrow's forecast is 0 MWh because of this outage. View forecast",
             "Today's email (09:00) will carry the change.",
+        ],
+        link: false,
+    },
+    {
+        name: "the daily email comes too late for some of today's hours",
+        language: "tr",
+        update: false,
+        followUp: {
+            ...nobodyWrites,
+            email: "regular",
+            leaves_at: "09:00",
+            late_for_today: true,
+        },
+        lines: [
+            "Yarının tahmini bu kesinti yüzünden 0 MWh. Tahmini göster",
+            "Değişiklik bugünkü e-postada olacak (09:00). Bugünün saatleri için planı giren kişiye hemen siz haber verin.",
         ],
         link: false,
     },
@@ -259,7 +276,7 @@ test("some stations back from tomorrow: the page says what follows and keeps who
 
     await expect(page.getByRole("main").locator(".notice p")).toHaveText([
         "12 Kasım 2026 tahmini güncelleniyor. Tahmini göster",
-        "Bugün bunun için e-posta beklemeyin; planı giren kişiye siz haber verin. Gün boyunca tekrar gönderimi aç",
+        "Bugün bunun için e-posta beklemeyin; planı giren kişiye siz haber verin. 20:00'ye kadar tekrar gönderimi aç",
     ]);
     await expect(card.getByText("Kaydeden")).toHaveText(
         "Kaydeden: Ayşe Kaya, 9 Kasım 2026 · Son teyit: 11 Kasım 2026",
@@ -323,6 +340,6 @@ test("an approval in the inbox says what follows for that plant", async ({
         page.getByText("planı giren kişiye siz haber verin"),
     ).toBeVisible();
     await expect(
-        page.getByRole("link", { name: "Gün boyunca tekrar gönderimi aç" }),
+        page.getByRole("link", { name: "20:00'ye kadar tekrar gönderimi aç" }),
     ).toHaveAttribute("href", `${plantPath}/settings/`);
 });

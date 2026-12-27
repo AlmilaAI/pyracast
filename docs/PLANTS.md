@@ -1,0 +1,74 @@
+# Solar plants as their people see them
+
+Read before designing a screen, a record or a mail. Hours, duties and the cost of an error: [MARKET.md](MARKET.md). Read 27 December 2026. (?) = common practice, not surveyed.
+
+## What one more MWh earns
+It decides whether the plant stops at a price of zero, and what a forecast is worth to its owner.
+
+| Way of selling | One more MWh earns | Stops at price zero |
+|---|---|---|
+| Market, also after support ends | Day-ahead price (PTF) | Yes, in hours it did not sell |
+| YEKDEM, chosen by 30 November for a whole year, ten years in all | One fixed price: it sells at PTF and pays 0.98 × PTF back [YEK] 4, 5, 18, 23, [7667] | No |
+| YEKA tender | Bid price until an amount of energy; tenders since 2024 first give PTF with a floor for 60 months [YEKA] | No |
+| Private contract | By contract; hourly amounts are notified | If tied to PTF |
+| Through an aggregator | As its own scheme; how they share it is private | As its scheme |
+| Unlicensed, first ten years | Saved purchase, then a set price for the surplus, up to a yearly limit; a zero-export site earns nothing for exports [LÜY] 5, 23, 26 | No |
+| Unlicensed, after ten years | 90 % of the YEK price, never above PTF [11415] | No reason either way |
+
+- A plant paid a fixed price that stands at a price of zero has an instruction or a fault, not a price stop. Where support is on no public record, ask the office: "Piyasa fiyatı sıfırken santrali durdurursanız gelir kaybeder misiniz?"
+- Show the cost of an error as the plant's own only where the plant carries it. Promise an unlicensed owner neither market savings nor that an error is free.
+
+## Who uses the forecast, by when (?)
+| Person | Decides | Needs |
+|---|---|---|
+| Trader or market operations, at the owner or an aggregator | Offers, plan, bilateral notices, intraday trades | 24 hourly MWh well before 12:30, again before 15:30, the rest of today as it changes; to paste or pull |
+| Operations engineer, site manager | What stops when; who is told | An outage entered in a minute that lowers the forecast at once; expected against actual output |
+| Technical manager of the owner | Repairs, contracts, monthly | Output against expectation, in money |
+| Energy manager or maintenance chief of an unlicensed site | Which loads run in tomorrow's sun | Tomorrow's hourly kWh on a phone by mid-afternoon; a plain alert when something is broken |
+
+The person who enters an outage is often not the one who files the plan: name what each must do, and by when.
+
+## Asking for the facts of a plant
+| Fact | Ask | Often unknown |
+|---|---|---|
+| Location | Array centre on a map, not address, gate or substation | - |
+| DC and AC power | Apart, each with its unit and paper (panel list; licence or acceptance). Never a bare "kurulu güç" | Mixed up with each other |
+| Capacity over time | Dated steps from the acceptance minutes, not one number | Often one year is given |
+| Agreement power, export limiter (unlicensed) | kW from the connection agreement; kW setting | Whether a limiter exists |
+| Stations | Count of "trafo köşkü"; "inverter sayısı" may mean hundreds of string inverters | - |
+| Tilt, direction | Per roof face; compass word, or degrees with the convention stated (reports: south 0, west +90) | Often |
+| Tracker | Axis, row pitch in metres | Limit angle, backtracking |
+| Module | Brand, watt class, bifacial | Temperature coefficient |
+| A production file | Settlement meter or inverter portal; whether its hour marks the start or the end, with an example row | Often |
+| Scheme and its dates; aggregator | Look them up first: YEK list, EPİAŞ unit register. A plant missing from the YEK list may be YEKA, and one behind an aggregator may have support | The engineer often |
+| Who carries the error; who changes the plan after 15:30 | In conversation; never price or amount | Often |
+
+- "Not known" is an answer of its own, apart from zero and "no".
+- Do not ask what is on no paper they hold (ground cover ratio, albedo, losses): assume it and show it.
+- Ask only what the kind of plant needs. Commercial facts form a step the engineer can leave to the office.
+- An outage names its cause from a choice and counts stations. It has an expected end, which the fault notice needs.
+
+## Limits and units
+- A licensed plant may not feed more than the AC power of its accepted units [LIC] 30(3); an unlicensed one may not run above its agreement power [LÜY] 22(1). No forecast stands above that.
+- Energy per hour is MWh, kWh for small plants, never mixed with MW.
+- A plant of panels alone produces nothing at night: a night reading of either sign is read as zero, until the plant has storage or another source.
+
+## Words
+| Turkish | English | Meaning |
+|---|---|---|
+| GÖP / GİP | Day-ahead / intraday market | Lots of 0.1 MWh |
+| PTF / SMF | Day-ahead / system marginal price | TL/MWh |
+| KGÜP | Production plan | MWh per hour |
+| EAK | Available capacity | MW, with its reasons |
+| Sapma, KÜPST | Deviation and its charge | Output against the plan |
+| Dengesizlik | Imbalance | Output against what was sold |
+| DSG | Balance group | Nets its members' imbalance |
+| Toplayıcı | Aggregator | Trades and files for the plants of others |
+| Görevli tedarik şirketi | Incumbent supplier | Buys and files for unlicensed plants of its region |
+| YAT / YAL talimatı | Instruction to lower / raise output | From the system operator |
+| Kesinti | Outage | Ambiguous: plant fault, grid outage or instruction |
+
+## Sources
+M = mevzuat.gov.tr consolidated text, by number; RG = resmigazete.gov.tr/eskiler/.
+- [YEK] M 18907. [LÜY] M 31502. [LIC] M 18985. [7667] RG 2018/02/20180206-7.pdf. [11415] RG 2026/06/20260613-3.pdf
+- [YEKA] M 22923, 14(2); tender papers on enerji.gov.tr

@@ -733,6 +733,7 @@ for (const [language, section, question, still, tell] of [
                         leaves_at: null,
                         files_plan: true,
                         all_day_reaches: false,
+                        late_for_today: false,
                     },
                 },
             });

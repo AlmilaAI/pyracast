@@ -472,6 +472,9 @@ function RecipientSection({
             )}
             <fieldset>
                 <legend>{t("otherAddresses")}</legend>
+                {answer.files_plan && answer.recipient_count < 2 && (
+                    <p className="fine">{t("planFiler")}</p>
+                )}
                 {form.rows.map((row, index) => {
                     const id = `${prefix}-${row.id}`;
                     const key = typedIdentity(row.text);

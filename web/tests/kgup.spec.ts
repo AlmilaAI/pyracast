@@ -142,7 +142,17 @@ test("the advice says who acts and what is left to do", () => {
     expect(advice("11:42:00", { plant: "distribution" })).toContain(
         "görevli tedarik",
     );
-    expect(advice("11:42:00", { plant: "transmission" })).toContain("kendiniz");
+    expect(advice("11:42:00", { plant: "transmission" })).toContain(
+        "TEİAŞ'a sorun",
+    );
+    expect(
+        adviceOf(
+            read("15:29:59", {
+                plant: "transmission",
+                pick: { day: "2026-12-28", hour: 13 },
+            }),
+        ),
+    ).toContain("kendiniz");
     expect(advice("12:30:00", { plant: "transmission" })).toBe(
         "Bu saatin planı artık düzeltilemez.",
     );

@@ -19,16 +19,19 @@ from pyracast.plants.regime import RegimeRow, plant_regime
 # and 4(a), Annex row 1), a licensed plant losing 30 MW or more of available capacity must be
 # reported on DBP within one hour. Under the Transparency and Market Abuse Regulation (14 February
 # 2026, no. 33168; amended 23 May 2026, no. 33262), the duty starts on 1 January 2027, changes
-# update without delay (Article 7(1)), and aggregators file for their plants (Article 7(6)).
+# update without delay (Article 7(1)), and aggregators file for their plants (Article 7(6)), which
+# tell them at once. An aggregator counts 50 MW over its portfolio, so a plant's loss of any size
+# concerns it.
 DBP_EFFECTIVE_FROM = date(2027, 1, 1)
 DBP_PLANT_THRESHOLD_MW = 30.0
 
 type Filer = Literal["plant", "aggregator"]
+type Certainty = Literal["required", "possible"]
 
 
 @dataclass(frozen=True, slots=True)
 class DbpNotice:
-    certainty: Literal["required", "possible"]
+    certainty: Certainty
     filer: Filer
     facility: str
     eic: str | None
@@ -39,7 +42,7 @@ class DbpNotice:
 
 @dataclass(frozen=True, slots=True)
 class _Evaluation:
-    certainty: Literal["required", "possible"]
+    certainty: Certainty
     filer: Filer
     day: date
     available_mw: float | None = None
@@ -93,11 +96,14 @@ def _evaluate_moment(
         return _Evaluation("possible", filer, day)
     lost_mw, has_unknown = _power_out_mw(day, capacity, limit, active)
     threshold = DBP_PLANT_THRESHOLD_MW - 1e-6
-    if lost_mw >= threshold:
+    concerns_filer = lost_mw >= threshold or (filer == "aggregator" and lost_mw > 0)
+    if concerns_filer:
         unavailable = round(min(limit, lost_mw), 2)
         available = round(max(0.0, limit - unavailable), 2)
-        return _Evaluation("required" if regime else "possible", filer, day, available, unavailable)
-    return _Evaluation("possible", filer, day) if has_unknown and limit >= threshold else None
+        certainty: Certainty = "required" if regime and lost_mw >= threshold else "possible"
+        return _Evaluation(certainty, filer, day, available, unavailable)
+    could_concern_filer = has_unknown and (filer == "aggregator" or limit >= threshold)
+    return _Evaluation("possible", filer, day) if could_concern_filer else None
 
 
 def _evaluate_outage(

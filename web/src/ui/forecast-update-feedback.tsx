@@ -210,6 +210,7 @@ export function ForecastUpdatingReceipt({
                                     : "updateIfLarge",
                               { time: followUp.leaves_at ?? "" },
                           )}
+                    {followUp.late_for_today && <> {t("lateForToday")}</>}
                     {followUp.all_day_reaches && (
                         <>
                             {" "}

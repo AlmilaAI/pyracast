@@ -66,6 +66,7 @@ class ChangeFollowUpOutput(serializers.Serializer[dict[str, Any]]):
     leaves_at = serializers.TimeField(format="%H:%M", allow_null=True)
     files_plan = serializers.BooleanField()
     all_day_reaches = serializers.BooleanField()
+    late_for_today = serializers.BooleanField()
 
 
 def change_receipts(plant: Plant, impacts: Sequence[ForecastUpdateImpact]) -> dict[str, Any]:

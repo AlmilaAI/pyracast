@@ -333,6 +333,9 @@ msgstr "Hazır olursa en geç %(time)s'te yeniden e-posta göndeririz."
 msgid "If it is completed, a new email follows by %(time)s."
 msgstr "Tamamlanırsa %(time)s'e kadar yeni e-posta gelir."
 
+msgid "If someone else prepares the bids or the plan, add their address too."
+msgstr "Teklifi veya KGÜP'ü başkası hazırlıyorsa onun adresini de ekleyin."
+
 msgid "If the forecast changes, a new email follows."
 msgstr "Tahmin değişirse yeni e-posta gelir."
 

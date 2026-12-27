@@ -156,7 +156,9 @@ export function adviceOf({ plant, plan, sale, ordered }: View) {
             ? "Bu saat artık düzeltilemez. Fark, dengesizliğe ve KÜPST'ye yansır."
             : "Bu saatin planı artık düzeltilemez.";
     if (plant === "transmission")
-        return "Planı sistemde kendiniz güncellersiniz.";
+        return plan.step === "first"
+            ? "Planı sisteme kendiniz girersiniz."
+            : "Yönetmelik bu düzeltmeyi lisans sahiplerine tanıyor. Siz de yapabilir misiniz, TEİAŞ'a sorun.";
     if (sale!.open)
         return "Satışı değiştirmek planı güncellemez. İkisini ayrı ayrı düzeltin.";
     return sale!.opens !== undefined

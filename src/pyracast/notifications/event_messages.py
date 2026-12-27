@@ -53,6 +53,7 @@ from pyracast.notifications.links import (
 )
 from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.operations import recipient_limit
+from pyracast.notifications.overview import region_files_plan
 from pyracast.notifications.recipients import effective_recipients, recipient_key, recipient_keys
 from pyracast.notifications.regular_plan import sending_since
 from pyracast.notifications.zero_price_question import (
@@ -216,6 +217,11 @@ CHOOSE_RECIPIENTS: StepText = (
     _("Set up the forecast email"),
     reminders_url,
 )
+ADD_PLAN_FILER: StepText = (
+    _("If someone else prepares the bids or the plan, add their address too."),
+    _("Set up the forecast email"),
+    reminders_url,
+)
 CORRECT_DETAILS: StepText = (
     _("Correct the details and send the plant for approval again."),
     _("Correct the details"),
@@ -312,11 +318,16 @@ def _approved(region: Region, plant: Plant) -> tuple[StrPromise | str, tuple[Ste
     steps = _forecast_steps(region, plant_forecast_reasons(plant))
     if schedule is None or not effective_recipients(schedule):
         return "", (*steps, _step(region, CHOOSE_RECIPIENTS))
+    only_creator = schedule.configured_by_id is None and is_first_approval(region)
+    if only_creator and region_files_plan(region, timezone.now()):
+        last_step = _step(region, ADD_PLAN_FILER)
+    else:
+        last_step = _open_plant(region, _("There is nothing for you to do."))
     return (
         _("The forecast email is switched on for the person who added the plant.")
-        if schedule.configured_by_id is None and is_first_approval(region)
+        if only_creator
         else "",
-        steps or (_open_plant(region, _("There is nothing for you to do.")),),
+        steps or (last_step,),
     )
 
 

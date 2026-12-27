@@ -9100,12 +9100,16 @@
                     },
                     "all_day_reaches": {
                         "type": "boolean"
+                    },
+                    "late_for_today": {
+                        "type": "boolean"
                     }
                 },
                 "required": [
                     "all_day_reaches",
                     "email",
                     "files_plan",
+                    "late_for_today",
                     "leaves_at"
                 ]
             },

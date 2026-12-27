@@ -25,6 +25,7 @@ NOBODY_WRITES = {
     "leaves_at": None,
     "files_plan": True,
     "all_day_reaches": False,
+    "late_for_today": False,
 }
 
 
@@ -70,12 +71,12 @@ def begin(m: Morning, **choices: Any) -> None:
     m.publish(SLOT - 20 * MINUTE)
 
 
-def update_by(clock: str) -> dict[str, Any]:
+def update_by(clock: str, *, late_for_today: bool = False) -> dict[str, Any]:
     return {
+        **NOBODY_WRITES,
         "email": "update",
         "leaves_at": clock,
-        "files_plan": True,
-        "all_day_reaches": False,
+        "late_for_today": late_for_today,
     }
 
 
@@ -226,15 +227,44 @@ def test_a_switched_off_email_leaves_the_telling_to_the_person(morning: Morning)
     assert receipt["change_follow_up"] == NOBODY_WRITES
 
 
-def test_before_the_daily_email_the_change_travels_with_it(morning: Morning) -> None:
+@pytest.mark.parametrize(
+    ("outage", "late_for_today"),
+    [
+        (TOMORROWS_STOP, False),
+        # The 09:00 email leaves until 10:35 to trade: the hour from 11:00 is the first in time.
+        (stop(at("11:00"), at("16:00")), False),
+        (stop(at("10:00"), at("16:00")), True),
+        (stop(at("02:00"), None), True),
+    ],
+)
+def test_before_the_daily_email_the_change_travels_with_it(
+    morning: Morning, outage: dict[str, Any], late_for_today: bool
+) -> None:
     begin(morning)
 
-    receipt = enter(morning, at("08:50"), TOMORROWS_STOP)
+    receipt = enter(morning, at("08:50"), outage)
 
     assert receipt["change_follow_up"] == {
         **NOBODY_WRITES,
         "email": "regular",
         "leaves_at": "09:00",
+        "late_for_today": late_for_today,
+    }
+
+
+def test_a_plant_without_a_plan_hears_of_no_hours_that_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    m = mail_plant(monkeypatch, small=True)
+    begin(m)
+
+    receipt = enter(m, at("08:50"), stop(at("02:00"), None))
+
+    assert receipt["change_follow_up"] == {
+        **NOBODY_WRITES,
+        "email": "regular",
+        "leaves_at": "09:00",
+        "files_plan": False,
     }
 
 
@@ -278,7 +308,8 @@ def test_a_plant_without_a_plan_is_not_offered_updates_throughout_the_day(
         # Hours that can no longer be traded once an update could leave reach no email.
         ("plan", at("11:00"), at("13:00"), TELL),
         ("day", at("11:00"), at("13:00"), TELL),
-        ("day", at("11:00"), at("14:00"), update_by("12:25")),
+        ("day", at("11:00"), at("14:00"), update_by("12:25", late_for_today=True)),
+        ("plan", at("11:00"), None, update_by("12:25", late_for_today=True)),
         # After sunset there is nothing to forecast.
         ("day", at("19:00"), at("23:00"), None),
         # Neither hours that are over nor days without a filed forecast concern anybody today.
@@ -291,7 +322,7 @@ def test_only_hours_still_to_come_today_or_tomorrow_ask_for_an_email(
     morning: Morning,
     updates: str,
     since: datetime,
-    until: datetime,
+    until: datetime | None,
     expected: dict[str, Any] | None,
 ) -> None:
     m = morning

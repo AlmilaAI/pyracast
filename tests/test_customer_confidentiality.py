@@ -188,6 +188,7 @@ CUSTOMER_FIELDS = {
     "affected_mwh",
     "aggregated",
     "all_day_reaches",
+    "late_for_today",
     "all_provisional",
     "applied_observation_id",
     "applied_revision_id",

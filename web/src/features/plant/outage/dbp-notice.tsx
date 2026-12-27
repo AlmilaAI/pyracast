@@ -43,13 +43,13 @@ export function DbpNoticeNote({ outage }: { outage: OutageRow }) {
         mw === null ? missing : t("mwValue", { mw: recorded(mw) });
     const isAgg = notice.filer === "aggregator";
     const lossMw =
-        notice.certainty === "required" ? notice.unavailable_mw : null;
+        isAgg || notice.certainty === "required" ? notice.unavailable_mw : null;
     const lead =
         lossMw !== null
-            ? t(isAgg ? "requiredAggregator" : "requiredPlant", {
+            ? t(isAgg ? "aggregatorLoss" : "requiredPlant", {
                   mw: recorded(lossMw),
               })
-            : t(isAgg ? "possibleAggregator" : "possiblePlant");
+            : t(isAgg ? "aggregator" : "possiblePlant");
 
     const partial =
         outage.effect === "stations_out" ||

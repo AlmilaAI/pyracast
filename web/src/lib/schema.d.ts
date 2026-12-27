@@ -1393,6 +1393,7 @@ export interface components {
             leaves_at: string | null;
             files_plan: boolean;
             all_day_reaches: boolean;
+            late_for_today: boolean;
         };
         /**
          * @description * `production` - Production
