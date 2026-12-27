@@ -12,7 +12,9 @@ const MOST_IN_A_BEAT = 20;
 export type TurnRead<T> = Pick<
     Loaded<T>,
     "data" | "error" | "denied" | "retryAfter" | "updatedAt"
->;
+> & {
+    outdated: boolean;
+};
 
 type Request<P extends PathFor<"get">> = {
     options: RequestOptions<P, "get">;
@@ -41,9 +43,11 @@ export function useReadsInTurn<P extends PathFor<"get">>(
         enabled: false,
     }));
     const results = useQueries({ queries });
-    const reads = results.map((result) => ({
+    const reads = results.map((result, index) => ({
         ...shownAnswer<Answer<P, "get">>(result),
         updatedAt: result.dataUpdatedAt,
+        outdated: !!client.getQueryState(queries[index]!.queryKey)
+            ?.isInvalidated,
     }));
     const answeredAt = results.map(({ dataUpdatedAt, errorUpdatedAt }) =>
         Math.max(dataUpdatedAt, errorUpdatedAt),
@@ -51,13 +55,13 @@ export function useReadsInTurn<P extends PathFor<"get">>(
     const isDue = (index: number) => {
         const at = answeredAt[index]!;
         if (at >= beat) return false;
-        const { data, error } = reads[index]!;
+        const { data, error, outdated } = reads[index]!;
         return (
             data === undefined ||
             error !== undefined ||
             unsettled(data) ||
             at < beat - KEPT_MS ||
-            !!client.getQueryState(queries[index]!.queryKey)?.isInvalidated
+            outdated
         );
     };
     const held =

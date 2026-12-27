@@ -36,7 +36,7 @@ def pending_email_change(user: User) -> tuple[Client, str]:
     MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}
 )
 def test_confirmation_updates_a_paused_schedule_with_the_recipient_limit_locked() -> None:
-    system = make_system()
+    system = make_system(approved=True)
     user = system.member
     user.email = "old@example.com"
     user.set_password(PASSWORD)

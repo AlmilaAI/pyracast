@@ -20,6 +20,7 @@ from pyracast.accounts.authorization import (
 from pyracast.accounts.models import Language, WorkspaceRole
 from pyracast.errors import ConflictError, DomainError, ErrorCode
 from pyracast.notifications.cancellation import cancel_open_deliveries
+from pyracast.notifications.eligibility import awaits_first_approval
 from pyracast.notifications.models import (
     ForecastUpdates,
     NotificationDelivery,
@@ -395,6 +396,8 @@ def configure_reminders(
             .select_for_update(of=("self",))
             .get(pk=region_id, tenant_id=tenant_id)
         )
+        if awaits_first_approval(region):
+            raise DomainError(ErrorCode.PLANT_NOT_APPROVED, field="enabled")
         schedule, created = ReminderSchedule.objects.select_for_update().get_or_create(
             region=region, defaults={"effective_from": now}
         )

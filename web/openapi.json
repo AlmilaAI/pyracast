@@ -16025,10 +16025,14 @@
                             }
                         ],
                         "nullable": true
+                    },
+                    "awaits_first_approval": {
+                        "type": "boolean"
                     }
                 },
                 "required": [
                     "addresses",
+                    "awaits_first_approval",
                     "deliveries",
                     "enabled",
                     "files_plan",
@@ -16128,6 +16132,9 @@
                         ],
                         "nullable": true
                     },
+                    "awaits_first_approval": {
+                        "type": "boolean"
+                    },
                     "disclosure": {
                         "type": "string",
                         "pattern": "^[0-9a-f]{64}$"
@@ -16135,6 +16142,7 @@
                 },
                 "required": [
                     "addresses",
+                    "awaits_first_approval",
                     "deliveries",
                     "disclosure",
                     "enabled",

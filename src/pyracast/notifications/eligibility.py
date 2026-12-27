@@ -2,7 +2,22 @@ from collections.abc import Iterable
 from datetime import datetime
 
 from pyracast.regions.delivery import delivery_is_on, delivery_on_at
-from pyracast.regions.models import Region, RegionStatus, approved_at_current_revision
+from pyracast.regions.models import (
+    AuditAction,
+    AuditEvent,
+    Region,
+    RegionStatus,
+    approved_at_current_revision,
+)
+
+
+def awaits_first_approval(region: Region) -> bool:
+    return (
+        region.status != RegionStatus.APPROVED
+        and not AuditEvent.objects.filter(
+            region=region, action=AuditAction.REGION_APPROVED
+        ).exists()
+    )
 
 
 def region_can_notify(region: Region, revision: int, now: datetime) -> bool:

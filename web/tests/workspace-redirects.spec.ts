@@ -60,7 +60,9 @@ test("a click on Inbox while a role change withdraws the members page opens the 
     await expect(
         page.getByRole("heading", { name: "Members", level: 1, exact: true }),
     ).toBeVisible();
-    await page.getByRole("button", { name: "Inbox", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Change requests", exact: true })
+        .click();
     role = "viewer";
     await page.clock.runFor(120_001);
     await expect(
@@ -69,7 +71,7 @@ test("a click on Inbox while a role change withdraws the members page opens the 
     releaseInbox();
     await expect(page).toHaveURL("/app/w/1/inbox/");
     await expect(
-        page.getByRole("button", { name: "Inbox", exact: true }),
+        page.getByRole("button", { name: "Change requests", exact: true }),
     ).toHaveAttribute("aria-current", "page");
 });
 

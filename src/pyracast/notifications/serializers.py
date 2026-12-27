@@ -229,6 +229,7 @@ class ReminderOutput(serializers.Serializer[ReminderOverview]):
     deliveries = ReminderDeliveryOutput(many=True)
     forecasts_off_since = serializers.DateField(allow_null=True)
     first_email = FirstEmailWaitOutput(allow_null=True)
+    awaits_first_approval = serializers.BooleanField()
 
 
 class ReminderPreviewOutput(ReminderOutput):

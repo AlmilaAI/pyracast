@@ -6,7 +6,7 @@ from enum import StrEnum
 from django.db.models import F, Q, Subquery
 
 from pyracast.notifications.addressing import explicit_role
-from pyracast.notifications.eligibility import notifiable_regions
+from pyracast.notifications.eligibility import awaits_first_approval, notifiable_regions
 from pyracast.notifications.first_email import (
     FirstEmailWait,
     first_email_wait,
@@ -134,6 +134,7 @@ class ReminderOverview:
     deliveries: list[ReminderDelivery]
     forecasts_off_since: date | None
     first_email: FirstEmailWait | None
+    awaits_first_approval: bool
     disclosure: str | None = None
 
 
@@ -374,6 +375,7 @@ def reminder_overview(
         ],
         forecasts_off_since=forecasts_off_since(schedule.region, now),
         first_email=_first_email(assessment, now),
+        awaits_first_approval=awaits_first_approval(schedule.region),
         disclosure=disclosure,
     )
 

@@ -63,6 +63,8 @@ const COLUMN_UNITS = {
     eic: null,
     all_plants_mwh: "energy",
     all_plants_provisional_mwh: "energy",
+    all_plants_previous_mwh: "energy",
+    all_plants_provisional_previous_mwh: "energy",
 } as const satisfies Record<string, keyof ExportUnits | null>;
 
 export type ExportColumn = keyof typeof COLUMN_UNITS;
@@ -89,6 +91,8 @@ const FACT_UNITS = {
     day_total_with_planned_full_outage: "energy",
     all_plants_total: "energy",
     all_plants_provisional_total: "energy",
+    all_plants_previous_total: "energy",
+    all_plants_provisional_previous_total: "energy",
     note: null,
 } as const satisfies Record<string, keyof ExportUnits | null>;
 
