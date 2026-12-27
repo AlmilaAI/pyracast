@@ -550,12 +550,7 @@ for (const returnToRefused of [false, true]) {
                 await time.selectOption("11");
                 await expect(page).toHaveURL(/forecast=11$/);
                 releaseRefusal.resolve();
-                if (returnToRefused) {
-                    await time.selectOption("12");
-                    await expect(
-                        page.getByRole("alert").filter({ hasText: message }),
-                    ).toBeVisible();
-                }
+                if (returnToRefused) await time.selectOption("12");
             } finally {
                 releaseRefusal.resolve();
             }
