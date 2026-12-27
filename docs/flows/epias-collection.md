@@ -61,7 +61,7 @@
 
 ## Production plans
 - A missing market-unit match is checked again daily, without an alert or review, as is
-  one stopped by a provider failure. Ambiguous identities require review.
+  one stopped by a provider failure. Ambiguous ones need review.
 - Plant/unit EICs keep links across renumbering and reconnection while every intervening local
   revision holds them. Dated manual links win and check dated catalogues
   on save/read; misses pass, ambiguity/failure blocks, contradictions block save or mask covered
@@ -75,7 +75,8 @@
   lacks and retries are asked alone.
 - EPİAŞ names no revision, so several
   units or pages give no KGÜP total: such a plant shows no KGÜP figure, and withheld
-  receipts with edition links allow rechecks. Retries reuse committed editions. A stored day takes a newer shared edition without another request.
+  receipts allow rechecks. Retries reuse committed editions. A stored day takes a newer
+  shared edition without another request.
 - `retrieved_at` marks provider observation; `ScheduleKnowledge.available_at` gates private
   visibility/screen times; `src/pyracast/metering/official_schedule_knowledge.py` orders per-plant
   decisions by `sequence`.
