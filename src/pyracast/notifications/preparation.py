@@ -15,6 +15,7 @@ from django.utils.translation import pgettext
 from pyracast.background.failures import limited_read, log_failure
 from pyracast.db import limited_savepoint, limited_transaction
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
+from pyracast.incidents.models import IncidentRevision
 from pyracast.incidents.open_losses import (
     ContradictionEvidence,
     open_contradictions_in,
@@ -839,6 +840,11 @@ def _message_matches_live(
 def _outages_hold(delivery: NotificationDelivery, plant: Plant | None, now: datetime) -> bool:
     """Also those of today: whether one goes on decides the other figure of tomorrow."""
     if plant is None or delivery.prepared_at is None:
+        return True
+    recorded_since = IncidentRevision.objects.filter(
+        incident__plant_id=plant.pk, created_at__gt=delivery.prepared_at, created_at__lte=now
+    )
+    if not recorded_since.exists():
         return True
     zone = delivery.schedule.region.timezone
     (start, _), (_, end) = (local_day_bounds(day, zone) for day in slot_days(delivery))
