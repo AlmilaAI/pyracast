@@ -500,3 +500,23 @@ def test_rehearsal_reports_seeded_defaults_and_blocks_on_open_unknown_denial_inc
     assert incident["kind"] == "unknown_denial"
     assert incident["id"] == opened.pk
     assert weather.requests == []
+
+
+def test_a_move_review_names_the_earlier_weather_it_would_buy_and_wait_for(
+    weather: WeatherScenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.method_forecasts.weather_extension_preview import WeatherEstimate
+    from pyracast.plants.approval import declarations
+    from pyracast.platform_admin import weather_history
+    from pyracast.regions.models import RegionLocationChangeRequest
+
+    plant = weather.plant()
+    estimate = WeatherEstimate(True, 0, 0, 8, 6, 2, 0, {})
+    monkeypatch.setattr(weather_history, "initial_requests", lambda *_, **__: estimate)
+
+    notice = weather_history.move_estimate(
+        declarations(plant.region_id), RegionLocationChangeRequest(), AS_OF
+    ).notice
+
+    assert "8 additional calls (6 within limits)" in notice
+    assert "waiting for archive verification" in notice
