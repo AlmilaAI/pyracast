@@ -14,7 +14,12 @@ from pyracast.metering.collection_models import (
     MeterSubscription,
 )
 from pyracast.metering.market_priority import covered_by_settlement, past_plan_turn
-from pyracast.metering.models import EpiasConnection, OfficialRequest, OfficialScheduleJob
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    EpiasConnection,
+    OfficialRequest,
+    OfficialScheduleJob,
+)
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
 from pyracast.method_forecasts.background_admission import Resource
 from pyracast.method_forecasts.background_candidates import ranked_background_candidates
@@ -22,6 +27,7 @@ from pyracast.method_forecasts.retrospective_throttle import live_work_open
 from pyracast.plants.models import Plant
 from tests.support.domain import NOW, System
 from tests.support.meter_acquisition import install_store
+from tests.support.meter_periods import job_for
 from tests.support.official_schedule import automatic_mapping
 from tests.support.plant_operations import make_plant
 from tests.support.trash_operations import sibling_plant
@@ -65,6 +71,23 @@ def month(collection: MeterCollection, coverage: Coverage = Coverage.COMPLETE) -
         period_end=SETTLED_LAST,
         coverage_state=coverage,
     )
+    for subscription in collection.metersubscription_set.all():
+        own_copy(subscription)
+
+
+def own_copy(subscription: MeterSubscription, status: str = "succeeded") -> None:
+    configuration = subscription.plant.current_configuration
+    assert configuration is not None
+    job = job_for(
+        subscription.connection,
+        configuration,
+        subscription.source_kind,
+        SETTLED_FIRST,
+        NOW,
+        status=status,
+        period_end_day=SETTLED_LAST,
+    )
+    EpiasCollectionJob.objects.filter(pk=job.pk).update(subscription=subscription)
 
 
 def waiting(collection: MeterCollection, day: date) -> MeterRequirement:
@@ -127,6 +150,18 @@ def test_a_day_of_an_incomplete_month_is_still_needed(
     assert not turn()
 
 
+@pytest.mark.parametrize("status", ["pending", "failed"])
+def test_a_month_covers_nothing_without_the_plants_own_copy(
+    plant: tuple[System, Plant, EpiasConnection], status: str
+) -> None:
+    month(feed(EpiasSourceKind.SETTLEMENT_INJECTION, 2))
+    EpiasCollectionJob.objects.filter(source_kind="settlement_injection").update(status=status)
+    waiting(feed(EpiasSourceKind.REALTIME_GENERATION, 1), SETTLED_DAY)
+
+    assert not MeterRequirement.objects.filter(covered_by_settlement(NOW)).exists()
+    assert not turn()
+
+
 def test_a_shared_day_is_needed_until_every_plant_on_it_holds_the_month(
     plant: tuple[System, Plant, EpiasConnection],
 ) -> None:
@@ -146,7 +181,12 @@ def test_a_shared_day_is_needed_until_every_plant_on_it_holds_the_month(
 
     assert not MeterRequirement.objects.filter(covered_by_settlement(NOW)).exists()
 
-    reads(other, second, feed(EpiasSourceKind.SETTLEMENT_INJECTION, 2))
+    settled = feed(EpiasSourceKind.SETTLEMENT_INJECTION, 2)
+    reads(other, second, settled)
+
+    assert not MeterRequirement.objects.filter(covered_by_settlement(NOW)).exists()
+
+    own_copy(settled.metersubscription_set.get(plant=other))
 
     assert list(MeterRequirement.objects.filter(covered_by_settlement(NOW))) == [covered]
 

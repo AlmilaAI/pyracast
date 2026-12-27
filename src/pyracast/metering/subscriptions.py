@@ -17,6 +17,7 @@ from pyracast.metering.collection_models import (
     MeterSubscription,
 )
 from pyracast.metering.market_calendar import entry_floor, istanbul_nightly_window
+from pyracast.metering.market_priority import covered_by_settlement
 from pyracast.metering.meter_periods import (
     meter_period_start,
     settlement_collection_eligible,
@@ -49,6 +50,7 @@ SETTLEMENT = EpiasSourceKind.SETTLEMENT_INJECTION
 REALTIME = EpiasSourceKind.REALTIME_GENERATION
 DAY = timedelta(days=1)
 _UNSET = object()
+NOTHING = Q(pk__in=())
 
 
 def replacement_floors(subscriptions: Iterable[MeterSubscription]) -> dict[int, datetime]:
@@ -578,7 +580,10 @@ def batched_expected_meter_delivery_days(
     windows: Mapping[int, DeliveryWindow],
     links: Mapping[int, tuple[EpiasConnection, int]],
     now: datetime,
+    *,
+    besides: Q = NOTHING,
 ) -> dict[int, set[date]]:
+    """The days with a reading on its way, besides the requirements that a rule leaves out."""
     days: dict[int, set[date]] = {}
     wanted = Q()
     for plant_id, window in windows.items():
@@ -640,9 +645,11 @@ def batched_expected_meter_delivery_days(
             days[connection_id].add(current)
             current += DAY
 
+    left_out = MeterRequirement.objects.filter(besides)
     # A shared reading that ends between the two reads becomes a private delivery, so it is read
     # first; the other order would miss it in both.
     public = MeterRequirement.objects.filter(
+        ~Q(pk__in=left_out),
         period__collection_id__in=feeds,
         period__collection__status=CollectionState.ACTIVE,
         status__in=OPEN,
@@ -654,6 +661,7 @@ def batched_expected_meter_delivery_days(
             include(identifier, start, finish)
     private = EpiasCollectionJob.objects.filter(
         admitted_requirement("requirement__") | Q(requirement__isnull=True, receipt__isnull=False),
+        ~Q(requirement__in=left_out),
         subscription_id__in=bounds,
         configuration_id=F("plant__current_configuration_id"),
         connection_id=F("subscription__connection_id"),
@@ -672,9 +680,11 @@ def expected_meter_delivery_days(
     last: date,
     now: datetime,
 ) -> frozenset[date]:
+    """The days whose reading is on its way and still changes what the plant holds."""
     by_link = batched_expected_meter_delivery_days(
         {configuration.plant_id: DeliveryWindow(configuration.pk, first, last)},
         {connection.plant_id: (connection, meter_period_start(connection))},
         now,
+        besides=covered_by_settlement(now),
     )
     return frozenset(by_link.get(connection.pk, ()))

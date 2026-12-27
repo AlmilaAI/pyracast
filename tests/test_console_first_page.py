@@ -267,6 +267,28 @@ def test_past_days_are_counted_until_the_last_is_calculated(
     assert 'id="endings-title"' not in first_page()
 
 
+def test_real_time_days_of_a_settled_month_are_not_waited_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    linked = link_settlement(monkeypatch)
+    history(linked.plant)
+    Region.objects.filter(pk=linked.plant.region_id).update(approved_at=NOW)
+    months = MeterPeriod.objects.filter(collection__source_kind="settlement_injection")
+    months.update(coverage_state="complete")
+    settled = months.latest("period_end").period_end
+    EpiasCollectionJob.objects.filter(connection=linked).update(
+        background=True, status="succeeded", created_at=NOW - timedelta(hours=14)
+    )
+    EpiasCollectionJob.objects.filter(
+        connection=linked, source_kind="realtime_generation", target_date__lte=settled
+    ).update(status="pending")
+    words = "The past days of 1 plant are still being calculated."
+
+    assert words not in first_page()
+    months.filter(period_end=settled).update(coverage_state="withdrawn")
+    assert words in section(first_page(), "endings-title")
+
+
 def test_a_plant_without_past_days_is_not_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
     linked = link_settlement(monkeypatch)
     history(linked.plant, days=30)
