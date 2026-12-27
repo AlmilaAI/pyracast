@@ -14,6 +14,7 @@ from pyracast.openmeteo.public_store.objects import (
     STORE_ADDRESS,
     Limits,
     ObjectMissingError,
+    SharedObjects,
     StoreObjects,
     store_client,
     unreadable,
@@ -97,7 +98,9 @@ def read_run(
     """The run's values and the bytes read for them."""
     token = _public_token() if road == Road.AZURE else None
     with store_client(ADDRESSES[run.source, road], token) as client:
-        objects = StoreObjects(client, _limits_for(run, seconds))
+        # Points near each other read the same parts of the ground and of a run.
+        reader = SharedObjects if run.source == Source.CLOUD_LAYERS else StoreObjects
+        objects = reader(client, _limits_for(run, seconds))
         try:
             match run.source:
                 case Source.ENSEMBLE:
@@ -106,7 +109,7 @@ def read_run(
                     content = read_met_office(objects, run, MET_OFFICE_FOLDERS[road])
                 case Source.ICON:
                     with store_client(ADDRESSES[Source.CLOUD_LAYERS, Road.AWS]) as store:
-                        places = StoreObjects(store, _limits_for(run, seconds))
+                        places = SharedObjects(store, _limits_for(run, seconds))
                         content = read_icon(objects, places, run, points)
                 case Source.WEATHERNEXT:
                     content = read_weathernext_files(objects, run, points, day=day)
