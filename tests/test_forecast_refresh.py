@@ -40,7 +40,7 @@ from pyracast.method_forecasts.gate import target_candidates
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.morning_turns import deliver_in_turn, waiting_turns
 from pyracast.method_forecasts.refresh import RefreshPlan, Run, Shown, newer_for_day
-from pyracast.method_forecasts.refresh_reads import due_refreshes, refresh_plans
+from pyracast.method_forecasts.refresh_reads import due_refreshes, meter_states, refresh_plans
 from pyracast.method_forecasts.refresh_status import bid_round_settled, day_refresh_state
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
@@ -1345,6 +1345,18 @@ def test_a_market_reading_of_the_last_week_counts_at_once(
     (job,) = _refresh_jobs(plant)
     assert deliver_method_issue(job.pk)
     assert len(_meters_used(plant)) == 2
+
+
+@pytest.mark.parametrize(("starts", "read"), [(30, True), (3, False)])
+def test_a_reading_of_last_week_before_the_history_starts_is_left_out(
+    starts: int, read: bool, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    owner, plant = _market_plant(monkeypatch, settings)
+    day = TODAY - 7 * DAY
+    _market_reading(plant, meter_source(plant, owner), day, REFERENCE - HOUR)
+    history, basis = {plant.pk: TODAY - starts * DAY}, {plant.pk: "net_export"}
+    state = meter_states(history, TODAY, REFERENCE, basis)[plant.pk]
+    assert (day.isoformat() in state.values) == read
 
 
 @pytest.mark.parametrize("act", ["entered", "corrected", "withdrawn", "meter", "capacity"])
