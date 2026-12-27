@@ -38,7 +38,7 @@ type Column<Row> = readonly [
     kind: ColumnKind,
     value: (row: Row) => ExportCell,
 ];
-type ScenarioStatus = Schemas["OutageScenarioStatusEnum"];
+type OtherAssumption = Schemas["OtherFigureOutput"]["assumption"];
 
 export type PlantRef = ReportIdentity & {
     id: number;
@@ -51,8 +51,8 @@ export type ForecastRow = {
     end: string;
     mean_power_mw?: number | null;
     energy_mwh?: number | null;
-    affected_mean_power_mw?: number | null;
-    affected_energy_mwh?: number | null;
+    other_mean_power_mw?: number | null;
+    other_energy_mwh?: number | null;
 };
 
 export type HourEnergy = {
@@ -378,42 +378,36 @@ const powerCol = <Row>(
           ]
         : [];
 
-const scenarioKinds = (scenario: ScenarioStatus) => {
-    const without =
-        scenario === "unknown_impact"
-            ? ("outage" as const)
-            : ("full_outage" as const);
-    return {
-        without,
-        withKind:
-            scenario === "planned" ? ("planned_full_outage" as const) : without,
-    };
-};
-
-// An estimated or planned scenario holds only declared full outages, so its columns name the full outage.
 function forecastValues(
-    scenario: ScenarioStatus | null,
+    other: OtherAssumption | null,
     units: DisplayUnits,
     minutes: number | null | undefined,
 ): Column<ForecastRow>[] {
-    const energy = (row: ForecastRow) => row.energy_mwh;
-    const power = (row: ForecastRow) => row.mean_power_mw;
-    if (!scenario)
-        return [
-            energyCol("forecast_mwh", energy, units),
-            ...powerCol("power_mw", power, units, minutes),
-        ];
-    const { without, withKind } = scenarioKinds(scenario);
     return [
-        energyCol(`without_${without}_mwh`, energy, units),
-        energyCol(`with_${withKind}_mwh`, (r) => r.affected_energy_mwh, units),
-        ...powerCol(`power_without_${without}_mw`, power, units, minutes),
-        ...powerCol(
-            `power_with_${withKind}_mw`,
-            (r: ForecastRow) => r.affected_mean_power_mw,
+        energyCol<ForecastRow>("forecast_mwh", (row) => row.energy_mwh, units),
+        ...(other
+            ? [
+                  energyCol<ForecastRow>(
+                      `${other}_mwh`,
+                      (row) => row.other_energy_mwh,
+                      units,
+                  ),
+              ]
+            : []),
+        ...powerCol<ForecastRow>(
+            "power_mw",
+            (row) => row.mean_power_mw,
             units,
             minutes,
         ),
+        ...(other
+            ? powerCol<ForecastRow>(
+                  `power_${other}_mw`,
+                  (row) => row.other_mean_power_mw,
+                  units,
+                  minutes,
+              )
+            : []),
     ];
 }
 
@@ -432,53 +426,48 @@ export function forecastExport(
     date: string | undefined,
     rows: readonly ForecastRow[],
     {
-        scenario,
+        other,
         file,
         madeAt,
         resolutionMinutes,
         complete = true,
         dayTotalMwh,
-        affectedComplete = complete,
-        affectedDayTotalMwh,
+        otherComplete = complete,
+        otherDayTotalMwh,
     }: {
-        scenario: ScenarioStatus | null;
+        other: OtherAssumption | null;
         file: string;
         madeAt?: string;
         resolutionMinutes?: number | null;
         complete?: boolean;
         dayTotalMwh?: number | null;
-        affectedComplete?: boolean;
-        affectedDayTotalMwh?: number | null;
+        otherComplete?: boolean;
+        otherDayTotalMwh?: number | null;
     },
 ): ExportFile {
     const { displayUnits } = plant;
-    const baseTotal = dayTotalOf(
-        rows.map((r) => r.energy_mwh),
-        complete,
-        dayTotalMwh,
-    );
-    const totalFacts: ExportFact[] = !scenario
-        ? totalFact("day_total", baseTotal, displayUnits)
-        : (() => {
-              const { without, withKind } = scenarioKinds(scenario);
-              const affectedTotal = dayTotalOf(
-                  rows.map((r) => r.affected_energy_mwh),
-                  affectedComplete,
-                  affectedDayTotalMwh,
-              );
-              return [
-                  ...totalFact(
-                      `day_total_without_${without}`,
-                      baseTotal,
-                      displayUnits,
+    const totalFacts: ExportFact[] = [
+        ...totalFact(
+            "day_total",
+            dayTotalOf(
+                rows.map((r) => r.energy_mwh),
+                complete,
+                dayTotalMwh,
+            ),
+            displayUnits,
+        ),
+        ...(other
+            ? totalFact(
+                  `day_total_${other}`,
+                  dayTotalOf(
+                      rows.map((r) => r.other_energy_mwh),
+                      otherComplete,
+                      otherDayTotalMwh,
                   ),
-                  ...totalFact(
-                      `day_total_with_${withKind}`,
-                      affectedTotal,
-                      displayUnits,
-                  ),
-              ];
-          })();
+                  displayUnits,
+              )
+            : []),
+    ];
     const made = plantMoment(madeAt, plant.timezone);
     const facts: ExportFact[] = [
         ["plant", plant.name],
@@ -521,7 +510,7 @@ export function forecastExport(
                 (r) => r.start,
                 (r) => r.end,
             ),
-            ...forecastValues(scenario, displayUnits, resolutionMinutes),
+            ...forecastValues(other, displayUnits, resolutionMinutes),
         ],
         rows,
         displayUnits,

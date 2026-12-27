@@ -262,7 +262,7 @@ def test_an_outage_not_yet_worked_in_holds_the_email_six_minutes_at_most(morning
     assert day_of(m, steps=steps) == ["14:06"]
 
     body = str(mail.outbox[0].body)
-    assert "Without it: 80.00 MWh" in body
+    assert "If the outage ends: 80.00 MWh" in body
     assert " 0.00 MWh" in body
 
 

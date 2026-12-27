@@ -737,7 +737,9 @@ for (const language of ["en", "tr"] as const) {
             );
             data.stopped = true;
             await page.reload();
-            await expect(partial).toBeVisible();
+            await expect(page.locator(".day-total")).toContainText(/0[.,]00/);
+            await expect(page.getByText(/27\/28/)).toHaveCount(0);
+            data.stopped = false;
             data.state = { ...data.state, since: "2027-01-05" };
             await page.reload();
             await expect(

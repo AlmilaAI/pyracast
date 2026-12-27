@@ -1474,6 +1474,13 @@ button.capacity-row:hover {
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
+/* The figure to act on comes first; the other one stands beside it. */
+.day-total + .day-total strong {
+    color: var(--muted);
+    font-size: 18px;
+    letter-spacing: -0.02em;
+    line-height: 35px;
+}
 .day-total small {
     font-size: 13px;
     font-weight: 500;
@@ -1541,10 +1548,10 @@ button.capacity-row:hover {
     height: 10px;
     border-radius: 2px;
 }
-.chart-legend .normal {
+.chart-legend .shown {
     background: var(--green-545);
 }
-.chart-legend .affected {
+.chart-legend .other {
     background: var(--blue-575);
 }
 .chart-column {
@@ -1561,6 +1568,9 @@ button.capacity-row:hover {
     background: var(--green-545);
     border-radius: 3px 3px 0 0;
 }
+.chart-column > .other {
+    background: var(--blue-575);
+}
 .chart.outlined .chart-column > div {
     background: transparent;
 }
@@ -1570,6 +1580,7 @@ button.capacity-row:hover {
 }
 .chart.quarter .chart-column {
     position: relative;
+    isolation: isolate;
     gap: 0;
 }
 .chart.quarter .chart-column > div {
@@ -1580,8 +1591,8 @@ button.capacity-row:hover {
     inset: auto 0 0 0;
     width: 100%;
 }
-.chart.quarter .chart-column > .affected {
-    z-index: 1;
+.chart.quarter .chart-column > .higher {
+    z-index: -1;
 }
 .chart.outlined.quarter .chart-column > .positive {
     border-width: 1px;

@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from statistics import fmean
 from typing import cast
@@ -44,6 +44,13 @@ class BaseDiagnostics(DayDiagnostics):
     @property
     def is_above_level(self) -> bool:
         return self.mean_level is not None and self.mean_level >= MAX_MEAN_LEVEL
+
+
+@dataclass(frozen=True)
+class BasedDay(DayForecast):
+    """With the power of its base before the cap, per hour and step; None where it has no base."""
+
+    uncapped_mw: FloatArray | None = field(default=None, compare=False, repr=False)
 
 
 def _source(*, compared: bool, low_sun: bool) -> HourSource:
@@ -103,13 +110,14 @@ def forecast_from_base(
         lowest_cap_mw=lowest_cap_mw,
     )
     complete = all(hour.power_mw is not None for hour in hours)
-    return DayForecast(
+    return BasedDay(
         day,
         "issued" if complete else "missing_hours",
         tuple(base.levels),
         hours,
         diagnostics,
         stages=None,
+        uncapped_mw=base.uncapped_mw,
     )
 
 

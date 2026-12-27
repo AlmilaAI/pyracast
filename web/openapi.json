@@ -8616,15 +8616,25 @@
                     },
                     "whole_plant": {
                         "type": "boolean"
+                    },
+                    "stations_back": {
+                        "type": "integer",
+                        "description": "Stations out on the day before that this day counts as in service."
                     }
                 },
                 "required": [
                     "panels_mwp",
                     "since",
                     "station_count",
+                    "stations_back",
                     "stations_in_service",
                     "whole_plant"
                 ]
+            },
+            "AssumptionEnum": {
+                "enum": ["outage_over", "outage_goes_on", "no_outage"],
+                "type": "string",
+                "description": "* `outage_over` - outage_over\n* `outage_goes_on` - outage_goes_on\n* `no_outage` - no_outage"
             },
             "AuditActionEnum": {
                 "enum": [
@@ -12103,6 +12113,23 @@
                 "type": "string",
                 "description": "* `still_so` - Still so\n* `ran_over` - Ran over\n* `reopened` - Reopened by the meter\n* `meter_contradiction` - Meter contradicts outage"
             },
+            "OtherFigureOutput": {
+                "type": "object",
+                "properties": {
+                    "assumption": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/AssumptionEnum"
+                            }
+                        ],
+                        "description": "What the figure assumes instead: the outage without an end is over, the one with an end goes on, or there is none.\n\n* `outage_over` - outage_over\n* `outage_goes_on` - outage_goes_on\n* `no_outage` - no_outage"
+                    },
+                    "result": {
+                        "$ref": "#/components/schemas/PlantForecastResultOutput"
+                    }
+                },
+                "required": ["assumption", "result"]
+            },
             "OutageCandidate": {
                 "type": "object",
                 "properties": {
@@ -13403,6 +13430,14 @@
                         "allOf": [
                             {
                                 "$ref": "#/components/schemas/OutageScenarioOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "other_figure": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/OtherFigureOutput"
                             }
                         ],
                         "nullable": true

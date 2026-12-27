@@ -156,7 +156,7 @@ const hourlyForecastRows: ForecastRow[] = hourlyCurve.map(
 for (const language of ["tr", "en"] as const) {
     test(`the hourly forecast sample has Date, Start, End and an About sheet in ${language}`, async () => {
         const file = forecastExport(plant, "2026-08-06", hourlyForecastRows, {
-            scenario: null,
+            other: null,
             file: language === "tr" ? "uretim" : "generation",
             madeAt: "2026-08-05T09:00:00Z",
             resolutionMinutes: 60,
@@ -387,7 +387,7 @@ test("a quarter-hour forecast file keeps its numbers, leaves a missing one empty
                 mean_power_mw: null,
             },
         ],
-        { scenario: null, file: "uretim", resolutionMinutes: 15 },
+        { other: null, file: "uretim", resolutionMinutes: 15 },
     );
     const rows = await expectSample(file, "tr", "forecast-quarter");
     expect(rows).toEqual([
@@ -425,7 +425,7 @@ test("a forecast on a repeated clock-change hour keeps its UTC offset visible", 
                 energy_mwh: 2,
             },
         ],
-        { scenario: null, file: "generation", resolutionMinutes: 60 },
+        { other: null, file: "generation", resolutionMinutes: 60 },
     );
     const rows = await expectSample(file, "en", "forecast-clock-change");
     expect(rows).toEqual([
@@ -562,7 +562,7 @@ test("the writer handles an empty day, a 200-char plant name and 300 outages", a
     const empty = await workbookBlob(
         readable(
             forecastExport(plant, "2026-12-21", [], {
-                scenario: null,
+                other: null,
                 file: "generation",
                 complete: true,
                 dayTotalMwh: 0,

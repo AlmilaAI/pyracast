@@ -1,15 +1,14 @@
 import json
 import logging
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import asdict
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 
-import numpy as np
 from django.core.serializers.json import DjangoJSONEncoder
 
 from pyracast.background.failures import log_failure
-from pyracast.forecast_method.contract import DayForecast, PlantFacts
+from pyracast.forecast_method.contract import DayForecast, FloatArray, PlantFacts
 from pyracast.forecast_method.open_blend import in_force_on
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row
@@ -25,10 +24,10 @@ from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import PlantConfiguration
 from pyracast.plants.numerics import PowerInterval, forecast
 from pyracast.plants.quarter_forecast import quarter_payload
-from pyracast.shared_correction.base_record import InverterAcInService, cap_in_service
 from pyracast.solar import Daylight, daylight_energy_windows, daylight_window
 
 from .computed_day import ComputedDay, hourly_power
+from .part_out import PartOutDay, recorded_stages
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +74,40 @@ def _daylight(day: date, plant: PlantFacts) -> Daylight:
     return daylight_window(day, plant.timezone, plant.site.latitude, plant.site.longitude)
 
 
+def quarter_figures(
+    hourly_payload: Mapping[str, object],
+    steps: tuple[PowerInterval, ...],
+    day: date,
+    plant: PlantFacts,
+    limit_mw: float,
+    hourly_cap_mw: FloatArray | None,
+) -> dict[str, object]:
+    facts_index = in_force_on([item.first_day for item in plant.facts_by_date], day)
+    layout_index = in_force_on([item.first_day for item in plant.layouts_by_date], day)
+    if facts_index < 0 or layout_index < 0:
+        raise ValueError("Missing dated facts or layout for target day")
+    facts = plant.facts_by_date[facts_index]
+    if facts.export_limit_mw != limit_mw:
+        raise ValueError("Dated facts export limit does not match capacity cap")
+    start, end = local_day_bounds(day, plant.timezone)
+    daylight = _daylight(day, plant)
+    return quarter_payload(
+        hourly_payload,
+        site=plant.site,
+        facts=facts,
+        layout=plant.layouts_by_date[layout_index],
+        start=start,
+        end=end,
+        daylight=daylight,
+        energy_windows=daylight_energy_windows(
+            daylight, ((step.start, step.end) for step in steps)
+        ),
+        limit_mw=limit_mw,
+        factor=1.0,
+        hourly_cap_mw=hourly_cap_mw,
+    )
+
+
 def figures(
     day: DayForecast,
     plant: PlantFacts,
@@ -85,9 +118,7 @@ def figures(
     issued_at: datetime,
     *,
     label: datetime,
-    inverter_ac: Sequence[InverterAcInService] = (),
 ) -> dict[str, object]:
-    """`inverter_ac` is what lowered the power cap of the day's hours, if anything did."""
     steps = hourly_power(day)
     daylight = _daylight(day.day, plant)
     start, end = local_day_bounds(day.day, plant.timezone)
@@ -124,36 +155,13 @@ def figures(
     payloads: dict[str, dict[str, object]] = {"60": hourly_payload}
     scenarios: dict[str, dict[str, object] | None] = {"60": hourly_scenario}
     try:
-        facts_index = in_force_on([item.first_day for item in plant.facts_by_date], day.day)
-        layout_index = in_force_on([item.first_day for item in plant.layouts_by_date], day.day)
-        if facts_index < 0 or layout_index < 0:
-            raise ValueError("Missing dated facts or layout for target day")
-        facts = plant.facts_by_date[facts_index]
-        layout = plant.layouts_by_date[layout_index]
-        if facts.export_limit_mw != limit_mw:
-            raise ValueError("Dated facts export limit does not match capacity cap")
-        hourly_energy_windows = daylight_energy_windows(
-            daylight, ((step.start, step.end) for step in steps)
-        )
-        quarter_result = quarter_payload(
+        quarter_result = quarter_figures(
             hourly_payload,
-            site=plant.site,
-            facts=facts,
-            layout=layout,
-            start=start,
-            end=end,
-            daylight=daylight,
-            energy_windows=hourly_energy_windows,
-            limit_mw=limit_mw,
-            factor=1.0,
-            hourly_cap_mw=cap_in_service(
-                np.full(len(steps), facts.export_limit_mw),
-                np.array(
-                    [step.start.astimezone(UTC).replace(tzinfo=None) for step in steps],
-                    "datetime64[s]",
-                ),
-                inverter_ac,
-            ),
+            steps,
+            day.day,
+            plant,
+            limit_mw,
+            day.limits_mw if isinstance(day, PartOutDay) else None,
         )
         quarter_steps = issue_power_intervals(quarter_result, 15)
         quarter_scenario = incident_scenario(
@@ -179,7 +187,7 @@ def figures(
     return {
         "payloads": payloads,
         "outage_scenarios": _json(scenarios),
-        "stages": _json(asdict(day.stages)) if day.stages is not None else None,
+        "stages": _json(recorded_stages(day)),
         "steps": recorded_steps(steps, day),
     }
 

@@ -927,6 +927,9 @@ class AssumedStateOutput(serializers.Serializer[dict[str, Any]]):
     panels_mwp = serializers.FloatField()
     since = serializers.DateField(allow_null=True)
     whole_plant = serializers.BooleanField()
+    stations_back = serializers.IntegerField(
+        help_text="Stations out on the day before that this day counts as in service."
+    )
 
 
 class ForecastBasisOutput(serializers.Serializer[dict[str, Any]]):
@@ -1293,6 +1296,25 @@ class OutageScenarioField(serializers.JSONField):
         return scenario
 
 
+class OtherFigureOutput(serializers.Serializer[dict[str, Any]]):
+    assumption = serializers.ChoiceField(
+        choices=("outage_over", "outage_goes_on", "no_outage"),
+        help_text="What the figure assumes instead: the outage without an end is over, the one "
+        "with an end goes on, or there is none.",
+    )
+    result = PlantForecastResultOutput()
+
+
+@extend_schema_field(OtherFigureOutput(allow_null=True))
+class OtherFigureField(serializers.JSONField):
+    def to_representation(self, value: Any) -> Any:
+        figure: Any = super().to_representation(value)
+        return {
+            "assumption": figure["assumption"],
+            "result": _forecast_result(figure["result"]),
+        }
+
+
 class ForecastUpdateOutput(serializers.Serializer[dict[str, Any]]):
     state = serializers.ChoiceField(choices=("none", "updated", "updating", "failed"))
     updated_at = serializers.DateTimeField(allow_null=True)
@@ -1349,6 +1371,7 @@ class PlantForecastOutput(SelectedForecastEnvelope):
     issue = IssueOutput(allow_null=True, default=None)
     result = PlantForecastResultField(allow_null=True)
     outage_scenario = OutageScenarioField(allow_null=True, default=None)
+    other_figure = OtherFigureField(allow_null=True, default=None)
     retrospective = RetrospectiveField(allow_null=True, default=None)
 
 

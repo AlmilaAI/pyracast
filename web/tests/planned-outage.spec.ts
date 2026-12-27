@@ -282,18 +282,26 @@ test("a viewer proposes one stop ahead", async ({ page }) => {
     expect(proposals.direct).toEqual([]);
 });
 
-for (const [language, without, included, unknown] of [
+for (const [language, shown, without, unknown, lines] of [
     [
         "en",
-        "Without full outage",
-        "With planned full outage",
-        "Outage impact is unknown.",
+        "Forecast",
+        "Without an outage",
+        "An outage of unknown effect is not included in the forecast.",
+        [
+            "In service outside the full outage: 27/28 stations, 88.71 MWp",
+            "2 inverter stations count as in service again from this day.",
+        ],
     ],
     [
         "tr",
-        "Tam kesinti olmadan",
-        "Planlı tam kesinti dahil",
-        "Kesintinin üretime etkisi bilinmiyor.",
+        "Tahmin",
+        "Kesintisiz",
+        "Etkisi bilinmeyen kesinti tahmine dahil değil.",
+        [
+            "Tam kesinti dışında devrede: 27/28 istasyon, 88,71 MWp",
+            "2 inverter istasyonu bu günden itibaren yeniden devrede sayılıyor.",
+        ],
     ],
 ] as const) {
     test(`the forecast names a planned outage beside the day without it and a loss of unknown effect (${language})`, async ({
@@ -314,13 +322,27 @@ for (const [language, without, included, unknown] of [
                     ],
                     result: forecast.result,
                 },
+                other_figure: {
+                    assumption: "no_outage",
+                    result: forecast.result,
+                },
+                assumed_state: {
+                    stations_in_service: 27,
+                    station_count: 28,
+                    panels_mwp: 88.71,
+                    since: null,
+                    whole_plant: false,
+                    stations_back: 2,
+                },
             };
         });
         await openPlant(page);
-        for (const name of [without, included])
+        for (const name of [shown, without])
             await expect(
                 page.locator(".day-total").getByText(name, { exact: true }),
             ).toBeVisible();
+        for (const line of lines)
+            await expect(page.getByText(line, { exact: true })).toBeVisible();
         const notice = page.getByRole("status").filter({ hasText: unknown });
         await expect(notice.getByRole("link")).toHaveAttribute(
             "href",

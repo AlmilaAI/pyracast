@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
+from django.core.mail import EmailMultiAlternatives
 from django.db import DatabaseError, close_old_connections, transaction
 from django.db.models import Q
 from django.utils import translation
@@ -14,6 +15,7 @@ from django.utils.translation import pgettext
 from pyracast.background.failures import limited_read, log_failure
 from pyracast.db import limited_savepoint, limited_transaction
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
+from pyracast.incidents.models import IncidentRevision
 from pyracast.incidents.open_losses import (
     ContradictionEvidence,
     open_contradictions_in,
@@ -83,6 +85,7 @@ from pyracast.notifications.rendering import (
 from pyracast.notifications.report_data import (
     LAST_MAIL_FAILED,
     OPEN_LOSS_PROMPT_FAILED,
+    OTHER_FIGURE_FAILED,
     PREVIOUS_TOTAL_FAILED,
     UPDATE_DETAILS_FAILED,
     isolate_optional_part,
@@ -95,7 +98,7 @@ from pyracast.notifications.send_window import may_wait, next_check, overdue
 from pyracast.notifications.zero_price_question import question_for_update
 from pyracast.outreach.last_mail import LastMailLine, LastMailState, last_mail_line
 from pyracast.plants.display_units import DisplayUnits
-from pyracast.plants.incident_forecasts import overlay_records
+from pyracast.plants.incident_forecasts import known_outages, overlay_records
 from pyracast.plants.intervals import (
     FORECAST_INTERVAL_MINUTES,
     plant_forecast_interval,
@@ -828,9 +831,38 @@ def _message_matches_live(
 ) -> bool:
     return (
         delivery_matches_live(delivery, plant, now, outages_read=_outages_read(production))
+        and (not _outages_read(production) or _outages_hold(delivery, plant, now))
         and _question_holds(delivery, plant, now)
         and _last_mail_holds(delivery, production.last_mail if production else None)
     )
+
+
+def _outages_hold(delivery: NotificationDelivery, plant: Plant | None, now: datetime) -> bool:
+    """Also those of today: whether one goes on decides the other figure of tomorrow."""
+    if plant is None or delivery.prepared_at is None:
+        return True
+    recorded_since = IncidentRevision.objects.filter(
+        incident__plant_id=plant.pk, created_at__gt=delivery.prepared_at, created_at__lte=now
+    )
+    if not recorded_since.exists():
+        return True
+    zone = delivery.schedule.region.timezone
+    (start, _), (_, end) = (local_day_bounds(day, zone) for day in slot_days(delivery))
+
+    def as_known(moment: datetime) -> dict[int, tuple[object, ...]]:
+        known = known_outages(plant.pk, start, end, moment)
+        return {
+            row.incident_id: (
+                row.starts_at,
+                row.ends_at,
+                row.effect,
+                row.stations_out,
+                row.available_dc_mw,
+            )
+            for row in (*known.stops, *(known.losses or ()))
+        }
+
+    return as_known(delivery.prepared_at) == as_known(now)
 
 
 def _outages_were_read(delivery: NotificationDelivery) -> bool:
@@ -1239,13 +1271,23 @@ def _freeze(
             **context,
             **_replaced_email(delivery, delivery.predecessor, prepared, prepared_at),
         }
-    message = render_message(
-        delivery,
-        context,
-        prepared_at=prepared_at,
-        stale=prepared.kind == PreparedMessageKind.SAVED_COMPLETE,
-        loss_prompt=loss_prompt,
-    )
+
+    def rendered() -> EmailMultiAlternatives:
+        return render_message(
+            delivery,
+            context,
+            prepared_at=prepared_at,
+            stale=prepared.kind == PreparedMessageKind.SAVED_COMPLETE,
+            loss_prompt=loss_prompt,
+        )
+
+    days = cast(list[dict[str, object]], context["days"])
+    message = None
+    if any(day["other"] for day in days):
+        message = isolate_optional_part(delivery.pk, rendered, None, event=OTHER_FIGURE_FAILED)
+        if message is None:
+            context = {**context, "days": [{**day, "other": None} for day in days]}
+    message = message or rendered()
     with translation.override(delivery.language):
         frozen_due_line = due_line(delivery)
     has_today = prepared.today_issue is not None and (

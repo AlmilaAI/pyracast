@@ -30,8 +30,8 @@
 {{ zero_price_action }}:
 {{ zero_price_url }}{% endif %}{% if day.hours %}
 
-{{ hour_label }}  {{ unit }}{% for hour, amount in day.hours %}
-{{ hour }}  {{ amount }}{% endfor %}{% endif %}{% if not forloop.last %}
+{{ hour_label }}{% for column in day.columns %}  {{ column }}{% endfor %}{% for hour, amounts in day.hours %}
+{{ hour }}{% for amount in amounts %}  {{ amount }}{% endfor %}{% endfor %}{% endif %}{% if not forloop.last %}
 
 {% else %}
 {% endif %}{% endfor %}{% if stale %}

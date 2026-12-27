@@ -90,9 +90,9 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     assert "Forecast data:" not in message.body
     sheet = attached_sheet(message)
     if effect == "plant_stopped":
-        assert "Includes the recorded full outage. Without it: 140.00 MWh." in message.body
+        assert "If the outage ends: 140.00 MWh" in message.body
         workbook_text = sheet_text(sheet)
-        assert "Without full outage (MWh)" in workbook_text
+        assert "If the outage ends (MWh)" in workbook_text
         assert sheet["C7"].value == 0
         assert sheet["D7"].value == 140
         return
@@ -100,9 +100,7 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     assert sheet["D7"].value is None
     workbook_text = sheet_text(sheet)
     assert "full outage" not in message.body + workbook_text
-    assert ("The recorded outage is not included in this figure." in message.body) is (
-        effect == "unknown"
-    )
+    assert ("An outage of unknown effect is not included." in message.body) is (effect == "unknown")
     assert "Enter the capacity still in service" not in message.body
 
 
