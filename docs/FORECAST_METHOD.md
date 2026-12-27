@@ -10,25 +10,22 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
   A change that leaves every figure bit for bit equal registers no version.
 - It computes the plant's declared arrays (`pyracast.forecast_method.contract.PanelArray`), fixed or on a
   horizontal single axis, in dated layouts (`pyracast.forecast_method.contract.DatedLayout`).
-  Unsupported declarations are refused before compute by one named status ([forecast-issuance.md](flows/forecast-issuance.md)).
+  Others are refused by [one named status](flows/forecast-issuance.md).
 - Days are plant-local, so daylight-saving days have 23 or 25 hours; the plant facts apply per day.
 - Four intervals stay independent: each measurement row carries its own (`15`, `30` or `60` minutes), the
   method calculates hourly, delivery follows the plant's, and market periods follow the contract.
-- The DC per day is the capacity in service: the capacity rows scaled by that day's recorded partial
-  outages (`pyracast.incidents.capacity_in_service`). Meter
+- The DC of a past day is the capacity in service: the capacity rows scaled by that day's recorded partial
+  outages (`pyracast.incidents.capacity_in_service`); a forecast day is of the whole plant,
+  [less what is out](#a-part-of-the-plant-out). Meter
   hours of a partial outage or of an outage of unknown effect stay in the history; hours of a full outage
   are left out, of a planned one only those without production. The power cap per day comes from `pyracast.plants.layout.method_cap_mw` —
-  `min(export_limit_mw, inverter_capacity_mw)` on `net_export` (using `export_limit_mw` when inverter
-  capacity is unknown) and `inverter_capacity_mw` on `ac_generation` — also during partial outages.
+  `min(export_limit_mw, inverter_capacity_mw)` on `net_export` (the known one) and `inverter_capacity_mw` on `ac_generation`.
 - Meter hours of an unrecorded [proven stop](flows/full-stops.md), dim hours beside it included, are left out
   once a later reading shows production, unless a battery or another source feeds the meter
   (`src/pyracast/method_forecasts/standing_hours.py`). Zeros of a plant that a person says was running are
-  left out at once, and only that answer recomputes. An hour corrected to production is learnt. The issue
-  records these spans for its replay.
+  left out at once, and only that answer recomputes. An hour corrected to production is learnt.
 - `measurement_basis` is not dated, so changing the meter point re-caps the whole history.
-- An array's share is of the DC in service, so a partial outage counted in stations derates every array
-  alike.
-- All arrays share one power cap; per-inverter clipping (around 1% on clear days) is not modelled.
+- All arrays share one power cap; clipping per inverter (around 1%) is not modelled.
 - Night hours are 0 MW. A daylight hour without an estimate is missing, never zero.
 - A day that lacks members or history returns no hours and a status naming why
   (`src/pyracast/forecast_method/open_blend.py`). No forecast is issued from the physical chain alone: the
@@ -45,8 +42,19 @@ is in [flows/forecast-issuance.md](flows/forecast-issuance.md).
 - Meter readings near the export limit (`pyracast.forecast_method.analog.PLATEAU_SHARE`) count as capped.
 - With too few levels after a weather model is replaced, a day can still use the original models
   if they meet the level and analog history thresholds.
-- An issued day records its hourly output after each step with its daylight mask
-  (`pyracast.forecast_method.contract.DayStages`), or is issued without them.
+- An issued day records its hours after each step (`pyracast.forecast_method.contract.DayStages`).
+
+## A part of the plant out
+An hour with a recorded partial loss keeps as much of the whole plant's forecast W as of its base, so a plant cut at
+its cap loses less than its panels: `min(R, W × L / B)`, B the mean of `min(u, cap)`, L of `min(f × u, R)`
+(`src/pyracast/shared_correction/part_out.py`).
+
+- u are the base's steps before the cap; f is the share of panels in service; R the cap, with stations out at most
+  the inverter AC in service or, with none on record, their share off the cap.
+- Where the cap cuts nothing or the base is under 1 % of it, it is `min(R, f × W)`.
+- Other hours stay bit for bit. Full outages are laid over the result.
+- The issue keeps the whole plant's day (`stages["whole_plant"]`) for
+  [the other figure](flows/forecast-and-comparison.md#which-issue-a-day-shows).
 
 ## Versions
 From the seventh counted day on `open-blend-v7` (`src/pyracast/shared_correction/`) makes every day. Where it
@@ -70,10 +78,9 @@ then the uncorrected base of the present version. A past day withheld has the ba
   `pyracast.method_forecasts.power_level.WARNED_LEVEL` warns; from
   `pyracast.shared_correction.version.MAX_MEAN_LEVEL` on it stops the day:
   power, direction, unit or meter point is wrong.
-- In an hour with stations recorded out its power cap is at most the inverter AC still in service
-  (`pyracast.incidents.capacity_timeline.CapacityInService.inverter_ac_mw`). Without inverter AC on record, or
-  with only panels out, the cap stays.
-- A correction stays between zero and the cap in service. An hour with the sun under 5 degrees keeps the base.
+- The cap of a past hour with stations out is at most the inverter AC still in service, where it is on record
+  (`pyracast.incidents.capacity_timeline.CapacityInService.inverter_ac_mw`).
+- A correction stays between zero and the cap. An hour with the sun under 5 degrees keeps the base.
   Inputs outside what was learnt, such as a DC-to-cap ratio not in 1.13 to 1.80, withhold it.
 - `open-blend-v6` adds the ECMWF ensemble's mean power and the Met Office run, which replaces the American model
   where held, to the blend. It issues the mean of what trees and a net make of that base;
@@ -96,10 +103,9 @@ then the uncorrected base of the present version. A past day withheld has the ba
   hours its layout is in force. The power is summed per ten-minute sub-step before the levels and the cap.
 - A fixed plane keeps its orientation at night; a tracker lies flat. A tracker backtracks only when declared
   to; self-shading between fixed ground rows is not modelled. Rotation and transposition use the apparent
-  zenith.
+  zenith. Power is floored at zero.
 - The cell is heated by the array's effective irradiance, after the optical losses. A negative wind speed is
   refused where an array's heat loss depends on wind.
-- Power is floored at zero.
 - At issuance, `src/pyracast/forecast_method/quarters.py` disaggregates each issued hour into four
   `"15"` quarters by uncapped five-minute clear-sky power share inside that hour, capping each quarter
   at the in-service limit with the excess redistributed so the four quarters sum exactly to the hour.

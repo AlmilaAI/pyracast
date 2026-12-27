@@ -40,6 +40,7 @@ from pyracast.shared_correction.centre_version import (
 )
 from pyracast.shared_correction.old_readings import old_readings
 from pyracast.shared_correction.version import (
+    BasedDay,
     BaseDiagnostics,
     base_forecast,
     record_days,
@@ -111,8 +112,15 @@ def refused_by_level(output: MethodOutput) -> tuple[ComputedDay, ...]:
 
 
 def _forecast_day(calculation: Calculation, prepared: Prepared, day: date) -> DayForecast:
+    whole = _whole_plant_day(calculation, prepared, day)
+    return prepared.losses.laid_on(
+        whole, whole.uncapped_mw if isinstance(whole, BasedDay) else None
+    )
+
+
+def _whole_plant_day(calculation: Calculation, prepared: Prepared, day: date) -> DayForecast:
     if not calculation.corrected:
-        return base_forecast(prepared.record, day)
+        return base_forecast(prepared.record_for(day), day)
     version = calculation.version
     # Only v7 was measured without a centre run for the day after tomorrow.
     after_tomorrow = horizons(prepared.inputs.slot_at, prepared.inputs.plant.timezone)[1]
@@ -121,7 +129,7 @@ def _forecast_day(calculation: Calculation, prepared: Prepared, day: date) -> Da
         return work.applied[day][1]
     result = centre_forecast(
         version,
-        prepared.record,
+        prepared.record_for(day),
         prepared.centre(day, version),
         day,
         fit=calculation.fit_on(day),
@@ -142,7 +150,9 @@ def at_the_age_of_the_readings(
         return calculation
     if prepared.days and day in prepared.days.applied:
         return prepared.days.applied[day][0]
-    old = old_readings(prepared.record, day, last_readable(prepared, day), prepared.unlearnt_hours)
+    old = old_readings(
+        prepared.record_for(day), day, last_readable(prepared, day), prepared.unlearnt_hours
+    )
     return replace(calculation, old_readings=old)
 
 
@@ -353,7 +363,6 @@ def recorded_day_payloads(
         site.slot,
         issued_at,
         label=label,
-        inverter_ac=prepared.inverter_ac,
     )
 
 
@@ -460,7 +469,7 @@ class _Issuance:
         if work and work.applied.keys() == set(self.prepared.inputs.target_days):
             return dict.fromkeys(work.applied, MIN_METER_DAYS)
         try:
-            return record_days(self.prepared.record)
+            return record_days(self.prepared.record_for(max(self.prepared.inputs.target_days)))
         except OperationalError:
             raise
         except Exception as error:

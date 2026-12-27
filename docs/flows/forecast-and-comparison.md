@@ -8,8 +8,7 @@
   (`src/pyracast/plants/method_outlook.py`).
 - Reads take paid live issues known at read time on the current measurement basis (past days before first
   daylight; today and later at current location).
-- Missing current or future forecasts show ordered prerequisites (layout reasons name the start date, history
-  notices the counted days of the last check).
+- Missing current or future forecasts show ordered prerequisites.
 - While a plant's [delivery is off](forecast-email.md#settings), the last visible day is the later of
   the first day off and yesterday.
 - Today and later keep `live_selection` over all live options, intraday too, and show update state
@@ -20,17 +19,20 @@
   selection (`past_days` in `src/pyracast/plants/issue_choice.py`): only
   the [morning's](forecast-issuance.md) day-before forecasts (slot date `>= D − 1` in plant time, before first
   daylight) covering every scored interval at the day's resolution compete, ranked by smallest absolute energy error sum (1 Wh precision; newest wins
-  ties; no older-forecast fallback; manual reads offer later rounds too). The automatic view of a past day on Forecast shows Comparison's hours and totals them; chosen and as-issued versions keep their own table.
+  ties; no older-forecast fallback; manual reads offer later rounds too). Forecast shows Comparison's hours of a past day, except for a chosen or as-issued version.
 - Past plan days (`Europe/Istanbul`, licensed on `D` or covered by an official KGÜP link span on `D`;
   `src/pyracast/plants/plan_source.py`) compare hourly, using only day-before forecasts whose update time and
-  committed version precede 15:30 on D−1, without fallback (Comparison reports `no_forecast_before_1530`;
-  Forecast online and saved days stay unavailable).
+  committed version precede 15:30 on D−1, without fallback (`no_forecast_before_1530`).
 - A past day without a [holding live forecast](retrospective-values.md) shows its estimate, marked as
   calculated afterwards, else an older live forecast.
 - Committed `MethodIssueVersion` rows apply once coherent (past plan days take the latest before 15:30); full and
   unknown-effect outages overlay at read time, while `as_issued=true` returns the immutable `MethodIssue` and
-  frozen scenario. Past days show an as-of toggle only if figures change. Forecast keeps one series for
-  unknown-effect outages and leads full-outage pairs with the stop-included figure.
+  frozen scenario. An outage of
+  unknown effect changes no forecast.
+- Beside the forecast of a day with an outage stands at most one other figure, the same on the page, in the mail and
+  in the files (`src/pyracast/method_forecasts/other_figure.py`): “If the outage ends” while one without an end
+  runs, “If the outage goes on” where one is to end by the end of that day, else “Without an outage”. Plans stay in
+  the first two. Saved days name full outages only.
 - Pinned revisions record in-service stations and panel capacity before full outages, with the uninterrupted
   start date when covered (with losses only if all open losses began that day); Forecast shows it only during a
   loss and omits the basis line.
@@ -50,7 +52,7 @@
   [false zeros](full-stops.md), shown as missing production. Partial unknown-effect days compare normally. A [planned outage](outage-management.md) counts only in hours without production. The default range is the latest of the last 7 days with `compared_intervals > 0`, else
   yesterday.
 - Where estimates come first, one range starts at the first held day. Ranges say how many daylight
-  hours count; an opened day names its forecast's update and reduced service.
+  hours count.
 - Without a plan (`plan_state="none"`), the error card shows only average error and
   `forecast_error_share` (scored error sum over measured production; null at zero production).
 - With an official KGÜP link (`src/pyracast/metering/official_schedules.py`) and matching basis/code, Automatic
@@ -59,7 +61,7 @@
   `plan_matches_forecast` when every compared hour equals the compared forecast or any version made before 15:30,
   rounded half-up to plan decimals (0–3) with `>= 4` positive plan hours: a compared match shows one shared card
   row, a note and no highlights; another match names the clock
-  that first said these figures and keeps them. A range of matches shows one row; a mixed one
+  that first said these figures and keeps them. A mixed range
   counts them and marks a side only if its other days agree with the shown totals. Times
   `>= 15:30` score the current version (`plan_state="late"`) without KGÜP
   columns.

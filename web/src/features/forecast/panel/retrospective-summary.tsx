@@ -29,7 +29,7 @@ export function RetrospectiveSummary({
     const figure = dayFigure(value);
     const { totals, notice } = summaryTotals({
         figure,
-        estimatedLabel: t("estimated_energy"),
+        label: t("estimated_energy"),
         pastDay,
     });
     return (

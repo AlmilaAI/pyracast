@@ -6,6 +6,7 @@ from django.utils.translation import ngettext, pgettext
 
 from pyracast.errors import CONTACT_EMAIL
 from pyracast.method_forecasts.assumed_state import AssumedState
+from pyracast.method_forecasts.other_figure import Assumption
 from pyracast.notifications.formats import (
     assumed_day,
     day_text,
@@ -16,7 +17,7 @@ from pyracast.notifications.formats import (
     update_moment_text,
 )
 from pyracast.notifications.models import ForecastMailUpdateStatus
-from pyracast.notifications.presentation import ForecastReport, ReportDay, figure
+from pyracast.notifications.presentation import ForecastReport, OtherDay, ReportDay, figure
 from pyracast.outreach.last_mail import LastMailLine, LastMailState
 from pyracast.plants.display_units import DisplayUnits
 
@@ -119,6 +120,22 @@ def back_in_service_notes(report: ForecastReport) -> list[str]:
         }
         notes.append(f"{day_text(local.date())}: {line}")
     return notes
+
+
+def other_figure_name(assumption: Assumption) -> str:
+    return {
+        Assumption.OUTAGE_OVER: _("If the outage ends"),
+        Assumption.OUTAGE_GOES_ON: _("If the outage goes on"),
+        Assumption.NO_OUTAGE: _("Without an outage"),
+    }[assumption]
+
+
+def figure_columns(units: DisplayUnits, other: OtherDay | None) -> tuple[str, ...]:
+    """Over the hours, with the other figure of the day where it has one."""
+    forecast = _("Forecast (%(unit)s)") % {"unit": units.energy}
+    if other is None:
+        return (forecast,)
+    return forecast, f"{other_figure_name(other.assumption)} ({units.energy})"
 
 
 def unchecked_outages_line(report: ForecastReport) -> str:

@@ -186,7 +186,7 @@ def use_reserve(
         calculation: Calculation, prepared: Prepared, days: tuple[date, ...]
     ) -> MethodOutput:
         if calculation.version == CANDIDATE:
-            return method(prepared.record, days)
+            return method(prepared.record_for(days[0]), days)
         return other(calculation, prepared, days)
 
     monkeypatch.setattr(issue, "forecast", forecast)

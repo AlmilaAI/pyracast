@@ -5,6 +5,7 @@ from datetime import timedelta
 from pathlib import Path
 from types import FrameType
 
+import numpy as np
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
@@ -21,6 +22,7 @@ from pyracast.method_forecasts.past_inputs import PastInputs
 from pyracast.method_forecasts.runtime import plant_facts
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import PlantEvent, PlantEventAction
+from pyracast.shared_correction.version import BasedDay
 from tests.support.centre_weather import keep_history
 from tests.support.meter_periods import job_for, meter_source, snapshot_of
 from tests.support.method_issues import capacity_of
@@ -192,6 +194,13 @@ def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(morning:
     assert kept_past.approved()
     assert kept_past.compare(morning.plant.pk, first, first) == ""
     assert kept_past.compare(morning.plant.pk, first, other) == "day.diagnostics.blend_mwh"
+    steps = np.array([1.0, np.nan])
+    based = [
+        BasedDay(TOMORROW, "issued", (), (), first.diagnostics, None, uncapped_mw=mw)
+        for mw in (steps, steps * 1, -steps)
+    ]
+    assert kept_past.first_difference(based[0], based[1]) == ""
+    assert kept_past.first_difference(based[0], based[2]) == "day.uncapped_mw"
     KeptPast.objects.all().delete()
     connection.close()
     kept_past.approve(morning.plant.pk + 1)

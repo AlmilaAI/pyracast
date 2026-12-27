@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from django.conf import LazySettings
@@ -1753,3 +1754,35 @@ def test_an_outage_of_a_station_added_since_the_issue_dates_the_change(
     call = call_key_for_issue(issue, ZONE)
     (due,) = assess_plant_calls(rp.plant, out_at, call_keys=(call,)).due
     assert due.due_since == out_at
+
+
+def test_stations_out_under_a_panel_total_that_already_holds_them_change_the_facts() -> None:
+    """The panels in service stay the same, the power that the stations can pass on does not."""
+    row = Row(1, HISTORY_FROM, 70, 92, 28, arrays=TRACKING_ARRAYS)
+    panels = _loss_on(FIRST, OutageEffect.REDUCED_CAPACITY, available_dc_mw=78.0)
+    stations = _loss_on(FIRST, OutageEffect.STATIONS_OUT, stations_out=(1, 2, 3, 4))
+
+    def series(*losses: IncidentEvidence) -> dict[date, object]:
+        return dict(effective_facts_series((row,), losses, ZONE, MeasurementBasis.NET_EXPORT))
+
+    assert series(panels)[FIRST] != series(panels, stations)[FIRST]
+    assert series()[HISTORY_FROM] == series(panels, stations)[HISTORY_FROM]
+
+
+def _loss_on(day: date, effect: OutageEffect, **values: Any) -> IncidentEvidence:
+    known: dict[str, Any] = {"stations_out": (), "available_dc_mw": None} | values
+    return IncidentEvidence(
+        incident_id=1,
+        revision_id=1,
+        revision=1,
+        recorded_at=LIVE_SLOT,
+        kind="inverter",
+        title="x",
+        notes="",
+        starts_at=datetime(day.year, day.month, day.day, tzinfo=ZoneInfo(ZONE)),
+        ends_at=None,
+        effect=effect,
+        declared_configuration_id=1,
+        cancelled_at=None,
+        **known,
+    )

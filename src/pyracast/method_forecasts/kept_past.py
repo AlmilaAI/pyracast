@@ -11,6 +11,7 @@ from time import monotonic
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
+import numpy as np
 from django.conf import settings
 from django.db import connection, transaction
 from django.db.models import Case, QuerySet, When
@@ -98,6 +99,7 @@ def _selection(prepared: Prepared, day: date) -> bytes:
     # A replay can be pinned to a subset of the rows now visible. Compare the actual
     # selection as well, including the hours read but excluded from learning.
     data = prepared.inputs
+    plant, inverter_ac = prepared.plant_for(day)
     last = day - timedelta(days=METER_LAG_DAYS)
     _, end = local_day_bounds(last, data.plant.timezone)
     history = data.history
@@ -108,11 +110,11 @@ def _selection(prepared: Prepared, day: date) -> bytes:
     if data.meter and data.meter[-1].start >= end:
         meter = meter_digest(tuple(hour for hour in data.meter if hour.start < end))
     evidence = (
-        data.plant.site,
-        data.plant.timezone,
-        tuple(f for f in data.plant.facts_by_date if f.first_day <= last),
-        tuple(f for f in data.plant.layouts_by_date if f.first_day <= last),
-        tuple(ac for ac in prepared.inverter_ac if ac.starts_at < end),
+        plant.site,
+        plant.timezone,
+        tuple(f for f in plant.facts_by_date if f.first_day <= last),
+        tuple(f for f in plant.layouts_by_date if f.first_day <= last),
+        tuple(ac for ac in inverter_ac if ac.starts_at < end),
         sorted(hour for hour in prepared.unlearnt_hours if hour < end),
         meter,
         weather,
@@ -135,6 +137,9 @@ def first_difference(left: Any, right: Any, path: str = "day") -> str:
         if len(left) != len(right):
             return path
         pairs = ((str(i), value, right[i]) for i, value in enumerate(left))
+    elif isinstance(left, np.ndarray):
+        same = left.dtype == right.dtype and left.shape == right.shape
+        return "" if same and left.tobytes() == right.tobytes() else path
     elif isinstance(left, float):
         return "" if struct.pack("!d", left) == struct.pack("!d", right) else path
     else:
@@ -321,7 +326,7 @@ class Candidate:
         )
         if not weather.runs:
             raise WithheldError("no_target_weather")
-        result = apply_day(past, weather, data.plant, prepared.inverter_ac)
+        result = apply_day(past, weather, *prepared.plant_for(day))
         if result.status != "issued" or issue.stands_above_level(result):
             raise WithheldError("full_record_required")
         self.reason = "ready"
@@ -432,7 +437,7 @@ class Trial:
 
         apply_seconds = monotonic() - start
         if not candidate.ready:
-            last = last_reading(prepared.record, past.day, prepared.unlearnt_hours)
+            last = last_reading(prepared.record_for(past.day), past.day, prepared.unlearnt_hours)
             candidate.keep(past, last)
         logger.info(
             "past_issue morning=%s plant=%s day=%s call=%s state=%s ready_at=%s "

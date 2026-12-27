@@ -5,10 +5,12 @@ import { usePlantUnits } from "@/ui/plant-units";
 
 export function AssumedPlantState({
     state,
+    stopped = false,
     forecastDate,
     today = forecastDate,
 }: {
     state: NonNullable<Forecast["assumed_state"]>;
+    stopped?: boolean;
     forecastDate: string;
     today?: string;
 }) {
@@ -36,5 +38,11 @@ export function AssumedPlantState({
                       .replaceAll(" ", "\u00a0"),
               })
             : detail;
-    return <p className="fine">{t("inService", { state: description })}</p>;
+    return (
+        <p className="fine">
+            {t(stopped ? "inServiceOutsideStop" : "inService", {
+                state: description,
+            })}
+        </p>
+    );
 }

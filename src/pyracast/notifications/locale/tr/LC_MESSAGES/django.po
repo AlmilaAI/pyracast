@@ -340,6 +340,12 @@ msgstr "Teklifi veya KGÜP'ü başkası hazırlıyorsa onun adresini de ekleyin.
 msgid "If the forecast changes, a new email follows."
 msgstr "Tahmin değişirse yeni e-posta gelir."
 
+msgid "If the outage ends"
+msgstr "Kesinti biterse"
+
+msgid "If the outage goes on"
+msgstr "Kesinti sürerse"
+
 msgid "If the outage will last longer, update its end."
 msgstr "Kesinti uzayacaksa bitişini güncelleyin."
 
@@ -355,13 +361,11 @@ msgstr "Devrede: %(state)s"
 msgid "In the previous email: %(energy)s"
 msgstr "Önceki e-postada: %(energy)s"
 
-#, python-format
-msgid "Includes the planned full outage. Without it: %(energy)s."
-msgstr "Planlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
+msgid "Includes the planned full outage."
+msgstr "Planlı tam kesinti dahil."
 
-#, python-format
-msgid "Includes the recorded full outage. Without it: %(energy)s."
-msgstr "Kayıtlı tam kesinti dahil. Tam kesinti olmasaydı: %(energy)s."
+msgid "Includes the recorded full outage."
+msgstr "Kayıtlı tam kesinti dahil."
 
 #, python-format
 msgid "Inverter station %(numbers)s"
@@ -755,8 +759,8 @@ msgstr "Santralin konumu için hava verileri bekleniyor."
 msgid "Which ones are back?"
 msgstr "Hangileri döndü?"
 
-msgid "Without full outage (%(unit)s)"
-msgstr "Tam kesinti olmadan (%(unit)s)"
+msgid "Without an outage"
+msgstr "Kesintisiz"
 
 #, python-format
 msgid "Workspace: %(workspace)s"

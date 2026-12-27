@@ -89,7 +89,7 @@ def _site(plant_id: int, now: datetime) -> WeatherSite | None:
 
 def _make(candidate: Candidate, prepared: Prepared, members: DayMembers) -> None:
     day = candidate.source.day
-    record = prepared.record
+    record = prepared.record_for(day)
     if record.base.record_days(record.world.days.index(day)) < MIN_METER_DAYS:
         raise WithheldError("short_record")
     last = last_reading(record, day, prepared.unlearnt_hours)

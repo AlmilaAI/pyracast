@@ -1,6 +1,8 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
-from pyracast.notifications.presentation import ForecastReport, ReportDay, ReportInterval
+from pyracast.method_forecasts.other_figure import Assumption
+from pyracast.notifications.presentation import ForecastReport, OtherDay, ReportDay, ReportInterval
 from pyracast.plants.display_units import display_units_for
 
 TODAY, TOMORROW = date(2026, 10, 26), date(2026, 10, 27)
@@ -28,7 +30,7 @@ def report_day(
     status: str | None = None,
     intervals: tuple[ReportInterval, ...] = (),
 ) -> ReportDay:
-    return ReportDay(
+    shown = ReportDay(
         day=day,
         slot_at=datetime(2026, 10, 26, 13, 2, tzinfo=UTC),
         total=total,
@@ -41,6 +43,9 @@ def report_day(
         intervals=intervals,
         outage_status=status,
     )
+    if outage_total is None or status == "unknown_impact":
+        return shown
+    return replace(shown, other=OtherDay(Assumption.NO_OUTAGE, shown))
 
 
 def forecast_report(*days: ReportDay, stale: bool = False) -> ForecastReport:
