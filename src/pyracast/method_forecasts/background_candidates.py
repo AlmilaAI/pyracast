@@ -361,10 +361,11 @@ def reserve_background_candidate(
         return False
     if candidate.extension and not extension_turn_available(timezone.now(), admission=admission):
         return False
+    # Asked without its lock, which every weather request waits for; the worker asks again.
     if isinstance(row, WeatherFeed) and not _affordable(
-        background_allowance(now, locked=True),
+        background_allowance(asked_at := timezone.now()),
         row,
-        timezone.now(),
+        asked_at,
         extension=candidate.extension,
     ):
         return False

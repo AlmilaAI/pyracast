@@ -3,13 +3,14 @@ from collections.abc import Mapping
 from datetime import datetime
 from functools import partial
 
-from django.db import close_old_connections, transaction
+from django.db import DatabaseError, close_old_connections, transaction
 from django.db.models import F
 from django.utils import timezone
 from dramatiq import Actor
 
 from pyracast.accounts.fairness import band, rotation
 from pyracast.background.admission import try_admission_lock, try_forward_update_lock
+from pyracast.background.claims import left_unclaimed
 from pyracast.background.failures import log_failure
 from pyracast.method_forecasts.background_admission import (
     BackgroundKind,
@@ -98,8 +99,12 @@ def _fill(
     admission: CycleAdmission | None = None,
 ) -> int:
     """One attempt for each place that is free now: a unit that ends meanwhile adds none."""
+    moment = timezone.now() if now is None else now
     published = 0
-    for _ in range(free_places(timezone.now() if now is None else now, resource)):
+    if places := free_places(moment, resource):
+        admission = admission or CycleAdmission(moment)
+        admission.live_priority(moment, market=resource == Resource.MARKET)
+    for _ in range(places):
         if not _dispatch_unit(resource, actors, now=now, admission=admission):
             break
         published += 1
@@ -111,7 +116,7 @@ def _dispatch_unit(
     actors: BackgroundActors,
     *,
     now: datetime | None,
-    admission: CycleAdmission | None,
+    admission: CycleAdmission,
 ) -> bool:
     with transaction.atomic():
         if not try_admission_lock():
@@ -124,11 +129,17 @@ def _dispatch_unit(
         else:
             return False
         for candidate in candidates:
-            with transaction.atomic():
-                if reserve_background_candidate(candidate, moment, admission=admission):
-                    transaction.on_commit(partial(actors[candidate.kind].send, candidate.job_id))
-                    return True
-                transaction.set_rollback(True)
+            try:
+                with transaction.atomic():
+                    if reserve_background_candidate(candidate, moment, admission=admission):
+                        send = actors[candidate.kind].send
+                        transaction.on_commit(partial(send, candidate.job_id))
+                        return True
+                    transaction.set_rollback(True)
+            except DatabaseError as error:
+                if not left_unclaimed(error, f"background_{candidate.kind}", candidate.job_id):
+                    raise
+                return False
     return False
 
 
