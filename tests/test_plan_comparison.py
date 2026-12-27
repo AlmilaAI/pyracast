@@ -134,10 +134,26 @@ class _SolarScheduleProvider(EpiasClient):
     ) -> OfficialKgupDay:
         assert (organization_id, uevcb_id) == (31, self.unit.id)
         self.collected.append(target_date)
+        return self._day(target_date)
+
+    def first_kgup_days(
+        self,
+        organization_id: int,
+        uevcb_id: int,
+        first: date,
+        last: date,
+        *,
+        deadline: float | None = None,
+    ) -> dict[date, OfficialKgupDay]:
+        assert (organization_id, uevcb_id) == (31, self.unit.id)
+        days = (first + timedelta(days=offset) for offset in range((last - first).days + 1))
+        return {day: self._day(day) for day in days}
+
+    def _day(self, target_date: date) -> OfficialKgupDay:
         midnight = datetime.combine(target_date, time.min, MARKET_ZONE).astimezone(UTC)
         return single_page_kgup_day(
-            organization_id,
-            uevcb_id,
+            31,
+            self.unit.id,
             target_date,
             NOW,
             tuple(
@@ -182,7 +198,7 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
     assert (unit.organization_id, unit.uevcb_id, unit.uevcb_eic) == (31, 841, provider.unit.eic)
 
     targets = [local_day(offset) for offset in (0, -1, -2)]
-    for target in targets:
+    for target in targets[:2]:
         dispatch = dispatch_metering()
         assert not dispatch.error
         job = OfficialScheduleJob.objects.get(
@@ -204,7 +220,8 @@ def test_existing_verified_epias_connection_bootstraps_archived_plans_for_compar
     assert not OfficialScheduleJob.objects.filter(
         mapping=mapping, target_date=local_day(1)
     ).exists()
-    assert provider.collected == targets
+    assert provider.collected == targets[:2]
+    assert OfficialScheduleJob.objects.get(target_date=targets[2]).status == "succeeded"
 
     configuration = read.plant.current_configuration
     assert configuration is not None

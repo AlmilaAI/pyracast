@@ -233,7 +233,7 @@ def _twice(rows: list[dict[str, object]]) -> list[dict[str, object]]:
 
 
 def _repeated_hour(rows: list[dict[str, object]]) -> list[dict[str, object]]:
-    return [rows[0], *rows[:-1]]
+    return [rows[1], *rows[1:]]
 
 
 def _empty_repeat_for_a_lost_hour(rows: list[dict[str, object]]) -> list[dict[str, object]]:
