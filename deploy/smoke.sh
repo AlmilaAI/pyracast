@@ -267,7 +267,7 @@ assert [manifest[member] for member in ("id", "start_url", "scope")] == ["/app/"
 for icon in any-192 any-512 maskable-192 maskable-512 apple-touch-icon; do
   app_file "/app/icons/$icon.png" 'content-type: image/png'
 done
-app_file /market-rules.json 'content-type: application/json' 'cache-control: no-store'
+app_file /market-rules.json 'content-type: application/json' 'cache-control: private, no-store'
 app_file / 'cache-control: private, no-store'
 app_file /app/ 'cache-control: private, no-store'
 # Each router refuses one byte over its body limit; the API answers with its error body.
