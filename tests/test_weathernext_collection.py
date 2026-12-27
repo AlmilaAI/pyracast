@@ -670,15 +670,18 @@ def test_an_answer_for_another_place_hour_or_unit_is_refused_whole(
 
 @pytest.mark.parametrize("there_at", [None, 0, "now", 10**100])
 def test_an_incomplete_answer_or_an_invalid_note_is_refused(
-    service: WeatherNextService, there_at: int | str | None
+    service: WeatherNextService, there_at: int | str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
     service.lost_answers = 1
     deliver(DAWN_RUN)
     service.lost_answers = 0
     service.notes = [note_of(DAWN_RUN) | {"last_run_availability_time": there_at}]
+    before = len(service.requests)
+    monkeypatch.setattr(timezone, "now", lambda: DAWN + timedelta(minutes=5))
     deliver(DAWN_RUN)
 
+    assert len(service.requests) > before
     assert not CentreRun.objects.exists()
 
 

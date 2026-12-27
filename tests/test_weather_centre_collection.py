@@ -277,7 +277,7 @@ def test_question_for_the_next_run_costs_the_same_with_more_runs_kept(
     for run in [None, *runs_from(NIGHT)[:4]]:
         if run:
             keep(run)
-        with django_assert_num_queries(8):
+        with django_assert_num_queries(6):
             assert collection.dispatch_centre_run(MagicMock(), now=NIGHT) == 1
 
 

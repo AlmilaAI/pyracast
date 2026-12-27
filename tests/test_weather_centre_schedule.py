@@ -8,9 +8,8 @@ from unittest.mock import MagicMock
 
 import httpx
 import numpy as np
-import psycopg
 import pytest
-from django.db import close_old_connections, connection, connections, transaction
+from django.db import close_old_connections, connections
 from django.utils import timezone
 from pytest_django import DjangoAssertNumQueries
 
@@ -45,6 +44,8 @@ from tests.support.centre_weather import keep
 from tests.support.domain import make_system
 from tests.support.method_issues import open_point_feed
 from tests.support.notifications import confirmed_save
+from tests.support.refused_tables import application_role as application_role
+from tests.support.refused_tables import locked, revoked
 from tests.support.shared_correction import SITE
 from tests.support.weather_centres import ENSEMBLE_RUN, CentreStores, deliver, opened
 
@@ -539,17 +540,18 @@ def test_first_start_on_thirteen_months_of_rows_asks_nothing_held_and_stays_fast
     WeatherNextBox.objects.bulk_create(box_rows, ignore_conflicts=True)
     assert not CentreRunState.objects.exists()
 
-    # Warm query plan once, then assert next_run takes 3 queries (< 4), dispatch <= 7, < 50 ms.
+    # Warm query plan once, then assert next_run takes 3 queries (< 4), dispatch <= 5, < 50 ms.
     assert collection.next_run(now) is None
     started = monotonic()
     with django_assert_num_queries(3):
         assert collection.next_run(now) is None
     elapsed_ms = (monotonic() - started) * 1000
     assert elapsed_ms < 50.0
-    with django_assert_num_queries(7):
+    with django_assert_num_queries(5):
         assert collection.dispatch_centre_run(MagicMock(), now=now) == 0
 
 
+@pytest.mark.usefixtures("application_role")
 def test_daily_mail_never_waits_on_centrerunstate_lock_or_revoke(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -570,15 +572,7 @@ def test_daily_mail_never_waits_on_centrerunstate_lock_or_revoke(
     assert Tenant.objects.filter(pk=system.tenant.pk).exists()
 
     # Hold ACCESS EXCLUSIVE lock on weather_centres_centrerunstate from a second connection.
-    settings = connection.settings_dict
-    with psycopg.connect(
-        host=settings["HOST"],
-        port=settings["PORT"],
-        user=settings["USER"],
-        password=settings["PASSWORD"],
-        dbname=settings["NAME"],
-    ) as blocker:
-        blocker.execute("LOCK TABLE weather_centres_centrerunstate IN ACCESS EXCLUSIVE MODE")
+    with locked("weather_centres_centrerunstate"):
         queued = enqueue_due(send_at)
         assert queued
         delivery = NotificationDelivery.objects.get(pk=queued[-1])
@@ -589,29 +583,13 @@ def test_daily_mail_never_waits_on_centrerunstate_lock_or_revoke(
     # Also verify REVOKE on weather_centres_centrerunstate cannot block the mail path.
     next_day = send_at + ONE_DAY
     monkeypatch.setattr(timezone, "now", lambda: next_day)
-    role = f"wx4_mail_only_{int(monotonic() * 1000) % 100000}"
-    with connection.cursor() as cursor:
-        cursor.execute(f"CREATE ROLE {role} NOINHERIT")
-        cursor.execute(f"GRANT USAGE ON SCHEMA public TO {role}")
-        cursor.execute(f"GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO {role}")
-        cursor.execute(f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {role}")
-        cursor.execute(f"REVOKE ALL ON TABLE weather_centres_centrerunstate FROM {role}")
-    try:
-        with transaction.atomic(), connection.cursor() as cursor:
-            cursor.execute(f"SET LOCAL ROLE {role}")
-            queued_next = enqueue_due(next_day)
-            assert queued_next
-            second = NotificationDelivery.objects.get(pk=queued_next[-1])
-            process_notification(second.pk, next_day)
-            second.refresh_from_db()
-            assert second.status != "pending"
-    finally:
-        with connection.cursor() as cursor:
-            cursor.execute("RESET ROLE")
-            cursor.execute(f"REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {role}")
-            cursor.execute(f"REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM {role}")
-            cursor.execute(f"REVOKE USAGE ON SCHEMA public FROM {role}")
-            cursor.execute(f"DROP ROLE {role}")
+    with revoked("weather_centres_centrerunstate"):
+        queued_next = enqueue_due(next_day)
+        assert queued_next
+        second = NotificationDelivery.objects.get(pk=queued_next[-1])
+        process_notification(second.pk, next_day)
+        second.refresh_from_db()
+        assert second.status != "pending"
 
 
 def test_schedule_state_and_silence_edge_cases() -> None:

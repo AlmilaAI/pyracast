@@ -329,9 +329,10 @@ def _due_runs(
     *,
     without: Collection[int] = (),
     past_only: bool = False,
+    points: Collection[WeatherPoint] | None = None,
 ) -> list[Run]:
-    points = set(_points())
-    if not points:
+    active_points = set(_points() if points is None else points)
+    if not active_points:
         return []
     today = now.astimezone(UTC).date()
     first = today - (max(HISTORY_DAYS, point_history.HISTORY_DAYS) - 1) * DAY
@@ -351,18 +352,18 @@ def _due_runs(
             if (
                 not cover.archive_gap
                 and (now < last_use(run) or run.starts_at in boxes)
-                and bool(points - cover.points - cover.gaps)
+                and bool(active_points - cover.points - cover.gaps)
             ):
                 return True
             return (
                 run.starts_at in boxes
                 and _wants_today(run, now)
-                and bool(_renewal_points(run, points & cover.public_bid, earlier, now))
+                and bool(_renewal_points(run, active_points & cover.public_bid, earlier, now))
             )
         if run in (evening, afternoon) or (
             not past_only and run.starts_at in boxes and _wants_today(run, now)
         ):
-            if _renewal_points(run, points, earlier, now):
+            if _renewal_points(run, active_points, earlier, now):
                 return True
             if run == afternoon:
                 return False
@@ -370,11 +371,11 @@ def _due_runs(
             if _past(run, now):
                 return False
             cover = point_rows.get(run, Coverage())
-            return not cover.archive_gap and bool(points - cover.points - cover.gaps)
+            return not cover.archive_gap and bool(active_points - cover.points - cover.gaps)
         return run not in on_record
 
     live = [run for run in _wanted(now, in_time) if wanted(run)]
-    history = [run for run, _points in past_work(now, points, point_rows, boxes=boxes)]
+    history = [run for run, _points in past_work(now, active_points, point_rows, boxes=boxes)]
     absent = [
         run
         for run in (*live, *history)
@@ -438,14 +439,35 @@ def _dispatch(actor: Actor[[int], None], now: datetime) -> int:
     if _none_may_start(now):
         return 0
     chosen: Run | None = None
-    with limited_transaction(QUERY_LIMIT), connection.cursor() as cursor:
-        cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [_READING_LOCK])
-        if not cursor.fetchone()[0]:
-            return 0
-        for run in _due_runs(now):
-            if claim_dispatch(run, now):
-                chosen = run
-                break
+    with transaction.atomic(durable=True), connection.cursor() as cursor:
+        cursor.execute(
+            """
+            WITH cfg AS MATERIALIZED (
+                SELECT
+                    set_config('statement_timeout', %s, true) AS _timeout,
+                    pg_try_advisory_xact_lock(%s) AS free
+            )
+            SELECT DISTINCT f.latitude, f.longitude
+            FROM cfg
+            JOIN hosted_weather_weatherfeed f
+              ON cfg.free
+             AND f.mode = %s
+             AND f.status <> %s
+            ORDER BY f.latitude, f.longitude
+            """,
+            [
+                str(QUERY_LIMIT // timedelta(milliseconds=1)),
+                _READING_LOCK,
+                Mode.PAID,
+                WeatherFeedStatus.STOPPED,
+            ],
+        )
+        points = [(float(latitude), float(longitude)) for latitude, longitude in cursor.fetchall()]
+        if points:
+            for run in _due_runs(now, points=points):
+                if claim_dispatch(run, now):
+                    chosen = run
+                    break
     if chosen is None or queue_full(actor, logger):
         return 0
     actor.send(chosen.job)
