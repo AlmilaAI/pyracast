@@ -156,6 +156,16 @@ export function PlantWorkspace({
     const tomorrow = plantDay(timezone, 1);
     const forecastDate = date ?? tomorrow;
     const productionView = plantView("production", address);
+    const currentRegime =
+        currentPlant.regime?.rows.find((row) => row.state === "current") ??
+        currentPlant.regime?.rows.find((row) => row.state === "past");
+    const currentCapacity =
+        currentPlant.capacity.rows.find((row) => row.state === "current") ??
+        currentPlant.capacity.rows.find((row) => row.state === "past");
+    const errorCostAvailable =
+        timezone === "Europe/Istanbul" &&
+        currentRegime?.licence_kind !== "unlicensed" &&
+        currentCapacity?.storage.present !== true;
     const yesterday = plantDay(timezone, -1);
     const productionDay = date && date <= yesterday ? date : yesterday;
     const shownDays: PlantDays | undefined =
@@ -163,7 +173,8 @@ export function PlantWorkspace({
             ? [forecastDate, forecastDate]
             : tab !== "production" || neverApproved
               ? undefined
-              : productionView === "comparison"
+              : productionView === "comparison" ||
+                  (productionView === "error-cost" && errorCostAvailable)
                 ? comparisonDays
                 : [productionDay, productionDay];
     usePageTitle(`${t(tab)} · ${currentName}`);
@@ -365,6 +376,7 @@ export function PlantWorkspace({
                                     configuration?.measurement_basis ===
                                         "net_export"
                                 }
+                                errorCostAvailable={errorCostAvailable}
                                 view={productionView}
                                 address={address}
                                 baseDay={base.date}

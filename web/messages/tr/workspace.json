@@ -369,6 +369,7 @@
         "saveConfiguration": "Teknik bilgileri kaydet",
         "productionViews": "Üretim görünümleri",
         "comparison": "Karşılaştırma",
+        "error-cost": "Hata maliyeti",
         "configurationChanged": "Santral bilgileri değişti; gönderilmemiş girdileriniz silindi.",
         "approvalStatus": "Bu santralin tahminleri durduruldu. Pyracast'e yazın: {contact}",
         "rejectedNotice": "Pyracast bu santrali onaylamadı.",

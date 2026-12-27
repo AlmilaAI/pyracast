@@ -3453,6 +3453,241 @@
                 }
             }
         },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/error-cost/": {
+            "get": {
+                "operationId": "tenants_regions_plants_error_cost_retrieve",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "month",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    },
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorCostOutput"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/error-cost/export/": {
+            "get": {
+                "operationId": "tenants_regions_plants_error_cost_export_retrieve",
+                "parameters": [
+                    {
+                        "in": "query",
+                        "name": "month",
+                        "schema": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    },
+                    {
+                        "in": "path",
+                        "name": "plant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "region_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "tenant_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": ["tenants"],
+                "security": [
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "400": {
+                        "description": "The request input was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Sign-in is required.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Access was refused.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "The addressed item or page does not exist.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too many requests; Retry-After gives the seconds to wait.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "description": "API failure.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Error"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/export/": {
             "get": {
                 "operationId": "tenants_regions_plants_export_retrieve",
@@ -8667,6 +8902,32 @@
                 "type": "string",
                 "description": "* `manual` - Manual\n* `realtime_generation` - Real-time generation\n* `settlement_injection` - Settlement injection"
             },
+            "BillingSegmentOutput": {
+                "type": "object",
+                "properties": {
+                    "seller": {
+                        "$ref": "#/components/schemas/BillingSegmentOutputSellerEnum"
+                    },
+                    "seller_other": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "from_day": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "to_day": {
+                        "type": "string",
+                        "format": "date"
+                    }
+                },
+                "required": ["from_day", "seller", "seller_other", "to_day"]
+            },
+            "BillingSegmentOutputSellerEnum": {
+                "enum": ["self", "aggregator", "other"],
+                "type": "string",
+                "description": "* `self` - self\n* `aggregator` - aggregator\n* `other` - other"
+            },
             "BlankEnum": {
                 "enum": [""]
             },
@@ -9502,6 +9763,107 @@
                 "type": "string",
                 "description": "* `current` - current\n* `planned` - planned\n* `past` - past"
             },
+            "DayErrorCostOutput": {
+                "type": "object",
+                "properties": {
+                    "date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "compared_hours": {
+                        "type": "integer"
+                    },
+                    "outage_hours": {
+                        "type": "integer"
+                    },
+                    "no_forecast_hours": {
+                        "type": "integer"
+                    },
+                    "not_calculated_hours": {
+                        "type": "integer"
+                    },
+                    "not_calculated_by_reason": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer"
+                        }
+                    },
+                    "compared_plan": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "compared_forecast": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "compared_difference": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "outage_plan": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "no_forecast_plan": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "forecast_slot_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "forecast_calculated_afterwards": {
+                        "type": "boolean"
+                    },
+                    "provisional_production": {
+                        "type": "boolean"
+                    },
+                    "hours": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/HourErrorCostOutput"
+                        }
+                    }
+                },
+                "required": [
+                    "compared_difference",
+                    "compared_forecast",
+                    "compared_hours",
+                    "compared_plan",
+                    "date",
+                    "forecast_calculated_afterwards",
+                    "forecast_slot_at",
+                    "hours",
+                    "no_forecast_hours",
+                    "no_forecast_plan",
+                    "not_calculated_by_reason",
+                    "not_calculated_hours",
+                    "outage_hours",
+                    "outage_plan",
+                    "provisional_production"
+                ]
+            },
             "DayUnavailableReasonEnum": {
                 "enum": [
                     "configuration_unavailable",
@@ -9877,6 +10239,235 @@
                 ],
                 "type": "string",
                 "description": "* `invalid_request` - Invalid Request\n* `bad_request` - Bad Request\n* `session_ended` - Session Ended\n* `session_changed` - Session Changed\n* `not_authenticated` - Not Authenticated\n* `csrf_failed` - Csrf Failed\n* `permission_denied` - Permission Denied\n* `invalid_proxy_headers` - Invalid Proxy Headers\n* `membership_required` - Membership Required\n* `support_ended` - Support Ended\n* `support_read_only` - Support Read Only\n* `passkey_required` - Passkey Required\n* `workspace_admin_required` - Workspace Admin Required\n* `admin_edits_directly` - Admin Edits Directly\n* `platform_admin_required` - Platform Admin Required\n* `invitation_email_unverified` - Invitation Email Unverified\n* `not_found` - Not Found\n* `method_not_allowed` - Method Not Allowed\n* `not_acceptable` - Not Acceptable\n* `unsupported_media_type` - Unsupported Media Type\n* `conflict` - Conflict\n* `throttled` - Throttled\n* `session_busy` - Session Busy\n* `invitation_rate_limited` - Invitation Rate Limited\n* `server_error` - Server Error\n* `busy` - Busy\n* `database_conflict` - Database Conflict\n* `request_timeout` - Request Timeout\n* `maintenance` - Maintenance\n* `request_too_large` - Request Too Large\n* `configuration_unavailable` - Configuration Unavailable\n* `location_already_has_plant` - Location Already Has Plant\n* `plant_submission_required` - Plant Submission Required\n* `location_unchanged` - Location Unchanged\n* `location_already_exists` - Location Already Exists\n* `calculation_out_of_range` - Calculation Out Of Range\n* `trash_retention_expired` - Trash Retention Expired\n* `date_out_of_range` - Date Out Of Range\n* `incident_closed` - Incident Closed\n* `incident_overlap` - Incident Overlap\n* `incident_starts_in_future` - Incident Starts In Future\n* `incident_ends_before_start` - Incident Ends Before Start\n* `incident_ends_in_future` - Incident Ends In Future\n* `incident_capacity_exceeded` - Incident Capacity Exceeded\n* `production_import_in_progress` - Production Import In Progress\n* `production_import_stale_review` - Production Import Stale Review\n* `production_import_waiting_limit` - Production Import Waiting Limit\n* `unsupported_import_format` - Unsupported Import Format\n* `import_file_too_large` - Import File Too Large\n* `production_implausible` - Production Implausible\n* `production_partial_hour_coverage` - Production Partial Hour Coverage\n* `invitation_unavailable` - Invitation Unavailable\n* `platform_account_cannot_join` - Platform Account Cannot Join\n* `invitation_member_exists` - Invitation Member Exists\n* `workspace_admin_not_removable` - Workspace Admin Not Removable\n* `member_unavailable` - Member Unavailable\n* `region_revision_changed` - Region Revision Changed\n* `location_change_already_pending` - Location Change Already Pending\n* `location_change_already_reviewed` - Location Change Already Reviewed\n* `incident_revision_changed` - Incident Revision Changed\n* `outage_candidate_changed` - Outage Candidate Changed\n* `outage_candidate_unrelated` - Outage Candidate Unrelated\n* `idempotency_key_reused` - Idempotency Key Reused\n* `pending_request_limit` - Pending Request Limit\n* `production_revision_changed` - Production Revision Changed\n* `production_plan_conflict` - Production Plan Conflict\n* `request_already_closed` - Request Already Closed\n* `request_conflict` - Request Conflict\n* `review_context_changed` - Review Context Changed\n* `workspace_admin_changed` - Workspace Admin Changed\n* `recipient_required` - Recipient Required\n* `duplicate_recipients` - Duplicate Recipients\n* `recipient_limit_exceeded` - Recipient Limit Exceeded\n* `reminder_schedule_changed` - Reminder Schedule Changed\n* `reminder_disclosure_changed` - Reminder Disclosure Changed\n* `plant_not_approved` - Plant Not Approved\n* `configuration_changed` - Configuration Changed\n* `review_reason_required` - Review Reason Required\n* `plant_parameters_changed` - Plant Parameters Changed\n* `plant_code_changed` - Plant Code Changed\n* `capacity_entry_changed` - Capacity Entry Changed\n* `regime_entry_changed` - Regime Entry Changed\n* `plant_edit_blocked` - Plant Edit Blocked\n* `unapproved_workspace_limit` - Unapproved Workspace Limit\n* `outage_update_confirmation_required` - Outage Update Confirmation Required"
+            },
+            "ErrorCostOutput": {
+                "type": "object",
+                "properties": {
+                    "tenant_id": {
+                        "type": "integer"
+                    },
+                    "workspace_name": {
+                        "type": "string"
+                    },
+                    "region_id": {
+                        "type": "integer"
+                    },
+                    "plant_id": {
+                        "type": "integer"
+                    },
+                    "timezone": {
+                        "type": "string"
+                    },
+                    "month": {
+                        "type": "string"
+                    },
+                    "start_date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "end_date": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "month_end": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "is_partial_month": {
+                        "type": "boolean"
+                    },
+                    "evaluated_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "display_units": {
+                        "$ref": "#/components/schemas/DisplayUnitsOutput"
+                    },
+                    "quarter_hour_unsupported": {
+                        "type": "boolean"
+                    },
+                    "rates_missing_all": {
+                        "type": "boolean"
+                    },
+                    "plan_mode": {
+                        "$ref": "#/components/schemas/PlanModeEnum"
+                    },
+                    "production_basis": {
+                        "$ref": "#/components/schemas/ProductionBasisEnum"
+                    },
+                    "compared_hours": {
+                        "type": "integer"
+                    },
+                    "compared_days": {
+                        "type": "integer"
+                    },
+                    "calculated_afterwards_days": {
+                        "type": "integer"
+                    },
+                    "compared_plan": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "compared_forecast": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "compared_difference": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "outage_hours": {
+                        "type": "integer"
+                    },
+                    "outage_plan": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "no_forecast_hours": {
+                        "type": "integer"
+                    },
+                    "no_forecast_plan": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/ErrorCostPairOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
+                    "not_calculated_hours": {
+                        "type": "integer"
+                    },
+                    "not_calculated_by_reason": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "integer"
+                        }
+                    },
+                    "billing_segments": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/BillingSegmentOutput"
+                        }
+                    },
+                    "has_fixed_support": {
+                        "type": "boolean"
+                    },
+                    "imbalance_not_final_year": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "any_rate_not_final": {
+                        "type": "boolean"
+                    },
+                    "fault_surcharge_segments": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/FaultSurchargeSegmentOutput"
+                        }
+                    },
+                    "rates_used": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/MonthRateNoteOutput"
+                        }
+                    },
+                    "days": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/DayErrorCostOutput"
+                        }
+                    }
+                },
+                "required": [
+                    "any_rate_not_final",
+                    "billing_segments",
+                    "calculated_afterwards_days",
+                    "compared_days",
+                    "compared_difference",
+                    "compared_forecast",
+                    "compared_hours",
+                    "compared_plan",
+                    "days",
+                    "display_units",
+                    "end_date",
+                    "evaluated_at",
+                    "fault_surcharge_segments",
+                    "has_fixed_support",
+                    "imbalance_not_final_year",
+                    "is_partial_month",
+                    "month",
+                    "month_end",
+                    "no_forecast_hours",
+                    "no_forecast_plan",
+                    "not_calculated_by_reason",
+                    "not_calculated_hours",
+                    "outage_hours",
+                    "outage_plan",
+                    "plan_mode",
+                    "plant_id",
+                    "production_basis",
+                    "quarter_hour_unsupported",
+                    "rates_missing_all",
+                    "rates_used",
+                    "region_id",
+                    "start_date",
+                    "tenant_id",
+                    "timezone",
+                    "workspace_name"
+                ]
+            },
+            "ErrorCostPairOutput": {
+                "type": "object",
+                "properties": {
+                    "imbalance_tl": {
+                        "type": "string"
+                    },
+                    "kupst_tl": {
+                        "type": "string"
+                    }
+                },
+                "required": ["imbalance_tl", "kupst_tl"]
+            },
+            "FaultSurchargeSegmentOutput": {
+                "type": "object",
+                "properties": {
+                    "threshold": {
+                        "type": "integer"
+                    },
+                    "increase_percent": {
+                        "type": "integer"
+                    },
+                    "from_day": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "to_day": {
+                        "type": "string",
+                        "format": "date"
+                    }
+                },
+                "required": [
+                    "from_day",
+                    "increase_percent",
+                    "threshold",
+                    "to_day"
+                ]
             },
             "FilerEnum": {
                 "enum": ["plant", "aggregator"],
@@ -10417,6 +11008,11 @@
                 "type": "string",
                 "description": "* `transmission` - Transmission\n* `distribution` - Distribution"
             },
+            "GroupEnum": {
+                "enum": ["compared", "outage", "no_forecast", "not_calculated"],
+                "type": "string",
+                "description": "* `compared` - compared\n* `outage` - outage\n* `no_forecast` - no_forecast\n* `not_calculated` - not_calculated"
+            },
             "HistoryProgressOutput": {
                 "type": "object",
                 "properties": {
@@ -10433,6 +11029,121 @@
                     }
                 },
                 "required": ["basis", "meter_days", "required_meter_days"]
+            },
+            "HourErrorCostOutput": {
+                "type": "object",
+                "properties": {
+                    "start": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "end": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "group": {
+                        "$ref": "#/components/schemas/GroupEnum"
+                    },
+                    "reason": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/HourErrorCostOutputReasonEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "actual_energy_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "planned_energy_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "forecast_energy_mwh": {
+                        "type": "number",
+                        "format": "double",
+                        "nullable": true
+                    },
+                    "ptf": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "smf": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "direction": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/HourErrorCostOutputDirectionEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
+                    "plan_imbalance_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "plan_kupst_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "forecast_imbalance_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "forecast_kupst_tl": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "provisional_production": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "actual_energy_mwh",
+                    "direction",
+                    "end",
+                    "forecast_energy_mwh",
+                    "forecast_imbalance_tl",
+                    "forecast_kupst_tl",
+                    "group",
+                    "plan_imbalance_tl",
+                    "plan_kupst_tl",
+                    "planned_energy_mwh",
+                    "provisional_production",
+                    "ptf",
+                    "reason",
+                    "smf",
+                    "start"
+                ]
+            },
+            "HourErrorCostOutputDirectionEnum": {
+                "enum": ["short", "surplus", "balanced"],
+                "type": "string",
+                "description": "* `short` - short\n* `surplus` - surplus\n* `balanced` - balanced"
+            },
+            "HourErrorCostOutputReasonEnum": {
+                "enum": [
+                    "quarter_hour",
+                    "rate_missing",
+                    "curtailed",
+                    "grid_outage",
+                    "missing_output",
+                    "missing_plan",
+                    "missing_price"
+                ],
+                "type": "string",
+                "description": "* `quarter_hour` - quarter_hour\n* `rate_missing` - rate_missing\n* `curtailed` - curtailed\n* `grid_outage` - grid_outage\n* `missing_output` - missing_output\n* `missing_plan` - missing_plan\n* `missing_price` - missing_price"
             },
             "ImportAnswersInput": {
                 "type": "object",
@@ -11854,6 +12565,61 @@
                 "type": "string",
                 "description": "* `licence_power` - Licence Power\n* `agreement_power` - Agreement Power\n* `export_limit` - Export Limit\n* `inverter_capacity` - Inverter Capacity"
             },
+            "MonthRateNoteOutput": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "type": "string"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "unit": {
+                        "type": "string"
+                    },
+                    "value": {
+                        "type": "string"
+                    },
+                    "from_day": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "to_day": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "decision_first_day": {
+                        "type": "string",
+                        "format": "date"
+                    },
+                    "decision_title": {
+                        "type": "string"
+                    },
+                    "article": {
+                        "type": "string"
+                    },
+                    "gazette_url": {
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "is_final": {
+                        "type": "boolean"
+                    }
+                },
+                "required": [
+                    "article",
+                    "code",
+                    "decision_first_day",
+                    "decision_title",
+                    "from_day",
+                    "gazette_url",
+                    "is_final",
+                    "title",
+                    "to_day",
+                    "unit",
+                    "value"
+                ]
+            },
             "MountCardEnum": {
                 "enum": ["roof", "ground_fixed", "tracker", "other"],
                 "type": "string",
@@ -13067,6 +13833,11 @@
                 "type": "string",
                 "description": "* `compared` - compared\n* `other` - other"
             },
+            "PlanModeEnum": {
+                "enum": ["paired", "no_plan", "unpublished_2027"],
+                "type": "string",
+                "description": "* `paired` - paired\n* `no_plan` - no_plan\n* `unpublished_2027` - unpublished_2027"
+            },
             "PlantCodeConflict": {
                 "type": "object",
                 "properties": {
@@ -13937,6 +14708,11 @@
                 "enum": ["current", "saved_complete", "unavailable"],
                 "type": "string",
                 "description": "* `current` - Current forecast\n* `saved_complete` - Saved complete forecast\n* `unavailable` - Unavailable"
+            },
+            "ProductionBasisEnum": {
+                "enum": ["settled", "provisional", "none"],
+                "type": "string",
+                "description": "* `settled` - settled\n* `provisional` - provisional\n* `none` - none"
             },
             "ProductionChangeActionEnum": {
                 "enum": ["set", "revert"],

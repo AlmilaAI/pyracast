@@ -6,6 +6,9 @@ from datetime import UTC, date, datetime, time, timedelta
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.incidents.evidence import IncidentEvidence, every_false_zeros, select_incidents
 from pyracast.local_time import local_day_bounds
+from pyracast.market_rules.rates import licensed_tolerance
+from pyracast.market_rules.register import history as market_rule_history
+from pyracast.market_rules.register import timeline as market_rule_timeline
 from pyracast.metering.official_schedules import official_schedule_hours
 from pyracast.plants.capacity import plant_capacity
 from pyracast.plants.compared_hours import curtailed_hours
@@ -225,16 +228,23 @@ def _forecast_at_decision(
 def as_issued_report(plant: Plant, first: date, last: date, now: datetime) -> AsIssuedReport:
     candidates = _span_candidates(plant.pk, first, last, now)
     truth = span_truth(plant, first, last, now)
+    rules = market_rule_timeline(market_rule_history())
     evidence = [
         day_evidence(truth, first + timedelta(days=offset), None, {})
         for offset in range((last - first).days + 1)
     ]
     morning_clock, *later_clocks = DECISIONS
     morning = [_forecast_at_decision(day, candidates, morning_clock, now) for day in evidence]
-    decisions = {f"{morning_clock:%H:%M}": score_decision(morning)}
+    decisions = {
+        f"{morning_clock:%H:%M}": score_decision(
+            morning, tolerance_for=lambda day: licensed_tolerance(rules, day)
+        )
+    }
     for clock in later_clocks:
         scored = [_forecast_at_decision(day, candidates, clock, now) for day in evidence]
-        decisions[f"{clock:%H:%M}"] = score_decision(scored, morning)
+        decisions[f"{clock:%H:%M}"] = score_decision(
+            scored, morning, tolerance_for=lambda day: licensed_tolerance(rules, day)
+        )
     return AsIssuedReport(plant.pk, first, last, now, decisions)
 
 

@@ -17,6 +17,8 @@ from pyracast.incidents.candidate_api import (
 )
 from pyracast.plants.api import (
     CapacityView,
+    ErrorCostExportView,
+    ErrorCostView,
     PerformanceExportView,
     PerformanceView,
     PlantDaysView,
@@ -86,6 +88,8 @@ urlpatterns = [
     path("<int:plant_id>/production-plan/", ProductionPlanImportView.as_view()),
     path("<int:plant_id>/performance/", PerformanceView.as_view()),
     path("<int:plant_id>/performance/export/", PerformanceExportView.as_view()),
+    path("<int:plant_id>/error-cost/", ErrorCostView.as_view()),
+    path("<int:plant_id>/error-cost/export/", ErrorCostExportView.as_view()),
     path("<int:plant_id>/export/", PlantExportView.as_view()),
     path("<int:plant_id>/forecast/", PlantForecastView.as_view()),
     path("<int:plant_id>/days/", PlantDaysView.as_view()),

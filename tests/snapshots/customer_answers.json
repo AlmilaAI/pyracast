@@ -1121,6 +1121,760 @@
           "workspace_name": "Tenant"
         }
       ],
+      "/api/tenants/1/regions/1/plants/1/error-cost/": [
+        200,
+        {
+          "any_rate_not_final": false,
+          "billing_segments": [
+            {
+              "from_day": "2026-11-01",
+              "seller": "self",
+              "seller_other": null,
+              "to_day": "2026-11-08"
+            }
+          ],
+          "calculated_afterwards_days": 0,
+          "compared_days": 0,
+          "compared_difference": null,
+          "compared_forecast": null,
+          "compared_hours": 0,
+          "compared_plan": null,
+          "days": [
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-01",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 12
+              },
+              "not_calculated_hours": 12,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            },
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-02",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 12
+              },
+              "not_calculated_hours": 12,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            },
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-03",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 11
+              },
+              "not_calculated_hours": 11,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            },
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-04",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 11
+              },
+              "not_calculated_hours": 11,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            },
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-05",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 11
+              },
+              "not_calculated_hours": 11,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            },
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-06",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 11
+              },
+              "not_calculated_hours": 11,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            },
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-07",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 11
+              },
+              "not_calculated_hours": 11,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            },
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-08",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 11
+              },
+              "not_calculated_hours": 11,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            }
+          ],
+          "display_units": {
+            "ac_power": "MW AC",
+            "dc_power": "MWp",
+            "energy": "MWh",
+            "hourly_decimals": 3,
+            "hourly_step": 0.001,
+            "power": "MW",
+            "regime": "not_recorded",
+            "scale": 1,
+            "summary_decimals": 2,
+            "summary_step": 0.01
+          },
+          "end_date": "2026-11-08",
+          "evaluated_at": "2026-11-09T13:00:00Z",
+          "fault_surcharge_segments": [
+            {
+              "from_day": "2026-11-01",
+              "increase_percent": 60,
+              "threshold": 30,
+              "to_day": "2026-11-08"
+            }
+          ],
+          "has_fixed_support": false,
+          "imbalance_not_final_year": null,
+          "is_partial_month": true,
+          "month": "2026-11",
+          "month_end": "2026-11-30",
+          "no_forecast_hours": 0,
+          "no_forecast_plan": null,
+          "not_calculated_by_reason": {
+            "missing_output": 90
+          },
+          "not_calculated_hours": 90,
+          "outage_hours": 0,
+          "outage_plan": null,
+          "plan_mode": "no_plan",
+          "plant_id": 1,
+          "production_basis": "none",
+          "quarter_hour_unsupported": false,
+          "rates_missing_all": false,
+          "rates_used": [
+            {
+              "article": "madde 17 (Y\u00f6netmelik 110/1-2)",
+              "code": "imbalance.formula",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
+              "is_final": true,
+              "title": "Imbalance formula",
+              "to_day": "2026-11-08",
+              "unit": "choice",
+              "value": "stepped"
+            },
+            {
+              "article": "DUY 110/1\u20132",
+              "code": "imbalance.lowPriceThreshold",
+              "decision_first_day": "2026-11-01",
+              "decision_title": "14911 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+              "is_final": true,
+              "title": "Low price threshold (V)",
+              "to_day": "2026-11-08",
+              "unit": "TL/MWh",
+              "value": "100.000000"
+            },
+            {
+              "article": "madde 17 (Y\u00f6netmelik 110/1-2)",
+              "code": "imbalance.lowPriceBase",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
+              "is_final": true,
+              "title": "Surplus charge below V (B)",
+              "to_day": "2026-11-08",
+              "unit": "TL/MWh",
+              "value": "100.000000"
+            },
+            {
+              "article": "madde 1 (ge\u00e7ici madde 1/5)",
+              "code": "market.priceCeiling",
+              "decision_first_day": "2026-04-04",
+              "decision_title": "14459 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 03.04.2026, 33213)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/04/20260403-12.pdf",
+              "is_final": true,
+              "title": "Maximum offer price",
+              "to_day": "2026-11-08",
+              "unit": "TL/MWh",
+              "value": "4500.000000"
+            },
+            {
+              "article": "madde 17 (Y\u00f6netmelik 110/1-2)",
+              "code": "imbalance.ceilingStep",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
+              "is_final": true,
+              "title": "Increase at the ceiling",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.050000"
+            },
+            {
+              "article": "Madde 1\u20133",
+              "code": "imbalance.k.deficit",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
+              "is_final": true,
+              "title": "Shortage (k) \u00b7 system short",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.060000"
+            },
+            {
+              "article": "Madde 1\u20133",
+              "code": "imbalance.l.deficit",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
+              "is_final": true,
+              "title": "Surplus (l) \u00b7 system short",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.030000"
+            },
+            {
+              "article": "Madde 1\u20133",
+              "code": "imbalance.k.surplus",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
+              "is_final": true,
+              "title": "Shortage (k) \u00b7 system long",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.030000"
+            },
+            {
+              "article": "Madde 1\u20133",
+              "code": "imbalance.l.surplus",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
+              "is_final": true,
+              "title": "Surplus (l) \u00b7 system long",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.060000"
+            },
+            {
+              "article": "Madde 1\u20133",
+              "code": "imbalance.k.balanced",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
+              "is_final": true,
+              "title": "Shortage (k) \u00b7 balanced",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.030000"
+            },
+            {
+              "article": "Madde 1\u20133",
+              "code": "imbalance.l.balanced",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
+              "is_final": true,
+              "title": "Surplus (l) \u00b7 balanced",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.030000"
+            },
+            {
+              "article": "Madde 2 ve 3",
+              "code": "kupst.tolerance.licensed",
+              "decision_first_day": "2026-11-01",
+              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+              "is_final": true,
+              "title": "Licensed solar \u00b7 tolerance",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.080000"
+            },
+            {
+              "article": "Madde 2 ve 3",
+              "code": "kupst.coefficient.licensed",
+              "decision_first_day": "2026-11-01",
+              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+              "is_final": true,
+              "title": "Licensed solar \u00b7 coefficient",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.050000"
+            },
+            {
+              "article": "madde 23 (Y\u00f6netmelik 110/3, form\u00fcl 17a)",
+              "code": "kupst.priceFloor",
+              "decision_first_day": "2025-01-01",
+              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 17.12.2024, 32755)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241217-22.htm",
+              "is_final": true,
+              "title": "Minimum price",
+              "to_day": "2026-11-08",
+              "unit": "TL/MWh",
+              "value": "750.000000"
+            },
+            {
+              "article": "Madde 2 ve 3",
+              "code": "kupst.manyFaults",
+              "decision_first_day": "2026-11-01",
+              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+              "is_final": true,
+              "title": "Monthly fault threshold",
+              "to_day": "2026-11-08",
+              "unit": "count",
+              "value": "30.000000"
+            },
+            {
+              "article": "Madde 2 ve 3",
+              "code": "kupst.coefficient.licensedManyFaults",
+              "decision_first_day": "2026-11-01",
+              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+              "is_final": true,
+              "title": "Coefficient from the threshold",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.080000"
+            }
+          ],
+          "region_id": 1,
+          "start_date": "2026-11-01",
+          "tenant_id": 1,
+          "timezone": "Europe/Istanbul",
+          "workspace_name": "Tenant"
+        }
+      ],
+      "/api/tenants/1/regions/1/plants/1/error-cost/export/": [
+        200,
+        [
+          [
+            "Days",
+            [
+              [
+                "Date",
+                "Compared hours",
+                "Plan imbalance (TL)",
+                "Pyracast imbalance (TL)",
+                "Imbalance difference (TL)",
+                "Plan K\u00dcPST (TL)",
+                "Pyracast K\u00dcPST (TL)",
+                "K\u00dcPST difference (TL)",
+                "Outage hours",
+                "Outage plan imbalance (TL)",
+                "Outage plan K\u00dcPST (TL)",
+                "No-forecast hours",
+                "No-forecast plan imbalance (TL)",
+                "No-forecast plan K\u00dcPST (TL)",
+                "Not calculated hours",
+                "Forecast time",
+                "Provisional"
+              ],
+              [
+                "2026-11-01 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                12,
+                null,
+                null
+              ],
+              [
+                "2026-11-02 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                12,
+                null,
+                null
+              ],
+              [
+                "2026-11-03 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                11,
+                null,
+                null
+              ],
+              [
+                "2026-11-04 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                11,
+                null,
+                null
+              ],
+              [
+                "2026-11-05 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                11,
+                null,
+                null
+              ],
+              [
+                "2026-11-06 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                11,
+                null,
+                null
+              ],
+              [
+                "2026-11-07 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                11,
+                null,
+                null
+              ],
+              [
+                "2026-11-08 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                11,
+                null,
+                null
+              ]
+            ]
+          ],
+          [
+            "Hours",
+            [
+              [
+                "Date",
+                "Start",
+                "End",
+                "Group",
+                "Reason",
+                "Actual (MWh)",
+                "KG\u00dcP (MWh)",
+                "Pyracast (MWh)",
+                "PTF (TL/MWh)",
+                "SMF (TL/MWh)",
+                "System direction",
+                "Plan imbalance (TL)",
+                "Plan K\u00dcPST (TL)",
+                "Pyracast imbalance (TL)",
+                "Pyracast K\u00dcPST (TL)",
+                "Provisional"
+              ]
+            ]
+          ],
+          [
+            "About",
+            [
+              [
+                "Detail",
+                "Value"
+              ],
+              [
+                "Workspace",
+                "Tenant"
+              ],
+              [
+                "Plant",
+                "Plant"
+              ],
+              [
+                "Month",
+                "2026-11"
+              ],
+              [
+                "First day",
+                "2026-11-01 00:00:00"
+              ],
+              [
+                "Last day",
+                "2026-11-08 00:00:00"
+              ],
+              [
+                "Time zone",
+                "T\u00fcrkiye time (UTC+3)"
+              ],
+              [
+                "Calculated at",
+                "2026-11-09 16:00:00"
+              ],
+              [
+                "Basis",
+                "Estimated calculation. Your first plan (KG\u00dcP) was used in place of actual sales."
+              ],
+              [
+                "Not calculated",
+                "90 (Production missing: 90)"
+              ],
+              [
+                "Who is billed",
+                "If netted with other plants of your company or a balancing group, the imbalance amount changes."
+              ],
+              [
+                "Not included",
+                "Intraday trades, own consumption and instructions are not included."
+              ],
+              [
+                "Fault entries",
+                "With 30 or more fault entries in a month, the deviation charge rises by 60%."
+              ],
+              [
+                "Imbalance formula",
+                "Stepped \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122), madde 17 (Y\u00f6netmelik 110/1-2)"
+              ],
+              [
+                "Low price threshold (V)",
+                "100 TL/MWh \u2014 14911 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), DUY 110/1\u20132"
+              ],
+              [
+                "Surplus charge below V (B)",
+                "100 TL/MWh \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122), madde 17 (Y\u00f6netmelik 110/1-2)"
+              ],
+              [
+                "Maximum offer price",
+                "4500 TL/MWh \u2014 14459 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 03.04.2026, 33213), madde 1 (ge\u00e7ici madde 1/5)"
+              ],
+              [
+                "Increase at the ceiling",
+                "5% \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122), madde 17 (Y\u00f6netmelik 110/1-2)"
+              ],
+              [
+                "Shortage (k) \u00b7 system short",
+                "6% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+              ],
+              [
+                "Surplus (l) \u00b7 system short",
+                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+              ],
+              [
+                "Shortage (k) \u00b7 system long",
+                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+              ],
+              [
+                "Surplus (l) \u00b7 system long",
+                "6% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+              ],
+              [
+                "Shortage (k) \u00b7 balanced",
+                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+              ],
+              [
+                "Surplus (l) \u00b7 balanced",
+                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+              ],
+              [
+                "Licensed solar \u00b7 tolerance",
+                "8% \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+              ],
+              [
+                "Licensed solar \u00b7 coefficient",
+                "5% \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+              ],
+              [
+                "Minimum price",
+                "750 TL/MWh \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 17.12.2024, 32755), madde 23 (Y\u00f6netmelik 110/3, form\u00fcl 17a)"
+              ],
+              [
+                "Monthly fault threshold",
+                "30.000000 count \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+              ],
+              [
+                "Coefficient from the threshold",
+                "8% \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+              ]
+            ]
+          ]
+        ]
+      ],
       "/api/tenants/1/regions/1/plants/1/export/": [
         200,
         [
@@ -3911,6 +4665,760 @@
           "today": "2026-11-09",
           "workspace_name": "Tenant"
         }
+      ],
+      "/api/tenants/1/regions/1/plants/1/error-cost/": [
+        200,
+        {
+          "any_rate_not_final": false,
+          "billing_segments": [
+            {
+              "from_day": "2026-11-01",
+              "seller": "self",
+              "seller_other": null,
+              "to_day": "2026-11-08"
+            }
+          ],
+          "calculated_afterwards_days": 0,
+          "compared_days": 0,
+          "compared_difference": null,
+          "compared_forecast": null,
+          "compared_hours": 0,
+          "compared_plan": null,
+          "days": [
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-01",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 12
+              },
+              "not_calculated_hours": 12,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            },
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-02",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 12
+              },
+              "not_calculated_hours": 12,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            },
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-03",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 11
+              },
+              "not_calculated_hours": 11,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            },
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-04",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 11
+              },
+              "not_calculated_hours": 11,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            },
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-05",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 11
+              },
+              "not_calculated_hours": 11,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            },
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-06",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 11
+              },
+              "not_calculated_hours": 11,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            },
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-07",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 11
+              },
+              "not_calculated_hours": 11,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            },
+            {
+              "compared_difference": null,
+              "compared_forecast": null,
+              "compared_hours": 0,
+              "compared_plan": null,
+              "date": "2026-11-08",
+              "forecast_calculated_afterwards": false,
+              "forecast_slot_at": null,
+              "hours": [],
+              "no_forecast_hours": 0,
+              "no_forecast_plan": null,
+              "not_calculated_by_reason": {
+                "missing_output": 11
+              },
+              "not_calculated_hours": 11,
+              "outage_hours": 0,
+              "outage_plan": null,
+              "provisional_production": false
+            }
+          ],
+          "display_units": {
+            "ac_power": "MW AC",
+            "dc_power": "MWp",
+            "energy": "MWh",
+            "hourly_decimals": 3,
+            "hourly_step": 0.001,
+            "power": "MW",
+            "regime": "not_recorded",
+            "scale": 1,
+            "summary_decimals": 2,
+            "summary_step": 0.01
+          },
+          "end_date": "2026-11-08",
+          "evaluated_at": "2026-11-09T13:00:00Z",
+          "fault_surcharge_segments": [
+            {
+              "from_day": "2026-11-01",
+              "increase_percent": 60,
+              "threshold": 30,
+              "to_day": "2026-11-08"
+            }
+          ],
+          "has_fixed_support": false,
+          "imbalance_not_final_year": null,
+          "is_partial_month": true,
+          "month": "2026-11",
+          "month_end": "2026-11-30",
+          "no_forecast_hours": 0,
+          "no_forecast_plan": null,
+          "not_calculated_by_reason": {
+            "missing_output": 90
+          },
+          "not_calculated_hours": 90,
+          "outage_hours": 0,
+          "outage_plan": null,
+          "plan_mode": "no_plan",
+          "plant_id": 1,
+          "production_basis": "none",
+          "quarter_hour_unsupported": false,
+          "rates_missing_all": false,
+          "rates_used": [
+            {
+              "article": "madde 17 (Y\u00f6netmelik 110/1-2)",
+              "code": "imbalance.formula",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
+              "is_final": true,
+              "title": "Imbalance formula",
+              "to_day": "2026-11-08",
+              "unit": "choice",
+              "value": "stepped"
+            },
+            {
+              "article": "DUY 110/1\u20132",
+              "code": "imbalance.lowPriceThreshold",
+              "decision_first_day": "2026-11-01",
+              "decision_title": "14911 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+              "is_final": true,
+              "title": "Low price threshold (V)",
+              "to_day": "2026-11-08",
+              "unit": "TL/MWh",
+              "value": "100.000000"
+            },
+            {
+              "article": "madde 17 (Y\u00f6netmelik 110/1-2)",
+              "code": "imbalance.lowPriceBase",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
+              "is_final": true,
+              "title": "Surplus charge below V (B)",
+              "to_day": "2026-11-08",
+              "unit": "TL/MWh",
+              "value": "100.000000"
+            },
+            {
+              "article": "madde 1 (ge\u00e7ici madde 1/5)",
+              "code": "market.priceCeiling",
+              "decision_first_day": "2026-04-04",
+              "decision_title": "14459 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 03.04.2026, 33213)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/04/20260403-12.pdf",
+              "is_final": true,
+              "title": "Maximum offer price",
+              "to_day": "2026-11-08",
+              "unit": "TL/MWh",
+              "value": "4500.000000"
+            },
+            {
+              "article": "madde 17 (Y\u00f6netmelik 110/1-2)",
+              "code": "imbalance.ceilingStep",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
+              "is_final": true,
+              "title": "Increase at the ceiling",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.050000"
+            },
+            {
+              "article": "Madde 1\u20133",
+              "code": "imbalance.k.deficit",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
+              "is_final": true,
+              "title": "Shortage (k) \u00b7 system short",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.060000"
+            },
+            {
+              "article": "Madde 1\u20133",
+              "code": "imbalance.l.deficit",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
+              "is_final": true,
+              "title": "Surplus (l) \u00b7 system short",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.030000"
+            },
+            {
+              "article": "Madde 1\u20133",
+              "code": "imbalance.k.surplus",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
+              "is_final": true,
+              "title": "Shortage (k) \u00b7 system long",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.030000"
+            },
+            {
+              "article": "Madde 1\u20133",
+              "code": "imbalance.l.surplus",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
+              "is_final": true,
+              "title": "Surplus (l) \u00b7 system long",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.060000"
+            },
+            {
+              "article": "Madde 1\u20133",
+              "code": "imbalance.k.balanced",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
+              "is_final": true,
+              "title": "Shortage (k) \u00b7 balanced",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.030000"
+            },
+            {
+              "article": "Madde 1\u20133",
+              "code": "imbalance.l.balanced",
+              "decision_first_day": "2026-01-01",
+              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
+              "is_final": true,
+              "title": "Surplus (l) \u00b7 balanced",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.030000"
+            },
+            {
+              "article": "Madde 2 ve 3",
+              "code": "kupst.tolerance.licensed",
+              "decision_first_day": "2026-11-01",
+              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+              "is_final": true,
+              "title": "Licensed solar \u00b7 tolerance",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.080000"
+            },
+            {
+              "article": "Madde 2 ve 3",
+              "code": "kupst.coefficient.licensed",
+              "decision_first_day": "2026-11-01",
+              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+              "is_final": true,
+              "title": "Licensed solar \u00b7 coefficient",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.050000"
+            },
+            {
+              "article": "madde 23 (Y\u00f6netmelik 110/3, form\u00fcl 17a)",
+              "code": "kupst.priceFloor",
+              "decision_first_day": "2025-01-01",
+              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 17.12.2024, 32755)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241217-22.htm",
+              "is_final": true,
+              "title": "Minimum price",
+              "to_day": "2026-11-08",
+              "unit": "TL/MWh",
+              "value": "750.000000"
+            },
+            {
+              "article": "Madde 2 ve 3",
+              "code": "kupst.manyFaults",
+              "decision_first_day": "2026-11-01",
+              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+              "is_final": true,
+              "title": "Monthly fault threshold",
+              "to_day": "2026-11-08",
+              "unit": "count",
+              "value": "30.000000"
+            },
+            {
+              "article": "Madde 2 ve 3",
+              "code": "kupst.coefficient.licensedManyFaults",
+              "decision_first_day": "2026-11-01",
+              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "from_day": "2026-11-01",
+              "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
+              "is_final": true,
+              "title": "Coefficient from the threshold",
+              "to_day": "2026-11-08",
+              "unit": "ratio",
+              "value": "0.080000"
+            }
+          ],
+          "region_id": 1,
+          "start_date": "2026-11-01",
+          "tenant_id": 1,
+          "timezone": "Europe/Istanbul",
+          "workspace_name": "Tenant"
+        }
+      ],
+      "/api/tenants/1/regions/1/plants/1/error-cost/export/": [
+        200,
+        [
+          [
+            "Days",
+            [
+              [
+                "Date",
+                "Compared hours",
+                "Plan imbalance (TL)",
+                "Pyracast imbalance (TL)",
+                "Imbalance difference (TL)",
+                "Plan K\u00dcPST (TL)",
+                "Pyracast K\u00dcPST (TL)",
+                "K\u00dcPST difference (TL)",
+                "Outage hours",
+                "Outage plan imbalance (TL)",
+                "Outage plan K\u00dcPST (TL)",
+                "No-forecast hours",
+                "No-forecast plan imbalance (TL)",
+                "No-forecast plan K\u00dcPST (TL)",
+                "Not calculated hours",
+                "Forecast time",
+                "Provisional"
+              ],
+              [
+                "2026-11-01 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                12,
+                null,
+                null
+              ],
+              [
+                "2026-11-02 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                12,
+                null,
+                null
+              ],
+              [
+                "2026-11-03 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                11,
+                null,
+                null
+              ],
+              [
+                "2026-11-04 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                11,
+                null,
+                null
+              ],
+              [
+                "2026-11-05 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                11,
+                null,
+                null
+              ],
+              [
+                "2026-11-06 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                11,
+                null,
+                null
+              ],
+              [
+                "2026-11-07 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                11,
+                null,
+                null
+              ],
+              [
+                "2026-11-08 00:00:00",
+                0,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                0,
+                null,
+                null,
+                0,
+                null,
+                null,
+                11,
+                null,
+                null
+              ]
+            ]
+          ],
+          [
+            "Hours",
+            [
+              [
+                "Date",
+                "Start",
+                "End",
+                "Group",
+                "Reason",
+                "Actual (MWh)",
+                "KG\u00dcP (MWh)",
+                "Pyracast (MWh)",
+                "PTF (TL/MWh)",
+                "SMF (TL/MWh)",
+                "System direction",
+                "Plan imbalance (TL)",
+                "Plan K\u00dcPST (TL)",
+                "Pyracast imbalance (TL)",
+                "Pyracast K\u00dcPST (TL)",
+                "Provisional"
+              ]
+            ]
+          ],
+          [
+            "About",
+            [
+              [
+                "Detail",
+                "Value"
+              ],
+              [
+                "Workspace",
+                "Tenant"
+              ],
+              [
+                "Plant",
+                "Plant"
+              ],
+              [
+                "Month",
+                "2026-11"
+              ],
+              [
+                "First day",
+                "2026-11-01 00:00:00"
+              ],
+              [
+                "Last day",
+                "2026-11-08 00:00:00"
+              ],
+              [
+                "Time zone",
+                "T\u00fcrkiye time (UTC+3)"
+              ],
+              [
+                "Calculated at",
+                "2026-11-09 16:00:00"
+              ],
+              [
+                "Basis",
+                "Estimated calculation. Your first plan (KG\u00dcP) was used in place of actual sales."
+              ],
+              [
+                "Not calculated",
+                "90 (Production missing: 90)"
+              ],
+              [
+                "Who is billed",
+                "If netted with other plants of your company or a balancing group, the imbalance amount changes."
+              ],
+              [
+                "Not included",
+                "Intraday trades, own consumption and instructions are not included."
+              ],
+              [
+                "Fault entries",
+                "With 30 or more fault entries in a month, the deviation charge rises by 60%."
+              ],
+              [
+                "Imbalance formula",
+                "Stepped \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122), madde 17 (Y\u00f6netmelik 110/1-2)"
+              ],
+              [
+                "Low price threshold (V)",
+                "100 TL/MWh \u2014 14911 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), DUY 110/1\u20132"
+              ],
+              [
+                "Surplus charge below V (B)",
+                "100 TL/MWh \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122), madde 17 (Y\u00f6netmelik 110/1-2)"
+              ],
+              [
+                "Maximum offer price",
+                "4500 TL/MWh \u2014 14459 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 03.04.2026, 33213), madde 1 (ge\u00e7ici madde 1/5)"
+              ],
+              [
+                "Increase at the ceiling",
+                "5% \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122), madde 17 (Y\u00f6netmelik 110/1-2)"
+              ],
+              [
+                "Shortage (k) \u00b7 system short",
+                "6% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+              ],
+              [
+                "Surplus (l) \u00b7 system short",
+                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+              ],
+              [
+                "Shortage (k) \u00b7 system long",
+                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+              ],
+              [
+                "Surplus (l) \u00b7 system long",
+                "6% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+              ],
+              [
+                "Shortage (k) \u00b7 balanced",
+                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+              ],
+              [
+                "Surplus (l) \u00b7 balanced",
+                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+              ],
+              [
+                "Licensed solar \u00b7 tolerance",
+                "8% \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+              ],
+              [
+                "Licensed solar \u00b7 coefficient",
+                "5% \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+              ],
+              [
+                "Minimum price",
+                "750 TL/MWh \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 17.12.2024, 32755), madde 23 (Y\u00f6netmelik 110/3, form\u00fcl 17a)"
+              ],
+              [
+                "Monthly fault threshold",
+                "30.000000 count \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+              ],
+              [
+                "Coefficient from the threshold",
+                "8% \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+              ]
+            ]
+          ]
+        ]
       ],
       "/api/tenants/1/regions/1/plants/1/export/": [
         200,
