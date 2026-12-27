@@ -52,7 +52,7 @@ API_ROUTES = sorted(
         (TENANT + "sites/", ("GET", "POST")),
         (TENANT + "sites/location-check/", ("POST",)),
         (TENANT + "sites/preview/", ("POST",)),
-        (TENANT + "terms/", ("GET", "POST")),
+        (TENANT + "terms/", ("POST",)),
         (TENANT + "trash/regions/", ("GET",)),
         (REGION, ("DELETE",)),
         (REGION + "location-change-requests/", ("GET", "POST")),

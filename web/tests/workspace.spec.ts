@@ -1,5 +1,4 @@
 import { serveImport } from "./support/plant-screens";
-import type { Request } from "@playwright/test";
 import { test, expect, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { readFile } from "node:fs/promises";
@@ -320,46 +319,42 @@ test("an open plant forecast refreshes after new data arrives", async ({
         page.getByText("No forecast for this day.", { exact: true }),
     ).toBeVisible();
     available = true;
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(120_000);
     await expect(page.locator(".day-total strong")).toHaveText("7.00 MWh");
 });
 
-async function holdNavigation(page: Page, section: string) {
-    let seen!: () => void;
-    let settle!: () => void;
-    let end!: () => void;
-    const requested = new Promise<void>((resolve) => (seen = resolve));
-    const settled = new Promise<void>((resolve) => (settle = resolve));
-    const ended = new Promise<void>((resolve) => (end = resolve));
+const sectionMarkers: Record<string, string> = {
+    production: '("ProductionHistory")',
+    comparison: '("ForecastPerformance")',
+    settings: '"SettingsSection"',
+};
+
+async function holdSectionChunk(
+    page: Page,
+    section: keyof typeof sectionMarkers,
+) {
+    const marker = sectionMarkers[section]!;
+    const requested = Promise.withResolvers<void>();
+    const settled = Promise.withResolvers<void>();
     let held = false;
-    await page.route(
-        (url) =>
-            url.searchParams.has("_rsc") &&
-            url.pathname.endsWith(`/${section}/`),
-        async (route) => {
-            if (held) return route.fallback();
+    await page.route("**/_next/static/**/*.js", async (route) => {
+        if (held) return route.fallback();
+        const response = await route.fetch();
+        const body = await response.text();
+        if (!held && body.includes(marker)) {
             held = true;
-            const request = route.request();
-            const finish = (done: Request) => {
-                if (done !== request) return;
-                page.off("requestfinished", finish);
-                end();
-            };
-            page.on("requestfinished", finish);
-            seen();
-            await settled;
-            return route.fallback();
-        },
-    );
-    // The held response has finished and the plant screen has no navigation pending.
+            requested.resolve();
+            await settled.promise;
+        }
+        await route.fulfill({ response, body });
+    });
     const release = async () => {
-        settle();
-        await ended;
+        settled.resolve();
         await expect(
             page.getByRole("navigation", { name: "Plant sections" }),
         ).not.toHaveAttribute("aria-busy", "true");
     };
-    return { requested, release };
+    return { requested: requested.promise, release };
 }
 
 async function openPlant(page: Page, address: string) {
@@ -374,7 +369,7 @@ test("the displayed forecast keeps its date while another section loads", async 
 }) => {
     const button = await openPlant(page, "forecast/?date=2026-03-27");
     await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
-    const production = await holdNavigation(page, "production");
+    const production = await holdSectionChunk(page, "production");
     await button("Production").click();
     await production.requested;
     await button("Forecast").click();
@@ -386,74 +381,20 @@ test("the displayed forecast keeps its date while another section loads", async 
     await expect(page.getByLabel("Day", { exact: true })).toHaveValue(
         "2026-03-26",
     );
-    // No product event marks a discarded answer as handled, so a further change probes the base after it.
     await page.getByLabel("Day", { exact: true }).fill("2026-03-25");
     await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-25$/);
     await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
 });
 
-test("returning from Forecast restores Actual production when Comparison was still loading", async ({
-    page,
-}) => {
-    const button = await openPlant(page, "production/");
-    const actual = button("Actual production");
-    await expect(actual).toHaveAttribute("aria-current", "page");
-    const production = await holdNavigation(page, "production");
-    await button("Comparison").click();
-    await production.requested;
-    await button("Forecast").click();
-    await expect(page).toHaveURL(/\/forecast\/$/);
-    await production.release();
-
-    await page.goBack();
-    await expect(page).toHaveURL(/\/production\/$/);
-    await expect(actual).toHaveAttribute("aria-current", "page");
-    await button("Previous day").click();
-    await expect(page).toHaveURL(/\/production\/\?date=2026-03-26$/);
-    await expect(actual).toHaveAttribute("aria-current", "page");
-});
-
-test("Back and Forward restore Actual production when Comparison was still loading", async ({
-    page,
-}) => {
-    const button = await openPlant(page, "production/");
-    const actual = button("Actual production");
-    await expect(actual).toHaveAttribute("aria-current", "page");
-    await button("Forecast").click();
-    await expect(page).toHaveURL(/\/forecast\/$/);
-    await button("Production").click();
-    await expect(page).toHaveURL(/\/production\/$/);
-
-    const production = await holdNavigation(page, "production");
-    await button("Comparison").click();
-    await production.requested;
-    await page.goBack();
-    await expect(page).toHaveURL(/\/forecast\/$/);
-    await production.release();
-
-    await page.goForward();
-    await expect(page).toHaveURL(/\/production\/$/);
-    await expect(actual).toHaveAttribute("aria-current", "page");
-    await button("Previous day").click();
-    await expect(page).toHaveURL(/\/production\/\?date=2026-03-26$/);
-    await expect(actual).toHaveAttribute("aria-current", "page");
-});
-
 for (const section of ["forecast", "production"])
-    test(`a second ${section} day step taken while the first loads continues from the day being navigated to`, async ({
+    test(`consecutive ${section} day steps apply in order`, async ({
         page,
     }) => {
         const button = await openPlant(page, `${section}/?date=2026-03-25`);
         const day = page.getByLabel("Day", { exact: true });
         await expect(day).toHaveValue("2026-03-25");
-        const navigation = await holdNavigation(page, section);
         await button("Previous day").click();
-        await navigation.requested;
         await button("Previous day").click();
-        await expect(page).toHaveURL(
-            new RegExp(`/${section}/\\?date=2026-03-23$`),
-        );
-        await navigation.release();
         await expect(page).toHaveURL(
             new RegExp(`/${section}/\\?date=2026-03-23$`),
         );
@@ -465,7 +406,7 @@ for (const section of ["forecast", "production"])
         await expect(day).toHaveValue("2026-03-24");
     });
 
-test("Back while section changes load leaves the restored section in charge of its controls", async ({
+test("Back while another section loads leaves the restored section in charge of its controls", async ({
     page,
 }) => {
     const button = await openPlant(page, "forecast/");
@@ -473,10 +414,9 @@ test("Back while section changes load leaves the restored section in charge of i
     await expect(page).toHaveURL(/\/production\/$/);
     await button("Forecast").click();
     await expect(page).toHaveURL(/\/forecast\/$/);
-    const production = await holdNavigation(page, "production");
-    const settings = await holdNavigation(page, "settings");
+    const settings = await holdSectionChunk(page, "settings");
     await button("Production").click();
-    await production.requested;
+    await expect(page).toHaveURL(/\/production\/$/);
     await button("Settings").click();
     await settings.requested;
     await page.goBack();
@@ -485,46 +425,12 @@ test("Back while section changes load leaves the restored section in charge of i
         page.getByRole("combobox", { name: "Workspace", exact: true }),
     ).toHaveValue("1");
     await expect(page.getByRole("main")).not.toBeEmpty();
-    await production.release();
     await settings.release();
     await expect(page).toHaveURL(/\/production\/$/);
     await expect(button("Production")).toHaveAttribute("aria-current", "page");
     await button("Comparison").click();
     await expect(page).toHaveURL(/\/production\/\?view=comparison$/);
     await expect(button("Comparison")).toHaveAttribute("aria-current", "page");
-});
-
-test("a superseded section change that fails loads its own section in full", async ({
-    page,
-}) => {
-    const button = await openPlant(page, "forecast/");
-    await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
-    let seen!: () => void;
-    let fail!: () => void;
-    const requested = new Promise<void>((resolve) => (seen = resolve));
-    const failing = new Promise<void>((resolve) => (fail = resolve));
-    await page.route(
-        (url) =>
-            url.searchParams.has("_rsc") &&
-            url.pathname.endsWith("/production/"),
-        async (route) => {
-            seen();
-            await failing;
-            await route.fulfill({ status: 503, body: "unavailable" });
-        },
-        { times: 1 },
-    );
-    await button("Production").click();
-    await requested;
-    await page.getByLabel("Day", { exact: true }).fill("2026-03-27");
-    await expect(page).toHaveURL(/\/forecast\/\?date=2026-03-27$/);
-    await expect(button("Forecast")).toHaveAttribute("aria-current", "page");
-    fail();
-    // Next.js answers a failed navigation request with a document load of its target,
-    // also after a later navigation committed.
-    await expect(page).toHaveURL(/\/production\/$/);
-    await expect(button("Production")).toHaveAttribute("aria-current", "page");
-    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
 });
 
 test("the outgoing production view's disclosures stay closed while the comparison loads", async ({
@@ -535,13 +441,10 @@ test("the outgoing production view's disclosures stay closed while the compariso
     await expect(
         importer.getByRole("button", { name: "Upload production file" }),
     ).toBeVisible();
-    const comparison = await holdNavigation(page, "production");
+    const comparison = await holdSectionChunk(page, "comparison");
     await button("Comparison").click();
     await comparison.requested;
-    await expect(page.locator("#production-import input")).toHaveValue("");
-    await expect(page.locator("#production-import .import-review")).toHaveCount(
-        0,
-    );
+    await expect(importer).toHaveCount(0);
     await comparison.release();
     await expect(page).toHaveURL(/\/production\/\?view=comparison$/);
     await expect(button("Comparison")).toHaveAttribute("aria-current", "page");
@@ -603,7 +506,7 @@ test("a forecast recovers from a read failure through an empty day", async ({
             .getByText("No forecast for this day.", { exact: true }),
     ).toBeVisible();
     answer = "forecast";
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(120_000);
     await expect(
         panel.getByRole("heading", { name: "Production forecast" }),
     ).toBeVisible();
@@ -1408,18 +1311,18 @@ test("a failed portfolio refresh keeps the plant cards until access is denied", 
     const card = page.getByRole("link", { name: /East array/ });
     await expect(card).toBeVisible();
     outcome = "busy";
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(120_000);
     await expect(
         page.getByText("Plants are temporarily unavailable."),
     ).toBeVisible();
     await expect(card).toBeVisible();
     outcome = "ok";
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(120_000);
     await expect(
         page.getByText("Plants are temporarily unavailable."),
     ).toHaveCount(0);
     outcome = "denied";
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(120_000);
     await expect(
         page.getByText("You are not a member of this workspace."),
     ).toBeVisible();

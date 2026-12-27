@@ -1,7 +1,7 @@
 import dynamic from "next/dynamic";
 import { useTranslations } from "next-intl";
 import { useState, type ComponentType } from "react";
-import { sectionUnavailable } from "@/lib/on-demand";
+import { reloadForNewRelease } from "@/lib/on-demand";
 
 export function PlantSectionLoading() {
     const t = useTranslations("PlantWorkspace");
@@ -13,9 +13,8 @@ export function onDemandSection<Props extends object>(
     load: () => Promise<ComponentType<Props>>,
 ) {
     let arrived: ComponentType<Props> | undefined;
-    const fetchCode = () =>
-        load().then((section) => (arrived = section), sectionUnavailable);
-    const Awaited = dynamic(fetchCode);
+    const fetchCode = () => load().then((section) => (arrived = section));
+    const Awaited = dynamic(() => fetchCode().catch(reloadForNewRelease));
     function Section(props: Props) {
         const [Shown] = useState<ComponentType<Props>>(
             () => arrived ?? Awaited,

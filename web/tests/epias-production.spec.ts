@@ -406,7 +406,7 @@ test("edits survive provider refresh and revert explicitly restores the latest p
     ).toBeFocused();
     await expect(page.getByText(/^Meter:/)).toHaveCount(1);
     state.provider[8] = 3;
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(300_000);
     await expect(row(page, "08:00–09:00")).toContainText("Meter: 3.000");
     expect(state.saved.get(8)?.energy).toBe(2.5);
     await page
@@ -702,7 +702,7 @@ test("manual-only days distinguish absent production from a measured all-zero da
         row(page, "08:00–09:00").getByText("—", { exact: true }),
     ).toBeVisible();
     state.provider.fill(0);
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(300_000);
     await expect(
         page.getByText("Daily total: 0.00 MWh", { exact: true }),
     ).toBeVisible();
@@ -956,7 +956,7 @@ test("production polling pauses during editing and hidden documents and retains 
     await expect(table(page)).toBeVisible();
     let previous = requests;
     state.provider[8] = 4;
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(300_000);
     await expect(row(page, "08:00–09:00")).toContainText("4.000");
     expect(requests).toBeGreaterThan(previous);
     await page
@@ -967,16 +967,16 @@ test("production polling pauses during editing and hidden documents and retains 
         .fill("2.5");
     previous = requests;
     state.provider[8] = 7;
-    await page.clock.fastForward(90_000);
+    await page.clock.fastForward(900_000);
     expect(requests).toBe(previous);
     await expect(
         page.getByLabel("Actual production for 08:00–09:00 (MWh)"),
     ).toHaveValue("2.5");
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(300_000);
     await expect(row(page, "08:00–09:00")).toContainText("7.000");
     fail = true;
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(300_000);
     await expect(
         page
             .getByRole("alert")
@@ -991,7 +991,7 @@ test("production polling pauses during editing and hidden documents and retains 
             value: "hidden",
         }),
     );
-    await page.clock.fastForward(60_000);
+    await page.clock.fastForward(600_000);
     expect(requests).toBe(previous);
     await page.evaluate(() =>
         Object.defineProperty(document, "visibilityState", {
@@ -1000,7 +1000,7 @@ test("production polling pauses during editing and hidden documents and retains 
         }),
     );
     state.provider[8] = 8;
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(300_000);
     await expect(row(page, "08:00–09:00")).toContainText("8.000");
     await expect(
         page
@@ -1026,16 +1026,17 @@ test("a held production poll is not overlapped by the next one", async ({
         if (current === 1) await gate;
         return route.fulfill({ json: oneInterval(current === 1 ? 4 : 5) });
     });
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(300_000);
     await expect.poll(() => polls).toBe(1);
     await expect(row(page, "08:00–09:00")).toContainText("1.000");
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(60_000);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await page.clock.runFor(20);
     expect(polls).toBe(1);
     await expect(row(page, "08:00–09:00")).toContainText("1.000");
     release();
     await expect(row(page, "08:00–09:00")).toContainText("4.000");
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(300_000);
     await expect.poll(() => polls).toBe(2);
     await expect(row(page, "08:00–09:00")).toContainText("5.000");
 });
@@ -3019,7 +3020,7 @@ test("staged proposal draft stays preserved when history switches basis before w
     // Polling brings configuration 32 while /sites/ fails: rows hide, draft stays preserved, send is disabled.
     historyConfig = 32;
     failSites = true;
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(300_000);
 
     await expect(table(page)).toHaveCount(0);
     await expect(draftRegion).toBeVisible();
@@ -3742,7 +3743,7 @@ test("15-minute rows open under their read-only hour without any re-import banne
     ).toBeEnabled();
 
     allBlocked = true;
-    await page.clock.fastForward(30_000);
+    await page.clock.fastForward(300_000);
     await expect(
         page.getByRole("columnheader", { name: "Actions" }),
     ).toHaveCount(0);

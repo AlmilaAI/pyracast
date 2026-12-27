@@ -104,6 +104,17 @@ export function screenOf(pathname: string): Screen {
         : "other";
 }
 
+export function plantSectionOf(pathname: string): PlantSection {
+    const section = pathname.split("/")[6];
+    return isPlantSection(section) ? section : "forecast";
+}
+
+// A plant's layout draws its sections, views and days from the address alone.
+export function samePlant(pathname: string, href: string) {
+    const plant = /^\/app\/w\/\d+\/plants\/\d+\//.exec(pathname)?.[0];
+    return plant !== undefined && href.startsWith(plant);
+}
+
 export function isWorkspaceAddress(tenant: number, pathname: string) {
     const prefix = workspace(tenant);
     return pathname === prefix.slice(0, -1) || pathname.startsWith(prefix);

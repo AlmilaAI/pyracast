@@ -1,3 +1,5 @@
+import { newerReleaseServed } from "./release-update";
+
 class SectionUnavailable extends Error {}
 
 // The bundler runtime keeps a failed chunk failed for the life of the document (an offline moment,
@@ -10,6 +12,16 @@ export function sectionUnavailable(cause: unknown): never {
 
 export function reloadPage() {
     window.location.reload();
+}
+
+// A change between a plant's sections asks the server for no page, so a release may first show as
+// a section whose code is gone.
+export async function reloadForNewRelease(cause: unknown): Promise<never> {
+    if (await newerReleaseServed()) {
+        reloadPage();
+        return new Promise<never>(() => {});
+    }
+    return sectionUnavailable(cause);
 }
 
 export function reloadAfter(settled: Promise<unknown>, reload = reloadPage) {

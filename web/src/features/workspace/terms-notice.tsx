@@ -2,20 +2,23 @@
 import { useLocale, useTranslations } from "next-intl";
 import { formatDate } from "@/lib/format/time";
 import { api } from "@/lib/api/client";
-import { useApiQuery } from "@/lib/api/query";
 import { isLanguage } from "@/i18n/language";
 import { publicPath } from "@/lib/public-metadata";
 import { AsyncButton } from "@/ui/form";
 
 const endpoint = "/api/tenants/{tenant_id}/terms/";
 
-export function TermsNotice({ tenantId }: { tenantId: number }) {
+export function TermsNotice({
+    tenantId,
+    version,
+    onAccepted,
+}: {
+    tenantId: number;
+    version: string;
+    onAccepted: () => Promise<unknown>;
+}) {
     const t = useTranslations("TermsNotice");
     const locale = useLocale();
-    const path = { tenant_id: tenantId };
-    const terms = useApiQuery(endpoint, { path });
-    const version = terms.data?.version;
-    if (!version) return null;
     return (
         <section className="notice" aria-label={t("message")}>
             <p>
@@ -40,8 +43,11 @@ export function TermsNotice({ tenantId }: { tenantId: number }) {
                     permitted
                     variant="secondary"
                     onClick={async () => {
-                        await api.post(endpoint, { path, body: { version } });
-                        await terms.reload();
+                        await api.post(endpoint, {
+                            path: { tenant_id: tenantId },
+                            body: { version },
+                        });
+                        await onAccepted();
                     }}
                 >
                     {t("accept")}

@@ -8239,67 +8239,6 @@
             }
         },
         "/api/tenants/{tenant_id}/terms/": {
-            "get": {
-                "operationId": "tenants_terms_retrieve",
-                "parameters": [
-                    {
-                        "in": "path",
-                        "name": "tenant_id",
-                        "schema": {
-                            "type": "integer"
-                        },
-                        "required": true
-                    }
-                ],
-                "tags": ["tenants"],
-                "security": [
-                    {
-                        "cookieAuth": []
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/TermsNoticeOutput"
-                                }
-                            }
-                        },
-                        "description": ""
-                    },
-                    "401": {
-                        "description": "Sign-in is required.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        }
-                    },
-                    "403": {
-                        "description": "Access was refused.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        }
-                    },
-                    "default": {
-                        "description": "API failure.",
-                        "content": {
-                            "application/json": {
-                                "schema": {
-                                    "$ref": "#/components/schemas/Error"
-                                }
-                            }
-                        }
-                    }
-                }
-            },
             "post": {
                 "operationId": "tenants_terms_create",
                 "parameters": [
@@ -17412,6 +17351,12 @@
                         "format": "date-time",
                         "readOnly": true,
                         "nullable": true
+                    },
+                    "terms_to_accept": {
+                        "type": "string",
+                        "format": "date",
+                        "readOnly": true,
+                        "nullable": true
                     }
                 },
                 "required": [
@@ -17420,6 +17365,7 @@
                     "pending_review_count",
                     "role",
                     "support_changed_at",
+                    "terms_to_accept",
                     "unread_outcome_count"
                 ]
             },
@@ -17429,17 +17375,6 @@
                     "version": {
                         "type": "string",
                         "format": "date"
-                    }
-                },
-                "required": ["version"]
-            },
-            "TermsNoticeOutput": {
-                "type": "object",
-                "properties": {
-                    "version": {
-                        "type": "string",
-                        "format": "date",
-                        "nullable": true
                     }
                 },
                 "required": ["version"]

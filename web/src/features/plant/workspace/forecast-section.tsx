@@ -76,7 +76,7 @@ export function ForecastSection({
                       data?.forecast_update?.state === "updating" ||
                       data?.refresh_state === "calculating"
                           ? UPDATING_POLL_MS
-                          : cadence.live
+                          : cadence.background
                 : false,
     };
     const forecastId = typeof chosen === "number" ? chosen : undefined;

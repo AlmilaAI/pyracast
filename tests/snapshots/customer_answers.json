@@ -85,6 +85,7 @@
               "pending_review_count": 1,
               "role": "admin",
               "support_changed_at": null,
+              "terms_to_accept": "2026-12-27",
               "unread_outcome_count": 0
             }
           ]
@@ -2786,12 +2787,6 @@
           ]
         }
       ],
-      "/api/tenants/1/terms/": [
-        200,
-        {
-          "version": "2026-12-27"
-        }
-      ],
       "/api/tenants/1/trash/regions/": [
         200,
         {
@@ -2848,6 +2843,7 @@
               "pending_review_count": null,
               "role": "viewer",
               "support_changed_at": null,
+              "terms_to_accept": null,
               "unread_outcome_count": 1
             }
           ]
@@ -5350,13 +5346,6 @@
               "timezone": "Europe/Istanbul"
             }
           ]
-        }
-      ],
-      "/api/tenants/1/terms/": [
-        403,
-        {
-          "code": "workspace_admin_required",
-          "message": "Only the workspace administrator can do this."
         }
       ],
       "/api/tenants/1/trash/regions/": [
