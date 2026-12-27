@@ -40,15 +40,18 @@ DAILY_PREFIX = "daily/"
 REWRITE_CALLS = 10
 COUNTS_LINE = "pyracast-counts "
 APPLIED_MIGRATIONS = "SELECT count(*) FROM public.django_migrations"
+ROW_COUNT = (
+    "(xpath('/row/n/text()', query_to_xml("
+    "format('SELECT count(*) AS n FROM public.%I', c.relname), false, true, '')))[1]::text"
+)
 # One REPEATABLE READ transaction counts every table and exports its snapshot to pg_dump, so the
 # counts describe exactly the rows the archive holds. psql -q prints no command tags, and \gset
 # and \warn print nothing to stdout, which carries only the archive.
 DUMP_SCRIPT = (
     "BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY;\n"
     "SELECT pg_export_snapshot() AS snapshot \\gset\n"
-    "SELECT coalesce(json_object_agg(c.relname, (xpath('/row/n/text()', query_to_xml("
-    "format('SELECT count(*) AS n FROM public.%I', c.relname), false, true, '')))[1]"
-    "::text::bigint ORDER BY c.relname), '{}') AS counts "
+    f"SELECT coalesce(json_object_agg(c.relname, {ROW_COUNT}::bigint ORDER BY c.relname), '{{}}') "
+    "AS counts "
     "FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace "
     "WHERE s.nspname = 'public' AND c.relkind = 'r' \\gset\n"
     "\\warn pyracast-counts :counts\n"
