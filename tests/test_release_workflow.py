@@ -986,7 +986,7 @@ def test_the_release_asks_for_a_tested_commit_before_it_does_anything_else() -> 
     names = [candidate.get("name") for candidate in steps]
 
     assert release_authorization.REQUIRED_CI_JOB in ci_job_names(ci_jobs())
-    assert names[:5] == [CHECK_OUT_MAIN, TAKE_NEWEST, COLLECT_FACTS, DECIDE, CLASSIFY]
+    assert names[:4] == [CHECK_OUT_MAIN, TAKE_NEWEST, COLLECT_FACTS, DECIDE]
     assert steps[3]["run"] == (
         'python3 deploy/release_authorization.py authorize "$RUNNER_TEMP/release-facts.json"'
     )
@@ -1068,12 +1068,10 @@ CHECK_OUT_MAIN = "Check out main with full history"
 TAKE_NEWEST = "Take the newest commit of main"
 COLLECT_FACTS = "Collect the runs that tested it and the commits production received"
 DECIDE = "Require a run that passed every job on its tree"
-CLASSIFY = "Classify the changes since the deployed commit"
 TAKEN = "steps.newest.outputs.taken == 'true'"
-AUTHORIZED = "steps.decision.outputs.authorized == 'true'"
+NEEDED = "steps.decision.outputs.authorized == 'true'"
 RELEASE_FACTS = ".github/scripts/release_facts.cjs"
 DEPLOYMENT_RECORD = ".github/scripts/deployment_record.cjs"
-NEEDED = f"{AUTHORIZED} && steps.classify.outputs.release != 'false'"
 INSTALLED = "steps.transfer.outputs.installed == 'true'"
 COLLECTED = "steps.support.outcome == 'success'"
 # True after a failed or superseded transfer as well, so a skipped release stays untouched.
@@ -1100,16 +1098,14 @@ def test_the_release_deploys_what_ci_scanned_and_verifies_it_before_any_cloud_cr
 def test_a_release_with_nothing_to_do_skips_every_later_step_and_ends_green() -> None:
     deploy = release_jobs()["deploy"]
     steps = deploy["steps"]
-    newest, collect, decision, classify = steps[1:5]
+    newest, collect, decision = steps[1:4]
     transfer, recorded = (steps.index(step(deploy, name)) for name in (TRANSFER, RECORD_END))
 
-    assert (newest["id"], decision["id"], classify["id"]) == ("newest", "decision", "classify")
+    assert (newest["id"], decision["id"]) == ("newest", "decision")
     assert "if" not in newest
     assert collect["if"] == decision["if"] == TAKEN
-    assert classify["if"] == AUTHORIZED
-    assert classify["continue-on-error"] is True
-    assert not any("continue-on-error" in candidate for candidate in steps[: transfer + 1][:4])
-    assert {candidate["if"] for candidate in steps[5 : transfer + 1]} == {NEEDED}
+    assert not any("continue-on-error" in candidate for candidate in steps[: transfer + 1])
+    assert {candidate["if"] for candidate in steps[4 : transfer + 1]} == {NEEDED}
     assert [candidate["if"] for candidate in steps[transfer + 1 : recorded]] == [
         ATTEMPTED,
         INSTALLED,
@@ -3278,6 +3274,7 @@ const rest = {
       asked.push([event, status, sha].filter(Boolean).join(' '));
       if (event === 'merge_group') {
         const answer = answers.queue[Math.min(turn, answers.queue.length - 1)];
+        if (answer === 'unlisted') return { data: { workflow_runs: [] } };
         if (answer === 'error') throw new Error('unavailable');
         return { data: { workflow_runs: [run(11, event, answer)] } };
       }
@@ -3362,9 +3359,9 @@ def test_the_release_facts_name_the_run_an_operator_dispatched_for_the_commit(
 
 
 def test_a_release_waits_for_the_queue_run_that_landed_its_commit_to_end(tmp_path: Path) -> None:
-    asked, facts = release_facts(tmp_path, ["in_progress", "error", "completed"])
+    asked, facts = release_facts(tmp_path, ["unlisted", "in_progress", "error", "completed"])
 
-    assert asked.count("wait 10000") == 2
+    assert asked.count("wait 10000") == 3
     assert facts["proof"]["runs"][0]["run"]["status"] == "completed"
 
 
@@ -3924,16 +3921,6 @@ def test_a_failed_python_part_leaves_every_sibling_eligible(failed_part: int) ->
     )
     assert jobs["python_coverage"]["if"] == closer_condition("python_part")
     assert jobs["ci_result"]["if"] == RESULT_CONDITION
-
-
-def test_a_release_is_classified_against_the_commit_production_serves() -> None:
-    classify = step(release_jobs()["deploy"], CLASSIFY)
-
-    assert classify["env"] == {"SERVING_SHA": "${{ steps.decision.outputs.serving }}"}
-    assert classify["run"] == (
-        "python3 deploy/release_scope.py classify "
-        '"$GITHUB_EVENT_NAME" "$SERVING_SHA" "$RELEASE_SHA"'
-    )
 
 
 def test_the_deploy_job_may_record_deployments_and_change_nothing_else_on_github() -> None:

@@ -14,6 +14,7 @@ from typing import Any
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from deploy import release_scope
 from deploy.isolated_git import git
 
 type JSONValue = str | bool | int | float | list[JSONValue] | dict[str, JSONValue] | None
@@ -81,7 +82,7 @@ class Authorized:
 
 
 @dataclass(frozen=True)
-class Superseded:
+class NothingToDeploy:
     reason: str
 
 
@@ -164,11 +165,15 @@ def _tested(facts: Mapping[str, Any], sha: str) -> Mapping[str, Any]:
     return covering_run(facts["proof"], proof)
 
 
-def decide(facts: Mapping[str, Any]) -> Authorized | Superseded:
+def decide(facts: Mapping[str, Any]) -> Authorized | NothingToDeploy:
     sha = _commit(facts["release_sha"])
     deployed = facts.get("deployed")
-    if facts["event"] != OPERATOR_EVENT and deployed:
-        return Superseded(_in_production(sha, deployed))
+    if facts["event"] != OPERATOR_EVENT:
+        if deployed:
+            return NothingToDeploy(_in_production(sha, deployed))
+        # Before the proof: the images of a commit that ships nothing may be gone for good.
+        if facts.get("ships") is False:
+            return NothingToDeploy(facts["scope"])
     images = _built_images(_tested(facts, sha), facts["tree"])
     return Authorized(sha, images.run, images.attempt, images.artifact)
 
@@ -550,23 +555,24 @@ def _authorize(facts_path: Path, environ: Mapping[str, str], root: Path) -> int:
         sha = str(facts.get("release_sha"))
         facts["tree"] = commit_tree(root, sha)
         facts["deployed"] = _containing(root, _deployed(facts["deployments"]), sha)
+        scope = release_scope.decide(_serving(facts["deployments"]), sha, root)
+        facts |= {"ships": scope.release, "scope": scope.reason}
         decision = decide(facts)
     except RefusedError as refused:
         _append(output, "authorized=false")
         _append(summary, f"Refused: {refused}")
         print(f"::error title=Main is not released::{refused}")
         return 1
-    if isinstance(decision, Superseded):
+    if isinstance(decision, NothingToDeploy):
         _append(output, "authorized=false")
-        _append(summary, f"Superseded: {decision.reason}")
-        print(f"Superseded: {decision.reason}")
+        _append(summary, decision.reason)
+        print(decision.reason)
         return 0
     for key, value in (
         ("authorized", "true"),
         ("ci_run_id", decision.ci_run_id),
         ("ci_run_attempt", decision.ci_run_attempt),
         ("artifact_id", decision.artifact_id),
-        ("serving", _serving(facts["deployments"])),
     ):
         _append(output, f"{key}={value}")
     message = (

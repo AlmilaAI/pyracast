@@ -104,17 +104,8 @@ jobs:
         id: decision
         if: steps.newest.outputs.taken == 'true'
         run: python3 deploy/release_authorization.py authorize "$RUNNER_TEMP/release-facts.json"
-      # Only ever narrows the release to a skip: when it fails, the commit is released.
-      - name: Classify the changes since the deployed commit
-        id: classify
-        if: steps.decision.outputs.authorized == 'true'
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          SERVING_SHA: ${{ steps.decision.outputs.serving }}
-        run: python3 deploy/release_scope.py classify "$GITHUB_EVENT_NAME" "$SERVING_SHA" "$RELEASE_SHA"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        if: &needed steps.decision.outputs.authorized == 'true' && steps.classify.outputs.release != 'false'
+        if: &needed steps.decision.outputs.authorized == 'true'
         with:
           version: 0.13.10
           enable-cache: false

@@ -49,11 +49,11 @@ const queueFacts = async ({ github, context }) => {
 const PAUSE_SECONDS = 10;
 const PAUSES = 6;
 
-// The queue lands a commit seconds before GitHub ends the run that tested it.
+// The queue lands a commit seconds before GitHub ends, or lists, the run that tested it.
 const landedFacts = async ({ github, context }) => {
   for (let pause = 0; ; pause += 1) {
     const proof = await queueFacts({ github, context });
-    const ended = proof.runs?.every(({ run }) => run.status === 'completed');
+    const ended = proof.runs?.length > 0 && proof.runs.every(({ run }) => run.status === 'completed');
     if (ended || pause === PAUSES) return proof;
     await new Promise(resolve => { setTimeout(resolve, PAUSE_SECONDS * 1000); });
   }

@@ -16,7 +16,6 @@ from tests.support.isolated_git import git
 from tests.support.workflows import WORKFLOWS, workflow_files
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN = "push"
 GLOB_CHARACTERS = "*?["
 
 
@@ -42,7 +41,7 @@ def test_only_unshipped_paths_since_the_deployed_commit_skip_the_release(reposit
     _commit(repository, "docs/a.md", "docs/flows/b.md")
     head = _commit(repository, "tests/test_a.py")
 
-    decision = release_scope.decide(RUN, deployed, head, repository)
+    decision = release_scope.decide(deployed, head, repository)
 
     assert decision.release is False
     assert decision.reason == (
@@ -57,7 +56,7 @@ def test_a_documentation_commit_after_an_undeployed_runtime_commit_releases(
     _commit(repository, "src/app.py")
     head = _commit(repository, "docs/a.md")
 
-    decision = release_scope.decide(RUN, deployed, head, repository)
+    decision = release_scope.decide(deployed, head, repository)
 
     assert decision.release is True
     assert "src/app.py" in decision.reason
@@ -69,7 +68,7 @@ def test_a_commit_that_reverts_an_undeployed_runtime_commit_releases(repository:
     git(repository, "revert", "--no-edit", "HEAD")
     head = _commit(repository, "tests/test_a.py")
 
-    decision = release_scope.decide(RUN, deployed, head, repository)
+    decision = release_scope.decide(deployed, head, repository)
 
     assert decision.release is True
     assert "src/app.py" in decision.reason
@@ -94,7 +93,7 @@ def test_missing_unknown_or_non_ancestor_baseline_releases(
     head = _commit(repository, "docs/a.md")
     deployed = {"missing": "", "short": side[:12], "unknown": "f" * 40, "diverged": side}[baseline]
 
-    decision = release_scope.decide(RUN, deployed, head, repository)
+    decision = release_scope.decide(deployed, head, repository)
 
     assert decision.release is True
     assert reason in decision.reason
@@ -106,7 +105,7 @@ def test_an_authorized_commit_that_is_not_a_full_sha_releases(repository: Path, 
     full = _commit(repository, "docs/a.md")
     authorized = full.upper() if head == "upper-case" else head
 
-    decision = release_scope.decide(RUN, deployed, authorized, repository)
+    decision = release_scope.decide(deployed, authorized, repository)
 
     assert decision == release_scope.Decision(True, "The authorized commit is not a full SHA.")
 
@@ -114,7 +113,7 @@ def test_an_authorized_commit_that_is_not_a_full_sha_releases(repository: Path, 
 def test_an_unchanged_deployed_commit_releases_again(repository: Path) -> None:
     head = _commit(repository, "docs/a.md")
 
-    assert release_scope.decide(RUN, head, head, repository).release is True
+    assert release_scope.decide(head, head, repository).release is True
 
 
 @pytest.mark.parametrize("failure", ["not-a-directory", "no-git-executable", "log-exit-status"])
@@ -138,7 +137,7 @@ def test_git_failure_releases(
 
         monkeypatch.setattr(release_scope, "git", failing_log)
 
-    decision = release_scope.decide(RUN, deployed, head, root)
+    decision = release_scope.decide(deployed, head, root)
 
     assert decision.release is True
     assert decision.reason.startswith("Git could not compare")
@@ -174,7 +173,7 @@ def test_each_unshipped_path_alone_skips_the_release(repository: Path, path: str
     deployed = _commit(repository, "src/app.py")
     head = _commit(repository, path)
 
-    decision = release_scope.decide(RUN, deployed, head, repository)
+    decision = release_scope.decide(deployed, head, repository)
 
     assert decision.release is False
 
@@ -237,7 +236,7 @@ def test_any_path_off_the_allowlist_releases(repository: Path, path: str) -> Non
     deployed = _commit(repository, "tests/test_a.py")
     head = _commit(repository, "tests/test_a.py", path)
 
-    decision = release_scope.decide(RUN, deployed, head, repository)
+    decision = release_scope.decide(deployed, head, repository)
 
     assert decision.release is True
     assert path in decision.reason
@@ -252,7 +251,7 @@ def test_renames_count_both_paths(repository: Path) -> None:
     git(repository, "commit", "--quiet", "--message", "move")
     head = git(repository, "rev-parse", "HEAD")
 
-    decision = release_scope.decide(RUN, deployed, head, repository)
+    decision = release_scope.decide(deployed, head, repository)
 
     assert decision.release is True
     assert decision.reason.startswith(f"3 changed paths since {deployed} lie outside")
@@ -269,7 +268,7 @@ def test_an_ambient_git_environment_does_not_redirect_the_comparison(
     monkeypatch.setenv("GIT_DIR", str(decoy / ".git"))
     head = _commit(repository, "docs/a.md")
 
-    decision = release_scope.decide(RUN, deployed, head, repository)
+    decision = release_scope.decide(deployed, head, repository)
 
     assert decision.release is False
     assert git(decoy, "rev-list", "--all") == ""
@@ -284,7 +283,7 @@ def test_the_configuration_of_the_user_does_not_change_the_comparison(
     deployed = _commit(repository, "src/app.py")
     head = _commit(repository, "docs/a.md")
 
-    assert release_scope.decide(RUN, deployed, head, repository).release is False
+    assert release_scope.decide(deployed, head, repository).release is False
 
 
 IgnoreRules = list[tuple[bool, re.Pattern[str]]]
@@ -835,53 +834,3 @@ def test_the_release_input_guard_sees_a_named_allowlisted_path(line: str) -> Non
 )
 def test_the_release_input_guard_ignores_names_and_comments(line: str) -> None:
     assert _named_entries(line) == []
-
-
-@pytest.mark.parametrize(
-    ("event", "releases"), [("workflow_dispatch", True), ("push", False), ("schedule", False)]
-)
-def test_only_an_operator_releases_a_commit_that_ships_nothing(
-    repository: Path, event: str, releases: bool
-) -> None:
-    deployed = _commit(repository, "src/app.py")
-    head = _commit(repository, "docs/a.md")
-
-    decision = release_scope.decide(event, deployed, head, repository)
-
-    assert decision.release is releases
-
-
-@pytest.mark.parametrize(
-    ("changed", "expected"), [("docs/a.md", "release=false\n"), ("src/b.py", "release=true\n")]
-)
-def test_main_writes_the_decision_and_its_reason(
-    repository: Path,
-    tmp_path_factory: pytest.TempPathFactory,
-    monkeypatch: pytest.MonkeyPatch,
-    changed: str,
-    expected: str,
-) -> None:
-    deployed = _commit(repository, "src/app.py")
-    head = _commit(repository, changed)
-    outputs = tmp_path_factory.mktemp("outputs")
-    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs / "output"))
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(outputs / "summary"))
-    monkeypatch.chdir(repository)
-
-    release_scope.main(["classify", RUN, deployed, head])
-
-    assert (outputs / "output").read_text(encoding="utf-8") == expected
-    summary = (outputs / "summary").read_text(encoding="utf-8")
-    assert summary == release_scope.decide(RUN, deployed, head, repository).reason + "\n"
-
-
-def test_main_writes_the_decision_without_a_step_summary(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
-    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-
-    release_scope.main(["classify", "workflow_dispatch", "", ""])
-
-    assert (tmp_path / "output").read_text(encoding="utf-8") == "release=true\n"
-    assert capsys.readouterr().out == "An operator's dispatch always releases.\n"

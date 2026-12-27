@@ -11,10 +11,10 @@ from deploy import release_authorization
 from deploy.release_authorization import (
     PROOF_FILE,
     Authorized,
+    NothingToDeploy,
     Proof,
     RefusedError,
     Reuse,
-    Superseded,
     UnprovenError,
     decide,
     merge_proof,
@@ -133,7 +133,7 @@ def test_a_commit_that_production_already_contains_is_superseded_before_its_imag
 ) -> None:
     decision = decide(facts(event=event, deployed=OTHER, artifacts=[]))
 
-    assert decision == Superseded(
+    assert decision == NothingToDeploy(
         f"{MAIN} is contained in {OTHER}, which already reached production."
     )
 
@@ -895,7 +895,6 @@ def test_main_writes_the_authorized_release_for_the_next_steps(
         "ci_run_id": "7001",
         "ci_run_attempt": "2",
         "artifact_id": "91",
-        "serving": "",
     }
     assert summary == (
         f"Authorized main commit {head} with image artifact 91 of CI run 7001, "
@@ -1029,7 +1028,7 @@ def test_two_landings_within_one_release_end_on_the_newer(main: Main) -> None:
     assert main.release() == (
         0,
         {"authorized": "false"},
-        f"Superseded: {second} already reached production.\n",
+        f"{second} already reached production.\n",
     )
 
 
@@ -1043,33 +1042,49 @@ def test_a_commit_production_contains_is_never_deployed_over_a_newer_one(main: M
     assert main.release() == (
         0,
         {"authorized": "false"},
-        f"Superseded: {older} is contained in {newer}, which already reached production.\n",
+        f"{older} is contained in {newer}, which already reached production.\n",
     )
 
 
-@pytest.mark.parametrize("state", ["failure", "in_progress", "inactive"])
-def test_after_a_deployment_that_did_not_succeed_no_commit_is_known_to_serve(
-    main: Main, state: str
+def test_a_commit_that_ships_nothing_needs_no_proof_and_goes_out_only_by_a_dispatch(
+    main: Main,
 ) -> None:
     serving = main.land()
     main.deployed(serving)
-    assert main.release(event="workflow_dispatch")[1]["serving"] == serving
+    commit(main.repository, "docs/a.md")
+    gone = {"dispatched": None, "proof": {"error": "gone"}}
 
+    for event in ("push", "schedule"):
+        assert main.release(event=event, **gone) == (
+            0,
+            {"authorized": "false"},
+            f"Nothing to release: changes since {serving} touch only unshipped paths.\n",
+        )
+    assert main.release(event="workflow_dispatch")[1]["authorized"] == "true"
+
+    commit(main.repository, "src/b.py")
+    assert main.release(event="schedule", **gone)[0] == 1
+
+
+@pytest.mark.parametrize("state", ["failure", "in_progress", "inactive"])
+def test_after_a_deployment_that_did_not_succeed_even_unshipped_changes_are_released(
+    main: Main, state: str
+) -> None:
+    main.deployed(main.land())
     main.deployed(main.land(), state)
-    main.land()
+    commit(main.repository, "docs/a.md")
 
-    outputs = main.release()[1]
-    assert (outputs["authorized"], outputs["serving"]) == ("true", "")
+    assert main.release()[1]["authorized"] == "true"
 
 
 def test_the_serving_commit_is_the_newest_deployment_by_time_then_by_id(main: Main) -> None:
     first, second = main.land(), main.land()
-    main.land()
+    commit(main.repository, "docs/a.md")
     main.deployments = [deployment(sha=first, id=8), deployment(sha=second, id=9)]
-    assert main.release()[1]["serving"] == second
+    assert f"changes since {second} touch only" in main.release()[2]
 
     main.deployments[0]["created_at"] = SECOND_LATER
-    assert main.release()[1]["serving"] == first
+    assert main.release()[1]["authorized"] == "true"
 
 
 def test_outside_a_repository_nothing_is_authorized(tmp_path: Path) -> None:

@@ -1,5 +1,4 @@
 import argparse
-import os
 import re
 import subprocess
 import sys
@@ -34,7 +33,6 @@ ALLOWLIST = (
     "web/.gitignore",
     "web/.prettierignore",
 )
-OPERATOR_EVENT = "workflow_dispatch"
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
@@ -73,9 +71,7 @@ def _changed_paths(root: Path, base: str, head: str) -> list[str]:
     return sorted({path for path in changed.split("\0") if path})
 
 
-def decide(event: str, deployed_sha: str, head_sha: str, root: Path) -> Decision:
-    if event == OPERATOR_EVENT:
-        return Decision(True, "An operator's dispatch always releases.")
+def decide(deployed_sha: str, head_sha: str, root: Path) -> Decision:
     if not SHA.fullmatch(deployed_sha):
         return Decision(True, "No usable deployed commit was found.")
     if not SHA.fullmatch(head_sha):
@@ -111,24 +107,9 @@ def sparse_patterns(entries: Sequence[str]) -> list[str]:
 
 def main(arguments: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser()
-    commands = parser.add_subparsers(dest="command", required=True)
-    classify = commands.add_parser("classify")
-    classify.add_argument("event")
-    classify.add_argument("deployed_sha")
-    classify.add_argument("head_sha")
-    commands.add_parser("sparse-patterns")
-    values = parser.parse_args(arguments)
-    if values.command == "sparse-patterns":
-        print("\n".join(sparse_patterns(ALLOWLIST)))
-        return
-    decision = decide(values.event, values.deployed_sha, values.head_sha, Path.cwd())
-    print(decision.reason)
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with open(summary, "a", encoding="utf-8") as stream:
-            stream.write(decision.reason + "\n")
-    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
-        stream.write(f"release={str(decision.release).lower()}\n")
+    parser.add_argument("command", choices=["sparse-patterns"])
+    parser.parse_args(arguments)
+    print("\n".join(sparse_patterns(ALLOWLIST)))
 
 
 if __name__ == "__main__":
