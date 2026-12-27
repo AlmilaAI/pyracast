@@ -64,8 +64,8 @@ from pyracast.regions.customer_order import plant_rank
 
 ACTOR = "collect_first_kgup"
 PUBLICATION_RETRY = timedelta(minutes=30)
-# Leaves the last day of a piece as long again for its own requests.
-LAST_DAY_START = LAST_REQUEST_START / 2
+# Forecasts and stop checks share this worker thread, and a person waits ten seconds for the account.
+LAST_DAY_START = timedelta(seconds=5)
 FINAL_RETRY_MARGIN = timedelta(minutes=1)
 logger = logging.getLogger(__name__)
 

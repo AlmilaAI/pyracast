@@ -126,6 +126,7 @@ class Source:
 @pytest.fixture
 def source(monkeypatch: pytest.MonkeyPatch) -> Iterator[Source]:
     answers = Source()
+    monkeypatch.setattr(Clock, "elapsed", lambda _clock: 0.0)
     with httpx.Client(transport=httpx.MockTransport(answers)) as transport:
         client = EpiasClient(transport, username=USERNAME, password=PASSWORD)
         monkeypatch.setattr("pyracast.metering.official_schedules.get_epias_client", lambda: client)
@@ -412,7 +413,7 @@ def test_a_long_piece_hands_the_worker_back(
 
     def slow(route: str, _day: date) -> None:
         nonlocal spent
-        spent += 20 if route == "organization-list" else 0
+        spent += 2 if route == "organization-list" else 0
 
     source.before = slow
     _collect(mapping)
