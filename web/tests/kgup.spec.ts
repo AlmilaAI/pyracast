@@ -331,6 +331,50 @@ test("a plant that does not sell sees only its plan, a night hour is one press a
     );
 });
 
+test("in the last hours of light the page turns to tomorrow, whose sale opens at 18:00", async ({
+    page,
+}) => {
+    await open(page, "", "16:45:00");
+    await expect(instrument(page)).toContainText("Yarın, 1 Ocak 2027");
+    await expect(answer(page)).toContainText(
+        "satış 1 sa 15 dk sonra açılır, plan 14 sa 45 dk açık.",
+    );
+    await expect(instrument(page)).toContainText("henüz açılmadı");
+    await page.getByLabel("Santralim").selectOption("transmission");
+    await expect(instrument(page)).toContainText("kendiniz güncellersiniz");
+});
+
+test("the long day of June keeps every hour in reach at 320 px", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.clock.setFixedTime(istanbul("2027-06-21", "04:00:00"));
+    await page.goto(path);
+    await page.waitForLoadState("networkidle");
+    await expect(instrument(page)).toContainText("21 Haziran 2027");
+    // Every label keeps its two digits on one line.
+    const labels = instrument(page).locator("li[data-active] b");
+    const heights = await labels.evaluateAll((all) =>
+        all.map((label) => {
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            return range.getClientRects().length;
+        }),
+    );
+    expect(new Set(heights)).toEqual(new Set([1]));
+    await hours(page).press("Home");
+    const first = Number(await hours(page).inputValue());
+    await hours(page).press("End");
+    const last = Number(await hours(page).inputValue());
+    expect(last - first).toBeGreaterThan(12);
+    await expect(instrument(page).locator("li[data-active=true]")).toHaveText(
+        new RegExp(String(last)),
+    );
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(320);
+});
+
 test("the cost of a missed correction leads to both calculators with its hour", async ({
     page,
 }) => {

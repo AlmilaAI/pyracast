@@ -145,8 +145,10 @@
     border-color: var(--forest);
 }
 .columns b {
-    display: grid;
-    place-items: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    white-space: nowrap;
     height: var(--axis);
     border-top: 2px solid var(--forest);
     font-size: min(0.9rem, 4.5vw);
