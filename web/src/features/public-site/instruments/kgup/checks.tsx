@@ -89,6 +89,10 @@ export function Fault({
                     </>
                 )}
             </div>
+            <p>
+                Toplayıcıdaysanız bu süreyi beklemeyin: arızayı derhâl
+                toplayıcınıza bildirin, açıklamayı o yapar.
+            </p>
         </div>
     );
 }

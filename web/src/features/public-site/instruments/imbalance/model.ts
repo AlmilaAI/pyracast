@@ -19,6 +19,7 @@ import {
     type ImbalanceProblem,
     type ImbalanceText,
 } from "@/features/public-site/imbalance-input";
+import { countsConsumption } from "@/features/public-site/kupst-input";
 import {
     formatInputNumber,
     readNumber,
@@ -114,7 +115,9 @@ function textsOf({ energies, corrected, moment, plant }: Entries) {
     };
 }
 
-type Problems = Partial<Record<Field, ImbalanceProblem | "negativePlan">>;
+type Problems = Partial<
+    Record<Field, ImbalanceProblem | "negativePlan" | "negativeProduction">
+>;
 
 function readTexts(
     entries: Entries,
@@ -137,7 +140,19 @@ function readTexts(
         problems.dayAheadPrice = problems.systemMarginalPrice = "missing";
     if ("problem" in plan) problems.planMwh = plan.problem;
     else if (plan.value < 0) problems.planMwh = "negativePlan";
-    if ("problems" in input || "problem" in plan || plan.value < 0)
+    // Decision 14907, article 1(3): an unlicensed plant has no net production.
+    if (
+        !countsConsumption(plant.kind) &&
+        "values" in input &&
+        input.values.producedMwh < 0
+    )
+        problems.producedMwh = "negativeProduction";
+    if (
+        "problems" in input ||
+        "problem" in plan ||
+        problems.planMwh ||
+        problems.producedMwh
+    )
         return { problems };
     const contract = readNumber(
         (!seller && energies.planMwh) || energies.soldMwh,

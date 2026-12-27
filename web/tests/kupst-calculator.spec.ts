@@ -599,3 +599,20 @@ test.describe("a phone", () => {
         ).toBeHidden();
     });
 });
+
+test("a pasted day keeps the system direction on its way to the imbalance page", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await fold(page, paste);
+    const rows = Array.from({ length: 24 }, (_, hour) =>
+        hour === 12 ? "10;8;2450;3200" : "0;0;750;750",
+    );
+    await instrument(page)
+        .getByLabel(/Plan, üretim, PTF ve SMF/)
+        .fill(rows.join("\n"));
+    await page.getByRole("link", { name: /Sizin saatinizin/ }).click();
+    await expect(page.locator("#tutar output").first()).toHaveText(
+        /^1\.884\sTL$/,
+    );
+});

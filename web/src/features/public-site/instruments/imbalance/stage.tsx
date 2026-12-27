@@ -110,8 +110,8 @@ function useField(field: keyof View["texts"]) {
         problem:
             problem === "priceOutOfRange"
                 ? `${decimal(priceFloor.value)} ile ${decimal(priceCeiling.value)} TL/MWh arasında bir fiyat girin.`
-                : problem === "negativePlan"
-                  ? "Plan sıfırdan küçük olamaz."
+                : problem === "negativePlan" || problem === "negativeProduction"
+                  ? plants.problems[problem]
                   : problem && tr.problems[problem],
         onChange: (value: string) => act({ type: "field", field, value }),
     };
@@ -159,7 +159,7 @@ function Ask() {
                 )}{" "}
                 MWh {seller ? "sattınız" : "planladınız"},{" "}
                 <InlineNumber
-                    label={tr.fields.producedMwh}
+                    label={seller ? tr.fields.producedMwh : "Üretim (MWh)"}
                     onSettle={settle}
                     {...made}
                 />{" "}

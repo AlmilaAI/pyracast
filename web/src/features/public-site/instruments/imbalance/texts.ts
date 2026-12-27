@@ -34,9 +34,11 @@ export function noticesOf(view: View, book: MarketRuleBook) {
     const before = settle(book, "2026-12-31", plant, read).settlement;
     return [
         seller && "Dengesizlik satışınıza, KÜPST planınıza bakar.",
-        settlement.inGroup && "Gruptaki payınızı sözleşmeniz belirler.",
+        seller && "Talimat ve frekans hizmeti olmayan saat içindir.",
+        settlement.inGroup &&
+            "Gruptaki payınızı sözleşmeniz belirler. Hesap, şebekeden çekişi olmayan santral içindir.",
         !deviation &&
-            "Santral türüne göre KÜPST hesabı 1 Kasım 2026'da başlar.",
+            "Bu hesaplayıcı 1 Kasım 2026 ve sonrasındaki KÜPST kurallarını kapsar.",
         seller &&
             day > "2026-12-31" &&
             !ordinary.includes(before.pricingCase) &&
@@ -46,7 +48,7 @@ export function noticesOf(view: View, book: MarketRuleBook) {
 
 export function lineOf({ seller, priced, unit }: View) {
     if (!seller)
-        return "Lisanssız GES piyasada satış yapamaz. Dengesizlik, satışı yapan tedarik şirketine veya toplayıcıya yazılır.";
+        return "Lisanssız GES piyasada satış yapamaz. Dengesizlik, satışı yapan tedarik şirketine veya toplayıcıya yazılır. Çekişi üretimden düşmeyin.";
     if (!priced) return "Fiyatlar girilince iki yönün bedeli burada görünür.";
     return `${energy(1)} eksik ${lira(unit.short)}, ${energy(1)} fazla ${lira(unit.long)}`;
 }

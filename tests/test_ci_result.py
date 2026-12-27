@@ -26,16 +26,10 @@ BUILDS = (
     "shipped_web",
     "web_production",
 )
-ADDED_BY_THE_QUEUE = ("image_build", "images", "image_checks", "shipped_web")
-MAIN_REF = "refs/heads/main"
-MERGE_REF = "refs/pull/7/merge"
-QUEUE_REF = f"refs/heads/gh-readonly-queue/main/pr-7-{'a' * 40}"
-REFS = {"pull_request": MERGE_REF, "merge_group": QUEUE_REF}
 
 
 def failures(needs: dict[str, Any], event: str, *, sonar_enabled: bool = False) -> list[str]:
-    ref = REFS.get(event, MAIN_REF)
-    return ci_result.failures(needs, event, ref, sonar_enabled=sonar_enabled)
+    return ci_result.failures(needs, event, sonar_enabled=sonar_enabled)
 
 
 def part_job_results() -> dict[str, dict[str, object]]:
@@ -125,22 +119,14 @@ def test_a_proven_push_still_fails_for_a_job_that_ran_and_did_not_pass(result: s
         assert failures(push_needs(**{name: result}), "push") == [name]
 
 
-@pytest.mark.parametrize(
-    ("event", "ref", "expected"),
-    [
-        ("pull_request", MERGE_REF, []),
-        ("workflow_dispatch", "refs/heads/pr/CI", []),
-        ("workflow_dispatch", MAIN_REF, ["shipped_web"]),
-        ("push", MAIN_REF, ["shipped_web"]),
-        ("merge_group", QUEUE_REF, ["shipped_web"]),
-    ],
-)
-def test_the_shipped_web_suite_may_skip_only_where_nothing_can_be_released(
-    event: str, ref: str, expected: list[str]
-) -> None:
-    jobs = needs(shipped_web="skipped")
+@pytest.mark.parametrize("event", ["pull_request", "workflow_dispatch", "push", "merge_group"])
+def test_no_run_passes_without_the_shipped_web_suite_or_a_proof(event: str) -> None:
+    assert failures(needs(shipped_web="skipped"), event) == ["shipped_web"]
 
-    assert ci_result.failures(jobs, event, ref, sonar_enabled=False) == expected
+
+@pytest.mark.parametrize("sonar_enabled", [False, True])
+def test_a_proven_group_skips_what_a_proven_push_skips(sonar_enabled: bool) -> None:
+    assert failures(push_needs(), "merge_group", sonar_enabled=sonar_enabled) == []
 
 
 def test_a_push_whose_first_job_did_not_pass_fails_even_when_every_suite_ran() -> None:
@@ -164,7 +150,7 @@ def test_only_a_queue_run_and_a_push_need_the_first_job() -> None:
 def test_a_ready_pull_request_counts_sonar_only_when_it_ran(
     sonar: str, ran: int, skipped: int, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    jobs = needs(shipped_web="skipped", sonar=sonar)
+    jobs = needs(merge_proof="skipped", sonar=sonar)
     assert ci_result.main({"NEEDS": json.dumps(jobs), "GITHUB_EVENT_NAME": "pull_request"}) == 0
     judged, passed = capsys.readouterr().out.splitlines()
     assert judged == f"Judging CI jobs: {', '.join(sorted(part_job_results()))}."
@@ -189,7 +175,7 @@ def result_rows(summary: str) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    ("event", "failed", "applicable"), [("pull_request", 4, 15), ("workflow_dispatch", 6, 14)]
+    ("event", "failed", "applicable"), [("pull_request", 4, 15), ("workflow_dispatch", 6, 15)]
 )
 def test_red_result_reports_only_failed_or_blocked_direct_jobs_in_order(
     event: str,
@@ -199,7 +185,7 @@ def test_red_result_reports_only_failed_or_blocked_direct_jobs_in_order(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     jobs = needs(
-        shipped_web="skipped",
+        merge_proof="skipped",
         static="failure",
         browser_scenarios="failure",
         python_part="failure",
@@ -214,7 +200,6 @@ def test_red_result_reports_only_failed_or_blocked_direct_jobs_in_order(
     ]
     if event == "workflow_dispatch":
         for name, result in (
-            ("merge_proof", "skipped"),
             ("web_part", "failure"),
             ("web_coverage", "skipped"),
         ):
@@ -252,7 +237,7 @@ def test_cancelled_and_failed_optional_jobs_are_in_the_current_run_result(
     verdict_environment: dict[str, str], capsys: pytest.CaptureFixture[str]
 ) -> None:
     jobs = needs(
-        shipped_web="skipped",
+        merge_proof="skipped",
         web_part="cancelled",
         web_coverage="skipped",
         sonar="failure",
@@ -289,12 +274,12 @@ def test_main_counts_the_jobs_a_proven_push_skipped(capsys: pytest.CaptureFixtur
 def test_main_counts_the_jobs_a_proven_group_took_from_its_pull_request_run(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    jobs = push_needs(**dict.fromkeys((*ADDED_BY_THE_QUEUE, "sonar"), "success"))
-
-    assert ci_result.main({"NEEDS": json.dumps(jobs), "GITHUB_EVENT_NAME": "merge_group"}) == 0
+    assert (
+        ci_result.main({"NEEDS": json.dumps(push_needs()), "GITHUB_EVENT_NAME": "merge_group"}) == 0
+    )
     assert capsys.readouterr().out.splitlines()[-1] == (
-        "All required CI checks passed. Jobs run: 6. "
-        "Jobs verified by the pull request run 5001: 11. Other jobs skipped: 0."
+        "All required CI checks passed. Jobs run: 1. "
+        "Jobs verified by the pull request run 5001: 15. Other jobs skipped: 1."
     )
 
 
@@ -302,7 +287,7 @@ def test_a_non_push_never_uses_proof_to_count_skipped_suites(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert ci_result.main({"NEEDS": json.dumps(push_needs()), "GITHUB_EVENT_NAME": ""}) == 1
-    assert "CI failed: 14 of 15 applicable CI jobs" in capsys.readouterr().out
+    assert "CI failed: 15 of 16 applicable CI jobs" in capsys.readouterr().out
 
 
 def test_a_push_with_proof_and_no_skipped_suites_uses_the_ordinary_count(
@@ -378,7 +363,8 @@ def test_the_aggregate_requires_the_exact_job_list(
         ("python_part", "push", "true", 0),
         ("images", "push", "false", 1),
         ("images", "push", "true", 0),
-        *((name, "merge_group", "true", 1) for name in ADDED_BY_THE_QUEUE),
+        ("images", "merge_group", "false", 1),
+        ("images", "merge_group", "true", 0),
         ("python_part", "merge_group", "false", 1),
         ("python_part", "merge_group", "true", 0),
         ("merge_proof", "merge_group", "true", 1),
@@ -455,7 +441,7 @@ def not_run(name: str) -> str:
                 proven_merge_group_needs(name),
                 "merge_group",
                 "false",
-                [not_run(name)] if name in ADDED_BY_THE_QUEUE else [],
+                [],
                 id=f"{name} skipped with a proof",
             )
             for name in (*SUITES, *BUILDS)

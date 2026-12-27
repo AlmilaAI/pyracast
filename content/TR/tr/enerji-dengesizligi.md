@@ -64,7 +64,7 @@ Enerji dengesizliği, bir saatteki net üretiminiz ile net satışınız arasın
 
 ## Eksik ve fazla üretim hangi fiyattan uzlaşır? {% #nasil-hesaplanir %}
 
-**Eksik üretimi** piyasa takas fiyatı (PTF) ile sistem marjinal fiyatının (SMF) yüksek olanından geri alır, üstüne ek bedel ödersiniz. **Fazla üretime** EPİAŞ düşük olanı kesintiyle öder. Oranı sistem yönü belirler.
+**Eksik üretimi** piyasa takas fiyatı (PTF) ile sistem marjinal fiyatının (SMF) yüksek olanından geri alır, üstüne sistem yönüne göre ek bedel ödersiniz. **Fazla üretime** EPİAŞ düşük olanı kesintiyle öder.
 
 2026'nın son iki ayında iki fiyat da {rule:imbalance.lowPriceThreshold@2026-12-31} altındaysa eksiğin hesabı bu eşikten başlar. Yüksek fiyat {rule:market.priceCeiling@2026-12-31} tavanına ulaşırsa önce {rule:imbalance.ceilingStep@2026-12-31} artar. Fiyatlardan biri bile eşiğin altındaysa fazlaya borç yazılır: {rule:imbalance.lowPriceBase@2026-12-31} ve kesinti oranı. Aynı fatura dönemindeki dengesizlik alacaklarınız bu borcu karşılayabilir.
 
@@ -78,7 +78,7 @@ Enerji dengesizliği, bir saatteki net üretiminiz ile net satışınız arasın
 
 ## Dengesizlik ile KÜPST arasındaki fark nedir? {% #kupst-farki %}
 
-**Dengesizlik satışa bakar.** Net satışınızla üretiminiz arasındaki farkın tamamı sayılır, tolerans yoktur. **KÜPST plana bakar.** Talimatlarla düzeltilen KGÜP'ten sapmanın yalnız toleransı aşan kısmı sayılır. [Santral türüne göre oranlar](/tr/hesapla/kupst/#oranlar)
+**Dengesizlik satışa bakar.** Net satışınızla üretiminiz arasındaki farkın tamamı sayılır, tolerans yoktur. **KÜPST plana bakar.** Talimatlarla düzeltilen KGÜP'ten sapmanın yalnız toleransı aşan kısmı sayılır. [Türe göre oranlar](/tr/hesapla/kupst/#oranlar)
 
 Kesin tutarları EPİAŞ'ın aylık uzlaştırma bildiriminde ayrı ayrı görürsünüz. Bir saatin fazlası başka saatin eksiğini kapatmaz.
 
@@ -92,7 +92,7 @@ Satışı gün içi piyasasında (GİP) teslimden {rule:plan.intradayGateBeforeD
 
 **EPİAŞ → siz.** Dengeden sorumlu taraf sizseniz bedel size yazılır.
 
-**EPİAŞ → grup sorumlusu → siz.** Dengeden sorumlu grupta (DSG) üyelerin ters yönlü farkları birbirini kapatabilir. Sınırı aşan kısım bireysel fiyattan grup sorumlusuna yazılır. KÜPST grupta mahsuplaşmaz.
+**EPİAŞ → grup sorumlusu → siz.** Dengeden sorumlu grupta (DSG) üyelerin ters yönlü farkları birbirini kapatabilir. Sınırı aşan kısım bireysel fiyattan grup sorumlusuna yazılır. KÜPST mahsuplaşmaz.
 
 **EPİAŞ → toplayıcı → siz.** Piyasaya karşı toplayıcı sorumludur, DSG'ye giremez. Lisanssız GES kendisi satış yapamaz. Grupta da toplayıcıda da payınızı sözleşmeniz belirler.
 

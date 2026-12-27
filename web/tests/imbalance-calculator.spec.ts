@@ -85,6 +85,9 @@ test("three days price the same miss while the sun and the sale stay", async ({
     await expect(cost(page)).toHaveText(lira("192"));
     await expect(total(page)).toHaveText(lira("2.076"));
     await expect(form(page)).toContainText(
+        "Talimat ve frekans hizmeti olmayan saat içindir.",
+    );
+    await expect(form(page)).toContainText(
         /1\sMWh eksik 942\sTL, 1\sMWh fazla 73,50\sTL/,
     );
     const places = async () => [
@@ -234,7 +237,7 @@ test("a balancing group pays outside its limit and shows no total", async ({
     await expect(loss(page)).toHaveText(lira("1.992"));
     await expect(total(page)).toHaveCount(0);
     await expect(form(page)).toContainText(
-        "Gruptaki payınızı sözleşmeniz belirler.",
+        "Gruptaki payınızı sözleşmeniz belirler. Hesap, şebekeden çekişi olmayan santral içindir.",
     );
     const limit = price(page).locator("p", { hasText: "Grup sınırı" });
     await expect(limit.getByRole("link")).toHaveAttribute(
@@ -267,9 +270,7 @@ test("the plant and its plan change the KÜPST and a plant that cannot sell sees
     await expect(cost(page)).toHaveText(lira("0"));
     await expect(loss(page)).toHaveText(lira("1.884"));
     await plan.fill("-1");
-    await expect(plan).toHaveAccessibleDescription(
-        "Plan sıfırdan küçük olamaz.",
-    );
+    await expect(plan).toHaveAccessibleDescription(/Net çekiş planlanan/);
     await expect(stale(page)).toBeVisible();
     await plan.fill("x");
     await expect(plan).toHaveAccessibleDescription("Sayı girin.");
@@ -294,6 +295,14 @@ test("the plant and its plan change the KÜPST and a plant that cannot sell sees
     await expect(form(page)).toContainText(
         "Dengesizlik, satışı yapan tedarik şirketine veya toplayıcıya yazılır.",
     );
+    await expect(made(page)).toHaveCount(0);
+    const production = field(page, "Üretim (MWh)");
+    await production.fill("-1");
+    await expect(production).toHaveAccessibleDescription(
+        "Üretim sıfırdan küçük olamaz.",
+    );
+    await expect(stale(page)).toBeVisible();
+    await production.fill("8");
     await field(page, "Plan (MWh)").fill("20");
     await expect(cost(page)).not.toHaveText(lira("0"));
     await field(page, "Plan (MWh)").blur();
@@ -303,7 +312,9 @@ test("the plant and its plan change the KÜPST and a plant that cannot sell sees
     await field(page, "PTF (TL/MWh)").fill("2450");
     await field(page, "SMF (TL/MWh)").fill("3200");
     await expect(cost(page)).toHaveText("—");
-    await expect(form(page)).toContainText("1 Kasım 2026'da başlar");
+    await expect(form(page)).toContainText(
+        "1 Kasım 2026 ve sonrasındaki KÜPST",
+    );
 });
 
 test("unclear numbers and foreign dates are explained and the last figures stay", async ({
@@ -497,6 +508,11 @@ test("a shared hour opens as it was sent and a broken link opens the example", a
     await form(page).locator("summary", { hasText: "Paylaş" }).click();
     await button(page, "Özeti kopyala").click();
     await expect.poll(read).not.toContain("Dengesizlik");
+
+    // The prices tell the direction, also against the link.
+    await page.goto(example.replace("direction=surplus", "direction=balanced"));
+    await page.reload();
+    await expect(loss(page)).toHaveText(lira("2.856"));
 
     for (const broken of [
         example.replace("hour=12", "hour=25"),

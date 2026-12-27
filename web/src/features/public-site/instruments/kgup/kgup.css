@@ -219,10 +219,6 @@
         background: var(--ink);
         opacity: 0.14;
     }
-    .kgup-tracks i.kgup-bilateral {
-        background: var(--teal-708);
-        opacity: 0.55;
-    }
     .kgup-plot {
         display: grid;
         grid-template-columns: auto minmax(0, 1fr);
