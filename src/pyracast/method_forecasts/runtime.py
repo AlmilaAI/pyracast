@@ -59,7 +59,6 @@ from pyracast.update_clock import (
 )
 
 from . import issue, morning_opportunities
-from .assemble import horizons, morning_day_over, slot_day
 from .checking import (
     MorningCheck,
     Progress,
@@ -80,6 +79,7 @@ from .fetching import (
     RunRecord,
     aligned_checks,
 )
+from .gate import horizons, morning_day_over, slot_day
 from .inputs import (
     Prepared,
     SharedWork,
@@ -95,7 +95,14 @@ from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_opportunities import OpportunityBusy, ensure_sealed_opportunity
 from .morning_schedule import morning_opportunity_open, opportunity
 from .refresh import DAY, RefreshPlan, newer_for_day, recorded, refresh_paused
-from .refresh_reads import Meter, meter_states, newest_shown_issues, refresh_plans
+from .refresh_reads import (
+    Meter,
+    meter_states,
+    newest_shown_issues,
+    refresh_open,
+    refresh_plans,
+    withdrawn_runs,
+)
 from .slots import WAITING, due_slot_jobs
 
 logger = logging.getLogger(__name__)
@@ -421,11 +428,6 @@ def _await_weather(job: MethodSlotJob, now: datetime) -> None:
         _end(job, SlotStatus.STALE, now, "waiting_for_weather")
 
 
-def _withdrawn(ids: list[int] | tuple[int, ...], now: datetime) -> set[int]:
-    rows = HostedRunWithdrawal.objects.filter(run_id__in=ids, withdrawn_at__lte=now)
-    return set(rows.values_list("run_id", flat=True))
-
-
 class WeatherChangedError(Exception):
     def __init__(self, facts: PlantMethodFacts | None) -> None:
         self.facts = facts
@@ -564,15 +566,14 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
                 _end(job, SlotStatus.NO_NEW_RUN, now, MethodIssueStatus.FACTS_INCOMPLETE)
                 return None
             facts.plant = job.plant
-            tomorrow = slot_day(job.slot_at, region.timezone) + DAY
-            if (reason := refusal(configuration, capacity, facts, region, tomorrow)) is not None:
-                _end(job, SlotStatus.FAILED, now, reason)
+            if configuration is None:
+                _end(job, SlotStatus.FAILED, now, MethodIssueStatus.NO_CONFIGURATION)
                 return None
             if METHOD_ISSUE.exhausted(job.attempts):
                 _end(job, SlotStatus.FAILED, now, "attempts_exhausted")
                 return None
             return _take_lease(scope, job, facts, capacity, configuration, now, job.slot_at)
-        if job.check_retry and _withdrawn(job.check_retry["weather_ids"], now):
+        if job.check_retry and withdrawn_runs(job.check_retry["weather_ids"], now):
             job.check_retry = None
             job.save(update_fields=("check_retry",))
         check = _peek_check(job, now)
@@ -675,7 +676,7 @@ def _publish(
     """Recheck the visible issues while lease.current still holds the plant lock."""
     current = newest_shown_issues([job.plant_id], [r.target_date for r in rows])
     ids = [p.get("id") for r in current.values() for p in (r.inputs["target_runs"] or {}).values()]
-    withdrawn = _withdrawn(ids, now) if plan else set()
+    withdrawn = withdrawn_runs(ids, now) if plan else set()
     reason = ""
     for row in rows.copy():
         prior = current.get((job.plant_id, row.target_date))
@@ -687,16 +688,23 @@ def _publish(
         try:
             change = newer_for_day(
                 row.target_date,
-                job.slot_at.date() + DAY,
+                morning_reference(job.slot_at).date() + DAY,
                 prior,
                 recorded(row.inputs),
                 row.inputs["meter_state"],
-                calculated=row.inputs,
+                calculated={**row.inputs, "capacity_id": row.capacity_id},
                 withdrawn=withdrawn,
                 morning=None if plan else job.slot_at,
-                checked=plan.checked.get(row.target_date) if plan else None,
             )
-            if change.reason:
+            if plan and not refresh_open(
+                row.target_date,
+                now,
+                frozenset(map(datetime.fromisoformat, row.inputs["daylight"])),
+                change.meter_changed,
+            ):
+                rows.remove(row)
+                reason = "gate_closed"
+            elif change.reason:
                 rows.remove(row)
                 reason = change.reason
                 if plan and reason == "not_newer" and row.target_date in plan.missing:
@@ -981,7 +989,7 @@ def _attempt(row: MorningOpportunity | None) -> CheckAttempt:
 
 
 def _without_withdrawn(attempt: CheckAttempt, site: WeatherSite, now: datetime) -> CheckAttempt:
-    removed = _withdrawn(attempt.weather_ids, now)
+    removed = withdrawn_runs(attempt.weather_ids, now)
     if not removed:
         return attempt
     kept = tuple(pk for pk in attempt.weather_ids if pk not in removed)
@@ -1268,43 +1276,69 @@ def _compute_refresh(
     site: WeatherSite,
     plan: RefreshPlan,
     elapsed: Callable[[], float],
+    day: date,
+    shared: SharedWork,
 ) -> RefreshResult:
-    region = lease.job.plant.region
-    computable = [
-        d
-        for d in plan.pending
-        if refusal(lease.configuration, lease.capacity, lease.facts, region, d) is None
-    ]
-    today = slot_day(lease.job.slot_at, region.timezone)
-    groups = [
-        group
-        for group in (
-            tuple(day for day in computable if day > today),
-            (today,) if today in computable else (),
-        )
-        if group
-    ]
     claim_now = lease.started_at
-    accepted: list[MethodIssue] = []
-    weather_ids: set[int] = set()
-    for group in groups:
-        _compute_start(elapsed)
-        prepared = prepare(site, claim_now, {}, target_days=group, meter_known_by=claim_now)
-        weather_ids.update(cast(list[int], prepared.manifest["weather_ids"]))
-        rows = _compute_group(
-            site, lease.configuration, prepared, max(lease.job.slot_at, claim_now), elapsed
-        )
-        if any(
-            row.status == MethodIssueStatus.METHOD_ERROR or row.diagnostics.get(FAILED_VERSIONS)
-            for row in rows
-        ):
+    _compute_start(elapsed)
+    prepared = prepare(
+        site, claim_now, {}, target_days=(day,), meter_known_by=claim_now, shared=shared
+    )
+    rows = _compute_group(
+        site, lease.configuration, prepared, max(lease.job.slot_at, claim_now), elapsed
+    )
+    for row in rows:
+        if row.status == MethodIssueStatus.METHOD_ERROR or row.diagnostics.get(FAILED_VERSIONS):
             raise ComputationError
-        plan.missing.update(prepared.missing_points)
-        for row in rows:
-            plan.checked[row.target_date] = prepared.checked_centres(row.target_date)
-            row.inputs["meter_state"] = plan.days[row.target_date].meter
-        accepted.extend(rows)
-    return RefreshResult(accepted, tuple(sorted(weather_ids)))
+        row.inputs["meter_state"] = plan.days[day].meter
+    plan.missing.update(prepared.missing_points)
+    return RefreshResult(rows, tuple(cast(list[int], prepared.manifest["weather_ids"])))
+
+
+def _refresh_days(
+    lease: Lease, site: WeatherSite, plan: RefreshPlan, elapsed: Callable[[], float]
+) -> None:
+    region = lease.job.plant.region
+    today = slot_day(lease.started_at, region.timezone)
+    shared = SharedWork()
+    published = False
+    reason = ""
+    retry = ""
+    # Publish the bid before work on another day can fail or exhaust the lease.
+    for day in sorted(plan.pending, key=lambda d: (d == today, d)):
+        try:
+            refused = refusal(lease.configuration, lease.capacity, lease.facts, region, day)
+            if refused:
+                reason = refused
+                continue
+            result = _compute_refresh(lease, site, plan, elapsed, day, shared)
+            with transaction.atomic():
+                if not (current := lease.current(result.weather_ids)):
+                    return
+                job, now = current
+                reason = _publish(lease, job, result.rows, now, plan)
+                if result.rows:
+                    published = True
+                    job.save(update_fields=("check_retry",))
+        except (ComputationError, ValueError) as error:
+            if isinstance(error, ValueError):
+                log_failure(
+                    logger, "refresh_method_inputs_failed", error, plant_id=lease.facts.plant_id
+                )
+            retry = "method_error"
+        except WeatherChangedError:
+            retry = "weather_withdrawn"
+    if retry:
+        _retry_refresh(lease, retry)
+        return
+    with transaction.atomic():
+        if current := lease.current():
+            job, now = current
+            job.attempts = max(0, job.attempts - 1)
+            if published:
+                _end(job, SlotStatus.SUCCEEDED, now)
+            else:
+                _end(job, SlotStatus.NO_NEW_RUN, now, reason or "no_new_run")
 
 
 def _deliver_refresh(lease: Lease, elapsed: Callable[[], float]) -> None:
@@ -1320,9 +1354,8 @@ def _deliver_refresh(lease: Lease, elapsed: Callable[[], float]) -> None:
             check_retry=stamp.record()
         ):
             return
-        result = _compute_refresh(lease, site, plan, elapsed)
-        rows = result.rows
-    except (ComputeBudgetError, ComputationError, OperationalError, ValueError) as error:
+        _refresh_days(lease, site, plan, elapsed)
+    except (ComputeBudgetError, OperationalError, ValueError) as error:
         if isinstance(error, ValueError):
             log_failure(
                 logger, "refresh_method_inputs_failed", error, plant_id=lease.facts.plant_id
@@ -1331,19 +1364,6 @@ def _deliver_refresh(lease: Lease, elapsed: Callable[[], float]) -> None:
             lease, "compute_budget" if isinstance(error, ComputeBudgetError) else "method_error"
         )
         return
-    try:
-        with transaction.atomic():
-            if not (current := lease.current(result.weather_ids)):
-                return
-            job, now = current
-            job.attempts = max(0, job.attempts - 1)
-            reason = _publish(lease, job, rows, now, plan)
-            if rows:
-                _end(job, SlotStatus.SUCCEEDED, now)
-            else:
-                _end(job, SlotStatus.NO_NEW_RUN, now, reason or "no_new_run")
-    except WeatherChangedError:
-        _retry_refresh(lease, "weather_withdrawn")
 
 
 def deliver_method_issue(

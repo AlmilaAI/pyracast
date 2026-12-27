@@ -34,6 +34,7 @@ COUNTERS = (
     "meter_days_missing",
     "morning_weather_late",
     "weather_unreadable",
+    "weather_model_silent",
     "weather_history_stopped",
     "weather_history_no_data",
     "weather_history_load_limit",

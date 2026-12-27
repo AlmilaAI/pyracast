@@ -61,6 +61,24 @@ class Change:
     meter: dict[str, int]
 
 
+def _corrected(inputs: dict[str, Any]) -> bool:
+    return bool((inputs.get("calculation") or {}).get("corrected", True))
+
+
+def _withdrawn_sources(
+    inputs: dict[str, Any], used: dict[str, Run], withdrawn: set[int]
+) -> set[str]:
+    # Only the hosted runs can be withdrawn; a centre run's number can equal one of theirs.
+    return {k for k in inputs.get("target_runs") or {} if k in used and used[k].id in withdrawn}
+
+
+def _holds_newer_record(shown: dict[str, Any], calculated: dict[str, Any]) -> bool:
+    """Whether it was made with another capacity or with an outage that the shown one lacks."""
+    known = set(shown.get("incident_revision_ids") or ())
+    outage = set(calculated.get("incident_revision_ids") or ()) - known
+    return bool(outage) or calculated.get("capacity_id") != shown.get("capacity_id")
+
+
 def newer_for_day(
     day: date,
     tomorrow: date,
@@ -72,12 +90,19 @@ def newer_for_day(
     revisions: tuple[int, ...] = (),
     calculated: dict[str, Any] | None = None,
     morning: datetime | None = None,
-    checked: dict[str, datetime] | None = None,
     withdrawn: set[int] | None = None,
     bid_known: bool = False,
 ) -> Change:
     old = recorded(shown.inputs)
-    changed = {k for k, r in weather.items() if k not in old or r.start > old[k].start}
+    taken_back = _withdrawn_sources(shown.inputs, old, withdrawn or set())
+    # A withdrawn run can be issued again for the same start.
+    changed = {
+        k
+        for k, r in weather.items()
+        if k not in old
+        or r.start > old[k].start
+        or (k in taken_back and r.start == old[k].start and r.id != old[k].id)
+    }
     prior = shown.inputs.get("meter_state") or {}
     different = {k for k in meter.keys() | prior.keys() if meter.get(k) != prior.get(k)}
     times = [t for k in changed if (t := weather[k].arrival)]
@@ -88,17 +113,24 @@ def newer_for_day(
     reason = ""
     if calculated is not None:
         shared = old.keys() & weather.keys()
-        older = {k for k in shared if weather[k].start < old[k].start}
-        if withdrawn:
-            hosted = shown.inputs.get("target_runs") or {}
-            older -= {k for k in older if k in hosted and old[k].id in withdrawn}
-        if older and (morning is None or (shown.reference >= morning and older == shared)):
-            reason = "older_weather"
+        older = {k for k in shared if weather[k].start < old[k].start} - taken_back
         if calculated.get("meter_sha256") == shown.inputs.get("meter_sha256"):
             different.clear()
-    # A withheld correction can have read a newer run. It never becomes a pin of the base.
-    advanced = any(k in old and at > old[k].start for k, at in (checked or {}).items())
-    if not (morning or changed or different or advanced or reason):
+        # A renewal that brings a change of the plant's record is shown whatever weather it had.
+        record_changed = morning is None and bool(
+            different or _holds_newer_record(shown.inputs, calculated)
+        )
+        if not record_changed:
+            if older and (morning is None or (shown.reference >= morning and older == shared)):
+                reason = "older_weather"
+            # The measured worth: a lost source costs more than the newer runs of others bring,
+            # and a fresh morning beats the day before even without one.
+            elif morning is None and (
+                old.keys() - weather.keys() - taken_back
+                or (_corrected(shown.inputs) and not _corrected(calculated))
+            ):
+                reason = "knows_less"
+    if not (morning or changed or different or reason):
         reason = "not_newer"
     runs = {source: run.id for source, run in weather.items()}
     state = canonical_json((day, runs, meter, revisions))
@@ -121,7 +153,6 @@ class RefreshPlan:
     days: dict[date, Change] = field(default_factory=dict)
     tried: dict[str, str] = field(default_factory=dict)
     active: bool = False
-    checked: dict[date, dict[str, datetime]] = field(default_factory=dict)
     missing: set[date] = field(default_factory=set)
 
     @property

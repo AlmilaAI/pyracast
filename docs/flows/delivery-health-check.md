@@ -10,7 +10,7 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 
 - Healthy means: no alarm, every dispatcher phase succeeded within the lag without a failure
   code, the broker answers, every work queue exists and none holds messages without a consumer. A
-  missing phase row or failed items make a phase unhealthy; advisory checks never change the verdict. A
+  missing phase row or failed items make a phase unhealthy. A
   message that failed for good counts from its twentieth minute. Forecast emails that went wrong and
   other ended work stay listed for seven days.
 - `official_schedule_incidents` alarms on unresolved catalogue and active unit failures.
@@ -27,8 +27,9 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
 - Weather points without a plant alarm too. Each stopped point, open paid incident and paused or
   mismatched credential adds one to `weather_history_stopped`, as do three refusals closed
   within a day by themselves. `weather_without_access`: the free road is refused too.
-  Repeated empty replies raise `weather_history_no_data`; a [source](weather-centres.md) with no timely run for
-  three days `weather_centre_silent`.
+  Repeated empty replies raise `weather_history_no_data`; three days without a
+  timely run of a [source](weather-centres.md) `weather_centre_silent`, three mornings without a hosted
+  model `weather_model_silent`.
 - A standing restore hold is the alarm `restore_hold`, printed with its recovery id and times, and the
   console's first item ([backups](host-supervision-and-alerting.md#backups)). A delivery skipped after a
   restore raises no alarm; one interrupted by it counts in `failed_notifications`.

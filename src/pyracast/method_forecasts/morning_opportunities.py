@@ -33,7 +33,6 @@ from pyracast.openmeteo.access import configured_access as configured_access
 from pyracast.openmeteo.client import Endpoint, OpenMeteoError
 from pyracast.openmeteo.series import Point
 
-from .assemble import morning_day_over
 from .fetching import (
     LAST_REQUEST_START,
     SETTLED,
@@ -46,7 +45,7 @@ from .fetching import (
     morning_attempts,
     morning_days,
 )
-from .gate import gate_run
+from .gate import gate_run, morning_day_over
 from .morning_schedule import (
     admitted,
     following,

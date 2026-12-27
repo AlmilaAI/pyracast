@@ -37,7 +37,7 @@ class Road(StrEnum):
 
 # The files are the same on every road of a source.
 ROADS = {
-    Source.ENSEMBLE: (Road.GOOGLE, Road.AWS),
+    Source.ENSEMBLE: (Road.AZURE, Road.GOOGLE, Road.AWS),
     Source.MET_OFFICE: (Road.AWS, Road.AZURE),
     Source.CLOUD_LAYERS: (Road.AWS,),
     Source.ICON: (Road.DWD,),
@@ -110,6 +110,11 @@ def icon_run(day: date) -> Run:
 def weathernext_runs(day: date) -> tuple[Run, Run]:
     """The run that comes at dawn, and the one of the evening before."""
     return _run(Source.WEATHERNEXT, day, 30), _run(Source.WEATHERNEXT, day, 36)
+
+
+def later_runs(day: date) -> tuple[Run, Run]:
+    """WeatherNext 12 and 06 UTC for the next day, newest first."""
+    return _run(Source.WEATHERNEXT, day, 12), _run(Source.WEATHERNEXT, day, 18)
 
 
 def bid_run(day: date) -> Run:

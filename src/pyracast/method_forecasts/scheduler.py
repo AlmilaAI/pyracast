@@ -2,9 +2,9 @@ import logging
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from functools import partial
+from functools import partial, reduce
+from operator import or_
 from typing import TypedDict
-from zoneinfo import ZoneInfo
 
 from django.db import close_old_connections, transaction
 from django.db.models import Case, Count, Exists, OuterRef, Q, QuerySet, When
@@ -27,7 +27,6 @@ from pyracast.background.failures import (
 from pyracast.background.lease import claimable, holding
 from pyracast.forecast_method.contract import Member
 from pyracast.hosted_weather.models import MorningOpportunity, MorningOpportunityStatus
-from pyracast.local_time import local_day_bounds
 from pyracast.plants.layout import (
     layout_filters,
     with_latest_capacity_id,
@@ -53,14 +52,13 @@ from pyracast.regions.customer_order import (
 from pyracast.regions.models import Region, RegionStatus, approved_at_current_revision
 from pyracast.update_clock import (
     QUALIFIED_ZONES,
-    ROUND_PROTECT_AFTER,
+    grid_passed,
     morning_of,
     window_checks,
 )
 
-from .assemble import slot_day
-from .fetching import LATE, RunOutcome
-from .gate import gate_run
+from .fetching import COMPLETE, LATE, RunOutcome
+from .gate import gate_run, slot_day
 from .inputs import site_epoch_facts_queryset, valid_site_facts_queryset
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_schedule import pending_morning_opportunity_ids, schedule_morning_opportunities
@@ -84,6 +82,8 @@ REACH_OF_A_MORNING = timedelta(days=3)
 TOMORROW_DUE_AFTER = timedelta(minutes=20)
 LATE_MORNINGS_DAYS = 14
 LATE_MORNINGS_MINIMUM = 3
+# Two mornings in a row without a model have happened and passed by themselves.
+SILENT_MORNINGS = 3
 # A forward update and an access check share the queue with the morning's messages.
 OTHER_METHOD_MESSAGES = 2
 
@@ -115,15 +115,11 @@ def _schedule(facts: PlantMethodFacts, now: datetime) -> None:
 
 def _schedule_refreshes(now: datetime) -> None:
     morning = morning_of(now)
-    day_ends = max(
-        local_day_bounds(morning.astimezone(ZoneInfo(zone)).date(), zone)[1]
-        for zone in QUALIFIED_ZONES
+    _supersede(
+        MethodSlotJob.objects.filter(morning_phase(), at_a_refresh_slot(), slot_at__lt=morning),
+        now,
     )
-    expired = Q(slot_at__lt=morning)
-    if now >= day_ends:
-        expired |= Q(slot_at__gt=morning, slot_at__lt=morning + timedelta(days=1))
-    _supersede(MethodSlotJob.objects.filter(morning_phase(), at_a_refresh_slot(), expired), now)
-    if now < morning + ROUND_PROTECT_AFTER or now >= day_ends or refresh_paused(now):
+    if refresh_paused(now):
         return
     due = due_refreshes(morning, now, exclude_plant_ids=DEFERRED.active(now))
     if not due:
@@ -319,6 +315,10 @@ def regions_with_broken_version(now: datetime) -> tuple[int, ...]:
     return tuple(sorted(broken))
 
 
+class RegionOfChecks(TypedDict):
+    job__plant__region_id: int
+
+
 class LateMorningCount(TypedDict):
     job__plant__region_id: int
     mornings: int
@@ -376,6 +376,54 @@ def late_mornings(now: datetime) -> dict[int, LateMornings]:
     return {
         region: LateMornings(count, tuple(member for member in Member if member in members[region]))
         for region, count in counts.items()
+    }
+
+
+def _silence_counts(member: Member, mornings: Collection[datetime]) -> dict[str, Count]:
+    asked = Q(runs__contains=[{"member": member.value}], job__slot_at__in=mornings)
+    whole = Q()
+    for outcome in COMPLETE:
+        whole |= Q(runs__contains=[{"member": member.value, "outcome": outcome.value}])
+    return {
+        f"asked_{member.value}": Count("job__slot_at", distinct=True, filter=asked),
+        f"whole_{member.value}": Count("pk", filter=whole),
+    }
+
+
+def _silences(now: datetime) -> QuerySet[MethodCheck, RegionOfChecks]:
+    """With a flag for each model: every one of the last mornings whose looks are over asked for
+    it, and it brought no whole run since the first. A morning's look that finds one ends the
+    silence, of a late run or an evening's."""
+    last = morning_of(now)
+    if not grid_passed(last, now):
+        last -= timedelta(days=1)
+    mornings = [last - timedelta(days=back) for back in range(SILENT_MORNINGS)]
+    counts: dict[str, Count] = {}
+    flags: dict[str, Q] = {}
+    for member in Member:
+        counts |= _silence_counts(member, mornings)
+        flags[member.value] = Q(
+            **{f"asked_{member.value}": SILENT_MORNINGS, f"whole_{member.value}": 0}
+        )
+    return (
+        _watched_checks(now)
+        .filter(job__slot_at__gte=mornings[-1])
+        .order_by()
+        .values("job__plant__region_id")
+        .annotate(**counts)
+        .annotate(**flags)
+        .filter(reduce(or_, (Q(**{name: True}) for name in flags)))
+    )
+
+
+def regions_with_a_silent_model(now: datetime) -> QuerySet[MethodCheck, int]:
+    return _silences(now).values_list("job__plant__region_id", flat=True)
+
+
+def silent_models(now: datetime) -> dict[int, tuple[Member, ...]]:
+    return {
+        region: tuple(member for member, silent in zip(Member, flags, strict=True) if silent)
+        for region, *flags in _silences(now).values_list("job__plant__region_id", *Member)
     }
 
 

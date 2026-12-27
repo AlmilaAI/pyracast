@@ -28,6 +28,7 @@ COUNTERS = [
     ("production_above_power", "review", "plants"),
     ("morning_weather_late", "review", "plants"),
     ("weather_unreadable", "review", "plants"),
+    ("weather_model_silent", "action", "plants"),
     ("weather_grid_cell_changed", "review", "grid"),
     ("market_response_changed", "action", "plants"),
     ("open_market_incidents", "action", "market"),

@@ -424,7 +424,7 @@ def test_restart_in_the_middle_reclaims_expired_lease_once_and_closing_quiet_hol
     assert bid_finish_end(morning_of(BID_TIME)) == datetime.combine(TODAY, time(12, 10), UTC)
 
 
-def test_bid_job_expires_stale_at_local_midnight(
+def test_bid_job_expires_at_the_next_morning(
     owner_and_plant: tuple[User, Plant], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _, plant = owner_and_plant
@@ -432,8 +432,7 @@ def test_bid_job_expires_stale_at_local_midnight(
     _dispatch_method(BID_TIME + GATHER_QUIET, monkeypatch)
     (bid_job,) = _bid_jobs(plant)
 
-    past_midnight = datetime.combine(TODAY, time(21, 1), UTC)
-    _dispatch_method(past_midnight, monkeypatch)
+    _dispatch_method(REFERENCE + DAY, monkeypatch)
     bid_job.refresh_from_db()
     assert bid_job.status == SlotStatus.STALE
     assert len(_tomorrow_issues(plant)) == 1
@@ -671,11 +670,14 @@ def test_past_days_and_market_history_yield_to_live_bid_job_but_not_paused_expir
     assert live_work_open(in_closing, market=False) is False
     assert method_work_due(in_closing, in_closing + MINUTE) is False
 
-    # Past local midnight (before dispatcher expires it): does not hold past days back.
+    # Before sunrise a renewal still holds back history.
     past_midnight = datetime.combine(TODAY, time(21, 5), UTC)
-    assert not open_method_slots(past_midnight, past_midnight + MINUTE).exists()
-    assert live_work_open(past_midnight, market=False) is False
-    assert method_work_due(past_midnight, past_midnight + MINUTE) is False
+    assert open_method_slots(past_midnight, past_midnight + MINUTE).exists()
+    assert live_work_open(past_midnight, market=False)
+    assert method_work_due(past_midnight, past_midnight + MINUTE)
+    protected = REFERENCE + DAY - 15 * MINUTE
+    assert not open_method_slots(protected, protected + MINUTE).exists()
+    assert not method_work_due(protected, protected + MINUTE)
 
     # Failed refresh job does not hold past days back even during live hours.
     MethodSlotJob.objects.filter(pk=bid_job.pk).update(
@@ -698,7 +700,7 @@ def test_bid_round_guard_and_commit_edge_cases(
     clock = [datetime.combine(TODAY, time(20, 58), UTC)]
     monkeypatch.setattr(timezone, "now", lambda: clock[0])
 
-    # Finishing past local midnight while lease is still live ends the job STALE.
+    # The target remains open across midnight.
     def finish_past_midnight(*args: object, **kwargs: object) -> object:
         result = real_compute(*args, **kwargs)  # type: ignore[arg-type]
         clock[0] = datetime.combine(TODAY, time(21, 1), UTC)
@@ -707,8 +709,9 @@ def test_bid_round_guard_and_commit_edge_cases(
     with patch.object(method_runtime, "_compute_refresh", side_effect=finish_past_midnight):
         assert deliver_method_issue(job.pk)
     job.refresh_from_db()
-    assert (job.status, job.last_error) == (SlotStatus.STALE, "superseded")
-    assert len(_tomorrow_issues(plant)) == 1
+    assert (job.status, job.last_error) == (SlotStatus.SUCCEEDED, "")
+    _, renewed = _tomorrow_issues(plant)
+    renewed.delete()
 
     # Withdrawn hosted run during compute triggers weather_withdrawn retry.
     job.delete()
@@ -732,7 +735,6 @@ def test_bid_round_guard_and_commit_edge_cases(
     job.refresh_from_db()
     assert (job.status, job.last_error) == (SlotStatus.RETRY, "weather_withdrawn")
 
-    # Claim-time refusal paths: exhausted attempts, layout refusal, missing capacity, missing facts.
     monkeypatch.setattr(timezone, "now", lambda: BID_TIME)
     exhausted = MethodSlotJob.objects.create(
         plant=plant,
@@ -747,7 +749,7 @@ def test_bid_round_guard_and_commit_edge_cases(
     refused_job = MethodSlotJob.objects.create(
         plant=plant, slot_at=BID_TIME + 2 * MINUTE, available_at=BID_TIME
     )
-    with patch.object(method_runtime, "refusal", return_value=MethodIssueStatus.NO_CONFIGURATION):
+    with patch.object(method_runtime, "_configuration", return_value=None):
         assert not deliver_method_issue(refused_job.pk)
     refused_job.refresh_from_db()
     assert (refused_job.status, refused_job.last_error) == (

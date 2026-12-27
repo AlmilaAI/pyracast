@@ -141,16 +141,18 @@ def test_night_collects_the_day_ahead_first_and_then_the_days_before() -> None:
 
     found = runs_from(NIGHT)
 
-    assert found[:4] == [
+    assert found[:6] == [
         ensemble_run(DAY),
         evening_run(DAY),
         cloud_run(DAY),
+        weathernext_runs(DAY)[0],
         weathernext_runs(DAY)[1],
+        Run(Source.WEATHERNEXT, datetime(2026, 12, 23, 6, tzinfo=UTC)),
     ]
-    assert found[4:7] == [morning_run(before), ensemble_run(before), evening_run(before)]
+    assert found[6:9] == [morning_run(before), ensemble_run(before), evening_run(before)]
     assert {run.day for run in found} == {DAY - timedelta(days=back) for back in range(4)}
     assert [run.source for run in found].count(Source.CLOUD_LAYERS) == 4
-    assert [run.source for run in found].count(Source.WEATHERNEXT) == 4
+    assert [run.source for run in found].count(Source.WEATHERNEXT) == 6
 
 
 @pytest.mark.usefixtures("feed")
@@ -313,7 +315,7 @@ def test_run_is_kept_with_its_provenance(
     at: Callable[[datetime], None], roads: Callable[..., Roads]
 ) -> None:
     run = ensemble_run(DAY)
-    asked = roads(google=answer(run))
+    asked = roads(azure=answer(run))
     at(NIGHT)
 
     deliver(run)
@@ -323,7 +325,7 @@ def test_run_is_kept_with_its_provenance(
         1,
         run.starts_at,
         DAY,
-        "google",
+        "azure",
         "",
     )
     assert row.sha256 == digest(answer(run).content)
@@ -333,7 +335,7 @@ def test_run_is_kept_with_its_provenance(
         NIGHT,
     )
     assert (row.downloaded_bytes, row.layout) == (7_000_000, LAYOUT)
-    assert asked.asked == [(Road.GOOGLE, MOST_SECONDS / 2, False)]
+    assert asked.asked == [(Road.AZURE, round(MOST_SECONDS / 3), False)]
 
 
 def test_run_read_again_keeps_the_first_values(
@@ -341,9 +343,9 @@ def test_run_read_again_keeps_the_first_values(
 ) -> None:
     run = ensemble_run(DAY)
     at(NIGHT)
-    roads(google=answer(run))
+    roads(azure=answer(run))
     deliver(run)
-    asked = roads(google=answer(run, (1, 2)))
+    asked = roads(azure=answer(run, (1, 2)))
     deliver(run)
     assert asked.asked == []
 
@@ -366,7 +368,7 @@ def test_worker_that_ends_in_the_middle_leaves_the_run_to_the_next(
         deliver(run)
     assert not CentreRun.objects.exists()
 
-    roads(google=answer(run))
+    roads(azure=answer(run))
     deliver(run)
 
     assert CentreRun.objects.get().gap == ""
@@ -378,12 +380,29 @@ def test_second_road_serves_what_the_first_refuses(
 ) -> None:
     run = ensemble_run(DAY)
     at(NIGHT)
-    asked = roads(google=first, aws=answer(run))
+    asked = roads(azure=first, google=answer(run))
+
+    deliver(run)
+
+    assert CentreRun.objects.get().road == "google"
+    assert asked.asked == [
+        (Road.AZURE, round(MOST_SECONDS / 3), False),
+        (Road.GOOGLE, MOST_SECONDS / 2, False),
+    ]
+
+
+def test_third_road_serves_when_first_two_refuse(
+    at: Callable[[datetime], None], roads: Callable[..., Roads]
+) -> None:
+    run = ensemble_run(DAY)
+    at(NIGHT)
+    asked = roads(azure="provider_request_failed", google=NOT_READY, aws=answer(run))
 
     deliver(run)
 
     assert CentreRun.objects.get().road == "aws"
     assert asked.asked == [
+        (Road.AZURE, round(MOST_SECONDS / 3), False),
         (Road.GOOGLE, MOST_SECONDS / 2, False),
         (Road.AWS, MOST_SECONDS, False),
     ]
@@ -507,6 +526,37 @@ def test_clouds_are_read_at_the_points_of_the_plants(
 
     assert asked.points == [(38.81, 29.94)]
     assert CentreRun.objects.get().source == Source.CLOUD_LAYERS
+
+
+@pytest.mark.usefixtures("feed")
+def test_clouds_of_12_utc_are_asked_from_five_hours_thirty_and_short_versions_wait(
+    roads: Callable[..., Roads], at: Callable[[datetime], None]
+) -> None:
+    run = cloud_run(DAY)
+    before = run.starts_at + timedelta(hours=5, minutes=29)
+    ready = run.starts_at + timedelta(hours=5, minutes=30)
+    assert run not in runs_from(before)
+    assert run in runs_from(ready)
+
+    # A preliminary +48 h cloud file returns NOT_READY: nothing is stored while live.
+    at(ready)
+    roads(aws=NOT_READY)
+    deliver(run)
+    assert not CentreRun.objects.filter(source=Source.CLOUD_LAYERS, day=DAY).exists()
+
+    # Once the +72 h first version is available, it is stored for day+2.
+    received = answer(run)
+    roads(
+        aws=ReadRun(
+            received.published_at,
+            received.first_seen_at,
+            received.downloaded_bytes,
+            {**received.layout, "points": [[38.81, 29.94]]},
+            received.content,
+        )
+    )
+    deliver(run)
+    assert CentreRun.objects.get(source=Source.CLOUD_LAYERS, day=DAY).gap == ""
 
 
 @pytest.mark.usefixtures("feed")
@@ -708,3 +758,57 @@ def test_settings_tell_the_state_of_each_source() -> None:
         ("Google WeatherNext 3 mean", "No run yet · days held: 0 · late: 0 · missing: 0"),
     ):
         assert f'<strong>{source}</strong> <p class="row-meta">{state}</p>' in text
+
+
+def test_ensemble_comes_from_azure_when_google_is_silent_and_amazon_returns_503(
+    at: Callable[[datetime], None],
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    stores = CentreStores()
+    stores.down = {"storage.googleapis.com"}
+    stores.status_by_host["ecmwf-forecasts.s3.eu-central-1.amazonaws.com"] = 503
+    at(last_look(ENSEMBLE_RUN.day) + timedelta(hours=2))
+
+    with recorded.opened(stores, monkeypatch):
+        deliver(ENSEMBLE_RUN)
+
+    row = CentreRun.objects.get(source=Source.ENSEMBLE, starts_at=ENSEMBLE_RUN.starts_at)
+    assert (row.road, row.gap) == ("azure", "")
+    assert "sig=" not in pyracast_logs.text
+    assert "sig=" not in repr(row.layout)
+    assert b"sig=" not in bytes(row.content or b"")
+    asked_hosts = {
+        request.url.path.removeprefix("/").partition("/")[0] for request in stores.requests
+    }
+    assert asked_hosts == {
+        "planetarycomputer.microsoft.com",
+        "ai4edataeuwest.blob.core.windows.net",
+    }
+
+
+@pytest.mark.parametrize("trouble", ["host_down", "ended", "refused"])
+def test_ensemble_moves_on_to_google_when_azure_token_fails(
+    at: Callable[[datetime], None],
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+    trouble: str,
+) -> None:
+    stores = CentreStores()
+    match trouble:
+        case "host_down":
+            stores.down = {"planetarycomputer.microsoft.com"}
+        case "ended":
+            stores.token_lifetime = timedelta(minutes=-5)
+        case "refused":
+            stores.status_by_host["ai4edataeuwest.blob.core.windows.net"] = 403
+    at(last_look(ENSEMBLE_RUN.day) + timedelta(hours=2))
+
+    with recorded.opened(stores, monkeypatch):
+        deliver(ENSEMBLE_RUN)
+
+    row = CentreRun.objects.get(source=Source.ENSEMBLE, starts_at=ENSEMBLE_RUN.starts_at)
+    assert (row.road, row.gap) == ("google", "")
+    assert "centre_run_not_read source=ENSEMBLE" in pyracast_logs.text
+    assert "road=azure code=provider_request_failed" in pyracast_logs.text
+    assert "sig=" not in pyracast_logs.text
