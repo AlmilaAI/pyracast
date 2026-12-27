@@ -45,7 +45,7 @@ from pyracast.shared_correction.centre_version import (
 )
 from pyracast.shared_correction.correction_file import DamagedCorrectionFileError
 from pyracast.shared_correction.day_net import DayNet
-from pyracast.shared_correction.version import NewBaseDiagnostics
+from pyracast.shared_correction.version import BaseDiagnostics
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.point_history import missing_history_points
 from pyracast.weather_centres.runs import (
@@ -326,7 +326,7 @@ def test_an_update_gives_only_the_day_that_the_version_refuses_to_the_one_before
         day = centre_forecast(version, record, *asked, **how)
         if (version, day.day) != (NEW, TOMORROW):
             return day
-        assert isinstance(day.diagnostics, NewBaseDiagnostics)
+        assert isinstance(day.diagnostics, BaseDiagnostics)
         levels = dict.fromkeys(day.diagnostics.levels, base_version.MAX_MEAN_LEVEL + 0.01)
         return replace(day, diagnostics=replace(day.diagnostics, levels=levels))
 

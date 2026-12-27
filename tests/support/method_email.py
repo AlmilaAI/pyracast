@@ -17,7 +17,6 @@ from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.plants.capacity import Values
 from pyracast.plants.models import (
-    ForecastSeries,
     MethodIssue,
     MethodIssueOrigin,
     Plant,
@@ -25,6 +24,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
+from pyracast.shared_correction.centre_version import OPEN_BLEND_V7
 from pyracast.update_clock import morning_of
 from tests.support.domain import NOW, System, plant_today
 from tests.support.hosted_weather import refuse_socket
@@ -35,7 +35,7 @@ from tests.support.notifications import LOCAL_MAIL, SLOT, prepare_without_wait
 if TYPE_CHECKING:
     from _typeshed import SizedBuffer
 
-METHOD = ForecastSeries.OPEN_BLEND_V7
+METHOD = OPEN_BLEND_V7
 TODAY = SLOT.date()
 TOMORROW = TODAY + timedelta(days=1)
 HOUR = timedelta(hours=1)
@@ -108,7 +108,7 @@ def issue(
     cutoff_at: datetime | None = None,
     reference: datetime | None = None,
     stages: dict[str, object] | None = None,
-    version: str = METHOD.value,
+    version: str = METHOD,
     diagnostics: dict[str, object] | None = None,
     inputs: dict[str, object] | None = None,
 ) -> MethodIssue:

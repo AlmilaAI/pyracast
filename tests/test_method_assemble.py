@@ -397,25 +397,24 @@ def test_prepare_builds_dated_layouts_from_stored_arrays_and_merges_equal_runs(
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
 
-    # (a) 3-row v2 tracker merges to one DatedLayout.
-    v2_rows = (
+    tracker_rows = (
         Row(1, HISTORY_FROM, 70.0, 90.0, arrays=TRACKING_ARRAYS),
         Row(2, date(2026, 4, 1), 74.0, 96.0, arrays=TRACKING_ARRAYS),
         Row(3, date(2026, 10, 1), 76.0, 100.0, arrays=TRACKING_ARRAYS),
     )
-    v2_cap = record_capacity(
+    tracker_capacity = record_capacity(
         plant,
-        v2_rows,
+        tracker_rows,
         actor=system.admin,
         origin=CapacityOrigin.PLATFORM,
         recorded_at=SLOT - timedelta(days=3),
         revision=capacity_of(plant).revision + 1,
     )
-    prepared_v2 = prepare(
+    prepared_tracker = prepare(
         WeatherSite(
             plant_facts(system.region, facts),
             facts,
-            v2_cap,
+            tracker_capacity,
             SLOT,
             Mode.FREE,
             measurement_basis="net_export",
@@ -423,7 +422,7 @@ def test_prepare_builds_dated_layouts_from_stored_arrays_and_merges_equal_runs(
         SLOT,
         {},
     )
-    assert prepared_v2.inputs.plant.layouts_by_date == (
+    assert prepared_tracker.inputs.plant.layouts_by_date == (
         DatedLayout(HISTORY_FROM, (DEFAULT_TRACKER,)),
     )
 

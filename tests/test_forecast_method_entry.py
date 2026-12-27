@@ -654,12 +654,12 @@ class _ChainCall:
 
 
 @dataclass(frozen=True)
-class _RecordedReplay:
+class _RecordedBase:
     output: MethodOutput
     chain_calls: tuple[_ChainCall, ...]
 
 
-def _recorded_replay(inputs: MethodInput) -> _RecordedReplay:
+def _recorded_base(inputs: MethodInput) -> _RecordedBase:
     calls: list[_ChainCall] = []
     hourly_chain = chain.hourly_chain
 
@@ -672,11 +672,11 @@ def _recorded_replay(inputs: MethodInput) -> _RecordedReplay:
 
     with patch.object(chain, "hourly_chain", recorded):
         output = base_output(inputs)
-    return _RecordedReplay(output, tuple(calls))
+    return _RecordedBase(output, tuple(calls))
 
 
 def _assert_negative_wind_leaves_forecast_unchanged(
-    calm: _RecordedReplay, windy: _RecordedReplay
+    calm: _RecordedBase, windy: _RecordedBase
 ) -> None:
     assert windy.output == calm.output
     assert len(windy.chain_calls) == len(Member)
@@ -702,7 +702,7 @@ def test_shares_that_sum_to_one_are_used_as_given(
     (layout,) = wind_inputs.plant.layouts_by_date
     (facts,) = wind_inputs.plant.facts_by_date
 
-    replay = _recorded_replay(with_layouts(wind_inputs, replace(layout, arrays=arrays)))
+    replay = _recorded_base(with_layouts(wind_inputs, replace(layout, arrays=arrays)))
 
     assert [day.day for day in replay.output.days] == list(wind_inputs.target_days)
     assert len(replay.chain_calls) == len(Member)
@@ -716,9 +716,9 @@ def test_shares_that_sum_to_one_are_used_as_given(
 
 
 def test_a_negative_wind_is_accepted_where_no_array_reads_wind(wind_inputs: MethodInput) -> None:
-    calm = _recorded_replay(wind_inputs)
+    calm = _recorded_base(wind_inputs)
 
-    windy = _recorded_replay(replace(wind_inputs, history=_with_wind(wind_inputs.history, -3.0)))
+    windy = _recorded_base(replace(wind_inputs, history=_with_wind(wind_inputs.history, -3.0)))
 
     _assert_negative_wind_leaves_forecast_unchanged(calm, windy)
 
@@ -744,9 +744,7 @@ def test_a_negative_wind_is_refused_only_on_days_whose_layout_reads_wind(
         replace(cooled, first_day=wind_inputs.target_days[-1] + timedelta(days=1)),
     )
 
-    _assert_negative_wind_leaves_forecast_unchanged(
-        _recorded_replay(inputs), _recorded_replay(before)
-    )
+    _assert_negative_wind_leaves_forecast_unchanged(_recorded_base(inputs), _recorded_base(before))
     with pytest.raises(ValueError, match="Wind speed must not be negative"):
         base_output(on_first_day)
     assert base_output(never_in_force).days

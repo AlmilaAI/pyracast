@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from django.conf import LazySettings
@@ -149,20 +149,16 @@ def hourly_method(
     return forecast
 
 
-class NewBase(Protocol):
-    def __call__(self, record: BaseRecord, days: Sequence[date] | None = None) -> MethodOutput: ...
-
-
-def short_record_method(
+def reserve_method(
     calls: list[MethodInput], record_days: int, *, level: float = 1.0, **options: Any
-) -> NewBase:
-    from pyracast.shared_correction.version import NewBaseDiagnostics
+) -> Callable[[BaseRecord, Sequence[date]], MethodOutput]:
+    from pyracast.shared_correction.version import BaseDiagnostics
 
     def counted(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
         return tuple(
             replace(
                 day,
-                diagnostics=NewBaseDiagnostics(
+                diagnostics=BaseDiagnostics(
                     **vars(day.diagnostics) | {"levels": dict.fromkeys(day.members_used, level)},
                     record_days=record_days,
                 ),
@@ -172,9 +168,8 @@ def short_record_method(
 
     method = hourly_method(CANDIDATE, calls, share=0.25, reshape=counted, **options)
 
-    def answer(record: BaseRecord, days: Sequence[date] | None = None) -> MethodOutput:
-        asked = record.target_days if days is None else tuple(days)
-        return method(replace(record.inputs, target_days=asked))
+    def answer(record: BaseRecord, days: Sequence[date]) -> MethodOutput:
+        return method(replace(record.inputs, target_days=tuple(days)))
 
     return answer
 

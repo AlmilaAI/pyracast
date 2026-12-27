@@ -26,7 +26,6 @@ from pyracast.method_forecasts.gate import gate_run
 from pyracast.plants.capacity import Row, capacity_rows, in_force
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.models import (
-    ForecastSeries,
     MeasurementBasis,
     MethodIssue,
     MethodIssueOrigin,
@@ -39,6 +38,7 @@ from pyracast.plants.models import (
     ProductionPlanSource,
 )
 from pyracast.plants.numerics import PowerInterval, forecast
+from pyracast.shared_correction.centre_version import OPEN_BLEND_V7
 from pyracast.solar import daylight_window
 from tests.support.domain import NOW, System
 from tests.support.invariants import stored_again
@@ -54,7 +54,7 @@ from tests.support.retrospective import held_run
 
 TODAY = NOW.date()
 HOUR = timedelta(hours=1)
-METHOD = ForecastSeries.OPEN_BLEND_V7
+METHOD = OPEN_BLEND_V7
 MEMBERS = [member.value for member in Member]
 # Every issued day of these reads caps exports at 76 MW, as its issued payloads do.
 ROWS = (Row(1, HISTORY_FROM, 76, 92), Row(2, date(2026, 11, 30), 76, 100))
@@ -410,9 +410,9 @@ class SeriesReads:
         assert capacity is not None
         common = {
             "configuration": configuration_payload(configuration, capacity),
-            "model_version": METHOD.value,
+            "model_version": METHOD,
             "provenance": {
-                "series": METHOD.value,
+                "series": METHOD,
                 "slot_at": slot_at.isoformat(),
                 "issued_at": issued_at.isoformat(),
                 "members": MEMBERS,

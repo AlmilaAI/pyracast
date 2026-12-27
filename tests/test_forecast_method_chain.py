@@ -640,7 +640,6 @@ def test_an_east_west_plant_issues_capped_days_from_the_sum_of_its_roofs() -> No
 
 
 def test_two_identical_halves_issue_the_days_of_one_whole_array() -> None:
-
     whole = _fixed(10, 90)
     half = replace(whole, dc_share=0.5)
 

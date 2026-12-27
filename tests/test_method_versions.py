@@ -13,13 +13,13 @@ from pyracast.plants.capacity import CapacityArray, Row, record_capacity
 from pyracast.plants.models import (
     ArrayPlacement,
     CapacityOrigin,
-    ForecastSeries,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
     MountKind,
     ThermalClass,
 )
+from pyracast.shared_correction.centre_version import OPEN_BLEND_V7
 from tests.support.method_issues import (
     HISTORY_FROM,
     SLOT,
@@ -55,13 +55,13 @@ def test_each_layout_gets_one_row_per_target_day(
         tracker_site, configuration, prepared_tracker, lambda: 0.01
     )
     assert len(tracker_computed) == len(prepared_tracker.inputs.target_days)
-    assert {row.version for row in tracker_computed} == {ForecastSeries.OPEN_BLEND_V7}
+    assert {row.version for row in tracker_computed} == {OPEN_BLEND_V7}
 
     tracker_failed = issue.failure_rows(
         tracker_site, configuration, MethodIssueStatus.UNSUPPORTED_MOUNTING, {}
     )
     assert len(tracker_failed) == 3
-    assert {row.version for row in tracker_failed} == {ForecastSeries.OPEN_BLEND_V7}
+    assert {row.version for row in tracker_failed} == {OPEN_BLEND_V7}
 
     # Fixed plant: compute_rows and failure_rows write exactly 1 row per target day.
     fixed_array = CapacityArray(
@@ -92,13 +92,13 @@ def test_each_layout_gets_one_row_per_target_day(
     prepared_fixed = prepare(fixed_site, SLOT, {})
     fixed_computed = issue.compute_rows(fixed_site, configuration, prepared_fixed, lambda: 0.01)
     assert len(fixed_computed) == len(prepared_fixed.inputs.target_days)
-    assert {row.version for row in fixed_computed} == {ForecastSeries.OPEN_BLEND_V7}
+    assert {row.version for row in fixed_computed} == {OPEN_BLEND_V7}
 
     fixed_failed = issue.failure_rows(
         fixed_site, configuration, MethodIssueStatus.UNSUPPORTED_MOUNTING, {}
     )
     assert len(fixed_failed) == 3
-    assert {row.version for row in fixed_failed} == {ForecastSeries.OPEN_BLEND_V7}
+    assert {row.version for row in fixed_failed} == {OPEN_BLEND_V7}
 
 
 def test_method_version_series_and_slot_uniqueness_constraints(

@@ -39,8 +39,8 @@ from tests.support.delivery_health import health_count
 from tests.support.forecast_replay import (
     DAY,
     HOUR,
+    reserve_method,
     rewrite,
-    short_record_method,
     use_reserve,
     without_reconcile_time_budget,
 )
@@ -555,7 +555,7 @@ def test_a_wrong_stop_withdrawn_the_same_day_brings_the_mail(
     rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="provisional")
     today, _ = local_day_bounds(LIVE_SLOT.date(), "Europe/Istanbul")
     wrong = rp.outage(today - 3 * DAY, today - 2 * DAY, recorded_at=LIVE_SLOT + 5 * MINUTE)
-    use_reserve(monkeypatch, short_record_method([], 13))
+    use_reserve(monkeypatch, reserve_method([], 13))
     for row in MethodIssue.objects.filter(plant=rp.plant):
         rewrite(
             row,
@@ -577,7 +577,7 @@ def test_a_wrong_stop_withdrawn_the_same_day_brings_the_mail(
     assert cycles(rp.at, clock(9, 0), clock(9, 50), 5 * MINUTE) == []
     assert rows() == [("", "skipped", "provisional_forecast")]
     rp.cancel(wrong, clock(9, 50))
-    use_reserve(monkeypatch, short_record_method([], 14))
+    use_reserve(monkeypatch, reserve_method([], 14))
     corrected(clock(9, 50) + 30 * SECOND)
 
     assert len(cycles(rp.at, clock(9, 51), clock(15, 29), 5 * MINUTE)) == 1, rows()

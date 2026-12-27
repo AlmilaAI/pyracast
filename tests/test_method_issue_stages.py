@@ -1,7 +1,6 @@
 import json
 from dataclasses import asdict, replace
 from datetime import date, timedelta
-from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
@@ -36,9 +35,6 @@ from tests.support.morning import (
     morning_version,
 )
 from tests.support.morning import morning as morning
-
-if TYPE_CHECKING:
-    pass
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

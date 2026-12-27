@@ -21,7 +21,7 @@ from .hourly_inputs import WEATHER_MODELS
 from .last_days import LastDays
 from .old_readings import OldReadings
 from .repaired_base import RepairedBase, YearBase
-from .version import NewBaseDiagnostics, base_forecast, plant_inputs, with_misses
+from .version import BaseDiagnostics, base_forecast, plant_inputs, with_misses
 
 type Hours = npt.NDArray[np.intp]
 
@@ -205,7 +205,7 @@ class _AskedDay:
 
     @cached_property
     def _past_mw(self) -> FloatArray:
-        return self.centres.base.past_mw(self._index, self._index)
+        return self.centres.base.past_mw(self._index)
 
     @cached_property
     def _last_days(self) -> LastDays:
@@ -220,7 +220,7 @@ class _AskedDay:
             YearBase(held, self._index, until) for held in (self._record.base, self.centres.base)
         )
         of_the_year = self._corrected(own, base)
-        if cast(NewBaseDiagnostics, of_the_year.diagnostics).is_above_level:
+        if cast(BaseDiagnostics, of_the_year.diagnostics).is_above_level:
             raise WithheldError("above_level")
         return of_the_year
 
@@ -252,7 +252,7 @@ class _AskedDay:
                 model, shares = LAST_DAYS_MODEL, _WITH_LAST_DAYS
         misses = _misses(self._fit, base_mw / cap_mw, inputs, hours, light, shares)
         named = replace(
-            base, diagnostics=replace(cast(NewBaseDiagnostics, base.diagnostics), model=model)
+            base, diagnostics=replace(cast(BaseDiagnostics, base.diagnostics), model=model)
         )
         return with_misses(named, misses * cap_mw, record)
 

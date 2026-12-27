@@ -49,7 +49,6 @@ class CorrectionInput:
 
 @dataclass(frozen=True)
 class CorrectionModel:
-    record_days: int  # the shortest record of the plants it was learnt for
     first_tree: int
     trees: int
 
@@ -139,10 +138,7 @@ def _parsed(content: bytes) -> SharedCorrection:
             CorrectionInput(i["name"], float(i["low"]), float(i["high"]), bool(i["may_be_missing"]))
             for i in meta["inputs"]
         ),
-        {
-            m["name"]: CorrectionModel(m["record_days"], m["first_tree"], m["trees"])
-            for m in meta["models"]
-        },
+        {m["name"]: CorrectionModel(m["first_tree"], m["trees"]) for m in meta["models"]},
         trees,
     )
 

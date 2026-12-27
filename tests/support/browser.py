@@ -32,7 +32,6 @@ from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import Row, Values, local_day
 from pyracast.plants.forecasting import configuration_payload
 from pyracast.plants.models import (
-    ForecastSeries,
     MethodIssue,
     MethodIssueStatus,
     Plant,
@@ -49,6 +48,7 @@ from pyracast.regions.models import (
 )
 from pyracast.regions.operations import request_location_change, submit_region
 from pyracast.regions.review import set_review_status
+from pyracast.shared_correction.centre_version import OPEN_BLEND_V7
 from pyracast.solar import daylight_window, forecast_cutoff
 from tests.support.domain import System, make_system, plant_today
 from tests.support.gateway import Gateway
@@ -196,7 +196,7 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
     now = timezone.now()
     _, today_end = local_day_bounds(days.today, configuration.timezone)
     slot = min(now, today_end - timedelta(seconds=1))
-    series = ForecastSeries.OPEN_BLEND_V7
+    series = OPEN_BLEND_V7
     rows = (Row(1, days.history, 100, 130),)
     capacity = enrol_capacity(plant, actor, now, rows)
     facts = PlantMethodFacts.objects.create(
@@ -245,7 +245,7 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
             ),
         ) | {
             "configuration": configuration_payload(configuration, rows[0]),
-            "model_version": series.value,
+            "model_version": series,
         }
         MethodIssue.objects.create(
             plant=plant,

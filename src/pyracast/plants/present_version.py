@@ -6,18 +6,17 @@ from django.db.models import DateTimeField, F, Func, Q, QuerySet
 from django.db.models.functions import TruncTime
 from django.db.models.lookups import Exact
 
+from pyracast.shared_correction.centre_version import OPEN_BLEND_V6, OPEN_BLEND_V7
 from pyracast.update_clock import MORNING_UTC, ONE_REFERENCE_FROM
 
 from .models import (
-    METHOD_SERIES,
     RESERVE_FOR,
-    ForecastSeries,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
 )
 
-PRESENT_VERSION: str = ForecastSeries.OPEN_BLEND_V7
+PRESENT_VERSION: str = OPEN_BLEND_V7
 
 
 def at_the_morning(moment: str) -> Q:
@@ -37,7 +36,7 @@ def of_another_version() -> Q:
 
 def of_a_later_version() -> Q:
     """Of the one that was turned back from, or of one that only a later release knows."""
-    return ~Q(version__in=METHOD_SERIES[: METHOD_SERIES.index(ForecastSeries(PRESENT_VERSION)) + 1])
+    return ~Q(version__in=(OPEN_BLEND_V6, PRESENT_VERSION))
 
 
 def reserve() -> Q:

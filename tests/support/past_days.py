@@ -20,7 +20,6 @@ from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.orchestration.reconcile import reconcile
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.models import (
-    ForecastSeries,
     MeasurementBasis,
     MethodIssue,
     MethodIssueOrigin,
@@ -31,6 +30,7 @@ from pyracast.plants.operations import revise_plant
 from pyracast.plants.parameters import PlantParameters
 from pyracast.plants.production_changes import ProductionChange, change_production
 from pyracast.regions.models import Region
+from pyracast.shared_correction.centre_version import OPEN_BLEND_V7
 from tests.support.centre_weather import keep_point_history_gaps
 from tests.support.method_issues import (
     capacity_of,
@@ -124,7 +124,7 @@ def estimated_at_an_older_morning_time(site: Morning, day: date) -> MethodIssue:
         day=day,
         slot=day_ahead_slot(day).slot_at + OLDER_MORNING,
         issued_at=site.now,
-        version=ForecastSeries.OPEN_BLEND_V7,
+        version=OPEN_BLEND_V7,
     )
 
 

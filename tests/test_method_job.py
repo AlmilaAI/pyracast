@@ -56,7 +56,7 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
 ) -> None:
     from pyracast.forecast_method.contract import Member
     from pyracast.method_forecasts.runtime import deliver_method_issue
-    from pyracast.plants.models import METHOD_SERIES, ForecastSeries, MethodIssue
+    from pyracast.plants.models import MethodIssue
 
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch)
@@ -66,7 +66,6 @@ def test_each_target_day_keeps_its_capped_intervals_and_input_runs(
     job = pending_slot(plant)
     deliver_method_issue(job.pk)
     saved = list(MethodIssue.objects.filter(plant=plant).order_by("target_date"))
-    assert ForecastSeries.values == [series.value for series in METHOD_SERIES]
     assert len(inputs) == 2
     assert len(saved) == 3
     for offset, (row, limit) in enumerate(zip(saved, (70, 70, 76), strict=True)):

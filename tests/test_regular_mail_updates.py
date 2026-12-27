@@ -80,8 +80,8 @@ from tests.support.domain import System, make_system
 from tests.support.forecast_replay import (
     DAY,
     HOUR,
+    reserve_method,
     rewrite,
-    short_record_method,
     use_reserve,
     without_reconcile_time_budget,
 )
@@ -568,7 +568,7 @@ def test_the_first_mail_waits_for_a_correction_that_can_end_the_provisional_stat
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     assert (delivery.status, delivery.attempts) == (NotificationDeliveryStatus.PENDING, 0)
 
-    use_reserve(monkeypatch, short_record_method([], record_days))
+    use_reserve(monkeypatch, reserve_method([], record_days))
     corrected_at = slot_at + timedelta(minutes=1)
     rp.at(corrected_at)
     reconcile_forecast_updates(corrected_at)
@@ -2187,11 +2187,11 @@ def test_quarter_interval_version_and_dst_days_agree_across_mime_and_xlsx(
         "complete": True,
         "energy_mwh": 80.0,
         "daylight": daylight,
-        "provenance": {"series": METHOD.value},
+        "provenance": {"series": METHOD},
         "limit_mw": 100.0,
         "factor": 1.0,
         "configuration": {},
-        "model_version": METHOD.value,
+        "model_version": METHOD,
         "quality_flags": [],
     }
     dst_issue = MethodIssue.objects.create(

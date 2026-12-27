@@ -1407,11 +1407,13 @@ def _seed_real_history_for_replay(
         LIVE_SLOT - 3 * DAY,
     )
 
-    def diurnal(first_hour: datetime, count: int) -> tuple[list[float], list[float], list[float]]:
+    def diurnal(
+        first_hour: datetime, count: int, *, transmittance: float = 1.0
+    ) -> tuple[list[float], list[float], list[float]]:
         ghi, dni, dhi = [], [], []
         for offset in range(count):
             local_hour_mid = ((first_hour + offset * HOUR).hour + 3) % 24 + 0.5
-            light = max(0.0, cos((local_hour_mid - 12.0) * pi / 12.0))
+            light = transmittance * max(0.0, cos((local_hour_mid - 12.0) * pi / 12.0))
             ghi.append(650.0 * light)
             dni.append(725.0 * light)
             dhi.append(120.0 * light)
@@ -1448,7 +1450,8 @@ def _seed_real_history_for_replay(
             )
     for member in Member:
         run_time = gate_run(member, LIVE_SLOT)
-        ghi, dni, dhi = diurnal(run_time, 72)
+        # Keep winter irradiance within the range of the fitted correction.
+        ghi, dni, dhi = diurnal(run_time, 72, transmittance=0.35)
         hist_runs.append(
             HostedRun(
                 model=member.value,
@@ -1574,7 +1577,45 @@ def test_replay_accepts_current_on_recorded_reserve_tracker_span(replay: ReplayP
     assert day["b"]["score"] == day["a"]["score"]
 
 
-def test_replay_tells_the_new_base_the_inverter_ac_left_by_the_pinned_outages(
+def test_replay_scores_the_correction_and_refuses_a_damaged_fit(replay: ReplayPlant) -> None:
+    from pyracast.forecast_method.contract import Site
+    from pyracast.method_forecasts.inputs import Prepared
+    from pyracast.shared_correction import centre_version
+    from pyracast.shared_correction.centre_version import centre_trees
+    from tests.support.centre_weather import centre_weather
+
+    _seed_real_history_for_replay(
+        replay, export_limit_mw=99.85, dc_mw=130.48, use_roof=False, record_version="open-blend-v6"
+    )
+    weather = centre_weather(Site(39, 35, 1000), (FIRST - n * DAY for n in range(75, -1, -1)))
+    replay.monkeypatch.setattr(Prepared, "centre", lambda _prepared, _day, _version: weather)
+    options = (FIRST, FIRST, "--candidate", "open-blend-v7")
+
+    document = replay.replay_json(*options)
+
+    assert document["replay_check"] == {"recorded": 1, "equal": 1, "mismatches": []}
+    (day,) = document["days"]
+    assert day["a"]["status"] == day["b"]["status"] == "issued"
+    assert day["a"]["uncorrected_hours"] is None
+    assert 0 < day["b"]["uncorrected_hours"] < 12
+    assert (
+        day["b"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
+        != day["a"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
+    )
+
+    replay.monkeypatch.setattr(
+        centre_version,
+        "centre_trees",
+        lambda fit: centre_trees(replace(fit, trees_sha256="0" * 64)),
+    )
+    (refused,) = replay.replay_json(*options)["days"]
+    assert refused["b"]["status"] == "method_error"
+    assert refused["b"]["error"] == "DamagedCorrectionFileError"
+    assert refused["b"]["score"] is None
+    assert refused["b"]["uncorrected_hours"] is None
+
+
+def test_replay_tells_the_reserve_the_inverter_ac_left_by_the_pinned_outages(
     replay: ReplayPlant,
 ) -> None:
 
@@ -1599,13 +1640,11 @@ def test_replay_tells_the_new_base_the_inverter_ac_left_by_the_pinned_outages(
     )
     told: list[object] = []
 
-    def new_base(record: BaseRecord, days: Sequence[date] | None = None) -> MethodOutput:
+    def reserve_forecast(record: BaseRecord, days: Sequence[date]) -> MethodOutput:
         told.append(record.inverter_ac)
-        return hourly_method("open-blend-v6", None)(
-            replace(record.inputs, target_days=tuple(days or record.target_days))
-        )
+        return hourly_method("open-blend-v6", None)(replace(record.inputs, target_days=tuple(days)))
 
-    use_reserve(replay.monkeypatch, new_base)
+    use_reserve(replay.monkeypatch, reserve_forecast)
 
     document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v6")
 
@@ -1620,33 +1659,33 @@ def test_replay_tells_the_new_base_the_inverter_ac_left_by_the_pinned_outages(
 
 
 @pytest.mark.parametrize(("level", "status"), [(1.3, "issued"), (1.55, "facts_incomplete")])
-def test_replay_refuses_a_new_base_day_above_the_declared_power(
+def test_replay_refuses_a_reserve_day_above_the_declared_power(
     replay: ReplayPlant, level: float, status: str
 ) -> None:
 
     from pyracast.forecast_method.contract import MethodOutput
     from pyracast.shared_correction.base_record import BaseRecord
-    from pyracast.shared_correction.version import NewBaseDiagnostics
+    from pyracast.shared_correction.version import BaseDiagnostics
     from tests.support.forecast_replay import hourly_method, use_reserve
 
     def at_level(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
         return tuple(
             replace(
                 day,
-                diagnostics=NewBaseDiagnostics(
+                diagnostics=BaseDiagnostics(
                     **vars(day.diagnostics) | {"levels": dict.fromkeys(day.members_used, level)}
                 ),
             )
             for day in days
         )
 
-    def new_base(record: BaseRecord, days: Sequence[date] | None = None) -> MethodOutput:
+    def reserve_forecast(record: BaseRecord, days: Sequence[date]) -> MethodOutput:
         return hourly_method("open-blend-v6", None, reshape=at_level)(
-            replace(record.inputs, target_days=tuple(days or record.target_days))
+            replace(record.inputs, target_days=tuple(days))
         )
 
     recorded_morning(replay)
-    use_reserve(replay.monkeypatch, new_base)
+    use_reserve(replay.monkeypatch, reserve_forecast)
     replay.at(READ_AT)
 
     document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v6")

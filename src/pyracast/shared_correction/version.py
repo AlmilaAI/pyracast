@@ -30,7 +30,7 @@ MAX_MEAN_LEVEL = 1.55
 
 
 @dataclass(frozen=True)
-class NewBaseDiagnostics(DayDiagnostics):
+class BaseDiagnostics(DayDiagnostics):
     model: str | None = None  # of the correction file; None where the day is not corrected
     record_days: int = 0
     recent_from: date | None = None  # first of the last 30 counted days, once there are more
@@ -77,16 +77,16 @@ def base_forecast(
     lowest_cap_mw = float(world.cap_mw[target].min())
     base = repaired.on(index)
     if base is None:
-        refused = issue_day(world, record.chains, day)
-        diagnostics = NewBaseDiagnostics(
-            **vars(refused.diagnostics), record_days=record_days, lowest_cap_mw=lowest_cap_mw
+        fallback = issue_day(world, record.chains, day)
+        diagnostics = BaseDiagnostics(
+            **vars(fallback.diagnostics), record_days=record_days, lowest_cap_mw=lowest_cap_mw
         )
-        return replace(refused, diagnostics=diagnostics)
+        return replace(fallback, diagnostics=diagnostics)
 
     hours = _hours(record, target, base)
     blend = base.blend_mw[world.daylight[target] & np.isfinite(base.blend_mw)]
     read = np.isfinite(world.meter_mwh) & (world.day_index <= index - METER_LAG_DAYS)
-    diagnostics = NewBaseDiagnostics(
+    diagnostics = BaseDiagnostics(
         levels=base.levels,
         runs={member: world.runs.get((member, day)) for member in base.levels},
         blend_mwh=float(blend.sum()) if len(blend) else None,
@@ -108,12 +108,10 @@ def base_forecast(
 
 
 def _own_misses(
-    record: BaseRecord, day: int, from_noon: FloatArray, past_mw: FloatArray | None = None
+    record: BaseRecord, day: int, from_noon: FloatArray, past_mw: FloatArray
 ) -> tuple[FloatArray, FloatArray]:
-    """Meter less the base as a share of AC over the last 14 and 60 days, per hour of the day.
-    `past_mw` is what another base than the record's own gave for those days."""
+    """Meter less the base as a share of AC over the last 14 and 60 days, per hour of the day."""
     world = record.world
-    past_mw = record.past_mw if past_mw is None else past_mw
     miss = np.minimum(world.meter_mwh / world.cap_mw, _MOST_METER_SHARE)
     miss = np.where(world.daylight, miss - past_mw / world.cap_mw, np.nan)
     part = part_of_day(from_noon)
@@ -131,15 +129,12 @@ def plant_inputs(
     weather: Mapping[str, FloatArray],
     day: int,
     base_mw: FloatArray,
-    past_mw: FloatArray | None = None,
-    clear_mw: FloatArray | None = None,
+    past_mw: FloatArray,
+    clear_mw: FloatArray,
 ) -> dict[str, FloatArray]:
-    """Of the hours of the day, with its base from the record or, with `past_mw`, another one;
-    `clear_mw` is the clear-sky power at other levels than the record's."""
     world = record.world
     target = world.day_index == day
     cap_mw = world.cap_mw[target]
-    clear_mw = record.base.clear_mw(day) if clear_mw is None else clear_mw
     recent, long = _own_misses(record, day, weather["noon"], past_mw)
     tracking = mostly_tracking(record.layout_on(day).arrays)
     return {
@@ -161,7 +156,7 @@ def with_misses(day: DayForecast, miss_mw: FloatArray, record: BaseRecord) -> Da
     corrected_mw = np.clip(base_mw + miss_mw, 0.0, world.cap_mw[target])
     corrected = np.isfinite(miss_mw)
     diagnostics = replace(
-        cast(NewBaseDiagnostics, day.diagnostics),
+        cast(BaseDiagnostics, day.diagnostics),
         uncorrected_hours=int(np.count_nonzero(world.daylight[target] & ~corrected)),
     )
     hours = tuple(

@@ -62,14 +62,12 @@ def _within_budget(run: Callable[[], MethodOutput]) -> MethodOutput:
 
 
 def test_forecast_stays_within_the_time_and_memory_budget() -> None:
-
     inputs = _year_of_history()
 
     _within_budget(lambda: base_output(inputs))
 
 
 def test_four_arrays_stay_within_the_time_and_memory_budget() -> None:
-
     inputs = _year_of_history()
     first_day = inputs.plant.facts_by_date[0].first_day
     four = with_layouts(inputs, DatedLayout(first_day, FOUR_ARRAYS))
@@ -80,7 +78,6 @@ def test_four_arrays_stay_within_the_time_and_memory_budget() -> None:
 def test_monthly_layouts_compute_only_the_arrays_in_force_within_the_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-
     inputs = _year_of_history()
     first_day = inputs.plant.facts_by_date[0].first_day
     monthly = tuple(

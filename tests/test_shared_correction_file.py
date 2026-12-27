@@ -1,6 +1,7 @@
 import io
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from hashlib import sha256
 from importlib.resources import files
 from typing import Any
@@ -20,6 +21,18 @@ FIT = CENTRE_VERSIONS[OPEN_BLEND_V7].fits[-1]
 SHIPPED = files("pyracast.shared_correction").joinpath(FIT.trees)
 
 type Arrays = dict[str, Any]
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_the_sum_of_the_trees_stays_within_the_fitted_bound(sign: int) -> None:
+    correction = centre_trees(FIT)
+    trees = correction.trees
+    large = replace(trees, leaf=np.full_like(trees.leaf, sign * 2 * correction.bound))
+    inputs = {rule.name: np.array([(rule.low + rule.high) / 2]) for rule in correction.inputs}
+
+    for name in correction.models:
+        share = replace(correction, trees=large).share(name, inputs)
+        np.testing.assert_array_equal(share, [sign * correction.bound])
 
 
 @pytest.mark.parametrize(

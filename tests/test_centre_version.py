@@ -610,3 +610,10 @@ def test_optional_centre_without_a_level_issues_the_original_blend_with_stages(
     result = centre_forecast(OPEN_BLEND_V7, BaseRecord(pair), weather, day, needs_a_run=False)
     assert result.status == "issued"
     assert result.stages is not None
+
+    error = ArithmeticError("Stage capture failed")
+    with patch("pyracast.forecast_method.open_blend._stages", side_effect=error):
+        partial = centre_forecast(OPEN_BLEND_V7, BaseRecord(pair), weather, day, needs_a_run=False)
+    assert partial.hours == result.hours
+    assert partial.stages is None
+    assert partial.stages_error is error

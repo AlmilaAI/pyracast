@@ -1009,17 +1009,6 @@ class PlantProductionPlanHour(models.Model):
         )
 
 
-class ForecastSeries(models.TextChoices):
-    OPEN_BLEND_V6 = "open-blend-v6", "Open Blend v6"
-    OPEN_BLEND_V7 = "open-blend-v7", "Open Blend v7"
-
-
-METHOD_SERIES = (
-    ForecastSeries.OPEN_BLEND_V6,
-    ForecastSeries.OPEN_BLEND_V7,
-)
-
-
 class MethodIssueOrigin(models.TextChoices):
     LIVE = "live", "Live"
     RETROSPECTIVE = "retrospective", "Retrospective"

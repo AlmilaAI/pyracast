@@ -40,7 +40,7 @@ from pyracast.shared_correction.centre_version import (
 )
 from pyracast.shared_correction.old_readings import old_readings
 from pyracast.shared_correction.version import (
-    NewBaseDiagnostics,
+    BaseDiagnostics,
     base_forecast,
     record_days,
 )
@@ -77,14 +77,14 @@ CENTRE_READ_LIMIT = timedelta(seconds=5)
 
 
 class UnknownVersionError(ValueError):
-    """Only a later release has the version."""
+    """The recorded version is unavailable in this release."""
 
     def __init__(self, version: str) -> None:
         super().__init__(f"unknown_version:{version}")
 
 
 def can_compute(version: str, inputs: Mapping[str, Any]) -> bool:
-    """False where only a later release holds the version or the recorded fit."""
+    """Whether this release has the recorded version and fit."""
     return version in CENTRE_VERSIONS and recorded_calculation(version, inputs).is_known
 
 
@@ -96,11 +96,7 @@ def served_after(calculation: Calculation) -> tuple[Calculation, ...]:
 
 def _refused_above_level(day: DayForecast) -> ComputedDay:
     known = day.diagnostics
-    if (
-        day.status != "issued"
-        or not isinstance(known, NewBaseDiagnostics)
-        or not known.is_above_level
-    ):
+    if day.status != "issued" or not isinstance(known, BaseDiagnostics) or not known.is_above_level:
         return day
     return RefusedDay(day.day, day.members_used, known)
 
@@ -113,7 +109,7 @@ def _forecast_day(calculation: Calculation, prepared: Prepared, day: date) -> Da
     if not calculation.corrected:
         return base_forecast(prepared.record, day)
     version = calculation.version
-    # No run reaches the day after tomorrow, for which the newest version was measured without.
+    # Only v7 was measured without a centre run for the day after tomorrow.
     after_tomorrow = horizons(prepared.inputs.slot_at, prepared.inputs.plant.timezone)[1]
     return centre_forecast(
         version,

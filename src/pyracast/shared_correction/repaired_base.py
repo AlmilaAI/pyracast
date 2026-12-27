@@ -246,12 +246,12 @@ class RepairedBase:
         level = self._levels.get(member)
         return None if level is None or np.isnan(level[day]) else level
 
-    def past_mw(self, first_target: int, last_target: int) -> FloatArray:
-        """MW per hour of the record as the base gave them for the days the misses before the
-        targets rest on; NaN on a day without a whole forecast and on all other days."""
+    def past_mw(self, target: int) -> FloatArray:
+        """Base MW for the target day's error history. Other hours and days without a full
+        forecast are NaN."""
         power = np.full(len(self._world.starts), np.nan)
-        first = max(0, first_target - METER_LAG_DAYS - PAST_DAYS + 1)
-        for day in range(first, last_target - METER_LAG_DAYS + 1):
+        first = max(0, target - METER_LAG_DAYS - PAST_DAYS + 1)
+        for day in range(first, target - METER_LAG_DAYS + 1):
             base = self.on(day)
             if base is not None and np.isfinite(base.power_mw).all():
                 power[self._world.day_index == day] = base.power_mw

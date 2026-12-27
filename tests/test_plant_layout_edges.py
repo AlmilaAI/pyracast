@@ -439,7 +439,7 @@ def test_layout_form_and_view_edge_branches_and_provenance_preservation(
     assert bad_total.status_code == 400
 
     # Custom single-axis draft is served; storage=yes draft on net_export warns not_forecast_yet.
-    non_v2_tracker = client.post(
+    custom_tracker = client.post(
         url,
         _base_post(
             **{
@@ -454,8 +454,8 @@ def test_layout_form_and_view_edge_branches_and_provenance_preservation(
             }
         ),
     )
-    assert non_v2_tracker.status_code == 400
-    assert non_v2_tracker.context["not_forecast_yet"] is False
+    assert custom_tracker.status_code == 400
+    assert custom_tracker.context["not_forecast_yet"] is False
 
     storage_draft = client.post(
         url,

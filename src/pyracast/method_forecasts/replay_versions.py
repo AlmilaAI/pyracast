@@ -2,7 +2,7 @@ from datetime import date
 
 from pyracast.forecast_method.contract import DayForecast
 from pyracast.shared_correction.centre_version import WithheldError
-from pyracast.shared_correction.version import NewBaseDiagnostics
+from pyracast.shared_correction.version import BaseDiagnostics
 
 from .calculation import Calculation
 from .computed_day import ComputedDay
@@ -25,6 +25,6 @@ def replay_forecast(version: str, prepared: Prepared, day: date) -> tuple[Comput
 def uncorrected_hours(day: DayForecast) -> int | None:
     """Daylight hours a corrected day left as they were; None on a day without a correction."""
     known = day.diagnostics
-    if isinstance(known, NewBaseDiagnostics) and known.model is not None:
+    if isinstance(known, BaseDiagnostics) and known.model is not None:
         return known.uncorrected_hours
     return None

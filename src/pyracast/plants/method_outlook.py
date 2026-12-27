@@ -36,7 +36,6 @@ from pyracast.plants.issued_forecasts import (
     issue_is_stale,
 )
 from pyracast.plants.models import (
-    METHOD_SERIES,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueVersion,
@@ -45,6 +44,7 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.numerics import PowerInterval
 from pyracast.regions.customer_order import told_a_forecast
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from pyracast.solar import daylight_window
 from pyracast.stored_data import DamagedStoredDataError, decoding, finite_numbers, log_fault
 
@@ -118,7 +118,7 @@ def provisional_record_days(
     try:
         with decoding(kind, shown.pk):
             method = shown.diagnostics["method"]
-            if issue.version not in METHOD_SERIES and "record_days" not in method:
+            if issue.version not in CENTRE_VERSIONS and "record_days" not in method:
                 return None
             days = method["record_days"]
             if type(days) is not int or days < 0:
