@@ -11,13 +11,10 @@
     <h2 id="incidents">{% translate "Open incidents" context "market collection" %}</h2>
     {% for issue in incidents %}
       <article>
-        <h3><a href="#feed-{{ issue.collection_id }}">{{ issue.collection.eic }} · {% if issue.collection.source_kind == "realtime_generation" %}{% translate "Real-time generation" %}{% else %}{% translate "Settlement injection" %}{% endif %}</a></h3>
+        <h3><a href="#feed-{{ issue.collection_id }}">{% for member in issue.collection.subscribed %}{{ member.plant.name }}{% if not forloop.last %}, {% endif %}{% empty %}{{ issue.collection.eic }}{% endfor %} · {% if issue.collection.source_kind == "realtime_generation" %}{% translate "Real-time generation" %}{% else %}{% translate "Settlement injection" %}{% endif %}</a></h3>
         <p>{{ issue.message }} · {{ issue.opened_at|date:"j M Y H:i" }}</p>
         {% if issue.period %}
           <p>{{ issue.period.period_start|date:"j M Y" }} – {{ issue.period.period_end|date:"j M Y" }}</p>
-          {% with call=issue.causal_transmission %}
-            {% if call %}<p>{% translate "Last request" %} · {% if call.call_kind == "sign_in" %}{% translate "Sign in" %}{% elif issue.collection.source_kind == "realtime_generation" %}{% translate "Real-time generation" %}{% else %}{% translate "Settlement injection" %}{% endif %} · <span class="code">{{ call.outcome_code }}</span>{% if call.http_status %} · HTTP {{ call.http_status }}{% endif %}</p>{% endif %}
-          {% endwith %}
           {% if can_change and issue.collection.status == "active" and not issue.busy %}
             <form class="form" method="post" action="{% url 'admin:workspace_market_collection_incident_recheck' issue.pk %}">{% csrf_token %}
               <button type="submit" class="btn btn--primary">{% translate "Check again" %}</button>
@@ -31,7 +28,7 @@
     <h2 id="feeds">{% translate "Meter feeds" %}</h2>
     {% for feed in feeds %}
       <article id="feed-{{ feed.pk }}">
-        <h3>{{ feed.eic }} · {% if feed.source_kind == "realtime_generation" %}{% translate "Real-time generation" %}{% else %}{% translate "Settlement injection" %}{% endif %} · {{ feed.provider_plant_id }}</h3>
+        <h3>{% for member in feed.subscribed %}{{ member.plant.name }}{% if not forloop.last %}, {% endif %}{% empty %}{{ feed.eic }}{% endfor %} · {% if feed.source_kind == "realtime_generation" %}{% translate "Real-time generation" %}{% else %}{% translate "Settlement injection" %}{% endif %}</h3>
         <p class="badge {% if feed.status == "active" %}badge--healthy{% elif feed.status == "stopped" %}badge--cancelled{% else %}badge--needs-attention{% endif %}">{% if feed.status == "blocked_directory" %}{% translate "Paused by directory" %}{% elif feed.status == "active" %}{% translate "Active" %}{% else %}{% translate "Stopped" %}{% endif %}</p>
         <dl class="facts facts--compact">
           <div><dt>{% translate "Active plants" %}</dt><dd>{{ feed.consumers }}</dd></div>

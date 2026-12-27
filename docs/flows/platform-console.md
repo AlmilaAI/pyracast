@@ -30,8 +30,9 @@ review plants and workspaces, change settings and read records.
   forecast (`src/pyracast/platform_admin/forecast_renewal.py`).
 - Plant lists lead with mailed plants, then those a customer can open
   (`src/pyracast/regions/customer_order.py`).
-- Overview begins with [what waits for us](company-offers.md), the plants we send a forecast without
-  an accepted offer and those whose forecasts are off.
+- Overview (`src/pyracast/platform_admin/first_page.py`) says whether today's customer emails left, then
+  [what waits for us](company-offers.md), the faults by plant name (one row for an unreadable EPİAŞ
+  answer) and what ends by itself, dated by the pace so far and left undated without one.
 - A plant's page turns its [forecast delivery](forecast-email.md#settings) off at midnight and on at once; an
   accepted offer covering later days refuses the end. It leads to the page of its last forecast email
   (`src/pyracast/platform_admin/last_mail_day.py`); the workspace's page gives several plants a trial.

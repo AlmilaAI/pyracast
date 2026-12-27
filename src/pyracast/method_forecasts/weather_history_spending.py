@@ -40,9 +40,9 @@ def in_month_end_guard(now: datetime) -> bool:
     return next_month_start(now) - now <= MONTH_END_GUARD
 
 
-def allowance_used(now: datetime) -> int:
+def allowance_used(now: datetime, road: Road | None = None) -> int:
     value = WeatherUsage.objects.filter(
-        service__mode=primary_road(Mode.PAID),
+        service__mode=road or primary_road(Mode.PAID),
         usage_class__in=HISTORY,
         utc_date__gte=month_start(now),
         utc_date__lt=next_month_start(now).date(),

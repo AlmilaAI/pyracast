@@ -36,7 +36,8 @@ from pyracast.metering.plant_codes import (
     PlantCodeState,
     code_review,
 )
-from pyracast.metering.status import connection_reading_days
+from pyracast.metering.status import connection_reading_days, unread_market_days
+from pyracast.orchestration.delivery_health import RECENT_WINDOW
 from pyracast.plants.approval import ReviewedMarketCode
 from pyracast.plants.known_plants.review import EpiasCardState
 from pyracast.plants.models import Plant, PlantEvent, PlantEventAction, ProductionObservation
@@ -81,6 +82,7 @@ class ProductionReview:
     detail: str = ""
     recovery: tuple[Recovery, ...] = ()
     imported: str = ""
+    unread: str = ""
     contradiction: SettlementContradiction | None = None
     notice: str = ""
     error: str = ""
@@ -183,6 +185,16 @@ def _imported_text(days: list[date]) -> str:
         "%(count)s days from file, the last %(last)s",
         len(days),
     ) % {"count": len(days), "last": date_format(days[-1], "j M Y")}
+
+
+def _unread_text(plant: Plant, now: datetime) -> str:
+    """The days EPİAŞ answered for with values that could not be used."""
+    return ", ".join(
+        date_format(first, "j M Y")
+        if first == last
+        else f"{date_format(first, 'j M Y')} - {date_format(last, 'j M Y')}"
+        for first, last in unread_market_days(plant.pk, now - RECENT_WINDOW)
+    )
 
 
 def _connected_detail(connection: EpiasConnection, now: datetime) -> str:
@@ -653,6 +665,7 @@ def production_review(plant: Plant | None, now: datetime) -> ProductionReview:
         pending_replacement_data=pending_data,
         recovery=recovery,
         imported=_imported_text(_imported_days(plant)),
+        unread=_unread_text(plant, now),
         contradiction=hold,
         notice=notice,
         can_recheck=can_recheck,

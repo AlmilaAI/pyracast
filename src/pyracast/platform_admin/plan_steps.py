@@ -13,7 +13,6 @@ from pyracast.plants.models import Plant
 from pyracast.regions.customer_order import rank_by, region_ids
 
 PLAN_STEPS = "plan_steps"
-OVERVIEW_ROWS = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,61 +42,35 @@ def _plan_step_actions(region_id: int, steps: ScheduleSteps) -> tuple[IssueActio
     return tuple(IssueAction(label, plan_page(region_id, part)) for label, part in found)
 
 
-@dataclass(frozen=True, slots=True)
-class PlanStepsRow:
-    name: str
-    company: str
-    location: str
-    url: str
-    actions: tuple[IssueAction, ...]
+def by_customer(plants: QuerySet[Plant]) -> QuerySet[Plant]:
+    """Plants of ordinary workspaces, a customer's first; `rank` is their `CustomerRank`."""
+    return (
+        plants.filter(region__tenant__is_internal=False)
+        .annotate(rank=rank_by("region", region_ids))
+        .select_related("region__tenant")
+        .order_by("rank", "region__tenant__name", "name", "pk")
+    )
 
 
 def _plan_steps_plants(steps: Mapping[int, ScheduleSteps]) -> QuerySet[Plant]:
-    """The plants with an open step of their plan, a customer's first."""
+    """The plants with an open step of their plan."""
     open_steps = [pk for pk, found in steps.items() if found.review or found.basis or found.missed]
-    return (
-        Plant.objects.filter(pk__in=open_steps, region__tenant__is_internal=False)
-        .select_related("region__tenant")
-        .order_by(rank_by("region", region_ids), "region__tenant__name", "name", "pk")
-    )
+    return by_customer(Plant.objects.filter(pk__in=open_steps))
 
 
 def plants_with_missed_days(steps: Mapping[int, ScheduleSteps]) -> list[Plant]:
     return [plant for plant in _plan_steps_plants(steps) if steps[plant.pk].missed]
 
 
-def plan_step_actions(now: datetime) -> dict[int, tuple[IssueAction, ...]]:
-    steps = read_plan_steps(now)
-    return {
-        plant.region_id: _plan_step_actions(plant.region_id, steps[plant.pk])
+def plan_step_rows(steps: Mapping[int, ScheduleSteps]) -> list[tuple[Plant, list[IssueAction]]]:
+    """The plants with an open step of their plan, a customer's first, each with its steps."""
+    return [
+        (plant, list(_plan_step_actions(plant.region_id, steps[plant.pk])))
         for plant in _plan_steps_plants(steps)
+    ]
+
+
+def plan_step_actions(now: datetime) -> dict[int, tuple[IssueAction, ...]]:
+    return {
+        plant.region_id: tuple(actions) for plant, actions in plan_step_rows(read_plan_steps(now))
     }
-
-
-@dataclass(frozen=True, slots=True)
-class PlanStepsOverview:
-    rows: tuple[PlanStepsRow, ...]
-    more: int
-    more_url: str
-    # Plants whose missed days one press asks for again; a single one has its own link.
-    retried_together: int
-
-
-def plan_steps_overview(steps: Mapping[int, ScheduleSteps]) -> PlanStepsOverview:
-    plants = list(_plan_steps_plants(steps))
-    missed = sum(bool(steps[plant.pk].missed) for plant in plants)
-    return PlanStepsOverview(
-        rows=tuple(
-            PlanStepsRow(
-                plant.name,
-                plant.region.tenant.name,
-                plant.region.name,
-                plan_page(plant.region_id, ""),
-                _plan_step_actions(plant.region_id, steps[plant.pk]),
-            )
-            for plant in plants[:OVERVIEW_ROWS]
-        ),
-        more=max(0, len(plants) - OVERVIEW_ROWS),
-        more_url=f"{reverse('admin:workspace_plants')}?issue={PLAN_STEPS}",
-        retried_together=missed if missed > 1 else 0,
-    )

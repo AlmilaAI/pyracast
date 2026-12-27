@@ -540,15 +540,11 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
     expected_text = {
         "en": {
             "overdue_label": "Delayed production imports",
-            "overdue_help": (
-                "A production file import has not started after the background wait. "
-                "Check the dispatcher and worker."
-            ),
+            "overdue_help": "A production file has waited too long to be read.",
             "interrupted_label": "Interrupted production imports",
             "failed_label": "Failed production imports",
             "failed_help": (
-                "A production file import stopped in the last 24 hours after exhausting "
-                "its attempts. Review the plant and worker logs."
+                "A production file could not be read in the last 24 hours. Open the plant."
             ),
             "action_label": "Review production imports",
             "heading": "Production imports",
@@ -559,15 +555,11 @@ def test_console_presentation_operations_drilldown_and_zero_filename_disclosure(
         },
         "tr": {
             "overdue_label": "Geciken üretim içe aktarmalar\u0131",
-            "overdue_help": (
-                "Bir üretim dosyas\u0131 içe aktarmas\u0131 arka plan beklemesinden sonra "
-                "başlamad\u0131. Dağ\u0131t\u0131c\u0131y\u0131 ve işçiyi denetleyin."
-            ),
+            "overdue_help": "Bir üretim dosyas\u0131 çok uzun süredir okunmay\u0131 bekliyor.",
             "interrupted_label": "Kesintiye uğrayan üretim içe aktarmalar\u0131",
             "failed_label": "Başar\u0131s\u0131z üretim içe aktarmalar\u0131",
             "failed_help": (
-                "Bir üretim dosyas\u0131 içe aktarmas\u0131 son 24 saatte deneme "
-                "s\u0131n\u0131r\u0131na ulaşarak durdu. Santrali ve işçi günlüklerini inceleyin."
+                "Son 24 saatte bir üretim dosyas\u0131 okunamad\u0131. Santrali aç\u0131n."
             ),
             "action_label": "Üretim içe aktarmalar\u0131n\u0131 incele",
             "heading": "Üretim içe aktarmalar\u0131",

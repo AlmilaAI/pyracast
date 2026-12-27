@@ -148,10 +148,10 @@ def test_the_overview_links_to_each_waiting_plan_control(
     overview_url = reverse("admin:index")
     page = client.get(overview_url).content.decode()
     plan_url = reverse("admin:workspace_official_schedules", args=(plant.region_id,))
-    assert page.index("Service health") < page.index("Plant schedule (KGÜP)")
-    assert page.count(f'href="{plan_url}"') == 1
-    assert f'href="{plan_url}">{plant.name}</a>' in page
-    assert f"{system.tenant.name} · {system.region.name}" in page
+    plant_page = reverse("admin:workspace_plant", args=(plant.region_id,))
+    waiting = page.split('id="waiting-title"', 1)[1].split("</section>", 1)[0]
+    assert f'href="{plant_page}">{plant.name}</a>' in waiting
+    assert system.tenant.name in waiting
     destinations = {
         "Review mapping": "?advanced=1#catalog-title",
         "Confirm basis": "#basis-title",
@@ -173,7 +173,6 @@ def test_the_overview_links_to_each_waiting_plan_control(
     assert positions == sorted(positions)
     if case == "basis":
         turkish = client.get(overview_url, HTTP_ACCEPT_LANGUAGE="tr").content.decode()
-        assert "Santral plan\u0131 (KGÜP)" in turkish
         assert "Ölçüm esas\u0131n\u0131 doğrula" in turkish
 
 
@@ -196,7 +195,7 @@ def test_the_overview_omits_the_plant_schedule_panel_when_no_step_waits(
         stored_snapshot(mapping, TODAY, NOW)
         _confirm_basis(system, mapping, TODAY)
     page = verified_admin()[0].get(reverse("admin:index")).content.decode()
-    assert "Plant schedule (KGÜP)" not in page
+    assert reverse("admin:workspace_official_schedules", args=(plant.region_id,)) not in page
 
 
 def test_workspace_users_cannot_open_the_console_overview(
@@ -364,10 +363,11 @@ def test_a_morning_without_plans_shows_customers_first_and_one_press_asks_for_ev
 
     assert len([query for query in queries if 'AS "missed"' in query["sql"]]) == 1
     text = page.content.decode()
-    rows = page.context["plan_steps"].rows
-    assert [row.name for row in rows[:2]] == [customers[1][1].name, customers[0][1].name]
-    assert text.count(">Try 1 day again") == len(rows) == 6
-    assert "and 45 more plants" in text
+    rows = page.context["plant_steps"]
+    assert [row.name for row in rows] == [customers[1][1].name, customers[0][1].name]
+    assert text.count(">Try 1 day again") == 2
+    # The plants nobody outside Pyracast sees are one row with three names.
+    assert "and 46 more plants" in text
     assert "Try the missed days of all 51 plants again" in text
 
     rest = client.get(f"{reverse('admin:workspace_plants')}?issue={PLAN_STEPS}")
@@ -384,7 +384,7 @@ def test_a_morning_without_plans_shows_customers_first_and_one_press_asks_for_ev
 
     assert "51 days will be tried again." in retried.content.decode()
     assert OfficialScheduleJob.objects.filter(status=EpiasJobStatus.PENDING).count() == 51
-    assert "Plant schedule (KGÜP)" not in retried.content.decode()
+    assert "Try 1 day again" not in retried.content.decode()
 
 
 def test_the_overview_and_the_list_order_waiting_plans_by_company_then_plant(
@@ -399,7 +399,7 @@ def test_the_overview_and_the_list_order_waiting_plans_by_company_then_plant(
         _linked_plan(system, plant, "final", number=number)
     client, _ = verified_admin()
 
-    overview = client.get(reverse("admin:index")).context["plan_steps"].rows
+    overview = client.get(reverse("admin:index")).context["plant_steps"]
     listed = client.get(f"{reverse('admin:workspace_plants')}?issue={PLAN_STEPS}")
 
     assert [row.name for row in overview] == ["Zeta", "Aar"]
