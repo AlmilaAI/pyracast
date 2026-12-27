@@ -1265,7 +1265,7 @@ IMAGE_CHECKS = {
             "bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "
             f'"$POSTGRES_IMAGE" "$RABBITMQ_IMAGE" {part}'
         )
-        for part in ("service", "recovery")
+        for part in ("service", "reset", "restore")
     },
     "broker-rollback": 'bash deploy/test-broker-rollback.sh pyracast-backend:ci "$RABBITMQ_IMAGE"',
 }

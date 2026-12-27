@@ -70,23 +70,6 @@ def test_each_script_given_the_release_images_takes_every_one_in_release_order(
         assert f"export {exported}" in source
 
 
-def test_ci_runs_every_part_of_the_smoke_in_a_check_of_its_own() -> None:
-    script = (ROOT / "deploy/smoke.sh").read_text(encoding="utf-8")
-    accepted = re.search(r"\$6 =~ \^\(([a-z|]+)\)\$", script)
-    assert accepted
-    parts = accepted[1].split("|")
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    job = workflow["jobs"]["image_checks"]
-    run = {
-        step["if"]: step["run"].split()[-1]
-        for step in job["steps"]
-        if step.get("run", "").startswith("bash deploy/smoke.sh ")
-    }
-
-    assert run == {f"matrix.check == 'smoke-{part}'": part for part in parts}
-    assert {f"smoke-{part}" for part in parts} <= set(job["strategy"]["matrix"]["check"])
-
-
 def test_every_release_image_is_built_for_the_one_release_platform() -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     platforms = {

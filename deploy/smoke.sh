@@ -779,9 +779,11 @@ grep -qF '<title>Pyracast maintenance</title>' "$temporary/notice.html"
 "${reset_tool[@]}" abort
 [[ ! -e "$temporary/release-blocked" ]]
 ready
-# The reset empties the database and leaves the application stopped; restore recovers both.
+# A release that fails after maintenance began leaves the application stopped; restore recovers it.
+# The drop stands for what it broke. The other tables stay, so restore has to replace the database.
 prepare
-"${reset_tool[@]}" reset --confirm "$object"
+"${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d pyracast \
+  -c 'DROP TABLE auth_user, plants_plant CASCADE'
 "${reset_tool[@]}" restore --confirm "$object"
 [[ ! -e "$temporary/release-blocked" ]]
 ready
