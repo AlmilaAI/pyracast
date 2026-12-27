@@ -3,25 +3,27 @@ import type { TurnRead } from "@/lib/api/reads-in-turn";
 
 export const isRecomputing = (
     { data, error }: TurnRead<Forecast>,
-    offline: boolean,
+    stalled: boolean,
 ): boolean =>
-    !offline &&
+    !stalled &&
     !error &&
     data?.forecast_update?.state === "updating" &&
     !data.forecast_update.late;
 
-/** Whether a plant's figures are still waited for, known to be superseded, or neither. */
+/**
+ * Whether a plant's figures are still waited for or known to be superseded. `stalled`: nothing is read
+ * again, offline or while the plant list cannot be read, so nothing is worth waiting for.
+ */
 export function tomorrowReadState(
     read: TurnRead<Forecast>,
-    offline: boolean,
-): "waiting" | "superseded" | "current" {
+    stalled: boolean,
+): "waiting" | "superseded" | "settled" {
     const { data, error, outdated } = read;
-    if (!data) return error ? "current" : "waiting";
-    // Offline nothing new arrives, so nothing is worth waiting for.
-    if (!error && !offline && (outdated || isRecomputing(read, offline)))
+    if (!data) return error ? "settled" : "waiting";
+    if (!error && !stalled && (outdated || isRecomputing(read, stalled)))
         return "waiting";
     const update = data.forecast_update?.state;
     return error || outdated || update === "updating" || update === "failed"
         ? "superseded"
-        : "current";
+        : "settled";
 }

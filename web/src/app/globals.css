@@ -2696,21 +2696,18 @@ details details {
         grid-column: 1/-1;
         grid-row: 2;
         display: flex;
-        flex-wrap: wrap;
         gap: var(--space-1);
         margin: 0;
     }
     .sidebar nav button,
     .sidebar nav a {
-        flex: 1 0 auto;
+        flex: 1 1 auto;
         justify-content: center;
         text-align: center;
         padding: var(--space-1-5) var(--space-1-75);
         font-size: 13px;
         line-height: 1.2;
         min-height: 44px;
-        min-width: 44px;
-        white-space: nowrap;
     }
     .user-box {
         grid-column: 3;

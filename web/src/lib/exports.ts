@@ -614,22 +614,10 @@ export function plantsForecastExport(
     const provisional = plants.some((item) => item.provisional);
     const previous = plants.some((item) => item.previous);
     // The sum says what any of its columns says.
-    const [totalColumn, totalFact] = previous
-        ? provisional
-            ? ([
-                  "all_plants_provisional_previous_mwh",
-                  "all_plants_provisional_previous_total",
-              ] as const)
-            : ([
-                  "all_plants_previous_mwh",
-                  "all_plants_previous_total",
-              ] as const)
-        : provisional
-          ? ([
-                "all_plants_provisional_mwh",
-                "all_plants_provisional_total",
-            ] as const)
-          : (["all_plants_mwh", "all_plants_total"] as const);
+    const marks =
+        `${provisional ? "provisional_" : ""}${previous ? "previous_" : ""}` as const;
+    const totalColumn = `all_plants_${marks}mwh` as const;
+    const totalFact = `all_plants_${marks}total` as const;
     const facts: ExportFact[] = [
         ["workspace", workspace.workspaceName],
         ["date", { kind: "day", day: date }],

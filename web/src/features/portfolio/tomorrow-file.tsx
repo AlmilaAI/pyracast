@@ -1,7 +1,6 @@
 import { useLocale, useTranslations } from "next-intl";
 import { dayTotal } from "@/features/forecast/day-forecast";
 import type { Site, Tenant } from "@/lib/api";
-import { useOffline } from "@/lib/connection";
 import { plantDay } from "@/lib/format/time";
 import { ExportDownload } from "@/ui/export-download";
 import type { TomorrowReads } from "./tomorrow";
@@ -17,22 +16,23 @@ export function TomorrowFile({
     tenant,
     sites,
     tomorrow,
+    stalled,
 }: {
     tenant: Pick<Tenant, "id" | "name">;
     sites: readonly Site[];
     tomorrow: TomorrowReads;
+    stalled: boolean;
 }) {
     const t = useTranslations("Dashboard");
     const forecast = useTranslations("Forecast");
     const file = useTranslations("ExportFile.files");
     const locale = useLocale();
-    const offline = useOffline();
     const [first, ...others] = sites.filter(isRunning);
     const reads = [...tomorrow.values()];
     const waiting = reads.some(
-        (read) => tomorrowReadState(read, offline) === "waiting",
+        (read) => tomorrowReadState(read, stalled) === "waiting",
     );
-    const recomputing = reads.some((read) => isRecomputing(read, offline));
+    const recomputing = reads.some((read) => isRecomputing(read, stalled));
     const anyForecast = reads.some(
         ({ data }) => data && dayTotal(data).kind !== "none",
     );
@@ -58,7 +58,7 @@ export function TomorrowFile({
                                 file: file("all_plants"),
                                 provisional: t("tomorrowProvisional"),
                                 previous: t("tomorrowPrevious"),
-                                offline,
+                                stalled,
                             },
                         );
                     }}

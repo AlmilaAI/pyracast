@@ -389,6 +389,42 @@ test("a file saved just after midnight carries the day of its figures", async ({
     expect((await download).suggestedFilename()).toBe(
         `pyracast-w1-sunfield-energy-${TOMORROW}-all-plants.xlsx`,
     );
+    // Offline the list moves to the next day, of which nothing is read: no file mixes the two days.
+    await page.route(
+        (url) => url.searchParams.get("date") === "2026-11-12",
+        () => {},
+    );
+    await page.context().setOffline(true);
+    await expect(page.getByRole("button", { name: FILE })).toBeDisabled();
+});
+
+test("while the plant list cannot be read the file marks what it can no longer wait for", async ({
+    page,
+}) => {
+    await serve(
+        page,
+        [site(11, "East"), site(12, "West")],
+        new Map<number, Reply>([
+            [11, forecast([1])],
+            [12, forecast([2], update("updating"))],
+        ]),
+    );
+    await page.goto("/app/w/1/");
+    const button = page.getByRole("button", { name: FILE });
+    await expect(button).toBeDisabled();
+    await page.route("**/api/tenants/1/sites/", (route) =>
+        route.fulfill({
+            status: 503,
+            json: errorBody("not_found", "Not now."),
+        }),
+    );
+    await page.clock.runFor(2 * BEAT_MS);
+    await expect(button).toBeEnabled();
+    const download = page.waitForEvent("download");
+    await button.click();
+    expect((await downloadedRows(await download))[0]).toContain(
+        "West · previous forecast (MWh)",
+    );
 });
 
 test("without a line the last figure stays with its age, and an answer over five minutes old is read again", async ({

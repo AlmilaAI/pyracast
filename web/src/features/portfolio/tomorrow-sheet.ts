@@ -28,14 +28,14 @@ export function tomorrowSheet(
         file,
         provisional,
         previous,
-        offline,
+        stalled,
     }: {
         date: string;
         locale: string;
         file: string;
         provisional: string;
         previous: string;
-        offline: boolean;
+        stalled: boolean;
     },
 ) {
     const [{ timezone }] = plants;
@@ -59,7 +59,7 @@ export function tomorrowSheet(
                 const isPrevious =
                     read !== undefined &&
                     hasFigures &&
-                    tomorrowReadState(read, offline) === "superseded";
+                    tomorrowReadState(read, stalled) === "superseded";
                 return {
                     name: [
                         name,
