@@ -5,6 +5,7 @@ import { linearScale } from "../drawing";
 import { DragRange } from "../drag-range";
 import kit from "../instrument.module.css";
 import { share } from "../money-scale";
+import { Ridge } from "../ridge";
 import { firstHour, forecastCentre, lastHour, type View } from "./model";
 import type { Column } from "./model";
 import styles from "./page.module.css";
@@ -38,14 +39,7 @@ function Sky({ view, move }: { view: View; move: (centre: number) => void }) {
     const hour = Math.round(centre);
     return (
         <div className={styles.sky}>
-            <svg
-                className={styles.ridge}
-                viewBox="0 0 800 210"
-                preserveAspectRatio="none"
-                aria-hidden="true"
-            >
-                <path d="M0 122l64 -24 37 27 79 -43 70 42 104 -74 29 19 68 -24 27 8 35 -17 52 31 32 12 34 5 87 -38 62 30 20 -4v138H0Z" />
-            </svg>
+            <Ridge className={styles.ridge} />
             <span className={styles.sun} aria-hidden="true" />
             {example && (
                 <DragRange
