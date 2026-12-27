@@ -1,6 +1,5 @@
 import logging
 from datetime import datetime, timedelta
-from functools import partial
 from itertools import chain
 from zoneinfo import ZoneInfo
 
@@ -23,7 +22,7 @@ from pyracast.metering.models import (
     EpiasSourceKind,
 )
 from pyracast.metering.official_schedule_knowledge import record_knowledge
-from pyracast.metering.requirements import schedule_night
+from pyracast.metering.requirements import planned_nights, schedule_night
 from pyracast.metering.subscriptions import ensure_subscriptions, reconcile_projections
 from pyracast.plants.operations import configuration_is_current
 
@@ -81,13 +80,6 @@ def _scheduled_now(requirements: list[int], now: datetime) -> bool:
     )
 
 
-def _queue_due(feed_id: int, now: datetime, swept: set[int]) -> list[int]:
-    identifiers = schedule_night(feed_id, now)
-    if feed_id in swept or _scheduled_now(identifiers, now):
-        reconcile_projections(feed_id, now)
-    return identifiers
-
-
 def enqueue_initial_backfill(connection: EpiasConnection, now: datetime) -> list[int]:
     config = connection.plant.current_configuration
     if (
@@ -116,22 +108,34 @@ def enqueue_due_epias_jobs(*, now: datetime | None = None, turn: int | None = No
     just_answered = MeterPeriod.objects.filter(
         collection=OuterRef("pk"), latest_checked_at__gt=now - JUST_ANSWERED
     )
-    feeds = dict(
+    feeds = list(
         MeterCollection.objects.filter(status="active")
         .exclude(pk__in=_deferrals.active(now))
+        .annotate(answered=Exists(just_answered))
         .order_by("pk")
-        .values_list("pk", Exists(just_answered))
     )
+    planned = planned_nights([feed.pk for feed in feeds], now)
     swept = {
-        pk for pk, answered in feeds.items() if turn is None or answered or pk % SWEEP_TURNS == turn
+        feed.pk for feed in feeds if turn is None or feed.answered or feed.pk % SWEEP_TURNS == turn
     }
+
+    def queue_due(feed: MeterCollection) -> list[int]:
+        identifiers = planned(feed)
+        project = feed.pk in swept
+        if identifiers is None:
+            identifiers = schedule_night(feed.pk, now)
+            project = project or _scheduled_now(identifiers, now)
+        if project:
+            reconcile_projections(feed.pk, now)
+        return identifiers
+
     batches = isolate(
         feeds,
-        partial(_queue_due, now=now, swept=swept),
+        queue_due,
         logger=logger,
         event="metering_collection_failed",
-        name=lambda pk: f"collection:{pk}",
-        back_off=lambda pk: _deferrals.defer(pk, now),
+        name=lambda feed: f"collection:{feed.pk}",
+        back_off=lambda feed: _deferrals.defer(feed.pk, now),
     )
     requirements = list(chain.from_iterable(batches))
     return list(

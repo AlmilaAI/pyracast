@@ -1,3 +1,4 @@
+from collections import Counter
 from collections.abc import Collection, Iterable
 from datetime import date, datetime, time, timedelta
 from functools import reduce
@@ -6,7 +7,7 @@ from operator import or_
 from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Case, Exists, F, Max, OuterRef, Q, QuerySet, Value, When
+from django.db.models import Case, Count, Exists, F, Max, OuterRef, Q, QuerySet, Value, When
 from django.utils.translation import gettext as _
 
 from pyracast.accounts.authorization import require_platform_admin
@@ -234,6 +235,45 @@ def _requeue_outdated_days(first: date, now: datetime) -> None:
     )
 
 
+def _history_mappings(floor: date, today: date) -> list[OfficialScheduleMapping]:
+    """The mappings, least recently served first, for which `_history_jobs` may queue a day."""
+    history = (
+        Q(target_date__gte=floor, target_date__lt=today)
+        & Q(target_date__gte=F("mapping__starts_on"))
+        & (Q(mapping__ends_before=None) | Q(target_date__lt=F("mapping__ends_before")))
+    )
+    jobs = OfficialScheduleJob.objects.filter(history)
+    mappings = list(
+        eligible_collection_mappings()
+        .filter(starts_on__lt=today)
+        .filter(Q(ends_before__isnull=True) | Q(ends_before__gt=floor))
+        .annotate(
+            resume=Exists(_resumable_jobs(jobs).filter(mapping_id=OuterRef("pk"))),
+            last_history=Max(
+                "collection_jobs__created_at", filter=Q(collection_jobs__retry_until__isnull=True)
+            ),
+        )
+        .order_by(F("last_history").asc(nulls_first=True), "pk")
+    )
+    held = Counter(dict(jobs.values_list("mapping_id").annotate(days=Count("pk"))))
+
+    def lacks_days(mapping: OfficialScheduleMapping) -> bool:
+        due = min(today, mapping.ends_before or today) - max(floor, mapping.starts_on)
+        return held[mapping.pk] < due.days
+
+    # A saved plan needs no job. Its days are read only for mappings that lack jobs.
+    same_day = OfficialScheduleJob.objects.filter(
+        mapping_id=OuterRef("mapping_id"), target_date=OuterRef("target_date")
+    )
+    saved = complete_receipts().filter(
+        history, ~Exists(same_day), mapping_id__in=[m.pk for m in mappings if lacks_days(m)]
+    )
+    held.update(
+        dict(saved.values_list("mapping_id").annotate(days=Count("target_date", distinct=True)))
+    )
+    return [mapping for mapping in mappings if mapping.resume or lacks_days(mapping)]
+
+
 def enqueue_official_schedule_jobs(now: datetime) -> None:
     reconcile_official_schedule_availability()
     seed_official_requests(now)
@@ -266,19 +306,8 @@ def enqueue_official_schedule_jobs(now: datetime) -> None:
     )
     floor = today - (HISTORY_DAYS - 1) * DAY
     _requeue_outdated_days(floor, now)
-    batches = (
-        eligible_collection_mappings()
-        .filter(starts_on__lt=today)
-        .filter(Q(ends_before__isnull=True) | Q(ends_before__gt=floor))
-        .annotate(
-            last_history=Max(
-                "collection_jobs__created_at", filter=Q(collection_jobs__retry_until__isnull=True)
-            )
-        )
-        .order_by(F("last_history").asc(nulls_first=True), "pk")
-    )
     pending: list[OfficialScheduleJob] = []
-    for mapping in batches.iterator(chunk_size=40):
+    for mapping in _history_mappings(floor, today):
         pending.extend(
             _history_jobs(
                 mapping,

@@ -176,16 +176,17 @@ def test_a_failing_connection_does_not_stop_other_connections_or_publication(
     )
     EpiasCollectionJob.objects.filter(connection=healthy).update(background=False)
     monkeypatch.setattr(timezone, "now", lambda: moment)
-    from pyracast.metering.requirements import schedule_night
 
+    step = "schedule_night" if bounded else "reconcile_projections"
+    original = getattr(metering_scheduler, step)
     failing_feed = MeterSubscription.objects.get(connection=failing).collection_id
 
-    def enqueue(feed_id: int, now: datetime) -> list[int]:
+    def enqueue(feed_id: int, now: datetime) -> object:
         if feed_id == failing_feed:
             raise RuntimeError("private metering detail")
-        return schedule_night(feed_id, now)
+        return original(feed_id, now)
 
-    monkeypatch.setattr(metering_scheduler, "schedule_night", enqueue)
+    monkeypatch.setattr(metering_scheduler, step, enqueue)
     EpiasCollectionJob.objects.filter(connection=failing).delete()
     broker = dispatch_once(monkeypatch)
 
