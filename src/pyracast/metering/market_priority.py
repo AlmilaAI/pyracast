@@ -435,13 +435,9 @@ def _past_readings_wait(now: datetime) -> bool:
     return due_requirements(now).filter(background=True).exists()
 
 
-def past_plan_turn(
+def _first_past_plan(
     plans: QuerySet[OfficialScheduleJob], now: datetime, internal: bool
 ) -> Candidate | None:
-    """The past plan to collect next, live work apart."""
-    # A forecast learns from past readings; past plans only serve the comparison.
-    if _past_readings_wait(now):
-        return None
     # A plant can wait with a year of days: only its first one is ranked.
     first_days = (
         plans.order_by("mapping_id", "available_at", "pk").distinct("mapping_id").values("pk")
@@ -449,6 +445,14 @@ def past_plan_turn(
     return _candidate(
         OfficialScheduleJob.objects.filter(pk__in=first_days), PLAN, HISTORY, internal, now
     )
+
+
+def past_plan_turn(
+    plans: QuerySet[OfficialScheduleJob], now: datetime, internal: bool
+) -> Candidate | None:
+    """The past plan to collect next, live work apart."""
+    # A forecast learns from past readings; past plans only serve the comparison.
+    return None if _past_readings_wait(now) else _first_past_plan(plans, now, internal)
 
 
 def _leading_band(
@@ -502,14 +506,15 @@ def _leading_band(
         )
         if directory:
             return Candidate(DIRECTORY, directory.pk, 3, directory.available_at)
-    if allowed and (history := past_plan_turn(plans, now, internal)):
+    readings_wait = allowed and _past_readings_wait(now)
+    if allowed and not readings_wait and (history := _first_past_plan(plans, now, internal)):
         return history
     if allowed and not internal and (request := public.order_by("available_at", "pk").first()):
         return Candidate(PUBLICATION, request.pk, 4, request.available_at)
     if allowed and not internal:
         if reading := _first_meter(meters, 5, "available_at"):
             return reading
-        if price and not _past_readings_wait(now):
+        if price and not readings_wait:
             return price
     return discovery
 
