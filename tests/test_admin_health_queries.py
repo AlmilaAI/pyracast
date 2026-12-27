@@ -71,6 +71,7 @@ def delivery(
         lease_token=None if lease is None else uuid.uuid4(),
         lease_expires_at=lease,
         last_error=error,
+        transmit_started_at=scheduled if status == "sent" else None,
         prepared_message=RENDERED if kind else None,
         forecast_kind=kind,
         forecast_complete=complete,
@@ -82,7 +83,6 @@ def delivery(
     "issue",
     [
         "overdue_notifications",
-        "interrupted_notifications",
         "failed_notifications",
         "missed_notifications",
         "unavailable_forecasts",
@@ -145,19 +145,17 @@ def test_notification_filters_match_counter_boundaries_across_schedules(
     deleted_schedule = ReminderSchedule.objects.create(region=deleted, effective_from=NOW)
     delivery(deleted_schedule, "failed")
     names = {
-        "overdue_notifications": ("pending", "retry"),
-        "interrupted_notifications": ("expired_lease",),
+        "overdue_notifications": ("pending", "retry", "refused_often", "old_auth"),
         "failed_notifications": (
             "failed",
             "uncertain",
-            "refused_often",
             "deadline",
             "revoked",
         ),
-        "missed_notifications": ("missed", "deadline"),
+        "missed_notifications": ("missed",),
         "unavailable_forecasts": ("missing",),
         "partial_forecasts": ("partial",),
-        "mail_authentication_failures": ("auth", "revoked", "forbidden"),
+        "mail_authentication_failures": ("auth", "revoked", "forbidden", "old_auth"),
         "paused_notifications": ("over_limit", "no_recipients", "invalid"),
     }[issue]
     assert set(listed_for(issue).order_by("-id")[:20].values_list("pk", flat=True)) == {
@@ -165,7 +163,7 @@ def test_notification_filters_match_counter_boundaries_across_schedules(
     }
     assert listed_for(issue).count() == delivery_health(NOW, LAG).counts[issue]
     assert TABLES["deliveries"]().count() == len(rows) + 25
-    assert listed_for("overdue_notifications", timedelta(minutes=6)).count() == 0
+    assert listed_for("overdue_notifications", timedelta(minutes=6)).count() == 2
 
 
 @pytest.mark.parametrize("issue", ["overdue_metering", "interrupted_metering", "failed_metering"])
@@ -189,7 +187,7 @@ def test_metering_filters_match_counter_boundaries_and_find_failures_behind_new_
             plant=plant,
             configuration=template.configuration,
             connection_revision=epias.revision,
-            provider_plant={},
+            provider_plant=template.provider_plant,
             target_date=NOW.date() - timedelta(days=EpiasCollectionJob.objects.count()),
             scheduled_for=scheduled,
             available_at=available,
@@ -212,7 +210,7 @@ def test_metering_filters_match_counter_boundaries_and_find_failures_behind_new_
     names = {
         "overdue_metering": ("pending",),
         "interrupted_metering": ("expired_lease",),
-        "failed_metering": ("failed", "future_failed"),
+        "failed_metering": ("failed", "old_failed", "future_failed"),
     }[issue]
     assert set(listed_for(issue).order_by("-id")[:20].values_list("pk", flat=True)) == {
         rows[name].pk for name in names

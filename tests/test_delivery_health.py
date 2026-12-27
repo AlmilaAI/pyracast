@@ -74,7 +74,7 @@ def test_health_report_keeps_a_bounded_query_budget(delivery_count: int) -> None
         report = delivery_health(NOW, timedelta(minutes=5))
     assert report.healthy is True
     assert report.counts["saved_forecast_notifications"] == delivery_count
-    assert len(queries) <= 14
+    assert len(queries) <= 16
 
 
 @pytest.mark.django_db
@@ -133,8 +133,8 @@ def test_incomplete_and_interrupted_deliveries_remain_visible_to_monitoring() ->
         lease_token=uuid.uuid4(),
         lease_expires_at=NOW,
     )
-    assert delivery_health(NOW, timedelta(minutes=5)).counts["interrupted_notifications"] == 1
-    delivery.status = "sent"
+    assert delivery_health(NOW, timedelta(minutes=5)).counts["overdue_notifications"] == 0
+    delivery.status, delivery.transmit_started_at = "sent", NOW
     delivery.lease_token = delivery.lease_expires_at = None
     delivery.forecast_kind, delivery.forecast_complete = "saved_complete", False
     delivery.save()
@@ -211,7 +211,7 @@ def test_missed_count_ignores_pause_codes() -> None:
     assert delivery_health(NOW, timedelta(minutes=5)).counts["missed_notifications"] == 0
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_health_command_emits_json_and_nonzero_for_degraded_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -333,11 +333,11 @@ def test_twenty_history_misses_alone_fail_the_health_command_until_a_validated_t
     assert not weather.client.get(issue).context["weather_points"]
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_health_command_bounds_every_statement_to_ten_seconds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def report(_now: datetime, _lag: timedelta, **_options: object) -> SimpleNamespace:
+    def report(_now: datetime, **_options: object) -> SimpleNamespace:
         with connection.cursor() as cursor:
             cursor.execute("SHOW statement_timeout")
             row = cursor.fetchone()
@@ -497,10 +497,9 @@ def test_morning_update_jobs_are_counted_like_collection_jobs_once_per_issuable_
                 "lease_expires_at": NOW + timedelta(seconds=1),
             },
         ),
-        ("failed_method_jobs", 1, {"status": "failed"}),
     ],
 )
-def test_a_morning_update_on_time_running_or_failed_long_ago_raises_no_method_check(
+def test_a_morning_update_on_time_or_running_raises_no_method_check(
     monkeypatch: pytest.MonkeyPatch, key: str, days_ago: int, fields: dict[str, object]
 ) -> None:
     _system, plant = neutral_plant(monkeypatch)
@@ -512,6 +511,25 @@ def test_a_morning_update_on_time_running_or_failed_long_ago_raises_no_method_ch
 
     assert report.counts[key] == 0
     assert report.healthy is True
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("status", "error", "counted"),
+    [("succeeded", "", 0), ("no_new_run", "", 0), ("failed", "facts_incomplete", 1)],
+)
+def test_a_failed_morning_stays_until_a_later_one_of_the_plant_ends_well(
+    monkeypatch: pytest.MonkeyPatch, status: str, error: str, counted: int
+) -> None:
+    _system, plant = neutral_plant(monkeypatch)
+    failed = morning_of(NOW) - timedelta(days=3)
+    method_job(plant, failed, status="failed", finished_at=failed)
+    assert delivery_health(NOW, LAG).counts["failed_method_jobs"] == 1
+
+    later = failed + timedelta(days=1)
+    method_job(plant, later, status=status, last_error=error, finished_at=later)
+
+    assert delivery_health(NOW, LAG).counts["failed_method_jobs"] == counted
 
 
 @pytest.mark.django_db(transaction=True)

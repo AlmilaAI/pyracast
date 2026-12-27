@@ -306,6 +306,8 @@ def test_each_alerted_event_has_its_own_policy_and_the_existing_keys_keep_their_
     expected_rates = {
         "steps_waiting": "14400s",
         "delivery": "14400s",
+        "fault_began": "86400s",
+        "fault_ended": "86400s",
         "reboot_required": "86400s",
     }
     assert {key: rates.get(key, "3600s") for key in alerts} == {
@@ -520,6 +522,8 @@ def test_steps_waiting_page_through_their_own_policy_at_most_every_four_hours(
     assert alert_rates() == {
         "steps_waiting": "14400s",
         "delivery": "14400s",
+        "fault_began": "86400s",
+        "fault_ended": "86400s",
         "reboot_required": "86400s",
     }
     assert 'period = lookup(each.value, "rate_limit", "3600s")' in policy
@@ -588,13 +592,29 @@ def test_the_release_blocked_alert_extracts_the_state_and_shows_it() -> None:
         "label_title": "State",
     }
     assert (
-        'label_extractors = lookup(each.value, "label", null) == null ? null : '
-        '{ (each.value.label) = "EXTRACT(jsonPayload.${each.value.label})" }'
+        'label_extractors = { for name in compact(split(",", lookup(each.value, "labels", '
+        'lookup(each.value, "label", "")))) : name => "EXTRACT(jsonPayload.${name})" }'
     ) in policy
     assert (
         'lookup(each.value, "label", null) == null ? "" : '
         '" ${each.value.label_title}: $${log.extracted_label.${each.value.label}}."'
     ) in policy
+
+
+def test_a_fault_mail_names_the_faults_and_is_sent_once_for_each_notice() -> None:
+    policy = " ".join(
+        resources(monitoring(), "google_monitoring_alert_policy")["operations"].split()
+    )
+
+    for key in ("fault_began", "fault_ended"):
+        alert = alert_entries()[key]
+        labels = alert["labels"].split(",")
+        assert labels[0] == "notice"
+        assert set(labels) == set(EVENTS[alert["event"]].sample)
+        assert alert["subject"].endswith("$${log.extracted_label.faults}")
+    assert 'subject = lookup(each.value, "subject", null)' in policy
+    began = alert_entries()["fault_began"]["description"]
+    assert began.startswith("$${log.extracted_label.advice} ")
 
 
 def test_the_runbook_says_what_to_do_in_each_state_the_host_reports() -> None:

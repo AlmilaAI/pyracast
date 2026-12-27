@@ -89,7 +89,7 @@ locals {
     rehearsal         = { event = "pyracast_rehearsal_unhealthy", description = "The restore rehearsal failed or none passed within eight days." }
     runtime           = { event = "pyracast_runtime_unhealthy", description = "A service stays unhealthy and the watchdog does not heal it: the heal failed, three heals within an hour were spent, or it is not restarted (heal and reason say which); or pyracast.service is stopped outside a release." }
     delivery          = { event = "pyracast_delivery_unhealthy", description = "Delivery checks have failed for twenty minutes; the line names them in checks, with their counts.", rate_limit = "14400s", label = "checks", label_title = "Checks" }
-    fault_began       = { event = "pyracast_fault_began", description = "The console's overview shows each of these faults with its plants; one more mail tells when they are over.", rate_limit = "86400s", labels = "notice,faults,advice", subject = "Pyracast: $${log.extracted_label.faults}" }
+    fault_began       = { event = "pyracast_fault_began", description = "$${log.extracted_label.advice} The console's overview shows each of these faults with its plants; one more mail tells when they are over.", rate_limit = "86400s", labels = "notice,faults,advice", subject = "Pyracast: $${log.extracted_label.faults}" }
     fault_ended       = { event = "pyracast_fault_ended", description = "These faults are over; nothing to do.", rate_limit = "86400s", labels = "notice,faults", subject = "Pyracast, sona erdi: $${log.extracted_label.faults}" }
     steps_waiting     = { event = "pyracast_steps_waiting_for_platform_admin", description = "A customer waits for the platform administrator; the line gives the number of plants. Open Health in the console.", rate_limit = "14400s" }
     watchdog_step     = { event = "pyracast_watchdog_step_failed", description = "One watchdog check could not run; the line names the step." }
@@ -132,7 +132,7 @@ resource "google_monitoring_alert_policy" "operations" {
   documentation {
     mime_type = "text/markdown"
     subject   = lookup(each.value, "subject", null)
-    content   = "${each.key == "fault_began" ? "$${log.extracted_label.advice}\n\n" : ""}${each.value.event}: ${each.value.description} What to check first and how to recover: the event's row under Alert events in DEPLOYMENT.md. A line with test set to true is a test alert.${lookup(each.value, "label", null) == null ? "" : " ${each.value.label_title}: $${log.extracted_label.${each.value.label}}."}"
+    content   = "${each.value.event}: ${each.value.description} What to check first and how to recover: the event's row under Alert events in DEPLOYMENT.md. A line with test set to true is a test alert.${lookup(each.value, "label", null) == null ? "" : " ${each.value.label_title}: $${log.extracted_label.${each.value.label}}."}"
   }
 }
 

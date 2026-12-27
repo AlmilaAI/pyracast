@@ -52,7 +52,6 @@ COUNTERS = (
     "interrupted_method_jobs",
     "failed_method_jobs",
     "overdue_notifications",
-    "interrupted_notifications",
     "failed_notifications",
     "missed_notifications",
     "unavailable_forecasts",

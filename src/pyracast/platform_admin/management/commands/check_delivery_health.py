@@ -1,9 +1,12 @@
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
+from django.db.backends.utils import CursorWrapper
 from django.utils import timezone
 
 from pyracast.orchestration.delivery_health import (
@@ -15,19 +18,32 @@ from pyracast.orchestration.delivery_health import (
     read_broker,
 )
 from pyracast.orchestration.fault_observation import observation
-from pyracast.orchestration.standing_faults import Observation, record
+from pyracast.orchestration.standing_faults import Notice, Observation, record
 from pyracast.orchestration.statement_share import measure_statements
 from pyracast.platform_admin.health import notice_texts
 
 
-def _read(window: Window, broker: BrokerState, *, faults: bool) -> tuple[HealthReport, Any]:
+@contextmanager
+def _bounded() -> Iterator[CursorWrapper]:
     # The host watchdog gives this check a bounded slot; a slow query must fail inside it.
     with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("SET LOCAL statement_timeout = '10s'")
+        yield cursor
+
+
+def _read(
+    window: Window, broker: BrokerState, *, faults: bool
+) -> tuple[HealthReport, Observation | None]:
+    with _bounded() as cursor:
         # One picture of the database, so that a count and its plants agree.
         cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        cursor.execute("SET LOCAL statement_timeout = '10s'")
         report = delivery_health(window.now, broker=broker, window=window)
         return report, observation(report, window) if faults else None
+
+
+def _printed(notice: Notice) -> dict[str, object]:
+    faults, advice = notice_texts(notice)
+    return {"number": notice.number, "ended": notice.ended, "faults": faults, "advice": advice}
 
 
 class Command(BaseCommand):
@@ -50,23 +66,15 @@ class Command(BaseCommand):
         if minutes < 1:
             raise CommandError("--max-lag-minutes must be positive")
         window = Window(timezone.now(), timedelta(minutes=minutes))
-        seen: Observation | None
         if options["record"]:
-            measure_statements(window.now)
+            with _bounded():
+                measure_statements(window.now)
         report, seen = _read(window, read_broker(), faults=options["record"])
         printed = report.as_json()
         if seen is not None:
-            notices = record(seen, window.now)
-            printed["notices"] = [
-                {
-                    "number": notice.number,
-                    "ended": notice.ended,
-                    "faults": faults,
-                    "advice": advice,
-                }
-                for notice in notices
-                for faults, advice in (notice_texts(notice),)
-            ]
+            with _bounded():
+                notices = record(seen, window.now)
+            printed["notices"] = [_printed(notice) for notice in notices]
         self.stdout.write(json.dumps(printed, sort_keys=True))
         if not report.healthy:
             raise CommandError("Collection or notification delivery needs attention.")

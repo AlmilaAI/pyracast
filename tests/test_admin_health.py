@@ -42,7 +42,6 @@ COUNTERS = [
     ("interrupted_method_jobs", "action", "plants"),
     ("failed_method_jobs", "action", "plants"),
     ("overdue_notifications", "action", "deliveries"),
-    ("interrupted_notifications", "action", "deliveries"),
     ("failed_notifications", "review", "deliveries"),
     ("missed_notifications", "review", "deliveries"),
     ("mail_authentication_failures", "review", "deliveries"),
@@ -166,7 +165,7 @@ def test_dispatcher_reason_names_affected_phases_and_links_to_their_status() -> 
     assert len(summary.checks) == 1
     check = summary.checks[0]
     assert (check.key, check.count, check.category) == ("dispatch", 2, "action")
-    assert check.help == "Scheduled work has stopped running: Notifications, Metering."
+    assert check.help == "Scheduled work has stopped running. (Notifications, Metering)"
     assert check.action_url == f"{reverse('admin:workspace_operations')}#dispatch-title"
 
 
@@ -313,7 +312,8 @@ def test_queues_holding_messages_without_a_consumer_raise_one_row(
         summary = summarize_health(report)
 
     assert report.healthy is False
-    ((check,),) = [summary.checks]
+    check, dead = summary.checks
+    assert (dead.key, dead.count, dead.category) == ("dead_letters", 3, "review")
     assert (check.key, check.count, check.category) == ("unconsumed_queues", 2, "action")
     assert (check.label, check.help) == (label, help_text)
     assert check.action_url == f"{reverse('admin:workspace_operations')}#queues-title"
