@@ -654,7 +654,7 @@ def test_the_entropy_guard_catches_hidden_sources_and_boundary_bypasses() -> Non
     assert benign_violations == []
 
 
-def test_heavy_libraries_and_http_urls_stay_unloaded_until_used(tmp_path: Path) -> None:
+def test_starting_a_process_loads_no_pdf_workbook_or_web_layer(tmp_path: Path) -> None:
     stop = tmp_path / "stop"
     stop.touch()
     probe = f"""
