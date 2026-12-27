@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -13,16 +13,32 @@ from pyracast.background.claims import claim_unless_contended
 from pyracast.background.clock import Clock
 from pyracast.background.deadlines import ACTORS, LAST_REQUEST_START
 from pyracast.background.failures import log_failure
-from pyracast.epias import TIMEZONE, EpiasClient, EpiasError, EpiasPrice, kgup_day_bounds
+from pyracast.epias import (
+    TIMEZONE,
+    EpiasClient,
+    EpiasDirection,
+    EpiasError,
+    EpiasPrice,
+    kgup_day_bounds,
+)
 from pyracast.metering import market_admission
 from pyracast.metering.client import get_epias_client
 from pyracast.metering.market_calendar import (
     PRICE_ALARM,
+    PRICE_HOURS,
     PRICE_SLIP_END,
     PRICES_FINAL,
+    calendar_month,
+    newest_balancing_day,
     newest_priced_day,
+    newest_settled_month,
 )
-from pyracast.metering.market_price_models import MarketPrice, MarketPriceFeed, PriceSeries
+from pyracast.metering.market_price_models import (
+    MarketPrice,
+    MarketPriceFeed,
+    PriceSeries,
+    SystemDirection,
+)
 from pyracast.metering.market_priority import (
     PRICE,
     ExtraLiveDue,
@@ -30,13 +46,25 @@ from pyracast.metering.market_priority import (
     due_price_feeds,
     price_hours_open,
 )
+from pyracast.metering.official_schedule_models import OfficialScheduleSnapshot
 
 DAY = timedelta(days=1)
 RETRY = timedelta(minutes=5)
 SLOW_RETRY = timedelta(hours=1)
 HISTORY_CHUNK_DAYS = 31
 MARKET_OPENED = date(2011, 12, 1)
+BALANCING_OPENED = date(2010, 1, 1)
 logger = logging.getLogger(__name__)
+
+
+def _series_prices(
+    series: PriceSeries, day: date, *, known_at: datetime | None = None
+) -> tuple[MarketPrice, ...]:
+    start, stop = kgup_day_bounds(day)
+    rows = MarketPrice.objects.filter(series=series, starts_at__gte=start, starts_at__lt=stop)
+    if known_at is not None:
+        rows = rows.filter(first_seen_at__lte=known_at)
+    return tuple(rows.order_by("starts_at", "-publication").distinct("starts_at"))
 
 
 def day_ahead_prices(day: date, *, known_at: datetime | None = None) -> tuple[MarketPrice, ...]:
@@ -44,21 +72,42 @@ def day_ahead_prices(day: date, *, known_at: datetime | None = None) -> tuple[Ma
 
     `known_at` answers with the values a reader saw at that time.
     """
+    return _series_prices(PriceSeries.DAY_AHEAD, day, known_at=known_at)
+
+
+def system_marginal_prices(
+    day: date, *, known_at: datetime | None = None
+) -> tuple[MarketPrice, ...]:
+    """Every hour's system marginal price in order, or nothing until collected with direction."""
+    return _series_prices(PriceSeries.SYSTEM_MARGINAL, day, known_at=known_at)
+
+
+def system_directions(
+    day: date, *, known_at: datetime | None = None
+) -> tuple[SystemDirection, ...]:
+    """Every hour's balancing system direction in order, or nothing until collected with SMF."""
     start, stop = kgup_day_bounds(day)
-    rows = MarketPrice.objects.filter(
-        series=PriceSeries.DAY_AHEAD, starts_at__gte=start, starts_at__lt=stop
-    )
+    rows = SystemDirection.objects.filter(starts_at__gte=start, starts_at__lt=stop)
     if known_at is not None:
         rows = rows.filter(first_seen_at__lte=known_at)
     return tuple(rows.order_by("starts_at", "-publication").distinct("starts_at"))
 
 
 def missing_price_condition(now: datetime, *, watched_since: datetime) -> Q:
-    expected = newest_priced_day(now, PRICE_ALARM)
-    return _missing_through(expected, watched_since) & (
-        ~_only_unpublished(expected, watched_since=watched_since)
-        | _missing_through(expected - DAY, watched_since)
+    day_ahead = newest_priced_day(now, PRICE_ALARM)
+    balancing = newest_balancing_day(now, PRICE_ALARM)
+    day_ahead_missing = Q(series=PriceSeries.DAY_AHEAD) & (
+        _missing_through(day_ahead, watched_since)
+        & (
+            ~_only_unpublished(day_ahead, watched_since=watched_since)
+            | _missing_through(day_ahead - DAY, watched_since)
+        )
     )
+    balancing_missing = Q(series=PriceSeries.SYSTEM_MARGINAL) & (
+        _missing_through(balancing, watched_since)
+        | _not_read_since_settlement(newest_settled_month(balancing))
+    )
+    return day_ahead_missing | balancing_missing
 
 
 def _only_unpublished(day: date, *, watched_since: datetime) -> Q:
@@ -79,6 +128,14 @@ def _missing_through(expected: date, watched_since: datetime) -> Q:
     return Q(Exists(gap)) | (Q(created_at__lt=watched_since) & Q(~Exists(arrived)))
 
 
+def _not_read_since_settlement(month: date) -> Q:
+    start, stop = kgup_day_bounds(month)[0], kgup_day_bounds(calendar_month(month)[1])[1]
+    held = MarketPrice.objects.filter(
+        series=OuterRef("series"), starts_at__gte=start, starts_at__lt=stop
+    )
+    return Q(settled_month__lt=month) & Q(Exists(held))
+
+
 def watch_market_prices(now: datetime) -> None:
     if not price_hours_open(now):
         return
@@ -86,60 +143,132 @@ def watch_market_prices(now: datetime) -> None:
         watched = MarketPriceFeed.objects.filter(series=series)
         if connected_plants().filter(~Exists(watched)).exists():
             MarketPriceFeed.objects.bulk_create(
-                [MarketPriceFeed(series=series, available_at=now, created_at=now)],
+                [
+                    MarketPriceFeed(
+                        series=series,
+                        available_at=now,
+                        created_at=now,
+                        settled_month=_settled_before_first_read(series, now),
+                    )
+                ],
                 ignore_conflicts=True,
             )
+
+
+def _settled_before_first_read(series: PriceSeries, now: datetime) -> date | None:
+    if series == PriceSeries.SYSTEM_MARGINAL:
+        return newest_settled_month(now.astimezone(TIMEZONE).date())
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class Wanted:
+    first: date
+    last: date
+    settled_month: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class Claim:
     feed_id: int
+    series: str
     token: UUID
     first: date
     last: date
+    settled_month: date | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PriceBatch:
+    prices: Mapping[date, tuple[EpiasPrice, ...]]
+    directions: Mapping[date, tuple[EpiasDirection, ...]] = field(default_factory=dict)
 
 
 def _days_back(newest: date, first: date) -> Iterator[date]:
     return (newest - offset * DAY for offset in range((newest - first).days + 1))
 
 
-def _wanted_days(series: str, now: datetime) -> tuple[date, date] | None:
-    newest = newest_priced_day(now)
+def _newest_day(series: str, now: datetime) -> date:
+    if series == PriceSeries.SYSTEM_MARGINAL:
+        return newest_balancing_day(now)
+    return newest_priced_day(now)
+
+
+def _next_publication(series: str, now: datetime) -> datetime:
+    if series == PriceSeries.SYSTEM_MARGINAL:
+        return datetime.combine(newest_balancing_day(now) + 2 * DAY, PRICE_HOURS[0], TIMEZONE)
+    return datetime.combine(newest_priced_day(now), PRICES_FINAL, TIMEZONE)
+
+
+def _first_day(series: str, newest: date) -> date:
+    if series == PriceSeries.SYSTEM_MARGINAL:
+        plan_start = OfficialScheduleSnapshot.objects.filter(
+            mapping__plant_id__in=connected_plants().values("plant_id"),
+            mapping__revoked_at__isnull=True,
+        ).aggregate(day=Min("target_date"))["day"]
+        return max(min(plan_start or newest, newest - DAY), BALANCING_OPENED)
     production_start = connected_plants().aggregate(
         day=Min("plant__current_configuration__production_start")
     )["day"]
-    first = max(min(production_start or newest, newest - DAY), MARKET_OPENED)
-    stored = set(
-        MarketPrice.objects.filter(series=series, starts_at__gte=kgup_day_bounds(first)[0])
+    return max(min(production_start or newest, newest - DAY), MARKET_OPENED)
+
+
+def _month_to_settle(feed: MarketPriceFeed, now: datetime) -> date | None:
+    """The oldest held month whose final settlement came after it was last read."""
+    if feed.settled_month is None:
+        return None
+    settled_through = kgup_day_bounds(calendar_month(feed.settled_month)[1])[1]
+    # Called once the newest days are held, so a later price always exists.
+    oldest = MarketPrice.objects.filter(
+        series=feed.series, starts_at__gte=settled_through
+    ).earliest("starts_at")
+    month = oldest.starts_at.astimezone(TIMEZONE).date().replace(day=1)
+    return month if month <= newest_settled_month(now.astimezone(TIMEZONE).date()) else None
+
+
+def _held_days(series: str, first: date, last: date) -> set[date]:
+    start, stop = kgup_day_bounds(first)[0], kgup_day_bounds(last)[1]
+    return set(
+        MarketPrice.objects.filter(series=series, starts_at__gte=start, starts_at__lt=stop)
         .values_list(TruncDate("starts_at", tzinfo=TIMEZONE), flat=True)
         .distinct()
     )
+
+
+def _wanted_days(feed: MarketPriceFeed, now: datetime) -> Wanted | None:
+    newest = _newest_day(feed.series, now)
+    first = _first_day(feed.series, newest)
+    stored = _held_days(feed.series, first, newest)
     recent = next((day for day in _days_back(newest, newest - DAY) if day not in stored), None)
     if recent is not None:
         # The daily call also reads the day before, so a correction of its prices is seen.
-        return newest - DAY, recent
+        return Wanted(newest - DAY, recent)
     oldest = min(stored)
     # Older gaps go last: a day the provider never answers must not hold back earlier history.
-    missing = (
-        oldest - DAY
-        if oldest > first
-        else next((day for day in _days_back(newest, first) if day not in stored), None)
-    )
-    if missing is None:
+    if oldest > first:
+        missing = oldest - DAY
+        return Wanted(max(first, missing - (HISTORY_CHUNK_DAYS - 1) * DAY), missing)
+    if (month := _month_to_settle(feed, now)) is not None:
+        return Wanted(*calendar_month(month), settled_month=month)
+    gap = next((day for day in _days_back(newest, first) if day not in stored), None)
+    if gap is None:
         return None
-    return max(first, missing - (HISTORY_CHUNK_DAYS - 1) * DAY), missing
+    return Wanted(max(first, gap - (HISTORY_CHUNK_DAYS - 1) * DAY), gap)
 
 
-def _next_check(claim: Claim, series: str, now: datetime, error: Exception | None) -> datetime:
-    newest = newest_priced_day(now)
-    wanted = _wanted_days(series, now)
-    next_final = datetime.combine(newest, PRICES_FINAL, TIMEZONE)
+def _next_check(
+    claim: Claim, feed: MarketPriceFeed, now: datetime, error: Exception | None
+) -> datetime:
+    newest = _newest_day(feed.series, now)
+    wanted = _wanted_days(feed, now)
+    next_final = _next_publication(feed.series, now)
     if wanted is None:
         return next_final
-    if error is None and wanted[1] != claim.last:
+    if error is None and wanted.last != claim.last:
         return now
     refused = isinstance(error, EpiasError) and not error.retryable
-    if wanted[1] == newest and not refused:
+    yielded = isinstance(error, EpiasError) and str(error) == "market_account_unavailable"
+    if yielded or (wanted.last == newest and not refused):
         return now + RETRY
     return min(now + SLOW_RETRY, next_final)
 
@@ -164,14 +293,23 @@ def _claim(
         feed = due_price_feeds(now).select_for_update(of=("self",)).filter(pk=feed_id).first()
         if feed is None:
             return None
-        newest = newest_priced_day(now)
-        wanted = _wanted_days(feed.series, now) or (newest - DAY, newest)
+        newest = _newest_day(feed.series, now)
+        wanted = _wanted_days(feed, now) or Wanted(newest - DAY, newest)
         token = uuid4()
         market_admission.grant(PRICE, feed_id, token, now + ACTORS[PRICE].lease)
-        return Claim(feed_id, token, *wanted)
+        return Claim(
+            feed_id,
+            feed.series,
+            token,
+            wanted.first,
+            wanted.last,
+            settled_month=wanted.settled_month,
+        )
 
 
-def _store(series: str, days: Mapping[date, tuple[EpiasPrice, ...]], seen_at: datetime) -> None:
+def _store_prices(
+    series: str, days: Mapping[date, tuple[EpiasPrice, ...]], seen_at: datetime
+) -> None:
     for day, prices in days.items():
         start, stop = kgup_day_bounds(day)
         rows = MarketPrice.objects.filter(series=series, starts_at__gte=start, starts_at__lt=stop)
@@ -190,10 +328,32 @@ def _store(series: str, days: Mapping[date, tuple[EpiasPrice, ...]], seen_at: da
         )
 
 
+def _store_directions(days: Mapping[date, tuple[EpiasDirection, ...]], seen_at: datetime) -> None:
+    for day, directions in days.items():
+        start, stop = kgup_day_bounds(day)
+        rows = SystemDirection.objects.filter(starts_at__gte=start, starts_at__lt=stop)
+        known = dict(rows.order_by("publication").values_list("starts_at", "direction"))
+        publication = (rows.aggregate(last=Max("publication"))["last"] or 0) + 1
+        SystemDirection.objects.bulk_create(
+            SystemDirection(
+                starts_at=hour.starts_at,
+                publication=publication,
+                direction=hour.direction,
+                first_seen_at=seen_at,
+            )
+            for hour in directions
+            if known.get(hour.starts_at) != hour.direction
+        )
+
+
+def _store(series: str, batch: PriceBatch, seen_at: datetime) -> None:
+    _store_prices(series, batch.prices, seen_at)
+    if batch.directions:
+        _store_directions(batch.directions, seen_at)
+
+
 @transaction.atomic
-def _finish(
-    claim: Claim, clock: Clock, result: Mapping[date, tuple[EpiasPrice, ...]] | Exception
-) -> bool:
+def _finish(claim: Claim, clock: Clock, result: PriceBatch | Exception) -> bool:
     now = clock.now()
     error = result if isinstance(result, Exception) else None
     if not market_admission.finish_permit(claim.token, now, error):
@@ -201,10 +361,28 @@ def _finish(
     feed = MarketPriceFeed.objects.select_for_update().get(pk=claim.feed_id)
     if not isinstance(result, Exception):
         _store(feed.series, result, now)
-    feed.available_at = _next_check(claim, feed.series, now, error)
+        if claim.settled_month is not None and result.prices.keys() >= _held_days(
+            feed.series, claim.first, claim.last
+        ):
+            feed.settled_month = claim.settled_month
+    feed.available_at = _next_check(claim, feed, now, error)
     feed.answered_at = now if error is None else None
-    feed.save(update_fields=("available_at", "answered_at"))
+    feed.save(update_fields=("available_at", "answered_at", "settled_month"))
     return error is None
+
+
+def _fetch(client: EpiasClient, claim: Claim, clock: Clock) -> PriceBatch:
+    deadline = clock.started + LAST_REQUEST_START.total_seconds()
+    if claim.series == PriceSeries.SYSTEM_MARGINAL:
+        prices = client.system_marginal_prices(claim.first, claim.last, deadline=deadline)
+        market_admission.next_unit_turn(claim.token, clock.now())
+        directions = client.system_directions(claim.first, claim.last, deadline=deadline)
+        complete = prices.keys() & directions.keys()
+        return PriceBatch(
+            prices={day: prices[day] for day in complete},
+            directions={day: directions[day] for day in complete},
+        )
+    return PriceBatch(prices=client.day_ahead_prices(claim.first, claim.last, deadline=deadline))
 
 
 def collect_market_price(
@@ -228,18 +406,14 @@ def collect_market_price(
         return False
     try:
         with market_admission.request_scope(claim.token, clock, lambda: True):
-            days = (client or get_epias_client()).day_ahead_prices(
-                claim.first,
-                claim.last,
-                deadline=clock.started + LAST_REQUEST_START.total_seconds(),
-            )
+            batch = _fetch(client or get_epias_client(), claim, clock)
     except Exception as error:
         log_failure(logger, "market_price_collection_failed", error, last_day=claim.last)
         _finish(claim, clock, error)
         if not isinstance(error, EpiasError):
             raise
         return False
-    return _finish(claim, clock, days)
+    return _finish(claim, clock, batch)
 
 
 def deliver_market_price(feed_id: int, *, extra_live_due: ExtraLiveDue | None = None) -> None:

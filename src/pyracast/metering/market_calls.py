@@ -18,6 +18,8 @@ class MarketCall(models.TextChoices):
     REALTIME_GENERATION = "realtime_generation", "Realtime generation"
     SETTLEMENT_INJECTION = "settlement_injection", "Settlement injection"
     DAY_AHEAD_PRICE = "day_ahead_price", "Day-ahead price"
+    SYSTEM_MARGINAL = "system_marginal", "System marginal price"
+    SYSTEM_DIRECTION = "system_direction", "System direction"
 
 
 class OfficialScheduleCall(models.TextChoices):

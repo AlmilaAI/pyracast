@@ -18,6 +18,7 @@ from pyracast.metering.market_calendar import (
     HORIZON_DAYS,
     PLAN_DEADLINE,
     PRICE_HOURS,
+    newest_balancing_day,
     newest_priced_day,
     prior_day,
 )
@@ -36,6 +37,7 @@ from pyracast.metering.models import (
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
     OfficialSubscription,
+    PriceSeries,
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.requirements import checks_yesterday
@@ -306,6 +308,12 @@ def due_price_feeds(now: datetime) -> QuerySet[MarketPriceFeed]:
 
 
 def _price_candidate(feed: MarketPriceFeed, now: datetime) -> Candidate:
+    if feed.series == PriceSeries.SYSTEM_MARGINAL:
+        newest = kgup_day_bounds(newest_balancing_day(now))[0]
+        if MarketPrice.objects.filter(series=feed.series, starts_at=newest).exists():
+            return Candidate(PRICE, feed.pk, 6, feed.available_at)
+        # Daily SMF sits at the lowest rank that still precedes background readings.
+        return Candidate(PRICE, feed.pk, HISTORY, feed.available_at)
     newest = kgup_day_bounds(newest_priced_day(now))[0]
     if MarketPrice.objects.filter(series=feed.series, starts_at=newest).exists():
         return Candidate(PRICE, feed.pk, 6, feed.available_at)
@@ -318,7 +326,7 @@ def _first_price(now: datetime, skipped: list[int]) -> Candidate | None:
     feeds = due_price_feeds(now).exclude(pk__in=skipped).order_by("available_at", "pk")
     return min(
         (_price_candidate(feed, now) for feed in feeds),
-        key=lambda candidate: candidate.priority,
+        key=lambda candidate: (candidate.priority, candidate.due_at),
         default=None,
     )
 
@@ -579,6 +587,8 @@ def _leading_band(
         )
         if directory:
             return Candidate(DIRECTORY, directory.pk, 3, directory.available_at)
+        if price and price.priority == HISTORY:
+            return price
     if allowed and (history := past_plan_turn(plans, now, internal)):
         return history
     if allowed and not internal and (request := public.order_by("available_at", "pk").first()):
