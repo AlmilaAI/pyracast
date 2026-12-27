@@ -3,6 +3,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
+from django.db import DatabaseError
 from django.db.models import Q, QuerySet, Value
 
 from pyracast.background.clock import Clock
@@ -33,7 +34,7 @@ from pyracast.regions.customer_order import plant_rank
 from pyracast.regions.models import approved_at_current_revision
 from pyracast.update_clock import in_update_window, update_windows
 
-from . import retrospective_throttle
+from . import kept_past, past_schedule, retrospective_throttle
 from .forecast_update_scope import FORECAST_UPDATE_MAX_ATTEMPTS
 from .models import RetrospectiveUnit, UnitStatus
 from .morning_schedule import morning_opportunity_open
@@ -50,6 +51,7 @@ class BackgroundKind(StrEnum):
     PRODUCTION = "production"
     FORECAST_UPDATE = "forecast_update"
     PAST_DAY = "past_day"
+    KEPT_PAST = "kept_past"
 
 
 class Resource(StrEnum):
@@ -66,6 +68,7 @@ RESOURCES = {
     BackgroundKind.PRODUCTION: Resource.MARKET,
     BackgroundKind.FORECAST_UPDATE: Resource.COMPUTATION,
     BackgroundKind.PAST_DAY: Resource.COMPUTATION,
+    BackgroundKind.KEPT_PAST: Resource.COMPUTATION,
 }
 # The background service in deploy/compose.yaml has one thread for each of these places.
 WEATHER_POINTS = 4
@@ -182,6 +185,8 @@ def forecast_updates_in_flight(
 def _in_flight(now: datetime, kind: BackgroundKind) -> QuerySet[Any]:
     recently_dispatched = Q(dispatched_at__gt=now - DISPATCH_RESERVATION)
     match kind:
+        case BackgroundKind.KEPT_PAST:
+            return past_schedule.running(now)
         case BackgroundKind.PRODUCTION_IMPORT:
             return ProductionImportJob.objects.filter(
                 holding(ImportStatus.ANALYSING, now)
@@ -221,10 +226,19 @@ def free_places(
     active = {
         kind: _in_flight(now, kind) for kind, needed in RESOURCES.items() if needed == resource
     }
+    if not kept_past.enabled():
+        active.pop(BackgroundKind.KEPT_PAST, None)
     if exclude is not None:
         kind, identifier = exclude
         active[kind] = active[kind].exclude(pk=identifier)
     places = _places(resource, now)
+    if (past := active.pop(BackgroundKind.KEPT_PAST, None)) is not None:
+        try:
+            with kept_past.storage():
+                if past.exists():
+                    return 0
+        except DatabaseError:
+            pass
     probes = [rows.order_by().values(hit=Value(1))[:places] for rows in active.values()]
     return places - min(places, len(probes[0].union(*probes[1:], all=True)))
 
@@ -342,6 +356,8 @@ def may_claim_background(
         return False
     if kind in (BackgroundKind.WEATHER, BackgroundKind.PRODUCTION):
         return True
+    if kind == BackgroundKind.KEPT_PAST:
+        return past_schedule.available(now)
     if kind == BackgroundKind.PAST_DAY:
         internal = RetrospectiveUnit.objects.filter(
             pk=job_id, request__plant__region__tenant__is_internal=True

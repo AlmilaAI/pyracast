@@ -1,0 +1,84 @@
+from datetime import timedelta
+
+import pytest
+from django.conf import settings
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+
+from pyracast.method_forecasts import kept_past, past_schedule
+from pyracast.method_forecasts.models import KeptPast
+from pyracast.plants.models import Plant, PlantConfiguration
+from pyracast.regions.models import Region
+from tests.support.morning import REFERENCE, TICK, Morning, morning_version
+from tests.support.morning import morning as morning
+from tests.support.refused_tables import application_role as application_role
+from tests.support.refused_tables import locked, revoked
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.mark.parametrize("denied", [False, True], ids=["locked", "revoked"])
+def test_an_unavailable_past_costs_no_attempt_or_day(
+    morning: Morning, application_role: None, *, denied: bool
+) -> None:
+    morning.hold_previous()
+    morning_version(morning)
+    morning.monkeypatch.setattr(settings, "PYRACAST_KEPT_PAST", "on")
+    kept_past.approve(morning.plant.pk)
+    with (revoked if denied else locked)(KeptPast._meta.db_table):
+        morning.cycle(REFERENCE + TICK)
+    job = morning.job()
+    assert (job.status, job.attempts) == ("succeeded", 0)
+    assert list(morning.rows().values_list("status", flat=True)) == ["issued"] * 3
+
+
+def test_one_statement_wakes_five_hundred_and_ten_plants(morning: Morning) -> None:
+    source = morning.plant.current_configuration
+    assert source
+    regions = Region.objects.bulk_create(
+        [
+            Region(
+                tenant=morning.plant.region.tenant,
+                name=f"site{i}",
+                latitude=35 + i / 100,
+                longitude=32,
+                timezone="Europe/Istanbul",
+                status="approved",
+                approved_revision=1,
+                approved_at=REFERENCE,
+            )
+            for i in range(509)
+        ]
+    )
+    plants = Plant.objects.bulk_create([Plant(region=r, name=r.name) for r in regions])
+    configs = PlantConfiguration.objects.bulk_create(
+        [
+            PlantConfiguration(
+                plant=p,
+                region=r,
+                revision=1,
+                region_revision=1,
+                latitude=r.latitude,
+                longitude=r.longitude,
+                timezone=r.timezone,
+                production_start=source.production_start,
+                created_by=source.created_by,
+            )
+            for p, r in zip(plants, regions, strict=True)
+        ]
+    )
+    for plant, configuration in zip(plants, configs, strict=True):
+        plant.current_configuration = configuration
+    Plant.objects.bulk_update(plants, ["current_configuration"])
+    early = REFERENCE.replace(hour=2, minute=0)
+    minute = timedelta(minutes=1)
+    for now, expected in [(early, 510), (early + minute, 0), (early + timedelta(hours=3), 510)]:
+        with CaptureQueriesContext(connection) as queries:
+            past_schedule.fleet_look(now, now - minute)
+        assert len(queries) == 1
+        assert KeptPast.objects.filter(due_at=now).count() == expected
+        KeptPast.objects.update(due_at=None)
+    morning.monkeypatch.setattr(settings, "PYRACAST_KEPT_PAST", "shadow")
+    assert not past_schedule.available(REFERENCE - timedelta(minutes=10))
+    assert not past_schedule.available(REFERENCE + timedelta(minutes=39))
+    assert past_schedule.available(REFERENCE + timedelta(minutes=40, seconds=1))
