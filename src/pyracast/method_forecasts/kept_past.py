@@ -185,7 +185,7 @@ class Candidate:
     tenant: int
     reason: str = "missing"
     ready: datetime | None = None
-    used: int | None = None
+    used: KeptPast | None = None
 
     @classmethod
     def of(cls, source: PastInputs, prepared: Prepared) -> Candidate:
@@ -226,9 +226,16 @@ class Candidate:
                 update_fields=["prepared_at", "last_read", "build", "inputs", "selection", "body"],
             )
 
-    def applied(self, prepared: Prepared) -> tuple[Calculation, DayForecast] | None:
+    def applied(
+        self, prepared: Prepared, expected: DayMembers | None = None
+    ) -> tuple[Calculation, DayForecast] | None:
         with storage():
-            rows = list(self.rows().filter(prepared_at__isnull=False).order_by("-prepared_at")[:8])
+            choices = self.rows().filter(prepared_at__isnull=False)
+            if expected:
+                choices = choices.filter(members=members_key(expected))
+            rows = list(choices.order_by("-prepared_at")[:8])
+            if expected and not rows and self.rows().filter(prepared_at__isnull=False).exists():
+                self.reason = "different_weather_models"
         for row in rows:
             if row.build != BUILD:
                 self.reason = "build"
@@ -277,17 +284,20 @@ class Candidate:
             raise WithheldError("full_record_required")
         self.reason = "ready"
         self.ready = row.prepared_at
-        self.used = row.pk
+        self.used = row
         return replace(first, old_readings=old), result
 
     def current(self) -> bool:
         with storage():
             if self.fingerprint != self.source.fingerprint():
                 return False
+            if self.used is None or not approved():
+                return False
+            current = self.rows().filter(pk=self.used.pk, prepared_at=self.ready).first()
             return (
-                self.used is not None
-                and approved()
-                and self.rows().filter(pk=self.used, prepared_at=self.ready).exists()
+                current is not None
+                and current.body == self.used.body
+                and _key(current, self.tenant) == _key(self.used, self.tenant)
             )
 
 
@@ -356,7 +366,7 @@ class Trial:
         if (
             not self.full_only
             and settings.PYRACAST_KEPT_PAST == "shadow"
-            and (answer := candidate.applied(prepared))
+            and (answer := candidate.applied(prepared, past.members))
         ):
             outcome = compare(candidate.plant, full, answer[1]) or "equal"
 

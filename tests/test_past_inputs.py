@@ -111,3 +111,40 @@ def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(morning:
     connection.close()
     kept_past.approve(morning.plant.pk + 1)
     assert not kept_past.approved()
+
+
+def test_a_replacement_under_the_same_identity_is_refused_before_publication(
+    morning: Morning,
+) -> None:
+    from pyracast.method_forecasts import kept_past
+    from pyracast.method_forecasts.models import KeptPast
+    from pyracast.method_forecasts.past_build import BUILD
+
+    plant = morning.plant
+    site = inputs.WeatherSite(
+        plant_facts(plant.region, morning.facts),
+        morning.facts,
+        capacity_of(plant),
+        REFERENCE,
+        Mode.PAID,
+        "net_export",
+    )
+    source = PastInputs(site, TOMORROW, REFERENCE, REFERENCE)
+    fingerprint = source.fingerprint()
+    row = KeptPast.objects.create(
+        plant=plant,
+        target_date=TOMORROW,
+        prepared_at=REFERENCE,
+        members=b"members",
+        inputs=fingerprint,
+        selection=b"selected",
+        build=BUILD,
+        body=b"original",
+    )
+    candidate = kept_past.Candidate(
+        source, fingerprint, row.selection, plant.region.tenant_id, ready=REFERENCE, used=row
+    )
+    kept_past.approve(plant.pk)
+    assert candidate.current()
+    KeptPast.objects.filter(pk=row.pk).update(body=b"changed")
+    assert not candidate.current()
