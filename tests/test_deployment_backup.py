@@ -401,8 +401,9 @@ def test_backup_refuses_a_bucket_name_cloud_storage_would_not_accept(
 BOOT = "this-boot"
 
 
-def pointer(uptime: float, boot: str = BOOT) -> str:
-    return json.dumps({"mark": {"boot_id": boot, "uptime_seconds": uptime}})
+def pointer(uptime: float, boot: str = BOOT, migrations: int = 40) -> str:
+    mark = {"boot_id": boot, "uptime_seconds": uptime}
+    return json.dumps({"mark": mark, "counts": {"django_migrations": migrations}})
 
 
 @pytest.mark.parametrize(
@@ -412,11 +413,13 @@ def pointer(uptime: float, boot: str = BOOT) -> str:
         (90_000, pointer(90_000 - 3_600), True),
         # Ten minutes after a reboot the old backup is not ten minutes old.
         (600, pointer(500, boot="an-earlier-boot"), True),
+        # A full release dumps before it migrates: the next light release dumps the new schema.
+        (600, pointer(500, migrations=39), True),
         (600, "{", True),
         (600, "[]", True),
         (600, None, True),
     ],
-    ids=["young", "old", "earlier-boot", "torn", "not-a-pointer", "none"],
+    ids=["young", "old", "earlier-boot", "before-a-migration", "torn", "not-a-pointer", "none"],
 )
 def test_a_dump_is_left_out_only_while_this_boot_knows_of_a_recent_backup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, uptime: int, recorded: str | None, dumps: bool
@@ -433,6 +436,8 @@ def test_a_dump_is_left_out_only_while_this_boot_knows_of_a_recent_backup(
         return "postgres/hourly.dump"
 
     monkeypatch.setattr(backup, "create_backup", dump)
+    ledger = subprocess.CompletedProcess([], 0, stdout="40\n")
+    monkeypatch.setattr(subprocess, "run", lambda *_args, **_kwargs: ledger)
     config = str(host_configuration(tmp_path, "private-backups"))
 
     assert backup.main([config, "--kind", "prerelease", "--unless-verified-within", "3600"]) == 0

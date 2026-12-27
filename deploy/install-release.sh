@@ -440,7 +440,7 @@ if [[ -z $reason ]] \
 fi
 if [[ -z $reason && $migration_due == 1 ]]; then reason='a migration is due'; fi
 if [[ -z $reason ]]; then
-  # A light release changes no schema, so a backup verified within the hour is its restore point.
+  # A light release changes no schema: a verified backup of this schema, under an hour old, will do.
   discard_dumps
   dump_database --unless-verified-within 3600
   # A support container may have stopped meanwhile, and a light release would not start it.

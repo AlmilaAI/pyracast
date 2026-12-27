@@ -70,8 +70,8 @@ elif [[ ${1:-} == */bootstrap_database.py || ${1:-} == */backup.py ]]; then
       if grep -Eq '^(Light|Full) release: ' /result; then exit 90; fi
       # The real decision: with a recent verified backup the real program dumps nothing.
       if [[ " $* " == *' --unless-verified-within '* ]] && /usr/local/bin/python3 -c \
-        'import sys; sys.path.insert(0, "/fixture"); from deploy import backup; age = backup.verified_age(); sys.exit(age is None or age >= int(sys.argv[1]))' \
-        "${!#}"; then
+        'import sys; from pathlib import Path; sys.path.insert(0, "/fixture"); from deploy import backup; sys.exit(backup.recent_backup_age(Path(sys.argv[1]), int(sys.argv[2])) is None)' \
+        "$(sed -n 's/.* --release-dir \([^ ]*\) .*/\1/p' <<<"$*")" "${!#}"; then
         echo 'no dump: a recent backup stands' >>/calls
         exit 0
       fi
@@ -323,6 +323,7 @@ case "$MODE:$*" in
     if [[ $RUN == 1 ]]; then kill -KILL "$PPID"; fi
     ;;
   light-hash-unreadable:*' config --hash '*) exit 14 ;;
+  *:*' exec -T postgres psql '*' -c SELECT count(*) FROM public.django_migrations') echo 40 ;;
   light-migration*:*' migrate python -c '*check_release*) exit 3 ;;
   light-migration-fails:*' run --rm --no-deps migrate') exit 43 ;;
   held-then-rebooted:*' run --rm --no-deps migrate') if [[ $RUN == 1 ]]; then exit 43; fi ;;
@@ -758,15 +759,16 @@ PY
     echo "healthy ${hash#* }" >"/support/$service-container"
   done
   if [[ $MODE == light-unhealthy ]]; then sed -i 's/^healthy/unhealthy/' /support/rabbitmq-container; fi
-  local boot
+  local boot applied=40
   boot=$(cat /proc/sys/kernel/random/boot_id)
   case $MODE in
     light-young-backup|light-migration-young-backup) ;;
     light-earlier-boot) boot=an-earlier-boot ;;
+    light-backup-before-migration) applied=39 ;;
     *) return 0 ;;
   esac
-  printf '{"mark": {"boot_id": "%s", "uptime_seconds": %s}}\n' "$boot" "$(cut -d' ' -f1 /proc/uptime)" \
-    >/var/lib/pyracast/last-backup.json
+  printf '{"mark": {"boot_id": "%s", "uptime_seconds": %s}, "counts": {"django_migrations": %s}}\n' \
+    "$boot" "$(cut -d' ' -f1 /proc/uptime)" "$applied" >/var/lib/pyracast/last-backup.json
 }
 # The previous release serves from its own files, and nothing holds the site.
 previous_serves() {
@@ -776,7 +778,7 @@ previous_serves() {
   cmp /role "$PREVIOUS_SECRETS/runtime.env"
   no_rewind
 }
-for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore postgres-major preflight release-check secrets units-invalid metadata image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail stray-overtaken killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off older-than-production light light-preflight light-release-check light-backup light-killed-dump light-migration-fails light-unready light-worker-unhealthy light-killed light-killed-promoted light-retry light-unhealthy light-hash-unreadable light-routes light-gateway light-gateway-stops light-units light-secret light-migration light-dispatch light-young-backup light-earlier-boot light-migration-young-backup; do
+for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore postgres-major preflight release-check secrets units-invalid metadata image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail stray-overtaken killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off older-than-production light light-preflight light-release-check light-backup light-killed-dump light-migration-fails light-unready light-worker-unhealthy light-killed light-killed-promoted light-retry light-unhealthy light-hash-unreadable light-routes light-gateway light-gateway-stops light-units light-secret light-migration light-dispatch light-young-backup light-earlier-boot light-backup-before-migration light-migration-young-backup; do
   export MODE RUN=1
   new_release=$usual_release
   if [[ $MODE == light-gateway ]]; then new_release=$rebuilt_gateway_release; fi
@@ -984,7 +986,7 @@ PY
       run_entries | cmp - /run-before
       continue
       ;;
-    light-young-backup|light-earlier-boot)
+    light-young-backup|light-earlier-boot|light-backup-before-migration)
       [[ "$result" == 0 && ! -e /var/lib/pyracast/release-blocked ]]
       grep -Fxq "$LIGHT" /result
       [[ "$(readlink /opt/pyracast/current)" == "$new_release" ]]
