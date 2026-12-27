@@ -1,6 +1,6 @@
 import json
 import tracemalloc
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -29,6 +29,7 @@ from pyracast.plants.models import (
     ProductionObservation,
 )
 from pyracast.regions.models import Region
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from tests.support.forecast_replay import (
     AFTER_SLOT,
     CANDIDATE,
@@ -123,12 +124,12 @@ def mismatched(replay: ReplayPlant, first: date, last: date, *options: str) -> d
 
 def assert_one_tracker_layout(replay: ReplayPlant) -> None:
     from pyracast.forecast_method.contract import DatedLayout
-    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.forecast_method.method import DEFAULT_TRACKER
 
     calls = (*replay.issued_calls, *replay.candidate_calls)
     assert calls
     assert {inputs.plant.layouts_by_date for inputs in calls} == {
-        (DatedLayout(HISTORY_FROM, (OPEN_BLEND_V2_TRACKER,)),)
+        (DatedLayout(HISTORY_FROM, (DEFAULT_TRACKER,)),)
     }
 
 
@@ -354,7 +355,7 @@ def test_an_issue_of_a_later_release_is_reported_by_that_name_before_its_inputs_
     recorded_morning(replay)
     row = replay.issue_on(FIRST)
     rewrite(row, inputs=row.inputs | {"centre_runs": {"kept": "as only that release reads it"}})
-    monkeypatch.setattr(replay_reads, "replayable_versions", lambda: frozenset({CANDIDATE}))
+    monkeypatch.setattr(replay_reads, "CENTRE_VERSIONS", {CANDIDATE: CENTRE_VERSIONS[CANDIDATE]})
 
     document = mismatched(replay, FIRST, FIRST, "--candidate", CANDIDATE)
 
@@ -420,7 +421,11 @@ def test_a_recorded_slot_reads_the_vintages_it_had_and_a_missed_slot_is_a_stand_
     recorded, missed = document["days"]
     assert recorded["inputs"]["kind"] == "recorded"
     assert recorded["a"]["capacity_revision"] == issue.capacity.revision != revision
-    assert replay.issued_calls[calls_before] == morning_call
+    assert replay.issued_calls[calls_before] == replace(
+        morning_call,
+        target_days=(FIRST,),
+        runs=tuple(r for r in morning_call.runs if r.day == FIRST),
+    )
     assert missed["inputs"]["kind"] == "stand_in"
     assert missed["inputs"]["reason"] == "missed"
     assert missed["inputs"]["issue_id"] is None
@@ -609,8 +614,8 @@ def without_night_hour(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]
     return (*first, replace(last, hours=last.hours[1:]))
 
 
-def reversed_days(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
-    return days[::-1]
+def wrong_day(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
+    return (replace(days[0], day=days[0].day + DAY),)
 
 
 def extra_day(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
@@ -619,8 +624,8 @@ def extra_day(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
 
 @pytest.mark.parametrize(
     "reshape",
-    [without_night_hour, reversed_days, extra_day],
-    ids=["sibling-misses-a-night-hour", "days-reordered", "extra-day"],
+    [without_night_hour, wrong_day, extra_day],
+    ids=["missing-night-hour", "wrong-day", "extra-day"],
 )
 def test_a_candidate_output_the_morning_would_refuse_is_a_method_error(
     replay: ReplayPlant, reshape: Callable[[tuple[DayForecast, ...]], tuple[DayForecast, ...]]
@@ -668,7 +673,11 @@ def test_a_later_outage_record_changes_only_arm_b_and_nothing_is_written(
     assert counts() == before
     replayed = replay.issued_calls[calls:]
     recorded_a, recorded_b = replayed[0], replayed[1]
-    assert recorded_a == morning_call
+    assert recorded_a == replace(
+        morning_call,
+        target_days=(FIRST,),
+        runs=tuple(r for r in morning_call.runs if r.day == FIRST),
+    )
     masked = {start, start + HOUR}
     assert masked <= history_hours(recorded_a, HISTORY_DAYS[1])
     assert not masked & history_hours(recorded_b, HISTORY_DAYS[1])
@@ -1262,99 +1271,16 @@ def test_the_released_method_reproduces_its_stored_rows_through_postgresql(
     ]
     for row in stored:
         replayed = run_arm(row.version, prepared, site, row.target_date)
-        assert replayed.error is None
+        assert replayed.day is not None, replayed.error
         figure = issued_hourly_forecast(row, context="replay_forecast_method")
         assert figure
-        assert output_reproduced(row.steps, figure, replayed.days[row.target_date])
-
-
-def test_the_candidate_reproduces_the_issued_rows_of_the_live_tracker_hour_by_hour(
-    replay: ReplayPlant,
-) -> None:
-    from pyracast.forecast_method.contract import DatedFacts, Site
-    from pyracast.method_forecasts import issue
-    from pyracast.method_forecasts.inputs import Prepared, WeatherSite
-    from pyracast.method_forecasts.replay_reads import output_reproduced, run_arm
-    from pyracast.openmeteo.access import Mode
-    from pyracast.plants.comparison_figure import issued_hourly_forecast
-    from tests.support.method_issues import TRACKING_ARRAYS, capacity_of
-    from tests.support.open_blend import fixed_weather_inputs
-
-    targets = (date(2026, 11, 30), date(2026, 12, 1))
-    inputs = fixed_weather_inputs(targets, 395, Site(39, 35, 1000), "Europe/Istanbul")
-    site = WeatherSite(
-        inputs.plant,
-        replay.facts,
-        capacity_of(replay.plant),
-        inputs.slot_at,
-        Mode.PAID,
-        "net_export",
-    )
-    days = [day.isoformat() for day in targets]
-    prepared = Prepared(
-        inputs,
-        {"as_of": inputs.slot_at.isoformat()},
-        {day: {} for day in days},
-        {day: {} for day in days},
-        0,
-    )
-    issue_only_by(replay.monkeypatch, VERSION)
-    # At 70 MW, legacy v2 and v3 remain bit-identical to each other.
-    v2_70 = run_arm("open-blend-v2", prepared, site, targets[0])
-    v3_70 = run_arm("open-blend-v3", prepared, site, targets[0])
-    assert v2_70.error is None
-    assert v3_70.error is None
-    assert v2_70.days == v3_70.days
-
-    # At the first plant's 99.85 MW cap, v2, v3 and newly issued v4 all match hour-by-hour.
-    first_day = inputs.plant.facts_by_date[0].first_day
-    inputs_9985 = replace(
-        inputs,
-        plant=replace(inputs.plant, facts_by_date=(DatedFacts(first_day, 130.48, 99.85),)),
-    )
-    replay.capacity(
-        (Row(1, HISTORY_FROM, 99.85, 130.48, arrays=TRACKING_ARRAYS),),
-        inputs.slot_at - DAY,
-    )
-    site_9985 = WeatherSite(
-        inputs_9985.plant,
-        replay.facts,
-        capacity_of(replay.plant),
-        inputs.slot_at,
-        Mode.PAID,
-        "net_export",
-    )
-    prepared_9985 = Prepared(
-        inputs_9985,
-        {"as_of": inputs.slot_at.isoformat()},
-        {day: {} for day in days},
-        {day: {} for day in days},
-        0,
-    )
-    replay.at(inputs.slot_at)
-    MethodIssue.objects.bulk_create(
-        issue.compute_rows(site_9985, replay.configuration, prepared_9985, lambda: 0.0)
-    )
-
-    stored = list(
-        MethodIssue.objects.filter(plant=replay.plant, status="issued").order_by("target_date")
-    )
-    assert [(row.target_date, row.version) for row in stored] == [
-        (target, VERSION) for target in targets
-    ]
-    for version in ("open-blend-v2", "open-blend-v3", "open-blend-v4"):
-        candidate = run_arm(version, prepared_9985, site_9985, targets[0])
-        assert candidate.error is None
-        for row in stored:
-            figure = issued_hourly_forecast(row, context="replay_forecast_method")
-            assert figure
-            assert output_reproduced(row.steps, figure, candidate.days[row.target_date])
+        assert output_reproduced(row.steps, figure, replayed.day)
 
 
 def test_the_command_offers_the_candidate_from_the_registry(replay: ReplayPlant) -> None:
     replay.at(READ_AT)
     yesterday = date(2026, 12, 1)
-    arguments = replay.arguments(yesterday, yesterday, "--candidate", "open-blend-v3")
+    arguments = replay.arguments(yesterday, yesterday, "--candidate", "open-blend-v6")
     arguments[1] = replay.system.member.username
 
     with pytest.raises(CommandError) as refused:
@@ -1481,11 +1407,13 @@ def _seed_real_history_for_replay(
         LIVE_SLOT - 3 * DAY,
     )
 
-    def diurnal(first_hour: datetime, count: int) -> tuple[list[float], list[float], list[float]]:
+    def diurnal(
+        first_hour: datetime, count: int, *, transmittance: float = 1.0
+    ) -> tuple[list[float], list[float], list[float]]:
         ghi, dni, dhi = [], [], []
         for offset in range(count):
             local_hour_mid = ((first_hour + offset * HOUR).hour + 3) % 24 + 0.5
-            light = max(0.0, cos((local_hour_mid - 12.0) * pi / 12.0))
+            light = transmittance * max(0.0, cos((local_hour_mid - 12.0) * pi / 12.0))
             ghi.append(650.0 * light)
             dni.append(725.0 * light)
             dhi.append(120.0 * light)
@@ -1522,7 +1450,8 @@ def _seed_real_history_for_replay(
             )
     for member in Member:
         run_time = gate_run(member, LIVE_SLOT)
-        ghi, dni, dhi = diurnal(run_time, 72)
+        # Keep winter irradiance within the range of the fitted correction.
+        ghi, dni, dhi = diurnal(run_time, 72, transmittance=0.35)
         hist_runs.append(
             HostedRun(
                 model=member.value,
@@ -1595,11 +1524,11 @@ def _seed_real_history_for_replay(
     replay.at(READ_AT)
 
 
-def test_records_only_replay_preserves_recorded_v3_on_fourteen_mw_roof(
+def test_records_only_replay_preserves_recorded_reserve_on_fourteen_mw_roof(
     replay: ReplayPlant,
 ) -> None:
     _seed_real_history_for_replay(
-        replay, export_limit_mw=14.0, dc_mw=16.0, use_roof=True, record_version="open-blend-v3"
+        replay, export_limit_mw=14.0, dc_mw=16.0, use_roof=True, record_version="open-blend-v6"
     )
 
     document = replay.replay_json(
@@ -1607,62 +1536,64 @@ def test_records_only_replay_preserves_recorded_v3_on_fourteen_mw_roof(
     )
 
     assert document["replay_check"] == {"recorded": 1, "equal": 1, "mismatches": []}
-    assert document["arms"]["a"]["version"] == "open-blend-v3"
-    assert document["arms"]["b"]["version"] == "open-blend-v3"
+    assert document["arms"]["a"]["version"] == "open-blend-v6"
+    assert document["arms"]["b"]["version"] == "open-blend-v6"
     (day,) = document["days"]
     assert day["a"]["status"] == day["b"]["status"] == "issued"
     assert day["b"]["score"] == day["a"]["score"]
     assert day["pairs"]["settlement_all_hours"]["error_change_mwh"] == 0.0
 
 
-def test_replay_accepts_candidate_v4_on_recorded_v3_roof_span(replay: ReplayPlant) -> None:
+def test_replay_accepts_current_on_recorded_reserve_roof_span(replay: ReplayPlant) -> None:
     _seed_real_history_for_replay(
-        replay, export_limit_mw=14.0, dc_mw=16.0, use_roof=True, record_version="open-blend-v3"
+        replay, export_limit_mw=14.0, dc_mw=16.0, use_roof=True, record_version="open-blend-v6"
     )
 
-    document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v4")
+    document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v7")
 
     assert document["replay_check"] == {"recorded": 1, "equal": 1, "mismatches": []}
-    assert document["arms"]["a"]["version"] == "open-blend-v3"
-    assert document["arms"]["b"]["version"] == "open-blend-v4"
+    assert document["arms"]["a"]["version"] == "open-blend-v6"
+    assert document["arms"]["b"]["version"] == "open-blend-v7"
     (day,) = document["days"]
     assert day["a"]["status"] == day["b"]["status"] == "issued"
     assert (
         day["b"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
-        != day["a"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
+        == day["a"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
     )
 
 
-def test_replay_accepts_candidate_v4_on_recorded_v2_tracker_span(replay: ReplayPlant) -> None:
+def test_replay_accepts_current_on_recorded_reserve_tracker_span(replay: ReplayPlant) -> None:
     _seed_real_history_for_replay(
-        replay, export_limit_mw=99.85, dc_mw=130.48, use_roof=False, record_version="open-blend-v2"
+        replay, export_limit_mw=99.85, dc_mw=130.48, use_roof=False, record_version="open-blend-v6"
     )
 
-    document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v4")
+    document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v7")
 
     assert document["replay_check"] == {"recorded": 1, "equal": 1, "mismatches": []}
-    assert document["arms"]["a"]["version"] == "open-blend-v2"
-    assert document["arms"]["b"]["version"] == "open-blend-v4"
+    assert document["arms"]["a"]["version"] == "open-blend-v6"
+    assert document["arms"]["b"]["version"] == "open-blend-v7"
     (day,) = document["days"]
     assert day["a"]["status"] == day["b"]["status"] == "issued"
     assert day["b"]["score"] == day["a"]["score"]
 
 
-def test_replay_compares_the_issued_forecast_with_the_shared_correction(
-    replay: ReplayPlant,
-) -> None:
-    from pyracast.shared_correction import correction_file
+def test_replay_scores_the_correction_and_refuses_a_damaged_fit(replay: ReplayPlant) -> None:
+    from pyracast.forecast_method.contract import Site
+    from pyracast.method_forecasts.inputs import Prepared
+    from pyracast.shared_correction import centre_version
+    from pyracast.shared_correction.centre_version import centre_trees
+    from tests.support.centre_weather import centre_weather
 
     _seed_real_history_for_replay(
-        replay, export_limit_mw=99.85, dc_mw=130.48, use_roof=False, record_version=None
+        replay, export_limit_mw=99.85, dc_mw=130.48, use_roof=False, record_version="open-blend-v6"
     )
-    options = (FIRST, FIRST, "--candidate", "open-blend-v5-shared")
+    weather = centre_weather(Site(39, 35, 1000), (FIRST - n * DAY for n in range(75, -1, -1)))
+    replay.monkeypatch.setattr(Prepared, "centre", lambda _prepared, _day, _version: weather)
+    options = (FIRST, FIRST, "--candidate", "open-blend-v7")
 
     document = replay.replay_json(*options)
 
     assert document["replay_check"] == {"recorded": 1, "equal": 1, "mismatches": []}
-    assert document["arms"]["a"]["version"] == "open-blend-v4"
-    assert document["arms"]["b"]["version"] == "open-blend-v5-shared"
     (day,) = document["days"]
     assert day["a"]["status"] == day["b"]["status"] == "issued"
     assert day["a"]["uncorrected_hours"] is None
@@ -1672,8 +1603,11 @@ def test_replay_compares_the_issued_forecast_with_the_shared_correction(
         != day["a"]["score"]["variants"]["settlement_all_hours"]["forecast_mwh"]
     )
 
-    replay.monkeypatch.setattr(correction_file, "FILE_SHA256", "0" * 64)
-    correction_file.shared_correction.cache_clear()
+    replay.monkeypatch.setattr(
+        centre_version,
+        "centre_trees",
+        lambda fit: centre_trees(replace(fit, trees_sha256="0" * 64)),
+    )
     (refused,) = replay.replay_json(*options)["days"]
     assert refused["b"]["status"] == "method_error"
     assert refused["b"]["error"] == "DamagedCorrectionFileError"
@@ -1681,15 +1615,13 @@ def test_replay_compares_the_issued_forecast_with_the_shared_correction(
     assert refused["b"]["uncorrected_hours"] is None
 
 
-def test_replay_tells_the_new_base_the_inverter_ac_left_by_the_pinned_outages(
+def test_replay_tells_the_reserve_the_inverter_ac_left_by_the_pinned_outages(
     replay: ReplayPlant,
 ) -> None:
-    from types import MappingProxyType
 
     from pyracast.forecast_method.contract import MethodOutput
-    from pyracast.method_forecasts import replay_versions
     from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
-    from tests.support.forecast_replay import hourly_method
+    from tests.support.forecast_replay import hourly_method, use_reserve
     from tests.support.method_issues import TRACKING_ARRAYS
 
     replay.capacity(
@@ -1708,15 +1640,13 @@ def test_replay_tells_the_new_base_the_inverter_ac_left_by_the_pinned_outages(
     )
     told: list[object] = []
 
-    def new_base(record: BaseRecord) -> MethodOutput:
+    def reserve_forecast(record: BaseRecord, days: Sequence[date]) -> MethodOutput:
         told.append(record.inverter_ac)
-        return hourly_method("open-blend-v5", None)(record.inputs)
+        return hourly_method("open-blend-v6", None)(replace(record.inputs, target_days=tuple(days)))
 
-    replay.monkeypatch.setattr(
-        replay_versions, "_NEW_BASE", MappingProxyType({"open-blend-v5": new_base})
-    )
+    use_reserve(replay.monkeypatch, reserve_forecast)
 
-    document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v5")
+    document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v6")
 
     assert document["days"][0]["b"]["status"] == "issued"
     assert told == [
@@ -1729,54 +1659,52 @@ def test_replay_tells_the_new_base_the_inverter_ac_left_by_the_pinned_outages(
 
 
 @pytest.mark.parametrize(("level", "status"), [(1.3, "issued"), (1.55, "facts_incomplete")])
-def test_replay_refuses_a_new_base_day_above_the_declared_power(
+def test_replay_refuses_a_reserve_day_above_the_declared_power(
     replay: ReplayPlant, level: float, status: str
 ) -> None:
-    from types import MappingProxyType
 
     from pyracast.forecast_method.contract import MethodOutput
-    from pyracast.method_forecasts import replay_versions
     from pyracast.shared_correction.base_record import BaseRecord
-    from pyracast.shared_correction.version import NewBaseDiagnostics
-    from tests.support.forecast_replay import hourly_method
+    from pyracast.shared_correction.version import BaseDiagnostics
+    from tests.support.forecast_replay import hourly_method, use_reserve
 
     def at_level(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
         return tuple(
             replace(
                 day,
-                diagnostics=NewBaseDiagnostics(
+                diagnostics=BaseDiagnostics(
                     **vars(day.diagnostics) | {"levels": dict.fromkeys(day.members_used, level)}
                 ),
             )
             for day in days
         )
 
-    def new_base(record: BaseRecord) -> MethodOutput:
-        return hourly_method("open-blend-v5", None, reshape=at_level)(record.inputs)
+    def reserve_forecast(record: BaseRecord, days: Sequence[date]) -> MethodOutput:
+        return hourly_method("open-blend-v6", None, reshape=at_level)(
+            replace(record.inputs, target_days=tuple(days))
+        )
 
     recorded_morning(replay)
-    replay.monkeypatch.setattr(
-        replay_versions, "_NEW_BASE", MappingProxyType({"open-blend-v5": new_base})
-    )
+    use_reserve(replay.monkeypatch, reserve_forecast)
     replay.at(READ_AT)
 
-    document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v5")
+    document = replay.replay_json(FIRST, FIRST, "--candidate", "open-blend-v6")
 
     assert document["days"][0]["b"]["status"] == status
 
 
-def test_replay_refuses_candidate_v4_on_v4_only_and_stand_in_only_spans(
+def test_replay_refuses_current_on_current_only_and_stand_in_only_spans(
     replay: ReplayPlant,
 ) -> None:
     two_arms = "Give --candidate or --records-known-at: the replay compares two arms."
     replay.at(READ_AT)
-    assert refusal(replay, FIRST, FIRST, "--candidate", "open-blend-v4") == two_arms
+    assert refusal(replay, FIRST, FIRST, "--candidate", "open-blend-v7") == two_arms
 
     _seed_real_history_for_replay(
         replay, export_limit_mw=14.0, dc_mw=16.0, use_roof=True, record_version=None
     )
-    assert replay.issue_on(FIRST).version == "open-blend-v4"
-    assert refusal(replay, FIRST, FIRST, "--candidate", "open-blend-v4") == two_arms
+    assert replay.issue_on(FIRST).version == "open-blend-v7"
+    assert refusal(replay, FIRST, FIRST, "--candidate", "open-blend-v7") == two_arms
 
 
 def test_replay_keeps_recorded_earlier_basis_issue_with_empty_meters_after_basis_switch(

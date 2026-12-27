@@ -636,7 +636,7 @@ export function daysAnswer(total = 1.5, date = "2026-11-11") {
                 stale_reason: null,
                 unavailable_reason: null,
                 issue: {
-                    version: "open-blend-v2",
+                    version: "open-blend-v7",
                     slot_at: "2026-11-10T05:45:00+03:00",
                     issued_at: "2026-11-10T06:00:00+03:00",
                 },

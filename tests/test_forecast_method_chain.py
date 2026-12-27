@@ -9,7 +9,8 @@ import numpy as np
 import numpy.typing as npt
 import pytest
 
-from tests.support.open_blend import fixed_weather_inputs, one_layout, with_layouts
+from pyracast.forecast_method import sun
+from tests.support.open_blend import base_output, fixed_weather_inputs, one_layout, with_layouts
 
 if TYPE_CHECKING:
     from pyracast.forecast_method.chain import LayoutInService
@@ -79,9 +80,9 @@ def _golden_tracker(case: dict[str, Any]) -> PanelArray:
 
 
 def _live_tracker() -> PanelArray:
-    from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+    from pyracast.forecast_method.method import DEFAULT_TRACKER
 
-    return OPEN_BLEND_V2_TRACKER
+    return DEFAULT_TRACKER
 
 
 @pytest.mark.parametrize("case", GOLDEN["chain"], ids=lambda case: case["name"])
@@ -508,22 +509,21 @@ def test_a_plane_facing_the_equator_leads_at_winter_noon(name: str, equator_azim
     assert np.all(equator[noon] > pole[noon])
 
 
-def _candidate_chain_calls(inputs: MethodInput) -> tuple[MethodOutput, list[ChainCall]]:
+def _chain_calls(inputs: MethodInput) -> tuple[MethodOutput, list[ChainCall]]:
     from pyracast.forecast_method import chain
-    from pyracast.forecast_method.candidates import replay_forecast
 
     calls: list[ChainCall] = []
     original = chain.hourly_chain
 
     def recording(
-        site: Site, layouts: tuple[LayoutInService, ...], weather: HourlyWeather
+        site: Site, layouts: tuple[LayoutInService, ...], weather: HourlyWeather, path: sun.SunPath
     ) -> ChainMatrices:
-        result = original(site, layouts, weather)
+        result = original(site, layouts, weather, path)
         calls.append((tuple(layouts), weather, result))
         return result
 
     with patch.object(chain, "hourly_chain", recording):
-        output = replay_forecast("open-blend-v3", inputs)
+        output = base_output(inputs)
     assert calls
     return output, calls
 
@@ -559,9 +559,7 @@ def test_each_dated_layout_is_computed_alone_on_its_days_with_its_share_of_the_d
     facts = (DatedFacts(first, 100, 70), DatedFacts(derated, 80, 70))
     dated = with_layouts(inputs, superseded, early, mixed, late)
 
-    _, calls = _candidate_chain_calls(
-        replace(dated, plant=replace(dated.plant, facts_by_date=facts))
-    )
+    _, calls = _chain_calls(replace(dated, plant=replace(dated.plant, facts_by_date=facts)))
 
     for layouts, weather, result in calls:
         days = _local_days(weather)
@@ -600,9 +598,7 @@ def test_an_array_out_of_service_is_a_layout_of_the_arrays_still_in_service() ->
         inputs, pair, DatedLayout(stopped, (west_alone,)), replace(pair, first_day=restored)
     )
 
-    _, calls = _candidate_chain_calls(
-        replace(dated, plant=replace(dated.plant, facts_by_date=facts))
-    )
+    _, calls = _chain_calls(replace(dated, plant=replace(dated.plant, facts_by_date=facts)))
 
     for _, weather, result in calls:
         days = _local_days(weather)
@@ -632,7 +628,7 @@ def test_an_east_west_plant_issues_capped_days_from_the_sum_of_its_roofs() -> No
     east, west = replace(_fixed(10, 90), dc_share=0.5), replace(_fixed(10, 270), dc_share=0.5)
     inputs = _year_of_history(export_limit, east, west)
 
-    output, calls = _candidate_chain_calls(inputs)
+    output, calls = _chain_calls(inputs)
 
     for day in output.days:
         assert day.status == "issued"
@@ -644,13 +640,11 @@ def test_an_east_west_plant_issues_capped_days_from_the_sum_of_its_roofs() -> No
 
 
 def test_two_identical_halves_issue_the_days_of_one_whole_array() -> None:
-    from pyracast.forecast_method.candidates import replay_forecast
-
     whole = _fixed(10, 90)
     half = replace(whole, dc_share=0.5)
 
-    halves = replay_forecast("open-blend-v3", _year_of_history(70, half, half)).days
-    one = replay_forecast("open-blend-v3", _year_of_history(70, whole)).days
+    halves = base_output(_year_of_history(70, half, half)).days
+    one = base_output(_year_of_history(70, whole)).days
 
     assert [(day.status, len(day.hours)) for day in halves] == [("issued", 24)] * 2
     assert [(day.status, len(day.hours)) for day in one] == [("issued", 24)] * 2

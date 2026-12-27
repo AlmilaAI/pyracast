@@ -75,7 +75,7 @@ def test_forecast_basis_omits_absent_history_and_isolates_bad_evidence(
     series_reads: SeriesReads, caplog: pytest.LogCaptureFixture
 ) -> None:
     row = series_reads.issue(1)
-    stored_again(row, inputs={}, diagnostics={})
+    stored_again(row, inputs={}, diagnostics={"method": {"record_days": 30}})
     basis = series_reads.forecast(1)["forecast_basis"]
     assert basis["history_from"] is basis["history_through"] is basis["meter_days"] is None
     assert basis["panel_capacity_mwp"] == 92

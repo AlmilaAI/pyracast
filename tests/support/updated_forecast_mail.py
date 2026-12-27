@@ -316,4 +316,4 @@ def worked_into(row: MethodIssue, outage: PlantIncident) -> MethodIssue:
 
 
 def on_record_days(row: MethodIssue, days: int) -> MethodIssue:
-    return stored_again(row, version="open-blend-v5", diagnostics={"method": {"record_days": days}})
+    return stored_again(row, version="open-blend-v6", diagnostics={"method": {"record_days": days}})

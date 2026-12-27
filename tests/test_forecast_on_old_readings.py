@@ -62,8 +62,8 @@ def _figures(row: MethodIssue, version: str = NEW) -> object:
     prepared = prepare_recorded_issue(row)
     assert recorded_inputs_match(row, prepared)
     produced = run_arm(version, prepared, recorded_call(row).site, row.target_date)
-    assert produced.error is None
-    return produced.days[row.target_date].steps
+    assert produced.day is not None, produced.error
+    return produced.day.steps
 
 
 def _computed_again(row: MethodIssue, prepared: Prepared) -> MethodIssue:

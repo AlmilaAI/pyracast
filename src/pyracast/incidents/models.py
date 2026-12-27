@@ -216,7 +216,7 @@ class OutageCandidate(models.Model):
         settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
     )
     incident = models.ForeignKey(PlantIncident, null=True, on_delete=models.PROTECT)
-    # Retired once the detector no longer stands behind it; kept for the shadow's as-of history.
+    # Retired once the detector no longer stands behind it.
     retired_at = models.DateTimeField(null=True)
 
     class Meta:

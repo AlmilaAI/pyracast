@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, cast
 
-from django.db.models import F, OuterRef, Q, Subquery
+from django.db.models import F, OuterRef, Subquery
 from django.db.models.functions import Coalesce
 
 from pyracast.plants.capacity import Row
@@ -36,8 +36,6 @@ from pyracast.plants.issued_forecasts import (
     issue_is_stale,
 )
 from pyracast.plants.models import (
-    METHOD_SERIES,
-    ForecastSeries,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueVersion,
@@ -46,18 +44,11 @@ from pyracast.plants.models import (
 )
 from pyracast.plants.numerics import PowerInterval
 from pyracast.regions.customer_order import told_a_forecast
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from pyracast.solar import daylight_window
 from pyracast.stored_data import DamagedStoredDataError, decoding, finite_numbers, log_fault
 
 SETTLED_RECORD_DAYS = 14
-# These store the record days of the weather models in hand, which are few also behind a long
-# record on a morning without the others.
-_COUNTED_RECORD_SERIES = (
-    ForecastSeries.OPEN_BLEND_V5,
-    ForecastSeries.OPEN_BLEND_V5_SHARED,
-    ForecastSeries.OPEN_BLEND_V6,
-    ForecastSeries.OPEN_BLEND_V7,
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,23 +109,16 @@ def issue_figure_source(
     )
 
 
-def may_be_provisional(version: str) -> bool:
-    """Of a version that only a later release knows, the record days it stored decide."""
-    return version in _COUNTED_RECORD_SERIES or version not in METHOD_SERIES
-
-
 def provisional_record_days(
     issue: MethodIssue, version: MethodIssueVersion | None = None
 ) -> int | None:
     """Days of the plant's own production behind the shown figures, while they are too few for
     more than a provisional forecast."""
-    if not may_be_provisional(issue.version):
-        return None
     kind, shown = ("method_issue", issue) if version is None else ("method_issue_version", version)
     try:
         with decoding(kind, shown.pk):
             method = shown.diagnostics["method"]
-            if issue.version not in METHOD_SERIES and "record_days" not in method:
+            if issue.version not in CENTRE_VERSIONS and "record_days" not in method:
                 return None
             days = method["record_days"]
             if type(days) is not int or days < 0:
@@ -163,7 +147,6 @@ def has_settled_forecast(
     return (
         issues.annotate(shown_diagnostics=Coalesce(Subquery(updated), F("diagnostics")))
         .exclude(
-            Q(version__in=_COUNTED_RECORD_SERIES) | ~Q(version__in=METHOD_SERIES),
             shown_diagnostics__method__has_key="record_days",
             shown_diagnostics__method__record_days__lt=SETTLED_RECORD_DAYS,
         )

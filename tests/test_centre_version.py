@@ -47,7 +47,7 @@ from pyracast.shared_correction.centre_version import (
     centre_trees,
 )
 from pyracast.shared_correction.correction_file import DamagedCorrectionFileError
-from pyracast.shared_correction.version import open_blend_v5, open_blend_v5_shared
+from pyracast.shared_correction.version import base_forecast
 from tests.support import centre_weather as invented
 from tests.support.shared_correction import (
     AC_MW,
@@ -246,15 +246,13 @@ def test_panels_far_above_the_inverters_withhold_the_day(
         open_blend_v6(BaseRecord(inputs, out), centre, TOMORROW)
 
 
-def test_the_earlier_versions_keep_their_figures_beside_the_new_one(
+def test_the_base_keeps_its_figures_beside_the_reserve(
     inputs: MethodInput, record: BaseRecord, centre: CentreWeather
 ) -> None:
     power(record, centre)
 
-    for version in (open_blend_v5, open_blend_v5_shared):
-        assert version(record) == version(BaseRecord(inputs))
-        (day,) = version(record, (TARGETS[1],)).days
-        assert day == version(record).days[1]
+    for day in record.target_days:
+        assert base_forecast(record, day) == base_forecast(BaseRecord(inputs), day)
 
 
 def test_the_american_model_stays_on_days_without_the_other_run(
@@ -344,7 +342,7 @@ def test_one_forecast_computes_no_position_of_the_sun_twice(
     monkeypatch.setattr(spa, "geometric_position", counted)
 
     open_blend_v6(record, centre, TOMORROW)
-    open_blend_v5_shared(record)
+    base_forecast(record, TOMORROW)
 
     of_the_record = (record.world.starts[:, None] + _MIDPOINT_OFFSETS).astype(np.float64)
     sub_hours = [moments for moments in asked if moments.shape[1:] == (SUB_STEPS,)]
@@ -373,7 +371,7 @@ def test_plants_computed_side_by_side_get_what_each_gets_alone(
     by_the_sea = replace(inputs, plant=replace(inputs.plant, site=replace(SITE, altitude_m=0)))
 
     def versions(record: BaseRecord) -> tuple[object, ...]:
-        return open_blend_v6(record, centre, TOMORROW), open_blend_v5_shared(record)
+        return open_blend_v6(record, centre, TOMORROW), base_forecast(record, TOMORROW)
 
     alone = [versions(BaseRecord(plant)) for plant in (inputs, by_the_sea)]
     beside = [BaseRecord(plant) for plant in (inputs, by_the_sea)]
@@ -599,3 +597,23 @@ def test_the_forecast_day_chooses_a_fit_that_never_saw_it(day: date, position: i
 
     assert known.fit_on(day) == known.fits[position]
     assert known.fit_with(known.fits[position].digests) == known.fits[position]
+
+
+def test_optional_centre_without_a_level_issues_the_original_blend_with_stages(
+    inputs: MethodInput,
+) -> None:
+    day = TARGETS[1]
+    pair = without_runs(
+        inputs, lambda run: run.day == day and run.member not in (Member.GFS, Member.ICON_GLOBAL)
+    )
+    weather = replace(invented.centre_weather(SITE, [day]), ensemble={})
+    result = centre_forecast(OPEN_BLEND_V7, BaseRecord(pair), weather, day, needs_a_run=False)
+    assert result.status == "issued"
+    assert result.stages is not None
+
+    error = ArithmeticError("Stage capture failed")
+    with patch("pyracast.forecast_method.open_blend._stages", side_effect=error):
+        partial = centre_forecast(OPEN_BLEND_V7, BaseRecord(pair), weather, day, needs_a_run=False)
+    assert partial.hours == result.hours
+    assert partial.stages is None
+    assert partial.stages_error is error

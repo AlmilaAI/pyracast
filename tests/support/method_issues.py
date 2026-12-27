@@ -11,6 +11,8 @@ from django.contrib.auth.models import User
 from django.utils import timezone
 
 from pyracast.local_time import local_day_bounds
+from pyracast.method_forecasts.calculation import Calculation
+from pyracast.method_forecasts.inputs import Prepared
 from pyracast.plants.capacity import (
     Row,
     assumed_array_for_mounting,
@@ -42,13 +44,14 @@ if TYPE_CHECKING:
         MethodInput,
         MethodOutput,
     )
+    from pyracast.method_forecasts.inputs import Prepared
     from pyracast.method_forecasts.models import MethodSlotJob
     from pyracast.plants.models import PlantMethodFacts
 
 SLOT = datetime(2026, 11, 28, 6, 50, tzinfo=UTC)
 LIVE_SLOT = SLOT.replace(hour=5, minute=40)
 HISTORY_FROM = date(2025, 11, 1)
-VERSION = "open-blend-v4"
+VERSION = "open-blend-v7"
 TRACKING_ARRAYS = (assumed_array_for_mounting(MountingType.TRACKING),)
 FACTS = (
     Row(1, HISTORY_FROM, 70, 92, arrays=TRACKING_ARRAYS),
@@ -255,7 +258,7 @@ def issue_only_by(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
     from pyracast.method_forecasts import issue
     from pyracast.method_forecasts.calculation import Calculation
 
-    monkeypatch.setattr(issue, "SERVED", (Calculation(version),))
+    monkeypatch.setattr(issue, "SERVED", (Calculation(version, corrected=False),))
     present_version(monkeypatch, version)
 
 
@@ -267,6 +270,13 @@ def accept_any_record(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(issue, "HISTORY_THRESHOLDS", ZERO_HISTORY_THRESHOLDS)
     monkeypatch.setattr(issue, "record_days", lambda inputs: dict.fromkeys(inputs.target_days, 365))
     issue_only_by(monkeypatch, VERSION)
+
+
+def for_days(prepared: Prepared, days: tuple[date, ...]) -> MethodInput:
+    inputs = prepared.inputs
+    return replace(
+        inputs, target_days=days, runs=tuple(run for run in inputs.runs if run.day in days)
+    )
 
 
 def fake_version(
@@ -300,7 +310,11 @@ def fake_version(
             yield HourForecast(hour, capacity if 9 <= index < 15 else 0, "blend")
             hour += timedelta(hours=1)
 
-    def forecast(version: str, inputs: MethodInput) -> MethodOutput:
+    def forecast(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
+        version = calculation.version
         recorded.append(inputs)
         if before_return is not None:
             before_return()
@@ -319,7 +333,6 @@ def fake_version(
             ),
         )
 
-    monkeypatch.setattr(issue, "VERSIONS", {VERSION: forecast})
     monkeypatch.setattr(issue, "forecast", forecast)
     accept_any_record(monkeypatch)
     return recorded

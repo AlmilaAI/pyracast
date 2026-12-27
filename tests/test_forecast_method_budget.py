@@ -19,9 +19,9 @@ from pyracast.forecast_method.contract import (
     SingleAxisMount,
     Site,
 )
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+from pyracast.forecast_method.method import DEFAULT_TRACKER
 from pyracast.forecast_method.open_blend import world_hours
-from tests.support.open_blend import fixed_weather_inputs, with_layouts
+from tests.support.open_blend import base_output, fixed_weather_inputs, with_layouts
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -30,7 +30,7 @@ TARGETS = (date(2026, 11, 30), date(2026, 12, 1))
 FOUR_ARRAYS = (
     PanelArray(0.25, FixedMount(10, 90), -0.004, 15, 0),
     PanelArray(0.25, FixedMount(10, 270), -0.004, 15, 0),
-    replace(OPEN_BLEND_V2_TRACKER, dc_share=0.3),
+    replace(DEFAULT_TRACKER, dc_share=0.3),
     PanelArray(0.2, FixedMount(25, 200), -0.0035, 25, 1.2),
 )
 
@@ -62,39 +62,22 @@ def _within_budget(run: Callable[[], MethodOutput]) -> MethodOutput:
 
 
 def test_forecast_stays_within_the_time_and_memory_budget() -> None:
-    from pyracast.forecast_method.method import forecast
-
     inputs = _year_of_history()
 
-    _within_budget(lambda: forecast("open-blend-v2", inputs))
+    _within_budget(lambda: base_output(inputs))
 
 
 def test_four_arrays_stay_within_the_time_and_memory_budget() -> None:
-    from pyracast.forecast_method.candidates import replay_forecast
-
     inputs = _year_of_history()
     first_day = inputs.plant.facts_by_date[0].first_day
     four = with_layouts(inputs, DatedLayout(first_day, FOUR_ARRAYS))
 
-    _within_budget(lambda: replay_forecast("open-blend-v3", four))
-
-
-def test_the_shared_correction_stays_within_the_time_and_memory_budget() -> None:
-    from pyracast.shared_correction.base_record import BaseRecord
-    from pyracast.shared_correction.version import open_blend_v5_shared
-
-    inputs = _year_of_history()
-
-    result = _within_budget(lambda: open_blend_v5_shared(BaseRecord(inputs)))
-
-    assert result.version == "open-blend-v5-shared"
+    _within_budget(lambda: base_output(four))
 
 
 def test_monthly_layouts_compute_only_the_arrays_in_force_within_the_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from pyracast.forecast_method.candidates import replay_forecast
-
     inputs = _year_of_history()
     first_day = inputs.plant.facts_by_date[0].first_day
     monthly = tuple(
@@ -137,7 +120,7 @@ def test_monthly_layouts_compute_only_the_arrays_in_force_within_the_budget(
     monkeypatch.setattr(chain, "hour_sky", counted_sky)
     monkeypatch.setattr(chain, "hourly_chain", per_member)
 
-    _within_budget(lambda: replay_forecast("open-blend-v3", dated))
+    _within_budget(lambda: base_output(dated))
 
     hours = len(world_hours(dated))
     assert member_calls == [(4 * hours, 1, hours)] * len(Member)

@@ -4,10 +4,11 @@ import numpy as np
 import pytest
 
 from pyracast.forecast_method import open_blend
-from pyracast.forecast_method.analog import LEGACY_MIN_REFERENCE_MW, analog_day
+from pyracast.forecast_method.analog import analog_day
 from pyracast.forecast_method.blend import Blend
 from pyracast.forecast_method.contract import BoolArray, ChainMatrices, Member
 from pyracast.forecast_method.open_blend import World, build_world, issue_day, world_hours
+from tests.support.analog_7a088f26 import MIN_REFERENCE_MW
 from tests.support.analog_7a088f26 import analog_day as reference_analog_day
 from tests.support.open_blend import sub_steps, synthetic_day_inputs
 
@@ -152,7 +153,7 @@ def test_analog_issues_the_same_values_as_the_reference(case: str) -> None:
         blend.clear_mw[target] = 1.0
 
     expected = reference_analog_day(world, blend, target, meter)
-    actual = analog_day(world, blend, target, meter, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW)
+    actual = analog_day(world, blend, target, meter, minimum_reference_mw=MIN_REFERENCE_MW)
 
     assert np.array_equal(actual.p50_mw, expected.p50_mw, equal_nan=True)
     assert np.array_equal(actual.usable, expected.usable)
@@ -185,7 +186,7 @@ def test_censored_tail_uses_the_clear_sky_ceiling_without_decreasing_the_median(
         blend,
         target,
         meter,
-        minimum_reference_mw=LEGACY_MIN_REFERENCE_MW,
+        minimum_reference_mw=MIN_REFERENCE_MW,
     )
 
     assert bare.history_hours == 400
@@ -193,13 +194,13 @@ def test_censored_tail_uses_the_clear_sky_ceiling_without_decreasing_the_median(
 
     all_censored = np.where(np.isfinite(meter), 70.0, np.nan)
     with_fallback = analog_day(
-        world, blend, target, all_censored, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW
+        world, blend, target, all_censored, minimum_reference_mw=MIN_REFERENCE_MW
     )
     np.testing.assert_allclose(with_fallback.p50_mw[:16], 10.5, atol=1e-10)
 
     meter[np.flatnonzero(history)[:135]] = 32
     with_observations = analog_day(
-        world, blend, target, meter, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW
+        world, blend, target, meter, minimum_reference_mw=MIN_REFERENCE_MW
     )
 
     np.testing.assert_allclose(with_observations.p50_mw[:16], 25.0, atol=1e-8)

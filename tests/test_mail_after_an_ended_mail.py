@@ -21,7 +21,6 @@ from pyracast.mail.errors import (
     NotSentError,
     PermanentlyNotSentError,
 )
-from pyracast.method_forecasts import issue as method_issue
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
@@ -40,8 +39,9 @@ from tests.support.delivery_health import health_count
 from tests.support.forecast_replay import (
     DAY,
     HOUR,
+    reserve_method,
     rewrite,
-    short_record_method,
+    use_reserve,
     without_reconcile_time_budget,
 )
 from tests.support.invariants import stored_again
@@ -555,9 +555,13 @@ def test_a_wrong_stop_withdrawn_the_same_day_brings_the_mail(
     rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="provisional")
     today, _ = local_day_bounds(LIVE_SLOT.date(), "Europe/Istanbul")
     wrong = rp.outage(today - 3 * DAY, today - 2 * DAY, recorded_at=LIVE_SLOT + 5 * MINUTE)
-    monkeypatch.setattr(method_issue, "open_blend_v5", short_record_method([], 13))
+    use_reserve(monkeypatch, reserve_method([], 13))
     for row in MethodIssue.objects.filter(plant=rp.plant):
-        rewrite(row, version="open-blend-v5", diagnostics={"method": {"record_days": 13}})
+        rewrite(
+            row,
+            version="open-blend-v6",
+            diagnostics={**row.diagnostics, "method": {"record_days": 13}},
+        )
 
     def corrected(moment: datetime) -> None:
         rp.at(moment)
@@ -573,7 +577,7 @@ def test_a_wrong_stop_withdrawn_the_same_day_brings_the_mail(
     assert cycles(rp.at, clock(9, 0), clock(9, 50), 5 * MINUTE) == []
     assert rows() == [("", "skipped", "provisional_forecast")]
     rp.cancel(wrong, clock(9, 50))
-    monkeypatch.setattr(method_issue, "open_blend_v5", short_record_method([], 14))
+    use_reserve(monkeypatch, reserve_method([], 14))
     corrected(clock(9, 50) + 30 * SECOND)
 
     assert len(cycles(rp.at, clock(9, 51), clock(15, 29), 5 * MINUTE)) == 1, rows()

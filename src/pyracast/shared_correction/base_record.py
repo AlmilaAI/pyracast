@@ -63,7 +63,7 @@ def cap_in_service(
 
 
 class BaseRecord:
-    """The plant's hours and the new base on any of its days, with the weather models, capacity
+    """The plant's hours and the base on any of its days, with the weather models, capacity
     and layout of that day and the readings up to two days before it."""
 
     def __init__(
@@ -169,8 +169,3 @@ class BaseRecord:
     def layout_on(self, day: int) -> DatedLayout:
         first_days = [layout.first_day for layout in self.layouts]
         return self.layouts[in_force_on(first_days, self.world.days[day])]
-
-    @cached_property
-    def past_mw(self) -> FloatArray:
-        days = self.world.days
-        return self.base.past_mw(days.index(self.target_days[0]), len(days) - 1)

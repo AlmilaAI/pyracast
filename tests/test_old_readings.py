@@ -28,7 +28,7 @@ from pyracast.shared_correction.old_readings import (
     share_of_the_year,
 )
 from pyracast.shared_correction.repaired_base import YearBase
-from pyracast.shared_correction.version import NewBaseDiagnostics
+from pyracast.shared_correction.version import BaseDiagnostics
 from tests.support.last_days import CENTRE_CASES, TOMORROW, without_readings_since
 from tests.support.shared_correction import DAY, invented_plant, with_meter, without_runs
 
@@ -62,7 +62,7 @@ def _powers(day: DayForecast) -> FloatArray:
 
 
 def _model(day: DayForecast) -> str | None:
-    assert isinstance(day.diagnostics, NewBaseDiagnostics)
+    assert isinstance(day.diagnostics, BaseDiagnostics)
     return day.diagnostics.model
 
 

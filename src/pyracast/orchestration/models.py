@@ -8,7 +8,7 @@ from pyracast.regions.models import Region
 
 
 class DispatcherPhase(models.TextChoices):
-    METHOD = "method", gettext_lazy("Shadow forecasts")
+    METHOD = "method", gettext_lazy("Forecast")
     RECONCILE = "reconcile", gettext_lazy("Plant preparation")
     BACKGROUND = "background", gettext_lazy("Background work")
     OUTAGE_DETECTION = "outage_detection", gettext_lazy("Outage detection")

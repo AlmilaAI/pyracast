@@ -26,7 +26,6 @@ from .forecast_update_scope import (
     effective_layouts_series,
     eligible_live_issues,
     merge_time_spans,
-    reads_inverter_ac,
     recorded_meter_window_end,
     value_on_day,
 )
@@ -232,7 +231,6 @@ def incident_forecast_impact(  # noqa: C901
             "target_date",
             "reference_at",
             "slot_at",
-            "version",
             "facts__history_from",
         )
         .order_by("target_date", "reference_at", "slot_at", "pk")
@@ -247,14 +245,9 @@ def incident_forecast_impact(  # noqa: C901
     ahead: ChangeAhead | None = None
     for day in distinct_days:
         day_start, day_end = local_day_bounds(day, zone)
-        by_ac = reads_inverter_ac(row for row in issues if row.target_date == day)
         try:
-            before_facts = call_facts(
-                before_rows, before_incidents, zone, basis, day, day, inverter_ac=by_ac
-            )
-            after_facts = call_facts(
-                cap_rows, after_incidents, zone, basis, day, day, inverter_ac=by_ac
-            )
+            before_facts = call_facts(before_rows, before_incidents, zone, basis, day, day)
+            after_facts = call_facts(cap_rows, after_incidents, zone, basis, day, day)
             in_service_differs = value_on_day(before_facts, day) != value_on_day(after_facts, day)
         except ValueError:
             in_service_differs = True
@@ -295,7 +288,6 @@ def incident_forecast_impact(  # noqa: C901
             recorded_meter_window_end(rep.reference_at, inputs_map, call_days, zone),
         )
         try:
-            ac = reads_inverter_ac(call_issues)
             before_facts = call_facts(
                 before_rows,
                 before_incidents,
@@ -303,7 +295,6 @@ def incident_forecast_impact(  # noqa: C901
                 basis,
                 rep.facts.history_from,
                 max(call_days),
-                inverter_ac=ac,
             )
             after_facts = call_facts(
                 cap_rows,
@@ -312,7 +303,6 @@ def incident_forecast_impact(  # noqa: C901
                 basis,
                 rep.facts.history_from,
                 max(call_days),
-                inverter_ac=ac,
             )
         except ValueError:
             continue
@@ -324,9 +314,8 @@ def incident_forecast_impact(  # noqa: C901
             incidents=before_incidents,
             effective_meter_end=effective_meter_end,
             zone=zone,
-            measurement_basis=basis,
-            layouts_series=before_layouts,
-            facts_series=before_facts,
+            layouts=before_layouts,
+            facts=before_facts,
         )
         fp_after = call_fingerprint(
             key,
@@ -336,9 +325,8 @@ def incident_forecast_impact(  # noqa: C901
             incidents=after_incidents,
             effective_meter_end=effective_meter_end,
             zone=zone,
-            measurement_basis=basis,
-            layouts_series=layouts,
-            facts_series=after_facts,
+            layouts=layouts,
+            facts=after_facts,
         )
         if fp_before == fp_after:
             continue

@@ -58,7 +58,7 @@ def _declare(
     assert response.status_code == 302, response.content
 
 
-def _open_blend_v2_array() -> dict[str, str]:
+def _tracker_array() -> dict[str, str]:
     return {
         "dc_share": "1",
         "placement": "ground",
@@ -82,7 +82,7 @@ def test_single_predicate_governs_all_undated_method_readers(
     facts = enroll(system, plant, monkeypatch, at=CHECK_AT - timedelta(minutes=20), with_feed=False)
     admin_client, _ = verified_admin()
 
-    # Baseline assumed OPEN_BLEND_V2_TRACKER plant is served by all 6 undated readers.
+    # Baseline assumed DEFAULT_TRACKER plant is served by all 6 undated readers.
     cap = current_capacity(plant.pk)
     assert refusal(plant.current_configuration, cap, facts, system.region, CHECK_AT.date()) is None
     assert computable_period(plant, CHECK_AT) is not None
@@ -126,7 +126,7 @@ def test_single_predicate_governs_all_undated_method_readers(
         ),
         (
             "custom_single_axis",
-            [{**_open_blend_v2_array(), "gcr": "0.4"}],
+            [{**_tracker_array(), "gcr": "0.4"}],
         ),
     ]
     for label, arrays in served_layouts:
@@ -200,7 +200,7 @@ def test_zero_and_unknown_export_limit_refused_by_name(
             cap.revision,
             export_limit_mode=mode,
             export_limit_mw="",
-            arrays=[_open_blend_v2_array()],
+            arrays=[_tracker_array()],
         )
         updated_cap = current_capacity(plant.pk)
         assert (
@@ -242,7 +242,7 @@ def test_storage_and_other_generation_refused_by_name(
         cap.revision,
         storage_present="no",
         other_generation_present="no",
-        arrays=[_open_blend_v2_array()],
+        arrays=[_tracker_array()],
     )
     assert (
         refusal(
@@ -270,7 +270,7 @@ def test_storage_and_other_generation_refused_by_name(
             cap.revision,
             storage_present=storage,
             other_generation_present=other_gen,
-            arrays=[_open_blend_v2_array()],
+            arrays=[_tracker_array()],
         )
         updated_cap = current_capacity(plant.pk)
         assert (

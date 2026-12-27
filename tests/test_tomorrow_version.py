@@ -17,10 +17,8 @@ from django.test import Client
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
-from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import DayForecast, FloatArray, Site
-from pyracast.incidents.operations import save_incident
 from pyracast.method_forecasts import calculation, gate, inputs, issue
 from pyracast.method_forecasts.calculation import Calculation
 from pyracast.method_forecasts.centre_weather import read_source, sources_of
@@ -47,7 +45,7 @@ from pyracast.shared_correction.centre_version import (
 )
 from pyracast.shared_correction.correction_file import DamagedCorrectionFileError
 from pyracast.shared_correction.day_net import DayNet
-from pyracast.shared_correction.version import NewBaseDiagnostics
+from pyracast.shared_correction.version import BaseDiagnostics
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.point_history import missing_history_points
 from pyracast.weather_centres.runs import (
@@ -83,11 +81,9 @@ from tests.support.weather_roads import centre_keeps
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-NEW, BEFORE, SHARED, BASE = (
+NEW, BEFORE = (
     "open-blend-v7",
     "open-blend-v6",
-    "open-blend-v5-shared",
-    "open-blend-v5",
 )
 DECEMBER_FIT, SERVED_FIT = CENTRE_VERSIONS[NEW].fits
 OWN_BASE = Calculation(NEW, corrected=False)
@@ -248,8 +244,8 @@ def test_an_issue_is_computed_again_from_the_runs_it_recorded(
     assert recorded_inputs_match(row, prepared)
     call = recorded_call(row)
     produced = run_arm(row.version, prepared, call.site, TOMORROW)
-    assert (produced.error, set(produced.days)) == (None, {TOMORROW})
-    assert produced.days[TOMORROW].steps == row.steps
+    assert produced.day is not None, produced.error
+    assert produced.day.steps == row.steps
 
     row.inputs["centre_runs"]["sha256"] = "0" * 64
     assert not recorded_inputs_match(row, prepared)
@@ -287,7 +283,8 @@ def test_every_day_reads_the_same_german_run_and_again_when_computed_anew(
         prepared = prepare_recorded_issue(row)
         assert recorded_inputs_match(row, prepared)
         produced = run_arm(row.version, prepared, recorded_call(row).site, row.target_date)
-        assert produced.days[row.target_date].steps == row.steps
+        assert produced.day is not None, produced.error
+        assert produced.day.steps == row.steps
 
 
 def _days_ahead() -> list[MethodIssue]:
@@ -330,7 +327,7 @@ def test_an_update_gives_only_the_day_that_the_version_refuses_to_the_one_before
         day = centre_forecast(version, record, *asked, **how)
         if (version, day.day) != (NEW, TOMORROW):
             return day
-        assert isinstance(day.diagnostics, NewBaseDiagnostics)
+        assert isinstance(day.diagnostics, BaseDiagnostics)
         levels = dict.fromkeys(day.diagnostics.levels, base_version.MAX_MEAN_LEVEL + 0.01)
         return replace(day, diagnostics=replace(day.diagnostics, levels=levels))
 
@@ -404,39 +401,6 @@ def test_fewer_panels_than_the_version_learnt_update_the_days_ahead_with_its_bas
         steps = again[row.pk].values["steps"]
         assert isinstance(steps, list)
         assert 0 < sum(step["power_mw"] for step in steps) < sum(_powers(row))
-
-
-def test_an_outage_that_makes_the_record_short_takes_its_correction_away(
-    owner: User, plant: Plant, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    with monkeypatch.context() as before:
-        issue_only_by(before, SHARED)
-        run_morning_schedule(plant, monkeypatch)
-    rows = list(MethodIssue.objects.filter(target_date__gt=TODAY))
-    assert {row.version for row in rows} == {SHARED}
-    stop = save_incident(
-        WorkspaceMember(owner),
-        plant.region.tenant_id,
-        plant.region_id,
-        plant.pk,
-        kind="grid",
-        title="Grid stopped",
-        notes="",
-        starts_at=REFERENCE - 9 * DAY,
-        ends_at=REFERENCE - 5 * DAY,
-        effect="plant_stopped",
-        stations_out=[],
-        available_dc_mw=None,
-    )
-
-    again = updated(rows, rows[0].capacity, (stop.revisions.get().pk,))
-
-    for row in rows:
-        payloads, method = again[row.pk].values["payloads"], again[row.pk].diagnostics["method"]
-        assert isinstance(payloads, dict)
-        assert payloads["60"]["model_version"] == BASE
-        assert isinstance(method, dict)
-        assert method["record_days"] < issue.LONG_RECORD_DAYS
 
 
 @pytest.mark.parametrize("unknown", ["version", "fit"])
@@ -577,17 +541,17 @@ def test_runs_of_weathernext_change_nothing_for_the_version_before(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _keep_tomorrow(ensemble_run, evening_run, cloud_run)
-    with monkeypatch.context() as before:
-        issue_only_by(before, SHARED)
-        run_morning_schedule(plant, monkeypatch)
+    run_morning_schedule(plant, monkeypatch)
     row = _tomorrow(plant)
+    assert row.version == NEW
     call = recorded_call(row)
 
     def forecast() -> tuple[object, object]:
         prepared = prepare_recorded_issue(row)
         produced = run_arm(BEFORE, prepared, call.site, TOMORROW)
-        assert produced.error is None
-        return produced.days[TOMORROW], prepared.centre_pins(TOMORROW, BEFORE)
+        assert produced.day is not None, produced.error
+        assert produced.day.uncorrected_hours is not None
+        return produced.day, prepared.centre_pins(TOMORROW, BEFORE)
 
     without = forecast()
     keep(SITE, *weathernext_runs(TOMORROW), *weathernext_runs(TODAY))
@@ -673,16 +637,16 @@ def test_an_issue_without_runs_is_compared_on_what_had_come_by_then(
 ) -> None:
     _keep_tomorrow(evening_run)
     with monkeypatch.context() as before:
-        issue_only_by(before, SHARED)
+        issue_only_by(before, BEFORE)
         run_morning_schedule(plant, monkeypatch)
     row = _tomorrow(plant)
-    assert row.version == SHARED
+    assert row.version == BEFORE
     _keep_tomorrow(morning_run)
     prepared = prepare_recorded_issue(row)
 
     compared = run_arm(NEW, prepared, recorded_call(row).site, TOMORROW)
 
-    assert (compared.error, set(compared.days)) == (None, {TOMORROW})
+    assert compared.error is None
     target = prepared.centre_pins(TOMORROW, NEW)["target"]
     assert isinstance(target, dict)
     assert target["met_office"]["starts_at"] == "2026-12-09T18:00:00+00:00"
@@ -1085,8 +1049,8 @@ def _refused(*_: object, **__: object) -> DayForecast:
 
 def _figures_of(version: str, prepared: inputs.Prepared, row: MethodIssue) -> object:
     produced = run_arm(version, prepared, recorded_call(row).site, row.target_date)
-    assert produced.error is None
-    return produced.days[row.target_date].steps
+    assert produced.day is not None, produced.error
+    return produced.day.steps
 
 
 def _figures(row: MethodIssue, version: str) -> object:

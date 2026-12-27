@@ -341,23 +341,7 @@ def _importers(modules: dict[str, ast.Module]) -> dict[str, set[str]]:
     return importers
 
 
-def test_only_the_replay_loads_candidate_versions() -> None:
-    importers = _importers(dict(_modules()))
-    replay = {
-        "method_forecasts.replay_versions",
-        "method_forecasts.replay_reads",
-        "method_forecasts.management.commands.replay_forecast_method",
-    }
-    candidates = "forecast_method.candidates"
-    reached: set[str] = set()
-    found = {candidates}
-    while found:
-        reached |= found
-        found = {source for name in found for source in importers[name]} - reached
-    assert reached == {candidates, *replay}
-
-
-def test_only_issuing_and_replaying_load_the_version_for_short_records() -> None:
+def test_only_the_centre_calculation_issuance_and_replay_load_the_base() -> None:
     assert _importers(dict(_modules()))["shared_correction.version"] == {
         "shared_correction.centre_version",
         "method_forecasts.issue",

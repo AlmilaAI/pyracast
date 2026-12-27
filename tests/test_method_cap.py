@@ -5,7 +5,6 @@ from typing import Any, cast
 import pytest
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
-from pyracast.forecast_method import candidates
 from pyracast.forecast_method.contract import (
     DatedFacts,
     DayDiagnostics,
@@ -16,7 +15,6 @@ from pyracast.forecast_method.contract import (
 )
 from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts import issue
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.report_data import report_context
@@ -251,7 +249,6 @@ def test_one_cap_function_serves_net_export_and_inverter_output_across_all_paths
     # Path 4: a replay of the recorded inputs gives the archived days under the same cap.
     morning.now = REFERENCE + 4 * DAY
     morning.meter_day(TOMORROW, 20.0)
-    morning.monkeypatch.setattr(candidates, "replay_forecast", issue.forecast)
     replay = replay_json(
         morning.system.admin.username,
         morning.plant.pk,

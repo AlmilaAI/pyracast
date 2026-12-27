@@ -5842,9 +5842,6 @@ msgstr "Dizinde bu sayaçla eşleşen birden fazla kayıt var."
 msgid "Shadow"
 msgstr "Gölge"
 
-msgid "Shadow forecasts"
-msgstr "Gölge tahminler"
-
 msgid "Shared meter feeds, open collection incidents, and stop controls."
 msgstr ""
 "Paylaşılan sayaç akışları, açık toplama sorunları ve durdurma denetimleri."

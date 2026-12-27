@@ -320,7 +320,7 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
     result = issue.payloads[resolution]
     result["private_test_value"] = "stored-forecast-body"
     steps = issue.steps
-    private = {"version": "open-blend-v2"}
+    private = {"version": "open-blend-v7"}
     operation, _, field = damage.partition(":")
     match operation:
         case "steps":
@@ -434,7 +434,7 @@ def test_a_damaged_method_record_is_refused_without_exposing_its_body(
         series_reads.path("forecast"),
         query,
     )
-    assert b"open-blend-v2" not in response.content
+    assert b"open-blend-v7" not in response.content
     assert response.status_code == 400
     assert response.json()["code"] == "calculation_out_of_range"
     assert set(response.json()) == {"code", "message"}

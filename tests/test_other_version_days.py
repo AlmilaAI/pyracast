@@ -52,26 +52,26 @@ def stored(
 def test_a_past_day_of_another_version_is_left(
     facts: PlantMethodFacts, origin: MethodIssueOrigin
 ) -> None:
-    stored(facts, DAY, "open-blend-v5", origin=origin)
+    stored(facts, DAY, "open-blend-v6", origin=origin)
     stored(facts, TODAY - STEP, "open-blend-v6", origin=origin)
     assert other_version_days([facts.plant_id]) == {facts.plant_id: {DAY, TODAY - STEP}}
 
 
 def test_a_leftover_beside_the_present_version_is_left(facts: PlantMethodFacts) -> None:
     stored(facts, DAY, VERSION)
-    stored(facts, DAY, "open-blend-v5", days_ahead=2)
+    stored(facts, DAY, "open-blend-v6", days_ahead=2)
     assert other_version_days([facts.plant_id]) == {facts.plant_id: {DAY}}
 
 
 def test_today_and_later_days_do_not_count(facts: PlantMethodFacts) -> None:
-    stored(facts, TODAY, "open-blend-v5")
+    stored(facts, TODAY, "open-blend-v6")
     stored(facts, TODAY + STEP, "open-blend-v6")
     stored(facts, DAY - STEP, VERSION)
     assert other_version_days([facts.plant_id]) == {facts.plant_id: frozenset()}
 
 
 def test_a_row_that_nobody_is_shown_is_left_too(facts: PlantMethodFacts) -> None:
-    stored(facts, DAY, "open-blend-v5", origin=MethodIssueOrigin.SHADOW)
+    stored(facts, DAY, "open-blend-v6", origin=MethodIssueOrigin.SHADOW)
     stored(facts, DAY - STEP, VERSION, origin=MethodIssueOrigin.SHADOW, reserve=True)
     assert other_version_days([facts.plant_id]) == {facts.plant_id: {DAY}}
 
@@ -89,5 +89,5 @@ def test_a_reserve_counts_until_a_full_forecast_holds_its_day(facts: PlantMethod
 
 
 def test_only_the_plants_asked_for_are_read(facts: PlantMethodFacts) -> None:
-    stored(facts, DAY, "open-blend-v5")
+    stored(facts, DAY, "open-blend-v6")
     assert other_version_days([]) == {}

@@ -140,9 +140,6 @@ def test_editing_an_outage_to_add_missing_inverter_power_renews_the_forecast(
     outage = saved.json()
 
     morning.hold_previous()
-    morning.monkeypatch.setattr(
-        "pyracast.method_forecasts.forecast_update_scope.WHOLE_CAP_SERIES", ()
-    )
     fake_version(morning.monkeypatch)
     morning.cycle(mornings.REFERENCE + mornings.TICK, deliver=False)
     deliver_method_issue(morning.job().pk)

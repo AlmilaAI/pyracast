@@ -46,6 +46,7 @@ from pyracast.method_forecasts.background_admission import (
 from pyracast.method_forecasts.background_candidates import (
     ranked_background_candidates,
 )
+from pyracast.method_forecasts.calculation import Calculation
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.method_forecasts.forecast_update_impact import (
     incident_forecast_impact,
@@ -86,6 +87,7 @@ from pyracast.method_forecasts.forecast_update_scope import (
     merge_time_spans,
 )
 from pyracast.method_forecasts.inputs import (
+    Prepared,
     has_complete_pre_exclusion_meter_pin,
     recorded_call,
 )
@@ -380,7 +382,6 @@ def test_scope_introducing_times_and_malformed_evidence_boundaries(
             last_target_day=FIRST,
             zone=ZONE,
             measurement_basis=MeasurementBasis.NET_EXPORT,
-            inverter_ac=False,
             cutoff=t3 + timedelta(minutes=1),
             cap_history_cache={},
             cap_rows_cache={},
@@ -398,7 +399,6 @@ def test_scope_introducing_times_and_malformed_evidence_boundaries(
             last_target_day=FIRST,
             zone=ZONE,
             measurement_basis=MeasurementBasis.NET_EXPORT,
-            inverter_ac=False,
             cutoff=t1,  # cutoff before cap0+1 -> history < 2
             cap_history_cache={},
             cap_rows_cache={},
@@ -436,7 +436,6 @@ def test_scope_introducing_times_and_malformed_evidence_boundaries(
             last_target_day=FIRST + timedelta(days=1),
             zone=ZONE,
             measurement_basis=MeasurementBasis.NET_EXPORT,
-            inverter_ac=False,
             cutoff=t5 + timedelta(minutes=1),
             cap_history_cache={},
             cap_rows_cache={},
@@ -932,8 +931,10 @@ def test_runtime_claim_refusal_clear_and_commit_edge_branches(
 
     real_forecast = issue_mod.forecast
 
-    def steal_lease_during_fit(version: str, inputs: MethodInput) -> MethodOutput:
-        out = real_forecast(version, inputs)
+    def steal_lease_during_fit(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        out = real_forecast(calculation, prepared, asked)
         ForecastUpdateState.objects.filter(pk=st_dirty.pk).update(lease_token=uuid4())
         return out
 
@@ -951,8 +952,10 @@ def test_runtime_claim_refusal_clear_and_commit_edge_branches(
     st = _requeue(t3)
     run = HostedRun.objects.get(pk=issue.inputs["weather_ids"][0])
 
-    def withdraw_during_fit(version: str, inputs: MethodInput) -> MethodOutput:
-        out = real_forecast(version, inputs)
+    def withdraw_during_fit(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        out = real_forecast(calculation, prepared, asked)
         HostedRunWithdrawal.objects.create(
             run=run,
             withdrawn_at=t3 + timedelta(seconds=10),
@@ -1512,8 +1515,10 @@ def test_morning_issue_publishing_behind_capacity_revision_wakes_reconciliation(
     cap_before = latest_capacity(rp.plant.pk, as_of=slot)
     assert cap_before is not None
 
-    def save_cap_during_fit(version: str, inputs: MethodInput) -> MethodOutput:
-        out = real_forecast(version, inputs)
+    def save_cap_during_fit(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        out = real_forecast(calculation, prepared, asked)
         rows = capacity_rows(cap_before)
         save_capacity(
             WorkspaceMember(rp.system.member),

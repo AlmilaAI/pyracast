@@ -5,8 +5,8 @@ from copy import copy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from io import StringIO
-from types import MappingProxyType, SimpleNamespace
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from django.conf import LazySettings
@@ -43,6 +43,7 @@ from tests.support.method_issues import (
     accept_any_record,
     enrol_capacity,
     enroll,
+    for_days,
     neutral_plant,
     pending_slot,
     recorded_access,
@@ -62,7 +63,7 @@ if TYPE_CHECKING:
     )
     from pyracast.shared_correction.base_record import BaseRecord
 
-CANDIDATE = "candidate-replay-v0"
+CANDIDATE = "open-blend-v6"
 READ_AT = datetime(2026, 12, 2, 10, tzinfo=UTC)
 FIRST = date(2026, 11, 29)
 SECOND = date(2026, 11, 30)
@@ -148,20 +149,16 @@ def hourly_method(
     return forecast
 
 
-class NewBase(Protocol):
-    def __call__(self, record: BaseRecord, days: Sequence[date] | None = None) -> MethodOutput: ...
-
-
-def short_record_method(
+def reserve_method(
     calls: list[MethodInput], record_days: int, *, level: float = 1.0, **options: Any
-) -> NewBase:
-    from pyracast.shared_correction.version import NewBaseDiagnostics
+) -> Callable[[BaseRecord, Sequence[date]], MethodOutput]:
+    from pyracast.shared_correction.version import BaseDiagnostics
 
     def counted(days: tuple[DayForecast, ...]) -> tuple[DayForecast, ...]:
         return tuple(
             replace(
                 day,
-                diagnostics=NewBaseDiagnostics(
+                diagnostics=BaseDiagnostics(
                     **vars(day.diagnostics) | {"levels": dict.fromkeys(day.members_used, level)},
                     record_days=record_days,
                 ),
@@ -169,13 +166,30 @@ def short_record_method(
             for day in days
         )
 
-    method = hourly_method("open-blend-v5", calls, share=0.25, reshape=counted, **options)
+    method = hourly_method(CANDIDATE, calls, share=0.25, reshape=counted, **options)
 
-    def answer(record: BaseRecord, days: Sequence[date] | None = None) -> MethodOutput:
-        asked = record.target_days if days is None else tuple(days)
-        return method(replace(record.inputs, target_days=asked))
+    def answer(record: BaseRecord, days: Sequence[date]) -> MethodOutput:
+        return method(replace(record.inputs, target_days=tuple(days)))
 
     return answer
+
+
+def use_reserve(
+    monkeypatch: pytest.MonkeyPatch, method: Callable[[BaseRecord, Sequence[date]], MethodOutput]
+) -> None:
+    from pyracast.method_forecasts import issue
+    from pyracast.method_forecasts.calculation import Calculation
+
+    other = issue.forecast
+
+    def forecast(
+        calculation: Calculation, prepared: Prepared, days: tuple[date, ...]
+    ) -> MethodOutput:
+        if calculation.version == CANDIDATE:
+            return method(prepared.record, days)
+        return other(calculation, prepared, days)
+
+    monkeypatch.setattr(issue, "forecast", forecast)
 
 
 @dataclass
@@ -199,17 +213,26 @@ class ReplayPlant:
         )
 
     def issue_with(self, method: Method) -> None:
-
-        self.monkeypatch.setattr(
-            "pyracast.forecast_method.method.VERSIONS", MappingProxyType({VERSION: method})
-        )
         accept_any_record(self.monkeypatch)
+        self._use(VERSION, method)
 
     def candidate_with(self, method: Method) -> None:
-        self.monkeypatch.setattr(
-            "pyracast.forecast_method.candidates.CANDIDATES",
-            MappingProxyType({CANDIDATE: method}),
-        )
+        self._use(CANDIDATE, method)
+
+    def _use(self, version: str, method: Method) -> None:
+        from pyracast.method_forecasts import issue
+        from pyracast.method_forecasts.calculation import Calculation
+
+        other = issue.forecast
+
+        def forecast(
+            calculation: Calculation, prepared: Prepared, days: tuple[date, ...]
+        ) -> MethodOutput:
+            if calculation.version != version:
+                return other(calculation, prepared, days)
+            return method(for_days(prepared, days))
+
+        self.monkeypatch.setattr(issue, "forecast", forecast)
 
     def morning(self, at: datetime = LIVE_SLOT) -> None:
         from pyracast.method_forecasts.runtime import deliver_method_issue

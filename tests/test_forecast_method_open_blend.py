@@ -3,12 +3,12 @@ import json
 from dataclasses import fields, replace
 from datetime import date, datetime
 from math import isfinite
+from unittest.mock import patch
 
 import numpy as np
 import pytest
 
 from pyracast.forecast_method import open_blend
-from pyracast.forecast_method.analog import LEGACY_MIN_REFERENCE_MW
 from pyracast.forecast_method.contract import (
     SUB_STEPS,
     ChainMatrices,
@@ -19,14 +19,15 @@ from pyracast.forecast_method.contract import (
     Site,
 )
 from pyracast.forecast_method.levels import fit_levels
-from pyracast.forecast_method.method import open_blend_v2
 from pyracast.forecast_method.open_blend import World, build_world, issue_day
+from tests.support.analog_7a088f26 import MIN_REFERENCE_MW
 from tests.support.open_blend import (
     FIXTURES,
     ExpectedDay,
     ParityFixture,
     case_chains,
     case_inputs,
+    fallback_days,
     fixed_weather_inputs,
     read_parity,
     synthetic_day_inputs,
@@ -77,7 +78,8 @@ def test_day_forecast_matches_the_synthetic_reference(parity: ParityFixture, nam
     inputs, world, chains, expected = prepared(parity, name)
 
     for day, expected_day in zip(inputs.target_days, expected, strict=True):
-        actual = issue_day(world, chains, day, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW)
+        with patch.object(open_blend, "reference_boundary_mw", return_value=MIN_REFERENCE_MW):
+            actual = issue_day(world, chains, day)
         assert_expected(actual, expected_day)
         assert dict(actual.diagnostics.runs) == {
             run.member: run.initialised_at
@@ -95,7 +97,7 @@ def test_each_calculation_stage_matches_its_forecast_hours(
 ) -> None:
     inputs, world, chains, _ = prepared(parity, name)
     for day in inputs.target_days:
-        result = issue_day(world, chains, day, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW)
+        result = issue_day(world, chains, day)
         stages = result.stages
         assert stages is not None
         assert len(fields(stages)) == 7
@@ -144,7 +146,7 @@ def test_unity_reference_matches_a_blend_with_unity_levels(
 
     monkeypatch.setattr(open_blend, "fit_levels", unity)
     for day in inputs.target_days:
-        stages = issue_day(world, chains, day, minimum_reference_mw=LEGACY_MIN_REFERENCE_MW).stages
+        stages = issue_day(world, chains, day).stages
         assert stages is not None
         assert stages.unity_mw == stages.blend_mw
 
@@ -182,7 +184,7 @@ def test_hourly_stages_distinguish_levels_pooling_and_clipping(
 @pytest.mark.parametrize(("day", "hours"), [(date(2026, 3, 29), 23), (date(2026, 10, 25), 25)])
 def test_stage_hours_follow_the_local_clock_change(day: date, hours: int) -> None:
     inputs = fixed_weather_inputs((day,), 85, Site(46, 14, 300), "Europe/Ljubljana")
-    (result,) = open_blend_v2(inputs).days
+    (result,) = fallback_days(inputs)
     assert result.status == "issued"
     stages = result.stages
     assert stages is not None

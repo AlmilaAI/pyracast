@@ -405,7 +405,7 @@ def test_an_upcoming_email_carries_a_day_by_its_latest_record_days(
     morning.cycle(REFERENCE)
     issue = stored_again(
         morning.rows().get(target_date=TOMORROW),
-        version="open-blend-v5",
+        version="open-blend-v7",
         diagnostics={"method": {"record_days": 13}},
     )
     now = REFERENCE + timedelta(minutes=21)

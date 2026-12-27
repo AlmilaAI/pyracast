@@ -1625,7 +1625,7 @@ export interface components {
          */
         DcPowerUnitEnum: "MWp" | "kWp";
         /**
-         * @description * `method` - Shadow forecasts
+         * @description * `method` - Forecast
          *     * `reconcile` - Plant preparation
          *     * `background` - Background work
          *     * `outage_detection` - Outage detection

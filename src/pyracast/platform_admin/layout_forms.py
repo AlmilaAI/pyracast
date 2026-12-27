@@ -9,7 +9,7 @@ from django.core.exceptions import ValidationError
 from django.forms import BaseFormSet, formset_factory
 from django.utils.translation import gettext_lazy as _
 
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
+from pyracast.forecast_method.method import DEFAULT_TRACKER
 from pyracast.plants.capacity import (
     AC_MATCH_TOLERANCE,
     ARRAY_SHARES_SUM,
@@ -71,10 +71,10 @@ OPTIONAL_BOOL_CHOICES = (
 )
 
 
-def _number(label: Any, *, required: bool = False) -> forms.FloatField:
+def _optional_number(label: Any) -> forms.FloatField:
     return forms.FloatField(
         label=label,
-        required=required,
+        required=False,
         localize=True,
         widget=forms.TextInput(attrs={"inputmode": "decimal", "autocomplete": "off"}),
     )
@@ -323,18 +323,18 @@ class ArrayForm(forms.Form):
     )
     placement = forms.ChoiceField(label=_("Placement"), choices=ArrayPlacement.choices)
     mount = forms.ChoiceField(label=_("Mount"), choices=MountKind.choices)
-    tilt = _number(_("Tilt (°)"), required=False)
-    azimuth = _number(_("Direction (° from north)"), required=False)
-    axis_azimuth = _number(_("Axis direction (° from north)"), required=False)
-    gcr = _number(_("Ground coverage ratio"), required=False)
-    max_angle = _number(_("Rotation limit (°)"), required=False)
+    tilt = _optional_number(_("Tilt (°)"))
+    azimuth = _optional_number(_("Direction (° from north)"))
+    axis_azimuth = _optional_number(_("Axis direction (° from north)"))
+    gcr = _optional_number(_("Ground coverage ratio"))
+    max_angle = _optional_number(_("Rotation limit (°)"))
     backtrack = _tristate_bool(_("Backtracking"))
     other_description = forms.CharField(
         label=_("Describe the mount (one sentence)"), max_length=300, required=False
     )
     bifacial = _tristate_bool(_("Bifacial"))
-    bifaciality = _number(_("Bifaciality"), required=False)
-    gamma_pdc = _number(_("Module temperature coefficient (1/K)"), required=False)
+    bifaciality = _optional_number(_("Bifaciality"))
+    gamma_pdc = _optional_number(_("Module temperature coefficient (1/K)"))
     thermal_class = forms.ChoiceField(
         label=_("Thermal class"),
         choices=[("", _("Not known")), *ThermalClass.choices],
@@ -489,7 +489,7 @@ class BaseArrayFormSet(_ArrayFormSetBase):
                     )
                     thermal_assumed = True
                 if gamma_pdc is None:
-                    gamma_pdc = OPEN_BLEND_V2_TRACKER.gamma_pdc
+                    gamma_pdc = DEFAULT_TRACKER.gamma_pdc
                     gamma_assumed = True
             candidate = CapacityArray(
                 dc_share=share,
