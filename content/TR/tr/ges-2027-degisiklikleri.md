@@ -13,6 +13,7 @@ sources:
   - dbpMinimumDataDecision
   - amendmentDecember2026
   - groupLimit2027Decision
+  - amendment2024
   - amendment2025
   - amendmentDecember2025
   - imbalanceCoefficientsDecision
@@ -109,6 +110,7 @@ Dengeden sorumlu gruptaysanız (DSG) 2026'da saatlik piyasa hacminizin {rule:imb
 
 Örnek: hacminiz 50 MWh, eksiğiniz 4 MWh. PTF 2.700 TL, SMF 3.800 TL ve sistem açık. 2026'da 1,50 MWh sınırı aşar ve grup dışında hesaplanan ek maliyet 1.992 TL olur. 2027'de aşan miktar 1,55 MWh, grup dışı ek maliyet **2.058,40 TL** çıkar. Grup dışında hesaplanan maliyet saatte 66,40 TL artar. Size yansıyan fark grup sonucuna ve sözleşmenize bağlıdır.
 
+{% source doc="amendment2024" article="madde 24 (Yönetmelik 111/3-5)" /%}
 {% source rule="imbalance.groupLimit" /%}
 {% source doc="consolidatedDuy" article="madde 111/3-5" /%}
 
@@ -140,6 +142,7 @@ Gün öncesi piyasasında işlem yapıyorsanız Piyasa Yönetim Sistemi (PYS) du
 
 {% source doc="meterInspectionAmendment" article="madde 1 (geçici madde 3)" /%}
 {% source rule="market.dayAheadMaxDelay" /%}
+{% source doc="amendment2025" article="madde 12 ve 19 (Yönetmelik 91/2 ve geçici madde 40)" /%}
 {% source rule="balancing.quarterHour" /%}
 
 ## Yapılacaklar {% #yapilacaklar %}

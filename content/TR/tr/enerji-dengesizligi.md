@@ -11,6 +11,7 @@ checked: "2026-12-27"
 sources:
     - consolidatedDuy
     - amendmentDecember2025
+    - amendment2024
     - amendment2025
     - amendmentOctober2026
     - imbalanceCoefficientsDecision
@@ -101,6 +102,7 @@ Satışı gün içi piyasasında (GİP) teslimden {rule:plan.intradayGateBeforeD
 **Lisanslı YEKDEM santralinde** yük atma talimatı gelir veya sistem enerji fazlasındayken PTF ya da SMF eşiğin altına inerse düzeltilmiş planı aşan üretime dikkat edin. PTF, varsa yerli aksam desteği dâhil YEK fiyatının altındaysa bu üretimin desteği kesilebilir. Toplayıcıdaki lisanslı santraller de kapsamdadır.
 
 {% source doc="consolidatedDuy" article="madde 20/4–5 ve 111/3–5" /%}
+{% source doc="amendment2024" article="madde 24 (Yönetmelik 111/3-5)" /%}
 {% source rule="imbalance.groupLimit" /%}
 {% source doc="yekdemRegulation" article="madde 23/6–7" /%}
 {% source doc="aggregationRegulation" article="madde 5/8" /%}
@@ -115,7 +117,7 @@ Satışı gün içi piyasasında (GİP) teslimden {rule:plan.intradayGateBeforeD
 | Ucuz saatte fazlaya | Borç                                          | İki metin ayrışıyor                    |
 | Tavanda ek artış    | {rule:imbalance.ceilingStep@2026-12-31}       | İki metin ayrışıyor                    |
 
-DSG sınırı kesinleşti (RG 33451). Diğer üç kural 2027 için yayımlanan metinde yok (RG 32789). EPDK'nın kendi derlediği yönetmelikte ise duruyor. 27 Aralık 2026'ya kadar çelişkiyi gideren bir metin çıkmadı. Fark yalnız uç fiyatlarda oluşur; hesaplayıcı o saatlerde iki sonucu da gösterir. Ocak'ta böyle bir saatiniz varsa uygulanan formülü uzlaştırma bildiriminizde görürsünüz. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
+DSG sınırı kesinleşti (RG 33451). Diğer üç kural 2027 için yayımlanan metinde yok (RG 32789). EPDK'nın kendi derlediği yönetmelikte ise duruyor. 27 Aralık 2026'ya kadar çelişkiyi gideren bir metin çıkmadı. Fark yalnız uç fiyatlarda oluşur; hesaplayıcı 2027'yi bugünkü formülle hesaplar. Ocak'ta böyle bir saatiniz varsa uygulanan formülü uzlaştırma bildiriminizde görürsünüz. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
 
 {% source doc="groupLimit2026Decision" article="13869 sayılı karar" /%}
 {% source doc="groupLimit2027Decision" article="15046 sayılı karar" /%}
