@@ -9,7 +9,7 @@ from pyracast.forecast_method.contract import MethodInput, MethodOutput
 from pyracast.hosted_weather.models import MorningOpportunity
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue, runtime
-from pyracast.method_forecasts.inputs import Prepared, WeatherSite, prepare
+from pyracast.method_forecasts.inputs import Prepared, SharedWork, WeatherSite, prepare
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications.preparation import compose
 from pyracast.plants.issue_choice import chosen_days
@@ -116,12 +116,15 @@ def test_a_failed_same_day_stage_keeps_ahead_rows_and_retries_held_inputs(
         *,
         weather_ids: list[int] | None = None,
         target_days: tuple[date, ...] | None = None,
+        shared: SharedWork,
     ) -> Prepared:
         nonlocal failed
         if target_days == (TODAY,) and not failed and failure == "prepare":
             failed = True
             raise ValueError("Invalid input")
-        return prepare(site, as_of, errors, weather_ids=weather_ids, target_days=target_days)
+        return prepare(
+            site, as_of, errors, weather_ids=weather_ids, target_days=target_days, shared=shared
+        )
 
     def compute(version: str, inputs: MethodInput) -> MethodOutput:
         nonlocal failed
