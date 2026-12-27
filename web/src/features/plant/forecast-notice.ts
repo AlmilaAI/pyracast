@@ -205,15 +205,10 @@ export function firmActionsFor({
     return actor === "workspace_admin" ? ["open_details"] : [];
 }
 
-const weatherReasons: readonly ForecastReason["code"][] = [
-    "waiting_for_weather_data",
-    "downloading_weather_history",
-];
-
 /** Weather that is still on its way is no news while the reader is asked for something. */
 export function reasonsToShow(reasons: readonly ForecastReason[]) {
     return reasons.some((reason) => reason.actor === "workspace_admin")
-        ? reasons.filter((reason) => !weatherReasons.includes(reason.code))
+        ? reasons.filter((reason) => reason.code !== "waiting_for_weather_data")
         : reasons;
 }
 

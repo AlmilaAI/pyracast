@@ -24,7 +24,6 @@ from django.utils import timezone
 
 from pyracast.db import JsonPathExists
 from pyracast.forecast_method import blend, levels
-from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.code_state import MarketCodeReadiness, batched_workspace_code_readiness
 from pyracast.metering.models import PlantCodeProposal
@@ -67,7 +66,6 @@ from pyracast.update_clock import QUALIFIED_ZONES, qualified_zone
 
 from .inputs import valid_site_facts_queryset
 from .power_level import WARNED_LEVEL, mean_level, warned_level
-from .weather_feeds import active_feeds
 from .weather_history_eligibility import (
     ANNUAL_WINDOW,
     MeterEvidenceWindow,
@@ -94,7 +92,6 @@ class ForecastWaitCode(TextChoices):
     NO_PRODUCTION_DATA = "no_production_data"
     IN_REVIEW = "in_review"
     WAITING_FOR_WEATHER_DATA = "waiting_for_weather_data"
-    DOWNLOADING_WEATHER_HISTORY = "downloading_weather_history"
     GATHERING_HISTORY = "gathering_history"
     PRODUCTION_ABOVE_POWER = "production_above_power"
 
@@ -188,7 +185,6 @@ class PlantReadinessInput:
     market_code: MarketCodeReadiness = field(default_factory=MarketCodeReadiness)
     has_ever_issued: bool = False
     has_facts_in_cell: bool = False
-    has_open_weather_history: bool = False
     stored_progress: StoredHistoryProgress | None = None
     refused_level: float | None = None
     warned_level: float | None = None
@@ -458,8 +454,6 @@ def forecast_reasons_for_state(state: PlantReadinessInput) -> tuple[ForecastReas
     if approved and refusal is None:
         if not state.has_facts_in_cell:
             reasons.append(ForecastReason(ForecastWaitCode.WAITING_FOR_WEATHER_DATA))
-        elif state.has_open_weather_history:
-            reasons.append(ForecastReason(ForecastWaitCode.DOWNLOADING_WEATHER_HISTORY))
         elif state.has_meter_evidence:
             reasons.append(_gathering_history(state))
     return tuple(sorted(reasons, key=_action_order))
@@ -633,7 +627,6 @@ class _ReadinessFields(TypedDict):
     facts_pk: int | None
     history_start: date | None
     issued: bool
-    downloading: bool
     has_proposal: bool
     has_observations: bool
     has_confirmed_file: bool
@@ -669,25 +662,15 @@ def with_readiness(
     plants: QuerySet[Plant], now: datetime
 ) -> QuerySet[WithAnnotations[Plant, _ReadinessFields]]:
     facts = valid_site_facts_queryset().filter(plant_id=OuterRef("pk")).order_by("-revision")
-    history = active_feeds().filter(
-        latitude=OuterRef("cell_latitude"),
-        longitude=OuterRef("cell_longitude"),
-        entry_complete_at__isnull=False,
-    )
     plants = with_latest_regime(with_latest_capacity(with_meter_period(plants)))
     return (
         with_latest_capacity_id(plants, now)
         .select_related("region", "current_configuration", "submission")
-        .alias(
-            cell_latitude=coordinate_decimal_sql("region__latitude"),
-            cell_longitude=coordinate_decimal_sql("region__longitude"),
-        )
         .annotate(
             capacity_pk=F("latest_capacity_id"),
             facts_pk=Subquery(facts.values("pk")[:1]),
             history_start=Subquery(facts.values("history_from")[:1]),
             issued=Exists(issued_as_the_plant_is_now(now)),
-            downloading=~Exists(history),
             has_proposal=Exists(PlantCodeProposal.objects.open().filter(plant_id=OuterRef("pk"))),
             has_observations=Exists(ProductionObservation.objects.filter(plant_id=OuterRef("pk"))),
             has_confirmed_file=Exists(
@@ -740,7 +723,6 @@ def _readiness_states(
             market_code=codes[pk],
             has_ever_issued=plant.issued,
             has_facts_in_cell=plant.facts_pk is not None,
-            has_open_weather_history=False,
         )
         if states[pk].has_live_forecast or (
             not plant.has_observations and codes[pk].connection_state != "connected"
@@ -765,7 +747,6 @@ def _readiness_states(
         states[pk] = replace(
             states[pk],
             has_meter_evidence=meter.has_evidence,
-            has_open_weather_history=meter.has_evidence and details[pk].downloading,
         )
     computed = [
         pk

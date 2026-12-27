@@ -3,6 +3,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from django.contrib.auth.models import User
 from django.urls import reverse
 from django.utils import timezone
 
@@ -10,7 +11,9 @@ from pyracast.hosted_weather.models import HostedRun
 from pyracast.metering.collection_models import MeterCollection, MeterIncident, MeterPeriod
 from pyracast.metering.models import EpiasCollectionJob
 from pyracast.metering.status import unread_market_days
+from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
+from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.platform_admin.read_models import overview_context
 from pyracast.regions.models import Region
 from tests.support.api import verified_admin
@@ -18,6 +21,7 @@ from tests.support.customer_ranks import mail_to
 from tests.support.delivery_health import answering_broker, dispatched
 from tests.support.domain import NOW
 from tests.support.metering_settlement import link_settlement
+from tests.support.method_issues import capacity_of
 from tests.support.mixed_plants import meter_answer_changed
 from tests.support.plant_operations import make_plant
 from tests.support.weather_loads import weather_feed
@@ -130,6 +134,42 @@ def loaded_runs(latitude: Decimal, longitude: Decimal, count: int) -> None:
     )
 
 
+def calculated_days(plant: Plant, *, finished: int, left: int) -> None:
+    facts = PlantMethodFacts.objects.create(
+        plant=plant,
+        revision=1,
+        altitude_m=750,
+        latitude=plant.region.latitude,
+        longitude=plant.region.longitude,
+        history_from=NOW.date() - timedelta(days=365),
+        recorded_at=NOW,
+        actor=User.objects.earliest("pk"),
+        reason="test",
+    )
+    request = RetrospectiveRequest.objects.create(
+        plant=plant,
+        capacity=capacity_of(plant),
+        facts=facts,
+        origin="automatic",
+        first_day=NOW.date() - timedelta(days=finished + left),
+        last_day=NOW.date() - timedelta(days=1),
+        created_at=NOW,
+        times=["08:40"],
+    )
+    RetrospectiveUnit.objects.bulk_create(
+        RetrospectiveUnit(
+            request=request,
+            target_date=(day := NOW.date() - timedelta(days=1 + number)),
+            slot_at=datetime(day.year, day.month, day.day, 5, 40, tzinfo=UTC) - timedelta(days=1),
+            available_at=NOW,
+            status="done" if number < finished else "pending",
+            outcome="computed" if number < finished else "",
+            finished_at=NOW - timedelta(minutes=10 * number) if number < finished else None,
+        )
+        for number in range(finished + left)
+    )
+
+
 def test_past_days_being_loaded_end_by_themselves_and_are_dated_by_their_pace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -151,7 +191,11 @@ def test_past_days_being_loaded_end_by_themselves_and_are_dated_by_their_pace(
 
     type(feed).objects.filter(pk=feed.pk).update(opened_at=NOW - timedelta(hours=10))
     loaded_runs(feed.latitude, feed.longitude, 60)
+    # The weather has a pace, the calculation after it has none yet.
+    assert "The day is not known yet." in section(first_page(), "endings-title")
+    calculated_days(plant, finished=60, left=0)
     # 60 runs in ten hours: 200 more take 33 hours, to the small hours of the 11th in Istanbul.
+    # The calculation of the 219 days without a forecast takes 36 hours.
     assert "About 11 November, Wednesday." in section(first_page(), "endings-title")
 
     # What the month's requests cannot hold has no day.
@@ -170,24 +214,36 @@ def test_past_days_being_loaded_end_by_themselves_and_are_dated_by_their_pace(
     assert 'id="endings-title"' not in first_page()
 
 
-def test_past_production_still_to_read_ends_by_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_past_days_wait_for_the_slowest_of_weather_production_and_calculation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     linked = link_settlement(monkeypatch)
+    plant = linked.plant
+    Region.objects.filter(pk=plant.region_id).update(approved_at=NOW)
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
     jobs.update(background=True, status="pending", created_at=NOW - timedelta(hours=14))
     first = jobs.order_by("pk").first()
     assert first is not None
-    words = "Past production is being read from EPİAŞ."
+    words = "The past days of 1 plant are still being calculated."
 
     unknown = section(first_page(), "endings-title")
     assert words in unknown
     assert "The day is not known yet." in unknown
 
+    # Production has a pace, the calculation has none yet.
     jobs.filter(pk=first.pk).update(status="succeeded", attempt_ended_at=NOW - timedelta(hours=1))
-    assert "About " in section(first_page(), "endings-title")
+    assert "The day is not known yet." in section(first_page(), "endings-title")
 
-    # A figure EPİAŞ has not published yet is not work of ours.
+    # A figure EPİAŞ has not published yet is not work of ours: only the calculation is left.
     jobs.exclude(pk=first.pk).update(status="awaiting_publication", last_error="unpublished_data")
     assert words not in first_page()
+    calculated_days(plant, finished=60, left=200)
+    assert words in section(first_page(), "endings-title")
+    # 60 days in the last ten hours: 200 more take past the next day in Istanbul.
+    assert "About 11 November, Wednesday." in section(first_page(), "endings-title")
+
+    RetrospectiveUnit.objects.update(status="done", outcome="computed", finished_at=NOW)
+    assert 'id="endings-title"' not in first_page()
 
 
 def test_a_refused_epias_answer_is_one_named_row_and_the_plant_page_shows_the_day(

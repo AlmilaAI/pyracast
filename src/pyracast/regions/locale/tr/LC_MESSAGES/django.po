@@ -1744,9 +1744,6 @@ msgstr "İndir"
 msgid "Download the hourly table"
 msgstr "Saatlik tabloyu indir"
 
-msgid "Downloading weather history."
-msgstr "Hava durumu geçmişi indiriliyor."
-
 msgid "Draft"
 msgstr "Taslak"
 
@@ -2549,9 +2546,6 @@ msgid "Gathering history: %(days)s of %(required_days)s days, as of %(date)s."
 msgstr ""
 "Geçmiş veriler toplanıyor (%(date)s itibarıyla): %(days)s / "
 "%(required_days)s gün."
-
-msgid "Gathering initial history before first forecast."
-msgstr "İlk tahmin için başlangıç geçmişi toplanıyor."
 
 msgid "Generation estimates for past days"
 msgstr "Geçmiş günler için üretim tahmini"
@@ -4383,9 +4377,6 @@ msgstr ""
 msgid "Past plans"
 msgstr "Geçmiş planlar"
 
-msgid "Past production is being read from EPİAŞ."
-msgstr "Geçmiş üretim EPİAŞ'tan okunuyor."
-
 msgid "Past-day estimate replacement started for the listed days."
 msgstr "Listelenen günler için geçmiş gün tahmini yenilemesi başlatıldı."
 
@@ -6170,6 +6161,14 @@ msgstr "Siz bu sayfayı açtıktan sonra rakamlar değişti. Yeniden bakın."
 #, python-format
 msgid "The first KGÜP is missing on %(gap)s of %(days)s days."
 msgstr "%(days)s günün %(gap)s gününde ilk KGÜP eksik."
+
+#, python-format
+msgid ""
+"The first forecast is made the morning after %(days)s days of production are"
+" in."
+msgstr ""
+"İlk tahmin, %(days)s günlük üretim verisi tamamlandıktan sonraki sabah "
+"hazırlanır."
 
 #, python-format
 msgid "The forecast emails now say that the last one comes on %(day)s."

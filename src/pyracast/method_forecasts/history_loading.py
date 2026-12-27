@@ -1,18 +1,24 @@
-"""The past weather still being loaded for new plants, and by when. A first forecast does not
-wait for all of it."""
+"""Which new plants' past days are still to come, and by when. They need the whole past weather and
+production; a first forecast does not."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from django.db.models import Count, Q, QuerySet
+from django.db.models import Count, Min, Q, QuerySet
 
 from pyracast.hosted_weather.models import HostedRun, WeatherFeedStatus
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
+from pyracast.method_forecasts.models import RequestStatus, RetrospectiveUnit
+from pyracast.method_forecasts.retrospective import (
+    FIRST_DAY_WITH_WEATHER,
+    PRODUCTION_DAYS_NEEDED,
+)
 from pyracast.method_forecasts.weather_feeds import current_point_feeds
 from pyracast.method_forecasts.weather_history_progress import history_budget
-from pyracast.plants.models import Plant
+from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts, active_plant
 from pyracast.regions.models import RegionStatus
 
 # Loading comes in bursts: the slower of the day's and the last hours' pace gives the day.
@@ -52,8 +58,51 @@ class HistoryLoading:
     over_limit: bool = False
 
 
+@dataclass(frozen=True)
+class _Step:
+    plants: frozenset[int] = frozenset()
+    ends: datetime | None = None
+    over_limit: bool = False
+
+
 def history_loading(now: datetime) -> HistoryLoading | None:
-    """None while nothing is being loaded."""
+    """None while no past day is on its way."""
+    points = {
+        pk: (coordinate_decimal(latitude), coordinate_decimal(longitude))
+        for pk, latitude, longitude in Plant.objects.active()
+        .filter(region__status=RegionStatus.APPROVED, region__tenant__is_internal=False)
+        .values_list("pk", "region__latitude", "region__longitude")
+    }
+    weather, production = _weather(now, points), _production(now, points)
+    missing = _days_missing(now, weather.plants | production.plants)
+    open_units = RetrospectiveUnit.objects.filter(
+        finished_at__isnull=True, request__status=RequestStatus.OPEN, request__plant__in=points
+    )
+    planned = dict(
+        open_units.order_by()
+        .values_list("request__plant_id")
+        .annotate(left=Count("pk"))
+        .values_list("request__plant_id", "left")
+    )
+    left = {plant: max(missing.get(plant, 0), planned.get(plant, 0)) for plant in missing | planned}
+    if not left:
+        return None
+    if weather.over_limit:
+        return HistoryLoading(len(left), over_limit=True)
+    steps = [step.ends for step in (weather, production) if step.plants & left.keys()]
+    done = RetrospectiveUnit.objects.filter(request__plant__in=points)
+    began = done.filter(finished_at__gte=now - PACE_WINDOW).aggregate(at=Min("finished_at"))["at"]
+    calculated = end_day(now, began or now, sum(left.values()), done, "finished_at")
+    ends = [calculated, *steps]
+    known = [day for day in ends if day is not None]
+    return HistoryLoading(len(left), max(known) if len(known) == len(ends) else None)
+
+
+type _Points = dict[int, tuple[Any, Any]]
+
+
+def _weather(now: datetime, points: _Points) -> _Step:
+    """The pace is that of every current point, since a point stops being waited for once whole."""
     current = list(
         current_point_feeds()
         .filter(status__in=(WeatherFeedStatus.ACTIVE, WeatherFeedStatus.COLLECTING))
@@ -66,41 +115,67 @@ def history_loading(now: datetime) -> HistoryLoading | None:
             "opened_at",
         )
     )
-    feeds = {
+    waited = {
         (row["latitude"], row["longitude"]): row
         for row in current
-        if not row["entry_limit_reached"]
+        if not row["entry_limit_reached"] and not row["entry_complete_at"]
     }
-    if all(row["entry_complete_at"] for row in feeds.values()):
-        return None
-    points = Plant.objects.active().filter(
-        region__status=RegionStatus.APPROVED, region__tenant__is_internal=False
-    )
-    waited, plants = {}, 0
-    for latitude, longitude in points.values_list("region__latitude", "region__longitude"):
-        point = coordinate_decimal(latitude), coordinate_decimal(longitude)
-        if (row := feeds.get(point)) and not row["entry_complete_at"]:
-            plants += 1
-            waited[point] = row
+    plants = frozenset(pk for pk, point in points.items() if point in waited)
     if not plants:
-        return None
-    day, over_limit = _loaded_by(now, list(waited.values()), current)
-    return HistoryLoading(plants, day, over_limit)
-
-
-def _loaded_by(
-    now: datetime, waited: Sequence[Mapping[str, Any]], current: Sequence[Mapping[str, Any]]
-) -> tuple[datetime | None, bool]:
-    """When the history of the `waited` points is loaded, or that the month cannot hold it. The
-    pace is that of every current point, since a point stops being waited for once complete."""
-    left = [row["entry_remaining_items"] for row in waited]
-    if any(items is None for items in left):
-        return None, False
-    if sum(left) > history_budget(now).remaining:
-        return None, True
+        return _Step()
+    left = [waited[point]["entry_remaining_items"] for point in {points[pk] for pk in plants}]
+    if None in left:
+        return _Step(plants)
+    items = sum(filter(None, left))
+    if items > history_budget(now).remaining:
+        return _Step(plants, over_limit=True)
     done = HostedRun.objects.filter(
         latitude__in={row["latitude"] for row in current},
         longitude__in={row["longitude"] for row in current},
     ).exclude(run_time__gte=now - HISTORY_AGE)
     began = min(row["opened_at"] for row in current)
-    return end_day(now, began, sum(left), done, "fetched_at"), False
+    return _Step(plants, end_day(now, began, items, done, "fetched_at"))
+
+
+def _production(now: datetime, points: _Points) -> _Step:
+    jobs = EpiasCollectionJob.objects.filter(
+        active_plant("plant__"), plant__in=points, background=True
+    )
+    waiting = jobs.filter(status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING))
+    found = waiting.aggregate(left=Count("pk"), began=Min("created_at"))
+    # A night's ordinary reads are done within the hour.
+    if not found["left"] or now - found["began"] < timedelta(hours=1):
+        return _Step()
+    done = jobs.filter(status=EpiasJobStatus.SUCCEEDED)
+    return _Step(
+        frozenset(waiting.order_by().values_list("plant_id", flat=True).distinct()),
+        end_day(now, found["began"], found["left"], done, "attempt_ended_at"),
+    )
+
+
+def _days_missing(now: datetime, plants: Collection[int]) -> dict[int, int]:
+    """About how many past days each plant still lacks; those that lack none are left out."""
+    if not plants:
+        return {}
+    shown = dict(
+        MethodIssue.objects.filter(plant__in=plants, target_date__lt=now.date())
+        .order_by()
+        .values_list("plant_id")
+        .annotate(days=Count("target_date", distinct=True))
+        .values_list("plant_id", "days")
+    )
+    starts = (
+        PlantMethodFacts.objects.filter(plant__in=plants)
+        .order_by("plant_id", "-revision")
+        .distinct("plant_id")
+        .values_list("plant_id", "history_from")
+    )
+    first = dict.fromkeys(plants, FIRST_DAY_WITH_WEATHER) | {
+        plant: max(FIRST_DAY_WITH_WEATHER, start + timedelta(days=PRODUCTION_DAYS_NEEDED))
+        for plant, start in starts
+    }
+    return {
+        plant: days
+        for plant, day in first.items()
+        if (days := (now.date() - day).days - shown.get(plant, 0)) > 0
+    }
