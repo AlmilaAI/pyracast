@@ -80,6 +80,9 @@ class CycleAdmission:
 
     Other processes may change them meanwhile; workers ask afresh before they start a job. The
     morning windows are read at the moment given, never from an earlier answer.
+
+    The question about live work reads much. Ask it before taking a lock that others wait for, and
+    read the kept answer under the lock.
     """
 
     __slots__ = (
@@ -322,15 +325,20 @@ def ordinary_background_due(now: datetime) -> bool:
 
 
 def may_claim_background(
-    now: datetime, kind: BackgroundKind, job_id: int, *, extra_live_due: ExtraLiveDue | None = None
+    now: datetime,
+    kind: BackgroundKind,
+    job_id: int,
+    *,
+    extra_live_due: ExtraLiveDue | None = None,
+    admission: CycleAdmission | None = None,
 ) -> bool:
     file_rank = None
     if kind == BackgroundKind.PRODUCTION_IMPORT:
         file = ProductionImportJob.objects.filter(pk=job_id)
         file_rank = file.values_list(plant_rank("plant"), flat=True).get()
-    if not may_start(now, RESOURCES[kind], exclude=(kind, job_id), file_rank=file_rank) or (
-        extra_live_due and extra_live_due(now, now + LEASE)
-    ):
+    if not may_start(
+        now, RESOURCES[kind], exclude=(kind, job_id), admission=admission, file_rank=file_rank
+    ) or (extra_live_due and extra_live_due(now, now + LEASE)):
         return False
     if kind in (BackgroundKind.WEATHER, BackgroundKind.PRODUCTION):
         return True

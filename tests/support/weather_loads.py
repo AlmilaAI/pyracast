@@ -39,6 +39,7 @@ from pyracast.method_forecasts import (
     operator,
     readiness,
     weather_feeds,
+    weather_history_delivery,
     weather_history_eligibility,
     weather_history_reconcile,
 )
@@ -496,6 +497,8 @@ def weather(monkeypatch: pytest.MonkeyPatch, settings: LazySettings) -> Iterable
     broker = StubBroker()
     scenario = WeatherScenario(clock, admin, client, broker, register_actors(broker), monkeypatch)
     scenario.places(1)
+    # A shorter turn ends within what a test asks for.
+    monkeypatch.setattr(weather_history_delivery, "SLICE_CALLS", 20)
     for model in apps.get_app_config("hosted_weather").get_models():
         if model.__name__ == "WeatherHistorySettings":
             model._default_manager.get_or_create()
