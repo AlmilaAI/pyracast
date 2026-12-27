@@ -40,9 +40,11 @@ DAILY_PREFIX = "daily/"
 REWRITE_CALLS = 10
 COUNTS_LINE = "pyracast-counts "
 APPLIED_MIGRATIONS = "SELECT count(*) FROM public.django_migrations"
+OMIT_PAST = "--exclude-table-data=public.method_forecasts_keptpast"
 ROW_COUNT = (
+    "CASE WHEN c.relname = 'method_forecasts_keptpast' THEN '0' ELSE "
     "(xpath('/row/n/text()', query_to_xml("
-    "format('SELECT count(*) AS n FROM public.%I', c.relname), false, true, '')))[1]::text"
+    "format('SELECT count(*) AS n FROM public.%I', c.relname), false, true, '')))[1]::text END"
 )
 # One REPEATABLE READ transaction counts every table and exports its snapshot to pg_dump, so the
 # counts describe exactly the rows the archive holds. psql -q prints no command tags, and \gset
@@ -57,7 +59,7 @@ DUMP_SCRIPT = (
     "\\warn pyracast-counts :counts\n"
     "\\setenv PYRACAST_SNAPSHOT :snapshot\n"
     "\\! pg_dump -U postgres -d pyracast --format=custom --compress=zstd:3 "
-    '--snapshot="$PYRACAST_SNAPSHOT"\n'
+    f'{OMIT_PAST} --snapshot="$PYRACAST_SNAPSHOT"\n'
     "\\if :SHELL_ERROR\n"
     "DO $$ BEGIN RAISE EXCEPTION 'pg_dump failed'; END $$;\n"
     "\\endif\n"

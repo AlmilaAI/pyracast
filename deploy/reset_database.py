@@ -28,7 +28,7 @@ from urllib.parse import quote
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy.backup import ROW_COUNT, compose_command, upload_backup
+from deploy.backup import OMIT_PAST, ROW_COUNT, compose_command, upload_backup
 from deploy.host import LOCAL_HTTPS_PORT, RELEASE_LOCK, open_lock
 from deploy.operations_log import access_token
 
@@ -862,6 +862,7 @@ def dump_database(host: Host) -> tuple[str, Path]:
                 "pyracast",
                 "--format=custom",
                 "--compress=zstd:3",
+                OMIT_PAST,
             ],
             stdout=stream,
             check=True,
