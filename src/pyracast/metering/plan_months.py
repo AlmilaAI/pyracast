@@ -14,7 +14,7 @@ type PlanDays = dict[date, OfficialKgupDay]
 
 def _month_unusable(error: EpiasError) -> bool:
     """The month's answer is of no use, but the source still answers: its days are asked alone."""
-    return error.received or error.http_status == 400 or error.transport == "too_large"
+    return error.received or error.http_status in (400, 413, 422) or error.transport == "too_large"
 
 
 @dataclass(slots=True)

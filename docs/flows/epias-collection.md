@@ -70,9 +70,9 @@
 - Complete unit-days commit independently by unit EIC and day; identical answers add a receipt,
   empty replies stay unpublished, and invalid or conflicting replies quarantine and keep
   `official_schedule_incidents` open until a validated receipt arrives.
-- A past month comes in one answer (`src/pyracast/metering/plan_months.py`), but each day keeps its
-  own identity proof, claim and edition. The month counts only while it repeats every held day;
-  days it lacks, retries and rechecks are asked alone.
+- A past month comes in one answer (`src/pyracast/metering/plan_months.py`), each day keeping its
+  own identity proof and edition. The month counts only while it repeats every held day; days it
+  lacks and retries are asked alone.
 - EPİAŞ names no revision, so several
   units or pages give no KGÜP total: such a plant shows no KGÜP figure, and withheld
   receipts with edition links allow rechecks. Retries reuse committed editions. A stored day takes a newer shared edition without another request.
