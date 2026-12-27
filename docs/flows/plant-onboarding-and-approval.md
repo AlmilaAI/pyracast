@@ -32,7 +32,10 @@ console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/pyrac
 - A plant or location change in review waits for the platform administrator, listed with its submission
   time; the waiting-steps alert is the only notice. Only the console decides; customers fix rejected plants
   in Settings (locations via change requests) and resubmit.
-- First approval switches the [forecast email](forecast-email.md) on. A moved location returns an approved
+- First approval switches the [forecast email](forecast-email.md) on for the member who added the plant,
+  else (a plant we added in a support visit) for the company's verified administrator. It stays off for an
+  internal workspace, a saved schedule, or an administrator account of ours; the approval card says when
+  nobody would get it (`notifications/first_schedule.py`). A moved location returns an approved
   plant to review; changed technical details take effect immediately ([plant-details](plant-details.md)).
   Settings lets administrators confirm, correct or withdraw a code before or after approval; cancelling a
   correction keeps the proposal and confirmation. After approval the dispatcher connects while confirmed

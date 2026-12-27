@@ -103,6 +103,7 @@ async function reminders(
     firstEmail: FirstEmail | null = null,
     nextSendAt: string | null = null,
     awaitsFirstApproval = false,
+    firstEmailTo: "creator" | "administrator" | null = "creator",
 ) {
     await page.route("**/reminders/", (route) =>
         route.fulfill({
@@ -141,6 +142,7 @@ async function reminders(
                 deliveries,
                 first_email: firstEmail,
                 awaits_first_approval: awaitsFirstApproval,
+                first_email_to: awaitsFirstApproval ? firstEmailTo : null,
             },
         }),
     );
@@ -802,6 +804,40 @@ for (const role of ["admin", "viewer"] as const) {
             ).toBeLessThanOrEqual(390);
         });
     }
+}
+
+for (const [to, sentence] of [
+    [
+        "administrator",
+        "Once the plant is approved, the forecast email starts going to the workspace administrator. You can then change who receives it, or switch it off, here.",
+    ],
+    [
+        null,
+        "Once the plant is approved, you can choose here who receives the forecast email.",
+    ],
+] as const) {
+    test(`before the first approval the screen says who the email starts for (${to ?? "nobody"})`, async ({
+        page,
+    }) => {
+        await mockApi(page);
+        await plantList(page, null, "pending");
+        await reminders(
+            page,
+            "paused_by_user",
+            true,
+            undefined,
+            null,
+            null,
+            true,
+            to,
+        );
+        await page.goto(
+            `/app/w/1/plants/${region.id}/settings/?view=reminders`,
+        );
+        await expect(
+            page.getByRole("region", { name: "Forecast email" }).locator("p"),
+        ).toHaveText(sentence);
+    });
 }
 
 test("a plant waiting for re-approval keeps its forecast email form at 390 px", async ({

@@ -9893,6 +9893,11 @@
                 "type": "string",
                 "description": "* `plant` - plant\n* `aggregator` - aggregator"
             },
+            "FirstEmailToEnum": {
+                "enum": ["creator", "administrator"],
+                "type": "string",
+                "description": "* `creator` - creator\n* `administrator` - administrator"
+            },
             "FirstEmailWaitOutput": {
                 "type": "object",
                 "properties": {
@@ -16066,6 +16071,17 @@
                     },
                     "awaits_first_approval": {
                         "type": "boolean"
+                    },
+                    "first_email_to": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/FirstEmailToEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
                     }
                 },
                 "required": [
@@ -16075,6 +16091,7 @@
                     "enabled",
                     "files_plan",
                     "first_email",
+                    "first_email_to",
                     "forecasts_off_since",
                     "hide_recipients",
                     "include_workspace_members",
@@ -16173,6 +16190,17 @@
                     "awaits_first_approval": {
                         "type": "boolean"
                     },
+                    "first_email_to": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/FirstEmailToEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    },
                     "disclosure": {
                         "type": "string",
                         "pattern": "^[0-9a-f]{64}$"
@@ -16186,6 +16214,7 @@
                     "enabled",
                     "files_plan",
                     "first_email",
+                    "first_email_to",
                     "forecasts_off_since",
                     "hide_recipients",
                     "include_workspace_members",

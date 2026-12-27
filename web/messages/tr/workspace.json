@@ -455,6 +455,8 @@
         "removeEmailAddress": "E-posta adresini kaldır: {index, number}",
         "approvalRequired": "Tahmin e-postası, Pyracast santrali onayladıktan sonra açılabilir.",
         "startsWithApproval": "Santral onaylanınca tahmin e-postası, santrali ekleyen kişiye gitmeye başlar.",
+        "startsWithApprovalAdministrator": "Santral onaylanınca tahmin e-postası çalışma alanı yöneticisine gitmeye başlar.",
+        "chooseAfterApproval": "Santral onaylanınca tahmin e-postasının alıcıları buradan seçilebilir.",
         "changeAfterApproval": "O zaman buradan alıcıları değiştirebilir veya e-postayı kapatabilirsiniz.",
         "recipientsOfLimit": "Alıcılar ({count, number}, en fazla {limit, number})",
         "includeWorkspaceMembers": "Tüm üyeler",

@@ -1,8 +1,11 @@
+from dataclasses import replace
 from datetime import date
+from html import unescape
 from typing import Any
 
 import pytest
 from allauth.account.models import EmailAddress
+from django.conf import LazySettings
 from django.core.mail import EmailMultiAlternatives
 from django.test import Client, override_settings
 from django.urls import reverse
@@ -28,11 +31,12 @@ from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
 from pyracast.plants.models import LicenceKind, Plant, RegimeOrigin, SellerKind
 from pyracast.plants.regime import InitialRegime, declare_initial_regime
 from pyracast.platform_admin import plant_review
-from pyracast.regions.models import AuditAction, AuditEvent, RegionStatus
+from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from tests.support.admin_setup import form_fields, submitted_plant
 from tests.support.api import verified_admin
 from tests.support.domain import System, make_system
 from tests.support.notification_groups import member
+from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -56,11 +60,13 @@ def registered(*, address: str = CREATOR, verified: bool = True, language: str =
     return with_address(system, address=address, verified=verified, language=language)
 
 
-def approve(system: System, client: Client | None = None) -> int:
+def approve(
+    system: System, client: Client | None = None, entered: dict[str, str] | None = None
+) -> int:
     client = client or verified_admin()[0]
     url = reverse("admin:workspace_plant", args=(system.region.pk,))
     seen = form_fields(client.get(url).content, "approve")
-    return client.post(url, {**seen, "action": "approve"}).status_code
+    return client.post(url, {**seen, **(entered or {}), "action": "approve"}).status_code
 
 
 def decide(system: System, client: Client, action: str) -> None:
@@ -97,6 +103,104 @@ def test_the_first_approval_switches_the_email_on_for_the_person_who_added_the_p
     assert list(ReminderRecipient.objects.values_list("address", flat=True)) == [CREATOR]
     event = AuditEvent.objects.get(action=AuditAction.REMINDER_SCHEDULE_UPDATED)
     assert event.region_id == system.region.pk
+
+
+def registered_in_a_support_visit(*, language: str = "tr") -> System:
+    """Our operator adds the plant for the company: no member of it is the creator."""
+    system = with_address(make_system(), language=language)
+    client, visit = operator_in_visit(system.tenant)
+    editing_on(client, visit)
+    added = client.post(
+        f"/api/tenants/{system.tenant.pk}/sites/",
+        {
+            "name": "Added for them",
+            "latitude": 39.0,
+            "longitude": 33.0,
+            "mount_card": "ground_fixed",
+            "direction": "south",
+            "licence_choice": "licensed",
+            "seller": "self",
+            "dc_capacity_mw": 12.0,
+            "permitted_power_mw": 10.0,
+            "production_start": "2025-10-01",
+            "site_equipment": "none",
+        },
+        content_type="application/json",
+        headers=support_headers(client, visit),
+    )
+    assert added.status_code == 201, added.content
+    return replace(system, region=Region.objects.get(pk=added.json()["id"]))
+
+
+DOCUMENT = {"checked_document-kind": "epdk_licence", "checked_document-reference": "EU/1"}
+
+
+NOBODY = "No forecast email will start."
+
+
+def approval_page(system: System) -> str:
+    url = reverse("admin:workspace_plant", args=(system.region.pk,))
+    response = verified_admin()[0].get(url, headers={"Accept-Language": "en"})
+    return unescape(response.content.decode())
+
+
+def test_a_plant_we_added_for_the_company_mails_its_administrator() -> None:
+    system = registered_in_a_support_visit()
+
+    assert approve(system, entered=DOCUMENT) == 302
+
+    schedule = ReminderSchedule.objects.get(region=system.region)
+    assert (schedule.enabled, schedule.language) == (True, "tr")
+    assert list(ReminderRecipient.objects.values_list("address", flat=True)) == [CREATOR]
+
+
+def test_the_approval_mail_says_the_administrator_gets_the_email() -> None:
+    system = registered_in_a_support_visit()
+    approve(system, entered=DOCUMENT)
+
+    mail = compose_event_mail(OutboundMail.objects.get(kind=OutboundMailKind.PLANT_APPROVED))
+
+    assert isinstance(mail, EmailMultiAlternatives)
+    assert (
+        "Tahmin e-postas\u0131 çal\u0131şma alan\u0131 yöneticisine aç\u0131ld\u0131." in mail.body
+    )
+
+
+@pytest.mark.parametrize("case", ["no_administrator", "ours", "unverified"])
+def test_a_plant_we_added_mails_nobody_and_the_card_says_so(
+    case: str, settings: LazySettings
+) -> None:
+    system = registered_in_a_support_visit()
+    if case == "no_administrator":
+        Membership.objects.filter(tenant=system.tenant).delete()
+    if case == "ours":
+        settings.DEFAULT_FROM_EMAIL = "Pyracast <noreply@example.com>"
+    if case == "unverified":
+        EmailAddress.objects.filter(user=system.member).update(verified=False)
+
+    assert NOBODY in approval_page(system)
+    assert approve(system, entered=DOCUMENT) == 302
+
+    assert status(system) == RegionStatus.APPROVED
+    assert not ReminderSchedule.objects.exists()
+
+
+def test_the_card_promises_nothing_extra_where_somebody_gets_the_email() -> None:
+    assert NOBODY not in approval_page(registered_in_a_support_visit())
+
+
+@pytest.mark.parametrize(("added_by_us", "reader"), [(True, "administrator"), (False, "creator")])
+def test_the_screen_before_approval_names_who_the_email_starts_for(
+    added_by_us: bool, reader: str
+) -> None:
+    system = registered_in_a_support_visit() if added_by_us else registered()
+    client = Client()
+    client.force_login(system.member)
+    url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
+
+    assert client.get(url).json()["first_email_to"] == reader
+    Membership.objects.filter(tenant=system.tenant).update(role=WorkspaceRole.VIEWER)
+    assert client.get(url).json()["first_email_to"] == (None if added_by_us else reader)
 
 
 def test_a_second_approval_does_not_switch_the_email_on_again() -> None:

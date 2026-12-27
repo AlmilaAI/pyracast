@@ -1864,6 +1864,12 @@ export interface components {
          * @enum {string}
          */
         FilerEnum: "plant" | "aggregator";
+        /**
+         * @description * `creator` - creator
+         *     * `administrator` - administrator
+         * @enum {string}
+         */
+        FirstEmailToEnum: "creator" | "administrator";
         FirstEmailWaitOutput: {
             reasons: components["schemas"]["ForecastReasonOutput"][];
             /** Format: date */
@@ -4229,6 +4235,12 @@ export interface components {
             forecasts_off_since: string | null;
             first_email: components["schemas"]["FirstEmailWaitOutput"] | null;
             awaits_first_approval: boolean;
+            first_email_to:
+                | (
+                      | components["schemas"]["FirstEmailToEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
         };
         ReminderPreviewOutput: {
             enabled: boolean;
@@ -4253,6 +4265,12 @@ export interface components {
             forecasts_off_since: string | null;
             first_email: components["schemas"]["FirstEmailWaitOutput"] | null;
             awaits_first_approval: boolean;
+            first_email_to:
+                | (
+                      | components["schemas"]["FirstEmailToEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
             disclosure: string;
         };
         /**
