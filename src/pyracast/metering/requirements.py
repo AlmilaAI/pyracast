@@ -1,5 +1,6 @@
 from collections import defaultdict
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 from django.db import transaction
@@ -403,24 +404,56 @@ def reopen_collection(feed: MeterCollection, now: datetime) -> None:
     seed_collection(feed, now, reopen=True)
 
 
+def _latest_withdrawals(
+    withdrawals: QuerySet[MeterWithdrawal], now: datetime
+) -> dict[tuple[str, str, str, int, str, date, date], datetime]:
+    """The newest withdrawal in force, by the feed identity and the days of the answer."""
+    rows = (
+        withdrawals.filter(effective_at__lte=now)
+        .values_list(
+            "edition__provider",
+            "edition__product",
+            "edition__market_zone",
+            "edition__provider_identifier",
+            "edition__normalization_contract",
+            "edition__wire_start_day",
+            "edition__wire_end_day",
+        )
+        .annotate(latest=Max("effective_at"))
+    )
+    return {tuple(row[:-1]): row[-1] for row in rows}
+
+
+def _withdrawn_since(
+    feed: MeterCollection,
+    period: MeterPeriod,
+    withdrawals: dict[tuple[str, str, str, int, str, date, date], datetime],
+) -> bool:
+    # An older answer counts too: a plant that skipped an equal newer day still reads from it.
+    effective = withdrawals.get(
+        (
+            feed.provider,
+            feed.source_kind,
+            feed.timezone_name,
+            feed.provider_plant_id,
+            feed.contract_version,
+            period.period_start,
+            period.period_end,
+        )
+    )
+    return (
+        effective is not None
+        and period.coverage_state == Coverage.COMPLETE
+        and (period.latest_checked_at is None or period.latest_checked_at < effective)
+    )
+
+
 def _mark_withdrawn_periods(
     feed: MeterCollection, periods: list[MeterPeriod], now: datetime
 ) -> None:
-    # An older answer counts too: a plant that skipped an equal newer day still reads from it.
-    withdrawn_at = {
-        (start, end): latest
-        for start, end, latest in _feed_withdrawals(feed)
-        .filter(effective_at__lte=now)
-        .values_list("edition__wire_start_day", "edition__wire_end_day")
-        .annotate(latest=Max("effective_at"))
-    }
+    withdrawals = _latest_withdrawals(_feed_withdrawals(feed), now)
     for period in periods:
-        effective = withdrawn_at.get((period.period_start, period.period_end))
-        if (
-            effective is not None
-            and period.coverage_state == Coverage.COMPLETE
-            and (period.latest_checked_at is None or period.latest_checked_at < effective)
-        ):
+        if _withdrawn_since(feed, period, withdrawals):
             period.coverage_state = Coverage.WITHDRAWN
             period.repair_exhausted_at = None
             if period.repair_nights_used >= REPAIR_NIGHTS:
@@ -430,30 +463,24 @@ def _mark_withdrawn_periods(
             )
 
 
-@transaction.atomic
-def schedule_night(collection_id: int, now: datetime) -> list[int]:
-    window = istanbul_nightly_window(now)
-    if not window:
-        return []
-    feed = MeterCollection.objects.select_for_update().get(pk=collection_id)
-    if feed.status != CollectionState.ACTIVE:
-        return []
+type Window = tuple[datetime, datetime]
+
+
+def _tonight(jobs: QuerySet[MeterRequirement], window: Window) -> QuerySet[MeterRequirement]:
     start, end = window
-    today = now.astimezone(TIMEZONE).date()
-    periods = _periods(feed, today)
-    _mark_withdrawn_periods(feed, periods, now)
-    settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
-    rolling = (3 if today.weekday() == 0 else 2) if settlement else ROLLING_DAYS
-    jobs = MeterRequirement.objects.filter(period__in=periods)
     # A cold urgent check already has the nightly deadline, and a compatible acquisition
     # made during this nightly window that answered completely satisfies the same night.
-    tonight = jobs.filter(
+    return jobs.filter(
         Q(reason__in=(CheckReason.NIGHTLY, CheckReason.REPAIR))
         | Q(reason__in=(CheckReason.INITIAL, CheckReason.REOPEN), retry_until=end),
         scheduled_for__gte=start,
         scheduled_for__lt=end,
     ).exclude(status=RequirementState.SUPERSEDED)
-    answered_tonight = set(
+
+
+def _answered_tonight(jobs: QuerySet[MeterRequirement], window: Window) -> set[int]:
+    start, end = window
+    return set(
         jobs.filter(
             status=RequirementState.COMPLETE,
             period__coverage_state=Coverage.COMPLETE,
@@ -461,26 +488,58 @@ def schedule_night(collection_id: int, now: datetime) -> list[int]:
             receipt__request__requested_at__gte=start,
             receipt__request__requested_at__lt=end,
             receipt__recorded_at__gte=start,
-            receipt__request__product=feed.source_kind,
-            receipt__request__provider_identifier=feed.provider_plant_id,
+            receipt__request__product=F("period__collection__source_kind"),
+            receipt__request__provider_identifier=F("period__collection__provider_plant_id"),
             receipt__request__wire_start_day=F("period__period_start"),
             receipt__request__wire_end_day=F("period__period_end"),
         )
-        .filter(Q(receipt__request__eic="") | Q(receipt__request__eic=feed.eic))
+        .filter(Q(receipt__request__eic="") | Q(receipt__request__eic=F("period__collection__eic")))
         .values_list("period_id", flat=True)
     )
-    scheduled = set(tonight.values_list("period_id", flat=True)) | answered_tonight
-    active = {
-        r.period_id: r for r in jobs.select_for_update().filter(status__in=OPEN).order_by("pk")
-    }
-    repaired = set(tonight.filter(reason=CheckReason.REPAIR).values_list("period_id", flat=True))
+
+
+@dataclass
+class _NightChecks:
+    tonight: dict[int, list[MeterRequirement]]
+    answered: set[int]
+    active: dict[int, MeterRequirement]
+
+    def tonight_of(self, periods: list[MeterPeriod]) -> list[MeterRequirement]:
+        return [r for p in periods for r in self.tonight.get(p.pk, ())]
+
+
+def _night_checks(
+    jobs: QuerySet[MeterRequirement], window: Window, open_jobs: QuerySet[MeterRequirement]
+) -> _NightChecks:
+    tonight: dict[int, list[MeterRequirement]] = defaultdict(list)
+    for req in _tonight(jobs, window).only("period_id", "reason", "available_at"):
+        tonight[req.period_id].append(req)
+    answered = _answered_tonight(jobs, window)
+    rows = open_jobs.filter(status__in=OPEN).only("period_id", "reason", "status")
+    active = {r.period_id: r for r in rows.order_by("pk")}
+    return _NightChecks(tonight, answered, active)
+
+
+def _night_plan(
+    feed: MeterCollection,
+    periods: list[MeterPeriod],
+    checks: _NightChecks,
+    window: Window,
+    now: datetime,
+) -> tuple[list[MeterRequirement], list[MeterRequirement]]:
+    start, end = window
+    today = now.astimezone(TIMEZONE).date()
+    settlement = feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION
+    rolling = (3 if today.weekday() == 0 else 2) if settlement else ROLLING_DAYS
+    repaired = {r.period_id for r in checks.tonight_of(periods) if r.reason == CheckReason.REPAIR}
     repaired.update(p.pk for p in periods if p.last_repair_night == today)
     remaining = REPAIRS_PER_NIGHT - len(repaired)
+    superseded = []
     pending = []
     for index, period in enumerate(periods):
         repair = index >= rolling
-        existing = active.get(period.pk)
-        if period.pk in scheduled:
+        existing = checks.active.get(period.pk)
+        if period.pk in checks.tonight or period.pk in checks.answered:
             continue
         if repair:
             if (
@@ -500,9 +559,7 @@ def schedule_night(collection_id: int, now: datetime) -> list[int]:
                 or existing.reason == CheckReason.INCIDENT
             ):
                 continue
-            existing.status = RequirementState.SUPERSEDED
-            existing.dispatched_at = None
-            existing.save(update_fields=("status", "dispatched_at"))
+            superseded.append(existing)
         reason = CheckReason.REPAIR if repair else CheckReason.NIGHTLY
         pending.append(
             MeterRequirement(
@@ -514,5 +571,66 @@ def schedule_night(collection_id: int, now: datetime) -> list[int]:
                 retry_until=end,
             )
         )
+    return superseded, pending
+
+
+def planned_nights(
+    feed_ids: Collection[int], now: datetime
+) -> Callable[[MeterCollection], list[int] | None]:
+    """Return tonight's requirement ids per feed, or None when it needs locked scheduling.
+
+    A feed for which `schedule_night` would write must get None: give it no write of its own.
+    """
+    window = istanbul_nightly_window(now)
+    if not window or not feed_ids:
+        return lambda feed: []
+    today = now.astimezone(TIMEZONE).date()
+    slots: dict[str, tuple[tuple[date, date], ...]] = {
+        kind: horizon(today, settlement=kind == EpiasSourceKind.SETTLEMENT_INJECTION)
+        for kind in EpiasSourceKind
+    }
+    bounds = Q()
+    for kind, dates in slots.items():
+        bounds |= Q(collection__source_kind=kind, period_start__range=(dates[-1][0], dates[0][0]))
+    rows = MeterPeriod.objects.filter(bounds, collection_id__in=feed_ids)
+    known = {(p.collection_id, p.period_start, p.period_end): p for p in rows}
+    jobs = MeterRequirement.objects.filter(period__in=rows)
+    checks = _night_checks(jobs, window, jobs)
+    withdrawals = _latest_withdrawals(MeterWithdrawal.objects.all(), now)
+
+    def planned(feed: MeterCollection) -> list[int] | None:
+        periods = []
+        for start, end in slots[feed.source_kind]:
+            period = known.get((feed.pk, start, end))
+            if period is None or _withdrawn_since(feed, period, withdrawals):
+                return None
+            periods.append(period)
+        superseded, pending = _night_plan(feed, periods, checks, window, now)
+        tonight = checks.tonight_of(periods)
+        if superseded or pending or any(r.available_at == now for r in tonight):
+            return None
+        return [r.pk for r in tonight]
+
+    return planned
+
+
+@transaction.atomic
+def schedule_night(collection_id: int, now: datetime) -> list[int]:
+    window = istanbul_nightly_window(now)
+    if not window:
+        return []
+    feed = MeterCollection.objects.select_for_update().get(pk=collection_id)
+    if feed.status != CollectionState.ACTIVE:
+        return []
+    periods = _periods(feed, now.astimezone(TIMEZONE).date())
+    _mark_withdrawn_periods(feed, periods, now)
+    jobs = MeterRequirement.objects.filter(period__in=periods)
+    checks = _night_checks(jobs, window, jobs.select_for_update())
+    superseded, pending = _night_plan(feed, periods, checks, window, now)
+    for existing in superseded:
+        existing.status = RequirementState.SUPERSEDED
+        existing.dispatched_at = None
+        existing.save(update_fields=("status", "dispatched_at"))
     MeterRequirement.objects.bulk_create(pending)
-    return list(tonight.order_by("-period__period_start").values_list("pk", flat=True))
+    tonight = _tonight(jobs, window).order_by("-period__period_start")
+    return list(tonight.values_list("pk", flat=True))
