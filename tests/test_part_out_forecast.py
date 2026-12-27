@@ -193,6 +193,13 @@ def test_an_hour_keeps_its_share_of_what_the_base_keeps(
     assert WholeHour(power, steps).left_by(part, 10.0) == pytest.approx(left)
 
 
+def test_a_loss_that_costs_nothing_keeps_the_figure_to_the_last_bit() -> None:
+    steps = (12.0,) * 7 + (9.0,) * 5
+    for tenth in range(1, 100):
+        power = tenth / 10
+        assert WholeHour(power, steps).left_by(PartInService(1.0, 10.0), 10.0) == power
+
+
 def test_the_whole_day_comes_back_from_storage_to_the_last_bit(plant: MethodInput) -> None:
     day = forecast(plant, out(SUMMER, 1))
     assert isinstance(day, PartOutDay)

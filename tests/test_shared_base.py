@@ -15,7 +15,7 @@ from pyracast.shared_correction.repaired_base import (
     SharedBase,
     YearBase,
 )
-from tests.support.shared_correction import invented_plant, with_meter, without_runs
+from tests.support.shared_correction import BASE_CASES, invented_plant, with_meter, without_runs
 
 DAY = timedelta(days=1)
 TOMORROW = date(2026, 12, 22)
@@ -292,3 +292,45 @@ def test_shared_repaired_base_does_not_share_unequal_inputs_or_year_base(
     assert not np.array_equal(got_a.power_mw, got_missing_model.power_mw)
     assert got_year is not None
     assert not np.array_equal(got_a.power_mw, got_year.power_mw)
+
+
+@pytest.mark.parametrize(
+    ("name", "similar", "recent"),
+    [("hours_39", False, False), ("counted_300", True, True)],
+)
+def test_the_steps_before_the_cap_add_up_to_the_base(
+    name: str, similar: bool, recent: bool
+) -> None:
+    """A loss is laid on these steps, so they must hold what the cap leaves of every weather
+    model."""
+    inputs = BASE_CASES[name]().inputs
+    bright = inputs.runs[0].member
+    runs = tuple(
+        replace(
+            run, hours=tuple(replace(hour, ghi_wm2=3 * (hour.ghi_wm2 or 0)) for hour in run.hours)
+        )
+        if run.member == bright
+        else run
+        for run in inputs.runs
+    )
+    record = BaseRecord(replace(inputs, runs=runs))
+    last = len(record.world.days) - 1
+
+    base = record.base.on(last)
+
+    assert base is not None
+    assert (base.similar_hours >= repaired_base.MIN_SIMILAR_HOURS) is similar
+    assert (base.recent_from is not None) is recent
+    cap = record.world.cap_mw[record.world.day_index == last]
+    assert (np.nanmax(base.uncapped_mw, axis=1) > cap).any()
+    np.testing.assert_allclose(
+        np.nanmean(np.minimum(base.uncapped_mw, cap[:, None]), axis=1), base.power_mw, atol=1e-9
+    )
+
+
+def test_the_recent_record_keeps_half_of_the_weight_whatever_its_steps() -> None:
+    whole, recent = np.full((24, 6), 2.0), np.tile([4.0, 8.0], (24, 9))
+
+    steps = repaired_base._side_by_side(whole, recent)
+
+    assert steps.mean(axis=1).tolist() == [4.0] * 24

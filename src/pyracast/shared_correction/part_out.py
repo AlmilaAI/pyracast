@@ -41,7 +41,7 @@ class WholeHour:
         left = float(np.minimum(part.panel_share * steps, part.limit_mw).mean())
         if whole < _LEAST_BASE_SHARE * cap_mw or left <= part.panel_share * whole:
             return by_share
-        return min(part.limit_mw, self.power_mw * left / whole)
+        return min(part.limit_mw, self.power_mw * (left / whole))
 
 
 def _steps(uncapped: FloatArray) -> tuple[float, ...]:

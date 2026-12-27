@@ -169,6 +169,19 @@ def _day_blend(world: World, chains: Chains, levels: Mapping[Member, float]) -> 
     )
 
 
+def _steps_of_each_model(
+    target: World, chains: Chains, levels: Mapping[Member, float], blend: Blend
+) -> FloatArray:
+    """The steps whose capped mean is the hard blend, which cuts every weather model for itself."""
+    models = []
+    for member, level in levels.items():
+        chain = chains[member]
+        whole = np.isfinite(chain.power_mw).all(axis=1) & np.isfinite(chain.clear_mw).all(axis=1)
+        counted = whole & np.isfinite(blend.hard_mw)
+        models.append(np.where(counted[:, None], chain.power_mw * level, np.nan))
+    return np.where(target.daylight[:, None], np.hstack(models), 0.0)
+
+
 def _usable(world: World, power: FloatArray, clear: FloatArray, boundary: float) -> BoolArray:
     return world.daylight & np.isfinite(power) & np.isfinite(clear) & (clear >= boundary)
 
@@ -184,10 +197,10 @@ def _repaired_step(
     similar_hours = int(np.count_nonzero(history))
     blend = _day_blend(target, chains, levels)
     blend_mw = np.where(target.daylight, blend.hard_mw, 0.0)
-    uncapped = np.where(target.daylight[:, None], blend.power_mw, 0.0)
     if similar_hours < MIN_SIMILAR_HOURS:
         nowhere = np.zeros(len(blend_mw), np.bool_)
-        return BaseDay(blend_mw, blend_mw, uncapped, nowhere, nowhere, similar_hours, levels, None)
+        steps = _steps_of_each_model(target, chains, levels, blend)
+        return BaseDay(blend_mw, blend_mw, steps, nowhere, nowhere, similar_hours, levels, None)
 
     features = _features(world, usable, record.power_mw, record.clear_mw, record.spread_mw)
     power, clear = blend.power_mw.mean(axis=1), blend.clear_mw.mean(axis=1)
@@ -206,10 +219,17 @@ def _repaired_step(
     low_sun = target.daylight & ~here & np.isfinite(capped)
     shifted = np.clip(capped + shift, 0.0, target.cap_mw)
     corrected = np.where(low_sun, shifted, blend_mw)
+    uncapped = np.where(target.daylight[:, None], blend.power_mw, 0.0)
     uncapped[low_sun] = shifted[low_sun, None]
     uncapped[here] = _corrected_substeps(blend.power_mw[here], blend.clear_mw[here], usual)
     corrected[here] = _clip_mean(uncapped[here], target.cap_mw[here])
     return BaseDay(corrected, blend_mw, uncapped, here, low_sun, similar_hours, levels, None)
+
+
+def _side_by_side(whole: FloatArray, recent: FloatArray) -> FloatArray:
+    """Each with half of the weight, also where one has more steps than the other."""
+    width = np.lcm(whole.shape[1], recent.shape[1])
+    return np.hstack([np.repeat(side, width // side.shape[1], axis=1) for side in (whole, recent)])
 
 
 def _apply_base(past: BasePast, target: World, chains: Chains, whole_cap_mw: float) -> BaseDay:
@@ -222,7 +242,7 @@ def _apply_base(past: BasePast, target: World, chains: Chains, whole_cap_mw: flo
     return replace(
         whole,
         power_mw=np.where(np.isfinite(mean), mean, whole.power_mw),
-        uncapped_mw=np.hstack([whole.uncapped_mw, recent.uncapped_mw]),
+        uncapped_mw=_side_by_side(whole.uncapped_mw, recent.uncapped_mw),
         recent_from=past.recent.record.world.days[0],
     )
 
