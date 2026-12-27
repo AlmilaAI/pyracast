@@ -1,18 +1,17 @@
-"""The weather history that new plants' first forecasts still wait for, and when it is loaded."""
+"""The past weather still being loaded for new plants, and by when. A first forecast does not
+wait for all of it."""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from django.db.models import BooleanField, Count, ExpressionWrapper, Q, QuerySet
+from django.db.models import Count, Q, QuerySet
 
 from pyracast.hosted_weather.models import HostedRun, WeatherFeedStatus
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.method_forecasts.readiness import not_forecast_yet_plants
 from pyracast.method_forecasts.weather_feeds import current_point_feeds
 from pyracast.method_forecasts.weather_history_progress import history_budget
-from pyracast.plants.layout import layout_filters, with_latest_capacity_id
 from pyracast.plants.models import Plant
 from pyracast.regions.models import RegionStatus
 
@@ -44,17 +43,18 @@ def end_day(
 
 
 @dataclass(frozen=True)
-class FirstHistory:
-    """`regions` wait only for history; `ready` counts the customers' approved plants that wait
-    for nothing. `day` is unknown without a measured pace, and there is none `over_limit`."""
+class HistoryLoading:
+    """`ready` of the `total` approved customers' plants with a weather point have their past days.
+    `day` is unknown without a measured pace, and there is none `over_limit`."""
 
-    regions: frozenset[int] = frozenset()
     ready: int = 0
+    total: int = 0
     day: datetime | None = None
     over_limit: bool = False
 
 
-def first_history(now: datetime) -> FirstHistory:
+def history_loading(now: datetime) -> HistoryLoading | None:
+    """None while nothing is being loaded."""
     current = list(
         current_point_feeds()
         .filter(status__in=(WeatherFeedStatus.ACTIVE, WeatherFeedStatus.COLLECTING))
@@ -70,34 +70,26 @@ def first_history(now: datetime) -> FirstHistory:
     feeds = {
         (row["latitude"], row["longitude"]): row
         for row in current
-        if row["entry_complete_at"] is None and not row["entry_limit_reached"]
+        if not row["entry_limit_reached"]
     }
-    if not feeds:
-        return FirstHistory()
-    plants = list(
-        with_latest_capacity_id(Plant.objects.active(), now)
-        .filter(region__status=RegionStatus.APPROVED, region__tenant__is_internal=False)
-        .annotate(
-            waiting=_truth(Q(pk__in=not_forecast_yet_plants(now).values("pk"))),
-            refused=_truth(layout_filters().refusal),
-        )
-        .values_list("region_id", "region__latitude", "region__longitude", "waiting", "refused")
+    if all(row["entry_complete_at"] for row in feeds.values()):
+        return None
+    points = Plant.objects.active().filter(
+        region__status=RegionStatus.APPROVED, region__tenant__is_internal=False
     )
-    regions, points = set(), {}
-    for region_id, latitude, longitude, is_waiting, is_refused in plants:
+    waited, ready, total = {}, 0, 0
+    for latitude, longitude in points.values_list("region__latitude", "region__longitude"):
         point = coordinate_decimal(latitude), coordinate_decimal(longitude)
-        if is_waiting and not is_refused and point in feeds:
-            regions.add(region_id)
-            points[point] = feeds[point]
-    if not regions:
-        return FirstHistory()
-    ready = sum(not row[3] for row in plants)
-    day, over_limit = _loaded_by(now, list(points.values()), current)
-    return FirstHistory(frozenset(regions), ready, day, over_limit)
-
-
-def _truth(condition: Q) -> ExpressionWrapper[Any]:
-    return ExpressionWrapper(condition, output_field=BooleanField())
+        if row := feeds.get(point):
+            total += 1
+            if row["entry_complete_at"]:
+                ready += 1
+            else:
+                waited[point] = row
+    if not waited:
+        return None
+    day, over_limit = _loaded_by(now, list(waited.values()), current)
+    return HistoryLoading(ready, total, day, over_limit)
 
 
 def _loaded_by(

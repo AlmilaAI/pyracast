@@ -130,7 +130,7 @@ def loaded_runs(latitude: Decimal, longitude: Decimal, count: int) -> None:
     )
 
 
-def test_a_first_forecast_waiting_for_weather_ends_by_itself_and_is_dated_by_its_pace(
+def test_past_days_being_loaded_end_by_themselves_and_are_dated_by_their_pace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     system, plant = make_plant(monkeypatch, mounting_type="tracking")
@@ -140,10 +140,10 @@ def test_a_first_forecast_waiting_for_weather_ends_by_itself_and_is_dated_by_its
 
     young = first_page()
     ends = section(young, "endings-title")
-    assert "0 of 1 plants are ready" in ends
+    assert "Past days are being loaded. Plants ready: 0 of 1." in ends
     assert "The day is not known yet." in ends
-    # It waits for nobody, so it is no problem row.
-    assert "Plants not forecast yet" not in young
+    # A first forecast does not wait for all past days, so a missing one is still named.
+    assert "Plants not forecast yet" in young
 
     type(feed).objects.filter(pk=feed.pk).update(opened_at=NOW - timedelta(hours=10))
     loaded_runs(feed.latitude, feed.longitude, 60)
@@ -163,7 +163,7 @@ def test_a_first_forecast_waiting_for_weather_ends_by_itself_and_is_dated_by_its
     assert "The day is not known yet." in section(first_page(), "endings-title")
 
     Region.objects.filter(pk=system.region.pk).update(latitude=10)
-    assert "Plants not forecast yet" in first_page()
+    assert 'id="endings-title"' not in first_page()
 
 
 def test_past_production_still_to_read_ends_by_itself(monkeypatch: pytest.MonkeyPatch) -> None:

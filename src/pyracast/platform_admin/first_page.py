@@ -1,7 +1,7 @@
 """What the console's first page says: today's customer mail, what only we can do, and what ends
 by itself and about when."""
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -12,7 +12,7 @@ from django.utils.translation import gettext as _
 
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
-from pyracast.method_forecasts.first_history import end_day, first_history
+from pyracast.method_forecasts.history_loading import end_day, history_loading
 from pyracast.notifications.models import (
     PAUSED_DELIVERY_ERRORS,
     NotificationDelivery,
@@ -168,32 +168,20 @@ class Ending:
 
     text: str
     day: datetime | None
-    note: str = ""
     warning: str = ""
 
 
-@dataclass(frozen=True)
-class Loading:
-    # The regions whose first forecast only waits for weather history that is being loaded.
-    regions: frozenset[int]
-    ending: Ending | None
-
-
-def first_forecasts(now: datetime) -> Loading:
-    found = first_history(now)
-    if not found.regions:
-        return Loading(found.regions, None)
-    ready = found.ready
-    return Loading(
-        found.regions,
-        Ending(
-            _("First forecasts are being prepared: %(ready)s of %(total)s plants are ready.")
-            % {"ready": ready, "total": ready + len(found.regions)},
-            found.day,
-            warning=_("This month's weather request limit is too low for the rest; see Settings.")
-            if found.over_limit
-            else "",
-        ),
+def past_days(now: datetime) -> Ending | None:
+    """The past weather of new plants."""
+    if (found := history_loading(now)) is None:
+        return None
+    return Ending(
+        _("Past days are being loaded. Plants ready: %(ready)s of %(total)s.")
+        % {"ready": found.ready, "total": found.total},
+        found.day,
+        warning=_("This month's weather request limit is too low for the rest; see Settings.")
+        if found.over_limit
+        else "",
     )
 
 
@@ -285,7 +273,6 @@ def problems(
     summary: HealthSummary,
     window: Window,
     *,
-    loading: Collection[int],
     our_steps: Mapping[int, str],
     our_missed: bool,
 ) -> HealthSummary:
@@ -303,10 +290,6 @@ def problems(
             shown.append(item)
             continue
         plants = names.get(item.key, [])
-        if item.key == "plants_not_forecast_yet":
-            plants = [row for row in plants if row[2] not in loading]
-            if not plants:
-                continue
         if item.key in MARKET_UNREAD:
             plants = [row for key in MARKET_UNREAD for row in names.get(key, [])]
         shown.append(_named(item, plants))

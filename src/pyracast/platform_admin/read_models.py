@@ -104,8 +104,8 @@ from pyracast.plants.parameters import declaration
 from pyracast.plants.present_version import at_the_morning
 from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.platform_admin.first_page import (
-    first_forecasts,
     mail_today,
+    past_days,
     past_production,
     problems,
 )
@@ -920,7 +920,6 @@ def overview_context() -> dict[str, Any]:
     health = delivery_health(now, broker=read_broker(), window=window)
     waits = waiting(now)
     plant_steps, our_steps, missed, our_missed = _plant_steps(plan_steps, steps)
-    loading = first_forecasts(now)
     past = past_production(now)
     production_lookups = PlantCodeProposal.objects.open().filter(
         active_plant("plant__"), plant__region__tenant__is_internal=False
@@ -930,7 +929,7 @@ def overview_context() -> dict[str, Any]:
     )
     review_verdicts = _pending_record_verdicts(pending_review)
     past_days_left = days_left()
-    endings = [item for item in (loading.ending, past) if item]
+    endings = [item for item in (past_days(now), past) if item]
     reasons = {item.review_url: item for item in _production_attention(production_lookups)}
     plant_steps = [
         replace(step, note=found.reason)
@@ -990,7 +989,6 @@ def overview_context() -> dict[str, Any]:
         "health_summary": problems(
             summarize_health(health),
             window,
-            loading=loading.regions,
             our_steps=our_steps,
             our_missed=our_missed,
         ),
