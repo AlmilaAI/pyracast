@@ -13,6 +13,7 @@ from pyracast.background.admission import try_admission_lock, try_forward_update
 from pyracast.background.claims import left_unclaimed
 from pyracast.background.failures import log_failure
 from pyracast.metering.market_admission import account_free
+from pyracast.metering.market_priority import history_paused
 from pyracast.method_forecasts.background_admission import (
     BackgroundKind,
     CycleAdmission,
@@ -160,7 +161,9 @@ class BackgroundRefill:
         admission = CycleAdmission(timezone.now())
         for resource in tuple(self._supplied):
             try:
-                if resource == Resource.MARKET and not account_free(timezone.now()):
+                if resource == Resource.MARKET and (
+                    not account_free(timezone.now()) or history_paused(timezone.now())
+                ):
                     continue
                 resting = (
                     free_places(timezone.now(), resource) > 0

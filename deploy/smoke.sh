@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-[[ $# == 6 && $6 =~ ^(service|recovery)$ ]] || {
-  echo 'Usage: smoke.sh BACKEND_IMAGE WEB_IMAGE GATEWAY_IMAGE POSTGRES_IMAGE RABBITMQ_IMAGE service|recovery' >&2
+[[ $# == 6 && $6 =~ ^(service|reset|restore)$ ]] || {
+  echo 'Usage: smoke.sh BACKEND_IMAGE WEB_IMAGE GATEWAY_IMAGE POSTGRES_IMAGE RABBITMQ_IMAGE service|reset|restore' >&2
   exit 2
 }
 export BACKEND_IMAGE=$1 WEB_IMAGE=$2 GATEWAY_IMAGE=$3 POSTGRES_IMAGE=$4 RABBITMQ_IMAGE=$5
@@ -632,7 +632,8 @@ PY
 "${compose[@]}" stop -t 30 worker background notifications
 # Each drained and exited by itself; a container stopped by SIGKILL exits with 137.
 for service in dispatcher worker background notifications; do
-  [[ $(docker inspect --format '{{.State.ExitCode}}' "$("${compose[@]}" ps -aq "$service")") == 0 ]]
+  code=$(docker inspect --format '{{.State.ExitCode}}' "$("${compose[@]}" ps -aq "$service")")
+  [[ $code == 0 ]] || { echo "$service exited with $code instead of draining." >&2; exit 1; }
 done
 # A release replaces api and web: what is sent in those seconds waits for them and arrives once.
 imports=$("${compose[@]}" exec -T api python - <<'PY'
@@ -710,15 +711,8 @@ docker rm --force pyracast-smoke-breaking
 ready
 fi
 
-if [[ $part == recovery ]]; then
+if [[ $part == reset || $part == restore ]]; then
 # The smoke substitutes bucket upload, runtime secrets, systemctl, public readiness and Windows locking.
-"${compose[@]}" exec -T api python - <<'PY'
-import django
-django.setup()
-from django.contrib.auth.models import User
-User.objects.create_user(username='reset-smoke', email='reset-smoke@example.com',
-                         password='reset-smoke-sign-in-4c1e9a')
-PY
 cat > "$temporary/reset_tool.py" <<'PY'
 import contextlib
 import importlib.util
@@ -758,6 +752,21 @@ reset_database.load_host = lambda config: reset_database.Host(
 raise SystemExit(reset_database.main([str(temporary / 'host.json'), *sys.argv[3:]]))
 PY
 reset_tool=(uv run --no-project --python 3.15.2 python "$temporary/reset_tool.py" "$root" "$temporary")
+# Leaves the application stopped under the marker and names the archive it took in $object.
+prepare() {
+  "${reset_tool[@]}" prepare | tee "$temporary/prepare.log"
+  object=$(sed -n 's|^  Object:  gs://smoke-backups/||p' "$temporary/prepare.log")
+}
+fi
+# The ways back from a maintenance: abort before the database changes, restore after it.
+if [[ $part == restore ]]; then
+"${compose[@]}" exec -T api python - <<'PY'
+import django
+django.setup()
+from django.contrib.auth.models import User
+User.objects.create_user(username='reset-smoke', email='reset-smoke@example.com',
+                         password='reset-smoke-sign-in-4c1e9a')
+PY
 application_running() {
   "${compose[@]}" ps --services --status running api web dispatcher worker background notifications
 }
@@ -775,8 +784,37 @@ grep -qF '<title>Pyracast maintenance</title>' "$temporary/notice.html"
 "${reset_tool[@]}" abort
 [[ ! -e "$temporary/release-blocked" ]]
 ready
-"${reset_tool[@]}" prepare | tee "$temporary/prepare.log"
-object=$(sed -n 's|^  Object:  gs://smoke-backups/||p' "$temporary/prepare.log")
+# A release that fails after maintenance began leaves the application stopped; restore recovers it.
+# The drop stands for what it broke. The other tables stay, so restore has to replace the database.
+prepare
+"${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -d pyracast \
+  -c 'DROP TABLE auth_user, plants_plant CASCADE'
+"${reset_tool[@]}" restore --confirm "$object"
+[[ ! -e "$temporary/release-blocked" ]]
+ready
+"${compose[@]}" exec -T api python - <<'PY'
+import django
+django.setup()
+from django.contrib.auth.models import User
+from django.db import connection, ProgrammingError
+from pyracast.plants.models import Plant
+assert User.objects.get(username='reset-smoke').check_password('reset-smoke-sign-in-4c1e9a')
+assert Plant.objects.exists()
+with connection.cursor() as cursor:
+    cursor.execute("SELECT count(*) FROM pg_tables WHERE schemaname = 'public' "
+                   "AND tableowner <> 'pyracast_owner'")
+    assert cursor.fetchone() == (0,)
+try:
+    with connection.cursor() as cursor:
+        cursor.execute('CREATE TABLE forbidden_runtime_ddl (id int)')
+except ProgrammingError:
+    pass
+else:
+    raise SystemExit('Runtime role unexpectedly owns DDL permission after the restore')
+PY
+fi
+if [[ $part == reset ]]; then
+prepare
 [[ $object == postgres/*-prereset-*.dump ]]
 cmp "$temporary/bucket/$object" "$temporary/reset/${object##*/}"
 "${reset_tool[@]}" reset --confirm "$object"
@@ -806,34 +844,6 @@ except ProgrammingError:
     pass
 else:
     raise SystemExit('Runtime role unexpectedly owns DDL permission after the reset')
-PY
-# A release that fails after maintenance began leaves the application stopped; restore recovers it.
-"${compose[@]}" stop -t 660 dispatcher
-"${compose[@]}" stop -t 660 worker background notifications
-"${compose[@]}" stop -t 30 web
-"${compose[@]}" stop -t 100 api
-"${reset_tool[@]}" restore --confirm "$object"
-[[ ! -e "$temporary/release-blocked" ]]
-ready
-"${compose[@]}" exec -T api python - <<'PY'
-import django
-django.setup()
-from django.contrib.auth.models import User
-from django.db import connection, ProgrammingError
-from pyracast.plants.models import Plant
-assert User.objects.get(username='reset-smoke').check_password('reset-smoke-sign-in-4c1e9a')
-assert Plant.objects.exists()
-with connection.cursor() as cursor:
-    cursor.execute("SELECT count(*) FROM pg_tables WHERE schemaname = 'public' "
-                   "AND tableowner <> 'pyracast_owner'")
-    assert cursor.fetchone() == (0,)
-try:
-    with connection.cursor() as cursor:
-        cursor.execute('CREATE TABLE forbidden_runtime_ddl (id int)')
-except ProgrammingError:
-    pass
-else:
-    raise SystemExit('Runtime role unexpectedly owns DDL permission after the restore')
 PY
 fi
 
@@ -928,16 +938,18 @@ refused_handshake "${edge[@]}"
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 120 gateway
 ready
 # After a reboot no program is in memory, its file pages count against the container that reads them,
-# and all start at once from a slow disk.
+# and all start at once from a slow disk on the two processors of the smallest server.
 if [[ ${CI:-} == true ]]; then
   "${compose[@]}" stop -t 30
   sync
   sudo sh -c 'echo 3 >/proc/sys/vm/drop_caches'
   disk=$(realpath -e "/sys/dev/block/$(findmnt -rno MAJ:MIN -T /var/lib/docker)")
   if [[ -e $disk/partition ]]; then disk=${disk%/*}; fi
-  printf 'services: {gateway: {blkio_config: {device_read_bps: [{path: /dev/%s, rate: 8mb}]}}}\n' "${disk##*/}" \
-    > "$temporary/slow-disk.yaml"
-  "${compose[@]}" -f "$temporary/slow-disk.yaml" up -d --wait --wait-timeout 180
+  {
+    printf 'x-slow: &slow {device_read_bps: [{path: /dev/%s, rate: 8mb}]}\nservices:\n' "${disk##*/}"
+    "${compose[@]}" config --services | sed 's/.*/  &: {cpuset: "0,1"}/; s/^  gateway: {/&blkio_config: *slow, /'
+  } > "$temporary/slow-start.yaml"
+  "${compose[@]}" -f "$temporary/slow-start.yaml" up -d --wait --wait-timeout 180
   ready
   for container in $("${compose[@]}" ps -q); do
     group=/sys/fs/cgroup$(cut -d: -f3 "/proc/$(docker inspect --format '{{.State.Pid}}' "$container")/cgroup")
@@ -951,6 +963,8 @@ fi
 case $part in
   service)
     echo 'Production containers, TLS routing, exact gateway headers, body, rate and in-flight limits, static assets, Turkish catalogs, session and sign-in API, workspace app shell, database roles and access rules, a queued job taken by the worker, the broker URL refusal, a restored backup, graceful idle shutdown with a clean exit, requests held while api and web are replaced, Authenticated Origin Pulls with an accepted and a rejected authority, and a cold start from a slow disk passed.' ;;
-  recovery)
-    echo 'Database roles, a queued job taken by the worker, the maintenance notice, and database reset, first migration and restore passed.' ;;
+  reset)
+    echo 'Database roles, a queued job taken by the worker, and database reset and first migration passed.' ;;
+  restore)
+    echo 'Database roles, a queued job taken by the worker, the maintenance notice, its abort and database restore passed.' ;;
 esac

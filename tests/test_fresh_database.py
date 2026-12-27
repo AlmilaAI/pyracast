@@ -206,6 +206,7 @@ def test_fresh_build_on_secondary_alias_matches_catalog_and_seeds_without_touchi
                 "lease_token": None,
                 "lease_expires_at": None,
                 "provider_pause_until": None,
+                "history_paused_until": None,
                 "last_call": "",
                 "last_call_status": "",
             }

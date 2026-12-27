@@ -42,6 +42,7 @@ export function PendingPlantSummary({
     const config = useTranslations("PlantConfiguration");
     const plantCode = useTranslations("PlantCode");
     const layout = useTranslations("PlantLayout");
+    const reminders = useTranslations("Reminders");
     const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
@@ -321,7 +322,7 @@ export function PendingPlantSummary({
             {inReview && (
                 <p>
                     {t(canManage ? "inReview" : "inReviewReadonly")}
-                    {!region.reminder && ` ${t("forecastEmailAfterApproval")}`}
+                    {!region.reminder && ` ${reminders("startsWithApproval")}`}
                 </p>
             )}
             {plant.readings_unavailable && (

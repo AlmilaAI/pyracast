@@ -171,8 +171,8 @@ for (const language of ["en", "tr"] as const)
                 page.locator(".pending-plant-summary > p").first(),
             ).toHaveText(
                 tr
-                    ? "Pyracast bilgilerinizi inceliyor; sonucu e-postayla bildireceğiz. Santral onaylanınca tahmin e-postası santrali ekleyen kişiye açılır."
-                    : "Pyracast is reviewing your details; we will email you the result. When the plant is approved, the forecast email is switched on for the person who added it.",
+                    ? "Pyracast bilgilerinizi inceliyor; sonucu e-postayla bildireceğiz. Santral onaylanınca tahmin e-postası, santrali ekleyen kişiye gitmeye başlar."
+                    : "Pyracast is reviewing your details; we will email you the result. Once the plant is approved, the forecast email starts going to the person who added it.",
             );
             await expect(
                 page.getByText(

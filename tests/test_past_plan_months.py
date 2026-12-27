@@ -64,6 +64,7 @@ class Source:
         self.successor_days: set[date] = set()
         self.alter_range: Callable[[list[dict[str, object]]], object] = lambda rows: rows
         self.range_status = 200
+        self.headers: dict[str, str] = {}
         self.before: Callable[[str, date], None] = lambda _route, _day: None
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -89,9 +90,8 @@ class Source:
         assert body["uevcbId"] == UNIT
         return self._plan(body, first, last)
 
-    @staticmethod
-    def _list(items: list[dict[str, object]]) -> httpx.Response:
-        return httpx.Response(200, json={"items": items})
+    def _list(self, items: list[dict[str, object]]) -> httpx.Response:
+        return httpx.Response(200, json={"items": items}, headers=self.headers)
 
     def _plan(self, body: dict[str, object], first: date, last: date) -> httpx.Response:
         rows = [
@@ -375,6 +375,29 @@ def test_live_work_goes_between_two_days(source: Source, mapping: OfficialSchedu
     assert _stored(mapping) == _published(*MONTH[5:])
     deliver_official_schedule(today.get().pk, now=NOW)
     assert _stored(mapping) == _published(*MONTH[5:], TODAY)
+
+
+def test_a_nearly_spent_minute_ends_the_piece_between_two_days(
+    source: Source, mapping: OfficialScheduleMapping
+) -> None:
+    def few_calls_left(route: str, day: date) -> None:
+        if (route, day) == ("uevcb-list-by-power-plant-id", MONTH[5]):
+            source.headers = {
+                "RateLimit-Limit": "60;w=60",
+                "RateLimit-Remaining": "9",
+                "RateLimit-Reset": "30",
+            }
+
+    source.before = few_calls_left
+    _collect(mapping)
+    assert _stored(mapping) == _published(*MONTH[5:])
+    left = mapping.collection_jobs.filter(target_date__in=MONTH[:5])
+    assert set(left.values_list("status", "attempts")) == {("pending", 0)}
+
+    source.headers = {}
+    source.before = lambda _route, _day: None
+    _collect(mapping, NOW + timedelta(minutes=1))
+    assert _stored(mapping) == _published(*MONTH)
 
 
 def test_the_plans_of_a_plant_a_customer_sees_interrupt_a_silent_one(

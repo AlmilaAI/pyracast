@@ -1442,7 +1442,7 @@ test("each partial loss has one named question inside its card and one return ac
         ).toHaveCount(1);
         await expect(record.getByText("Edit outage")).toBeVisible();
         await expect(record.getByText("Cancel this record")).toBeVisible();
-        await expect(record.getByText("End outage")).toHaveCount(0);
+        await expect(record.getByText("Production resumed")).toHaveCount(0);
     }
     await card(page, panel.title)
         .getByText("Still so", { exact: true })
@@ -1476,9 +1476,9 @@ test("each partial loss has one named question inside its card and one return ac
             exact: true,
         }),
     ).toHaveCount(1);
-    await expect(card(page, station.title).getByText("End outage")).toHaveCount(
-        0,
-    );
+    await expect(
+        card(page, station.title).getByText("Production resumed"),
+    ).toHaveCount(0);
     expect(data.writes).toHaveLength(1);
     expect(data.writes[0]!.path).toContain("/outages/51/still-open/");
 });
@@ -1509,7 +1509,13 @@ for (const [effect, open_loss_question] of [
             );
             await page.goto(outages);
             await expect(
-                card(page, panel.title).getByText("End outage"),
+                card(page, panel.title).getByRole("button", {
+                    name:
+                        effect === "plant_stopped"
+                            ? "Production resumed"
+                            : "Back in service",
+                    exact: true,
+                }),
             ).toBeVisible();
             await expect(group(page)).toHaveCount(0);
         },
@@ -2030,7 +2036,7 @@ test("the partial outage card shows one return button inside its question", asyn
     await page.goto(outages);
     const record = card(page, panel.title);
     await expect(record.getByText("Edit outage")).toBeVisible();
-    await expect(record.getByText("End outage")).toHaveCount(0);
+    await expect(record.getByText("Production resumed")).toHaveCount(0);
     await expect(
         record.getByRole("button", { name: "Back in service", exact: true }),
     ).toHaveCount(1);
@@ -3615,8 +3621,13 @@ for (const language of ["en", "tr"] as const)
         await page.goto(forecast);
         const region = group(
             page,
-            language === "en" ? question : "Devam eden kesintiler",
+            language === "en"
+                ? "Outages past their end"
+                : "Süresi dolan kesintiler",
         );
+        await expect(
+            group(page, language === "en" ? question : "Devam eden kesintiler"),
+        ).toHaveCount(0);
         await expect(
             region.getByText(
                 language === "en"
@@ -3691,4 +3702,90 @@ test("a loss with nothing to answer is plain lines above the chart, not a card",
     expect(await left(state)).toBe(
         await left(loss.getByRole("heading").first()),
     );
+});
+
+test("Forecast separates ran_over outages under Outages past their end and keeps an open return form in place when refreshed", async ({
+    page,
+}) => {
+    await site(page, "admin", "en");
+    let refreshedRow = false;
+    let reads = 0;
+    await page.route("**/plants/21/outages/?scope=open_loss", (route) => {
+        reads += 1;
+        return route.fulfill({
+            json: {
+                ...paged([
+                    {
+                        ...panel,
+                        ...stopped,
+                        id: 51,
+                        ...(refreshedRow
+                            ? {
+                                  status: "resolved",
+                                  ends_at: "2026-12-14T06:00:00Z",
+                                  ended_from_production: true,
+                                  open_loss_question: null,
+                                  revision: 2,
+                              }
+                            : {}),
+                    },
+                    {
+                        ...panel,
+                        id: 61,
+                        title: "Station 3",
+                        effect: "stations_out",
+                        available_dc_mw: null,
+                        status: "resolved",
+                        ends_at: "2026-12-13T21:00:00Z",
+                        stations_out: [3],
+                        open_loss_stations_back: [3],
+                        open_loss_question: "ran_over",
+                        open_loss_next_ask_on: null,
+                    },
+                ]),
+                can_propose: false,
+                proposal_unavailable_reason: null,
+            },
+        });
+    });
+    await page.goto(forecast);
+    const ongoing = group(page, question);
+    const ended = group(page, "Outages past their end");
+    await expect(
+        ongoing.getByRole("group", { name: stopped.title, exact: true }),
+    ).toBeVisible();
+    await expect(
+        ongoing.getByRole("group", { name: "Station 3", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+        ended.getByRole("group", { name: "Station 3", exact: true }),
+    ).toBeVisible();
+    await expect(
+        ended.getByRole("group", { name: stopped.title, exact: true }),
+    ).toHaveCount(0);
+
+    const stop = ongoing.getByRole("group", {
+        name: stopped.title,
+        exact: true,
+    });
+    await stop.getByRole("button", { name: "Production resumed" }).click();
+    const time = stop.getByLabel("Day and time production resumed");
+    await time.fill("2026-12-14T09:30");
+
+    refreshedRow = true;
+    const before = reads;
+    await page.clock.setFixedTime(new Date("2026-12-14T12:10:00Z"));
+    await page.evaluate(() =>
+        document.dispatchEvent(
+            new Event("visibilitychange", { bubbles: true }),
+        ),
+    );
+    await expect.poll(() => reads).toBeGreaterThan(before);
+    await expect(
+        ongoing.getByRole("group", { name: stopped.title, exact: true }),
+    ).toBeVisible();
+    await expect(
+        ended.getByRole("group", { name: stopped.title, exact: true }),
+    ).toHaveCount(0);
+    await expect(time).toHaveValue("2026-12-14T09:30");
 });
