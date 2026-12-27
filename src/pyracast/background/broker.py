@@ -6,6 +6,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from django.conf import settings
 from django.core.checks import CheckMessage, Error
 from django.core.exceptions import ImproperlyConfigured
+from dramatiq.broker import Consumer
 from dramatiq.brokers.rabbitmq import RabbitmqBroker
 from dramatiq.common import xq_name
 
@@ -41,13 +42,23 @@ def _bounded(url: str) -> str:
     return urlunsplit(parts._replace(query=urlencode(parameters)))
 
 
+class NoIdleDeclareBroker(RabbitmqBroker):
+    def consume(self, queue_name: str, prefetch: int = 1, timeout: int = 5000) -> Consumer:
+        # The library declares the queue on this thread's publisher connection and reads from
+        # another; nothing serves the first one's heartbeats, so RabbitMQ would drop it.
+        try:
+            return super().consume(queue_name, prefetch, timeout)
+        finally:
+            del self.connection
+
+
 def make_broker() -> RabbitmqBroker:
     configured = broker_url()
     if not configured:
         raise ImproperlyConfigured(MISSING_URL)
     # Semicolons separate failover nodes.
     urls = ";".join(_bounded(url) for url in configured.split(";"))
-    return RabbitmqBroker(url=urls, confirm_delivery=True)
+    return NoIdleDeclareBroker(url=urls, confirm_delivery=True)
 
 
 @dataclass(frozen=True)
