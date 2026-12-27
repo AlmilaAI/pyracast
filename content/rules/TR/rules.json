@@ -347,7 +347,7 @@
                 "value": 750,
                 "unit": "clockMinutes",
                 "appliesTo": "GÖP teklif bildirimi",
-                "validFrom": "2026-10-18",
+                "validFrom": "2016-10-30",
                 "source": "epiasDayAheadProcess",
                 "article": "süreç adımları",
                 "also": [
@@ -423,7 +423,7 @@
                 "value": 1020,
                 "unit": "clockMinutes",
                 "appliesTo": "Uzlaştırmaya esas ikili anlaşma bildirimi",
-                "validFrom": "2026-10-18",
+                "validFrom": "2016-10-30",
                 "source": "epiasBilateral",
                 "article": "bildirim süresi",
                 "also": [
