@@ -76,6 +76,7 @@ from pyracast.metering.models import (
     PlantCodeProposal,
     ProposalResolution,
     ScheduleDiscoveryJob,
+    SystemDirection,
 )
 from pyracast.metering.official_schedule_models import (
     OfficialScheduleBasis,
@@ -502,6 +503,12 @@ def _market_price(_patch: pytest.MonkeyPatch) -> MarketPrice:
 
 def _market_price_feed(_patch: pytest.MonkeyPatch) -> MarketPriceFeed:
     return MarketPriceFeed.objects.create(series="day_ahead", available_at=NOW)
+
+
+def _system_direction(_patch: pytest.MonkeyPatch) -> SystemDirection:
+    return SystemDirection.objects.create(
+        starts_at=NOW, publication=1, direction="short", first_seen_at=NOW
+    )
 
 
 def _directory_refresh(_patch: pytest.MonkeyPatch) -> DirectoryRefresh:
@@ -1099,6 +1106,7 @@ STORED_VOCABULARIES = (
     StoredVocabulary(DirectoryRefresh, "last_error", _directory_refresh, published=False),
     StoredVocabulary(MarketPrice, "series", _market_price, published=False),
     StoredVocabulary(MarketPriceFeed, "series", _market_price_feed, published=False),
+    StoredVocabulary(SystemDirection, "direction", _system_direction, published=False),
     StoredVocabulary(PlantCodeProposal, "outcome", _plant_code_proposal, published=False),
     StoredVocabulary(PlantCodeProposal, "origin", _plant_code_proposal, published=False),
     StoredVocabulary(PlantCodeProposal, "agreed_origin", _plant_code_proposal, published=False),

@@ -320,7 +320,7 @@ PRESENTATION: Mapping[str, Presentation] = {
         gettext_lazy("Interrupted shared meter collection"), RECOVERS, MARKET, "action"
     ),
     "missing_market_prices": Presentation(
-        gettext_lazy("Missing day-ahead prices"),
+        gettext_lazy("Missing market prices"),
         gettext_lazy(
             "A day's final prices are missing. It is tried again by itself; check the market "
             "account."
