@@ -1,1 +1,1 @@
-export { default } from "./instruments/kgup/instrument";
+export { default, kgupParts } from "./instruments/kgup/instrument";

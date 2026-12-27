@@ -23,8 +23,5 @@ export const instrumentRules: Readonly<
         ...kupstCalculatorRuleIds,
         ...Object.values(gateRuleIds),
         "market.dayAheadMaxDelay",
-        "dbp.reportWindow",
-        "dbp.plantThreshold",
-        "dbp.portfolioThreshold",
     ],
 };

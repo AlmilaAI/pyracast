@@ -246,91 +246,26 @@
     border-radius: 50%;
     background: var(--forest);
 }
-.rail .handle {
+.railRange + .handle {
     transform: translateX(calc(var(--at) * 1cqw - 50%));
 }
-.rail .railRange {
+.range.railRange {
+    z-index: 2;
     inset-inline: calc(-1 * var(--space-4-8));
     width: calc(100% + 2 * var(--space-4-8));
 }
-.rail .railRange:focus-visible {
+.range.railRange:focus-visible {
     opacity: 0;
 }
 .railRange::-webkit-slider-thumb {
     width: calc(2 * var(--space-4-8));
-    height: 44px;
+    height: var(--grip, 44px);
     appearance: none;
 }
 .railRange::-moz-range-thumb {
     width: calc(2 * var(--space-4-8));
-    height: 44px;
+    height: var(--grip, 44px);
     border: 0;
-}
-
-.track {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 58px;
-}
-.gates {
-    grid-column: 1;
-    position: relative;
-    display: grid;
-    gap: var(--space-2);
-    padding-block: var(--space-2);
-    container-type: inline-size;
-}
-.gate {
-    position: relative;
-    display: flex;
-    align-items: center;
-    height: 44px;
-    overflow: hidden;
-    padding-left: var(--space-3);
-}
-.gate > i {
-    position: absolute;
-    inset: 0;
-    border-right: 4px solid var(--forest);
-    background: var(--teal-65);
-    transform: translateX(calc((var(--at) - 100) * 1cqw));
-}
-.gate[data-open="true"] > i {
-    background: var(--green-139);
-}
-.gate span {
-    position: relative;
-    white-space: nowrap;
-    font-size: min(0.95rem, 4.4vw);
-}
-.now {
-    position: absolute;
-    inset-block: 0;
-    left: 0;
-    border-left: 3px solid var(--forest);
-    transform: translateX(calc(var(--at) * 1cqw - 50%));
-}
-@container (width < 14rem) {
-    .gate span {
-        margin-left: calc(-1 * var(--space-2));
-        font-size: min(0.8rem, 4vw);
-    }
-}
-.delivery {
-    grid-area: 2 / 2;
-    display: grid;
-    place-content: center;
-    margin-block: var(--space-2);
-    text-align: center;
-    font-size: min(1rem, 5vw);
-    font-weight: 700;
-    line-height: 1.2;
-    color: var(--white);
-    background: var(--accent);
-}
-.track .lane {
-    font-size: min(0.82rem, 4.1vw);
-    grid-column: 1;
-    container-type: inline-size;
 }
 
 .inlineField,
