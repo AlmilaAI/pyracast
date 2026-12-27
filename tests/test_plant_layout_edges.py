@@ -794,7 +794,7 @@ def test_not_forecast_yet_reasons_plausibility_and_method_export_limit_guard(
         configuration=served_plant.current_configuration,
         facts=served_facts,
         capacity=current_capacity(served_plant.pk),
-        version="open-blend-v4",
+        version="open-blend-v7",
         slot_at=NOW,
         reference_at=NOW,
         target_date=NOW.date(),

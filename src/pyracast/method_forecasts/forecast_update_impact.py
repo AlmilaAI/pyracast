@@ -26,7 +26,6 @@ from .forecast_update_scope import (
     effective_layouts_series,
     eligible_live_issues,
     merge_time_spans,
-    reads_inverter_ac,
     recorded_meter_window_end,
     value_on_day,
 )
@@ -232,7 +231,6 @@ def incident_forecast_impact(  # noqa: C901
             "target_date",
             "reference_at",
             "slot_at",
-            "version",
             "facts__history_from",
         )
         .order_by("target_date", "reference_at", "slot_at", "pk")
@@ -247,13 +245,12 @@ def incident_forecast_impact(  # noqa: C901
     ahead: ChangeAhead | None = None
     for day in distinct_days:
         day_start, day_end = local_day_bounds(day, zone)
-        by_ac = reads_inverter_ac(row for row in issues if row.target_date == day)
         try:
             before_facts = call_facts(
-                before_rows, before_incidents, zone, basis, day, day, inverter_ac=by_ac
+                before_rows, before_incidents, zone, basis, day, day, inverter_ac=True
             )
             after_facts = call_facts(
-                cap_rows, after_incidents, zone, basis, day, day, inverter_ac=by_ac
+                cap_rows, after_incidents, zone, basis, day, day, inverter_ac=True
             )
             in_service_differs = value_on_day(before_facts, day) != value_on_day(after_facts, day)
         except ValueError:
@@ -295,7 +292,6 @@ def incident_forecast_impact(  # noqa: C901
             recorded_meter_window_end(rep.reference_at, inputs_map, call_days, zone),
         )
         try:
-            ac = reads_inverter_ac(call_issues)
             before_facts = call_facts(
                 before_rows,
                 before_incidents,
@@ -303,7 +299,7 @@ def incident_forecast_impact(  # noqa: C901
                 basis,
                 rep.facts.history_from,
                 max(call_days),
-                inverter_ac=ac,
+                inverter_ac=True,
             )
             after_facts = call_facts(
                 cap_rows,
@@ -312,7 +308,7 @@ def incident_forecast_impact(  # noqa: C901
                 basis,
                 rep.facts.history_from,
                 max(call_days),
-                inverter_ac=ac,
+                inverter_ac=True,
             )
         except ValueError:
             continue

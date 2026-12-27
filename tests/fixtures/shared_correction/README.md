@@ -1,7 +1,6 @@
 # Shared correction fixture
 
-`laboratory.npz` holds what the code that fitted `src/pyracast/shared_correction/open_blend_v5_shared.npz` gives for
-invented rows. No number comes from a real plant.
+`laboratory.npz` invented rows. No number comes from a real plant.
 
 | Array | Contents |
 | --- | --- |

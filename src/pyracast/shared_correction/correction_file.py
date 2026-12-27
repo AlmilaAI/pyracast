@@ -2,7 +2,6 @@ import io
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from functools import cache
 from hashlib import sha256
 from importlib.resources import files
 from typing import Any
@@ -13,8 +12,6 @@ import numpy.typing as npt
 from pyracast.forecast_method.contract import BoolArray, FloatArray
 
 # One version keeps one file for good: a new fit is a new file under a new version.
-FILE_NAME = "open_blend_v5_shared.npz"
-FILE_SHA256 = "109384b73474fdb9c1ee3171d8f8b78c7eb3ca32b5b67eea461b31c301621afe"
 FORMAT = "pyracast-shared-correction/1"
 _KINDS = {
     "root": np.int32,
@@ -173,8 +170,3 @@ def packaged_content(name: str) -> bytes:
 
 def packaged_correction(name: str, expected_sha256: str) -> SharedCorrection:
     return read_correction(packaged_content(name), expected_sha256)
-
-
-@cache
-def shared_correction() -> SharedCorrection:
-    return packaged_correction(FILE_NAME, FILE_SHA256)

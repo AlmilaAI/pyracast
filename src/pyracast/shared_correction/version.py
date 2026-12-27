@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from statistics import fmean
@@ -13,19 +13,14 @@ from pyracast.forecast_method.contract import (
     FloatArray,
     HourForecast,
     HourSource,
-    MethodOutput,
 )
 from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecast_method.open_blend import issue_day
 
 from .base_record import BaseRecord
-from .correction_file import SharedCorrection, shared_correction
 from .hourly_inputs import mostly_tracking, part_of_day, usual_miss
 from .repaired_base import PAST_DAYS, BaseDay, RepairedBase
 
-OPEN_BLEND_V5 = "open-blend-v5"
-OPEN_BLEND_V5_SHARED = "open-blend-v5-shared"
-LONG_RECORD = "long"
 _RECENT_MISS_DAYS = 14
 _MOST_METER_SHARE = 1.05
 _MOST_CLEAR_SHARE = 3.0
@@ -176,49 +171,8 @@ def with_misses(day: DayForecast, miss_mw: FloatArray, record: BaseRecord) -> Da
     return replace(day, hours=hours, diagnostics=diagnostics)
 
 
-def _corrected_day(
-    correction: SharedCorrection,
-    record: BaseRecord,
-    weather: Mapping[str, FloatArray],
-    base: DayForecast,
-) -> DayForecast:
-    world = record.world
-    day = world.days.index(base.day)
-    known = cast(NewBaseDiagnostics, base.diagnostics)
-    if base.status != "issued" or known.record_days < correction.models[LONG_RECORD].record_days:
-        return base
-
-    base_mw = np.array([hour.power_mw for hour in base.hours], np.float64)
-    inputs = plant_inputs(record, weather, day, base_mw)
-    share = correction.share(LONG_RECORD, inputs)
-    named = replace(base, diagnostics=replace(known, model=LONG_RECORD))
-    return with_misses(named, share * world.cap_mw[world.day_index == day], record)
-
-
 def record_days(record: BaseRecord) -> dict[date, int]:
     """Counted days of the plant's own record behind each target day."""
     return {
         day: record.base.record_days(record.world.days.index(day)) for day in record.target_days
     }
-
-
-def open_blend_v5(record: BaseRecord, days: Sequence[date] | None = None) -> MethodOutput:
-    """Similar hours of the whole record and of its last 30 counted days, weighed alike. A
-    recorded partial outage lowers the power cap to the inverter AC left in service. `days` are
-    some of the record's target days, all by default."""
-    asked = record.target_days if days is None else days
-    return MethodOutput(OPEN_BLEND_V5, tuple(base_forecast(record, day) for day in asked))
-
-
-def open_blend_v5_shared(record: BaseRecord, days: Sequence[date] | None = None) -> MethodOutput:
-    """`open-blend-v5`, corrected by what other solar plants show where the plant's own record
-    is long enough."""
-    correction = shared_correction()
-    weather = record.weather_inputs
-    return MethodOutput(
-        OPEN_BLEND_V5_SHARED,
-        tuple(
-            _corrected_day(correction, record, weather, base_forecast(record, day))
-            for day in (record.target_days if days is None else days)
-        ),
-    )

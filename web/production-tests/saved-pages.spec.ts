@@ -59,7 +59,7 @@ const forecastDay = (date: string) => {
         stale_reason: null,
         unavailable_reason: null,
         issue: {
-            version: "open-blend-v2",
+            version: "open-blend-v7",
             slot_at: `${previous}T02:45:00+03:00`,
             issued_at: `${previous}T03:00:00+03:00`,
         },

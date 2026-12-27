@@ -627,7 +627,7 @@ def test_quarters_keep_to_the_inverter_ac_that_an_outage_leaves(
             plant_facts,
             Row(1, HISTORY_FROM, 55.0, 92.0),
             configuration,
-            "open-blend-v5",
+            "open-blend-v7",
             start,
             start,
             label=start,

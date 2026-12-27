@@ -9,35 +9,17 @@ import numpy as np
 import pytest
 
 from pyracast.shared_correction import correction_file
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS, OPEN_BLEND_V7, centre_trees
 from pyracast.shared_correction.correction_file import (
-    FILE_NAME,
-    FILE_SHA256,
     DamagedCorrectionFileError,
     SharedCorrection,
     read_correction,
-    shared_correction,
 )
-from tests.support.shared_correction import LABORATORY
 
-SHIPPED = files("pyracast.shared_correction").joinpath(FILE_NAME)
+FIT = CENTRE_VERSIONS[OPEN_BLEND_V7].fits[-1]
+SHIPPED = files("pyracast.shared_correction").joinpath(FIT.trees)
 
 type Arrays = dict[str, Any]
-
-
-def laboratory_rows(correction: SharedCorrection) -> tuple[dict[str, Any], Any]:
-    with np.load(LABORATORY, allow_pickle=False) as fixture:
-        names = [rule.name for rule in correction.inputs]
-        return dict(zip(names, fixture["rows"].T, strict=True)), fixture["lightgbm"]
-
-
-def test_the_shipped_file_gives_what_lightgbm_gives() -> None:
-    correction = shared_correction()
-    inputs, expected = laboratory_rows(correction)
-
-    share = correction.share("long", inputs)
-
-    assert np.abs(expected).max() > correction.bound == 0.2
-    np.testing.assert_allclose(share, np.clip(expected, -0.2, 0.2), rtol=0, atol=1e-9)
 
 
 @pytest.mark.parametrize(
@@ -58,11 +40,11 @@ def test_the_shipped_file_gives_what_lightgbm_gives() -> None:
 def test_an_hour_outside_what_the_trees_have_seen_gets_no_correction(
     name: str, value: float, *, speaks: bool
 ) -> None:
-    correction = shared_correction()
-    inputs, _ = laboratory_rows(correction)
+    correction = centre_trees(FIT)
+    inputs = {rule.name: np.full(10, (rule.low + rule.high) / 2) for rule in correction.inputs}
     inputs[name] = np.where(np.arange(len(inputs[name])) == 7, value, inputs[name])
 
-    share = correction.share("long", inputs)
+    share = correction.share(next(iter(correction.models)), inputs)
 
     assert np.isfinite(share[7]) == speaks
     assert np.isfinite(np.delete(share, 7)).all()
@@ -76,12 +58,12 @@ def test_the_file_is_read_once_a_process(monkeypatch: pytest.MonkeyPatch) -> Non
         return read_correction(content, expected)
 
     monkeypatch.setattr(correction_file, "read_correction", counted)
-    shared_correction.cache_clear()
+    centre_trees.cache_clear()
 
-    first, second = shared_correction(), shared_correction()
+    first, second = centre_trees(FIT), centre_trees(FIT)
 
     assert first is second
-    assert reads == [FILE_SHA256]
+    assert reads == [FIT.trees_sha256]
 
 
 def test_a_file_with_one_byte_changed_is_refused() -> None:
@@ -89,7 +71,7 @@ def test_a_file_with_one_byte_changed_is_refused() -> None:
     content[len(content) // 2] ^= 1
 
     with pytest.raises(DamagedCorrectionFileError, match="another fingerprint"):
-        read_correction(bytes(content), FILE_SHA256)
+        read_correction(bytes(content), FIT.trees_sha256)
 
 
 def _set(name: str, index: int, value: float) -> Callable[[Arrays], None]:

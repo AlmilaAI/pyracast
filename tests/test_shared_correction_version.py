@@ -22,17 +22,17 @@ from pyracast.forecast_method.contract import (
     Site,
 )
 from pyracast.forecast_method.levels import fit_levels
-from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER, open_blend_v4
+from pyracast.forecast_method.method import OPEN_BLEND_V2_TRACKER
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
-from pyracast.shared_correction.correction_file import SharedCorrection
+from pyracast.shared_correction.centre_light import CentreWeather
+from pyracast.shared_correction.centre_version import OPEN_BLEND_V7, centre_forecast
 from pyracast.shared_correction.hourly_inputs import weather_inputs
 from pyracast.shared_correction.level_fits import LevelFits
 from pyracast.shared_correction.repaired_base import _span
 from pyracast.shared_correction.version import (
     NewBaseDiagnostics,
     _own_misses,
-    open_blend_v5,
-    open_blend_v5_shared,
+    base_forecast,
 )
 from tests.support.open_blend import with_layouts
 from tests.support.shared_correction import (
@@ -59,11 +59,20 @@ ROOF = PanelArray(1.0, FixedMount(20, 180), -0.0035, 29, 0)
 
 
 def new_base(inputs: MethodInput, out: Sequence[InverterAcInService] = ()) -> MethodOutput:
-    return open_blend_v5(BaseRecord(inputs, out))
+    record = BaseRecord(inputs, out)
+    return MethodOutput(OPEN_BLEND_V7, tuple(base_forecast(record, d) for d in record.target_days))
 
 
 def corrected(inputs: MethodInput, out: Sequence[InverterAcInService] = ()) -> MethodOutput:
-    return open_blend_v5_shared(BaseRecord(inputs, out))
+    record = BaseRecord(inputs, out)
+    centre = CentreWeather({}, {}, {})
+    return MethodOutput(
+        OPEN_BLEND_V7,
+        tuple(
+            centre_forecast(OPEN_BLEND_V7, record, centre, d, needs_a_run=False)
+            for d in record.target_days
+        ),
+    )
 
 
 def mw(*days: DayForecast) -> FloatArray:
@@ -88,15 +97,14 @@ def laboratory(name: str) -> FloatArray:
 
 @pytest.fixture
 def share_of_a_tenth(monkeypatch: pytest.MonkeyPatch) -> dict[str, FloatArray]:
-    """The trees answer a tenth of AC in every hour; what they were asked is kept."""
+    """The correction gives a tenth of AC in every hour; what they were asked is kept."""
     asked: dict[str, FloatArray] = {}
 
-    def share(_: SharedCorrection, model: str, inputs: dict[str, FloatArray]) -> FloatArray:
-        assert model == "long"
+    def share(_fit: object, _base: object, inputs: dict[str, FloatArray], *_: object) -> FloatArray:
         asked.update(inputs)
         return np.full(len(inputs["kb"]), 0.1)
 
-    monkeypatch.setattr(SharedCorrection, "share", share)
+    monkeypatch.setattr("pyracast.shared_correction.centre_version._misses", share)
     return asked
 
 
@@ -106,7 +114,6 @@ def test_the_new_base_equals_the_laboratory_hour_by_hour(name: str) -> None:
 
     result = new_base(case.inputs, case.inverter_ac)
 
-    assert result.version == "open-blend-v5"
     assert {day.status for day in result.days} == {"issued"}
     np.testing.assert_allclose(mw(*result.days), laboratory(f"{name}_mw"), rtol=0, atol=1e-9)
     for day in result.days:
@@ -138,7 +145,7 @@ def test_the_recent_run_rests_on_the_last_thirty_counted_days(
     )
 
 
-@pytest.mark.parametrize("version", [open_blend_v4, new_base, corrected])
+@pytest.mark.parametrize("version", [new_base, corrected])
 def test_german_run_without_the_hours_of_night_gives_the_same_forecast(
     version: Callable[[MethodInput], MethodOutput], share_of_a_tenth: dict[str, FloatArray]
 ) -> None:
@@ -327,22 +334,6 @@ def test_a_later_reading_leaves_a_past_day_alone() -> None:
     assert (before.past_mw[later] != after.past_mw[later]).any()
 
 
-@pytest.mark.parametrize("name", CORRECTED_CASES)
-def test_the_corrected_forecast_equals_the_laboratory_hour_by_hour(name: str) -> None:
-    case = CORRECTED_CASES[name]()
-
-    result = corrected(case.inputs, case.inverter_ac)
-
-    assert result.version == "open-blend-v5-shared"
-    expected = laboratory(f"{name}_corrected_mw")
-    np.testing.assert_allclose(mw(*result.days), expected, rtol=0, atol=1e-9)
-    for day, base in zip(result.days, new_base(case.inputs, case.inverter_ac).days, strict=True):
-        kept = (mw(day) == mw(base)) & daylight(day)
-        assert diagnostics(day).model == "long"
-        assert diagnostics(day).uncorrected_hours == np.count_nonzero(kept) > 0
-        assert np.count_nonzero(daylight(day) & ~kept) >= 6
-
-
 @pytest.mark.parametrize(("target", "hours"), [(date(2026, 10, 25), 25), (date(2026, 3, 29), 23)])
 def test_days_of_23_and_25_hours_are_corrected(target: date, hours: int) -> None:
     inputs = BASE_CASES[f"hours_{hours}"]().inputs
@@ -452,7 +443,7 @@ def test_inverter_ac_is_ordered_by_instant_when_the_clock_goes_back() -> None:
     assert lowered.tolist() == [datetime(2026, 10, 25)]
 
 
-def test_days_counted_with_changing_weather_models_do_not_start_the_correction() -> None:
+def test_the_second_best_model_sets_the_count_with_changing_weather_models() -> None:
     """One model on all 60 days and two others in turn: the recent run has its days, the second
     model only half of them."""
     in_turn = (Member.GFS, Member.IFS025)
@@ -464,7 +455,7 @@ def test_days_counted_with_changing_weather_models_do_not_start_the_correction()
         ),
     )
 
-    (day,) = corrected(inputs).days
+    (day,) = new_base(inputs).days
 
     assert diagnostics(day).record_days == 30
     assert diagnostics(day).recent_from == TARGETS[0] - 31 * DAY
@@ -472,11 +463,11 @@ def test_days_counted_with_changing_weather_models_do_not_start_the_correction()
 
 
 @pytest.mark.parametrize(
-    ("whole_days", "scarce_members", "model"),
-    [(59, 0, None), (60, 0, "long"), (60, 2, "long"), (60, 3, None)],
+    ("whole_days", "scarce_members"),
+    [(59, 0), (60, 0), (60, 2), (60, 3)],
 )
-def test_the_correction_needs_sixty_counted_days_of_the_second_best_weather_model(
-    whole_days: int, scarce_members: int, model: str | None
+def test_two_hours_do_not_count_towards_the_record_of_a_weather_model(
+    whole_days: int, scarce_members: int
 ) -> None:
     """The 60 days count up to two days before the target; two hours a day do not count."""
     inputs = invented_plant(TARGETS[:1], 70)
@@ -494,16 +485,11 @@ def test_the_correction_needs_sixty_counted_days_of_the_second_best_weather_mode
     )
     inputs = without_runs(inputs, lambda run: run.member in scarce and run.day == last)
 
-    (day,), (base,) = corrected(inputs).days, new_base(inputs).days
-
-    counted = whole_days - (scarce_members == 3)
-    assert (diagnostics(day).model, diagnostics(day).record_days) == (model, counted)
-    assert (day == base) == (model is None)
-    assert (day.hours == base.hours) == (model is None)
-    assert (diagnostics(day).uncorrected_hours > 0) == (model is not None)
+    (day,) = new_base(inputs).days
+    assert diagnostics(day).record_days == whole_days - (scarce_members == 3)
 
 
-def test_only_a_day_v4_refuses_for_its_models_or_levels_is_refused() -> None:
+def test_only_a_day_without_two_models_or_levels_is_refused() -> None:
     first, second = TARGETS[:2]
     young = without_runs(
         invented_plant((first, second), 20),
@@ -511,17 +497,15 @@ def test_only_a_day_v4_refuses_for_its_models_or_levels_is_refused() -> None:
     )
     younger = invented_plant((first,), 6)
 
-    for version in (new_base, corrected):
-        issued, alone = version(young).days
-        (without_level,) = version(younger).days
+    issued, alone = new_base(young).days
+    (without_level,) = new_base(younger).days
 
-        assert (issued.status, len(issued.hours)) == ("issued", 24)
-        assert open_blend_v4(young).days[0].status == "short_analog_history"
-        assert (alone.status, alone.hours) == ("too_few_members", ())
-        assert (without_level.status, without_level.hours) == ("short_meter_history", ())
-        assert diagnostics(without_level).record_days == 6
-        assert diagnostics(without_level).member_meter_counts
-        assert diagnostics(without_level).mean_level is None
+    assert (issued.status, len(issued.hours)) == ("issued", 24)
+    assert (alone.status, alone.hours) == ("too_few_members", ())
+    assert (without_level.status, without_level.hours) == ("short_meter_history", ())
+    assert diagnostics(without_level).record_days == 6
+    assert diagnostics(without_level).member_meter_counts
+    assert diagnostics(without_level).mean_level is None
 
 
 def test_a_refused_day_still_names_its_lowest_cap() -> None:

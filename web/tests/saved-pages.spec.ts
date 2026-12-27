@@ -260,7 +260,7 @@ for (const language of ["en", "tr"] as const) {
     }
 }
 
-for (const extra of [{}, { version: "open-blend-v2" }]) {
+for (const extra of [{}, { version: "open-blend-v7" }]) {
     test(`a saved forecast shows its issue time with ${"version" in extra ? "an extra field" : "only the issue times"}`, async () => {
         const date = "2026-11-11";
         const day = forecastDay(date, {
@@ -290,7 +290,7 @@ for (const readOn of ["2026-11-11", null]) {
                 forecastDay("2026-11-03"),
                 forecastDay("2026-11-04"),
                 forecastDay(last, {
-                    issue: { ...forecastIssue, version: "open-blend-v2" },
+                    issue: { ...forecastIssue, version: "open-blend-v7" },
                 }),
                 forecastDay(outside),
             ],

@@ -35,7 +35,7 @@ from tests.support.notifications import LOCAL_MAIL, SLOT, prepare_without_wait
 if TYPE_CHECKING:
     from _typeshed import SizedBuffer
 
-METHOD = ForecastSeries.OPEN_BLEND_V2
+METHOD = ForecastSeries.OPEN_BLEND_V7
 TODAY = SLOT.date()
 TOMORROW = TODAY + timedelta(days=1)
 HOUR = timedelta(hours=1)

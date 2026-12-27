@@ -187,7 +187,7 @@ def test_the_text_prints_each_group_with_its_plan_subset_and_marks_unpaired_days
         read_at=READ_AT,
         decision_rule="12:00 Europe/Istanbul on the day before",
         arms={
-            "a": ReplayArm("open-blend-v2", None),
+            "a": ReplayArm("open-blend-v7", None),
             "b": ReplayArm("candidate", READ_AT - timedelta(hours=2)),
         },
         days=tuple(days),

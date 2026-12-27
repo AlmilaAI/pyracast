@@ -24,6 +24,7 @@ from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import forecast_update_reconcile as reconcile_mod
 from pyracast.method_forecasts import forecast_update_runtime as runtime_mod
 from pyracast.method_forecasts import issue as issue_mod
+from pyracast.method_forecasts.calculation import Calculation
 from pyracast.method_forecasts.forecast_update_impact import incident_impact_for_write
 from pyracast.method_forecasts.forecast_update_reconcile import (
     overdue_forecast_update_region_ids,
@@ -35,6 +36,7 @@ from pyracast.method_forecasts.forecast_update_scope import (
     PlantAssessment,
     assess_plant_calls,
 )
+from pyracast.method_forecasts.inputs import Prepared
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.plants.models import (
     ForecastUpdateState,
@@ -381,8 +383,10 @@ def test_morning_publication_runs_concurrently_during_update_fit_and_sweep_asses
 
     fit_released: list[bool] = []
 
-    def paused_forecast(version: str, inputs: MethodInput) -> MethodOutput:
-        result = real_forecast(version, inputs)
+    def paused_forecast(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        result = real_forecast(calculation, prepared, asked)
         if threading.current_thread() is update_thread:
             fit_entered.set()
             fit_released.append(release_fit.wait(timeout=10))

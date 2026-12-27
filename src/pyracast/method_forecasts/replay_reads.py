@@ -4,7 +4,6 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
-from pyracast.forecast_method.method import choose_version
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.capacity import Row, capacity_rows, covering, history_start, latest_capacity
@@ -21,6 +20,8 @@ from pyracast.plants.models import (
     PlantCapacity,
     PlantMethodFacts,
 )
+from pyracast.plants.present_version import PRESENT_VERSION
+from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from pyracast.stored_data import DamagedStoredDataError, decoding
 
 from .as_issued_reads import (
@@ -60,7 +61,7 @@ from .replay_scores import (
     pair_day,
     unpaired,
 )
-from .replay_versions import replay_forecast, replayable_versions, uncorrected_hours
+from .replay_versions import replay_forecast, uncorrected_hours
 from .retrospective import day_ahead_slot, first_morning_at, latest_facts
 from .retrospective_runtime import PastConfiguration, past_configuration, past_weather_site
 
@@ -321,7 +322,7 @@ def _unreadable_day(
 
 def _recorded_day(span: _Span, day: date, counted: MethodIssue) -> _ReplayedDay:
     row = span.recorded[counted.pk]
-    if row.version not in replayable_versions():
+    if row.version not in CENTRE_VERSIONS:
         return _unreadable_day(span, day, counted, row, UnknownVersionError.__name__)
     row.facts.plant = span.plant
     try:
@@ -354,7 +355,7 @@ def _stand_in_arm(
     span: _Span,
     site: WeatherSite,
     day: date,
-    version: str | None,
+    version: str,
     *,
     capacity_known_at: datetime,
     outages_known_at: datetime,
@@ -383,8 +384,7 @@ def _stand_in_arm(
                 outages_known_at,
             )
             return failed, None
-    selected = choose_version(prepared.inputs.plant.layouts_by_date) if version is None else version
-    output = run_arm(selected, prepared, site, day)
+    output = run_arm(version, prepared, site, day)
     arm = _from_output(output, day, site.capacity, capacity_known_at, outages_known_at)
     return arm, prepared
 
@@ -397,7 +397,7 @@ def _stand_in_b(
         if prepared is None:
             return _b_not_run(span, a)
         output = run_arm(
-            _arm_b_version(span, choose_version(prepared.inputs.plant.layouts_by_date)),
+            _arm_b_version(span, PRESENT_VERSION),
             prepared,
             site,
             day,
@@ -414,7 +414,7 @@ def _stand_in_b(
         span,
         changed,
         day,
-        span.arms.candidate,
+        _arm_b_version(span, PRESENT_VERSION),
         capacity_known_at=known_at,
         outages_known_at=known_at,
         prepared=prepared if capacity.pk == site.capacity.pk else None,
@@ -446,7 +446,7 @@ def _stand_in_day(span: _Span, day: date) -> _ReplayedDay:
         span.plant, facts, capacity, slot, Mode.PAID, chosen.configuration.measurement_basis
     )
     a, prepared = _stand_in_arm(
-        span, site, day, None, capacity_known_at=span.now, outages_known_at=slot
+        span, site, day, PRESENT_VERSION, capacity_known_at=span.now, outages_known_at=slot
     )
     b = _stand_in_b(span, site, day, slot, a, prepared)
     runs = {} if prepared is None else prepared.target_runs[day.isoformat()]
@@ -479,7 +479,7 @@ def _arm_a_version_set(
 ) -> set[str]:
     versions = set(recorded_versions)
     if recorded_count < total_days:
-        versions.add(choose_version(()))
+        versions.add(PRESENT_VERSION)
     return versions
 
 

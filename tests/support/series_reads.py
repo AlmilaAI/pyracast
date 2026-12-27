@@ -54,7 +54,7 @@ from tests.support.retrospective import held_run
 
 TODAY = NOW.date()
 HOUR = timedelta(hours=1)
-METHOD = ForecastSeries.OPEN_BLEND_V2
+METHOD = ForecastSeries.OPEN_BLEND_V7
 MEMBERS = [member.value for member in Member]
 # Every issued day of these reads caps exports at 76 MW, as its issued payloads do.
 ROWS = (Row(1, HISTORY_FROM, 76, 92), Row(2, date(2026, 11, 30), 76, 100))
@@ -306,7 +306,11 @@ class SeriesReads:
                 "meter_snapshot_ids": [],
                 "as_of": declared_at.isoformat(),
             },
-            diagnostics={"members": MEMBERS, "test_internal": "private"},
+            diagnostics={
+                "members": MEMBERS,
+                "test_internal": "private",
+                "method": {"record_days": 30},
+            },
             **({"stages": stages} if stages is not None else {}),
         )
 
@@ -369,7 +373,11 @@ class SeriesReads:
                 "as_of": issued_at.isoformat(),
                 "meter_known_by": slot.isoformat(),
             },
-            diagnostics={"members": MEMBERS, "test_internal": "private"},
+            diagnostics={
+                "members": MEMBERS,
+                "test_internal": "private",
+                "method": {"record_days": 30},
+            },
         )
 
     def _payloads(

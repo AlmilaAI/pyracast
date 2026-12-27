@@ -22,6 +22,7 @@ from pyracast.forecast_method.contract import (
     MemberRun,
     MeterHour,
     MethodInput,
+    MethodOutput,
     PanelArray,
     PlantFacts,
     Site,
@@ -292,4 +293,15 @@ def fixed_weather_inputs(
         tuple(runs),
         tuple(history),
         tuple(meter),
+    )
+
+
+def base_output(inputs: MethodInput) -> MethodOutput:
+    from pyracast.shared_correction.base_record import BaseRecord
+    from pyracast.shared_correction.centre_version import OPEN_BLEND_V7
+    from pyracast.shared_correction.version import base_forecast
+
+    record = BaseRecord(inputs)
+    return MethodOutput(
+        OPEN_BLEND_V7, tuple(base_forecast(record, day) for day in inputs.target_days)
     )

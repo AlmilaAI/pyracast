@@ -17,10 +17,8 @@ from django.test import Client
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 
-from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.db import read_snapshot
 from pyracast.forecast_method.contract import DayForecast, FloatArray, Site
-from pyracast.incidents.operations import save_incident
 from pyracast.method_forecasts import calculation, gate, inputs, issue
 from pyracast.method_forecasts.calculation import Calculation
 from pyracast.method_forecasts.centre_weather import read_source, sources_of
@@ -83,11 +81,9 @@ from tests.support.weather_roads import centre_keeps
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-NEW, BEFORE, SHARED, BASE = (
+NEW, BEFORE = (
     "open-blend-v7",
     "open-blend-v6",
-    "open-blend-v5-shared",
-    "open-blend-v5",
 )
 DECEMBER_FIT, SERVED_FIT = CENTRE_VERSIONS[NEW].fits
 OWN_BASE = Calculation(NEW, corrected=False)
@@ -406,39 +402,6 @@ def test_fewer_panels_than_the_version_learnt_update_the_days_ahead_with_its_bas
         assert 0 < sum(step["power_mw"] for step in steps) < sum(_powers(row))
 
 
-def test_an_outage_that_makes_the_record_short_takes_its_correction_away(
-    owner: User, plant: Plant, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    with monkeypatch.context() as before:
-        issue_only_by(before, SHARED)
-        run_morning_schedule(plant, monkeypatch)
-    rows = list(MethodIssue.objects.filter(target_date__gt=TODAY))
-    assert {row.version for row in rows} == {SHARED}
-    stop = save_incident(
-        WorkspaceMember(owner),
-        plant.region.tenant_id,
-        plant.region_id,
-        plant.pk,
-        kind="grid",
-        title="Grid stopped",
-        notes="",
-        starts_at=REFERENCE - 9 * DAY,
-        ends_at=REFERENCE - 5 * DAY,
-        effect="plant_stopped",
-        stations_out=[],
-        available_dc_mw=None,
-    )
-
-    again = updated(rows, rows[0].capacity, (stop.revisions.get().pk,))
-
-    for row in rows:
-        payloads, method = again[row.pk].values["payloads"], again[row.pk].diagnostics["method"]
-        assert isinstance(payloads, dict)
-        assert payloads["60"]["model_version"] == BASE
-        assert isinstance(method, dict)
-        assert method["record_days"] < issue.LONG_RECORD_DAYS
-
-
 @pytest.mark.parametrize("unknown", ["version", "fit"])
 def test_fewer_panels_update_a_day_of_a_later_release_with_what_this_one_knows(
     owner: User,
@@ -578,7 +541,7 @@ def test_runs_of_weathernext_change_nothing_for_the_version_before(
 ) -> None:
     _keep_tomorrow(ensemble_run, evening_run, cloud_run)
     with monkeypatch.context() as before:
-        issue_only_by(before, SHARED)
+        issue_only_by(before, BEFORE)
         run_morning_schedule(plant, monkeypatch)
     row = _tomorrow(plant)
     call = recorded_call(row)
@@ -673,10 +636,10 @@ def test_an_issue_without_runs_is_compared_on_what_had_come_by_then(
 ) -> None:
     _keep_tomorrow(evening_run)
     with monkeypatch.context() as before:
-        issue_only_by(before, SHARED)
+        issue_only_by(before, BEFORE)
         run_morning_schedule(plant, monkeypatch)
     row = _tomorrow(plant)
-    assert row.version == SHARED
+    assert row.version == BEFORE
     _keep_tomorrow(morning_run)
     prepared = prepare_recorded_issue(row)
 

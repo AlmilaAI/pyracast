@@ -31,7 +31,6 @@ from pyracast.plants.capacity import (
 from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.issued_forecasts import issue_at_current_location
 from pyracast.plants.models import (
-    WHOLE_CAP_SERIES,
     ForecastUpdateCallScope,
     ForecastUpdateLane,
     ForecastUpdateRefusalReason,
@@ -303,11 +302,6 @@ def effective_layouts_series(rows: Sequence[Row]) -> LayoutSeries:
     return tuple(built)
 
 
-def reads_inverter_ac(issues: Iterable[MethodIssue]) -> bool:
-    """Whether a version among them lowers its power cap to the inverter AC left in service."""
-    return any(row.version not in WHOLE_CAP_SERIES for row in issues)
-
-
 def effective_facts_series(
     rows: Sequence[Row],
     incidents: Sequence[IncidentEvidence],
@@ -365,10 +359,6 @@ def call_facts(
     )
     active = tuple(row for row in incidents if _overlaps(row, start, end))
     return effective_facts_series(bounded, active, zone, basis, inverter_ac=inverter_ac)
-
-
-def _without_inverter_ac(facts: EffectiveSeries) -> EffectiveSeries:
-    return tuple((day, value[:2]) for day, value in facts)
 
 
 def value_on_day[T](series: Sequence[tuple[date, T]], day: date) -> T | None:
@@ -550,9 +540,7 @@ def _day_fingerprints(
             zone=zone,
             measurement_basis=measurement_basis,
             layouts_series=layouts_series,
-            facts_series=facts_series
-            if reads_inverter_ac((row,))
-            else _without_inverter_ac(facts_series),
+            facts_series=facts_series,
         )
         for row in call_issues
     }
@@ -756,7 +744,6 @@ def _capacity_introducing_time(
     last_target_day: date,
     zone: str,
     measurement_basis: str,
-    inverter_ac: bool,
     cutoff: datetime,
     cap_history_cache: dict[int, list[PlantCapacity]],
     cap_rows_cache: dict[int, tuple[Row, ...]],
@@ -785,7 +772,7 @@ def _capacity_introducing_time(
                 measurement_basis,
                 call_first,
                 last_target_day,
-                inverter_ac=inverter_ac,
+                inverter_ac=True,
             )
         except ValueError:
             # An earlier list may not hold the stations or panels of an outage recorded after it.
@@ -832,7 +819,6 @@ def _target_due_since(
     call_target_end: datetime,
     zone: str,
     measurement_basis: str,
-    inverter_ac: bool,
     cap_history_cache: dict[int, list[PlantCapacity]],
     cap_rows_cache: dict[int, tuple[Row, ...]],
     layouts_cache: dict[int, LayoutSeries],
@@ -848,7 +834,6 @@ def _target_due_since(
         last_target_day=last_target_day,
         zone=zone,
         measurement_basis=measurement_basis,
-        inverter_ac=inverter_ac,
         cutoff=cutoff,
         cap_history_cache=cap_history_cache,
         cap_rows_cache=cap_rows_cache,
@@ -954,7 +939,6 @@ def change_introducing_time(
         call_target_end=target_end,
         zone=zone,
         measurement_basis=configuration.measurement_basis,
-        inverter_ac=reads_inverter_ac((issue,)),
         cap_history_cache={},
         cap_rows_cache={},
         layouts_cache={},
@@ -1107,7 +1091,6 @@ def _evaluate_call(
     revisions_by_pk: Mapping[int, IncidentRevision],
 ) -> tuple[DueCall | None, RefusedCall | None, str | None]:
     rep = call_issues[0]
-    inverter_ac = reads_inverter_ac(call_issues)
     try:
         validated_calls = _validate_call_evidence(call_issues)
         target_days = _recorded_target_days(call_issues)
@@ -1129,7 +1112,7 @@ def _evaluate_call(
             measurement_basis,
             rep.facts.history_from,
             max(row.target_date for row in call_issues),
-            inverter_ac=inverter_ac,
+            inverter_ac=True,
         )
         malformed_ref = _safe_refused_call(
             key,
@@ -1163,7 +1146,7 @@ def _evaluate_call(
         measurement_basis,
         rep.facts.history_from,
         max(target_days),
-        inverter_ac=inverter_ac,
+        inverter_ac=True,
     )
 
     if rep.capacity_id not in cap_rows_cache:
@@ -1312,7 +1295,7 @@ def _evaluate_call(
         measurement_basis,
         call_first,
         max(target_days),
-        inverter_ac=inverter_ac,
+        inverter_ac=True,
     )
     as_issued_fp = call_fingerprint(
         key,
@@ -1340,7 +1323,7 @@ def _evaluate_call(
             measurement_basis,
             call_first,
             max(target_days),
-            inverter_ac=inverter_ac,
+            inverter_ac=True,
         )
     )
 
@@ -1407,7 +1390,7 @@ def _evaluate_call(
                 measurement_basis,
                 call_first,
                 max(target_days),
-                inverter_ac=inverter_ac,
+                inverter_ac=True,
             ),
             current_facts,
             first_day=call_first,
@@ -1443,7 +1426,6 @@ def _evaluate_call(
         call_target_end=call_target_end,
         zone=zone,
         measurement_basis=measurement_basis,
-        inverter_ac=inverter_ac,
         cap_history_cache=cap_history_cache,
         cap_rows_cache=cap_rows_cache,
         layouts_cache=layouts_cache,

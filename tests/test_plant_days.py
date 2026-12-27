@@ -1476,11 +1476,11 @@ def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
         "complete": True,
         "energy_mwh": total_energy,
         "daylight": daylight,
-        "provenance": {"series": ForecastSeries.OPEN_BLEND_V2.value},
+        "provenance": {"series": ForecastSeries.OPEN_BLEND_V7.value},
         "limit_mw": 100.0,
         "factor": 1.0,
         "configuration": {},
-        "model_version": ForecastSeries.OPEN_BLEND_V2.value,
+        "model_version": ForecastSeries.OPEN_BLEND_V7.value,
         "quality_flags": [],
     }
     slot_at = start - timedelta(hours=3)
@@ -1494,7 +1494,7 @@ def test_quarter_clock_change_days_agree_across_forecast_days_and_workbook(
         reference_at=slot_at,
         issued_at=slot_at,
         cutoff_at=start + timedelta(hours=16),
-        version=ForecastSeries.OPEN_BLEND_V2,
+        version=ForecastSeries.OPEN_BLEND_V7,
         mode="paid",
         status="issued",
         origin=MethodIssueOrigin.LIVE,

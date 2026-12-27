@@ -9,9 +9,8 @@ from django.utils import timezone
 
 from pyracast.background.failures import log_failure
 from pyracast.db import limited_savepoint
-from pyracast.forecast_method import method
 from pyracast.forecast_method.blend import MIN_MEMBERS
-from pyracast.forecast_method.contract import DayForecast, MethodInput, MethodOutput, PlantFacts
+from pyracast.forecast_method.contract import DayForecast, MethodOutput, PlantFacts
 from pyracast.forecast_method.levels import (
     METER_LAG_DAYS,
     MIN_DAY_HOURS,
@@ -25,7 +24,6 @@ from pyracast.plants.models import (
     CORRECTION,
     FAILED_VERSIONS,
     RESERVE_FOR,
-    WHOLE_CAP_SERIES,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueStatus,
@@ -42,12 +40,8 @@ from pyracast.shared_correction.centre_version import (
 )
 from pyracast.shared_correction.old_readings import old_readings
 from pyracast.shared_correction.version import (
-    OPEN_BLEND_V5,
-    OPEN_BLEND_V5_SHARED,
     NewBaseDiagnostics,
     base_forecast,
-    open_blend_v5,
-    open_blend_v5_shared,
     record_days,
 )
 from pyracast.solar import daylight_window, forecast_cutoff
@@ -61,7 +55,6 @@ from .payloads import day_diagnostics, figures
 logger = logging.getLogger(__name__)
 
 
-VERSIONS = (*method.VERSIONS, OPEN_BLEND_V5, OPEN_BLEND_V5_SHARED, *CENTRE_VERSIONS)
 HISTORY_THRESHOLDS = HistoryThresholds(
     METER_LAG_DAYS,
     MIN_DAY_HOURS,
@@ -69,8 +62,6 @@ HISTORY_THRESHOLDS = HistoryThresholds(
     MIN_METER_HOURS,
     MIN_MEMBERS,
 )
-# The correction of `open-blend-v5-shared` was measured on longer records alone.
-LONG_RECORD_DAYS = 180
 
 
 def calculations_in_turn(present: str) -> tuple[Calculation, ...]:
@@ -94,26 +85,13 @@ class UnknownVersionError(ValueError):
 
 def can_compute(version: str, inputs: Mapping[str, Any]) -> bool:
     """False where only a later release holds the version or the recorded fit."""
-    return version in VERSIONS and recorded_calculation(version, inputs).is_known
+    return version in CENTRE_VERSIONS and recorded_calculation(version, inputs).is_known
 
 
 def served_after(calculation: Calculation) -> tuple[Calculation, ...]:
     """All for a version that is not served."""
     served = calculation.unpinned
     return SERVED[SERVED.index(served) + 1 :] if served in SERVED else SERVED
-
-
-def version_on_record(version: str, day: date, prepared: Prepared) -> str:
-    """Of a stored day: the version itself, unless the record is now too short for its
-    correction."""
-    if version != OPEN_BLEND_V5_SHARED:
-        return version
-    counted = record_days(prepared.record).get(day, 0)
-    return version if counted >= LONG_RECORD_DAYS else OPEN_BLEND_V5
-
-
-def forecast(version: str, inputs: MethodInput) -> MethodOutput:
-    return method.forecast(version, inputs)
 
 
 def _refused_above_level(day: DayForecast) -> ComputedDay:
@@ -131,7 +109,7 @@ def refused_by_level(output: MethodOutput) -> tuple[ComputedDay, ...]:
     return tuple(map(_refused_above_level, output.days))
 
 
-def _of_the_centres(calculation: Calculation, prepared: Prepared, day: date) -> DayForecast:
+def _forecast_day(calculation: Calculation, prepared: Prepared, day: date) -> DayForecast:
     if not calculation.corrected:
         return base_forecast(prepared.record, day)
     version = calculation.version
@@ -162,24 +140,19 @@ def at_the_age_of_the_readings(
     return replace(calculation, old_readings=old)
 
 
+def forecast(calculation: Calculation, prepared: Prepared, days: tuple[date, ...]) -> MethodOutput:
+    return MethodOutput(
+        calculation.version, tuple(_forecast_day(calculation, prepared, day) for day in days)
+    )
+
+
 def compute(
     calculation: Calculation, prepared: Prepared, days: tuple[date, ...]
 ) -> tuple[ComputedDay, ...]:
-    """`days` are some of the target days of `prepared`."""
-    version = calculation.version
-    if version == OPEN_BLEND_V5:
-        output = open_blend_v5(prepared.record, days)
-    elif version == OPEN_BLEND_V5_SHARED:
-        output = open_blend_v5_shared(prepared.record, days)
-    elif version in CENTRE_VERSIONS:
-        output = MethodOutput(
-            version, tuple(_of_the_centres(calculation, prepared, day) for day in days)
-        )
-    elif version not in VERSIONS:
-        raise UnknownVersionError(version)
-    else:
-        output = forecast(version, _inputs_of(prepared.inputs, days))
-    return refused_by_level(checked_output(output, version, days))
+    if calculation.version not in CENTRE_VERSIONS:
+        raise UnknownVersionError(calculation.version)
+    output = forecast(calculation, prepared, days)
+    return refused_by_level(checked_output(output, calculation.version, days))
 
 
 def site_cutoff(day: date, plant: PlantFacts) -> datetime:
@@ -295,14 +268,6 @@ def history_refusal_rows(
     ]
 
 
-def _inputs_of(inputs: MethodInput, days: tuple[date, ...]) -> MethodInput:
-    if days == inputs.target_days:
-        return inputs
-    return replace(
-        inputs, target_days=days, runs=tuple(run for run in inputs.runs if run.day in days)
-    )
-
-
 def recorded_inputs(
     prepared: Prepared, day: date, calculation: Calculation | None = None
 ) -> dict[str, object]:
@@ -315,7 +280,7 @@ def recorded_inputs(
     recorded["weather_arrived_at"] = prepared.weather_arrival(
         day, calculation.version if calculation and calculation.corrected else None
     )
-    if calculation is None or calculation.version not in CENTRE_VERSIONS:
+    if calculation is None:
         return recorded
     if calculation.corrected:
         recorded["centre_runs"] = prepared.centre_pins(day, calculation.version)
@@ -375,7 +340,7 @@ def recorded_day_payloads(
         site.slot,
         issued_at,
         label=label,
-        inverter_ac=() if version in WHOLE_CAP_SERIES else prepared.inverter_ac,
+        inverter_ac=prepared.inverter_ac,
     )
 
 

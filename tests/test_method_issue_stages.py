@@ -1,7 +1,6 @@
 import json
-from collections.abc import Mapping
-from dataclasses import asdict
-from datetime import timedelta
+from dataclasses import asdict, replace
+from datetime import date, timedelta
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -10,20 +9,13 @@ from django.core import mail
 from django.db import IntegrityError, transaction
 
 from pyracast.accounts.authorization import Member as WorkspaceMember
-from pyracast.forecast_method import open_blend
-from pyracast.forecast_method.analog import AnalogDay
 from pyracast.forecast_method.contract import (
-    BoolArray,
-    ChainMatrices,
-    FloatArray,
     Member,
-    MethodInput,
     MethodOutput,
-    Site,
 )
-from pyracast.forecast_method.method import forecast as method_forecast
-from pyracast.forecast_method.open_blend import World
 from pyracast.method_forecasts import issue
+from pyracast.method_forecasts.calculation import Calculation
+from pyracast.method_forecasts.inputs import Prepared
 from pyracast.method_forecasts.runtime import deliver_method_issue
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
@@ -44,10 +36,9 @@ from tests.support.morning import (
     morning_version,
 )
 from tests.support.morning import morning as morning
-from tests.support.open_blend import fixed_weather_inputs
 
 if TYPE_CHECKING:
-    from pyracast.forecast_method.contract import DayStages
+    pass
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -125,7 +116,7 @@ def test_a_failed_issue_cannot_store_a_stage_record(morning: Morning) -> None:
             configuration_id=morning.plant.current_configuration_id,
             facts=morning.facts,
             capacity=capacity_of(morning.plant),
-            version="open-blend-v2",
+            version="open-blend-v7",
             slot_at=REFERENCE,
             reference_at=REFERENCE,
             issued_at=REFERENCE,
@@ -158,18 +149,10 @@ def _issue_and_send(morning: Morning) -> tuple[list[tuple[object, ...]], tuple[s
 def test_an_unrecorded_day_keeps_its_forecast_and_email(
     fixed_stop_token: None, morning: Morning, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    capture = open_blend._stages
-
-    def forecast(version: str, inputs: MethodInput) -> MethodOutput:
-        synthetic = fixed_weather_inputs(
-            inputs.target_days, 77, Site(39, 35, 1000), inputs.plant.timezone
-        )
-        return method_forecast(version, synthetic)
-
-    morning.monkeypatch.setattr(issue, "forecast", forecast)
     from pyracast.method_forecasts.gate import gate_run
     from tests.support.morning import collect_point, hold_run
 
+    morning_version(morning)
     morning.hold_previous()
     for member in Member:
         hold_run(member, gate_run(member, REFERENCE), REFERENCE)
@@ -181,19 +164,23 @@ def test_an_unrecorded_day_keeps_its_forecast_and_email(
         transaction.set_rollback(True)
     mail.outbox.clear()
 
-    def miss_tomorrow(
-        world: World,
-        chains: Mapping[Member, ChainMatrices],
-        used: tuple[Member, ...],
-        target: BoolArray,
-        hard: FloatArray,
-        analog: AnalogDay,
-    ) -> DayStages:
-        if world.days[int(world.day_index[target][0])] == TOMORROW:
-            raise ArithmeticError("Stage capture failed")
-        return capture(world, chains, used, target, hard, analog)
+    forecast = issue.forecast
 
-    morning.monkeypatch.setattr(open_blend, "_stages", miss_tomorrow)
+    def miss_tomorrow(
+        calculation: Calculation, prepared: Prepared, days: tuple[date, ...]
+    ) -> MethodOutput:
+        output = forecast(calculation, prepared, days)
+        return replace(
+            output,
+            days=tuple(
+                replace(day, stages=None, stages_error=ArithmeticError("Stage capture failed"))
+                if day.day == TOMORROW
+                else day
+                for day in output.days
+            ),
+        )
+
+    morning.monkeypatch.setattr(issue, "forecast", miss_tomorrow)
     rows, message = _issue_and_send(morning)
 
     assert rows == expected_rows

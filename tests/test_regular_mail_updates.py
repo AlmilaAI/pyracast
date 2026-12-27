@@ -32,7 +32,6 @@ from pyracast.incidents.operations import finish_incident, save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.mail.errors import DeliveryUncertainError, MailFailure, NotSentError
 from pyracast.method_forecasts import forecast_update_scope
-from pyracast.method_forecasts import issue as method_issue
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
@@ -83,6 +82,7 @@ from tests.support.forecast_replay import (
     HOUR,
     rewrite,
     short_record_method,
+    use_reserve,
     without_reconcile_time_budget,
 )
 from tests.support.invariants import stored_again
@@ -548,7 +548,11 @@ def test_the_first_mail_waits_for_a_correction_that_can_end_the_provisional_stat
 ) -> None:
     rp, _ = seed_replay_mail_plant(monkeypatch, settings, label="mail-wait-provisional")
     for row in MethodIssue.objects.filter(plant=rp.plant):
-        rewrite(row, version="open-blend-v5", diagnostics={"method": {"record_days": 13}})
+        rewrite(
+            row,
+            version="open-blend-v6",
+            diagnostics={**row.diagnostics, "method": {"record_days": 13}},
+        )
     slot_at = datetime.combine(LIVE_SLOT.date(), time(9, 40), ISTANBUL).astimezone(UTC)
     rp.outage(
         local_day_bounds(LIVE_SLOT.date(), ZONE)[0],
@@ -564,7 +568,7 @@ def test_the_first_mail_waits_for_a_correction_that_can_end_the_provisional_stat
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     assert (delivery.status, delivery.attempts) == (NotificationDeliveryStatus.PENDING, 0)
 
-    monkeypatch.setattr(method_issue, "open_blend_v5", short_record_method([], record_days))
+    use_reserve(monkeypatch, short_record_method([], record_days))
     corrected_at = slot_at + timedelta(minutes=1)
     rp.at(corrected_at)
     reconcile_forecast_updates(corrected_at)

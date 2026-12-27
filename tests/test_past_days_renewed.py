@@ -46,6 +46,7 @@ from tests.support.method_issues import (
     capacity_of,
     count_stations,
     fake_version,
+    issue_only_by,
     present_version,
 )
 from tests.support.morning import DAY as STEP
@@ -63,12 +64,11 @@ from tests.support.past_days import (
 )
 from tests.support.past_days import site as site
 from tests.support.retrospective import TIMES, held_issue
-from tests.support.series_reads import METHOD, SeriesReads, local_day
+from tests.support.series_reads import SeriesReads, local_day
 from tests.support.series_reads import series_reads_fixture as series_reads_fixture
 
 pytestmark = pytest.mark.django_db(transaction=True)
-OLDER = ForecastSeries.OPEN_BLEND_V3
-OLDEST = ForecastSeries.OPEN_BLEND_V2
+OLDER = ForecastSeries.OPEN_BLEND_V6
 RESERVE = {"reserve_for": VERSION}
 MORNING = time(8, 40)
 
@@ -96,7 +96,7 @@ def live(
     )
 
 
-def calculated(site: Morning, day: date, version: str = OLDEST) -> MethodIssue:
+def calculated(site: Morning, day: date, version: str = OLDER) -> MethodIssue:
     return held_issue(
         site.facts,
         day=day,
@@ -198,7 +198,7 @@ def test_a_press_leaves_one_forecast_a_day_and_the_mails_as_they_were(ready: Mor
     last, middle, first = QUALIFYING
     calculated(ready, first)
     early = live(ready, middle, days_before=2)
-    old = live(ready, middle, version=OLDEST)
+    old = live(ready, middle, version=OLDER)
     version = updated(ready, old)
     reserve = live(ready, last, diagnostics=RESERVE)
     coming = live(ready, last + STEP, version=VERSION)
@@ -343,7 +343,7 @@ def test_only_a_press_takes_an_outdated_estimate_whose_day_lacks_data(ready: Mor
     fake_version(ready.monkeypatch, status="missing_hours")
     assert planned_days(ready) == [LAST]
     assert deliver(ready) == [(LAST, "not_computed", "missing_hours")]
-    assert forecasts(ready, LAST) == [(OLDEST, "retrospective")]
+    assert forecasts(ready, LAST) == [(OLDER, "retrospective")]
     assert finish(press(ready, LAST)) == [("not_computed", "missing_hours")]
     assert forecasts(ready, LAST) == []
 
@@ -365,10 +365,11 @@ def test_older_days_wait_for_the_press_and_later_ones_renew_themselves(ready: Mo
 
 @pytest.mark.parametrize("later", [ForecastSeries.OPEN_BLEND_V7, "of-a-later-release"])
 def test_days_of_a_version_turned_back_from_wait_for_the_press(ready: Morning, later: str) -> None:
+    issue_only_by(ready.monkeypatch, OLDER)
     last, middle, first = QUALIFYING
-    live(ready, first, version=VERSION)
+    live(ready, first, version=OLDER)
     live(ready, middle, version=later)
-    live(ready, last, version=VERSION)
+    live(ready, last, version=OLDER)
     live(ready, last, version=later, later=HOUR)
     plans_nothing(ready)
     assert forecasts(ready, middle) == [(later, "live")]
@@ -377,8 +378,8 @@ def test_days_of_a_version_turned_back_from_wait_for_the_press(ready: Morning, l
         ("replaced", ""),
         ("already_there", ""),
     ]
-    assert forecasts(ready, middle) == [(VERSION, "retrospective")]
-    assert forecasts(ready, last) == [(VERSION, "live")]
+    assert forecasts(ready, middle) == [(OLDER, "retrospective")]
+    assert forecasts(ready, last) == [(OLDER, "live")]
 
 
 @pytest.mark.parametrize("shown_before", [True, False])
@@ -560,7 +561,7 @@ def test_a_calculation_of_another_version_is_never_stored(
 
     def by_another(*args: Any) -> retrospective_runtime.RetrospectiveResult:
         result = compute(*args)
-        result.rows[0].version = OLDEST
+        result.rows[0].version = OLDER
         return result
 
     ready.monkeypatch.setattr(retrospective_runtime, "compute_retrospective", by_another)
@@ -610,9 +611,11 @@ def test_a_day_shows_a_figure_before_during_and_after_its_renewal(
     read.meter(-3)
     held = local_day(-3)
     slot = datetime.combine(held - STEP, time(7, 40), ZoneInfo("Europe/Istanbul"))
-    old = read.issue(-3, slot_at=slot, issued_at=slot, power_mw=10)
-    holding = shown(read, -3)
-    present_version(monkeypatch, VERSION)
+    with monkeypatch.context() as earlier:
+        earlier.setattr("tests.support.series_reads.METHOD", OLDER)
+        present_version(earlier, OLDER)
+        old = read.issue(-3, slot_at=slot, issued_at=slot, power_mw=10)
+        holding = shown(read, -3)
     assert shown(read, -3) == holding == (False, holding[1], True)
     read.retrospective(-3, MORNING, power_mw=20)
     renewed = shown(read, -3)
@@ -621,7 +624,6 @@ def test_a_day_shows_a_figure_before_during_and_after_its_renewal(
     assert renewed[2]
     old.delete()
     assert shown(read, -3) == renewed
-    present_version(monkeypatch, METHOD)
     read.issue(-3, slot_at=slot, issued_at=slot, power_mw=10)
     assert shown(read, -3) == holding
 

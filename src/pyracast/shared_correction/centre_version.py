@@ -281,7 +281,7 @@ def centre_forecast(
     needs_a_run: bool = True,
     old_readings: OldReadings | None = None,
 ) -> DayForecast:
-    """The base of `open-blend-v5` with the weather centres' runs beside the weather models, and
+    """The base with the weather centres' runs beside the weather models, and
     the mean of what decision trees and a net, learnt from other solar plants, make of it. The day
     chooses the fit by default. With old readings it leans to the same forecast at the level of
     the year, unless that one is withheld."""

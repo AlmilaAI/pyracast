@@ -19,6 +19,8 @@ from pyracast.hosted_weather.models import HostedRun
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import meter_digest
+from pyracast.method_forecasts.calculation import Calculation
+from pyracast.method_forecasts.inputs import Prepared
 from pyracast.plants.models import PlantConfiguration, ProductionObservation
 from pyracast.solar import daylight_window
 from pyracast.update_clock import window_checks
@@ -39,7 +41,7 @@ from tests.support.method_issues import (
 from tests.support.morning import hold_run, weather
 
 if TYPE_CHECKING:
-    from pyracast.forecast_method.contract import DayStatus, MethodInput, MethodOutput
+    from pyracast.forecast_method.contract import DayStatus, MethodOutput
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -753,8 +755,10 @@ def test_an_invalid_method_result_becomes_a_failure_for_every_target_day(
     weather_transport(monkeypatch)
     monkeypatch.setattr(timezone, "now", lambda: SLOT)
 
-    def broken(version: str, inputs: MethodInput) -> MethodOutput:
-        output = original(version, inputs)
+    def broken(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        output = original(calculation, prepared, asked)
         if kind == "wrong_version":
             return replace(output, version="wrong")
         return replace(

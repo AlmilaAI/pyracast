@@ -67,7 +67,7 @@ from tests.support.notifications import LOCAL_MAIL, member_set
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-NEW, USUAL = "open-blend-v7", "open-blend-v4"
+NEW = "open-blend-v7"
 SEND = datetime(2026, 12, 10, 6, 0, tzinfo=UTC)
 type Site = tuple[User, User, Plant]
 type Seed = Callable[..., Site]
@@ -148,7 +148,7 @@ def test_six_counted_days_ask_for_the_seventh(
 def test_a_version_served_alone_gives_a_past_day_what_it_gave_live(
     seeded: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    issue_only_by(monkeypatch, USUAL)
+    issue_only_by(monkeypatch, NEW)
     _, _, plant = seeded(181)
     run_morning_schedule(plant, monkeypatch)
     compared = (
@@ -163,7 +163,7 @@ def test_a_version_served_alone_gives_a_past_day_what_it_gave_live(
     )
 
     rows = _issued(plant)
-    assert [row.version for row in rows] == [USUAL] * 3
+    assert [row.version for row in rows] == [NEW] * 3
     for row in rows:
         assert row.configuration is not None
         prepared = prepare_recorded_issue(row)

@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import date, timedelta
 from threading import Barrier, Event
 from uuid import uuid4
 
@@ -10,6 +10,8 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
 from pyracast.forecast_method.contract import Member as WeatherMember
+from pyracast.method_forecasts.calculation import Calculation
+from pyracast.method_forecasts.inputs import Prepared
 from tests.support.concurrency import behind_open_transaction
 from tests.support.late_morning import LATE
 from tests.support.method_issues import (
@@ -18,6 +20,7 @@ from tests.support.method_issues import (
 from tests.support.method_issues import (
     enroll,
     fake_version,
+    for_days,
     neutral_plant,
     pending_slot,
     recorded_access,
@@ -139,13 +142,10 @@ def test_postgresql_refuses_updates_to_facts_issues_and_checks(
             )
 
 
-@pytest.mark.parametrize(
-    "cause", ["missing", "future", "unenrolled", "unqualified", "trashed", "empty_registry"]
-)
+@pytest.mark.parametrize("cause", ["missing", "future", "unenrolled", "unqualified", "trashed"])
 def test_a_delivery_without_eligible_work_claims_no_attempt(
     monkeypatch: pytest.MonkeyPatch, cause: str
 ) -> None:
-    from pyracast.method_forecasts import issue
     from pyracast.method_forecasts.runtime import deliver_method_issue
     from pyracast.plants.models import MethodIssue
     from pyracast.trash import trash_region
@@ -161,8 +161,6 @@ def test_a_delivery_without_eligible_work_claims_no_attempt(
         system.region.save(update_fields=("timezone",))
     if cause == "trashed":
         trash_region(Member(system.member), system.tenant.pk, system.region.pk)
-    if cause == "empty_registry":
-        monkeypatch.setattr(issue, "VERSIONS", {})
     deliver_method_issue(job.pk + 1 if cause == "missing" else job.pk)
     job.refresh_from_db()
     expected = (
@@ -262,9 +260,12 @@ def test_an_outage_saved_under_the_plant_lock_as_the_claim_starts_is_read_by_bot
     fake = issue.forecast
     received: list[MethodInput] = []
 
-    def forecast(version: str, inputs: MethodInput) -> MethodOutput:
+    def forecast(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         received.append(inputs)
-        return fake(version, inputs)
+        return fake(calculation, prepared, asked)
 
     morning.monkeypatch.setattr(issue, "forecast", forecast)
     morning.cycle(REFERENCE + TICK, deliver=False)

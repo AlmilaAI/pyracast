@@ -19,7 +19,7 @@ from tests.support.trash_operations import sibling_plant
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
-METHOD = ForecastSeries.OPEN_BLEND_V2
+METHOD = ForecastSeries.OPEN_BLEND_V7
 
 
 def test_issue_options_and_pick_loading_use_a_statement_each(

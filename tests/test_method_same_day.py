@@ -5,17 +5,18 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from pyracast.background.deadlines import LEASE
-from pyracast.forecast_method.contract import MethodInput, MethodOutput
+from pyracast.forecast_method.contract import MethodOutput
 from pyracast.hosted_weather.models import MorningOpportunity
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import issue, runtime
+from pyracast.method_forecasts.calculation import Calculation
 from pyracast.method_forecasts.inputs import Prepared, WeatherSite, prepare
 from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.notifications.preparation import compose
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.solar import forecast_cutoff
 from tests.support.late_morning import LATE, LOCAL_MIDNIGHT, reminder
-from tests.support.method_issues import fake_version
+from tests.support.method_issues import fake_version, for_days
 from tests.support.morning import (
     AFTER,
     DAY,
@@ -48,7 +49,10 @@ def test_tomorrows_rows_commit_before_today_under_the_same_lease(
     replacement = uuid4()
     request_counts = []
 
-    def observe(version: str, inputs: MethodInput) -> MethodOutput:
+    def observe(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         request_counts.append(len(morning.received))
         if inputs.target_days == (TODAY,):
             job = morning.job()
@@ -56,7 +60,7 @@ def test_tomorrows_rows_commit_before_today_under_the_same_lease(
             assert list(morning.rows().values_list("target_date", flat=True)) == [TOMORROW, AFTER]
             if lose_lease:
                 MethodSlotJob.objects.filter(pk=job.pk).update(lease_token=replacement)
-        return forecast(version, inputs)
+        return forecast(calculation, prepared, asked)
 
     morning.monkeypatch.setattr(issue, "forecast", observe)
     morning.cycle(REFERENCE + TICK)
@@ -123,12 +127,15 @@ def test_a_failed_same_day_stage_keeps_ahead_rows_and_retries_held_inputs(
             raise ValueError("Invalid input")
         return prepare(site, as_of, errors, weather_ids=weather_ids, target_days=target_days)
 
-    def compute(version: str, inputs: MethodInput) -> MethodOutput:
+    def compute(
+        calculation: Calculation, prepared: Prepared, asked: tuple[date, ...]
+    ) -> MethodOutput:
+        inputs = for_days(prepared, asked)
         nonlocal failed
         if inputs.target_days == (TODAY,) and not failed and failure == "method":
             failed = True
             raise ArithmeticError("Calculation failed")
-        return original(version, inputs)
+        return original(calculation, prepared, asked)
 
     def elapsed() -> float:
         return 90.0 if failure == "budget" and calls else 0.0

@@ -40,7 +40,7 @@ from tests.support.weather_loads import weather_feed
 pytestmark = pytest.mark.django_db(transaction=True)
 
 STEP = timedelta(days=1)
-OLD = "open-blend-v5"
+OLD = "open-blend-v6"
 FIRST = date(2026, 11, 10)
 DAYS = [FIRST + offset * STEP for offset in range(5)]
 OPERATIONS = "admin:workspace_operations"

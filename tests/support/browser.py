@@ -196,7 +196,7 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
     now = timezone.now()
     _, today_end = local_day_bounds(days.today, configuration.timezone)
     slot = min(now, today_end - timedelta(seconds=1))
-    series = ForecastSeries.OPEN_BLEND_V2
+    series = ForecastSeries.OPEN_BLEND_V7
     rows = (Row(1, days.history, 100, 130),)
     capacity = enrol_capacity(plant, actor, now, rows)
     facts = PlantMethodFacts.objects.create(
