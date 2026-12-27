@@ -266,9 +266,7 @@ def _background_actors(actors: Mapping[str, Actor[[int], None]]) -> BackgroundAc
         BackgroundKind.PRODUCTION: actors[METER_ACQUISITION.actor],
         BackgroundKind.FORECAST_UPDATE: actors[FORECAST_UPDATE.actor],
         BackgroundKind.PAST_DAY: actors[RETROSPECTIVE_UNIT.actor],
-        **(
-            {BackgroundKind.KEPT_PAST: actors[KEPT_PAST.actor]} if KEPT_PAST.actor in actors else {}
-        ),
+        BackgroundKind.KEPT_PAST: actors[KEPT_PAST.actor],
     }
 
 
