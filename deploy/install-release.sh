@@ -447,9 +447,22 @@ migration_due=0
   fi
   migration_due=1
 }
-if [[ -z $reason ]] && ! probe_database api; then reason='the staged runtime secret does not open the database'; fi
+password_changes=0
+if [[ -z $reason ]] && ! probe_database api; then
+  password_changes=1
+  reason='the staged runtime secret does not open the database'
+fi
 if [[ -z $reason && $migration_due == 1 ]]; then reason='a migration is due'; fi
-if [[ -n $dump_job ]]; then wait "$dump_job"; fi
+if [[ -n $dump_job ]]; then
+  wait "$dump_job" || {
+    status=$?
+    # host.json already names the new password: only the full release, or its way back, gives it to the
+    # database, and until then the service would not start again.
+    if (( password_changes == 0 )); then exit "$status"; fi
+  }
+fi
+# A support container may have stopped meanwhile, and a light release would not start it.
+if [[ -z $reason ]]; then reason=$(full_release_reason); fi
 
 if [[ -z $reason ]]; then
   echo 'Light release: only the application containers are replaced.'

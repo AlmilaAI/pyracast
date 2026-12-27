@@ -72,7 +72,7 @@ elif [[ ${1:-} == */bootstrap_database.py || ${1:-} == */backup.py ]]; then
       done
       [[ -e /pull-entered ]] || exit 92
       case $MODE in
-        light-backup) exit 45 ;;
+        light-backup|light-secret-backup) exit 45 ;;
         light-killed-dump) if [[ $RUN == 1 ]]; then kill -KILL "$(cat /installer-pid)"; exit 0; fi ;;
       esac
       # The other checks end first, so what follows must wait for the dump.
@@ -298,6 +298,7 @@ case "$MODE:$*" in
   light*:*' --profile release pull --quiet')
     touch /pull-entered
     if [[ $MODE == light-preflight ]]; then exit 41; fi
+    if [[ $MODE == light-gateway-stops ]]; then sed -i 's/^healthy/unhealthy/' /support/gateway-container; fi
     ;;
   metadata:*169.254.169.254*) exit 55 ;;
   release-check:*' run --rm --no-deps migrate pyracast check_release' | light-release-check:*' run --rm --no-deps migrate pyracast check_release')
@@ -713,7 +714,7 @@ unchanged_support() {
   printf 'PGUSER=new-runtime\n' >"$PREVIOUS_SECRETS/runtime.env"
   printf 'RABBITMQ_DEFAULT_PASS=new-password\n' >"$PREVIOUS_SECRETS/broker.env"
   printf 'POSTGRES_PASSWORD=new-password\n' >"$PREVIOUS_SECRETS/database.env"
-  if [[ $MODE == light-secret ]]; then printf 'PGUSER=old-runtime\n' >"$PREVIOUS_SECRETS/runtime.env"; fi
+  if [[ $MODE == light-secret* ]]; then printf 'PGUSER=old-runtime\n' >"$PREVIOUS_SECRETS/runtime.env"; fi
   cp "$PREVIOUS_SECRETS/runtime.env" /role
   cp -R /source/gateway /source/postgres /source/rabbitmq /source/routes.yml /source/origin-pull-off.pem "$live/deploy/"
   case $MODE in
@@ -751,7 +752,7 @@ previous_serves() {
   cmp /role "$PREVIOUS_SECRETS/runtime.env"
   no_rewind
 }
-for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore postgres-major preflight release-check secrets units-invalid metadata image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail stray-overtaken killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off older-than-production light light-preflight light-release-check light-backup light-killed-dump light-migration-fails light-unready light-worker-unhealthy light-killed light-killed-promoted light-retry light-unhealthy light-hash-unreadable light-routes light-gateway light-units light-secret light-migration light-dispatch; do
+for MODE in killed-recovery-cleanup resume-after-broker-failed mixed-handoff interrupted-restore postgres-major preflight release-check secrets units-invalid metadata image public-broker live-artifact redeploy-preflight drain backup support-postgres support-rabbit resume-failed resume-unready stop-failed switch maintenance-backup migration health tls response success prune first-success redeploy final-start first-backup killed-backup killed lock-wait lock-timeout maintenance-success maintenance-migration maintenance-replaced maintenance-prepared maintenance-record-invalid record-invalid retry-migration retry-held retry-backup recovered cancelled origin-pull origin-pull-edge origin-pull-challenge first-origin-pull first-origin-pull-edge lock-error stray-tempfail stray-overtaken killed-before-swap killed-migration-locked reboot-preflight-fails second-try-after-reset second-try-after-restore second-try-after-stale-withdrawal second-try-operator-marker second-try-after-prepare held-then-rebooted killed-promoted killed-promoted-retry-first killed-promoted-recovery-fails killed-promoted-after-reset units-fail-after-promotion units-fail-after-promotion-uuid finished-unacknowledged finished-unacknowledged-unready invalid-try one-off-wait one-off-timeout orphaned-one-off older-than-production light light-preflight light-release-check light-backup light-killed-dump light-migration-fails light-unready light-worker-unhealthy light-killed light-killed-promoted light-retry light-unhealthy light-hash-unreadable light-routes light-gateway light-gateway-stops light-units light-secret light-secret-backup light-migration light-dispatch; do
   export MODE RUN=1
   new_release=$usual_release
   if [[ $MODE == light-gateway ]]; then new_release=$rebuilt_gateway_release; fi
@@ -1703,8 +1704,9 @@ PY
           light-unhealthy) reason='rabbitmq is not running and healthy' ;;
           light-hash-unreadable|light-dispatch) reason='the postgres container changes' ;;
           light-routes|light-gateway) reason='the gateway container changes' ;;
+          light-gateway-stops) reason='gateway is not running and healthy' ;;
           light-units) reason='a systemd unit changes' ;;
-          light-secret) reason='the staged runtime secret does not open the database' ;;
+          light-secret|light-secret-backup) reason='the staged runtime secret does not open the database' ;;
           light-migration) reason='a migration is due' ;;
         esac
         if [[ -n $reason ]]; then grep -Fxq "Full release: $reason." /result; fi

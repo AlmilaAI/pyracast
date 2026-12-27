@@ -1245,7 +1245,10 @@ def test_only_a_light_release_dumps_before_its_images_are_here_and_waits_for_the
     assert script.index("\nreason=$(full_release_reason)\nif [[ -z $reason ]]; then\n") < (
         script.index(ahead)
     )
-    assert script.endswith('\nif [[ -n $dump_job ]]; then wait "$dump_job"; fi')
+    waited = script.index('\n  wait "$dump_job" || {\n')
+    again = "\nif [[ -z $reason ]]; then reason=$(full_release_reason); fi"
+    assert waited < script.index(again)
+    assert script.endswith(again)
     assert "dump_database" not in function_body(installer(), "release_lightly")
     full = full_release()
     assert full.index("stop -t 100 api\n") < full.index("\ndump_database\n")
