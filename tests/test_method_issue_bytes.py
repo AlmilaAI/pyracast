@@ -112,7 +112,7 @@ def test_morning_issues_and_the_email_match_the_record(
         assert sum(neighbours in q for q in sql) == 4
     assert sum('INSERT INTO "hosted_weather_weatherpurchaseattempt"' in q for q in sql) == 4
     assert sum('UPDATE "hosted_weather_weatherpurchaseattempt"' in q for q in sql) == 8
-    assert sum('FROM "hosted_weather_hostedrun"' in q and '"ghi"' in q for q in sql) == 2
+    assert sum('FROM "hosted_weather_hostedrun"' in q and '"ghi"' in q for q in sql) == 1
     assert len(sql) <= 405
     rows = list(morning.rows())
     assert len(rows) == 3
