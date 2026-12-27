@@ -11,7 +11,6 @@
         {% if row.first_day > today %}<div class="facts-wide"><dt>{% translate "Applies from" %}</dt><dd>{{ row.first_day|date:"j F Y" }}</dd></div>{% endif %}
         <div><dt>{% translate "Panel capacity (MWp)" %}</dt><dd>{{ row.dc_capacity_mw|capacity_number }}</dd></div>
         <div><dt>{% translate "Grid export limit (MW)" %}</dt><dd>{{ row.export_limit_mw|capacity_number }}</dd></div>
-        {% if row.inverter_capacity_mw is not None %}<div><dt>{% translate "Inverter capacity (MW AC)" %}</dt><dd>{{ row.inverter_capacity_mw|capacity_number }}</dd></div>{% endif %}
         <div><dt>{% translate "Layout" %}</dt><dd>{{ row|layout_summary }}</dd></div>
       </dl>
     {% endfor %}
