@@ -240,9 +240,9 @@ def test_two_valid_days_share_one_initialization(monkeypatch: pytest.MonkeyPatch
     assert any(path.endswith("/c/30/0/0") for path in requested_paths)
     assert any(path.endswith("/c/53/0/0") for path in requested_paths)
 
-    # Calling _deliver_today when today's row is already stored makes no extra request.
+    # Asking again when both days are stored makes no extra request.
     before_requests = len(files.requests)
-    collection._deliver_today(DAWN_TOMORROW, [point])
+    deliver(DAWN_TOMORROW)
     assert len(files.requests) == before_requests
 
     # Duplicate (source, starts_at, day, part) still violates centrerun_run_uniq.
@@ -383,9 +383,12 @@ def test_today_failure_preserves_tomorrow_bytes(
         tomorrow.road,
         tomorrow.part,
     ) == baseline_snapshot
-    assert not CentreRun.objects.filter(
+    today_rows = CentreRun.objects.filter(
         source=Source.WEATHERNEXT, starts_at=DAWN_TOMORROW.starts_at, day=TODAY
-    ).exists()
+    )
+    assert list(today_rows.values_list("gap", flat=True)) == (
+        ["unreadable"] if failure in ("late", "bad_light") else []
+    )
 
     # Today keeps reading the bid run; no silence alarm is raised.
     reading = read_source(

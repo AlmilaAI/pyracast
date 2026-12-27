@@ -206,12 +206,15 @@ def _past(run: Run, now: datetime) -> bool:
 def _renewal_points(
     run: Run, points: set[WeatherPoint], earlier: Mapping[Run, Coverage], now: datetime
 ) -> set[WeatherPoint]:
+    # Leave one full turn for ICON before the morning pause.
     if _in_update_window(now, MOST_SECONDS + most_seconds(Source.ICON)):
         return set()
+    if _wants_today(run, now):
+        points = points_in_box(points)
     cover = earlier.get(run, Coverage())
     missing = points - cover.points - cover.gaps
     for held, newer in earlier.items():
-        if held.source == run.source and held.starts_at > run.starts_at:
+        if held.source == run.source and held.day == run.day and held.starts_at > run.starts_at:
             missing -= newer.points
     return missing
 
@@ -247,7 +250,9 @@ def next_run(
     def wanted(run: Run) -> bool:
         if run == bid_run(run.day):
             return run not in point_rows
-        if run in (evening, afternoon):
+        if run in (evening, afternoon) or (
+            not past_only and run.starts_at in boxes and _wants_today(run, now)
+        ):
             if _renewal_points(run, points, earlier, now):
                 return True
             if run == afternoon:
@@ -326,14 +331,13 @@ def deliver_centre_run(job: int, *, paid_meter: PaidMeter, batch: bool = True) -
         if not free:
             return
         now = timezone.now()
-        evening, afternoon = later_runs(run.day - DAY)
+        _, afternoon = later_runs(run.day - DAY)
         if run == afternoon:
             _deliver_renewal(run, now)
             return
-        if not batch or not _past(run, now):
+        if not batch or not _past(run, now) or _wants_today(run, now):
             _deliver(run, paid_meter)
-            if run == evening:
-                _deliver_renewal(run, timezone.now())
+            _deliver_renewal(run, timezone.now())
             return
         while until - monotonic() >= LEAST_SECONDS:
             if not _deliver(run, paid_meter, until=until):
@@ -348,12 +352,11 @@ def deliver_centre_run(job: int, *, paid_meter: PaidMeter, batch: bool = True) -
             run = following
 
 
-def _deliver(run: Run, paid_meter: PaidMeter, *, until: float | None = None) -> bool:  # noqa: C901
+def _deliver(run: Run, paid_meter: PaidMeter, *, until: float | None = None) -> bool:
     point_run = run.source in POINT_SOURCES and run != bid_run(run.day)
     if not point_run and _held(run):
         return False
-    all_points = _points(run)
-    points = all_points
+    points = _points(run)
     now = timezone.now()
     past = _past(run, now)
     if run.source == Source.WEATHERNEXT and run.day < FIRST_WEATHERNEXT_DAY:
@@ -398,31 +401,33 @@ def _deliver(run: Run, paid_meter: PaidMeter, *, until: float | None = None) -> 
     else:
         row = _read(run, points, now, seconds)
         results = [row] if row is not None else []
-    if results:
-        for offset, row in enumerate(results):
-            row.part = part + offset
-            row.seconds = round(monotonic() - started, 1)
-            row.read_at = timezone.now()
-        if not _save_rows(results):
-            return box_stored
-        for row in results:
-            logger.info(
-                "centre_run_kept source=%s run=%s road=%s gap=%s seconds=%s bytes=%s "
-                "points_asked=%s points_kept=%s",
-                run.source.name,
-                run.starts_at.isoformat(),
-                row.road,
-                row.gap,
-                row.seconds,
-                row.downloaded_bytes,
-                0 if row.gap else len(points),
-                0 if row.gap else len(row.layout.get("points", ())),
-            )
-    if box_stored and _wants_today(run, now := timezone.now()):
-        # Older collectors combine both days' point coverage by initialisation.
-        covered = point_coverage(now, day=run.day).get(run, Coverage()).points
-        _deliver_today(run, [p for p in all_points if p in covered])
+    if results and not _keep(run, results, part, started, asked=len(points)):
+        return box_stored
     return bool(results) or box_stored
+
+
+def _keep(run: Run, rows: list[CentreRun], part: int, started: float, *, asked: int) -> bool:
+    for offset, row in enumerate(rows):
+        row.part = part + offset
+        row.seconds = round(monotonic() - started, 1)
+        row.read_at = timezone.now()
+    if not _save_rows(rows):
+        return False
+    for row in rows:
+        logger.info(
+            "centre_run_kept source=%s run=%s day=%s road=%s gap=%s seconds=%s bytes=%s "
+            "points_asked=%s points_kept=%s",
+            run.source.name,
+            run.starts_at.isoformat(),
+            row.day.isoformat(),
+            row.road,
+            row.gap,
+            row.seconds,
+            row.downloaded_bytes,
+            0 if row.gap else asked,
+            0 if row.gap else len(row.layout.get("points", ())),
+        )
+    return True
 
 
 def _save_rows(rows: list[CentreRun]) -> bool:
@@ -450,55 +455,29 @@ def _wants_today(run: Run, now: datetime) -> bool:
 
 def _deliver_renewal(run: Run, now: datetime) -> None:
     day = run.day - DAY
-    if day != morning_of(now).date() + DAY or not _seconds_for(run, now):
+    if _wants_today(run, now):
+        if not WeatherNextBox.objects.filter(pk=run.starts_at).exists():
+            return
+    elif run not in later_runs(morning_of(now).date() + DAY):
+        return
+    if not _seconds_for(run, now):
         return
     _, earlier = collected_points(now, day=day)
-    points = _renewal_points(run, set(_points(run)), earlier, now)
-    if points:
-        _read_earlier_day(run, sorted(points), earlier.get(run, Coverage()).last_part + 1)
-
-
-def _deliver_today(run: Run, points: Points) -> None:
-    today = run.day - DAY
-    if (
-        not points
-        or CentreRun.objects.filter(source=run.source, starts_at=run.starts_at, day=today).exists()
-    ):
+    points = sorted(_renewal_points(run, set(_points(run)), earlier, now))
+    if not points:
         return
-    now = timezone.now()
-    # Leave the shared collector one full turn for tomorrow before the morning pause.
-    if _in_update_window(now, MOST_SECONDS + most_seconds(Source.ICON)):
-        return
-    _read_earlier_day(run, points, 0)
-
-
-def _read_earlier_day(run: Run, points: Points, part: int) -> None:
-    today = run.day - DAY
+    part = earlier.get(run, Coverage()).last_part + 1
     started = monotonic()
-    seconds = most_seconds(run.source)
     try:
-        answer = read_apart(run, Road.GOOGLE, points, seconds=seconds, day=today)
+        answer = read_apart(run, Road.GOOGLE, points, seconds=most_seconds(run.source), day=day)
     except OpenMeteoError as error:
         _log_not_read(run, Road.GOOGLE, error)
-        return
-    row = _row(run, Road.GOOGLE, answer, day=today)
-    row.part = part
-    row.seconds = round(monotonic() - started, 1)
-    row.read_at = timezone.now()
-    if _save_rows([row]):
-        logger.info(
-            "centre_run_kept source=%s run=%s day=%s road=%s gap=%s seconds=%s bytes=%s "
-            "points_asked=%s points_kept=%s",
-            run.source.name,
-            run.starts_at.isoformat(),
-            today.isoformat(),
-            row.road,
-            row.gap,
-            row.seconds,
-            row.downloaded_bytes,
-            len(points),
-            len(row.layout.get("points", ())),
-        )
+        if error.code not in (WRITTEN_LATE, "invalid_provider_schema"):
+            return
+        rows = [_gap(run, Gap.UNREADABLE, points, day=day)]
+    else:
+        rows = _point_rows(run, points, Road.GOOGLE, answer, day=day)
+    _keep(run, rows, part, started, asked=len(points))
 
 
 def _held(run: Run) -> bool:
@@ -553,12 +532,14 @@ def _read(run: Run, points: Points, now: datetime, seconds: float) -> CentreRun 
     return _gap(run, next(gap for gap in Gap if gap in gaps))
 
 
-def _point_rows(run: Run, points: Points, road: Road, answer: ReadRun | None) -> list[CentreRun]:
+def _point_rows(
+    run: Run, points: Points, road: Road, answer: ReadRun | None, *, day: date | None = None
+) -> list[CentreRun]:
     if answer is None:
-        return [_gap(run, Gap.MISSING, points)] if points else []
+        return [_gap(run, Gap.MISSING, points, day=day)] if points else []
     unfilled = set(points) - set(point_pairs(answer.layout["points"]))
-    row = _row(run, road, answer)
-    return [row, _gap(run, Gap.MISSING, sorted(unfilled))] if unfilled else [row]
+    row = _row(run, road, answer, day=day)
+    return [row, _gap(run, Gap.MISSING, sorted(unfilled), day=day)] if unfilled else [row]
 
 
 def _read_clouds(
@@ -769,11 +750,11 @@ def _log_not_read(run: Run, road: Road, error: OpenMeteoError) -> None:
     )
 
 
-def _gap(run: Run, gap: Gap, points: Points | None = None) -> CentreRun:
+def _gap(run: Run, gap: Gap, points: Points | None = None, *, day: date | None = None) -> CentreRun:
     return CentreRun(
         source=run.source,
         starts_at=run.starts_at,
-        day=run.day,
+        day=run.day if day is None else day,
         gap=gap,
         layout={"points": points} if points is not None else {},
     )

@@ -55,7 +55,7 @@ def collected_points(
     if day is not None:
         base = base.filter(day=day)
     else:
-        base = base.filter(~FOR_TODAY | Q(day=morning_of(now).date() + DAY), day__gte=first)
+        base = base.filter(~FOR_TODAY | Q(day__gte=morning_of(now).date()), day__gte=first)
     rows = base.annotate(in_time=CAME_IN_TIME).values_list(
         "source",
         "starts_at",
