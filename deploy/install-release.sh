@@ -45,8 +45,8 @@ take_lock() {
 exec 9>>/var/lib/pyracast/release.lock
 # systemd stop takes the same lock; releases must drain containers directly.
 take_lock 9 'another release, backup or watchdog operation' 'release lock'
-# Every build gives its images new digests. An automatic release keeps the serving image of a support
-# service whose build folder is unchanged, so its container can run on; a dispatch takes its own.
+# CI builds a support image again when no release left it the serving one. An automatic release keeps the
+# serving image while its build folder is unchanged, so its container can run on; a dispatch takes its own.
 keep_serving_image() {
   local service=$1 serving=/opt/pyracast/current/deploy image
   diff -r "$bundle/deploy/$service" "$serving/$service" >/dev/null 2>&1 || return 0

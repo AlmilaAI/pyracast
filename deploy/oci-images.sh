@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
-[[ $# == 3 || $# == 4 ]] || { echo 'Usage: oci-images.sh load|publish DIRECTORY SHA [REGISTRY]' >&2; exit 2; }
+case "${1:-}:$#" in
+  load:2 | publish:4 | keep:4) ;;
+  *) echo 'Usage: oci-images.sh load DIRECTORY | publish|keep DIRECTORY SHA REGISTRY' >&2; exit 2 ;;
+esac
 mode=$1
 directory=$(cd "$2" && pwd)
-revision=$3
-[[ "$revision" =~ ^[0-9a-f]{40}$ ]]
 # Upstream immutable tags retain release digests across daily rebuilds.
 skopeo=quay.io/containers/skopeo:v1.24.1-immutable@sha256:624827441117604d93ee87fa47fe003d1649f20c12eeaa5672fd19a86df5ead3
 options=(--rm --cap-drop ALL --security-opt no-new-privileges -v "$directory:/images:ro")
@@ -20,7 +21,21 @@ load_image() {
   actual=$(docker run "${options[@]}" -v /var/run/docker.sock:/var/run/docker.sock "$skopeo" \
     inspect --raw "docker-daemon:pyracast-$image:ci" | jq -er '.config.digest')
   [[ "$actual" == "$expected" ]]
-  [[ "$(docker image inspect "pyracast-$image:ci" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" == "$revision" ]]
+}
+
+open_registry() {
+  revision=$1
+  registry=$2
+  [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+  [[ "$registry" =~ ^[a-z0-9-]+-docker\.pkg\.dev/[a-z0-9-]+/[a-z0-9_-]+$ ]]
+  : "${REGISTRY_ACCESS_TOKEN:?Registry access token is required}"
+  umask 077
+  credentials=$(mktemp -d)
+  trap 'rm -rf -- "$credentials"' EXIT
+  options+=(--user "$(id -u):$(id -g)" -v "$credentials:/credentials")
+  printf '%s' "$REGISTRY_ACCESS_TOKEN" | docker run -i "${options[@]}" "$skopeo" login \
+    --authfile /credentials/auth.json --username oauth2accesstoken --password-stdin "${registry%%/*}"
+  unset REGISTRY_ACCESS_TOKEN
 }
 
 registry_holds() {
@@ -45,6 +60,24 @@ publish_image() {
   printf '%s_IMAGE=%s/%s@%s\n' "${image^^}" "$registry" "$image" "$expected" >"$credentials/$image.env"
 }
 
+# Leaves the image that runs, which is not the published one when the host kept its own.
+keep_image() {
+  local image=$1 digest folder
+  digest=$(sed -n "s|^$registry/$image@||p" <<<"$running")
+  [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+  folder=$(git rev-parse --verify "$revision:deploy/$image")
+  mkdir "$kept/$image"
+  if [[ "$digest" == "$(jq -er --arg image "$image" '.images[$image].digest' "$directory/images.json")" ]]; then
+    ln "$directory/$image.oci.tar" "$kept/$image/"
+  else
+    docker run "${options[@]}" -v "$kept:/kept" "$skopeo" copy --all --preserve-digests \
+      --authfile /credentials/auth.json \
+      "docker://$registry/$image@$digest" "oci-archive:/kept/$image/$image.oci.tar"
+  fi
+  printf '%s\n' "$digest" >"$kept/$image/$image.digest"
+  printf '%s=support-image-%s-%s\n' "$image" "$image" "$folder" >>"${GITHUB_OUTPUT:?}"
+}
+
 case "$mode" in
   load)
     loads=()
@@ -55,16 +88,7 @@ case "$mode" in
     for load in "${loads[@]}"; do wait "$load"; done
     ;;
   publish)
-    registry=${4:?Registry is required}
-    [[ "$registry" =~ ^[a-z0-9-]+-docker\.pkg\.dev/[a-z0-9-]+/[a-z0-9_-]+$ ]]
-    : "${REGISTRY_ACCESS_TOKEN:?Registry access token is required}"
-    umask 077
-    credentials=$(mktemp -d)
-    trap 'rm -rf -- "$credentials"' EXIT
-    options+=(--user "$(id -u):$(id -g)" -v "$credentials:/credentials")
-    printf '%s' "$REGISTRY_ACCESS_TOKEN" | docker run -i "${options[@]}" "$skopeo" login \
-      --authfile /credentials/auth.json --username oauth2accesstoken --password-stdin "${registry%%/*}"
-    unset REGISTRY_ACCESS_TOKEN
+    open_registry "$3" "$4"
     publishes=()
     for image in backend web gateway postgres rabbitmq; do
       publish_image "$image" &
@@ -76,5 +100,11 @@ case "$mode" in
     (( failed == 0 ))
     cat "$credentials"/*.env >> "${GITHUB_ENV:?}"
     ;;
-  *) echo 'Expected load or publish.' >&2; exit 2 ;;
+  keep)
+    running=$(cat)
+    open_registry "$3" "$4"
+    kept="$directory/kept"
+    mkdir "$kept"
+    for image in gateway postgres rabbitmq; do keep_image "$image"; done
+    ;;
 esac
