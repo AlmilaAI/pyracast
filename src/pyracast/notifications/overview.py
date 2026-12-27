@@ -12,6 +12,7 @@ from pyracast.notifications.first_email import (
     first_email_wait,
     without_an_email_yet,
 )
+from pyracast.notifications.first_schedule import FirstReader, first_email
 from pyracast.notifications.models import (
     ForecastUpdates,
     NotificationDelivery,
@@ -135,6 +136,8 @@ class ReminderOverview:
     forecasts_off_since: date | None
     first_email: FirstEmailWait | None
     awaits_first_approval: bool
+    # Whom the first approval switches the email on for; `None` also once approved.
+    first_email_to: FirstReader | None
     disclosure: str | None = None
 
 
@@ -331,6 +334,8 @@ def reminder_overview(
     addresses, disclosure = (
         _addresses(schedule, assessment, members) if administrator else (None, None)
     )
+    awaiting = awaits_first_approval(schedule.region)
+    start = first_email(schedule.region) if awaiting else None
     deliveries = (
         NotificationDelivery.objects.exclude(_INTERNAL_UPDATE)
         .filter(schedule__region_id=schedule.region_id)
@@ -375,7 +380,8 @@ def reminder_overview(
         ],
         forecasts_off_since=forecasts_off_since(schedule.region, now),
         first_email=_first_email(assessment, now),
-        awaits_first_approval=awaits_first_approval(schedule.region),
+        awaits_first_approval=awaiting,
+        first_email_to=start.reader if start else None,
         disclosure=disclosure,
     )
 
