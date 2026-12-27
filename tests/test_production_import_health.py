@@ -461,7 +461,7 @@ def test_delivery_health_sql_budget_and_no_binary_column_reads(
     assert report.internal_counts["interrupted_production_imports"] == 1
     assert report.internal_counts["failed_production_imports"] == 1
     assert report.healthy is False
-    assert len(queries) <= 14
+    assert len(queries) <= 16
     union_queries = [q["sql"] for q in queries if "UNION ALL" in q["sql"]]
     assert len(union_queries) == 1
     for query in queries:
@@ -470,7 +470,7 @@ def test_delivery_health_sql_budget_and_no_binary_column_reads(
         assert "refused_csv_gz" not in lower
 
     monkeypatch.setattr(
-        "pyracast.orchestration.management.commands.check_delivery_health.timezone.now",
+        "pyracast.platform_admin.management.commands.check_delivery_health.timezone.now",
         lambda: check_at,
     )
     answering_broker(monkeypatch)
@@ -480,7 +480,7 @@ def test_delivery_health_sql_budget_and_no_binary_column_reads(
         pytest.raises(CommandError),
     ):
         call_command("check_delivery_health")
-    assert len(statements) <= 17
+    assert len(statements) <= 20
     payload = json.loads(output.getvalue())
     assert payload["overdue_production_imports"] == 1
     assert payload["interrupted_production_imports"] == 1

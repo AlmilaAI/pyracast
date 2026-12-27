@@ -221,6 +221,8 @@ FOREIGN_KEYS = {
     ("outreach.Offer", "plant"): CLEARED,
     ("notifications.NotificationDelivery", "today_issue"): ORDERED,
     ("notifications.NotificationDelivery", "today_issue_version"): ORDERED,
+    ("orchestration.HealthFault", "delivery"): ORDERED,
+    ("orchestration.HealthFault", "region"): ORDERED,
     ("notifications.ReminderMemberRole", "schedule"): ORDERED,
     ("notifications.ReminderRecipient", "schedule"): ORDERED,
     ("notifications.ReminderRecipientTie", "recipient"): ORDERED,
