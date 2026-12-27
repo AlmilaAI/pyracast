@@ -1,5 +1,7 @@
 import logging
+from collections import OrderedDict
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from typing import Literal
@@ -155,12 +157,34 @@ def latest_usable_production_is_behind(forecast_date: date, latest_day: date | N
     )
 
 
+# A stored issue or version never changes and pins, or cuts off in time, every reading it was made
+# from: the answer holds as long as the process, and a release starts a new one.
+_KEPT_LATEST_DAYS = 4096
+_latest_days: OrderedDict[tuple[int, int | None], date | None] = OrderedDict()
+
+
+def _kept_latest_day(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    rows: Sequence[Row],
+    cache: LatestProductionCache | None = None,
+) -> date | None:
+    key = (issue.pk, None if version is None else version.pk)
+    with suppress(KeyError):
+        return _latest_days[key]
+    day = latest_usable_production_day(issue, version=version, rows=rows, cache=cache)
+    _latest_days[key] = day
+    if len(_latest_days) > _KEPT_LATEST_DAYS:
+        _latest_days.popitem(last=False)
+    return day
+
+
 def safe_latest_usable_production_day(
     issue: MethodIssue, version: MethodIssueVersion | None = None
 ) -> date | None:
     try:
         rows = capacity_rows_for_source(issue, version)
-        return latest_usable_production_day(issue, version=version, rows=rows)
+        return _kept_latest_day(issue, version, rows)
     except DatabaseError:
         raise
     except DamagedStoredDataError as damage:
@@ -196,7 +220,7 @@ def forecast_basis_with_latest_production() -> Callable[
         if resolved is None:
             return None
         basis, rows = resolved
-        latest_day = latest_usable_production_day(issue, version=version, rows=rows, cache=cache)
+        latest_day = _kept_latest_day(issue, version, rows, cache)
         return {
             **basis.as_dict(),
             "latest_usable_production_day": (
