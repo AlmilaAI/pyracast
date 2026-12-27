@@ -29,6 +29,7 @@ from pyracast.orchestration.waiting_steps import CHECK_KEY
 from pyracast.plants.capacity import local_day
 from pyracast.plants.models import active_plant
 from pyracast.platform_admin.health import (
+    MACHINERY,
     MARKET_UNREAD,
     HealthCheck,
     HealthSummary,
@@ -278,12 +279,6 @@ def _named(item: HealthCheck, rows: Iterable[_Named]) -> HealthCheck:
     )
 
 
-# The dispatcher's and the broker's rows are about no plant.
-_PLANTLESS = frozenset(
-    ("dispatch", "broker", "restore_hold", "missing_queues", "unconsumed_queues")
-)
-
-
 def problems(
     summary: HealthSummary,
     window: Window,
@@ -294,14 +289,14 @@ def problems(
     """The health rows that are nowhere else on the page, named by their plants. `our_steps` are
     the open steps at plants nobody outside Pyracast sees: plant name by region."""
     rows = [item for item in summary.checks if item.key != CHECK_KEY]
-    keys = [item.key for item in rows if item.key not in _PLANTLESS]
+    keys = [item.key for item in rows if item.key not in MACHINERY]
     if any(key in MARKET_UNREAD for key in keys):
         # The one market row names the plants of both sources.
         keys = [*(key for key in keys if key not in MARKET_UNREAD), *MARKET_UNREAD]
     names = _row_plants(keys, window)
     shown = []
     for item in rows:
-        if item.key in _PLANTLESS:
+        if item.key in MACHINERY:
             shown.append(item)
             continue
         plants = names.get(item.key, [])

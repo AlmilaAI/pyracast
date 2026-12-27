@@ -80,6 +80,7 @@ locals {
   # existing policy (backup, runtime, host, certificate, secrets and origin_pull existed first):
   # renaming one replaces that policy. rate_limit overrides the hourly notification rate; label
   # names the line field whose values are rate-limited apart, shown in the mail as label_title.
+  # labels names several, of which `notice` numbers each mail, and subject shows them.
   operations_alerts = {
     backup            = { event = "pyracast_backup_failed", description = "A database backup failed, or none was verified within 90 minutes of the last one or of a maintenance's end." }
     backup_setting    = { event = "pyracast_backup_setting_invalid", description = "daily_backups in the host configuration is neither true nor false; an hourly backup run ends failed." }
@@ -88,6 +89,8 @@ locals {
     rehearsal         = { event = "pyracast_rehearsal_unhealthy", description = "The restore rehearsal failed or none passed within eight days." }
     runtime           = { event = "pyracast_runtime_unhealthy", description = "A service stays unhealthy and the watchdog does not heal it: the heal failed, three heals within an hour were spent, or it is not restarted (heal and reason say which); or pyracast.service is stopped outside a release." }
     delivery          = { event = "pyracast_delivery_unhealthy", description = "Delivery checks have failed for twenty minutes; the line names them in checks, with their counts.", rate_limit = "14400s", label = "checks", label_title = "Checks" }
+    fault_began       = { event = "pyracast_fault_began", description = "The console's overview shows each of these faults with its plants; one more mail tells when they are over.", rate_limit = "86400s", labels = "notice,faults,advice", subject = "Pyracast: $${log.extracted_label.faults}" }
+    fault_ended       = { event = "pyracast_fault_ended", description = "These faults are over; nothing to do.", rate_limit = "86400s", labels = "notice,faults", subject = "Pyracast, sona erdi: $${log.extracted_label.faults}" }
     steps_waiting     = { event = "pyracast_steps_waiting_for_platform_admin", description = "A customer waits for the platform administrator; the line gives the number of plants. Open Health in the console.", rate_limit = "14400s" }
     watchdog_step     = { event = "pyracast_watchdog_step_failed", description = "One watchdog check could not run; the line names the step." }
     release_blocked   = { event = "pyracast_release_blocked", description = "A release keeps the site in maintenance and the host cannot recover it by itself, or has for more than 30 minutes.", label = "recovery", label_title = "State" }
@@ -115,7 +118,7 @@ resource "google_monitoring_alert_policy" "operations" {
         "logName=\"projects/${var.project_id}/logs/pyracast-operations\"",
         "jsonPayload.event=\"${each.value.event}\"",
       ])
-      label_extractors = lookup(each.value, "label", null) == null ? null : { (each.value.label) = "EXTRACT(jsonPayload.${each.value.label})" }
+      label_extractors = { for name in compact(split(",", lookup(each.value, "labels", lookup(each.value, "label", "")))) : name => "EXTRACT(jsonPayload.${name})" }
     }
   }
 
@@ -128,7 +131,8 @@ resource "google_monitoring_alert_policy" "operations" {
 
   documentation {
     mime_type = "text/markdown"
-    content   = "${each.value.event}: ${each.value.description} What to check first and how to recover: the event's row under Alert events in DEPLOYMENT.md. A line with test set to true is a test alert.${lookup(each.value, "label", null) == null ? "" : " ${each.value.label_title}: $${log.extracted_label.${each.value.label}}."}"
+    subject   = lookup(each.value, "subject", null)
+    content   = "${each.key == "fault_began" ? "$${log.extracted_label.advice}\n\n" : ""}${each.value.event}: ${each.value.description} What to check first and how to recover: the event's row under Alert events in DEPLOYMENT.md. A line with test set to true is a test alert.${lookup(each.value, "label", null) == null ? "" : " ${each.value.label_title}: $${log.extracted_label.${each.value.label}}."}"
   }
 }
 
@@ -249,6 +253,169 @@ resource "google_monitoring_alert_policy" "runtime_restarts" {
   documentation {
     mime_type = "text/markdown"
     content   = "pyracast_runtime_restarted: the watchdog restarted containers in at least three runs within one hour and they recovered each time, so one keeps crashing. Test alerts never count. What to check first and how to recover: the event's row under Alert events in DEPLOYMENT.md."
+  }
+}
+
+# One line per watchdog run whose delivery report could not be read. The host tells it, since the
+# report follows its faults in the same database that may be down.
+resource "google_logging_metric" "delivery_unreadable" {
+  name = "${var.name}-delivery-unreadable"
+
+  filter = join(" AND ", [
+    "resource.type=\"gce_instance\"",
+    "logName=\"projects/${var.project_id}/logs/pyracast-operations\"",
+    "jsonPayload.event=\"pyracast_delivery_unreadable\"",
+    "NOT jsonPayload.test=true",
+  ])
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+  }
+
+  depends_on = [google_project_service.required]
+}
+
+# HTTP 500, a queue message whose worker failed, a web worker the kernel ended: errors no code
+# expected, so no check knows them.
+resource "google_logging_metric" "unhandled_errors" {
+  name = "${var.name}-unhandled-errors"
+
+  filter = join(" AND ", [
+    "resource.type=\"gce_instance\"",
+    "logName=\"projects/${var.project_id}/logs/gcplogs-docker-driver\"",
+    "jsonPayload.container.name=~\"^/pyracast-(api|worker|background|notifications|dispatcher)-[0-9]+$\"",
+    "jsonPayload.message=~\"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} (ERROR|CRITICAL) (django[.]request Internal Server Error|dramatiq[.]|gunicorn[.]error Worker )\"",
+  ])
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+  }
+
+  depends_on = [google_project_service.required]
+}
+
+resource "google_monitoring_alert_policy" "delivery_unreadable" {
+  display_name          = "${var.name} delivery report unreadable"
+  combiner              = "OR"
+  enabled               = true
+  notification_channels = [google_monitoring_notification_channel.operator.name]
+  user_labels           = local.labels
+
+  # The window is the named period plus the minute the condition must hold (duration).
+  conditions {
+    display_name = "Four unreadable reports within twenty-five minutes"
+    condition_threshold {
+      filter = join(" AND ", [
+        "metric.type=\"logging.googleapis.com/user/${google_logging_metric.delivery_unreadable.name}\"",
+        "resource.type=\"gce_instance\"",
+      ])
+      comparison              = "COMPARISON_GT"
+      threshold_value         = 3
+      duration                = "60s"
+      evaluation_missing_data = "EVALUATION_MISSING_DATA_INACTIVE"
+
+      aggregations {
+        alignment_period     = "1560s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+
+      trigger {
+        count = 1
+      }
+    }
+  }
+
+  alert_strategy {
+    auto_close = "3660s"
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "pyracast_delivery_unreadable: the reports on forecasts and emails cannot be read, so no other fault is told until this ends. Test alerts never count. What to check first and how to recover: the event's row under Alert events in DEPLOYMENT.md."
+  }
+}
+
+resource "google_monitoring_alert_policy" "unhandled_errors" {
+  display_name          = "${var.name} unhandled application error"
+  combiner              = "OR"
+  enabled               = true
+  notification_channels = [google_monitoring_notification_channel.operator.name]
+  user_labels           = local.labels
+
+  # The window is the named period plus the minute the condition must hold (duration).
+  conditions {
+    display_name = "An error no code expected within an hour"
+    condition_threshold {
+      filter = join(" AND ", [
+        "metric.type=\"logging.googleapis.com/user/${google_logging_metric.unhandled_errors.name}\"",
+        "resource.type=\"gce_instance\"",
+      ])
+      comparison              = "COMPARISON_GT"
+      threshold_value         = 0
+      duration                = "60s"
+      evaluation_missing_data = "EVALUATION_MISSING_DATA_INACTIVE"
+
+      aggregations {
+        alignment_period     = "3660s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+      }
+
+      trigger {
+        count = 1
+      }
+    }
+  }
+
+  alert_strategy {
+    auto_close = "3660s"
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "A page answered with an internal error, a queue message failed or a web worker was ended. Read the ERROR lines of the containers around this time; the same error may meet the next visitor."
+  }
+}
+
+resource "google_monitoring_alert_policy" "processor" {
+  display_name          = "${var.name} processor busy"
+  combiner              = "OR"
+  enabled               = true
+  notification_channels = [google_monitoring_notification_channel.operator.name]
+  user_labels           = local.labels
+
+  conditions {
+    display_name = "Above 85 percent for thirty minutes"
+    condition_threshold {
+      filter = join(" AND ", [
+        "metric.type=\"compute.googleapis.com/instance/cpu/utilization\"",
+        "resource.type=\"gce_instance\"",
+      ])
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0.85
+      duration        = "1800s"
+
+      aggregations {
+        alignment_period   = "300s"
+        per_series_aligner = "ALIGN_MEAN"
+      }
+
+      trigger {
+        count = 1
+      }
+    }
+  }
+
+  alert_strategy {
+    auto_close = "86400s"
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "The host's processor has been busy for thirty minutes, so forecasts and pages get slower. `docker stats` on the host names the container; the console's overview says when one query takes most of the database's time."
   }
 }
 

@@ -257,6 +257,12 @@ msgid "%(failed)s failed days · %(gaps)s permanent gaps · %(repairs)s repairs"
 msgstr ""
 "%(failed)s başarısız gün · %(gaps)s kalıcı boşluk · %(repairs)s onarım"
 
+#, python-format
+msgid "%(fault)s (%(count)s plant)"
+msgid_plural "%(fault)s (%(count)s plants)"
+msgstr[0] "%(fault)s (%(count)s santral)"
+msgstr[1] "%(fault)s (%(count)s santral)"
+
 msgid "%(hours)s %(minutes)s"
 msgstr "%(hours)s %(minutes)s"
 
@@ -1860,6 +1866,9 @@ msgstr "EPİAŞ veri toplama"
 msgid "EPİAŞ production connection"
 msgstr "EPİAŞ üretim bağlantısı"
 
+msgid "EPİAŞ refuses our requests"
+msgstr "EPİAŞ isteklerimizi kabul etmiyor"
+
 msgid ""
 "EPİAŞ reported a different settlement ID for a connected plant. Settlement "
 "collection is paused until you verify both identities."
@@ -2759,9 +2768,6 @@ msgstr "Gönderimden önce kesildi"
 
 msgid "Interrupted during sending"
 msgstr "Gönderim sırasında kesildi"
-
-msgid "Interrupted forecast emails"
-msgstr "Kesintiye uğrayan tahmin e-postaları"
 
 msgid "Interrupted morning updates"
 msgstr "Kesintiye uğrayan sabah güncellemeleri"
@@ -3677,6 +3683,13 @@ msgstr "Sayaçtan üretim gelmiyor"
 msgid "No production imports match this view."
 msgstr "Bu görünümle eşleşen üretim içe aktarması yok."
 
+msgid ""
+"No production or plan is read until it answers again. Check the market "
+"account."
+msgstr ""
+"Yeniden yanıt verene kadar üretim ve plan okunamıyor. Piyasa hesabını "
+"kontrol edin."
+
 msgid "No reason given"
 msgstr "Gerekçe belirtilmedi"
 
@@ -4103,6 +4116,9 @@ msgstr ""
 "Ek hava kaynaklarından biri üç gündür vaktinde veri getirmedi. Tahminler "
 "onsuz, biraz daha az isabetli sürüyor."
 
+msgid "One query takes most of the database's time"
+msgstr "Veritabanının zamanını en çok tek bir sorgu alıyor"
+
 msgid "One value far above its neighbours"
 msgstr "Komşularından çok yüksek tek değer"
 
@@ -4318,6 +4334,9 @@ msgstr "Sayfa"
 
 msgid "Page %(number)s of %(total)s"
 msgstr "Sayfa %(number)s / %(total)s"
+
+msgid "Pages and forecasts may be slow."
+msgstr "Sayfalar ve tahminler yavaşlayabilir."
 
 msgctxt "invoice"
 msgid "Paid"
@@ -5307,12 +5326,6 @@ msgstr "Formu kontrol edin"
 msgid "Review the location change"
 msgstr "Konum değişikliğini inceleyin"
 
-msgid ""
-"Review the outcome; uncertain transmission must not be resent automatically."
-msgstr ""
-"Sonucu inceleyin; iletimi belirsiz mesajlar otomatik yeniden "
-"gönderilmemelidir."
-
 msgid "Review the plant"
 msgstr "Santrali inceleyin"
 
@@ -5509,9 +5522,8 @@ msgstr "Hava verisi toplamaya alındı"
 msgid "Scheduled in the last 24 hours"
 msgstr "Son 24 saat için planlanan"
 
-#, python-format
-msgid "Scheduled work has stopped running: %(phases)s."
-msgstr "Zamanlanmış işler durdu: %(phases)s."
+msgid "Scheduled work has stopped running."
+msgstr "Zamanlanmış işler durdu."
 
 msgid "Search"
 msgstr "Ara"
@@ -5740,6 +5752,10 @@ msgstr "Oturum açan kullanıcı:"
 
 msgid "Signed out"
 msgstr "Oturum kapatıldı"
+
+#, python-format
+msgid "Since %(since)s"
+msgstr "Başlangıç: %(since)s"
 
 #, python-format
 msgid "Since %(when)s."
@@ -6619,6 +6635,9 @@ msgid ""
 msgstr ""
 "Bu sayfa açıldıktan sonra kamusal santral kaydı güncellendi. Şimdi "
 "gösterilen karşılaştırma günceldir; onaylamadan önce inceleyin."
+
+msgid "The queue does not try it again. The entries disappear after a week."
+msgstr "Kuyruk bunları yeniden denemez. Kayıtlar bir hafta sonra silinir."
 
 msgid "The recipient limit is already %(limit)s."
 msgstr "Alıcı sınırı zaten %(limit)s."
@@ -7809,6 +7828,9 @@ msgstr "İşler gecikti"
 
 msgid "Work is waiting for you"
 msgstr "Sizi bekleyen iş var"
+
+msgid "Work that ended with an unexpected error"
+msgstr "Beklenmeyen hatayla biten işler"
 
 msgid "Workers"
 msgstr "Arka plan işleri"

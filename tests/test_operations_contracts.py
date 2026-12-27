@@ -56,10 +56,10 @@ from pyracast.method_forecasts import background_admission
 from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
 from pyracast.orchestration import kinds
 from pyracast.orchestration.kinds import register_actors
-from pyracast.orchestration.management.commands.check_delivery_health import (
+from pyracast.orchestration.management.commands.worker import Command as WorkerCommand
+from pyracast.platform_admin.management.commands.check_delivery_health import (
     Command as DeliveryHealthCommand,
 )
-from pyracast.orchestration.management.commands.worker import Command as WorkerCommand
 from pyracast.urls import urlpatterns
 from tests.support.container_logs import container_entry as shipped_entry
 from tests.support.gateway_routes import (

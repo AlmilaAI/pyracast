@@ -470,7 +470,7 @@ def test_delivery_health_sql_budget_and_no_binary_column_reads(
         assert "refused_csv_gz" not in lower
 
     monkeypatch.setattr(
-        "pyracast.orchestration.management.commands.check_delivery_health.timezone.now",
+        "pyracast.platform_admin.management.commands.check_delivery_health.timezone.now",
         lambda: check_at,
     )
     answering_broker(monkeypatch)

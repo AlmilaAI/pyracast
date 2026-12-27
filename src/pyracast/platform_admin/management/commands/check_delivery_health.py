@@ -1,0 +1,72 @@
+import json
+from datetime import timedelta
+from typing import Any
+
+from django.core.management.base import BaseCommand, CommandError
+from django.db import connection, transaction
+from django.utils import timezone
+
+from pyracast.orchestration.delivery_health import (
+    DISPATCH_LAG,
+    BrokerState,
+    HealthReport,
+    Window,
+    delivery_health,
+    read_broker,
+)
+from pyracast.orchestration.fault_observation import observation
+from pyracast.orchestration.standing_faults import Observation, record
+from pyracast.orchestration.statement_share import measure_statements
+from pyracast.platform_admin.health import notice_texts
+
+
+def _read(window: Window, broker: BrokerState, *, faults: bool) -> tuple[HealthReport, Any]:
+    # The host watchdog gives this check a bounded slot; a slow query must fail inside it.
+    with transaction.atomic(), connection.cursor() as cursor:
+        # One picture of the database, so that a count and its plants agree.
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        cursor.execute("SET LOCAL statement_timeout = '10s'")
+        report = delivery_health(window.now, broker=broker, window=window)
+        return report, observation(report, window) if faults else None
+
+
+class Command(BaseCommand):
+    help = "Report dispatcher and delivery health as JSON; fail for missing or degraded work."
+    requires_system_checks = ()
+
+    def add_arguments(self, parser: Any) -> None:
+        parser.add_argument(
+            "--max-lag-minutes", type=int, default=int(DISPATCH_LAG.total_seconds() // 60)
+        )
+        parser.add_argument(
+            "--record",
+            action="store_true",
+            help="Also follow each fault from its beginning to its end and print the mails due; "
+            "for the host watchdog.",
+        )
+
+    def handle(self, *args: Any, **options: Any) -> None:
+        minutes = options["max_lag_minutes"]
+        if minutes < 1:
+            raise CommandError("--max-lag-minutes must be positive")
+        window = Window(timezone.now(), timedelta(minutes=minutes))
+        seen: Observation | None
+        if options["record"]:
+            measure_statements(window.now)
+        report, seen = _read(window, read_broker(), faults=options["record"])
+        printed = report.as_json()
+        if seen is not None:
+            notices = record(seen, window.now)
+            printed["notices"] = [
+                {
+                    "number": notice.number,
+                    "ended": notice.ended,
+                    "faults": faults,
+                    "advice": advice,
+                }
+                for notice in notices
+                for faults, advice in (notice_texts(notice),)
+            ]
+        self.stdout.write(json.dumps(printed, sort_keys=True))
+        if not report.healthy:
+            raise CommandError("Collection or notification delivery needs attention.")

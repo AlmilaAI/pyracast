@@ -40,7 +40,7 @@ from tests.support.plant_operations import make_plant
 from tests.support.rabbitmq import install_fake_rabbitmq
 
 pytestmark = pytest.mark.django_db(transaction=True)
-COMMAND = "pyracast.orchestration.management.commands.check_delivery_health"
+COMMAND = "pyracast.platform_admin.management.commands.check_delivery_health"
 
 
 def unreachable_broker() -> RabbitmqBroker:

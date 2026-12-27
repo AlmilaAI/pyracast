@@ -33,7 +33,6 @@ from pyracast.metering.official_schedule_status import ScheduleSteps
 from pyracast.metering.plant_code_models import PlantCodeProposalQuerySet
 from pyracast.metering.status import meter_silence
 from pyracast.method_forecasts.forecast_update_reconcile import forecast_update_summary
-from pyracast.method_forecasts.models import MethodSlotJob
 from pyracast.method_forecasts.production_record import old_upload_days
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
@@ -50,7 +49,7 @@ from pyracast.method_forecasts.scheduler import (
     missing_tomorrow_reference,
     unreadable_weather,
 )
-from pyracast.method_forecasts.slots import issuable
+from pyracast.method_forecasts.slots import failed_mornings
 from pyracast.notifications.event_messages import Step, awaited_step
 from pyracast.notifications.models import (
     NotificationDeliveryError,
@@ -85,7 +84,6 @@ from pyracast.plants.capacity import local_day, plant_capacity, with_latest_capa
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.issued_forecasts import latest_current_issue_at
 from pyracast.plants.known_plants.review import compare_public_record
-from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import (
     OPEN_IMPORT_STATUSES,
     MethodIssueStatus,
@@ -99,9 +97,7 @@ from pyracast.plants.models import (
     RegimeEvidenceKind,
     active_plant,
 )
-from pyracast.plants.morning_work import SlotStatus, morning_phase
 from pyracast.plants.parameters import declaration
-from pyracast.plants.present_version import at_the_morning
 from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.platform_admin.first_page import (
     mail_today,
@@ -479,15 +475,8 @@ FAILED_MORNING_REASONS: Mapping[str, StrPromise] = {
 def failed_morning_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     regions = list(listed(check("failed_method_jobs"), window).values_list("pk", flat=True))
     jobs = (
-        MethodSlotJob.objects.filter(
-            morning_phase(),
-            at_the_morning("slot_at"),
-            issuable(),
-            plant__region__in=regions,
-            status=SlotStatus.FAILED,
-            slot_at__gte=window.recent,
-        )
-        .exclude(last_error__in=LAYOUT_REFUSALS)
+        failed_mornings()
+        .filter(plant__region__in=regions)
         .order_by("-slot_at")
         .values_list("plant__region_id", "slot_at", "last_error")
     )

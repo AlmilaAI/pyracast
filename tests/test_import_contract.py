@@ -666,7 +666,7 @@ from dramatiq.brokers.stub import StubBroker
 from pyracast.orchestration.kinds import register_actors
 register_actors(StubBroker())
 watched = (
-    load_command_class("pyracast.orchestration", "check_delivery_health"),
+    load_command_class("pyracast.platform_admin", "check_delivery_health"),
     load_command_class("pyracast.notifications", "transmitting_mail"),
 )
 def loaded(*names):

@@ -4,11 +4,13 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
 from django.urls import reverse
+from django.utils.text import Truncator
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_lazy
+from django.utils.translation import gettext_lazy, ngettext, override
 
 from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.delivery_health import HealthReport, check
+from pyracast.orchestration.standing_faults import Notice
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrPromise
@@ -39,6 +41,7 @@ class HealthCheck:
     # The first plants concerned and how many more; then they stand for the count.
     plants: tuple[PlantLink, ...] = ()
     more_plants: int = 0
+    since: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -285,6 +288,15 @@ PRESENTATION: Mapping[str, Presentation] = {
         "review",
         recent=False,
     ),
+    "market_refused": Presentation(
+        gettext_lazy("EPİAŞ refuses our requests"),
+        gettext_lazy(
+            "No production or plan is read until it answers again. Check the market account."
+        ),
+        MARKET,
+        "action",
+        recent=False,
+    ),
     "overdue_market_acquisitions": Presentation(
         gettext_lazy("Delayed shared meter collection"),
         gettext_lazy("The shared meter checks have not started on time."),
@@ -346,14 +358,6 @@ PRESENTATION: Mapping[str, Presentation] = {
         EMAILS,
         "action",
     ),
-    "interrupted_notifications": Presentation(
-        gettext_lazy("Interrupted forecast emails"),
-        gettext_lazy(
-            "Review the outcome; uncertain transmission must not be resent automatically."
-        ),
-        EMAILS,
-        "action",
-    ),
     "failed_notifications": Presentation(
         gettext_lazy("Forecast email outcomes needing review"),
         gettext_lazy(
@@ -374,6 +378,7 @@ PRESENTATION: Mapping[str, Presentation] = {
         gettext_lazy("The mail account refused the sign-in. Check its password."),
         EMAILS,
         "review",
+        recent=False,
     ),
     "paused_notifications": Presentation(
         gettext_lazy("Paused forecast email send times"),
@@ -447,6 +452,7 @@ PRESENTATION: Mapping[str, Presentation] = {
         ),
         METERING,
         "review",
+        recent=False,
     ),
     "overdue_production_imports": Presentation(
         gettext_lazy("Delayed production imports"),
@@ -485,7 +491,7 @@ PRESENTATION: Mapping[str, Presentation] = {
 
 def action_url(key: str) -> str:
     scope = check(key).scope
-    if scope in ("market_acquisitions", "market_incidents", "market_prices"):
+    if scope.startswith("market_"):
         return reverse("admin:workspace_market_collection")
     if scope == "grid":
         return reverse("admin:workspace_weather_grid")
@@ -533,89 +539,120 @@ def presented_with_silent(key: str, seen: int, silent: int) -> HealthCheck:
     return replace(found, category="review", recent=False, help=f"{note}{advice}")
 
 
-def queue_check(key: str, label: str, help_text: str, queues: list[str]) -> HealthCheck:
-    return HealthCheck(
-        key=key,
-        label=label,
-        count=len(queues),
-        help=help_text,
-        action_url=f"{reverse('admin:workspace_operations')}#queues-title",
-        action_label=_("Review queues"),
-        category="action",
-    )
+@dataclass(frozen=True)
+class Machinery:
+    """A fault of the system itself, with its place on the operations page."""
+
+    label: StrPromise
+    help: StrPromise
+    section: Literal["dispatch", "queues"]
+    category: HealthCategory = "action"
+
+
+MACHINERY: Mapping[str, Machinery] = {
+    "restore_hold": Machinery(
+        gettext_lazy("Background work held after a restore"),
+        gettext_lazy(
+            "Nothing the restored database held open is sent and no scheduled work runs "
+            "until the hold is lifted."
+        ),
+        "dispatch",
+    ),
+    "broker": Machinery(
+        gettext_lazy("Message broker not answering"),
+        gettext_lazy("Forecast and email work has stopped."),
+        "queues",
+    ),
+    "unconsumed_queues": Machinery(
+        gettext_lazy("Message queues without a worker"),
+        gettext_lazy("Forecast or email work is waiting and nothing picks it up."),
+        "queues",
+    ),
+    "missing_queues": Machinery(
+        gettext_lazy("Missing message queues"),
+        gettext_lazy("Forecast or email work is not picked up."),
+        "queues",
+    ),
+    "dispatch": Machinery(
+        gettext_lazy("Dispatcher phases needing attention"),
+        gettext_lazy("Scheduled work has stopped running."),
+        "dispatch",
+    ),
+    "dead_letters": Machinery(
+        gettext_lazy("Work that ended with an unexpected error"),
+        gettext_lazy("The queue does not try it again. The entries disappear after a week."),
+        "queues",
+        "review",
+    ),
+    "heavy_statement": Machinery(
+        gettext_lazy("One query takes most of the database's time"),
+        gettext_lazy("Pages and forecasts may be slow."),
+        "dispatch",
+        "review",
+    ),
+}
+_SECTION_LINKS = {
+    "dispatch": gettext_lazy("Review dispatcher"),
+    "queues": gettext_lazy("Review queues"),
+}
+
+
+def _machinery_checks(report: HealthReport) -> list[HealthCheck]:
+    phases = [str(state.phase.label) for state in report.phases if not state.healthy]
+    counts = {
+        "restore_hold": int(report.restore_hold is not None),
+        "broker": int(report.broker_unreachable),
+        "unconsumed_queues": len(report.unconsumed_queues),
+        "missing_queues": len(report.missing_queues),
+        "dispatch": len(phases),
+        "dead_letters": report.dead_letters,
+        "heavy_statement": int(report.heavy_statement is not None),
+    }
+    return [
+        HealthCheck(
+            key=key,
+            label=str(found.label),
+            count=counts[key],
+            help=f"{found.help} ({', '.join(phases)})" if key == "dispatch" else str(found.help),
+            action_url=f"{reverse('admin:workspace_operations')}#{found.section}-title",
+            action_label=str(_SECTION_LINKS[found.section]),
+            category=found.category,
+            recent=False,
+        )
+        for key, found in MACHINERY.items()
+        if counts[key]
+    ]
+
+
+def notice_texts(notice: Notice) -> tuple[str, str]:
+    """What the operator's mail says: the faults, and what each means. They pass through the cloud
+    log, so they name no plant or company."""
+    with override("tr"):
+        titles, advice = [], []
+        for key, plants in notice.faults.items():
+            fault = PRESENTATION.get(key) or MACHINERY[key]
+            titles.append(
+                ngettext("%(fault)s (%(count)s plant)", "%(fault)s (%(count)s plants)", plants)
+                % {"fault": fault.label, "count": plants}
+                if plants
+                else str(fault.label)
+            )
+            advice.append(f"{fault.label}: {fault.help}")
+    # The limits of a mail's subject and of a label in the cloud log.
+    return Truncator("; ".join(titles)).chars(200), Truncator(" ".join(advice)).chars(1000)
 
 
 def summarize_health(report: HealthReport) -> HealthSummary:
     checks = [
-        presented_with_silent(key, seen, silent)
-        for key in PRESENTATION
-        if (seen := report.counts[key]) + (silent := report.silent_counts.get(key, 0))
+        *_machinery_checks(report),
+        *(
+            presented_with_silent(key, seen, silent)
+            for key in PRESENTATION
+            if (seen := report.counts[key]) + (silent := report.silent_counts.get(key, 0))
+        ),
     ]
-    unhealthy_phases = [state for state in report.phases if not state.healthy]
-    if unhealthy_phases:
-        checks.insert(
-            0,
-            HealthCheck(
-                key="dispatch",
-                label=_("Dispatcher phases needing attention"),
-                count=len(unhealthy_phases),
-                help=_("Scheduled work has stopped running: %(phases)s.")
-                % {"phases": ", ".join(str(state.phase.label) for state in unhealthy_phases)},
-                action_url=f"{reverse('admin:workspace_operations')}#dispatch-title",
-                action_label=_("Review dispatcher"),
-                category="action",
-            ),
-        )
-    if missing := report.missing_queues:
-        checks.insert(
-            0,
-            queue_check(
-                "missing_queues",
-                _("Missing message queues"),
-                _("Forecast or email work is not picked up."),
-                missing,
-            ),
-        )
-    if unconsumed := report.unconsumed_queues:
-        checks.insert(
-            0,
-            queue_check(
-                "unconsumed_queues",
-                _("Message queues without a worker"),
-                _("Forecast or email work is waiting and nothing picks it up."),
-                unconsumed,
-            ),
-        )
-    if report.broker_unreachable:
-        checks.insert(
-            0,
-            HealthCheck(
-                key="broker",
-                label=_("Message broker not answering"),
-                count=1,
-                help=_("Forecast and email work has stopped."),
-                action_url=f"{reverse('admin:workspace_operations')}#queues-title",
-                action_label=_("Review queues"),
-                category="action",
-            ),
-        )
-    if report.restore_hold is not None:
-        checks.insert(
-            0,
-            HealthCheck(
-                key="restore_hold",
-                label=_("Background work held after a restore"),
-                count=1,
-                help=_(
-                    "Nothing the restored database held open is sent and no scheduled work runs "
-                    "until the hold is lifted."
-                ),
-                action_url=f"{reverse('admin:workspace_operations')}#dispatch-title",
-                action_label=_("Review dispatcher"),
-                category="action",
-            ),
-        )
-    return titled(_one_market_row(checks), report.checked_at)
+    rows = [replace(row, since=report.since.get(row.key)) for row in _one_market_row(checks)]
+    return titled(rows, report.checked_at)
 
 
 # One fault, two sources: a shared feed's incident and a plant's own refused answer. The row

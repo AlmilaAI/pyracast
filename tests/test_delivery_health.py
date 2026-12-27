@@ -216,7 +216,8 @@ def test_health_command_emits_json_and_nonzero_for_degraded_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "pyracast.orchestration.management.commands.check_delivery_health.timezone.now", lambda: NOW
+        "pyracast.platform_admin.management.commands.check_delivery_health.timezone.now",
+        lambda: NOW,
     )
     answering_broker(monkeypatch)
     with process_streams() as (output, _), pytest.raises(CommandError, match="needs attention"):
@@ -346,7 +347,7 @@ def test_health_command_bounds_every_statement_to_ten_seconds(
         )
 
     monkeypatch.setattr(
-        "pyracast.orchestration.management.commands.check_delivery_health.delivery_health", report
+        "pyracast.platform_admin.management.commands.check_delivery_health.delivery_health", report
     )
     with process_streams() as (output, _):
         call_command("check_delivery_health")

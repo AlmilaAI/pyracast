@@ -64,6 +64,19 @@ EVENTS: Mapping[str, Event] = {
             "checks": "overdue_method_jobs",
         },
     ),
+    "pyracast_delivery_unreadable": Event("WARNING", "rate", {"reason": "timeout"}),
+    "pyracast_fault_began": Event(
+        "ERROR",
+        "match",
+        {
+            "notice": "0",
+            "faults": "Eksik tahminler (1 santral)",
+            "advice": "Deneme.",
+        },
+    ),
+    "pyracast_fault_ended": Event(
+        "INFO", "match", {"notice": "0", "faults": "Eksik tahminler (1 santral)"}
+    ),
     "pyracast_steps_waiting_for_platform_admin": Event("WARNING", "match", {"plants": 1}),
     "pyracast_release_blocked": Event(
         "WARNING", "match", {"hours": 2.0, "recovery": "migration_may_have_started"}
