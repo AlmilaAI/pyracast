@@ -1498,7 +1498,7 @@ def test_a_block_that_ends_while_it_is_checked_is_not_reported(
 
 
 @pytest.mark.parametrize(
-    ("unit", "reported"), [("inactive", True), ("failed", True), ("activating", False)]
+    ("unit", "reported"), [("inactive", True), ("failed", True), ("deactivating", False)]
 )
 def test_inactive_application_unit_is_reported_without_recovery(
     watched: Host, unit: str, reported: bool
