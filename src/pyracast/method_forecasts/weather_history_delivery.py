@@ -47,7 +47,7 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import ModelSeries, Point
 from pyracast.update_clock import in_update_window
 
-from .background_admission import BackgroundKind, may_claim_background
+from .background_admission import BackgroundKind, CycleAdmission, may_claim_background
 from .weather_extension_budget import extension_turn_available
 from .weather_extension_planning import extension_delivery_items, refresh_extension_progress
 from .weather_feed_planning import delivery_items, refresh_progress
@@ -80,8 +80,14 @@ from .weather_history_spending import (
 
 logger = logging.getLogger(__name__)
 
-SLICE_CALLS = 20
+# Both places are filled again only between two dispatcher cycles, so a turn outlasts a cycle.
+SLICE_CALLS = 100
+# The free hosts count by the minute. The paid one has no such limit: it works on two requests at
+# once and lets others wait (open-meteo/open-meteo, docs/api-rate-limiting.md).
 PACE_SECONDS = 1.0
+# A turn that sent nothing lets another point go first; the point that lacks least would otherwise
+# be chosen again at once.
+UNSENT_REST = timedelta(seconds=10)
 
 
 @dataclass(frozen=True)
@@ -104,6 +110,8 @@ def _claim_after_expiry(feed_id: int, now: Callable[[], datetime]) -> DeliveryLe
 def _claim(
     feed_id: int, now: Callable[[], datetime]
 ) -> DeliveryLease | WeatherPurchaseAttempt | None:
+    admission = CycleAdmission(now())
+    admission.live_priority(admission.now, market=False)
     with transaction.atomic():
         lock_admission()
         feed = active_feeds().select_for_update().filter(pk=feed_id).first()
@@ -143,7 +151,7 @@ def _claim(
                 not ordinary
                 and (
                     not spend
-                    or not extension_turn_available(sampled)
+                    or not extension_turn_available(sampled, admission=admission)
                     or max(
                         spend.extension_next_trial_at or sampled,
                         spend.extension_next_attempt_at or sampled,
@@ -152,13 +160,11 @@ def _claim(
                 )
             )
             or not background_allowance(sampled).open
-            or not may_claim_background(sampled, BackgroundKind.WEATHER, feed.pk)
+            or not may_claim_background(
+                sampled, BackgroundKind.WEATHER, feed.pk, admission=admission
+            )
+            or in_update_window(sampled := now())
         ):
-            WeatherFeed.objects.filter(pk=feed.pk).update(dispatched_at=None)
-            return None
-        admitted = may_claim_background(now(), BackgroundKind.WEATHER, feed.pk)
-        sampled = now()
-        if not admitted or in_update_window(sampled):
             WeatherFeed.objects.filter(pk=feed.pk).update(dispatched_at=None)
             return None
         token = take(feed, WeatherFeedStatus.COLLECTING, sampled, LEASE)
@@ -303,7 +309,9 @@ def _finish_feed(
     if lease.extension and lease.extension_failures and answered:
         WeatherPointSpend.objects.filter(**point_fields(feed)).update(extension_failures=0)
     if not lease.extension:
-        refresh_progress(feed, now())
+        refresh_progress(feed, sampled := now())
+        if not answered and feed.next_work_at and feed.next_work_at <= sampled:
+            feed.next_work_at = sampled + UNSENT_REST
     refresh_extension_progress(feed, now())
     if not owns(feed, lease.token, WeatherFeedStatus.COLLECTING, now()):
         transaction.set_rollback(True)
@@ -580,7 +588,7 @@ def _run_slice(
                     now(), jitter_seconds=provider_retry.draw_jitter_seconds()
                 )
         calls += 1
-        next_start = monotonic() + PACE_SECONDS
+        next_start = monotonic() + (0 if access.road == Road.PAID else PACE_SECONDS)
         attempt = settle_acquisition_attempt(
             reservation.token, response, clock=now, backoff=backoff
         )

@@ -1,394 +1,564 @@
 import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { readBundle } from "../src/lib/content/store";
+import { readCaseFragment } from "../src/features/public-site/instruments/case-fragment";
 import {
-    readView,
-    resolveView,
-    schedule,
-    stepsOf,
-    verdict,
-} from "../src/features/public-site/instruments/kgup/schedule";
+    adviceOf,
+    answerText,
+    datedGates,
+    gatesFor,
+    leadOf,
+    linkFields,
+    openLink,
+    start,
+    summaryOf,
+    viewOf,
+    type State,
+} from "../src/features/public-site/instruments/kgup/model";
 
-const rules = readBundle().ruleData.rules;
+const { rules } = readBundle().ruleData;
 const path = "/tr/rehber/kgup/";
-const year = "2027-01-01";
-const live = { mode: "live" } as const;
+const newYear = "2027-01-01";
+const istanbul = (day: string, time: string) =>
+    new Date(`${day}T${time}+03:00`);
 
-test("KGÜP changes each daily step at its own minute, including the first legal delay", () => {
-    expect(schedule({}, year)).toBeUndefined();
-    expect(schedule(rules, year, true)).toBeUndefined();
-    for (const day of ["2026-12-31", year, "2027-01-02", "2027-01-03"]) {
-        for (const delayed of day <= year ? [false] : [false, true]) {
-            const events = [
-                ["offers", delayed ? -585 : -690],
-                ["results", delayed ? -495 : -600],
-                ["planWithoutAccess", -570],
-                ["plan", -510],
-                ["bilateral", -420],
-                ["instructions", -420],
-                ["intradayOpen", -360],
-                ["intradayGate", 660],
-                ["updateAfter", 690],
-            ] as const;
-            const ordered = [...events].sort((a, b) => a[1] - b[1]);
-            for (const [, minute] of events) {
-                for (const at of [minute - 1, minute, minute + 1]) {
-                    const reading = resolveView(rules, new Date(year), {
-                        mode: "example",
-                        day,
-                        at,
-                        hour: 12,
-                        delayed,
-                        frozen: false,
-                    })!;
-                    const { events: rows, next } = stepsOf(reading);
-                    expect(rows.map(([id, time]) => [id, time])).toEqual(
-                        ordered,
-                    );
-                    expect(next?.[0]).toBe(
-                        ordered.find(([, t]) => t > at)?.[0],
-                    );
-                    const { trade, update } = verdict(reading, "licensed");
-                    expect(trade[0]).toBe(
-                        at < (delayed ? -585 : -690)
-                            ? "GÖP teklifi"
-                            : at < -420
-                              ? "İkili anlaşma"
-                              : at < -360
-                                ? "GİP açılışı"
-                                : "GİP",
-                    );
-                    expect(update[0]).toBe(at < -510 ? "İlk bildirim" : "KGÜP");
-                    expect(reading.sale.open).toBe(
-                        at < (delayed ? -585 : -690) ||
-                            (at >= -360 && at < 660),
-                    );
-                    expect(reading.plan.open).toBe(at < 690);
-                }
+function read(time: string, state: Partial<State> = {}, day = "2026-12-31") {
+    return viewOf(datedGates(rules, day), istanbul(day, time), {
+        ...start,
+        ...state,
+    });
+}
+const said = (time: string, state: Partial<State> = {}) => {
+    const view = read(time, state);
+    return `${leadOf(view)} ${answerText(view)}`;
+};
+
+test("every hour closes for the sale 60 and for the plan 30 minutes before it, over both days", () => {
+    const dated = datedGates(rules, "2026-12-31");
+    expect(dated.map(({ day }) => day)).toEqual([
+        "2026-12-31",
+        newYear,
+        "2027-01-02",
+    ]);
+    const midnight = istanbul(newYear, "00:00:00").getTime();
+    const wrong = [];
+    for (let at = -360; at < 1440; at++) {
+        const now = new Date(midnight + at * 60_000 + 59_999);
+        for (const hour of [0, 1, 8, 13, 17, 23]) {
+            const view = viewOf(dated, now, {
+                ...start,
+                pick: { day: newYear, hour },
+            });
+            const plan = at < hour * 60 - 30;
+            // The reader's hour gives way to the next day once all are shut.
+            if (view.day !== newYear) {
+                if (plan || at < 16 * 60 + 30) wrong.push({ at, hour });
+                continue;
             }
-        }
-    }
-});
-
-test("KGÜP covers both days minute by minute across midnight, including every hourly boundary", () => {
-    for (const day of ["2026-12-31", year, "2027-01-02"]) {
-        const midnight = Date.parse(day + "T00:00:00+03:00");
-        const errors = [];
-        for (let at = -1440; at < 1440; at++) {
-            const now = new Date(midnight + at * 60000 + 59999);
-            const hour = Math.min(23, Math.max(0, Math.floor((at + 61) / 60)));
-            const reading = resolveView(rules, now, {
-                ...live,
-                selected: { day, hour, frozen: false },
-            })!;
-            const canUpdate = at < hour * 60 - 30;
             if (
-                reading.at !== at ||
-                reading.hour !== hour ||
-                reading.day !== day ||
-                reading.sale.open !==
-                    (at < -690 || (at >= -360 && at < (hour - 1) * 60)) ||
-                reading.plan.open !== canUpdate
+                view.at !== at ||
+                view.hour !== (at < 0 && !plan ? view.hour : hour) ||
+                view.sale!.open !== at < hour * 60 - 60 ||
+                view.plan.open !== plan
             )
-                errors.push({ day, hour, at });
-        }
-        expect(errors).toEqual([]);
-        for (let hour = 0; hour < 24; hour++) {
-            for (const offset of [-1, 0, 1]) {
-                for (const gate of [60, 30]) {
-                    const at = 60 * hour - gate + offset;
-                    const now = new Date(midnight + at * 60000);
-                    const reading = resolveView(rules, now, {
-                        ...live,
-                        selected: { day, hour, frozen: false },
-                    })!;
-                    expect(reading.sale.open).toBe(at < 60 * hour - 60);
-                    expect(reading.plan.open).toBe(at < 60 * hour - 30);
-                    const frozen = resolveView(rules, now, {
-                        ...live,
-                        selected: { day, hour, frozen: true },
-                    })!;
-                    expect(frozen.plan.step).toBe(
-                        at < 60 * hour - 30 ? "frozen" : "shut",
-                    );
-                    expect(frozen.sale).toEqual(reading.sale);
-                }
-            }
+                wrong.push({ at, hour });
         }
     }
+    expect(wrong).toEqual([]);
+    expect(gatesFor({}, newYear)).toBeNull();
+    expect(datedGates({}, newYear)).toEqual([]);
 });
 
-test("KGÜP keeps the first correctable sunny hour until its last minute", () => {
-    const at = (time: string) =>
-        resolveView(rules, new Date("2026-12-31T" + time + "+03:00"), live)!;
-    const morning = at("09:59:38");
-    expect(morning.at).toBe(599);
-    expect(verdict(morning, "licensed").trade[1]).toBe("1 dk kaldı");
-    const noon = at("11:42:59");
-    expect(noon.hour).toBe(13);
-    expect(verdict(noon, "licensed").trade[1]).toBe("18 dk kaldı");
-    expect(verdict(noon, "licensed").update[1]).toBe("48 dk kaldı");
-    expect(at("16:29:59").day).toBe("2026-12-31");
-    expect(at("16:30:00").day).toBe(year);
-    expect(at("16:31:00").hour).toBe(8);
-    expect(at("23:59:59").at).toBe(-1);
-    expect(resolveView(rules, new Date("2026-12-31T21:00:00Z"), live)?.at).toBe(
-        0,
+test("the answer names what is still open in one sentence", () => {
+    const at = (hour: number) => ({ pick: { hour } });
+    expect(said("11:42:59")).toBe(
+        "13:00–14:00 için satış 18 dk, plan 48 dk açık.",
     );
-    expect(resolveView({}, new Date(year), live)).toBeUndefined();
-    const view = {
-        mode: "example",
-        day: year,
-        hour: 12,
-        delayed: false,
-        frozen: true,
-    } as const;
-    for (const at of [-421, -420, -419]) {
-        const reading = resolveView(rules, new Date(year), { ...view, at })!;
-        expect(reading.frozen).toBe(at >= -420);
-    }
-    const params = new URLSearchParams(
-        "day=2027-01-01&hour=12&plant=licensed&at=0&delayed=0&frozen=1",
+    expect(said("09:59:38")).toBe(
+        "11:00–12:00 için satış 1 dk, plan 31 dk açık.",
     );
-    expect(readView(params)?.view).toEqual({ ...view, at: 0 });
-    for (const [key, invalid] of Object.entries({
-        day: ["2027-02-30", ""],
-        hour: ["", -1, 24, 2.5],
-        at: ["", 0.1, -1441, 1440],
-        plant: ["", "toString"],
-        frozen: ["", "2"],
-        delayed: ["", "2"],
-    })) {
-        for (const value of invalid) {
-            const bad = new URLSearchParams(params);
-            bad.set(key, String(value));
-            expect(readView(bad)).toBeUndefined();
-        }
-    }
+    expect(said("12:00:00", at(13))).toBe(
+        "13:00–14:00 için satış kapandı, plan 30 dk açık.",
+    );
+    expect(said("12:30:00", at(13))).toBe(
+        "13:00–14:00 için satış ve plan kapandı.",
+    );
+    expect(said("11:42:00", { ...at(13), ordered: true })).toBe(
+        "13:00–14:00 için satış 18 dk açık, plan kilitli.",
+    );
+    expect(said("12:10:00", { ...at(13), ordered: true })).toBe(
+        "13:00–14:00 için satış kapandı, plan kilitli.",
+    );
+    expect(said("16:29:59")).toBe(
+        "17:00–18:00 için satış kapandı, plan 1 dk açık.",
+    );
+    expect(said("16:30:00")).toBe(
+        "yarın 08:00–09:00 için satış 1 sa 30 dk sonra açılır, plan 15 sa açık.",
+    );
+    expect(said("18:00:00")).toBe(
+        "yarın 08:00–09:00 için satış 13 sa, plan 13 sa 30 dk açık.",
+    );
+    expect(said("11:42:00", { plant: "transmission" })).toBe(
+        "13:00–14:00 için plan 48 dk açık.",
+    );
+    expect(said("12:30:00", { ...at(13), plant: "distribution" })).toBe(
+        "13:00–14:00 için plan kapandı.",
+    );
 });
 
-const board = (page: Page) =>
-    page.locator('[data-instrument="kgup-instrument"]');
-const range = (page: Page) =>
-    page.getByRole("slider", { name: "Türkiye saati" });
-async function open(page: Page) {
-    await page.clock.setFixedTime(new Date("2026-12-31T11:42:38+03:00"));
-    await page.goto(path);
-    await expect(range(page)).toHaveValue("702");
+test("an instruction counts only between its start at 17:00 and the close of the plan", () => {
+    const ordered = { ordered: true };
+    expect(read("16:59:59", ordered).ordered).toBe(false);
+    expect(read("17:00:00", ordered).ordered).toBe(true);
+    expect(read("12:29:59", { ...ordered, pick: { hour: 13 } }).ordered).toBe(
+        true,
+    );
+    expect(read("12:30:00", { ...ordered, pick: { hour: 13 } }).canOrder).toBe(
+        false,
+    );
+    const { hours } = read("11:42:00", { ...ordered, pick: { hour: 14 } });
+    expect(hours.filter(({ plan }) => plan).map(({ id }) => id)).toEqual([
+        13, 15, 16, 17,
+    ]);
+    // The order stays with its hour when the day turns under an open page.
+    expect(
+        read("20:40:00", { ...ordered, pick: { day: "2026-12-31", hour: 13 } })
+            .ordered,
+    ).toBe(false);
+});
+
+test("the advice says who acts and what is left to do", () => {
+    const pick = { hour: 13 };
+    const advice = (time: string, state: Partial<State> = {}) =>
+        adviceOf(read(time, { pick, ...state }));
+    expect(advice("11:42:00")).toContain("İkisini ayrı ayrı");
+    expect(advice("12:10:00")).toContain("satış açığını kapatmaz");
+    expect(advice("12:30:00")).toContain("dengesizliğe ve KÜPST'ye");
+    expect(advice("11:42:00", { ordered: true })).toContain("kesinleştirdi");
+    expect(advice("16:40:00")).toContain("(GİP) açılınca");
+    expect(advice("11:42:00", { plant: "aggregator" })).toContain(
+        "toplayıcınız",
+    );
+    expect(advice("11:42:00", { plant: "distribution" })).toContain(
+        "görevli tedarik",
+    );
+    expect(advice("11:42:00", { plant: "transmission" })).toContain(
+        "TEİAŞ'a sorun",
+    );
+    expect(
+        adviceOf(
+            read("09:00:00", {
+                plant: "transmission",
+                pick: { hour: 13 },
+                example: { day: newYear, at: -600 },
+            }),
+        ),
+    ).toContain("kendiniz");
+    expect(advice("12:30:00", { plant: "transmission" })).toBe(
+        "Bu saatin planı artık düzeltilemez.",
+    );
+});
+
+test("a link keeps the hour, the plant and a tried time, and refuses the rest", () => {
+    const open = (text: string) => openLink(readCaseFragment("#case=" + text));
+    expect(open("hour=13&plant=licensed")).toEqual({
+        plant: "licensed",
+        pick: { hour: 13 },
+        ordered: false,
+    });
+    const tried = open("hour=13&plant=aggregator&at=700&ordered=1");
+    expect(tried).toEqual({
+        plant: "aggregator",
+        pick: { hour: 13 },
+        ordered: true,
+        example: { at: 700 },
+    });
+    expect(linkFields(read("09:00:00", tried))).toEqual({
+        hour: 13,
+        plant: "aggregator",
+        at: 700,
+        ordered: 1,
+    });
+    expect(summaryOf(read("09:00:00", tried))).toContain("Örnek saat 11:40");
+    expect(openLink(null)).toBe(start);
+    for (const bad of [
+        "hour=24&plant=licensed",
+        "hour=&plant=licensed",
+        "hour=1.5&plant=licensed",
+        "hour=13&plant=toString",
+        "hour=13",
+        "plant=licensed",
+    ])
+        expect(open(bad), bad).toBe(start);
+    for (const at of ["-121", "1440", "x", ""])
+        expect(open(`hour=13&plant=licensed&at=${at}`).example).toBeUndefined();
+    // In the evening a shared hour means tomorrow's.
+    expect(read("21:00:00", { pick: { hour: 10 } })).toMatchObject({
+        day: newYear,
+        hour: 10,
+    });
+});
+
+const instrument = (page: Page) =>
+    page.getByRole("form", { name: "Satış ve plan için kalan süre" });
+const answer = (page: Page) => page.locator("#kalan");
+const hours = (page: Page) =>
+    page.getByRole("slider", { name: "Teslim saati" });
+const time = (page: Page) =>
+    page.getByRole("slider", { name: "Saat kaç olsun?" });
+const back = (page: Page) => page.getByRole("button", { name: "Şimdi'ye dön" });
+
+async function open(page: Page, hash = "", at = "11:42:38") {
+    await page.clock.setFixedTime(istanbul("2026-12-31", at));
+    await page.goto(path + hash);
+    await page.waitForLoadState("networkidle");
 }
 
-test("KGÜP live time crosses a gate and the new year without reloading", async ({
+test("the present minute closes a gate and turns the year without a reload", async ({
     page,
 }) => {
-    await page.clock.pauseAt(new Date("2026-12-31T23:59:38+03:00"));
-    await page.goto(path);
-    const clock = board(page).locator("time");
-    await expect(clock).toHaveAttribute("datetime", "23:59");
-    await expect(
-        page.getByRole("button", { name: "Yarın", exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
-    await board(page).getByRole("combobox").nth(1).selectOption("1");
-    await expect(board(page)).toContainText("1 dk kaldı");
-    await page.clock.fastForward(22000);
-    await expect(clock).toHaveAttribute("datetime", "00:00");
-    await expect(page.getByRole("button", { name: "Bugün" })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-    );
-    await expect(board(page)).toContainText("Kapandı");
-    await expect(board(page)).toContainText("30 dk kaldı");
-    await page.clock.fastForward(30 * 60000);
-    await expect(board(page)).toContainText("iki süre de doldu");
-    await page.clock.fastForward(60000);
-    await expect(clock).toHaveAttribute("datetime", "00:31");
+    await page.clock.pauseAt(istanbul("2026-12-31", "11:59:38"));
+    await page.goto(path + "#case=hour=13&plant=licensed");
+    await expect(answer(page)).toContainText("satış 1 dk, plan 31 dk açık.");
+    await page.clock.fastForward(22_000);
+    await expect(answer(page)).toContainText("satış kapandı, plan 30 dk açık.");
+    await page.clock.fastForward("30:00");
+    await expect(answer(page)).toContainText("satış ve plan kapandı.");
+    await page.clock.fastForward("11:29:30");
+    await expect(instrument(page)).toContainText("Şimdi 23:59");
+    await expect(instrument(page)).toContainText("Yarın, 1 Ocak 2027");
+    await expect(answer(page)).toContainText("13:00–14:00");
+    await page.clock.fastForward("01:00");
+    await expect(instrument(page)).toContainText("Şimdi 00:00");
+    await expect(instrument(page)).toContainText("Bugün, 1 Ocak 2027");
 });
 
-test("KGÜP board applies plant authority, delayed prices and a freeze only to the selected hour", async ({
+test("a chosen hour keeps the clock, a tried time is named as an example", async ({
     page,
-    context,
 }) => {
     await open(page);
-    const root = board(page);
     await expect(page).toHaveTitle(
         "KGÜP nedir, saat kaça kadar bildirilir? | Pyracast",
     );
-    await expect(
-        root.getByRole("combobox", { name: /ilk güneşli/ }),
-    ).toHaveValue("13");
-    await expect(root).toContainText("18 dk kaldı");
-    await expect(root).toContainText("48 dk kaldı");
-    await root.getByText("Tüm saatler ve dayanakları").click();
-    const rows = root.getByRole("table");
-    await expect(rows.getByRole("row", { name: /GİP kapanışı/ })).toContainText(
-        "18 dk kaldı",
+    const form = instrument(page);
+    await expect(form).toContainText("Günün ilk açık güneşli saati:");
+    await expect(hours(page)).toHaveValue("13");
+    await hours(page).press("ArrowRight");
+    await expect(answer(page)).toContainText(
+        "14:00–15:00 için satış 1 sa 18 dk, plan 1 sa 48 dk açık.",
     );
-    await root.getByRole("button", { name: /10:20/ }).click();
-    await expect(root).toContainText("Planı hâlâ güncelleyebilirsiniz");
-    await root.getByRole("button", { name: /11:30/ }).click();
-    await expect(root).toContainText("Satış ve plan açık");
-    await expect(root).toContainText("13:00–14:00");
-    await root.getByRole("button", { name: /16:10/ }).click();
-    await expect(root).toContainText("İkili anlaşma");
-    await root.getByLabel(/GÖP \+/).check();
-    await expect(rows.getByRole("row", { name: /GÖP teklifi/ })).toContainText(
-        "14:15",
+    await expect(form).toContainText("‹ şimdi 11:42");
+    await expect(back(page)).toBeHidden();
+
+    await hours(page).press("ArrowLeft");
+    await expect(time(page)).toHaveValue("702");
+    const box = (await time(page).boundingBox())!;
+    // The words and times on the track do not stand in the way of the hand.
+    await page.mouse.click(box.x + box.width * 0.2, box.y + 12);
+    await expect(form).toContainText("Örnek saat 11:");
+    await back(page).click();
+    await page.mouse.click(box.x + box.width * 0.6, box.y + box.height / 2);
+    await expect(form).toContainText("Örnek saat 12:1");
+    await expect(answer(page)).toContainText("satış kapandı, plan");
+    await expect(time(page)).toHaveAttribute(
+        "aria-valuetext",
+        /^12:1\d: satış kapandı/,
     );
-    await expect(rows.getByRole("row", { name: /Kesin fiyat/ })).toContainText(
-        "15:45",
-    );
-    await expect(rows.getByRole("row", { name: /KGÜP ve EAK/ })).toContainText(
-        "15:30",
-    );
-    await expect(root).toContainText("Teslim · 2 Ocak 2027");
-    await expect(root).toContainText("1 dk kaldı");
-    await root.getByLabel(/GÖP \+/).uncheck();
-    await root.getByRole("button", { name: "Şimdi" }).click();
-    const freeze = root.getByLabel(/DGP talimatı/);
-    await freeze.check();
-    await expect(
-        rows.getByRole("row", { name: /Son güncelleme/ }),
-    ).toContainText("Kilitli");
-    await root.getByRole("button", { name: "14:00–15:00" }).click();
-    await expect(freeze).not.toBeChecked();
-    const plant = root.getByLabel("Santralim");
-    await plant.selectOption("distribution");
-    await expect(root.getByText("Satış", { exact: true })).toBeHidden();
-    await expect(root).toContainText("görevli tedarik");
-    await expect(root).toContainText("Tedarik şirketinizin planı");
-    await plant.selectOption("transmission");
-    await expect(root).toContainText("Yetkinizle");
-    await plant.selectOption("aggregator");
-    await expect(root).toContainText("toplayıcınız");
-    await root.getByText("Geceyi göster").click();
-    await root.getByRole("button", { name: "00:00–01:00" }).click();
-    await expect(root).toContainText("Önceki gün 23:30");
-    await root.getByText("Geceyi gizle").click();
-    await root.getByRole("button", { name: "Yarın", exact: true }).click();
-    await range(page).press("Home");
-    await expect(range(page)).toHaveValue("-1440");
-    await range(page).press("ArrowRight");
-    await expect(range(page)).toHaveValue("-1439");
-    await range(page).press("End");
-    await expect(range(page)).toHaveValue("1439");
-    await root.getByRole("button", { name: "Bugün" }).click();
-    await root.getByRole("button", { name: "14:00–15:00" }).click();
-    await freeze.check();
-    await context.grantPermissions(["clipboard-write", "clipboard-read"]);
-    await root.getByText("Özeti kopyala").click();
-    await expect
-        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-        .toContain("Kilitli");
-    await root.getByText("Bağlantıyı kopyala").click();
-    await expect
-        .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-        .toContain("#case=");
-    const link = await page.evaluate(() => navigator.clipboard.readText());
-    await page.goto(link);
-    await expect(root.getByLabel("Teslim saati")).toHaveValue("14");
-    await expect(freeze).toBeChecked();
-    await expect(plant).toHaveValue("aggregator");
-    await page.evaluate(() => {
-        window.print = () => {};
-    });
-    await root.getByRole("button", { name: "Yazdır" }).click();
-    await page.emulateMedia({ media: "print" });
-    await expect(
-        page.getByRole("heading", { name: "KGÜP ve satış saatleri" }),
-    ).toBeVisible();
+    await time(page).press("End");
+    await expect(form).toContainText("Örnek saat 13:00");
+    await expect(answer(page)).toContainText("satış ve plan kapandı.");
+    await time(page).press("Home");
+    await expect(form).toContainText("Örnek saat 11:00");
+    await back(page).click();
+    await expect(form).toContainText("Şimdi 11:42");
+    await expect(answer(page)).toContainText("satış 18 dk, plan 48 dk açık.");
 });
 
-test("KGÜP selects an hour by its row and keeps the clock", async ({
+test("a column empties with the gates of its hour, and only the closing moves under a drag", async ({
+    page,
+}) => {
+    await open(page, "#case=hour=13&plant=licensed&at=719");
+    const column = instrument(page).locator("li[data-active=true]");
+    const shut = () =>
+        column.evaluate((item) => item.style.getPropertyValue("--shut"));
+    expect(await shut()).toBe("0");
+    await time(page).press("ArrowRight");
+    expect(await shut()).toBe("50");
+    for (let minute = 0; minute < 30; minute++)
+        await time(page).press("ArrowRight");
+    expect(await shut()).toBe("100");
+
+    const box = (await time(page).boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 4, box.y + 20, { steps: 4 });
+    const sun = instrument(page).locator("[data-seen] >> nth=0");
+    await expect(sun).toHaveCSS("transition-duration", "0s");
+    await expect(column.locator("i")).toHaveCSS("transition-duration", "0.2s");
+    await page.mouse.up();
+    await expect(sun).toHaveCSS("transition-duration", "0.4s, 0.2s");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(sun).toHaveCSS("transition-duration", "0s");
+    await expect(column.locator("i")).toHaveCSS("transition-duration", "0s");
+});
+
+test("an instruction locks the plan of the chosen hour alone", async ({
     page,
 }) => {
     await open(page);
-    const root = board(page);
-    const time = await range(page).inputValue();
-    const row = root.locator(".kgup-tracks > div[data-selected]").nth(8);
-    await row.click({ position: { x: 40, y: 10 } });
-    await expect(
-        root.getByRole("combobox", { name: /Teslim saati/ }),
-    ).toHaveValue("15");
-    await expect(range(page)).toHaveValue(time);
-    await expect(range(page)).toHaveAttribute("min", "-720");
-    await root.getByRole("button", { name: "Yarın", exact: true }).click();
-    await expect(range(page)).toHaveAttribute("min", "-1440");
+    const order = page.getByRole("button", { name: "TEİAŞ talimatı geldi" });
+    await order.click();
+    await expect(order).toHaveAttribute("aria-pressed", "true");
+    await expect(answer(page)).toContainText("satış 18 dk açık, plan kilitli.");
+    await expect(page.getByRole("status").first()).toContainText(
+        "kesinleştirdi",
+    );
+    await order.click();
+    await expect(answer(page)).toContainText("plan 48 dk açık.");
+    await order.click();
+    await hours(page).press("End");
+    await expect(answer(page)).toContainText("17:00–18:00");
+    await expect(order).toHaveAttribute("aria-pressed", "false");
+    await hours(page).press("Home");
+    await expect(answer(page)).toContainText("07:00–08:00");
+    await expect(order).toBeDisabled();
 });
 
-test("KGÜP separates the two costs and checks DBP thresholds and the next day", async ({
+test("a plant that does not sell sees only its plan, a night hour is one press away", async ({
     page,
 }) => {
     await open(page);
-    const root = board(page);
-    const late = root.getByRole("slider", { name: "Farkı gördüğünüz an" });
-    await expect(root).toContainText("1.884,00 TL");
-    await late.press("ArrowLeft");
-    await expect(late).toHaveAttribute("aria-valuetext", "60 dk kala");
-    await expect(root).toContainText("1.884,00 TL");
-    await late.press("ArrowLeft");
-    await expect(root).not.toContainText("1.884,00 TL");
-    await late.press("End");
-    await expect(root).toContainText("2.076,00 TL");
-    await root.getByLabel("Satış ve plan (MWh)").fill("");
-    await expect(late).toBeHidden();
-    await root.getByLabel("Satış ve plan (MWh)").fill("8");
-    await expect(root).toContainText("KÜPST 0,00 TL");
-    await root.getByLabel("Üretim (MWh)").fill("");
-    await expect(late).toBeHidden();
-    await root.getByLabel("Üretim (MWh)").fill("10");
-    await expect(late).toBeVisible();
-    await root.getByLabel("Arıza saati").fill("23:00");
-    await expect(root).toContainText("Son saat ertesi gün 00:00");
-    const mw = root.getByLabel("Güç kaybı (MW)");
-    await mw.fill("30");
-    await expect(root).toContainText("30 MW ve üzeri: açıklayın.");
-    await root.getByLabel("Kapsam").selectOption("portfolio");
-    await expect(root).toContainText(
-        "50 MW altında: yalnız dâhilî bilgiyse açıklayın.",
+    const form = instrument(page);
+    await page.getByLabel("Santralim").selectOption("distribution");
+    await expect(answer(page)).toHaveText(
+        /^13:00–14:00 için plan 48 dk açık\.\s*$/,
     );
-    await mw.fill("50");
-    await expect(root).toContainText("50 MW ve üzeri: açıklayın.");
-    await mw.fill("-5");
-    await expect(root).toContainText("güç kaybını girin");
+    await expect(form.getByText("Yalnız plan")).toBeHidden();
+    await expect(form).toContainText("görevli tedarik şirketiniz");
+    await page.getByLabel("Santralim").selectOption("licensed");
+    await form.getByText("Gece saatleri", { exact: true }).click();
+    await form.getByRole("button", { name: "22:00" }).click();
+    await expect(answer(page)).toContainText(
+        "22:00–23:00 için satış 9 sa 18 dk",
+    );
+    await expect(hours(page)).toHaveAttribute(
+        "aria-valuetext",
+        "Gece saati seçili",
+    );
 });
 
-test.describe("KGÜP on small screens", () => {
-    test.use({ hasTouch: true, reducedMotion: "reduce" });
-    for (const [width, colorScheme] of [
-        [320, "dark"],
-        [390, "light"],
-    ] as const) {
-        test.describe(String(width), () => {
-            test.use({ viewport: { width, height: 844 }, colorScheme });
-            test("the board fits, follows touch and exposes the same gate table", async ({
-                page,
-            }) => {
-                await open(page);
-                const root = board(page);
-                await expect(range(page)).toHaveCSS("touch-action", "pan-y");
-                const bounds = (await range(page).boundingBox())!;
-                await range(page).tap({
-                    position: {
-                        x: Math.round(bounds.width * 0.4),
-                        y: Math.round(bounds.height / 2),
-                    },
-                });
-                await expect(range(page)).not.toHaveValue("702");
-                await root.getByLabel(/GÖP \+/).check();
-                await root.getByText("Tüm saatler ve dayanakları").click();
-                await expect(root.getByRole("table")).toBeVisible();
-                await page.evaluate(() => window.scrollTo(0, 0));
-                expect(
-                    await page.evaluate(
-                        () => document.documentElement.scrollWidth,
-                    ),
-                ).toBe(width);
-                expect(await accessibilityViolations(page)).toEqual([]);
-            });
-        });
+test("in the last hours of light the page turns to tomorrow, whose sale opens at 18:00", async ({
+    page,
+}) => {
+    await open(page, "", "16:45:00");
+    await expect(instrument(page)).toContainText("Yarın, 1 Ocak 2027");
+    await expect(answer(page)).toContainText(
+        "satış 1 sa 15 dk sonra açılır, plan 14 sa 45 dk açık.",
+    );
+    await expect(instrument(page)).toContainText("henüz açılmadı");
+    await page.getByLabel("Santralim").selectOption("transmission");
+    await expect(instrument(page)).toContainText("TEİAŞ'a sorun");
+});
+
+test("the long day of June keeps every hour in reach at 320 px", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.clock.setFixedTime(istanbul("2027-06-21", "04:00:00"));
+    await page.goto(path);
+    await page.waitForLoadState("networkidle");
+    await expect(instrument(page)).toContainText("21 Haziran 2027");
+    // Every label keeps its two digits on one line.
+    const labels = instrument(page).locator("li[data-active] b");
+    const heights = await labels.evaluateAll((all) =>
+        all.map((label) => {
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            return range.getClientRects().length;
+        }),
+    );
+    expect(new Set(heights)).toEqual(new Set([1]));
+    await hours(page).press("Home");
+    const first = Number(await hours(page).inputValue());
+    await hours(page).press("End");
+    const last = Number(await hours(page).inputValue());
+    expect(last - first).toBeGreaterThan(12);
+    await expect(instrument(page).locator("li[data-active=true]")).toHaveText(
+        new RegExp(String(last)),
+    );
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(320);
+});
+
+test("the cost of a missed correction leads to both calculators with its hour", async ({
+    page,
+}) => {
+    await open(page);
+    const links = [
+        [/^1\.884,00\sTL dengesizlik$/, "1.884"],
+        [/^192,00\sTL KÜPST$/, "192,00"],
+    ] as const;
+    for (const [name, amount] of links) {
+        const href = await instrument(page)
+            .getByRole("link", { name })
+            .getAttribute("href");
+        await page.goto(href!);
+        await expect(page.getByRole("main")).toContainText("10 Aralık 2026");
+        await expect(page.locator("form").first()).toContainText(amount);
+        await open(page);
     }
 });
 
-test("KGÜP keeps the answer, legal references and snapshot without scripts", async ({
+test("a delay moves the offers and the price past the plan, which stands still", async ({
+    page,
+}) => {
+    await open(page);
+    const section = page.locator("#yarin");
+    const door = (id: string) => section.locator("#" + id);
+    const place = (id: string) =>
+        door(id).evaluate((item) =>
+            Number(item.style.getPropertyValue("--down")),
+        );
+    await expect(door("gop")).toHaveText("12:30 GÖP teklifi48 dk kaldı");
+    await expect(section).toContainText(
+        "Kesin fiyattan plan sınırına 1 sa 30 dk",
+    );
+    const plan = await place("eak");
+    expect(await place("kesin")).toBeLessThan(plan);
+    await section.getByRole("switch", { name: /GÖP 105 dk/ }).check();
+    await expect(door("gop")).toContainText("14:15");
+    await expect(door("kesin")).toContainText("15:45");
+    await expect(door("eak")).toHaveText("15:30 KGÜP ve EAK");
+    expect(await place("eak")).toBe(plan);
+    expect(await place("kesin")).toBeGreaterThan(plan);
+    await expect(section).toContainText("fiyatı beklemeden");
+    await expect(section).toContainText("1 Ocak 2027 itibarıyla");
+
+    await section.getByText("Bütün saatler ve dayanakları").click();
+    const row = (name: string) => section.getByRole("row", { name });
+    await expect(row("GİP kapanır")).toContainText("Teslimden 60 dk önce");
+    await expect(row("Son KGÜP güncellemesi")).toContainText(
+        "GİP kapanışından 30 dk sonra",
+    );
+    await expect(row("Planı kilitleyen talimat")).toContainText("71/3");
+    await expect(row("En uzun GÖP gecikmesi")).toContainText("105 dk");
+});
+
+test("after the last door of the day nothing is counted down", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(istanbul(newYear, "18:00:00"));
+    await page.goto(path);
+    const section = page.locator("#yarin");
+    await expect(section.locator('[data-past="true"]')).toHaveCount(5);
+    await expect(section.locator("ul")).not.toContainText(["kaldı", "kaldı"]);
+});
+
+test("a shared case opens as it was", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-write", "clipboard-read"]);
+    await open(page, "#case=hour=13&plant=aggregator&at=730");
+    await expect(instrument(page)).toContainText("Örnek saat 12:10");
+    await expect(page.getByLabel("Santralim")).toHaveValue("aggregator");
+    await instrument(page).getByText("Paylaş", { exact: true }).click();
+    const copied = () => page.evaluate(() => navigator.clipboard.readText());
+    await page.getByRole("button", { name: "Bağlantıyı kopyala" }).click();
+    await expect
+        .poll(copied)
+        .toContain("#case=hour=13&plant=aggregator&at=730");
+    await page.getByRole("button", { name: "Özeti kopyala" }).click();
+    await expect.poll(copied).toContain("satış kapandı, plan 20 dk açık.");
+    await page.evaluate(() => {
+        location.hash = "case=hour=99";
+    });
+    await expect(instrument(page)).toContainText("Şimdi 11:42");
+});
+
+test.describe("a phone", () => {
+    test.use({
+        hasTouch: true,
+        isMobile: true,
+        viewport: { width: 390, height: 844 },
+    });
+
+    test("a swipe down the page changes neither the hour nor the time", async ({
+        page,
+    }) => {
+        await open(page);
+        const cdp = await page.context().newCDPSession(page);
+        for (const range of [hours(page), time(page)]) {
+            await expect(range).toHaveCSS("touch-action", "pan-y");
+            await range.evaluate((element) =>
+                element.scrollIntoView({
+                    block: "center",
+                    behavior: "instant",
+                }),
+            );
+            const before = await page.evaluate(() => scrollY);
+            const box = (await range.boundingBox())!;
+            const x = box.x + box.width * 0.8;
+            const y = box.y + box.height / 2;
+            const send = (type: "touchStart" | "touchMove", dx = 0, dy = 0) =>
+                cdp.send("Input.dispatchTouchEvent", {
+                    type,
+                    touchPoints: [{ x: x + dx, y: y + dy }],
+                });
+            await send("touchStart");
+            for (let step = 1; step <= 8; step++)
+                await send("touchMove", step / 4, -25 * step);
+            await cdp.send("Input.dispatchTouchEvent", {
+                type: "touchEnd",
+                touchPoints: [],
+            });
+            await expect
+                .poll(() => page.evaluate(() => scrollY))
+                .toBeGreaterThan(before);
+        }
+        await expect(hours(page)).toHaveValue("13");
+        await expect(back(page)).toBeHidden();
+    });
+
+    test("a tap picks the column under the finger, and the answer stays in sight", async ({
+        page,
+    }) => {
+        await open(page);
+        await expect(answer(page)).toBeInViewport({ ratio: 1 });
+        const box = (await hours(page).boundingBox())!;
+        await page.touchscreen.tap(
+            box.x + (box.width * 9.5) / 11,
+            box.y + box.height / 2,
+        );
+        await expect(hours(page)).toHaveValue("16");
+        await time(page).evaluate((element) =>
+            element.scrollIntoView({ block: "start", behavior: "instant" }),
+        );
+        await expect(instrument(page)).toContainText(
+            "Şimdi 11:42 · 16:00–17:00 için",
+        );
+    });
+});
+
+for (const [width, colorScheme] of [
+    [320, "dark"],
+    [390, "light"],
+    [1440, "light"],
+] as const) {
+    test(`the page fits and is accessible at ${width} px`, async ({ page }) => {
+        await page.emulateMedia({ colorScheme });
+        await page.setViewportSize({ width, height: 844 });
+        await open(page);
+        for (const text of ["Gece saatleri", "Bütün saatler ve dayanakları"])
+            await page.getByText(text, { exact: true }).click();
+        // The sticky bar covers whatever stands under it.
+        await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBe(width);
+        expect(await accessibilityViolations(page)).toEqual([]);
+    });
+}
+
+test("without scripts the answer, the drawing and every term remain", async ({
     browser,
     baseURL,
 }) => {
@@ -401,69 +571,42 @@ test("KGÜP keeps the answer, legal references and snapshot without scripts", as
         const page = await context.newPage();
         await page.goto(path);
         await expect(page.locator("main header p")).toContainText("15:30");
-        const root = board(page);
-        await expect(root).toContainText("Sayfa açıldığında", {
+        await expect(instrument(page)).toContainText("Sayfa açıldığında", {
             useInnerText: true,
         });
+        await expect(answer(page)).toContainText("plan");
         await expect(
-            root.locator("button:visible,input:visible,select:visible"),
+            page.locator(
+                "main :is(button, input, select):visible, main form details:visible",
+            ),
         ).toHaveCount(0);
-        await root.getByText("Tüm saatler ve dayanakları").click();
-        await expect(
-            root.getByRole("row", { name: /KGÜP ve EAK/ }),
-        ).toContainText("15:30");
-        for (const id of [
-            "gop",
-            "kgup",
-            "eak",
-            "gip",
-            "kudup",
-            "dgp",
-            "yal",
-            "yat",
-            "dbp",
-        ]) {
-            await expect(
-                page.locator("section#" + id + " p").first(),
-            ).toBeVisible();
-        }
+        for (const id of "gop eak kgup gip kudup dgp yal yat dbp erteleme".split(
+            " ",
+        ))
+            await expect(page.locator("#" + id)).toHaveCount(1);
+        for (const term of [
+            "GÖP (Gün Öncesi Piyasası)",
+            "EAK (emre amade kapasite)",
+            "GİP (Gün İçi Piyasası)",
+            "KUDÜP (kesinleşmiş uzlaştırma dönemi",
+            "DGP (Dengeleme Güç Piyasası)",
+            "YAL (yük alma)",
+            "YAT (yük atma)",
+            "Dâhilî Bilgi Platformunda (DBP)",
+        ])
+            await expect(page.locator("article")).toContainText(term);
     } finally {
         await context.close();
     }
 });
 
-test("KGÜP rejects invalid shares and resumes the live clock after a past or delayed case", async ({
+test("KGÜP counts no bilateral notice down and sends an aggregated plant to its aggregator at once", async ({
     page,
 }) => {
-    await open(page);
-    const setCase = async (text: string) => {
-        await page.evaluate((text) => {
-            location.hash = "case=" + text;
-        }, text);
-    };
-    const root = board(page);
-    const link = "day=2027-01-01&hour=12&plant=licensed&frozen=0&delayed=0&at=";
-    await setCase(link + "-421");
-    await expect(root).toContainText("İkili anlaşma · 17:00 · 1 dk kaldı");
-    await range(page).press("ArrowRight");
-    await expect(root).toContainText("GİP açılışı");
-    await root.getByRole("button", { name: "13:00–14:00" }).click();
-    await range(page).press("Home");
-    await expect(root).toContainText("Teklifinizi hazırlayın");
-    await setCase(link.replace("delayed=0", "delayed=1") + "-421");
-    await expect(root).toContainText("doğrulanamadı");
-    await root.getByRole("button", { name: "Şimdi" }).click();
-    await expect(range(page)).toHaveValue("702");
-    await setCase("bad=share");
-    await expect(range(page)).toHaveValue("702");
-    await setCase(link.replace("hour=12", "hour=25") + "-421");
-    await expect(range(page)).toHaveValue("702");
-    await root.getByRole("button", { name: "Yarın", exact: true }).click();
-    await expect(range(page)).toHaveValue("-738");
-    await page.clock.setFixedTime(new Date("2026-12-31T23:59:01+03:00"));
-    await page.evaluate(() =>
-        document.dispatchEvent(new Event("visibilitychange")),
+    await open(page, "#case=hour=12&plant=aggregator", "17:00:00");
+    await expect(instrument(page)).toContainText("sonra açılır");
+    await expect(page.locator("main")).not.toContainText("İkili anlaşma");
+    await expect(page.locator("main")).toContainText(
+        "dâhilî bilgiyi derhâl toplayıcınıza bildirin",
     );
-    await root.getByRole("button", { name: "Bugün" }).click();
-    await expect(root.getByLabel("Teslim saati")).toHaveValue("17");
 });

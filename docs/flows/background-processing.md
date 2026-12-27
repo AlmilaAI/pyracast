@@ -21,22 +21,25 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
   qualifying feeds and close fulfilled entry work despite holds or limits.
 - Plants whose mail reaches somebody go first, then plants a customer can open, then the rest
   (`src/pyracast/regions/customer_order.py`), in the morning, the night's market reads and the
-  background; rotation stays inside a rank. Morning weather checks, forecasts and forward updates share one order, in that sequence
+  background; rotation stays inside a rank. Weather histories do not rotate: a finished point's new
+  runs come first, then the point that lacks least, as no plant gets a forecast before its whole
+  history is in. Morning weather checks, forecasts and forward updates share one order, in that sequence
   within a rank: a message runs the first that can run, and is not sent again while queued
   (`morning_turns.py`). No update or file waits for due work of plants after it.
 - Background loads yield to mornings and live work and run side by side on three resources
   (`src/pyracast/method_forecasts/background_admission.py`): weather points up to `WEATHER_POINTS` and the
-  account's processing slots, one market request a cycle, and one computation (imports, past-day
-  updates, past estimates). Live market work holds only the market. Freed weather and computation
-  places refill between cycles.
+  account's processing slots, one market request at a time, and one computation (imports, past-day
+  updates, past estimates). Live market work holds only the market, from the moment it is due. Freed
+  places refill every two seconds between cycles; there too the market serves live work first.
 - Forecast updates use three bands with rotation (`src/pyracast/accounts/fairness.py`):
   `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind `customer_work_held`) runs
   band 0 (newest today/tomorrow, tomorrow first) then band 1 (other forward days), skipping superseded
   post-cutoff issues; `update_forecast_background` runs band 2 (past days and superseded
   day-ahead issues, direct before training-only, newest first). Replays commit
   under `lock_plant_for_forecast`, dropping stale work without spending attempts.
-- [Earlier weather](weather-extensions.md) runs after all ordinary weather. Workers recheck priority at
-  claim, reservation and send, keeping a "no" for up to five seconds; new priority cancels unsent calls.
+- [Earlier weather](weather-extensions.md) runs after all ordinary weather. Workers recheck priority
+  before the locks of claim, reservation and send, keeping a "no" for five seconds from the question and
+  at least one from its answer; new priority cancels unsent calls.
 - `PRODUCTION_IMPORT` leads all computations, but for an unapproved plant follows them for up to an
   hour; an internal workspace's waits for all ordinary work.
 - Cancelling a claim fences its worker until lease end. An upload expires 24 hours after it came or was

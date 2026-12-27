@@ -171,7 +171,6 @@ resource "google_storage_bucket" "backup" {
 
   # Age counts from each generation's creation: a live backup becomes noncurrent at seven days
   # and a later lifecycle run deletes it, as it deletes a backup deleted or replaced earlier.
-  # The public legal copy promises this seven-day lifetime.
   lifecycle_rule {
     condition {
       age            = 7

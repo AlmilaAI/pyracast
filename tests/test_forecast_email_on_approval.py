@@ -25,6 +25,8 @@ from pyracast.notifications import event_messages
 from pyracast.notifications.event_messages import compose_event_mail
 from pyracast.notifications.first_schedule import start_forecast_email
 from pyracast.notifications.models import ReminderRecipient, ReminderSchedule
+from pyracast.plants.models import LicenceKind, Plant, RegimeOrigin, SellerKind
+from pyracast.plants.regime import InitialRegime, declare_initial_regime
 from pyracast.platform_admin import plant_review
 from pyracast.regions.models import AuditAction, AuditEvent, RegionStatus
 from tests.support.admin_setup import form_fields, submitted_plant
@@ -161,9 +163,76 @@ def test_a_failed_approval_leaves_no_schedule(monkeypatch: pytest.MonkeyPatch) -
     assert not ReminderSchedule.objects.exists()
 
 
+def test_a_save_and_preview_before_the_first_approval_are_refused_and_store_nothing() -> None:
+    system = registered()
+    client = Client()
+    client.force_login(system.member)
+    reminders_url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
+    preview_url = f"{reminders_url}preview/"
+
+    before = client.get(reminders_url)
+    assert before.status_code == 200
+    assert before.json()["awaits_first_approval"] is True
+
+    body = {
+        "enabled": False,
+        "include_workspace_members": False,
+        "hide_recipients": True,
+        "language": "tr",
+        "recipients": [],
+        "expected_revision": before.json()["revision"],
+        "expected_member_set": before.json()["member_set"],
+    }
+    saved = client.put(reminders_url, body, content_type="application/json")
+    previewed = client.post(preview_url, body, content_type="application/json")
+
+    assert (saved.status_code, saved.json()["code"]) == (400, "plant_not_approved")
+    assert (previewed.status_code, previewed.json()["code"]) == (400, "plant_not_approved")
+    assert not ReminderSchedule.objects.exists()
+
+    assert approve(system) == 302
+    schedule = ReminderSchedule.objects.get(region=system.region)
+    assert schedule.enabled is True
+    assert list(ReminderRecipient.objects.values_list("address", flat=True)) == [CREATOR]
+    assert client.get(reminders_url).json()["awaits_first_approval"] is False
+
+
+def test_a_plant_approved_once_and_pending_again_can_still_save_its_schedule() -> None:
+    system = registered()
+    admin_client, _ = verified_admin()
+    assert approve(system, admin_client) == 302
+    system.region.refresh_from_db()
+    system.region.status = RegionStatus.PENDING
+    system.region.save(update_fields=["status"])
+
+    client = Client()
+    client.force_login(system.member)
+    reminders_url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/reminders/"
+    before = client.get(reminders_url).json()
+    assert before["awaits_first_approval"] is False
+
+    body = {
+        "enabled": False,
+        "include_workspace_members": False,
+        "hide_recipients": True,
+        "language": "en",
+        "recipients": [CREATOR],
+        "expected_revision": before["revision"],
+        "expected_member_set": before["member_set"],
+    }
+    previewed = client.post(f"{reminders_url}preview/", body, content_type="application/json")
+    saved = client.put(reminders_url, body, content_type="application/json")
+
+    assert previewed.status_code == 200
+    assert saved.status_code == 200
+    assert saved.json()["enabled"] is False
+    assert saved.json()["awaits_first_approval"] is False
+
+
 ASKED = ForecastReasonActor.WORKSPACE_ADMIN
 DETAILS_PAGE = "settings/?view=configuration"
 CODE_PAGE = f"{DETAILS_PAGE}#plant-code"
+EMAIL_PAGE = "settings/?view=reminders"
 
 
 def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
@@ -224,9 +293,9 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
         (
             (ForecastReason(ForecastWaitCode.GATHERING_HISTORY),),
             "tr",
-            "Yapman\u0131z gereken bir şey yok.",
-            "Santrali aç",
-            "forecast/",
+            "Teklifi veya KGÜP'ü başkas\u0131 haz\u0131rl\u0131yorsa onun adresini de ekleyin.",
+            "Tahmin e-postas\u0131n\u0131 ayarla",
+            EMAIL_PAGE,
         ),
         (
             (
@@ -243,7 +312,13 @@ def no_production(remedy: ProductionDataRemedy) -> ForecastReason:
             "Upload production file",
             "production/",
         ),
-        ((), "en", "There is nothing for you to do.", "Open plant", "forecast/"),
+        (
+            (),
+            "en",
+            "If someone else prepares the bids or the plan, add their address too.",
+            "Set up the forecast email",
+            EMAIL_PAGE,
+        ),
         (
             (ForecastReason(ForecastWaitCode.EXPORT_LIMIT_NOT_KNOWN, ASKED, date(2026, 1, 1)),),
             "en",
@@ -289,6 +364,29 @@ def test_the_approval_mail_says_the_one_next_step(
     assert message.body.endswith(f"\n\n{text}\n\n{label}: {link}")
     assert message.body.count("https://") == 1
     assert switched_on in message.body
+
+
+def test_the_approval_mail_of_a_plant_without_a_plan_asks_for_nobody_who_files_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = registered(language="en")
+    approve(system)
+    plant = Plant.objects.get(region=system.region)
+    declare_initial_regime(
+        system.member,
+        plant,
+        system.region,
+        InitialRegime(LicenceKind.UNLICENSED, SellerKind.INCUMBENT_SUPPLIER),
+        date(2026, 1, 1),
+        origin=RegimeOrigin.WORKSPACE,
+    )
+    monkeypatch.setattr(event_messages, "plant_forecast_reasons", lambda plant: ())
+
+    message = compose_event_mail(OutboundMail.objects.get(kind=OutboundMailKind.PLANT_APPROVED))
+
+    assert isinstance(message, EmailMultiAlternatives)
+    assert "There is nothing for you to do." in message.body
+    assert "switched on for the person who added the plant" in message.body
 
 
 @pytest.mark.parametrize("creator_left", [False, True])

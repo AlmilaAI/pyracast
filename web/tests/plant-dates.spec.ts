@@ -1,4 +1,4 @@
-import { reasonFor } from "./support/workspace";
+import { reasonFor, previewDirections } from "./support/workspace";
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
 import { expect, test, type Page } from "./support/test";
@@ -150,6 +150,7 @@ test("mounting starts unselected and fixed panels with unknown direction show a 
                 timezone: "Europe/Istanbul",
                 measurement_basis: "net_export",
                 measurement_basis_source: "assumed",
+                directions: previewDirections,
                 arrays: [
                     {
                         position: 1,
@@ -177,6 +178,7 @@ test("mounting starts unselected and fixed panels with unknown direction show a 
                 ],
                 inverter_capacity_mw: null,
                 inverter_capacity_source: null,
+                assumed_inverter_capacity_mw: null,
                 export_limit_mw: 100,
                 seller: "self",
                 seller_source: "declared",

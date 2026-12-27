@@ -43,6 +43,8 @@ faking the row or inventing a transition.
 When many tests start from one state that takes seconds to reach, build it through those
 transitions once in each worker with `prepared` in `tests/support/prepared_rows.py`.
 Let a history, a horizon or a clock run only as long as the claim needs.
+A statement that runs in every cycle, on every page or under a lock is tested with about
+ten times today's rows and a bound on its number of queries.
 
 For durable jobs, cover duplicate delivery, interrupted leases, stale revisions,
 retry budget consumption and publication after approval changes. Synchronize

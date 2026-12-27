@@ -11,13 +11,11 @@ export function PlantForecast({
     resource,
     productionFromFiles = false,
     afterTotal,
-    afterHours,
     onToggleAsIssued,
 }: {
     resource?: Loaded<Forecast>;
     productionFromFiles?: boolean;
     afterTotal?: ReactNode;
-    afterHours?: ReactNode;
     onToggleAsIssued?: () => void;
 }) {
     const t = useTranslations("PlantWorkspace");
@@ -36,7 +34,6 @@ export function PlantForecast({
                                 readFailed={Boolean(resource.error)}
                                 productionFromFiles={productionFromFiles}
                                 afterTotal={afterTotal}
-                                afterHours={afterHours}
                                 onToggleAsIssued={onToggleAsIssued}
                             />
                         </>

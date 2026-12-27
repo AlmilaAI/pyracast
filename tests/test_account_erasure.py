@@ -1548,7 +1548,7 @@ def test_an_administrator_assignment_reaching_a_workspace_erasure_holds_waits_fo
 def test_a_reminder_change_to_a_region_erasure_is_clearing_waits_for_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    system = make_system()
+    system = make_system(approved=True)
     person = person_with("reminded.during@example.com")
     Membership.objects.create(tenant=system.tenant, user=person)
 

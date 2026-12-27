@@ -46,13 +46,25 @@ from pyracast.metering.models import (
     MeterTransmission,
 )
 from pyracast.metering.scheduler import enqueue_due_epias_jobs
-from pyracast.method_forecasts import retrospective, weather_feed_planning
+from pyracast.method_forecasts import (
+    retrospective,
+    retrospective_throttle,
+    weather_feed_planning,
+)
 from pyracast.method_forecasts.retrospective_throttle import QUIET_KEPT
 from pyracast.method_forecasts.weather_feed_planning import delivery_items, refresh_progress
 from pyracast.method_forecasts.weather_feeds import point_fields
+from pyracast.method_forecasts.weather_history_reservations import (
+    BusyItem,
+    ReservationDecision,
+    ReservedCall,
+    reserve_weather_call,
+)
 from pyracast.method_forecasts.weather_history_spending import allowance_used
 from pyracast.openmeteo.series import HourWindow, Model
+from pyracast.orchestration.background import BackgroundRefill
 from pyracast.orchestration.delivery_health import delivery_health
+from pyracast.orchestration.dispatcher import _background_actors
 from pyracast.orchestration.kinds import METHOD_ISSUE
 from pyracast.plants.capacity import Row
 from pyracast.plants.measurements import Measurement, select_plant_meter
@@ -663,7 +675,7 @@ def test_weather_recomputes_meter_days_after_eviction_and_rollback(
     assert scans == [first.pk, second.pk, first.pk, first.pk]
 
 
-def test_weather_delivery_buys_recent_keys_first_and_paces_each_slice(
+def test_weather_delivery_buys_recent_keys_first(
     weather: WeatherScenario,
 ) -> None:
     plant = _plant_without_weather(weather)
@@ -687,9 +699,6 @@ def test_weather_delivery_buys_recent_keys_first_and_paces_each_slice(
         for model in models
     ]
     assert first_twenty == expected
-    assert [started for started, _ in weather.requests[:20]] == [
-        AS_OF + index * SECOND for index in range(20)
-    ]
     recent = complete_horizon(RECENT_START)
     assert len(recent) == 196
     observed = [request_key(request) for _, request in weather.requests]
@@ -698,6 +707,47 @@ def test_weather_delivery_buys_recent_keys_first_and_paces_each_slice(
     assert all(request.method == "GET" for _, request in weather.requests)
     load.refresh_from_db()
     assert (charged(load), _allowance(AS_OF)) == (200, 200)
+
+
+@pytest.mark.parametrize(("paid", "pause"), [(True, timedelta()), (False, SECOND)])
+def test_only_the_free_host_is_asked_with_a_pause(
+    weather: WeatherScenario, paid: bool, pause: timedelta
+) -> None:
+    missing = {
+        WeatherKey(Model.ICON_GLOBAL, midnight(date(2026, 4, 1 + day)), "fixed_24h")
+        for day in range(3)
+    }
+    load = new_load(weather, missing_keys(weather, missing, first=date(2026, 4, 1)))
+    WeatherService.objects.filter(mode="paid").update(in_use=paid)
+
+    weather.slice(load.pk)
+
+    assert {request_key(request) for _, request in weather.requests} == missing
+    assert {request.url.host.startswith("customer-") for _, request in weather.requests} == {paid}
+    assert [at for at, _ in weather.requests] == [AS_OF + index * pause for index in range(3)]
+
+
+def test_live_work_is_never_looked_for_inside_a_transaction(weather: WeatherScenario) -> None:
+    """The weather account's row and the publishing lock wait for nothing that reads much."""
+    load = new_load(weather, _plant_without_weather(weather))
+    asked = 0
+
+    def outside(*_: object, **__: object) -> bool:
+        nonlocal asked
+        asked += 1
+        assert not database.in_atomic_block
+        weather.clock.advance(retrospective_throttle.QUIET_KEPT)
+        return False
+
+    weather.monkeypatch.setattr(retrospective_throttle, "live_work_open", outside)
+    BackgroundRefill(_background_actors(weather.actors))()
+    (message,) = weather.messages()
+    assert (message.args, asked) == ((load.pk,), 1)
+    weather.deliver(load.pk)
+
+    # Once at the claim, then before the reservation and before the sending of each request.
+    assert weather.requests
+    assert asked > 1 + 2 * len(weather.requests)
 
 
 @pytest.mark.parametrize("boundary", ["remaining-lease", "latest-start"])
@@ -833,16 +883,16 @@ def test_weather_monthly_allowance_matches_every_send_and_resets_at_utc_month(
         )
         assert used == len(weather.requests)
         assert calls == sum(addressed_to(owner, sent) for _, sent in weather.requests)
-        if calls == (24 if owner.pk == first.pk else 25):
+        if used == 49:
             weather.clock.advance(100 * SECOND)
         return weather_answer(request)
 
     weather.answer = check_commit
-    for _ in range(4):
+    for _ in range(3):
         _dispatch_slice(weather)
     one.refresh_from_db()
     two.refresh_from_db()
-    assert (charged(one), charged(two), _allowance(AS_OF)) == (24, 25, 49)
+    assert (charged(one), charged(two), _allowance(AS_OF)) == (40, 9, 49)
     _race_weather_publications(weather)
     (final,) = weather.messages()
     weather.deliver(final.args[0])
@@ -2944,19 +2994,11 @@ def test_delayed_weather_message_observes_the_committed_load_state(
         ("retired-scope", "LOST"),
         ("provider-hold", "PAUSE"),
         ("recheck-not-due", "SKIP"),
-        ("live-morning", "PAUSE"),
     ],
 )
 def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
     weather: WeatherScenario, change: str, decision: str
 ) -> None:
-    from pyracast.method_forecasts.weather_history_reservations import (
-        BusyItem,
-        ReservationDecision,
-        ReservedCall,
-        reserve_weather_call,
-    )
-
     plant = _plant_without_weather(weather)
     load = new_load(weather, plant)
     item = HistoryItem(
@@ -2977,26 +3019,11 @@ def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
     elif change == "recheck-not-due":
         _observe_missing_run(plant, WeatherKey(item.model, item.window.start), AS_OF - DAY)
 
-    moment = AS_OF
-
     def reserve() -> ReservationDecision | ReservedCall | BusyItem:
-        return reserve_weather_call(load_id, token, item, now=lambda: moment)
-
-    def open_a_morning_while_count_is_locked(
-        execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
-    ) -> Any:
-        nonlocal moment
-        result = execute(sql, params, many, context)
-        if "hosted_weather_weatherservice" in sql and "FOR UPDATE" in sql:
-            committed_elsewhere(lambda: pending_slot(plant, AS_OF))
-            moment = AS_OF + QUIET_KEPT
-        return result
+        return reserve_weather_call(load_id, token, item, now=lambda: AS_OF)
 
     if change == "concurrent-delete":
         _, result = behind_open_transaction(rows.delete, reserve)
-    elif change == "live-morning":
-        with database.execute_wrapper(open_a_morning_while_count_is_locked):
-            result = reserve()
     else:
         result = reserve()
     assert result is ReservationDecision[decision]
@@ -3005,6 +3032,34 @@ def test_weather_reservation_requires_a_current_lease_scope_and_purchase(
         assert charged(load) == 0
     assert _allowance(AS_OF) == sum(charged(feed) for feed in rows) == 0
     assert weather.requests == []
+
+
+def test_a_morning_that_opens_while_the_account_is_locked_stops_the_request_unsent(
+    weather: WeatherScenario,
+) -> None:
+    plant = _plant_without_weather(weather)
+    load = new_load(weather, plant)
+    opened = False
+
+    def open_a_morning_while_count_is_locked(
+        execute: Callable[..., Any], sql: str, params: Any, many: bool, context: dict[str, Any]
+    ) -> Any:
+        nonlocal opened
+        result = execute(sql, params, many, context)
+        if not opened and "hosted_weather_weatherservice" in sql and "FOR UPDATE" in sql:
+            opened = True
+            committed_elsewhere(lambda: pending_slot(plant, AS_OF))
+            weather.clock.advance(QUIET_KEPT)
+        return result
+
+    [message] = weather.publish_weather()
+    with database.execute_wrapper(open_a_morning_while_count_is_locked):
+        weather.deliver(message.args[0])
+
+    assert opened
+    assert weather.requests == []
+    assert _allowance(AS_OF) == charged(load) == 0
+    assert WeatherPurchaseAttempt.objects.get().status == "cancelled_unsent"
 
 
 @pytest.mark.parametrize("stage", ["before-claim", "after-claim", "after-reservation"])

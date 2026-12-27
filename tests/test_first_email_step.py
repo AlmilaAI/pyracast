@@ -45,7 +45,7 @@ from tests.support.method_email import HOUR, TODAY
 from tests.support.method_email import local_mail as local_mail
 from tests.support.method_issues import HISTORY_FROM, TRACKING_ARRAYS, enrol_capacity
 from tests.support.notifications import SLOT, confirmed_save
-from tests.support.outbox import after_the_lease, deliver_mail
+from tests.support.outbox import after_the_lease, after_the_quiet, deliver_mail
 from tests.support.outreach import local
 from tests.support.restore_hold import hold, lift
 from tests.support.updated_forecast_mail import Morning, on_record_days
@@ -116,7 +116,7 @@ class Company:
         self.console.post(page, {**fields, "action": "approve"})
         plant.region.refresh_from_db()
         assert plant.region.status == RegionStatus.APPROVED
-        deliver_mail(timezone.now())
+        deliver_mail(after_the_quiet(timezone.now()))
         return plant
 
     def file_plant(self, name: str = "Roof", *, latitude: float = 39) -> Plant:

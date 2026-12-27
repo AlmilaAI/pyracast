@@ -60,8 +60,10 @@ MAIL_TRANSMITTING = "mail_transmitting"
 # sent.
 LASTING_DEFERRAL_SECONDS = 660
 LIVENESS_PROBE_SECONDS = 15
-# An activating unit is still starting or waiting to restart after a failure.
 STOPPED_UNIT_STATES = ("failed", "inactive")
+# An activating unit is starting or waits to try again, which systemd does without end: from this
+# many retries on, about six minutes, that is a fault to report.
+RETRIES_REPORTED = 4
 # The unit's TimeoutStartSec leaves 90 s after this deadline for the reports.
 DEADLINE_SECONDS = 210
 DELIVERY_INTERVAL_SECONDS = 300
@@ -196,14 +198,26 @@ def unit_state(run: Run) -> str:
     ).stdout.strip()
 
 
-def check_stopped_unit(run: Run) -> None:
+def start_retries(run: Run) -> int:
+    shown = run.command(
+        ["systemctl", "show", "--property=NRestarts", "--value", "pyracast.service"],
+        capture_output=True,
+        check=True,
+    )
+    return int(shown.stdout)
+
+
+def check_unit_down(run: Run) -> None:
     # A release, and systemd stopping the unit, hold the release lock while the unit is down.
     with host.release_lock(0) as locked:
         if not locked or host.RELEASE_BLOCKED.exists():
             return
         unit = unit_state(run)
+        retries = start_retries(run) if unit == "activating" else 0
     if unit in STOPPED_UNIT_STATES:
         report("pyracast_runtime_unhealthy", "ERROR", unit_state=unit)
+    elif retries >= RETRIES_REPORTED:
+        report("pyracast_runtime_unhealthy", "ERROR", unit_state=unit, retries=retries)
 
 
 def check_capacity() -> None:
@@ -815,8 +829,8 @@ def supervise(run: Run, release: Path) -> dict[str, object]:
     run.step("reboot_required", check_reboot_required)
     unit = run.step("unit", unit_state, run)
     if unit != "active":
-        if unit in STOPPED_UNIT_STATES:
-            run.step("unit", check_stopped_unit, run)
+        if unit in (*STOPPED_UNIT_STATES, "activating"):
+            run.step("unit", check_unit_down, run)
         run.step("delivery_failures", lasting_failures.restart_count)
         return {"state": "unit_failed", "unit_state": str(unit or "unknown")}
     compose = compose_command(release)

@@ -45,7 +45,7 @@ def test_rabbitmq_broker_configuration(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     constructor = MagicMock()
-    monkeypatch.setattr(broker_module, "RabbitmqBroker", constructor)
+    monkeypatch.setattr(broker_module, "DeclareClosingBroker", constructor)
     settings.PYRACAST_RABBITMQ_URL = "amqp://example.invalid/test"
     broker_module.make_broker()
     parameters = parse_qs(urlsplit(constructor.call_args.kwargs["url"]).query)
@@ -107,6 +107,7 @@ def test_dispatch_command_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     outage_actor, publish_outages = MagicMock(), MagicMock(return_value=0)
     check_stops = MagicMock()
     monkeypatch.setattr(command, "check_open_stops", check_stops)
+    monkeypatch.setattr(command, "settle_unseen_stop_questions", MagicMock())
     monkeypatch.setattr(command, "dispatch_stop_judgements", publish_outages)
     stub_actors(
         monkeypatch,

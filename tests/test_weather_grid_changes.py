@@ -80,16 +80,18 @@ def _open(at: datetime) -> int:
 
 
 @pytest.mark.parametrize("variant", ["latitude", "elevation"])
-def test_confirmed_cell_and_height_changes_stay_open_beyond_fourteen_days(
+def test_a_changed_height_stays_open_beyond_fourteen_days_and_a_move_alone_opens_nothing(
     monkeypatch: pytest.MonkeyPatch, variant: str
 ) -> None:
     neutral_plant(monkeypatch)
     _store(-1)
     _store(0, variant)
 
-    assert _open(START + DAY) == 1
-    assert _open(START + 15 * DAY) == 1
-    assert _open(START + 90 * DAY) == 1
+    open_changes = int(variant == "elevation")
+    assert _open(START + DAY) == open_changes
+    assert _open(START + 15 * DAY) == open_changes
+    assert _open(START + 90 * DAY) == open_changes
+    assert WeatherGridChange.objects.count() == 1
 
 
 def test_same_initialisation_replacement_and_reversal_stay_visible(
@@ -97,7 +99,7 @@ def test_same_initialisation_replacement_and_reversal_stay_visible(
 ) -> None:
     neutral_plant(monkeypatch)
     _store(-1)
-    _store(0, "latitude")
+    _store(0, "elevation")
     _store(0, version=2)
 
     assert _open(START + DAY) == 2
@@ -107,7 +109,7 @@ def test_grid_change_count_is_independent_of_plant_count_and_plant_purge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _store(-1)
-    _store(0, "latitude")
+    _store(0, "elevation")
     at = START + DAY
     empty = _open(at)
     system, plant = neutral_plant(monkeypatch)
@@ -135,7 +137,7 @@ def test_provenance_transitions_equal_arrays_receipt_only_first_run_late_and_rev
     assert _pairs() == {(a.pk, b.pk)}
     assert HostedRun.objects.count() == 2
     c = grid_run(START, fetched_at=LATER, version=3)
-    assert grid_review_summary() == GridChangeSummary(2, 1, 0, 0)
+    assert grid_review_summary() == GridChangeSummary(0, 0, 0, 0)
     d = grid_run(START, fetched_at=LATER, elevation_m=987, version=4)
     e = grid_run(START, fetched_at=LATER, cell_latitude=40, version=5)
     f = grid_run(START, fetched_at=LATER + HOUR, cell_latitude=40, version=6)
@@ -144,7 +146,8 @@ def test_provenance_transitions_equal_arrays_receipt_only_first_run_late_and_rev
     assert e.fetched_at != f.fetched_at
     assert e.evidence.provenance_sha256 != f.evidence.provenance_sha256
     assert _pairs() == {(a.pk, b.pk), (b.pk, c.pk), (c.pk, d.pk), (d.pk, e.pk)}
-    assert [row.change_kind for row in list_grid_changes().items] == [
+    assert grid_review_summary() == GridChangeSummary(2, 1, 0, 0)
+    assert [row.change_kind for row in list_grid_changes(status="all").items] == [
         "both",
         "height",
         "cell",
@@ -172,11 +175,11 @@ def test_late_middle_and_predecessor_preserve_the_reviewed_pair() -> None:
         (middle.pk, last.pk),
     }
     assert WeatherGridDisposition.objects.get() == review
-    assert grid_review_summary() == GridChangeSummary(3, 1, 1, 1)
+    assert grid_review_summary() == GridChangeSummary(2, 1, 1, 1)
     assert list_grid_changes(status="reviewed").items[0].id == original.pk
     assert reconcile_weather_grid_changes().existing == 3
     assert reconcile_weather_grid_changes().created == 0
-    assert grid_review_summary() == GridChangeSummary(3, 1, 1, 1)
+    assert grid_review_summary() == GridChangeSummary(2, 1, 1, 1)
 
 
 def _raw(
@@ -279,14 +282,14 @@ def test_distinct_series_never_bridge_an_invalid_observation() -> None:
             )
             == "stored"
         )
-    assert grid_review_summary() == GridChangeSummary(3, 3, 0, 0)
+    assert grid_review_summary() == GridChangeSummary(2, 2, 0, 0)
     invalid, evidence = _raw(NAMED, version=2, legacy=True)
     invalid.elevation_m = float("nan")
     with transaction.atomic():
         insert_run(invalid, evidence, lambda: AT)
-    after = grid_run(START + DAY, fetched_at=LATER, cell_latitude=42)
+    after = grid_run(START + DAY, fetched_at=LATER, cell_latitude=42, elevation_m=1050)
     assert _pairs() >= {(first.pk, after.pk)}
-    assert grid_review_summary() == GridChangeSummary(4, 4, 0, 0)
+    assert grid_review_summary() == GridChangeSummary(3, 3, 0, 0)
     summary = reconcile_weather_grid_changes()
     assert (
         summary.created,
@@ -335,7 +338,7 @@ def test_database_triggers_forbid_mutations_and_invalid_grid_change_inserts() ->
                 cursor.execute(query)
             assert getattr(exc.value.__cause__, "sqlstate", None) == "23514"
     other = grid_run(START + 2 * DAY, fetched_at=AT)
-    same = grid_run(START + 2 * DAY + 6 * HOUR, fetched_at=AT, cell_latitude=39.1)
+    same = grid_run(START + 2 * DAY + 6 * HOUR, fetched_at=AT, cell_latitude=39.1, elevation_m=1050)
     for value in (float("nan"), float("inf"), float("-inf"), -12001, 44331):
         row, _ = _raw(NAMED, version=HostedRun.objects.count())
         row.elevation_m = value

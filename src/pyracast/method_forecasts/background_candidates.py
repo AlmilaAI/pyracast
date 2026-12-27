@@ -89,8 +89,6 @@ UNAPPROVED_FILE_PATIENCE = timedelta(hours=1)
 def _affordable(
     allowance: BackgroundAllowance, feed: WeatherFeed, now: datetime, *, extension: bool = False
 ) -> bool:
-    if not allowance.open:
-        return False
     # A feed's cached tier does not identify its next endpoint.
     items = extension_delivery_items(feed, now) if extension else delivery_items(feed, now)
     return allowance.unrestricted(feed) or bool(allowance.eligible(feed, items))
@@ -99,6 +97,9 @@ def _affordable(
 def _weather_candidates(now: datetime) -> Iterator[Candidate]:
     rows = ready_weather(now).order_by(
         point_rank(WeatherFeed.objects.all()),
+        # No plant gets a forecast before its point's whole history is in: finish the point that
+        # lacks least. A finished point lacks nothing, so its new runs and repairs go first.
+        F("entry_remaining_items").asc(nulls_last=True),
         "next_work_tier",
         F("last_served_at").asc(nulls_first=True),
         "pk",
@@ -357,13 +358,6 @@ def reserve_background_candidate(
     if row is None:
         return False
     if candidate.extension and not extension_turn_available(timezone.now(), admission=admission):
-        return False
-    if isinstance(row, WeatherFeed) and not _affordable(
-        background_allowance(now, locked=True),
-        row,
-        timezone.now(),
-        extension=candidate.extension,
-    ):
         return False
     is_file = candidate.kind == BackgroundKind.PRODUCTION_IMPORT
     if not may_start(

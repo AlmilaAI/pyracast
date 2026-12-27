@@ -1393,6 +1393,7 @@ export interface components {
             leaves_at: string | null;
             files_plan: boolean;
             all_day_reaches: boolean;
+            misses_open_hours: boolean;
         };
         /**
          * @description * `production` - Production
@@ -3022,6 +3023,11 @@ export interface components {
             | "east_west"
             | "several_directions"
             | "not_sure";
+        PanelDirectionOutput: {
+            direction: components["schemas"]["PanelDirectionEnum"];
+            /** Format: double */
+            azimuth: number;
+        };
         PerformanceDay: {
             /** Format: date */
             date: string;
@@ -4094,6 +4100,7 @@ export interface components {
             timezone: string;
             measurement_basis: components["schemas"]["MeasurementBasisEnum"];
             measurement_basis_source: components["schemas"]["ValueSourceEnum"];
+            directions: components["schemas"]["PanelDirectionOutput"][];
             arrays: components["schemas"]["CapacityArrayOutput"][];
             /** Format: double */
             inverter_capacity_mw: number | null;
@@ -4103,6 +4110,8 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
+            /** Format: double */
+            assumed_inverter_capacity_mw: number | null;
             /** Format: double */
             export_limit_mw: number | null;
             seller: components["schemas"]["SellerKindEnum"];
@@ -4218,6 +4227,7 @@ export interface components {
             /** Format: date */
             forecasts_off_since: string | null;
             first_email: components["schemas"]["FirstEmailWaitOutput"] | null;
+            awaits_first_approval: boolean;
         };
         ReminderPreviewOutput: {
             enabled: boolean;
@@ -4241,6 +4251,7 @@ export interface components {
             /** Format: date */
             forecasts_off_since: string | null;
             first_email: components["schemas"]["FirstEmailWaitOutput"] | null;
+            awaits_first_approval: boolean;
             disclosure: string;
         };
         /**

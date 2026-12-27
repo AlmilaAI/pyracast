@@ -1,91 +1,218 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/test";
 import { readBundle } from "../src/lib/content/store";
 import { marketPages } from "../src/lib/public-metadata";
+import {
+    scaleTop,
+    share,
+} from "../src/features/public-site/instruments/money-scale";
 
 const bundle = readBundle();
 const guide = bundle.articles.find((a) => a.meta.slug === "kupst-nedir")!.meta;
 const { guideIndex } = marketPages;
-const calculator = guide;
-const total = (page: Page) => page.locator("#hesapla output").first();
-const calculatorForm = (page: Page) =>
+const instrument = (page: Page) =>
     page.getByRole("form", { name: "KÜPST hesaplama bilgileri" });
 const field = (page: Page, name: string) =>
-    calculatorForm(page).getByRole("textbox", { name, exact: true });
-const example = calculatorForm;
-test("moving the cloud charges both sides until the two clouds meet", async ({
+    instrument(page).getByRole("textbox", { name, exact: true });
+const result = (page: Page) => page.locator("#tutar output");
+const caption = (page: Page) => page.locator("#tutar p");
+const hours = (page: Page) =>
+    instrument(page).getByRole("combobox", { name: "Saat", exact: true });
+const column = (page: Page, hour: string) =>
+    instrument(page).getByRole("button", {
+        name: new RegExp(`^(?:Saat|Satır) ${hour}(?:\\D|$)`),
+    });
+const cloud = (page: Page) =>
+    instrument(page).getByRole("slider", { name: "Bulutu sürükleyin" });
+const press = (page: Page, name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+const fold = (page: Page, name: string) =>
+    instrument(page).locator("summary", { hasText: name }).click();
+const settings = "Fiyatı, santrali ve tarihi değiştir";
+const paste = "24 saatinizi yapıştırın";
+const sum = (page: Page) => page.locator('[data-part="sum"]');
+
+// The visible part of a column's money bar, in pixels.
+const barHeight = (bar: Locator) =>
+    bar
+        .locator('[aria-hidden="true"] > span')
+        .last()
+        .evaluate((clip) => {
+            const paid = clip.querySelector("i")!.getBoundingClientRect();
+            return paid.bottom - clip.getBoundingClientRect().top;
+        });
+
+test("money scales share their step until a larger amount needs the next one", () => {
+    expect([0, 45, 200].map((top) => scaleTop(top, 200))).toEqual([
+        200, 200, 200,
+    ]);
+    expect(
+        [201, 301, 601, 1000, 1001, 62001].map((top) => scaleTop(top, 200)),
+    ).toEqual([300, 600, 1000, 1000, 2000, 100000]);
+    expect([-5, 45, 90, 500].map((amount) => share(amount, 200))).toEqual([
+        0, 0.225, 0.45, 1,
+    ]);
+});
+
+test("the cloud decides which hours cost and nothing is charged when it keeps to the plan", async ({
     page,
 }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(guide.path);
-    const form = calculatorForm(page);
-    const slider = form.getByRole("slider", { name: "Bulutu sürükleyin" });
-    await expect(total(page)).toHaveText(/^45,00\sTL$/);
-    await expect(form).toContainText(/73,14\sTL/);
-    await expect(form).toContainText(/36,61\sTL/);
-    await expect(form).toContainText(
-        /KÜPST 192 TL, dengesizliğin net kaybı 1.884 TL/,
+    const form = instrument(page);
+    await expect(result(page)).toHaveText(/^45,00\sTL$/);
+    await expect(caption(page)).toHaveText(
+        /73,14\sTL · örnek santral, 15 Kasım 2026/,
     );
-    await expect(field(page, "PTF (TL/MWh)")).toHaveValue("610,11");
-    await form.getByRole("button", { name: "Gecikti" }).click();
-    const forecast = form.getByRole("button", { name: /^Saat 10\s*,/ });
-    const late = form.getByRole("button", { name: /^Saat 14\s*,/ });
-    await expect(forecast).not.toHaveAccessibleName(/, 0,00/);
-    await expect(late).not.toHaveAccessibleName(/, 0,00/);
-    await forecast.click();
-    await expect(field(page, "Net üretim (MWh)")).toHaveValue("6,1");
-    await late.click();
-    await expect(field(page, "Net üretim (MWh)")).toHaveValue("4,7");
-    for (let i = 0; i < 35; i++) await slider.press("ArrowLeft");
-    await expect(slider).toHaveValue("10.5");
-    await expect(form).toContainText(/15 Kasım 2026 fiyatları0,00\sTL/);
-    await form.getByRole("button", { name: "Gelmedi" }).click();
-    await expect(field(page, "Plan (beklenen üretim, MWh)")).toHaveValue("8");
+    await expect(column(page, "13")).toHaveAttribute("aria-pressed", "true");
+    await expect(form).toContainText("bulut geldi");
+
+    await press(page, "Geç geldi");
+    await expect(caption(page)).toContainText(/223,09\sTL/);
+    await expect(form).toContainText("bulut öğleden sonra geldi");
+    await expect(column(page, "11")).toHaveAccessibleName(/31,80/);
+    // The amount follows the cloud to the hour it now costs most.
+    await expect(column(page, "14")).toHaveAttribute("aria-pressed", "true");
+    await expect(result(page)).toHaveText(/^144,04\sTL$/);
+    await expect(field(page, "Net üretim (MWh)")).toHaveValue("7,4");
+    for (let i = 0; i < 25; i++) await cloud(page).press("ArrowLeft");
+    await expect(cloud(page)).toHaveValue("11.5");
+    await expect(form).toContainText("Fazla da eksik de ücretli");
+    for (let i = 0; i < 10; i++) await cloud(page).press("ArrowLeft");
+    await expect(caption(page)).toContainText(/Günün toplamı 0,00\sTL/);
+    await expect(form).toContainText("Fark tolerans içinde kaldı");
+
+    await press(page, "Gelmedi");
+    await expect(caption(page)).toContainText(/91,11\sTL/);
+    await expect(field(page, "Plan (MWh)")).toHaveValue("8");
     await expect(field(page, "Net üretim (MWh)")).toHaveValue("10");
-    await form.getByLabel(/kestiği üretim/).press("Home");
-    await expect(total(page)).toHaveText(/^0,00\sTL$/);
-    await form.getByRole("button", { name: "Beklenmedik" }).click();
-    await form.getByLabel("Santral türü").selectOption("storage");
-    await expect(total(page)).toHaveText(/^112,50\sTL$/);
-    await form.getByRole("button", { name: "Fiyat 0 TL olsa" }).click();
-    await expect(form).toContainText(/olmasaydı 0,00\sTL/);
-    await form
-        .getByRole("button", { name: "Fazla (+2 MWh)", exact: true })
-        .click();
-    await expect(total(page)).toHaveText(/^112,50\sTL$/);
-    // A preset starts from the opening cloud, not from the one left behind.
-    await form.getByRole("button", { name: "Örnek güne dön" }).click();
-    await form.getByLabel("Santral türü").selectOption("licensed");
-    await form.getByRole("button", { name: "Gecikti" }).click();
-    await form.getByRole("button", { name: "Fiyat 0 TL olsa" }).click();
-    await expect(form).toContainText(/gün toplamı73,14\sTL/);
-    await form.getByRole("button", { name: "Örnek güne dön" }).click();
-    await expect(slider).toHaveValue("13");
+    await expect(form).toContainText("Fazla üretim de ücretli");
 });
 
-test("unlicensed plants get their note and no imbalance aside", async ({
+test("twice the money hangs twice as far and an example cannot erase the reader's hour", async ({
+    page,
+}) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(guide.path);
+    const single = await barHeight(column(page, "13"));
+    await field(page, "Net üretim (MWh)").fill("6,8");
+    await expect(result(page)).toHaveText(/^90,00\sTL$/);
+    await expect(instrument(page)).toContainText(
+        /Üretim planın 3,2\sMWh altında\. 0,8\sMWh tolerans içinde, kalan 2,4\sMWh ücretli/,
+    );
+    expect(single).toBeGreaterThan(5);
+    expect(await barHeight(column(page, "13"))).toBeCloseTo(2 * single, 0);
+
+    await press(page, "Gelmedi");
+    await expect(result(page)).not.toHaveText(/^90,00\sTL$/);
+    await press(page, "Sizin saatiniz");
+    await expect(result(page)).toHaveText(/^90,00\sTL$/);
+    await expect(caption(page)).toHaveText("15 Kasım 2026 fiyatları");
+    await field(page, "Net üretim (MWh)").fill("10,5");
+    await expect(instrument(page)).toContainText(
+        /0,5\sMWh üstünde\. Fark tolerans içinde/,
+    );
+    await field(page, "Net üretim (MWh)").fill("10");
+    await expect(instrument(page)).toContainText("Üretim planla aynı");
+    // The next hour of the same day brings its own price.
+    await column(page, "10").click();
+    await fold(page, settings);
+    await expect(field(page, "PTF (TL/MWh)")).not.toHaveValue("610,11");
+});
+
+test("the rulers of the sum lead the same hour and the page sends nothing", async ({
     page,
 }) => {
     await page.goto(guide.path);
-    const form = calculatorForm(page);
+    await page.waitForLoadState("networkidle");
+    const requests: string[] = [];
+    page.on("request", (request) => requests.push(request.url()));
+    const formula = sum(page).locator("output");
+    await expect(formula).toHaveText(/1,2\sMWh × 750 TL × %5 = 45,00\sTL/);
+    await expect(sum(page)).toContainText(/olmasaydı 36,61\sTL/);
     await expect(
-        form
-            .getByRole("combobox", { name: "Saat", exact: true })
-            .locator("option"),
-    ).toHaveCount(10);
-    const kind = form.getByLabel("Santral türü");
-    const aside = form.getByRole("link", { name: /Satış plana/ });
-    await kind.selectOption("storage");
-    await expect(aside).toBeVisible();
-    await expect(form).not.toContainText("Dengesizlik KÜPST'den ayrıdır");
-    for (const unlicensed of [
-        "unlicensedTransmission",
-        "unlicensedDistribution",
-    ]) {
-        await kind.selectOption(unlicensed);
-        await expect(aside).toHaveCount(0);
-    }
-    await expect(form.getByText(/Tek santral için/).first()).toBeVisible();
+        sum(page).getByRole("link", { name: "madde 23" }),
+    ).toHaveAttribute("href", /20241217-22\.htm$/);
+    const made = sum(page).getByRole("slider", { name: /Net üretim/ });
+    await made.press("ArrowLeft");
+    await expect(field(page, "Net üretim (MWh)")).toHaveValue("7,9");
+    await expect(formula).toHaveText(/1,3\sMWh .* = 48,75\sTL/);
+    await expect(result(page)).toHaveText(/^48,75\sTL$/);
+    await made.press("End");
+    await expect(formula).toHaveText(/3,2\sMWh × 750/);
+    const price = sum(page).getByRole("slider", { name: /PTF/ });
+    await price.press("End");
+    await expect(sum(page)).toContainText("En yüksek fiyat: PTF");
+    await expect(sum(page)).not.toContainText("olmasaydı");
+    await expect(caption(page)).toHaveText(
+        "15 Kasım 2026 kuralları, sizin fiyatlarınız",
+    );
+    await fold(page, settings);
+    await field(page, "SMF (TL/MWh)").fill("2.500,00");
+    await expect(sum(page)).toContainText("En yüksek fiyat: SMF");
+    await expect(formula).toHaveText(/3,2\sMWh × 2\.500 TL × %5 = 400,00/);
+    await field(page, "SMF (TL/MWh)").press("Enter");
+    await expect(page).toHaveURL(guide.path);
+    expect(requests).toEqual([]);
+});
+
+test("the five plants pay their own amount for the same miss", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    const plants = page.locator("#oranlar").getByRole("button");
+    await expect(plants).toHaveCount(5);
+    for (const [index, amount] of [
+        "45,00",
+        "72,00",
+        "112,50",
+        "0,00",
+        "0,00",
+    ].entries())
+        await expect(plants.nth(index)).toContainText(
+            new RegExp(amount + "\\sTL"),
+        );
+    await expect(plants.first()).toHaveAttribute("aria-pressed", "true");
+    await plants.nth(2).click();
+    await expect(result(page)).toHaveText(/^112,50\sTL$/);
+    await fold(page, settings);
+    const kind = instrument(page).getByLabel("Santral türü");
+    await expect(kind).toHaveValue("storage");
+    await kind.selectOption("licensed");
+    await instrument(page)
+        .getByLabel(/en az 30 arıza/)
+        .check();
+    await expect(plants.nth(1)).toHaveAttribute("aria-pressed", "true");
+    await expect(result(page)).toHaveText(/^72,00\sTL$/);
+    await kind.selectOption("unlicensedDistribution");
+    await expect(instrument(page).getByLabel(/arıza/)).toHaveCount(0);
+    await expect(field(page, "Üretim (MWh)")).toBeVisible();
+    await expect(
+        instrument(page).getByText(/Tek santral için hesaplanmaz/),
+    ).toBeVisible();
+});
+
+test("the imbalance of the example and of the reader's own hour open on their page", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    const part = page.locator("#iki-kalem");
+    await expect(part).toContainText(
+        /1\.884,00\sTL.*192,00\sTL.*2\.076,00\sTL/,
+    );
+    await expect(part.getByRole("link", { name: /Bu saatin/ })).toHaveAttribute(
+        "href",
+        /day=2026-12-10&hour=12.*direction=deficit.*soldMwh=10&producedMwh=8/,
+    );
+    const own = part.getByRole("link", { name: /Sizin saatinizin/ });
+    await expect(own).toHaveCount(0);
+    await field(page, "Plan (MWh)").fill("12");
+    await expect(own).toHaveAttribute(
+        "href",
+        /day=2026-11-15&hour=13.*direction=surplus.*soldMwh=12&producedMwh=8/,
+    );
+    await page.locator("#oranlar").getByRole("button").last().click();
+    await expect(own).toHaveCount(0);
 });
 
 test("the contents menu closes on blur and reaches sections by keyboard", async ({
@@ -98,7 +225,7 @@ test("the contents menu closes on blur and reaches sections by keyboard", async 
         .press("Enter");
     await expect(page).toHaveURL(guide.path + "#hangi-plan");
     await expect(page.locator("#hangi-plan h2")).toBeInViewport();
-    await expect(example(page).getByLabel("Net üretim (MWh)")).toBeEditable();
+    await expect(field(page, "Net üretim (MWh)")).toBeEditable();
     const menu = page.getByRole("navigation", { name: "Rehber menüsü" });
     const details = menu.locator("details");
     const summary = details.locator("summary");
@@ -106,7 +233,7 @@ test("the contents menu closes on blur and reaches sections by keyboard", async 
     await summary.press("Enter");
     await expect(details).toHaveAttribute("open", "");
     const target = details.getByRole("link", {
-        name: "Santral türüne göre tolerans ve katsayı",
+        name: "Aynı fark, beş santral: tolerans ve katsayı",
     });
     await target.press("Escape");
     await expect(details).not.toHaveAttribute("open", "");
@@ -118,7 +245,9 @@ test("the contents menu closes on blur and reaches sections by keyboard", async 
     await summary.focus();
     await summary.press("Enter");
     await menu
-        .getByRole("link", { name: "Santral türüne göre tolerans ve katsayı" })
+        .getByRole("link", {
+            name: "Aynı fark, beş santral: tolerans ve katsayı",
+        })
         .press("Enter");
     await expect(page.locator("#oranlar > h2")).toBeInViewport();
     await expect(details).not.toHaveAttribute("open", "");
@@ -134,321 +263,357 @@ test("the contents menu closes on blur and reaches sections by keyboard", async 
     await expect(page).toHaveURL(guide.path + "#hangi-plan");
 });
 
-test("a shared hour restores validated figures and keeps them across section jumps", async ({
+test("a shared hour opens as it was sent and a broken link opens the example", async ({
     page,
 }) => {
     const link =
         "#case=day=2027-01-01&hour=22&plan=10&actual=8&ptf=2500&smf=400&kind=licensed&faults=1";
+    for (const broken of [
+        "#case=kind=licensed",
+        link.replace("hour=22", "hour=24"),
+        link.replace("actual=8", "actual=x"),
+    ]) {
+        await page.goto("about:blank");
+        await page.goto(guide.path + broken);
+        await expect(result(page)).toHaveText(/^45,00\sTL$/);
+    }
+    await page.goto("about:blank");
     await page.goto(guide.path + link);
-    await expect(total(page)).toHaveText(/^240,00\sTL$/);
-    await expect(
-        calculatorForm(page).getByRole("combobox", {
-            name: "Saat",
-            exact: true,
-        }),
-    ).toHaveValue("22");
-    const cross = calculatorForm(page).getByRole("link", {
-        name: /Satış plana/,
-    });
-    await expect(cross).toHaveAttribute(
+    await expect(result(page)).toHaveText(/^240,00\sTL$/);
+    await expect(hours(page)).toHaveValue("22");
+    await expect(column(page, "22")).toHaveAttribute("aria-pressed", "true");
+    const own = page.getByRole("link", { name: /Sizin saatinizin/ });
+    await expect(own).toHaveAttribute(
         "href",
-        /day=2027-01-01&hour=22.*soldMwh=10&producedMwh=8&dayAheadPrice=2500/,
+        /day=2027-01-01&hour=22.*direction=surplus/,
     );
-    await calculatorForm(page)
-        .getByRole("link", { name: /24 saat yapıştır/ })
-        .click();
-    await expect(total(page)).toHaveText(/^240,00\sTL$/);
-    await calculatorForm(page)
-        .getByRole("button", { name: /Saat 22/ })
-        .click();
+    await page.goto(
+        guide.path + link.replace("ptf=2500&smf=400", "ptf=400&smf=2500"),
+    );
+    await expect(own).toHaveAttribute("href", /direction=deficit/);
+    await page.goto(
+        guide.path + link.replace("ptf=2500&smf=400", "ptf=900&smf=900"),
+    );
+    await expect(own).toHaveAttribute("href", /direction=balanced/);
     await page.goto(guide.path + link.replace("licensed", "storage"));
-    await expect(calculatorForm(page).getByLabel("Santral türü")).toHaveValue(
-        "storage",
-    );
-    await expect(cross).toHaveAttribute("href", /faults=0/);
+    await expect(result(page)).toHaveText(/^375,00\sTL$/);
+    await expect(own).toHaveAttribute("href", /faults=0/);
+    // A link that cannot be read leaves the page as it is.
+    await page.goto(guide.path + link.replace("actual=8", "actual=x"));
     await page.goto(guide.path + "#case=kind=licensed");
-    await expect(total(page)).toHaveText(/^45,00\sTL$/);
-    await page.goto(guide.path + link);
-    await expect(total(page)).toHaveText(/^240,00\sTL$/);
     await page.goto(guide.path + link.replace("hour=22", "hour=24"));
-    await expect(total(page)).toHaveText(/^45,00\sTL$/);
+    await expect(result(page)).toHaveText(/^375,00\sTL$/);
 });
 
-test("the calculator shows every step of an hour and sends nothing", async ({
+test("unclear numbers are explained and the last figures stay until they are read", async ({
     page,
 }) => {
-    await page.goto(calculator.path);
-    await page.waitForLoadState("networkidle");
-    const requests: string[] = [];
-    page.on("request", (request) => requests.push(request.url()));
-    await calculatorForm(page)
-        .getByLabel("Hangi günün kuralları")
-        .fill("2027-01-01");
-    await expect(total(page)).toHaveText(/^45,00\sTL$/);
-    await field(page, "PTF (TL/MWh)").fill("2.500,00");
-    await expect(total(page)).toHaveText(/^150,00\sTL$/);
-    const steps = page.locator("#hesapla table tbody tr");
-    await expect(steps).toHaveCount(5);
-    await expect(steps.nth(3)).toContainText("750, PTF 2.500, SMF 1,28");
-    await expect(steps.nth(3).getByRole("link")).toHaveAttribute(
-        "href",
-        /20250121-3\.htm$/,
-    );
-    await calculatorForm(page)
-        .getByLabel(/en az 30 arıza/)
-        .check();
-    await expect(total(page)).toHaveText(/^240,00\sTL$/);
-    await calculatorForm(page)
-        .getByLabel("Santral türü")
-        .selectOption("Lisanssız GES, iletimden bağlı");
-    await expect(calculatorForm(page).getByLabel(/arıza kaydı/)).toHaveCount(0);
-    await field(page, "Üretim (MWh)").fill("9");
-    await expect(steps.nth(2)).toContainText("Tolerans içinde");
-    await expect(total(page)).toHaveText(/^0,00\sTL$/);
-    await field(page, "Üretim (MWh)").press("Enter");
-    expect(
-        await calculatorForm(page).evaluate((form) =>
-            form.dispatchEvent(
-                new Event("submit", { bubbles: true, cancelable: true }),
-            ),
-        ),
-    ).toBe(false);
-    await expect(page).toHaveURL(calculator.path);
-    expect(requests).toEqual([]);
-});
-
-test("the calculator refuses unclear numbers and calculates a pasted day", async ({
-    page,
-}) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(calculator.path);
+    await page.goto(guide.path);
+    await fold(page, settings);
     const price = field(page, "PTF (TL/MWh)");
-    const stale = page.locator('#hesapla [data-stale="true"]').first();
-    const height = () =>
-        page.evaluate(() => document.documentElement.scrollHeight);
-    const before = await height();
     await price.fill("2.500");
     await expect(price).toHaveAccessibleDescription(/Nokta binlik mi/);
-    await expect(stale).toBeVisible();
-    await expect(total(page)).toHaveText(/^45,00\sTL$/);
-    expect(await height()).toBeGreaterThan(before - 20);
-    await price.fill("0");
-    const actual = field(page, "Net üretim (MWh)");
-    await actual.fill("9,19");
-    await expect(
-        calculatorForm(page)
-            .getByRole("button", { name: /Saat 13/ })
-            .locator("b"),
-    ).toHaveText(/^<1/);
-    await actual.fill("8");
-    await price.fill("2500");
-    await expect(total(page)).toHaveText(/^150,00\sTL$/);
+    await expect(page.locator("#tutar")).toHaveAttribute("data-stale", "true");
+    await expect(result(page)).toHaveText(/^45,00\sTL$/);
+    await price.fill("9007199254740992");
+    await expect(price).toHaveAccessibleDescription("Sayı girin.");
+    await price.fill("1.250.000");
+    await expect(result(page)).toHaveText(/^75\.000,00\sTL$/);
+    await expect(page.locator("#tutar")).toHaveAttribute("data-stale", "false");
+    const plan = field(page, "Plan (MWh)");
+    await plan.fill("-1");
+    await expect(plan).toHaveAccessibleDescription(/Net çekiş planlanan/);
+    await plan.fill("0");
+    await expect(result(page)).toHaveText(/^500\.000,00\sTL$/);
 
-    const day = calculatorForm(page).getByLabel("Hangi günün kuralları");
+    const made = field(page, "Net üretim (MWh)");
+    await made.fill("-1");
+    await expect(result(page)).toHaveText(/^62\.500,00\sTL$/);
+    const kind = instrument(page).getByLabel("Santral türü");
+    await kind.selectOption("unlicensedTransmission");
+    await expect(field(page, "Üretim (MWh)")).toHaveAccessibleDescription(
+        "Üretim sıfırdan küçük olamaz.",
+    );
+    await expect(result(page)).toHaveText("—");
+    await expect(caption(page)).toHaveText("Üretim sıfırdan küçük olamaz.");
+    await field(page, "Üretim (MWh)").fill("0");
+    await expect(result(page)).toHaveText(/^0,00\sTL$/);
+});
+
+test("a day brings its prices and an unknown day or hour asks for them", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await fold(page, settings);
+    const form = instrument(page);
+    const day = form.getByLabel("Tarih");
+    await day.fill("2026-12-10");
+    await expect(caption(page)).toContainText("10 Aralık 2026 fiyatları");
+    await expect(field(page, "PTF (TL/MWh)")).toHaveValue("2967");
     await day.fill("2026-10-31");
     await expect(day).toHaveAccessibleDescription(
         /1 Kasım 2026 – 31 Aralık 2027 arasında bir gün seçin/,
     );
-    await expect(stale).toBeVisible();
-    await day.fill("2027-01-01");
+    await expect(caption(page)).toContainText("10 Aralık 2026 fiyatları");
 
-    const sheet = calculatorForm(page).getByLabel("Saatlik veriler");
+    await day.fill("2027-06-21");
+    await expect(result(page)).toHaveText("—");
+    await expect(caption(page)).toHaveText("PTF ve SMF'yi girin.");
+    await expect(sum(page)).not.toContainText("En yüksek fiyat");
+    await expect(form).toContainText("Bu günün fiyatı burada yok");
+    await field(page, "Net üretim (MWh)").fill("7");
+    await expect(form).toContainText(/3\sMWh altında/);
+    await field(page, "Net üretim (MWh)").fill("x");
+    await field(page, "Net üretim (MWh)").fill("8");
+    await field(page, "PTF (TL/MWh)").fill("2500");
+    await expect(result(page)).toHaveText("—");
+    await field(page, "SMF (TL/MWh)").fill("2000");
+    await expect(result(page)).toHaveText(/^150,00\sTL$/);
+    // Prices the reader typed stay with the next hour.
+    await hours(page).selectOption("19");
+    await expect(result(page)).toHaveText(/^150,00\sTL$/);
+
+    await press(page, "Planda yoktu");
+    await hours(page).selectOption("6");
+    await expect(result(page)).toHaveText("—");
+    await expect(column(page, "06")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("the later of two quick days wins", async ({ page }) => {
+    await page.goto(guide.path);
+    await page.waitForLoadState("networkidle");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/*.js*", async (route) => {
+        await held;
+        await route.continue();
+    });
+    await fold(page, settings);
+    const day = instrument(page).getByLabel("Tarih");
+    await day.fill("2026-12-10");
+    await day.fill("2026-12-11");
+    release();
+    await expect(caption(page)).toContainText("11 Aralık 2026 fiyatları");
+    await expect(day).toHaveValue("2026-12-11");
+});
+
+test("prices that cannot be loaded are asked for", async ({ page }) => {
+    await page.goto(guide.path);
+    await page.waitForLoadState("networkidle");
+    await page.route("**/*.js*", (route) => route.abort());
+    await fold(page, settings);
+    await instrument(page).getByLabel("Tarih").fill("2026-12-10");
+    await expect(caption(page)).toHaveText("PTF ve SMF'yi girin.");
+});
+
+test("a pasted day is drawn, added up and taken along as a table", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await fold(page, paste);
+    const form = instrument(page);
+    const sheet = field(page, "Plan, üretim, PTF ve SMF sütunları");
     await sheet.fill("10\t8\t600");
     await expect(sheet).toHaveAccessibleDescription(
         /^1\. satır: Her satırda dört sütun/,
     );
-    const night = "0\t0\t2.100,00\t2.000,00";
+    const heading = "Plan;Üretim;PTF;SMF";
+    await sheet.fill(heading);
+    await expect(sheet).toHaveAccessibleDescription(/^Değer girin\./);
+    await sheet.fill(Array(25).fill("10;8;600;400").join("\n"));
+    await expect(sheet).toHaveAccessibleDescription(
+        /en fazla yirmi dört satır/,
+    );
+    await expect(result(page)).toHaveText(/^45,00\sTL$/);
+
     const rows = Array.from({ length: 24 }, (_, hour) =>
         hour === 9
             ? "10\t8\t600\t400"
-            : hour === 10
-              ? "10\t12\t600\t400"
-              : night,
+            : hour === 6
+              ? "10\t14\t600\t400"
+              : "0\t0\t2.100,00\t2.000,00",
     );
-    await sheet.fill(rows.slice(0, 23).join("\n"));
-    await expect(page.locator("#gunluk-hesap")).toContainText(
-        "Ara toplam (23 saat)",
-    );
-    await expect(page.locator("#gunluk-hesap")).not.toContainText(
-        "Günlük toplam KÜPST",
-    );
-    await expect(
-        calculatorForm(page).getByRole("button", { name: /Satır 01/ }),
-    ).toBeVisible();
+    await sheet.fill([heading, ...rows.slice(0, 23)].join("\n"));
+    await expect(page.locator("#tutar")).toContainText("23 satırın toplamı");
+    await expect(column(page, "7")).toHaveAttribute("aria-pressed", "true");
     await sheet.fill(rows.join("\n"));
-    await expect(page.locator("#gunluk-hesap")).toContainText(
-        "Günlük toplam KÜPST",
-    );
-    await expect(page.locator("#gunluk-hesap output")).toHaveText(
-        /^90,00\sTL$/,
-    );
-    const hours = page.locator("#gunluk-hesap details");
-    await expect(hours).toHaveCount(2);
+    await expect(page.locator("#tutar")).toContainText("gününüzün toplamı");
+    await expect(result(page)).toHaveText(/^165,00\sTL$/);
+    await expect(caption(page)).toHaveText(/06:00–07:00: 120,00\sTL/);
+    await expect(column(page, "06")).toHaveAttribute("aria-pressed", "true");
+    await expect(column(page, "05")).toHaveCount(0);
+    const charged = form.getByRole("listitem").getByRole("button");
+    await expect(charged).toHaveCount(2);
+    await expect(charged.first()).toContainText("4 MWh fazla");
+    await charged.last().click();
+    await expect(charged.last()).toContainText("2 MWh eksik");
+    await expect(column(page, "09")).toHaveAttribute("aria-pressed", "true");
     const csv = await page
         .getByRole("link", { name: "CSV indir" })
         .getAttribute("href");
     const lines = decodeURIComponent(csv!).split("\r\n");
     expect(lines).toHaveLength(25);
     expect(lines[10]).toBe("9;10;8;600;400;1,2;750;45");
-    await page.getByRole("link", { name: /Grafiğe git/ }).click();
-    await expect(page.locator("#sahne")).toBeInViewport();
-    await calculatorForm(page)
-        .getByRole("button", { name: /Saat 10/ })
-        .click();
-    await expect(
-        calculatorForm(page).getByRole("combobox", {
-            name: "Saat",
-            exact: true,
-        }),
-    ).toHaveValue("10");
-    await expect(hours.last().locator("summary")).toContainText("fazla");
-    await hours.first().locator("summary").click();
-    await expect(hours.first()).toContainText("09:00–10:00");
-    await expect(hours.first().locator("tbody tr")).toHaveCount(5);
-    await day.fill("2028-01-01");
-    await expect(hours).toHaveCount(0);
-    await page.getByText("Yapıştırılan verileri temizle").click();
-    await expect(sheet).toHaveValue("");
-});
 
-test("the calculator accepts spreadsheet labels and explains invalid readings", async ({
-    page,
-}) => {
-    await page.goto(calculator.path);
-    const plan = field(page, "Plan (beklenen üretim, MWh)");
-    const price = field(page, "PTF (TL/MWh)");
-    await expect(plan).toBeEditable();
-    await plan.fill("-1");
-    await expect(plan).toHaveAccessibleDescription(/Net çekiş planlanan/);
-    await plan.fill("10");
-    await price.fill("1e4");
-    await expect(price).toHaveAccessibleDescription("Sayı girin.");
-    await price.fill("9007199254740992");
-    await expect(price).toHaveAccessibleDescription("Sayı girin.");
-    await price.fill("1.250.000");
-    await expect(total(page)).toHaveText(/^75.000,00\sTL$/);
+    await fold(page, settings);
+    await form.getByLabel("Tarih").fill("2027-01-01");
+    await expect(result(page)).toHaveText(/^165,00\sTL$/);
+    await field(page, "Net üretim (MWh)").fill("9,2");
+    await expect(result(page)).toHaveText(/^0,00\sTL$/);
+    await press(page, "Yapıştırdığınız gün");
+    await expect(result(page)).toHaveText(/^165,00\sTL$/);
 
-    await calculatorForm(page)
-        .getByLabel("Santral türü")
-        .selectOption("unlicensedTransmission");
-    const production = field(page, "Üretim (MWh)");
-    await production.fill("-1");
-    await expect(production).toHaveAccessibleDescription(
-        "Üretim sıfırdan küçük olamaz.",
-    );
-    await calculatorForm(page)
-        .getByLabel("Santral türü")
-        .selectOption("licensed");
-    await expect(field(page, "Net üretim (MWh)")).toHaveValue("-1");
-    await expect(total(page)).toHaveText(/^637.500,00\sTL$/);
-
-    const sheet = calculatorForm(page).getByLabel("Saatlik veriler");
-    const heading = "Plan;Üretim;PTF;SMF";
-    await sheet.fill(heading);
-    await expect(sheet).toHaveAccessibleDescription("Değer girin.");
-    await sheet.fill(heading + "\n10;8;;400");
-    await expect(sheet).toHaveAccessibleDescription("1. satır: Değer girin.");
-    await sheet.fill(heading + "\n\n10 8 600 400");
-    await expect(total(page)).toHaveText(/^45,00\sTL$/);
-    await sheet.fill(Array(25).fill("10;8;600;400").join("\n"));
-    await expect(sheet).toHaveAccessibleDescription(
-        /en fazla yirmi dört satır/,
-    );
-    await expect(
-        page.locator('#hesapla [data-stale="true"]').first(),
-    ).toBeVisible();
-});
-
-test.describe("a phone with reduced motion", () => {
-    test.use({
-        hasTouch: true,
-        viewport: { width: 390, height: 844 },
-        reducedMotion: "reduce",
-    });
-    test("a horizontal touch moves the cloud without taking vertical scrolling", async ({
-        page,
-    }) => {
-        await page.goto(guide.path);
-        const range = calculatorForm(page).getByRole("slider", {
-            name: "Bulutu sürükleyin",
-        });
-        await expect(range).toHaveCSS("touch-action", "pan-y");
-        await range.scrollIntoViewIfNeeded();
-        const box = (await range.boundingBox())!;
-        const cdp = await page.context().newCDPSession(page);
-        const finger = {
-            x: box.x + box.width * 0.55,
-            y: box.y + box.height / 2,
-        };
-        await cdp.send("Input.dispatchTouchEvent", {
-            type: "touchStart",
-            touchPoints: [finger],
-        });
-        await cdp.send("Input.dispatchTouchEvent", {
-            type: "touchMove",
-            touchPoints: [{ ...finger, x: box.x + box.width * 0.82 }],
-        });
-        await cdp.send("Input.dispatchTouchEvent", {
-            type: "touchEnd",
-            touchPoints: [],
-        });
-        await expect(range).not.toHaveValue("13");
-        await expect(total(page)).not.toHaveText(/^45,00\sTL$/);
-        await calculatorForm(page)
-            .getByRole("combobox", { name: "Saat", exact: true })
-            .selectOption("8");
-        await expect(
-            calculatorForm(page).getByRole("button", { name: /Saat 08/ }),
-        ).toHaveAttribute("aria-pressed", "true");
-        await calculatorForm(page)
-            .getByRole("combobox", { name: "Saat", exact: true })
-            .selectOption("9");
-        await expect(
-            calculatorForm(page).getByRole("button", { name: /Saat 09/ }),
-        ).toHaveAttribute("aria-pressed", "true");
-    });
-});
-
-test("the next sunny hour changes at the Istanbul gate and rolls over at night", async ({
-    page,
-}) => {
-    await page.clock.setFixedTime(new Date("2026-12-31T09:29:59Z"));
-    await page.goto(guide.path);
-    const line = page.getByText(/Şu anda planını/);
-    await expect(line).toContainText("bugün 13:00–14:00");
-    await page.clock.setFixedTime(new Date("2026-12-31T09:30:00Z"));
-    await page.clock.fastForward(1000);
-    await expect(line).toContainText("bugün 14:00–15:00");
-    await page.clock.setFixedTime(new Date("2026-12-31T18:00:00Z"));
-    await page.clock.fastForward(60000);
-    await expect(line).toContainText("yarın 08:00–09:00");
-    await page.clock.setFixedTime(new Date("2010-01-01T12:00:00Z"));
-    await page.clock.fastForward(60000);
-    await expect(line).toHaveCount(0);
-    const date = calculatorForm(page).getByLabel("Hangi günün kuralları");
-    await date.fill("2026-12-31");
-    await page.getByRole("button", { name: "2027'ye bak" }).click();
-    await expect(date).toHaveValue("2027-01-01");
-    await page.getByRole("button", { name: "2026'yla karşılaştır" }).click();
-    await expect(date).toHaveValue("2026-12-31");
-    await expect(total(page)).toHaveText(/^45,00\sTL$/);
-});
-
-test("changing plant type points back to a previously edited negative hour", async ({
-    page,
-}) => {
-    await page.goto(guide.path);
-    const form = calculatorForm(page);
-    const hour = form.getByRole("combobox", { name: "Saat", exact: true });
-    await field(page, "Net üretim (MWh)").fill("-1");
-    await hour.selectOption("12");
+    await sheet.fill(rows.join("\n").replace("10\t8", "10\t-1"));
     await form
         .getByLabel("Santral türü")
         .selectOption("unlicensedDistribution");
-    await expect(hour).toHaveValue("13");
-    await expect(field(page, "Üretim (MWh)")).toHaveAccessibleDescription(
-        "Üretim sıfırdan küçük olamaz.",
+    await expect(result(page)).toHaveText("—");
+    await expect(caption(page)).toHaveText("Üretim sıfırdan küçük olamaz.");
+});
+
+test("the result follows the reader as a strip as long as something changes it", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(guide.path);
+    const strip = instrument(page).locator('> [aria-hidden="true"]');
+    const at = (id: string) =>
+        page
+            .locator(id)
+            .evaluate((part) =>
+                part.scrollIntoView({ block: "start", behavior: "instant" }),
+            );
+    await expect(strip).toHaveCount(0);
+    await at("#oranlar");
+    await expect(strip).toHaveText(/13:00–14:00\s*45,00\sTL/);
+    await page.locator("#oranlar").getByRole("button").nth(2).click();
+    await expect(strip).toHaveText(/112,50\sTL/);
+    await at("#hangi-plan");
+    await expect(strip).toHaveCount(0);
+});
+
+test("sharing unfolds its three ways on a computer", async ({ page }) => {
+    await page.goto(guide.path);
+    await fold(page, "Paylaş");
+    await expect(
+        instrument(page).getByRole("button", { name: "Özeti kopyala" }),
+    ).toBeVisible();
+});
+
+test.describe("a phone", () => {
+    test.use({
+        hasTouch: true,
+        isMobile: true,
+        viewport: { width: 390, height: 844 },
+    });
+
+    async function touch(page: Page, range: Locator) {
+        await range.evaluate((element) =>
+            element.scrollIntoView({ block: "center", behavior: "instant" }),
+        );
+        const box = (await range.boundingBox())!;
+        const cdp = await page.context().newCDPSession(page);
+        const start = {
+            x: box.x + box.width * 0.6,
+            y: box.y + box.height / 2,
+        };
+        const send = (
+            type: "touchStart" | "touchMove" | "touchEnd",
+            dx = 0,
+            dy = 0,
+        ) =>
+            cdp.send("Input.dispatchTouchEvent", {
+                type,
+                touchPoints:
+                    type === "touchEnd"
+                        ? []
+                        : [{ x: start.x + dx, y: start.y + dy }],
+            });
+        return send;
+    }
+
+    test("a swipe down the page changes nothing", async ({ page }) => {
+        await page.goto(guide.path);
+        await page.waitForLoadState("networkidle");
+        const before = await page.evaluate(() => scrollY);
+        for (const range of [
+            cloud(page),
+            sum(page).getByRole("slider", { name: /Net üretim/ }),
+            sum(page).getByRole("slider", { name: /PTF/ }),
+        ]) {
+            await expect(range).toHaveCSS("touch-action", "pan-y");
+            const send = await touch(page, range);
+            await send("touchStart");
+            for (let step = 1; step <= 8; step++)
+                await send("touchMove", step / 4, -25 * step);
+            await send("touchEnd");
+        }
+        await expect
+            .poll(() => page.evaluate(() => scrollY))
+            .toBeGreaterThan(before);
+        await expect(result(page)).toHaveText(/^45,00\sTL$/);
+        await expect(caption(page)).toHaveText(/73,14\sTL/);
+        await expect(cloud(page)).toHaveValue("13");
+    });
+
+    test("the drawing follows the finger at once and walks after a tap", async ({
+        page,
+    }) => {
+        await page.goto(guide.path);
+        await page.waitForLoadState("networkidle");
+        const main = page.locator("main");
+        const send = await touch(page, cloud(page));
+        await send("touchStart");
+        for (let step = 1; step <= 6; step++)
+            await send("touchMove", -12 * step);
+        await expect(main).toHaveAttribute("data-dragging", "");
+        await expect(cloud(page)).not.toHaveValue("13");
+        const layer = column(page, "13").locator("i").first();
+        await expect(layer).toHaveCSS("transition-duration", "0s");
+        await send("touchEnd");
+        await expect(main).not.toHaveAttribute("data-dragging", "");
+        await expect(layer).toHaveCSS("transition-duration", "0.4s, 0.2s");
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await expect(layer).toHaveCSS("transition-duration", "0s");
+    });
+
+    test("sharing opens the phone's own sheet with the case", async ({
+        page,
+    }) => {
+        await page.addInitScript(() => {
+            Object.defineProperty(navigator, "share", {
+                value: (data: ShareData) => {
+                    document.title = JSON.stringify(data);
+                    return Promise.reject(new Error("closed"));
+                },
+            });
+        });
+        await page.goto(guide.path);
+        await page.waitForLoadState("networkidle");
+        await fold(page, "Paylaş");
+        await expect
+            .poll(() => page.title())
+            .toMatch(/#case=.*plan=10&actual=8/);
+        expect(await page.title()).toContain("45,00");
+        await expect(
+            instrument(page).getByRole("button", { name: "Özeti kopyala" }),
+        ).toBeHidden();
+    });
+});
+
+test("a pasted day keeps the system direction on its way to the imbalance page", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    await fold(page, paste);
+    const rows = Array.from({ length: 24 }, (_, hour) =>
+        hour === 12 ? "10;8;2450;3200" : "0;0;750;750",
     );
-    await field(page, "Üretim (MWh)").fill("10");
-    await expect(total(page)).toHaveText(/^0,00\sTL$/);
+    await instrument(page)
+        .getByLabel(/Plan, üretim, PTF ve SMF/)
+        .fill(rows.join("\n"));
+    await page.getByRole("link", { name: /Sizin saatinizin/ }).click();
+    await expect(page.locator("#tutar output").first()).toHaveText(
+        /^1\.884\sTL$/,
+    );
 });

@@ -26,7 +26,7 @@ import type {
     PowerUnit,
     ReviewCorrections,
 } from "./registration-draft";
-import type { PreviewState } from "./review-summary";
+import type { PreviewState } from "./registration-state";
 import { coordinateValue } from "./site-location";
 import styles from "./found-plant-review.module.css";
 

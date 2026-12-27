@@ -6,7 +6,7 @@ from typing import Literal
 
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Func, Q, QuerySet, TextField
+from django.db.models import Count, F, Func, Q, QuerySet, TextField
 from django.db.models.functions import ExtractHour
 from django.utils.dateparse import parse_datetime
 from django.utils.translation import gettext as _
@@ -130,7 +130,9 @@ def grid_change_queryset() -> QuerySet[WeatherGridChange]:
 
 
 def open_grid_change_condition() -> Q:
-    return Q(disposition__isnull=True)
+    """A cell that only moved asks for no review; a changed height does."""
+    moved_only = Q(before__run__elevation_m=F("after__run__elevation_m"))
+    return Q(disposition__isnull=True) & ~moved_only
 
 
 def grid_review_summary() -> GridChangeSummary:
@@ -147,12 +149,13 @@ def grid_review_summary() -> GridChangeSummary:
         output_field=TextField(),
     )
     pending = open_grid_change_condition()
+    reviewed = Q(disposition__isnull=False)
     return GridChangeSummary(
         **grid_change_queryset().aggregate(
             open_occurrences=Count("pk", filter=pending),
             open_series=Count(series, filter=pending, distinct=True),
-            reviewed_occurrences=Count("pk", filter=~pending),
-            reviewed_series=Count(series, filter=~pending, distinct=True),
+            reviewed_occurrences=Count("pk", filter=reviewed),
+            reviewed_series=Count(series, filter=reviewed, distinct=True),
         )
     )
 
@@ -252,9 +255,10 @@ def list_grid_changes(
     page_size: int = 25,
 ) -> ReviewPage[GridChangeItem]:
     rows = _items().order_by("-detected_at", "-id")
-    if status != "all":
-        pending = open_grid_change_condition()
-        rows = rows.filter(pending if status == "open" else ~pending)
+    if status == "open":
+        rows = rows.filter(open_grid_change_condition())
+    elif status == "reviewed":
+        rows = rows.filter(disposition__isnull=False)
     if model:
         rows = rows.filter(before__run__model=model)
     if mode:

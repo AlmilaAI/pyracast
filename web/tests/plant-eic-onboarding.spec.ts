@@ -12,6 +12,7 @@ import {
     sessionIdentity,
     tenantRow,
     unlicensed800KwUnits,
+    previewDirections,
 } from "./support/workspace";
 
 const HAMAL_EIC = "40W0000000123055";
@@ -89,6 +90,7 @@ function previewResponse(body: Record<string, unknown>) {
         timezone: "Europe/Istanbul",
         measurement_basis: isOwnSite ? "ac_generation" : "net_export",
         measurement_basis_source: "assumed",
+        directions: previewDirections,
         arrays: [
             isTracker
                 ? {
@@ -133,6 +135,7 @@ function previewResponse(body: Record<string, unknown>) {
         ],
         inverter_capacity_mw: isOwnSite ? permitted : null,
         inverter_capacity_source: isOwnSite && permitted ? "assumed" : null,
+        assumed_inverter_capacity_mw: isOwnSite ? permitted : null,
         export_limit_mw: isOwnSite ? null : permitted,
         seller: isLicensed ? (body.seller ?? "self") : "incumbent_supplier",
         seller_source: isLicensed && body.seller ? "declared" : "assumed",

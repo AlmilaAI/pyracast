@@ -438,13 +438,16 @@
         "nextTomorrow": "Sıradaki e-posta: yarın {time}",
         "leavesOnSave": "Bu saat bugün geçti; bugünkü e-posta kaydedince gider.",
         "marketDeadlines": "Teklifler 12:30'da, KGÜP 15:30'da kapanır.",
+        "planDeadline": "KGÜP 15:30'da kapanır.",
+        "planFiler": "Teklifi veya KGÜP'ü başkası hazırlıyorsa onun adresini de ekleyin.",
         "ifForecastChanges": "Tahmin değişirse",
         "updates": {
             "none": "Tekrar gönderilmesin",
             "plan": "KGÜP saatine kadar tekrar gönderilsin (15:30)",
             "untilPlanTime": "15:30'a kadar tekrar gönderilsin",
-            "day": "Gün boyunca tekrar gönderilsin (gün içi piyasa, 20:00'ye kadar)"
+            "day": "20:00'ye kadar tekrar gönderilsin, bugünün kalan saatleri için de"
         },
+        "dayChanges": "Öğleden sonra tahmini çoğunlukla kesinti ve kapasite kayıtlarınız değiştirir.",
         "noUpdatesAfter": "Seçtiğiniz saatten sonra tekrar gönderilmez.",
         "update": "Güncelleme",
         "recipientLimitExceeded": "Gönderim duraklatıldı: alıcı sayısı {limit, number} sınırını aşıyor. Adres kaldırın veya Tüm üyeler seçeneğini kapatın.",
@@ -452,6 +455,8 @@
         "emailAddress": "E-posta adresi {index, number}",
         "removeEmailAddress": "E-posta adresini kaldır: {index, number}",
         "approvalRequired": "Tahmin e-postası, Pyracast santrali onayladıktan sonra açılabilir.",
+        "startsWithApproval": "Santral onaylanınca tahmin e-postası, santrali ekleyen kişiye gitmeye başlar.",
+        "changeAfterApproval": "O zaman buradan alıcıları değiştirebilir veya e-postayı kapatabilirsiniz.",
         "recipientsOfLimit": "Alıcılar ({count, number}, en fazla {limit, number})",
         "includeWorkspaceMembers": "Tüm üyeler",
         "workspaceMembers": "Üyeler ({count, number})",
@@ -735,7 +740,7 @@
         "page": "Sayfa {page}",
         "previous": "Önceki",
         "next": "Sonraki",
-        "inbox": "Gelen kutusu",
+        "inbox": "Değişiklik talepleri",
         "pending": "Onay bekliyor",
         "history": "Geçmiş",
         "empty": "Değişiklik talebi yok.",
@@ -1040,7 +1045,8 @@
         "inTodaysEmail": "Değişiklik bugünkü e-postada olacak ({time}).",
         "tellWhoFilesThePlan": "Bugün bunun için e-posta beklemeyin; planı giren kişiye siz haber verin.",
         "tellWhoUsesTheForecast": "Bugün bunun için e-posta beklemeyin; tahmini kullanan kişiye siz haber verin.",
-        "followTheDay": "Gün boyunca tekrar gönderimi aç"
+        "missesOpenHours": "Bugünün saatleri için planı giren kişiye hemen siz haber verin.",
+        "followTheDay": "20:00'ye kadar tekrar gönderimi aç"
     },
     "ForecastMailStop": {
         "preview": "Bu bir ön izleme e-postasıydı. Hiçbir e-posta durdurulmadı.",
@@ -1069,8 +1075,8 @@
     "DbpNotice": {
         "requiredPlant": "Bu kesintide yaklaşık {mw} MW devre dışı. 30 MW ve üzeri kayıplar, ortaya çıkınca ya da kesinleşince en geç 1 saat içinde Dahili Bilgi Platformu'na (DBP) girilir; değişirse veya biterse orada da güncellenir. Pyracast bu girişi yapmaz.",
         "possiblePlant": "Lisanslı bir tesiste kayıp 30 MW veya üzeriyse, ortaya çıkınca ya da kesinleşince en geç 1 saat içinde Dahili Bilgi Platformu'na (DBP) girilir; değişirse veya biterse orada da güncellenir. Pyracast bu girişi yapmaz.",
-        "requiredAggregator": "Bu kesintide yaklaşık {mw} MW devre dışı. 30 MW ve üzeri kayıpları toplayıcınıza hemen bildirin; DBP'ye o girer. Değişirse veya biterse toplayıcınıza yine bildirin. Pyracast bu bildirimi yapmaz.",
-        "possibleAggregator": "Kayıp 30 MW veya üzeriyse toplayıcınıza hemen bildirin; DBP'ye o girer. Değişirse veya biterse toplayıcınıza yine bildirin. Pyracast bu bildirimi yapmaz.",
+        "aggregatorLoss": "Bu kesintide yaklaşık {mw} MW devre dışı. Toplayıcınıza hemen bildirin; KGÜP'ü ve gerekirse DBP açıklamasını o girer. Değişirse veya biterse yine bildirin. Pyracast bu bildirimi yapmaz.",
+        "aggregator": "Kesintiyi toplayıcınıza hemen bildirin; KGÜP'ü ve gerekirse DBP açıklamasını o girer. Değişirse veya biterse yine bildirin. Pyracast bu bildirimi yapmaz.",
         "toggleFields": "DBP alanları",
         "copyFields": "Alanları kopyala",
         "copied": "Kopyalandı",

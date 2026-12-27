@@ -9,7 +9,9 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, NotificationSettings
 from pyracast.notifications.operations import configure_reminders
 from pyracast.notifications.scheduler import enqueue_due
+from pyracast.regions.models import RegionStatus
 from pyracast.regions.operations import submit_region
+from pyracast.regions.review import set_review_status
 from tests.support.budgets import assert_scale_invariant
 from tests.support.domain import NOW, System
 from tests.support.notification_groups import member, second_workspace
@@ -107,6 +109,7 @@ def test_the_plant_list_reads_reminder_outcomes_in_a_fixed_number_of_statements(
                 latitude=39.9 + added / 100,
                 longitude=32.8,
             )
+            set_review_status(region, RegionStatus.APPROVED, now=NOW)
             holder = member(system, f"holder-{added}@example.com")
             configured_schedule = configure_reminders(
                 Member(system.member),

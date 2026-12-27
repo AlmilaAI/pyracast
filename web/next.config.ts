@@ -67,7 +67,10 @@ const config = (phase: string): NextConfig => ({
             process.env.CI_WEB_TEST_BUILD === "1",
     },
     experimental: {
-        cssChunking: process.env.TURBOPACK ? "graph" : true,
+        // The default request cost merges the guide instruments' styles into the home page.
+        cssChunking: process.env.TURBOPACK
+            ? { type: "graph", requestCost: 5000 }
+            : true,
         // The minifier shapes one source differently per chunk, so the measured branches would follow unrelated changes.
         ...(coverageBuild && { turbopackMinify: false }),
     },

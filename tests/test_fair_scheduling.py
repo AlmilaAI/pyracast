@@ -154,12 +154,13 @@ def test_shared_point_subscribers_and_publication_leave_turns_unchanged(
     weather.plant("Peer")
     weather.plant("Second point", longitude=37)
     weather.reconcile()
-    first, second = WeatherFeed.objects.order_by("pk")
+    first = WeatherFeed.objects.order_by("pk")[0]
     assert [m.args[0] for m in weather.publish()] == [first.pk]
     assert weather.publish() == []
     assert not WeatherFeed.objects.filter(last_served_at__isnull=False).exists()
     weather.deliver(first.pk)
-    assert [m.args[0] for m in weather.publish()] == [second.pk]
+    # It lacks less than the second point now.
+    assert [m.args[0] for m in weather.publish()] == [first.pk]
 
 
 def test_duplicate_broker_publication_does_not_earn_extra_turns_or_skew_counters(

@@ -4,7 +4,7 @@ import os
 import re
 import subprocess
 import sys
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -14,15 +14,16 @@ from typing import Any
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from deploy import release_scope
 from deploy.isolated_git import git
 
 type JSONValue = str | bool | int | float | list[JSONValue] | dict[str, JSONValue] | None
 
 REQUIRED_CI_JOB = "CI result"
 IMAGE_JOB = "Production images"
-MERGE_PROOF_JOB = "Proof from merge queue run"
+MERGE_PROOF_JOB = "Proof from pull request run"
 SONAR_JOB = "Sonar quality gate"
-# A push to main skips these jobs when the merge queue run of its commit passed them.
+# The jobs a merge queue run skips once the pull request run passed every job on its tree.
 PROVEN_JOBS = frozenset(
     {
         IMAGE_JOB,
@@ -37,40 +38,20 @@ PROVEN_JOBS = frozenset(
     }
 )
 PROVING_RUN_JOBS = PROVEN_JOBS | {SONAR_JOB, REQUIRED_CI_JOB}
-# GitHub lists a matrix job that was skipped once, with its matrix expression unexpanded.
-SKIPPED_PART = "(part ${{ matrix.part }})"
-SHIPPED_WEB_SKIPPED = f"Shipped web tests {SKIPPED_PART}"
-# A merge queue group skips these jobs when its pull request run passed them on the same tree. It
-# always builds and checks the release images and runs the shipped web tests and Sonar itself.
-REUSED_JOBS = (PROVEN_JOBS - {IMAGE_JOB}) | {
-    f"Python tests {SKIPPED_PART}",
-    f"Web tests {SKIPPED_PART}",
-    f"Browser scenarios {SKIPPED_PART}",
-}
-PROOF_HOURS = 24
-# Shorter than the day GitHub keeps the tree marker, so that main and Release can still read it.
+REUSING_RUN_JOBS = frozenset({MERGE_PROOF_JOB, REQUIRED_CI_JOB})
+# Shorter than the day GitHub keeps the images, so that the release can still deploy them.
 PULL_REQUEST_PROOF_HOURS = 12
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
+OPERATOR_EVENT = "workflow_dispatch"
 FACTS_FILE = "release-facts.json"
 PROOF_FILE = "merge-proof.json"
-DEPLOYMENTS_FILE = "release-deployments.json"
-UNFINISHED_FILE = "release-unfinished.json"
-RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml"
-# The last step of authorize in release.yml, passed only by a release whose deploy job runs.
-DEPLOY_EXPECTED_STEP = "Expect this release to deploy"
-# The run-name of release.yml: the commit a Release judges, which its own head can be newer than.
-RELEASE_NAME = re.compile(
-    r"Release of (?:CI run [1-9][0-9]* attempt [1-9][0-9]* at (?P<judged>[0-9a-f]{40})"
-    r"|(?P<dispatched>[0-9a-f]{40}) by dispatch)"
-)
-RELEASED_EVENTS = frozenset({"push", "workflow_dispatch"})
 # GitHub names a merge group's branch pr-<number>-<commit> after the pull request it tests.
 QUEUE_BRANCH = re.compile(r"gh-readonly-queue/main/pr-([1-9][0-9]{0,9})-[0-9a-f]{40}")
-TREE_MARKER_PREFIX = "ci-tree-"
 # A run names the full pull request run it reused, so that every later proof judges that full run.
 REUSED_RUN_PREFIX = "reused-run-"
 SHA = re.compile(r"[0-9a-f]{40}")
-IMAGE_ARTIFACT = re.compile(r"release-images-(?P<sha>[0-9a-f]{40})-(?P<attempt>[1-9][0-9]*)")
+# Named by the git tree the run tested: its commit is not the one that lands.
+IMAGE_ARTIFACT = re.compile(r"release-images-(?P<tree>[0-9a-f]{40})-(?P<attempt>[1-9][0-9]*)")
 
 
 @dataclass(frozen=True)
@@ -83,7 +64,6 @@ class Proof:
 class Reuse:
     pull_request: int
     run: int
-    web_coverage: int
 
 
 @dataclass(frozen=True)
@@ -99,17 +79,10 @@ class Authorized:
     ci_run_id: int
     ci_run_attempt: int
     artifact_id: int
-    proof: Proof | None = None
 
 
 @dataclass(frozen=True)
-class Records:
-    deployments: Path
-    unfinished: Path
-
-
-@dataclass(frozen=True)
-class Superseded:
+class NothingToDeploy:
     reason: str
 
 
@@ -139,62 +112,70 @@ def _instant(value: object) -> datetime:
     return datetime.fromisoformat(value)
 
 
+def _newest_record(records: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
+    # Records can share a one-second creation time; GitHub numbers them in creation order.
+    return max(records, key=lambda record: (_instant(record["created_at"]), int(record["id"])))
+
+
 def _newest_state(statuses: Sequence[Mapping[str, Any]]) -> object:
-    # Statuses can share a one-second creation time; GitHub numbers them in creation order.
-    if not statuses:
-        return None
-    newest = max(statuses, key=lambda status: (_instant(status["created_at"]), int(status["id"])))
-    return newest["state"]
+    return _newest_record(statuses)["state"] if statuses else None
 
 
-def _repository_ci(run: Mapping[str, Any] | None, facts: Mapping[str, Any]) -> bool:
+def _repository_ci(run: Mapping[str, Any], facts: Mapping[str, Any]) -> bool:
     repository = facts["repository"]
-    return (
-        run is not None
-        and run["workflow_id"] == facts["workflow_id"]
+    return bool(
+        run["workflow_id"] == facts["workflow_id"]
         and run["path"] == CI_WORKFLOW_PATH
         and run["repository"] == repository
         and run["head_repository"] == repository
     )
 
 
-def _successful_repository_ci(run: Mapping[str, Any] | None, facts: Mapping[str, Any]) -> bool:
-    return (
-        run is not None
-        and _repository_ci(run, facts)
-        and run["event"] in RELEASED_EVENTS
-        and run["head_branch"] == "main"
-        and run["status"] == "completed"
-        and run["conclusion"] == "success"
-    )
-
-
-def decide(facts: Mapping[str, Any]) -> Authorized | Superseded:
-    sha = _commit(facts["release_sha"])
-    run: Mapping[str, Any] | None = facts["run"]
-    if facts.get("on_main") is not True:
-        raise RefusedError(f"{sha} is not a commit of main")
-    if run is None or run["head_sha"] != sha or not _successful_repository_ci(run, facts):
-        raise RefusedError("Only a commit of main with successful repository CI may be released")
-    automatic = facts["event"] == "workflow_run"
-    deployed = facts.get("deployed")
-    if automatic and deployed:
-        return Superseded(_in_production(sha, deployed))
-    changed_since = facts.get("changed_since")
-    if changed_since is None:
-        raise RefusedError(f"Git could not compare {sha} with the commit of this Release workflow")
-    # GitHub runs the newest Release workflow, whose steps would call the older scripts of sha.
-    if RELEASE_WORKFLOW_PATH in changed_since:
-        return Superseded(
-            f"The Release workflow changed after {sha}; the release of a newer commit contains it."
+def _dispatched_run(facts: Mapping[str, Any], sha: str) -> Mapping[str, Any] | None:
+    # An operator dispatches CI on main to build its images again; those go out before proven ones.
+    candidate: Mapping[str, Any] | None = facts["dispatched"]
+    if candidate is None:
+        return None
+    run = candidate["run"]
+    if not (
+        _repository_ci(run, facts)
+        and (run["event"], run["head_branch"]) == (OPERATOR_EVENT, "main")
+        and run["head_sha"] == sha
+        and (run["status"], run["conclusion"]) == ("completed", "success")
+        and passed_every_job(
+            candidate["jobs"],
+            PROVEN_JOBS | {REQUIRED_CI_JOB},
+            {MERGE_PROOF_JOB, SONAR_JOB},
         )
-    results = [job["conclusion"] for job in facts["jobs"] if job["name"] == REQUIRED_CI_JOB]
-    if results != ["success"]:
-        raise RefusedError(f"The {REQUIRED_CI_JOB} job of CI run {run['id']} did not pass")
-    proof = _proof_of_skipped_jobs(facts, sha, run)
-    builder = facts if proof is None else _proving_run(facts["proof"], proof)
-    images = _built_images(builder, sha)
-    return Authorized(sha, images.run, images.attempt, images.artifact, proof)
+    ):
+        raise RefusedError(f"The dispatched CI run {run['id']} did not pass every job on {sha}")
+    return candidate
+
+
+def _tested(facts: Mapping[str, Any], sha: str) -> Mapping[str, Any]:
+    dispatched = _dispatched_run(facts, sha)
+    if dispatched is not None:
+        return dispatched
+    try:
+        proof = merge_proof(facts["proof"], sha, facts["tree"])
+    except UnprovenError as unproven:
+        raise RefusedError(
+            f"No run proves {sha}: {unproven}. Dispatch CI on main, then Release."
+        ) from None
+    return covering_run(facts["proof"], proof)
+
+
+def decide(facts: Mapping[str, Any]) -> Authorized | NothingToDeploy:
+    sha = _commit(facts["release_sha"])
+    deployed = facts.get("deployed")
+    if facts["event"] != OPERATOR_EVENT:
+        if deployed:
+            return NothingToDeploy(_in_production(sha, deployed))
+        # Before the proof: the images of a commit that ships nothing may be gone for good.
+        if facts.get("ships") is False:
+            return NothingToDeploy(facts["scope"])
+    images = _built_images(_tested(facts, sha), facts["tree"])
+    return Authorized(sha, images.run, images.attempt, images.artifact)
 
 
 def _run_of(candidates: Sequence[Mapping[str, Any]], identifier: int) -> Mapping[str, Any]:
@@ -202,45 +183,19 @@ def _run_of(candidates: Sequence[Mapping[str, Any]], identifier: int) -> Mapping
     return found
 
 
-def _proving_run(facts: Mapping[str, Any], proof: Proof) -> Mapping[str, Any]:
-    return _run_of(facts["runs"], proof.run)
-
-
 def covering_run(facts: Mapping[str, Any], proof: Proof) -> Mapping[str, Any]:
-    queue_run = _proving_run(facts, proof)
+    queue_run = _run_of(facts["runs"], proof.run)
     if proof.pull_request_run is None:
         return queue_run
     return _run_of(queue_run["pull_request"]["runs"], proof.pull_request_run)
 
 
-def _built_images(builder: Mapping[str, Any], sha: str) -> Images:
+def _built_images(builder: Mapping[str, Any], tree: str | None) -> Images:
     run = builder["run"]
-    attempt, artifact = _newest_images(builder["artifacts"], sha, int(run["run_attempt"]))
+    attempt, artifact = _newest_images(builder, tree)
     if not _built_by_image_job(builder, artifact, attempt):
         raise RefusedError(_unbuilt_images(attempt))
     return Images(int(run["id"]), attempt, int(artifact["id"]))
-
-
-def _proof_of_skipped_jobs(
-    facts: Mapping[str, Any], main_sha: str, run: Mapping[str, Any]
-) -> Proof | None:
-    conclusions = [
-        [job["conclusion"] for job in facts["jobs"] if job["name"] == name]
-        for name in sorted(PROVEN_JOBS)
-    ]
-    if all(found == ["success"] for found in conclusions):
-        return None
-    if not all(found in (["success"], ["skipped"]) for found in conclusions):
-        suites = ", ".join(sorted(PROVEN_JOBS))
-        raise RefusedError(f"CI run {run['id']} did not end each of {suites} once")
-    if run["event"] != "push":
-        raise RefusedError(f"Only a push to main may skip suites in CI run {run['id']}")
-    try:
-        return merge_proof(facts.get("proof"), main_sha, facts.get("tree"))
-    except UnprovenError as unproven:
-        raise RefusedError(
-            f"CI run {run['id']} skipped jobs that no merge queue run proved: {unproven}"
-        ) from None
 
 
 def merge_proof(facts: object, main_sha: str, tree: str | None = None) -> Proof:
@@ -260,7 +215,7 @@ def _readable(facts: object) -> Iterator[Mapping[str, Any]]:
 
 
 def _skippable(facts: Mapping[str, Any]) -> frozenset[str]:
-    # Sonar skips only while off; a pull request run has no earlier run to prove it.
+    # Sonar skips only while off; a pull request run has no earlier run to reuse.
     skippable = frozenset({MERGE_PROOF_JOB})
     if facts.get("sonar_enabled") is False:
         return skippable | {SONAR_JOB}
@@ -278,14 +233,6 @@ def passed_every_job(
     )
 
 
-def _landing(facts: Mapping[str, Any], main_sha: str) -> Mapping[str, Any]:
-    # The first push run of the commit is created when main reaches it.
-    landings = list(facts["landings"])
-    if not landings:
-        raise UnprovenError(f"{main_sha} has no push run of main")
-    return min(landings, key=lambda landing: int(landing["id"]))
-
-
 def _queue_runs(facts: Mapping[str, Any], sha: str) -> list[Mapping[str, Any]]:
     return [
         candidate
@@ -297,13 +244,8 @@ def _queue_runs(facts: Mapping[str, Any], sha: str) -> list[Mapping[str, Any]]:
     ]
 
 
-def _newest_until(
-    candidates: Sequence[Mapping[str, Any]], moment: datetime
-) -> Mapping[str, Any] | None:
-    earlier = [
-        candidate for candidate in candidates if _instant(candidate["run"]["created_at"]) <= moment
-    ]
-    return max(earlier, key=lambda candidate: int(candidate["run"]["id"]), default=None)
+def _newest(candidates: Iterable[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    return max(candidates, key=lambda candidate: int(candidate["run"]["id"]), default=None)
 
 
 def _require_facts_of(facts: Mapping[str, Any], sha: str) -> None:
@@ -318,13 +260,11 @@ def _pull_request_run(
     pull = group["pull_request"]
     _require_own_pull_request(facts, pull, number)
     started = _instant(group["run"]["created_at"])
-    tested = _newest_until(
-        [
-            candidate
-            for candidate in _pull_request_runs(facts, pull)
-            if candidate["run"]["head_sha"] == pull["head_sha"]
-        ],
-        started,
+    tested = _newest(
+        candidate
+        for candidate in _pull_request_runs(facts, pull)
+        if candidate["run"]["head_sha"] == pull["head_sha"]
+        and _instant(candidate["run"]["created_at"]) <= started
     )
     if tested is None:
         raise UnprovenError(f"No CI run of pull request #{number} tested its head")
@@ -365,7 +305,7 @@ def _full_run(
     started: datetime,
     tree: str | None,
 ) -> Mapping[str, Any]:
-    _require_pass(pull, tested, _skippable(facts) | {SHIPPED_WEB_SKIPPED}, started)
+    _require_pass(pull, tested, _skippable(facts), started)
     if started - _instant(tested["run"]["created_at"]) > timedelta(hours=PULL_REQUEST_PROOF_HOURS):
         raise UnprovenError(
             f"{_run_name(pull, tested['run'])} was created more than {PULL_REQUEST_PROOF_HOURS} "
@@ -376,14 +316,18 @@ def _full_run(
 
 
 def _require_tree(pull: Mapping[str, Any], candidate: Mapping[str, Any], tree: str | None) -> None:
-    markers = [
-        artifact["name"]
+    name = _run_name(pull, candidate["run"])
+    built = {
+        match["tree"]
         for artifact in candidate["artifacts"]
-        if artifact["name"].startswith(TREE_MARKER_PREFIX)
-    ]
-    if tree is None or markers != [TREE_MARKER_PREFIX + tree]:
-        raise UnprovenError(f"{_run_name(pull, candidate['run'])} tested another tree")
-    made_artifact(candidate, markers[0], REQUIRED_CI_JOB)
+        if (match := IMAGE_ARTIFACT.fullmatch(artifact["name"]))
+    }
+    if tree is None or built - {tree}:
+        raise UnprovenError(f"{name} tested another tree")
+    try:
+        _built_images(candidate, tree)
+    except RefusedError as refused:
+        raise UnprovenError(f"{name} left no images to release: {refused}") from None
 
 
 def _require_pass(
@@ -431,31 +375,23 @@ def web_coverage_artifact(candidate: Mapping[str, Any]) -> int:
 
 def _proof(facts: Mapping[str, Any], main_sha: str, tree: str | None) -> Proof:
     _require_facts_of(facts, main_sha)
-    landed = _instant(_landing(facts, main_sha)["created_at"])
-    candidate = _newest_until(_queue_runs(facts, main_sha), landed)
+    candidate = _newest(_queue_runs(facts, main_sha))
     if candidate is None:
         raise UnprovenError(f"No merge queue run of this repository tested {main_sha}")
     run = candidate["run"]
     identifier = int(run["id"])
+    skipped = {job["name"] for job in candidate["jobs"] if job["conclusion"] == "skipped"}
+    # Whatever this run skipped, the pull request run it reused must have passed.
+    reuses = not skipped <= _skippable(facts)
+    required = REUSING_RUN_JOBS if reuses else PROVING_RUN_JOBS
+    skippable = skipped - required if reuses else _skippable(facts)
     if (run["status"], run["conclusion"]) != ("completed", "success") or not passed_every_job(
-        candidate["jobs"], PROVING_RUN_JOBS, _skippable(facts) | REUSED_JOBS
+        candidate["jobs"], required, skippable
     ):
         raise UnprovenError(f"Merge queue run {identifier} did not pass every job")
-    if any(_instant(job["completed_at"]) > landed for job in candidate["jobs"]):
-        raise UnprovenError(
-            f"Merge queue run {identifier} was not complete when main reached {main_sha}"
-        )
     if run["run_attempt"] != 1:
         raise UnprovenError(f"Merge queue run {identifier} was run again")
-    # Tests that read the real clock are inherited only from a run of the same day.
-    if landed - _instant(run["created_at"]) > timedelta(hours=PROOF_HOURS):
-        raise UnprovenError(
-            f"Main reached {main_sha} more than {PROOF_HOURS} hours after merge queue run "
-            f"{identifier} was created"
-        )
-    if not any(
-        job["conclusion"] == "skipped" and job["name"] in REUSED_JOBS for job in candidate["jobs"]
-    ):
+    if not reuses:
         return Proof(identifier)
     reused = int(_pull_request_run(facts, candidate, tree)["run"]["id"])
     made_artifact(candidate, f"{REUSED_RUN_PREFIX}{reused}", MERGE_PROOF_JOB)
@@ -512,19 +448,20 @@ def _unbuilt_images(attempt: int) -> str:
     )
 
 
-def _newest_images(
-    artifacts: Sequence[Mapping[str, Any]], sha: str, run_attempt: int
-) -> tuple[int, Mapping[str, Any]]:
+def _newest_images(builder: Mapping[str, Any], tree: str | None) -> tuple[int, Mapping[str, Any]]:
     # The newest build up to the authorizing attempt: a partial re-run keeps earlier images, and a
     # later attempt never changes what this release deploys.
     built = [
         (int(match["attempt"]), artifact)
-        for artifact in artifacts
-        if (match := IMAGE_ARTIFACT.fullmatch(artifact["name"])) and match["sha"] == sha
+        for artifact in builder["artifacts"]
+        if (match := IMAGE_ARTIFACT.fullmatch(artifact["name"])) and match["tree"] == tree
     ]
-    attempt = max((built_in for built_in, _ in built if built_in <= run_attempt), default=0)
+    run = builder["run"]
+    attempt = max(
+        (built_in for built_in, _ in built if built_in <= int(run["run_attempt"])), default=0
+    )
     newest = [artifact for built_in, artifact in built if built_in == attempt]
-    if len(newest) != 1 or not _retained(newest[0]) or newest[0]["head_sha"] != sha:
+    if len(newest) != 1 or not _retained(newest[0]) or newest[0]["head_sha"] != run["head_sha"]:
         raise RefusedError("Run CI again to produce an unexpired image artifact")
     return attempt, newest[0]
 
@@ -532,20 +469,6 @@ def _newest_images(
 def _retained(artifact: Mapping[str, Any]) -> bool:
     identifier = artifact["id"]
     return artifact["expired"] is False and type(identifier) is int and identifier > 0
-
-
-def cleanup_order(artifacts: Sequence[Mapping[str, Any]], sha: str, run_attempt: int) -> list[int]:
-    # Mirrors the cleanup job of release.yml: every unexpired build up to the released attempt,
-    # oldest first, so a partly failed cleanup never leaves an older build without the selected one.
-    built = sorted(
-        (int(match["attempt"]), int(artifact["id"]))
-        for artifact in artifacts
-        if (match := IMAGE_ARTIFACT.fullmatch(artifact["name"]))
-        and match["sha"] == sha
-        and int(match["attempt"]) <= run_attempt
-        and not artifact["expired"]
-    )
-    return [identifier for _, identifier in built]
 
 
 def _contains(root: Path, newer: str, older: str) -> bool:
@@ -563,10 +486,10 @@ def _containing(root: Path, commits: Collection[str], sha: str) -> str | None:
     return next((other for other in commits if other == sha or _contains(root, other, sha)), None)
 
 
-def _deployed(records: object) -> list[str] | None:
-    # None: the records are unreadable, so what reached production is unknown.
+def _deployed(records: object) -> list[str]:
+    # Unreadable records name nothing: the host then decides whether production runs the commit.
     if not isinstance(records, list):
-        return None
+        return []
     try:
         return [
             str(record["sha"])
@@ -574,51 +497,16 @@ def _deployed(records: object) -> list[str] | None:
             if _newest_state(record["statuses"]) == "success"
         ]
     except (KeyError, TypeError, ValueError):
-        return None
+        return []
 
 
-def _waits_to_deploy(jobs: Sequence[Mapping[str, Any]]) -> bool:
-    # GitHub may not list a job yet that waits for its turn.
-    expected = [
-        step["conclusion"]
-        for job in jobs
-        if job["name"] == "authorize"
-        for step in job["steps"]
-        if step["name"] == DEPLOY_EXPECTED_STEP
-    ]
-    deploys = [job["status"] for job in jobs if job["name"] == "deploy"]
-    return expected == ["success"] and not {"in_progress", "completed"} & set(deploys)
-
-
-def _waiting(releases: object) -> list[str] | None:
-    if not isinstance(releases, list):
-        return None
+def _serving(records: object) -> str:
+    # A newest deployment that did not succeed leaves production in doubt: no older one serves
+    # as the baseline then.
     try:
-        return [
-            match["judged"] or match["dispatched"]
-            for release in releases
-            if (match := RELEASE_NAME.fullmatch(release["name"]))
-            and _waits_to_deploy(release["jobs"])
-        ]
-    except (KeyError, TypeError):
-        return None
-
-
-def landed_paths(root: Path, base: str, sha: str) -> list[str] | None:
-    if SHA.fullmatch(base) is None or SHA.fullmatch(sha) is None:
-        return None
-    try:
-        git(root, "merge-base", "--is-ancestor", base, sha)
-        changed = git(root, "diff", "--name-only", "--no-renames", "-z", base, sha)
-    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
-        return None
-    return [path for path in changed.split("\0") if path]
-
-
-def _main_commit(root: Path) -> str:
-    try:
-        return git(root, "rev-parse", "--verify", "HEAD").strip()
-    except (OSError, subprocess.SubprocessError):
+        newest = _newest_record(records)  # type: ignore[arg-type]
+        return str(newest["sha"]) if _newest_state(newest["statuses"]) == "success" else ""
+    except (KeyError, TypeError, ValueError):
         return ""
 
 
@@ -642,29 +530,15 @@ def prove_group(root: Path, facts: object, sha: str, run_id: str) -> Reuse:
         if len(groups) != 1:
             raise UnprovenError(f"Run {run_id} is not a merge queue run of {sha}")
         (group,) = groups
-        return _reuse(
-            group["pull_request"], _pull_request_run(known, group, commit_tree(root, sha))
-        )
+        full = _pull_request_run(known, group, commit_tree(root, sha))
+        _require_sonar_report(known, full)
+        return Reuse(int(group["pull_request"]["number"]), int(full["run"]["id"]))
 
 
-def _reuse(pull: Mapping[str, Any], full: Mapping[str, Any]) -> Reuse:
-    return Reuse(int(pull["number"]), int(full["run"]["id"]), web_coverage_artifact(full))
-
-
-def _reusable_images(facts: object, proof: Proof, sha: str) -> Images:
-    with _readable(facts) as known:
-        try:
-            return _built_images(_proving_run(known, proof), sha)
-        except RefusedError as refused:
-            raise UnprovenError(
-                f"Merge queue run {proof.run} left no images to release: {refused}"
-            ) from None
-
-
-def _require_sonar_reports(facts: object, proof: Proof) -> None:
-    with _readable(facts) as known:
-        if known["sonar_enabled"] is not False:
-            web_coverage_artifact(covering_run(known, proof))
+def _require_sonar_report(facts: Mapping[str, Any], covering: Mapping[str, Any]) -> None:
+    # The analysis of main reads the coverage of the run that tested its tree.
+    if facts["sonar_enabled"] is not False:
+        web_coverage_artifact(covering)
 
 
 def _append(path: str | None, line: str) -> None:
@@ -673,30 +547,29 @@ def _append(path: str | None, line: str) -> None:
             stream.write(line + "\n")
 
 
-def _authorize(facts_path: Path, proof_path: Path, environ: Mapping[str, str], root: Path) -> int:
+def _authorize(facts_path: Path, environ: Mapping[str, str], root: Path) -> int:
     output = environ.get("GITHUB_OUTPUT")
     summary = environ.get("GITHUB_STEP_SUMMARY")
     try:
         facts = json.loads(facts_path.read_text(encoding="utf-8"))
-        facts["proof"] = _read_records(proof_path)
         sha = str(facts.get("release_sha"))
         facts["tree"] = commit_tree(root, sha)
-        facts["on_main"] = _contains(root, _main_commit(root), sha)
-        facts["changed_since"] = landed_paths(root, sha, environ.get("GITHUB_WORKFLOW_SHA", ""))
-        facts["deployed"] = _containing(root, _deployed(facts.get("deployments")) or [], sha)
+        facts["deployed"] = _containing(root, _deployed(facts["deployments"]), sha)
+        scope = release_scope.decide(_serving(facts["deployments"]), sha, root)
+        facts |= {"ships": scope.release, "scope": scope.reason}
         decision = decide(facts)
     except RefusedError as refused:
         _append(output, "authorized=false")
         _append(summary, f"Refused: {refused}")
-        print(f"Refused: {refused}", file=sys.stderr)
+        print(f"::error title=Main is not released::{refused}")
         return 1
-    if isinstance(decision, Superseded):
+    if isinstance(decision, NothingToDeploy):
         _append(output, "authorized=false")
-        _append(summary, f"Superseded: {decision.reason}")
+        _append(summary, decision.reason)
+        print(decision.reason)
         return 0
     for key, value in (
         ("authorized", "true"),
-        ("sha", decision.sha),
         ("ci_run_id", decision.ci_run_id),
         ("ci_run_attempt", decision.ci_run_attempt),
         ("artifact_id", decision.artifact_id),
@@ -704,11 +577,10 @@ def _authorize(facts_path: Path, proof_path: Path, environ: Mapping[str, str], r
         _append(output, f"{key}={value}")
     message = (
         f"Authorized main commit {decision.sha} with image artifact {decision.artifact_id} "
-        f"of CI run {decision.ci_run_id}"
+        f"of CI run {decision.ci_run_id}, which passed every job on its tree."
     )
-    if decision.proof is not None:
-        message += ", the merge queue run that passed the jobs main skipped on this commit"
-    _append(summary, f"{message}.")
+    _append(summary, message)
+    print(message)
     return 0
 
 
@@ -716,41 +588,22 @@ def _prove(proof_path: Path, environ: Mapping[str, str], root: Path) -> None:
     output = environ.get("GITHUB_OUTPUT")
     summary = environ.get("GITHUB_STEP_SUMMARY")
     sha = environ.get("GITHUB_SHA", "")
-    facts = _read_records(proof_path)
-    reports: dict[str, int] = {}
-    event = environ.get("GITHUB_EVENT_NAME")
     try:
-        if event == "merge_group":
-            reuse = prove_group(root, facts, sha, environ.get("GITHUB_RUN_ID", ""))
-            reports = {"run": reuse.run, "web-coverage": reuse.web_coverage}
-            message = _reused(reuse)
-        else:
-            proof = prove_landing(root, facts, sha)
-            _require_sonar_reports(facts, proof)
-            message = _inherited(proof, _reusable_images(facts, proof, sha))
+        reuse = prove_group(root, _read_records(proof_path), sha, environ.get("GITHUB_RUN_ID", ""))
     except UnprovenError as unproven:
         _append(output, "proven=false")
         _append(summary, f"Every job runs: {unproven}.")
         print(f"Every job runs: {unproven}.")
         return
-    for key, value in reports.items():
-        _append(output, f"{key}={value}")
+    _append(output, f"run={reuse.run}")
     _append(output, "proven=true")
-    _append(summary, message)
-
-
-def _inherited(proof: Proof, images: Images) -> str:
-    source = "" if proof.pull_request_run is None else f" with CI run {proof.pull_request_run}"
-    return (
-        f"Merge queue run {proof.run}{source} passed every job on this commit; none of them runs "
-        f"again. Release deploys image artifact {images.artifact} of that run."
-    )
+    _append(summary, _reused(reuse))
 
 
 def _reused(reuse: Reuse) -> str:
     return (
-        f"CI run {reuse.run} of pull request #{reuse.pull_request} passed its jobs on this tree. "
-        "This run builds and checks the release images, tests the shipped web and runs Sonar."
+        f"CI run {reuse.run} of pull request #{reuse.pull_request} passed every job on this tree; "
+        "none of them runs again. Release deploys its images."
     )
 
 
@@ -772,52 +625,6 @@ def _read_records(path: Path) -> object:
         return None
 
 
-def _current(
-    release_sha: str,
-    environ: Mapping[str, str],
-    root: Path,
-    records: Records | None,
-) -> int:
-    output = environ.get("GITHUB_OUTPUT")
-    summary = environ.get("GITHUB_STEP_SUMMARY")
-    try:
-        release = _commit(release_sha)
-    except RefusedError as refused:
-        _append(output, "current=false")
-        _append(summary, f"Refused: {refused}")
-        return 1
-    if records is None:
-        _append(output, "current=true")
-        return 0
-    deployed = _deployed(_read_records(records.deployments))
-    contained = _containing(root, deployed or [], release)
-    if contained is not None:
-        return _superseded(environ, _in_production(release, contained))
-    waiting = _waiting(_read_records(records.unfinished))
-    if waiting is None:
-        _append(output, "current=false")
-        _append(
-            summary,
-            "Refused: the releases that wait to deploy could not be read, so a newer one may "
-            "contain this one. Run this Release again.",
-        )
-        return 1
-    newer = _containing(root, [other for other in waiting if other != release], release)
-    if newer is not None:
-        return _superseded(
-            environ, f"{release} is contained in {newer}, whose release waits to deploy both."
-        )
-    _append(output, "current=true")
-    _append(output, f"deployments={'unknown' if deployed is None else 'read'}")
-    return 0
-
-
-def _superseded(environ: Mapping[str, str], reason: str) -> int:
-    _append(environ.get("GITHUB_OUTPUT"), "current=false")
-    _append(environ.get("GITHUB_STEP_SUMMARY"), f"Superseded: {reason}")
-    return 0
-
-
 def main(
     arguments: Sequence[str] | None = None,
     environ: Mapping[str, str] = os.environ,
@@ -827,32 +634,16 @@ def main(
     commands = parser.add_subparsers(dest="command", required=True)
     authorize = commands.add_parser("authorize")
     authorize.add_argument("facts", type=Path)
-    authorize.add_argument("proof", type=Path)
     prove = commands.add_parser("prove")
     prove.add_argument("proof", type=Path)
-    current = commands.add_parser("current")
-    current.add_argument("release_sha")
-    current.add_argument("deployments", type=Path)
-    current.add_argument("unfinished", type=Path)
-    # An operator's dispatch always releases, so it looks up no other release.
-    current.add_argument("--lookup", choices=("true", "false"), required=True)
     options = parser.parse_args(arguments)
     runner_temp = environ.get("RUNNER_TEMP")
     if options.command == "authorize":
         facts = _runner_file(parser, runner_temp, options.facts, FACTS_FILE)
-        proof = _runner_file(parser, runner_temp, options.proof, PROOF_FILE)
-        return _authorize(facts, proof, environ, root or Path.cwd())
-    if options.command == "prove":
-        proof = _runner_file(parser, runner_temp, options.proof, PROOF_FILE)
-        _prove(proof, environ, root or Path.cwd())
-        return 0
-    records = None
-    if options.lookup == "true":
-        records = Records(
-            _runner_file(parser, runner_temp, options.deployments, DEPLOYMENTS_FILE),
-            _runner_file(parser, runner_temp, options.unfinished, UNFINISHED_FILE),
-        )
-    return _current(options.release_sha, environ, root or Path.cwd(), records)
+        return _authorize(facts, environ, root or Path.cwd())
+    proof = _runner_file(parser, runner_temp, options.proof, PROOF_FILE)
+    _prove(proof, environ, root or Path.cwd())
+    return 0
 
 
 if __name__ == "__main__":

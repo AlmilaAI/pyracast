@@ -1,12 +1,13 @@
 name: Release
-# The landing tools read which commit a Release judged from this name, not from its head SHA.
-run-name: ${{ github.event_name == 'workflow_run' && format('Release of CI run {0} attempt {1} at {2}', github.event.workflow_run.id, github.event.workflow_run.run_attempt, github.event.workflow_run.head_sha) || format('Release of {0} by dispatch', github.sha) }}
+# A release takes the newest commit of main when its turn comes, which can be newer than its own.
+run-name: Release of ${{ github.sha }} or newer
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
+  push:
     branches: [main]
+  # Takes up a landing whose own release was lost or failed, and turns red while it cannot.
+  schedule:
+    - cron: '37 8 * * *'
   workflow_dispatch:
 
 permissions:
@@ -16,29 +17,36 @@ permissions:
 cache-mode: none
 
 jobs:
-  authorize:
-    if: >-
-      vars.GCP_DEPLOY_ENABLED == 'true' &&
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
-    runs-on: ubuntu-slim
-    timeout-minutes: 10
+  deploy:
+    if: vars.GCP_DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # deployment_record.cjs records the released commit instead.
+    environment:
+      name: production
+      deployment: false
+    # Every landing gets a turn that begins after it, so the last turn sees them all; the default
+    # would cancel a waiting operator's dispatch for a landing.
+    concurrency:
+      group: production-release
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       actions: read
-      deployments: read
+      id-token: write
+      deployments: write
       pull-requests: read
-    outputs:
-      authorized: ${{ steps.decision.outputs.authorized }}
-      sha: ${{ steps.decision.outputs.sha }}
-      ci_run_id: ${{ steps.decision.outputs.ci_run_id }}
-      ci_run_attempt: ${{ steps.decision.outputs.ci_run_attempt }}
-      artifact_id: ${{ steps.decision.outputs.artifact_id }}
-      release: ${{ steps.classify.outputs.release }}
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      GCP_ZONE: ${{ vars.GCP_ZONE }}
+      GCP_INSTANCE: ${{ vars.GCP_INSTANCE }}
+      GCP_ARTIFACT_REPOSITORY: ${{ vars.GCP_ARTIFACT_REPOSITORY }}
+      GCP_MIGRATION_SECRET: ${{ vars.GCP_MIGRATION_SECRET }}
+      GCP_MIGRATION_SECRET_VERSION: ${{ vars.GCP_MIGRATION_SECRET_VERSION }}
     steps:
-      # Only the tip of protected main runs here; the commit to release must be in its history.
-      - &checkout-main
-        name: Check out main with full history
+      # The history proves which commits a release contains. Only protected main runs here.
+      - name: Check out main with full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/heads/main
@@ -66,219 +74,59 @@ jobs:
             !/.gitignore
             !/web/.gitignore
             !/web/.prettierignore
-      - name: Collect the CI run of the commit to release
-        id: facts
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            const fs = require('fs');
-            const { runFacts } = require('./.github/scripts/run_facts.cjs');
-            const { productionDeployments } = require('./.github/scripts/release_facts.cjs');
-            const repository = context.repo;
-            const { data: workflow } = await github.rest.actions.getWorkflow({
-              ...repository, workflow_id: 'ci.yml',
-            });
-            // A re-run keeps the original event payload, so it judges the same CI attempt.
-            const source = context.eventName === 'workflow_run' ? context.payload.workflow_run : null;
-            if (source && ![source.id, source.run_attempt].every(value => /^[1-9][0-9]*$/.test(String(value)))) {
-              throw new Error('The CI run is not a run id and attempt.');
-            }
-            let run = null;
-            if (source) {
-              ({ data: run } = await github.rest.actions.getWorkflowRunAttempt({
-                ...repository, run_id: Number(source.id), attempt_number: Number(source.run_attempt),
-              }));
-            } else {
-              const { data } = await github.rest.actions.listWorkflowRuns({
-                ...repository, workflow_id: workflow.id, branch: 'main', head_sha: context.sha, per_page: 100,
-              });
-              run = data.workflow_runs.find(candidate =>
-                ['push', 'workflow_dispatch'].includes(candidate.event) && candidate.conclusion === 'success') ?? null;
-            }
-            const judged = run
-              ? await runFacts(github, repository, run)
-              : { run: null, jobs: [], artifacts: [], earlier_attempts: [] };
-            const releaseSha = source ? source.head_sha : context.sha;
-            // Unreadable deployments leave the decision to the host, which refuses an older commit.
-            let deployments = null;
-            try {
-              deployments = await productionDeployments({ github, context });
-            } catch (error) {
-              core.warning(`Production deployments unavailable: ${error.message}`);
-            }
-            const facts = {
-              event: context.eventName,
-              release_sha: releaseSha,
-              repository: `${repository.owner}/${repository.repo}`,
-              workflow_id: workflow.id,
-              ...judged,
-              deployments,
-            };
-            fs.writeFileSync(`${process.env.RUNNER_TEMP}/release-facts.json`, JSON.stringify(facts));
-            core.setOutput('release_sha', releaseSha);
-      - name: Collect the merge queue run that tested this commit
-        continue-on-error: true
+      # The steps below are those of this run's commit and call the scripts of the newest one, so a
+      # commit after a change of this file waits for a run that has the change.
+      - name: Take the newest commit of main
+        id: newest
+        run: |
+          newest=$(git rev-parse --verify HEAD)
+          git merge-base --is-ancestor "$GITHUB_SHA" "$newest" \
+            || { echo "::error title=Main is not released::$newest does not contain $GITHUB_SHA."; exit 1; }
+          changed=$(git diff --name-only "$GITHUB_SHA" "$newest" -- .github/workflows/release.yml)
+          if [[ -n $changed ]]; then
+            echo "The Release workflow changed after $GITHUB_SHA: a later run releases $newest." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "RELEASE_SHA=$newest" >> "$GITHUB_ENV"
+          echo 'taken=true' >> "$GITHUB_OUTPUT"
+      - name: Collect the runs that tested it and the commits production received
+        if: steps.newest.outputs.taken == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           SONAR_ENABLED: ${{ vars.SONAR_ENABLED }}
-          RELEASE_SHA: ${{ steps.facts.outputs.release_sha }}
-        with:
-          script: |
-            const collect = require('./.github/scripts/merge_proof_facts.cjs');
-            const proof = await collect({ github, context: {
-              repo: context.repo, sha: process.env.RELEASE_SHA,
-            } });
-            require('fs').writeFileSync(`${process.env.RUNNER_TEMP}/merge-proof.json`, JSON.stringify(proof));
-      - name: Authorize the commit against its exact CI run
-        id: decision
-        run: python3 deploy/release_authorization.py authorize "$RUNNER_TEMP/release-facts.json" "$RUNNER_TEMP/merge-proof.json"
-      # The classification steps only ever narrow the release to a skip; each of them failing
-      # leaves the release output unset, and deploy runs unless it is exactly 'false'.
-      # A newest deployment (by created_at) whose newest status is not success leaves production
-      # in doubt, so only the newest deployment can serve as the baseline, never an older one.
-      - name: Find the commit of the newest production deployment when it succeeded
-        id: deployed
-        if: steps.decision.outputs.authorized == 'true'
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            try {
-              // Records can share a one-second creation time; GitHub numbers them in creation order.
-              const newest = records => records.reduce((latest, record) => {
-                const later = Date.parse(record.created_at) - Date.parse(latest.created_at);
-                return later > 0 || (later === 0 && record.id > latest.id) ? record : latest;
-              });
-              const { data: deployments } = await github.rest.repos.listDeployments({
-                ...context.repo, environment: 'production', per_page: 10,
-              });
-              if (deployments.length === 0) {
-                core.warning('No production deployment found; releasing.');
-                return;
-              }
-              const deployment = newest(deployments);
-              const { data: statuses } = await github.rest.repos.listDeploymentStatuses({
-                ...context.repo, deployment_id: deployment.id, per_page: 100,
-              });
-              if (statuses.length > 0 && newest(statuses).state === 'success') {
-                core.setOutput('sha', deployment.sha);
-              } else {
-                core.warning('The newest production deployment has not succeeded; releasing.');
-              }
-            } catch (error) {
-              core.warning(`Deployment record unavailable; releasing: ${error.message}`);
-            }
-      - name: Classify the changes since the deployed commit
-        id: classify
-        if: steps.decision.outputs.authorized == 'true'
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          DEPLOYED_SHA: ${{ steps.deployed.outputs.sha }}
-          RELEASE_SHA: ${{ steps.decision.outputs.sha }}
-          RELEASE_EVENT: ${{ github.event_name }}
-        run: python3 deploy/release_scope.py classify "$RELEASE_EVENT" "$DEPLOYED_SHA" "$RELEASE_SHA"
-      # An older release gives way to this one by this step: it passes exactly when deploy runs.
-      - name: Expect this release to deploy
-        if: steps.decision.outputs.authorized == 'true' && steps.classify.outputs.release != 'false'
-        run: 'true'
-
-  deploy:
-    needs: authorize
-    if: needs.authorize.outputs.authorized == 'true' && needs.authorize.outputs.release != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    outputs:
-      installed: ${{ steps.transfer.outputs.installed }}
-    # deployment_record.cjs records the released commit instead.
-    environment:
-      name: production
-      deployment: false
-    # Every release waits its turn; the default would cancel a newer one for an older one behind it.
-    concurrency:
-      group: production-release
-      cancel-in-progress: false
-      queue: max
-    permissions:
-      contents: read
-      actions: read
-      id-token: write
-      deployments: write
-    env:
-      RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
-      RELEASE_LOOKUP: ${{ github.event_name == 'workflow_run' }}
-      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
-      GCP_ZONE: ${{ vars.GCP_ZONE }}
-      GCP_INSTANCE: ${{ vars.GCP_INSTANCE }}
-      GCP_ARTIFACT_REPOSITORY: ${{ vars.GCP_ARTIFACT_REPOSITORY }}
-      GCP_MIGRATION_SECRET: ${{ vars.GCP_MIGRATION_SECRET }}
-      GCP_MIGRATION_SECRET_VERSION: ${{ vars.GCP_MIGRATION_SECRET_VERSION }}
-    steps:
-      # No repository code runs before the move: the authorized commit is trusted only on main.
-      - *checkout-main
-      - name: Move to the authorized commit, which must be on main
-        run: |
-          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git merge-base --is-ancestor "$RELEASE_SHA" HEAD
-          git checkout --detach "$RELEASE_SHA"
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: 0.13.10
-          enable-cache: false
-      # The release before this one held this serialized job until its success was recorded. A release
-      # ends here without failing once production, or a newer release that waits to deploy, contains its
-      # commit; its images may be gone by then. The turn is decided once: were a release that already
-      # prepares its images to give way to one that just began to wait, steady landings would keep every
-      # release from its end.
-      - name: Find the other releases before the download
-        if: github.event_name == 'workflow_run'
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           retries: 3
           script: |
-            const fs = require('fs');
-            const { productionDeployments, unfinishedReleases } = require('./.github/scripts/release_facts.cjs');
-            const lookups = { deployments: productionDeployments, unfinished: unfinishedReleases };
-            for (const [name, lookup] of Object.entries(lookups)) {
-              const path = `${process.env.RUNNER_TEMP}/release-${name}.json`;
-              fs.rmSync(path, { force: true });
-              try {
-                fs.writeFileSync(path, JSON.stringify(await lookup({ github, context })));
-              } catch (error) {
-                core.warning(`The ${name} lookup failed: ${error.message}`);
-              }
-            }
-      - name: Decide before the download whether this release is still needed
-        id: before
-        run: >-
-          python3 deploy/release_authorization.py current "$RELEASE_SHA"
-          "$RUNNER_TEMP/release-deployments.json" "$RUNNER_TEMP/release-unfinished.json"
-          --lookup "$RELEASE_LOOKUP"
+            const releaseFacts = require('./.github/scripts/release_facts.cjs');
+            const facts = await releaseFacts({ github, context, core }, process.env.RELEASE_SHA);
+            require('fs').writeFileSync(`${process.env.RUNNER_TEMP}/release-facts.json`, JSON.stringify(facts));
+      - name: Require a run that passed every job on its tree
+        id: decision
+        if: steps.newest.outputs.taken == 'true'
+        run: python3 deploy/release_authorization.py authorize "$RUNNER_TEMP/release-facts.json"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: &needed steps.decision.outputs.authorized == 'true'
+        with:
+          version: 0.13.10
+          enable-cache: false
       - name: Download images from the exact authorized CI run
-        id: download
-        if: &needed steps.before.outputs.current == 'true'
+        if: *needed
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.authorize.outputs.artifact_id }}
+          artifact-ids: ${{ steps.decision.outputs.artifact_id }}
           path: ${{ runner.temp }}/release-images
           merge-multiple: true
           github-token: ${{ github.token }}
-          run-id: ${{ needs.authorize.outputs.ci_run_id }}
+          run-id: ${{ steps.decision.outputs.ci_run_id }}
           digest-mismatch: error
-      - name: Explain a failed download while the deployments are unknown
-        if: failure() && steps.download.outcome == 'failure' && steps.before.outputs.deployments == 'unknown'
-        run: echo '::error::The production deployments of this commit could not be read before the download, so a finished release of it may have removed the images.'
       - name: Verify source, run and immutable archive contents before cloud authentication
         if: *needed
         env:
-          CI_RUN_ID: ${{ needs.authorize.outputs.ci_run_id }}
-          CI_RUN_ATTEMPT: ${{ needs.authorize.outputs.ci_run_attempt }}
-        run: >-
-          uv run --no-project --python 3.15.2 python deploy/ci_images.py verify
-          "$RUNNER_TEMP/release-images" "$RELEASE_SHA" "$CI_RUN_ID" "$CI_RUN_ATTEMPT"
+          CI_RUN_ID: ${{ steps.decision.outputs.ci_run_id }}
+          CI_RUN_ATTEMPT: ${{ steps.decision.outputs.ci_run_attempt }}
+        run: |
+          tree=$(git rev-parse --verify "$RELEASE_SHA^{tree}")
+          uv run --no-project --python 3.15.2 python deploy/ci_images.py verify "$RUNNER_TEMP/release-images" "$tree" "$CI_RUN_ID" "$CI_RUN_ATTEMPT"
       - name: Validate deployment configuration
         if: *needed
         env:
@@ -334,7 +182,7 @@ jobs:
         if: *needed
         env:
           # A dispatch or a re-run is the operator's authorization to install over a held maintenance.
-          AUTOMATIC_RELEASE: ${{ github.event_name == 'workflow_run' && github.run_attempt == 1 }}
+          AUTOMATIC_RELEASE: ${{ github.event_name != 'workflow_dispatch' && github.run_attempt == 1 }}
         run: |
           set -euo pipefail
           umask 077
@@ -365,16 +213,16 @@ jobs:
           deploy_try() {
             local stage="$run_stage-$1" attempt=0 status=0
             stages+=("$stage")
-            "${ssh[@]}" --command="umask 077; sudo install -d -m 0700 -o \"\$(id -u)\" -g \"\$(id -g)\" '$stage' && mkdir '$stage/bundle'" || return 1
-            gcloud compute scp "$local_stage/release.tar.gz" "$local_stage/migration.json" "$GCP_INSTANCE:$stage/" \
-              --project="$GCP_PROJECT_ID" --zone="$GCP_ZONE" --tunnel-through-iap --ssh-key-expire-after=1h --quiet || return 1
-            "${ssh[@]}" --command="tar -xzf '$stage/release.tar.gz' -C '$stage/bundle' && sudo python3 '$stage/bundle/deploy/release_unit.py' start $start_options '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' '$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'" || status=$?
+            # One connection carries the files on standard input and then runs the release. The bundle goes
+            # last: tar takes a stream cut between two files as whole, and gzip notices a cut bundle.
+            tar -C "$local_stage" -cf - migration.json release.tar.gz \
+              | "${ssh[@]}" --command="umask 077; { sudo install -d -m 0700 -o \"\$(id -u)\" -g \"\$(id -g)\" '$stage' < /dev/null && tar -xf - -C '$stage' && mkdir '$stage/bundle' && tar -xzf '$stage/release.tar.gz' -C '$stage/bundle'; } || exit 1; sudo python3 '$stage/bundle/deploy/release_unit.py' start $start_options '$stage' '$RELEASE_SHA' '$BACKEND_IMAGE' '$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'" || status=$?
             while (( status == 255 && attempt < 30 )); do
               attempt=$((attempt + 1))
               echo "The connection to the host was lost; following the release unit again ($attempt)."
               sleep 20
               status=0
-              "${ssh[@]}" --command="if [ -d '$stage' ]; then sudo python3 '$stage/bundle/deploy/release_unit.py' follow '$stage'; else echo 'The release stage is gone.'; exit 75; fi" || status=$?
+              "${ssh[@]}" --command="if [ -f '$stage/bundle/deploy/release_unit.py' ]; then sudo python3 '$stage/bundle/deploy/release_unit.py' follow '$stage'; else echo 'The release stage is gone.'; exit 75; fi" || status=$?
             done
             return "$status"
           }
@@ -466,38 +314,3 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 14
-
-  cleanup:
-    needs: [authorize, deploy]
-    if: needs.deploy.outputs.installed == 'true'
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      # Same rule as cleanup_order in deploy/release_authorization.py: a Release re-run then finds
-      # no build of this commit to fall back to and is refused.
-      - name: Remove every image build up to the released one after successful deployment
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          RELEASE_SHA: ${{ needs.authorize.outputs.sha }}
-          CI_RUN_ID: ${{ needs.authorize.outputs.ci_run_id }}
-          CI_RUN_ATTEMPT: ${{ needs.authorize.outputs.ci_run_attempt }}
-        with:
-          script: |
-            const { RELEASE_SHA: sha, CI_RUN_ID: runId, CI_RUN_ATTEMPT: released } = process.env;
-            if (!/^[0-9a-f]{40}$/.test(sha) || !/^[1-9][0-9]*$/.test(runId) || !/^[1-9][0-9]*$/.test(released)) {
-              throw new Error('Unreadable release handover; nothing was removed.');
-            }
-            const pattern = new RegExp(`^release-images-${sha}-([1-9][0-9]*)$`);
-            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
-              ...context.repo, run_id: Number(runId), per_page: 100,
-            });
-            const builds = artifacts
-              .map(artifact => ({ artifact, match: pattern.exec(artifact.name) }))
-              .filter(({ artifact, match }) => match && Number(match[1]) <= Number(released) && !artifact.expired)
-              .map(({ artifact, match }) => ({ attempt: Number(match[1]), id: artifact.id }))
-              .sort((first, second) => first.attempt - second.attempt || first.id - second.id);
-            for (const { id } of builds) {
-              await github.rest.actions.deleteArtifact({ ...context.repo, artifact_id: id });
-            }

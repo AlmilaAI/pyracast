@@ -101,6 +101,7 @@ def test_a_schedule_job_observes_its_own_pause_on_dispatch_and_worker_delivery(
     monkeypatch.setattr(official_schedules, "get_epias_client", lambda: provider)
     deadline = NOW + timedelta(minutes=2)
     job: OfficialScheduleJob | ScheduleDiscoveryJob
+    run: Callable[..., bool]
     if kind == PLAN:
         mapping = manual_mapping(system, plant)
         job = OfficialScheduleJob.objects.create(
@@ -536,6 +537,7 @@ def test_unreserved_daily_publication_respects_dispatch_turn_order_and_preserves
     MarketAccount.objects.filter(pk=1).update(lease_expires_at=closing_at + timedelta(minutes=5))
     with pytest.raises(EpiasError, match="market_account_unavailable"):
         next_unit_turn(lease_closing.token, closing_at)
+    assert finish_permit(lease_closing.token, closing_at)
 
     closing_choice = leading(closing_at)
     assert closing_choice is not None

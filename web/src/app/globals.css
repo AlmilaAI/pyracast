@@ -679,7 +679,6 @@ details + .toolbar {
 .outage-candidates {
     margin-bottom: var(--space-6-5);
 }
-
 .outage-candidate {
     min-width: 0;
     overflow-wrap: anywhere;
@@ -2696,21 +2695,18 @@ details details {
         grid-column: 1/-1;
         grid-row: 2;
         display: flex;
-        flex-wrap: wrap;
         gap: var(--space-1);
         margin: 0;
     }
     .sidebar nav button,
     .sidebar nav a {
-        flex: 1 0 auto;
+        flex: 1 1 auto;
         justify-content: center;
         text-align: center;
         padding: var(--space-1-5) var(--space-1-75);
         font-size: 13px;
         line-height: 1.2;
         min-height: 44px;
-        min-width: 44px;
-        white-space: nowrap;
     }
     .user-box {
         grid-column: 3;
@@ -2896,9 +2892,14 @@ details details {
     }
     .forecast-controls > .field:first-child,
     .forecast-controls > .fine,
+    .forecast-controls > .day-choice,
     .forecast-controls > .archive-date-nav,
     .forecast-controls > .forecast-time {
         grid-column: 1 / -1;
+    }
+    .day-choice .button {
+        flex: 1;
+        padding-inline: var(--space-2);
     }
     .review-grid {
         grid-template-columns: minmax(0, 1fr);
@@ -3327,7 +3328,8 @@ details details {
 .inbox-filters {
     margin-bottom: var(--space-5);
 }
-.inbox-filters .button[aria-pressed="true"] {
+.inbox-filters .button[aria-pressed="true"],
+.day-choice .button[aria-pressed="true"] {
     border-color: var(--green-267);
     background: var(--teal-65);
     color: var(--teal-824);

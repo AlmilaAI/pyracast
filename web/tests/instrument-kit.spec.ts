@@ -68,7 +68,6 @@ test("sales and plan close on their own minute for every delivery hour", () => {
         offers: -690,
         results: -600,
         plan: -510,
-        bilateral: -420,
         intradayOpen: -360,
         intradayGate: 60,
         planGate: 30,
@@ -86,9 +85,8 @@ test("sales and plan close on their own minute for every delivery hour", () => {
         });
         expect(saleState(gates, -690, hour)).toEqual({
             open: false,
-            step: "bilateral",
+            step: "wait",
             opens: -360,
-            close: -420,
         });
         expect(saleState(gates, -420, hour)).toEqual({
             open: false,
@@ -160,7 +158,7 @@ test("the market sample retains every local day and keeps its directions", () =>
     expect(marketHours("2026-11-01", 17, 8)).toEqual([]);
 });
 
-test("only the imbalance page downloads the market sample", async ({
+test("no page downloads the market sample before a reader asks for a day", async ({
     page,
 }) => {
     const downloads = async (path: string) => {
@@ -176,9 +174,13 @@ test("only the imbalance page downloads the market sample", async ({
         expect(bodies.length, path).toBeGreaterThan(0);
         return bodies.some((body) => body.includes("610.11,1.28"));
     };
-    for (const path of ["/tr/", "/tr/hesapla/kupst/", "/tr/rehber/kgup/"])
+    for (const path of [
+        "/tr/",
+        "/tr/hesapla/kupst/",
+        "/tr/rehber/kgup/",
+        "/tr/rehber/enerji-dengesizligi/",
+    ])
         expect(await downloads(path), path).toBe(false);
-    expect(await downloads("/tr/rehber/enerji-dengesizligi/")).toBe(true);
 });
 
 test("guide pages style the plant finder and the article links of a calculation", async ({
@@ -199,7 +201,7 @@ test("guide pages style the plant finder and the article links of a calculation"
     await expect(
         page.getByRole("link", { name: "Listede yok mu? Hesap açın" }),
     ).toHaveCSS("text-decoration-line", "underline");
-    await expect(page.locator("table[aria-label] td a").first()).toHaveCSS(
+    await expect(page.locator("#nasil-hesaplanir p a").first()).toHaveCSS(
         "text-decoration-line",
         "underline",
     );
@@ -215,6 +217,7 @@ test("a refused copy leaves the text to take and print shows the case only on re
         window.print = () => {};
     });
     await page.goto("/tr/rehber/enerji-dengesizligi/");
+    await page.locator("summary", { hasText: "Paylaş" }).click();
     await page.getByRole("button", { name: "Özeti kopyala" }).click();
     const manual = page.getByRole("textbox", { name: "Kopyalanacak metin" });
     await expect(manual).toHaveValue(/TL/);
@@ -330,7 +333,7 @@ test.describe("a thumb over a drawing", () => {
     }) => {
         await page.goto("/tr/rehber/enerji-dengesizligi/");
         await page.waitForLoadState("networkidle");
-        const range = page.getByRole("slider", { name: "Üretimi değiştir" });
+        const range = page.getByRole("slider", { name: "Üretimi sürükleyin" });
         const cdp = await page.context().newCDPSession(page);
         async function swipe(at: number, dx: number, dy: number) {
             await range.evaluate((element) =>

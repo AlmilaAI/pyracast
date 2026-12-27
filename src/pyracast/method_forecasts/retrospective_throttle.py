@@ -1,8 +1,19 @@
 from collections.abc import Collection
 from datetime import datetime, timedelta
+from time import monotonic
 from typing import Any
 
-from django.db.models import Exists, F, OuterRef, Q, QuerySet, Value
+from django.db.models import (
+    BooleanField,
+    Case,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    Value,
+    When,
+)
 from django.db.models.functions import Coalesce
 
 from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
@@ -41,10 +52,12 @@ from .slots import open_method_slots
 LIVE_WORK_LOOKAHEAD = ACTORS["compute_retrospective_unit"].longest_run
 _LIVE_HIT = 1
 _PROJECTION_HIT = 2
-_MARKET_HIT = 3
 # Judging one reading loads its values, so a question judges the newest and leaves a backlog.
 READINGS_JUDGED = 20
+# A no stands this long from its question, so a slow answer does not delay live work, and at least a
+# second from its answer, so a slow question is not repeated by everybody.
 QUIET_KEPT = timedelta(seconds=5)
+QUIET_AFTER_ANSWER = timedelta(seconds=1)
 
 
 def _probe(rows: QuerySet[Any], tag: int = _LIVE_HIT) -> QuerySet[Any, Any]:
@@ -67,8 +80,9 @@ def _possibly_urgent(now: datetime) -> Q:
     """Yesterday's readings and corrections of a day already known; a first reading of an older
     day is never urgent (projection_priority.py)."""
     yesterday = now.astimezone(TIMEZONE).date() - timedelta(days=1)
+    # A plant keeps one connection for good, and the index of the snapshots starts with it.
     known = EpiasSnapshot.objects.filter(
-        configuration__plant_id=OuterRef("plant_id"),
+        connection_id=OuterRef("connection_id"),
         target_date__range=(OuterRef("target_date"), OuterRef("last_day")),
     )
     return Q(target_date__lte=yesterday, last_day__gte=yesterday) | Q(Exists(known))
@@ -81,11 +95,17 @@ def _foreground_projection_open(
     withdrawn_editions: Collection[int] | None,
     classify: ProjectionClassifier,
 ) -> bool:
+    current = current_projection_filter(now, withdrawn_editions=withdrawn_editions)
     candidates = list(
         base.alias(last_day=Coalesce("period_end_day", "target_date"))
+        # Thousands of jobs may wait for readings that have not arrived. Only CASE keeps PostgreSQL
+        # from looking up the known days of each of them before it drops them.
         .filter(
-            _possibly_urgent(now),
-            current_projection_filter(now, withdrawn_editions=withdrawn_editions),
+            Case(
+                When(current, then=_possibly_urgent(now)),
+                default=False,
+                output_field=BooleanField(),
+            )
         )
         .select_related(
             "subscription__collection",
@@ -101,22 +121,11 @@ def _foreground_projection_open(
     return any(priority.foreground for priority in classify(candidates, now).values())
 
 
-def live_work_open(
-    now: datetime,
-    *,
-    withdrawn_editions: Collection[int] | None = None,
-    classify: ProjectionClassifier = projection_priorities,
-    market: bool = True,
-) -> bool:
-    """`market` false leaves out what only waits for the market account's single permit."""
-    lookahead = now + LIVE_WORK_LOOKAHEAD
+def _market_probes(now: datetime, lookahead: datetime) -> tuple[QuerySet[Any, Any], ...]:
+    """What only waits for the market account's single permit."""
     meter_condition = holding(EpiasJobStatus.RUNNING, now)
     if period_store.store is not None:
-        meter_condition = (
-            meter_condition
-            | Q(pk__in=due_requirements(now).values("pk"))
-            | Q(pk__in=due_requirements(lookahead).values("pk"))
-        )
+        meter_condition = meter_condition | Q(pk__in=due_requirements(now).values("pk"))
     plans = OfficialScheduleJob.objects.filter(mapping__plant__region__tenant__is_internal=False)
     discoveries = ScheduleDiscoveryJob.objects.filter(
         connection_revision__connection__plant__region__tenant__is_internal=False
@@ -127,43 +136,53 @@ def live_work_open(
         available_at__lte=now,
         dispatched_at__gt=now - DISPATCH_RESERVATION,
     )
-    projections = _projection_candidates(now, lookahead)
-    probes = (
-        _probe(open_method_slots(now, lookahead)),
-        _probe(open_morning_opportunities(now, lookahead)),
+    return (
         _probe(
             MeterRequirement.objects.filter(
                 meter_condition, period__collection__status="active", background=False
-            ),
-            _MARKET_HIT,
+            )
         ),
-        _probe(plans.filter(holding(EpiasJobStatus.RUNNING, now)), _MARKET_HIT),
-        _probe(discoveries.filter(holding(EpiasJobStatus.RUNNING, now)), _MARKET_HIT),
-        _probe(OfficialRequest.objects.filter(holding(EpiasJobStatus.RUNNING, now)), _MARKET_HIT),
-        _probe(plans.filter(not_paused, published, delivery_days_open(now)), _MARKET_HIT),
+        _probe(plans.filter(holding(EpiasJobStatus.RUNNING, now))),
+        _probe(discoveries.filter(holding(EpiasJobStatus.RUNNING, now))),
+        _probe(OfficialRequest.objects.filter(holding(EpiasJobStatus.RUNNING, now))),
+        _probe(plans.filter(not_paused, published, delivery_days_open(now))),
         _probe(
             discoveries.filter(not_paused, published).exclude(
                 last_error=OfficialScheduleDiscoveryError.UNMATCHED
-            ),
-            _MARKET_HIT,
+            )
         ),
         _probe(
             OfficialRequest.objects.filter(
                 not_paused, provider_pause_ended(now), status="pending", available_at__lte=now
-            ),
-            _MARKET_HIT,
+            )
         ),
-        _probe(actionable_discovery_jobs(now).filter(not_paused), _MARKET_HIT),
+        _probe(actionable_discovery_jobs(now).filter(not_paused)),
         _probe(
             actionable_official_collection_jobs(now).filter(
                 Q(retry_until__gt=now) | Q(recheck_requested_at__isnull=False), not_paused
-            ),
-            _MARKET_HIT,
+            )
         ),
+    )
+
+
+def live_work_open(
+    now: datetime,
+    *,
+    withdrawn_editions: Collection[int] | None = None,
+    classify: ProjectionClassifier = projection_priorities,
+    market: bool = True,
+) -> bool:
+    """`market` false leaves out what only waits for the market account's single permit."""
+    lookahead = now + LIVE_WORK_LOOKAHEAD
+    projections = _projection_candidates(now, lookahead)
+    probes = (
+        _probe(open_method_slots(now, lookahead)),
+        _probe(open_morning_opportunities(now, lookahead)),
+        *(_market_probes(now, lookahead) if market else ()),
         _probe(projections, _PROJECTION_HIT),
     )
     hits = set(probes[0].union(*probes[1:], all=True).values_list("hit", flat=True))
-    if _LIVE_HIT in hits or (market and _MARKET_HIT in hits):
+    if _LIVE_HIT in hits:
         return True
     if _PROJECTION_HIT not in hits:
         return False
@@ -180,17 +199,26 @@ class _Quiet:
     """When this process last found no live work. A yes is never kept."""
 
     since: datetime | None = None
+    yeses = 0
 
 
 def live_priority_beside_requests(now: datetime) -> bool:
-    """`live_priority` without the market, for the questions around each weather request: a no
-    stands for `QUIET_KEPT`, a morning window always counts."""
+    """`live_priority` without the market, for the questions around each weather request: a no is
+    kept, a morning window always counts."""
     if in_update_window(now):
         return True
     if _Quiet.since is not None and _Quiet.since <= now < _Quiet.since + QUIET_KEPT:
         return False
-    _Quiet.since = None if (live := live_work_open(now, market=False)) else now
-    return live
+    asked, yeses = monotonic(), _Quiet.yeses
+    if live_work_open(now, market=False):
+        _Quiet.since = None
+        _Quiet.yeses += 1
+        return True
+    answered = now + timedelta(seconds=monotonic() - asked)
+    # Another thread may have found live work since this question was asked.
+    if yeses == _Quiet.yeses:
+        _Quiet.since = max(now, answered + QUIET_AFTER_ANSWER - QUIET_KEPT)
+    return False
 
 
 def customer_work_held(now: datetime, rank: int) -> bool:

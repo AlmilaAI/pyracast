@@ -365,9 +365,9 @@ def test_retry_restores_missed_days_and_keeps_daily_priority_and_provider_pause(
 
     archived_day = TODAY - 5 * DAY
     stored_snapshot(mapping, archived_day, NOW)
-    archived = OfficialScheduleJob.objects.create(
-        mapping=mapping, target_date=archived_day, available_at=NOW, status=EpiasJobStatus.FAILED
-    )
+    archived = OfficialScheduleJob.objects.get(mapping=mapping, target_date=archived_day)
+    archived.status = EpiasJobStatus.FAILED
+    archived.save(update_fields=("status",))
     pending = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY - 3 * DAY)
     running = OfficialScheduleJob.objects.get(mapping=mapping, target_date=TODAY - 2 * DAY)
     running.status = EpiasJobStatus.RUNNING

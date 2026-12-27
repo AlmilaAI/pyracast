@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   merge_group:
@@ -13,16 +11,16 @@ on:
 permissions:
   contents: read
 
-# A landing waits for the run of main in progress and replaces the one already waiting: the merge
-# queue run of the newest commit tested everything behind it.
+# Nothing runs on a push of main: a pull request or merge queue run passed every job on its tree, and
+# Release and Sonar main look that proof up. An operator's dispatch on main runs to its end.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   merge_proof:
-    name: Proof from merge queue run
-    if: ${{ github.event_name == 'merge_group' || github.event_name == 'push' }}
+    name: Proof from pull request run
+    if: github.event_name == 'merge_group'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
@@ -30,9 +28,8 @@ jobs:
       actions: read
       pull-requests: read
     outputs:
-      proven: ${{ steps.decision.outputs.proven }}
+      proven: ${{ steps.decision.outputs.proven == 'true' && steps.record.outcome == 'success' }}
       run: ${{ steps.decision.outputs.run }}
-      web-coverage: ${{ steps.decision.outputs.web-coverage }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,21 +56,22 @@ jobs:
             !/.gitignore
             !/web/.gitignore
             !/web/.prettierignore
-      - name: Collect the merge queue run that tested this commit
+      - name: Collect the pull request run that may have tested this tree
         continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           SONAR_ENABLED: ${{ vars.SONAR_ENABLED }}
         with:
           script: |
-            const collect = require('./.github/scripts/merge_proof_facts.cjs');
-            const proof = await collect({ github, context });
+            const { queueFacts } = require('./.github/scripts/merge_proof_facts.cjs');
+            const proof = await queueFacts({ github, context });
             require('fs').writeFileSync(`${process.env.RUNNER_TEMP}/merge-proof.json`, JSON.stringify(proof));
-      - name: Decide whether that run passed every job on this commit
+      - name: Decide whether that run passed every job on this tree
         id: decision
         run: python3 deploy/release_authorization.py prove "$RUNNER_TEMP/merge-proof.json"
-      # Without this record the push of main runs every job itself.
+      # Release accepts only a recorded run, so without this record every job runs.
       - name: Record the pull request run this run reuses
+        id: record
         if: steps.decision.outputs.run != ''
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -135,6 +133,10 @@ jobs:
         id: content_unit
         if: *after-checkout
         run: sudo CI=true bash deploy/test-content-sync.sh
+      - name: Start the application unit with its disk, its start and a maintenance in the way
+        id: start_unit
+        if: *after-checkout
+        run: sudo CI=true bash deploy/test-start-unit.sh
       - id: terraform
         if: *after-checkout
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -168,6 +170,7 @@ jobs:
           OUTCOME_boot: ${{ steps.boot.outcome }}
           OUTCOME_systemd: ${{ steps.systemd.outcome }}
           OUTCOME_content_unit: ${{ steps.content_unit.outcome }}
+          OUTCOME_start_unit: ${{ steps.start_unit.outcome }}
           OUTCOME_terraform: ${{ steps.terraform.outcome }}
           OUTCOME_terraform_fmt: ${{ steps.terraform_fmt.outcome }}
           OUTCOME_terraform_init: ${{ steps.terraform_init.outcome }}
@@ -176,6 +179,7 @@ jobs:
             {"checkout": [], "actionlint": ["checkout"], "shellcheck": ["checkout"],
             "release_recovery": ["checkout"], "boot": ["checkout"], "systemd": ["checkout"],
             "content_unit": ["checkout"],
+            "start_unit": ["checkout"],
             "terraform": ["checkout"], "terraform_fmt": ["terraform"],
             "terraform_init": ["terraform"], "terraform_validate": ["terraform_init"]}
         run: &report-step-outcomes |
@@ -209,9 +213,7 @@ jobs:
   image_build:
     name: Build image (${{ matrix.image }})
     needs: merge_proof
-    if: >-
-      ${{ !cancelled() && !github.event.pull_request.draft &&
-      (github.event_name == 'merge_group' || needs.merge_proof.outputs.proven != 'true') }}
+    if: *unproven
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions: &read-artifacts
@@ -246,6 +248,12 @@ jobs:
       DOCKER_BUILD_RECORD_UPLOAD: 'false'
     steps:
       - *checkout-shipped
+      # The merge commit of a pull request never lands; its tree does.
+      - &name-tree
+        name: Name the git tree under test
+        run: |
+          tree=$(git rev-parse --verify 'HEAD^{tree}')
+          echo "TESTED_TREE=$tree" >> "$GITHUB_ENV"
       - name: Name the support image by the git tree of its folder
         id: folder
         if: &support-image startsWith(matrix.context, 'deploy/')
@@ -301,7 +309,7 @@ jobs:
           outputs: type=oci,dest=${{ runner.temp }}/image/${{ matrix.image }}.oci.tar
           provenance: mode=max
           sbom: generator=docker/buildkit-syft-scanner:stable-1@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315
-          labels: org.opencontainers.image.revision=${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ env.TESTED_TREE }}
       - name: Hand the image archive to the job that binds all five
         id: handed
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -337,6 +345,7 @@ jobs:
         ${{ needs.image_build.outputs.backend }},${{ needs.image_build.outputs.web }},${{ needs.image_build.outputs.gateway }},${{ needs.image_build.outputs.postgres }},${{ needs.image_build.outputs.rabbitmq }}
     steps:
       - *checkout-shipped
+      - *name-tree
       - &plain-uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -361,13 +370,13 @@ jobs:
           for image in backend web gateway postgres rabbitmq; do
             jq -er --arg digest "$image-digest" '.[$digest]' <<< "$BUILT" > "$RUNNER_TEMP/release-images/$image.digest"
           done
-          uv run --no-project --python 3.15.2 python deploy/ci_images.py prepare "$RUNNER_TEMP/release-images" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          uv run --no-project --python 3.15.2 python deploy/ci_images.py prepare "$RUNNER_TEMP/release-images" "$TESTED_TREE" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Retain the images for their checks and the release
         id: retain
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-images-${{ github.sha }}-${{ github.run_attempt }}
+          name: release-images-${{ env.TESTED_TREE }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-images/
           compression-level: 0
           if-no-files-found: error
@@ -389,6 +398,7 @@ jobs:
       IMAGES_ATTEMPT: ${{ needs.images.outputs.attempt }}
     steps:
       - *checkout-shipped
+      - *name-tree
       - *plain-uv
       - name: Require the artifacts the producing jobs uploaded
         run: |
@@ -403,7 +413,7 @@ jobs:
           digest-mismatch: error
       - name: Load the images this run built
         run: |
-          uv run --no-project --python 3.15.2 python deploy/ci_images.py verify "$RUNNER_TEMP/release-images" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$IMAGES_ATTEMPT"
+          uv run --no-project --python 3.15.2 python deploy/ci_images.py verify "$RUNNER_TEMP/release-images" "$TESTED_TREE" "$GITHUB_RUN_ID" "$IMAGES_ATTEMPT"
           bash deploy/oci-images.sh load "$RUNNER_TEMP/release-images"
           POSTGRES_IMAGE=$(docker image inspect pyracast-postgres:ci --format '{{.Id}}')
           RABBITMQ_IMAGE=$(docker image inspect pyracast-rabbitmq:ci --format '{{.Id}}')
@@ -932,10 +942,7 @@ jobs:
   shipped_web:
     name: Shipped web tests (part ${{ matrix.part }})
     needs: merge_proof
-    if: >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' ||
-      (needs.merge_proof.outputs.proven != 'true' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}
+    if: *unproven
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -1194,13 +1201,12 @@ jobs:
   sonar:
     name: Sonar quality gate
     # Sonar judges the web's coverage only: the Python closer holds Python at its own floor.
-    needs: [merge_proof, web_coverage]
+    needs: web_coverage
     # A red pull request run still analyses the coverage the web closer reported.
     if: >-
       vars.SONAR_ENABLED == 'true' &&
       !cancelled() &&
       (needs.web_coverage.result == 'success' ||
-      (github.event_name != 'push' && needs.merge_proof.outputs.proven == 'true') ||
       (github.event_name == 'pull_request' && needs.web_coverage.outputs.web-coverage != '')) &&
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
@@ -1215,8 +1221,7 @@ jobs:
       contents: read
       actions: read
     env:
-      COVERAGE_RUN: ${{ needs.merge_proof.outputs.run || github.run_id }}
-      WEB_COVERAGE_ARTIFACT: ${{ needs.merge_proof.outputs.web-coverage || needs.web_coverage.outputs.web-coverage }}
+      WEB_COVERAGE_ARTIFACT: ${{ needs.web_coverage.outputs.web-coverage }}
     steps:
       - name: Validate Sonar configuration
         env: &sonar-configuration
@@ -1234,7 +1239,6 @@ jobs:
           persist-credentials: false
       - name: Require the artifacts the producing jobs uploaded
         run: |
-          [[ $COVERAGE_RUN =~ ^[0-9]+$ ]]
           [[ $WEB_COVERAGE_ARTIFACT =~ ^[0-9]+$ ]]
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1242,12 +1246,11 @@ jobs:
           path: ${{ runner.temp }}/sonar-web
           skip-decompress: true
           github-token: ${{ github.token }}
-          run-id: ${{ env.COVERAGE_RUN }}
+          run-id: ${{ github.run_id }}
           digest-mismatch: error
       - name: Stage only the coverage report
         run: python3 -m scripts.sonar_coverage --stage
       - name: Label coverage measured while tests failed
-        if: needs.merge_proof.outputs.proven != 'true'
         shell: python
         env:
           WEB_FAILED_TESTS: ${{ needs.web_coverage.outputs.failed-tests }}
@@ -1267,7 +1270,7 @@ jobs:
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m scripts.sonar_main --confirm-tip "$GITHUB_SHA"
+        run: python3 -m scripts.sonar_main
       # SonarQube Cloud reads a merge group as main, and its Free plan analyses no other branch,
       # so the queue commit is analysed as its pull request into main.
       - name: Run Sonar scan
@@ -1308,19 +1311,3 @@ jobs:
           PULL_REQUEST_DRAFT: ${{ github.event.pull_request.draft }}
           SONAR_ENABLED: ${{ vars.SONAR_ENABLED }}
         run: python3 scripts/ci_result.py
-      # A merge queue group on this tree reuses the run: the record is its proof of what was tested.
-      - name: Read the tree this pull request run tested
-        id: tested
-        if: github.event_name == 'pull_request'
-        run: |
-          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree.txt"
-          echo "tree=$(cat "$RUNNER_TEMP/tested-tree.txt")" >> "$GITHUB_OUTPUT"
-      - name: Record the tested tree
-        if: steps.tested.outputs.tree != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-tree-${{ steps.tested.outputs.tree }}
-          path: ${{ runner.temp }}/tested-tree.txt
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 1

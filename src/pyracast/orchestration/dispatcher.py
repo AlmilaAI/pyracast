@@ -22,6 +22,7 @@ from pyracast.background.failures import (
     queue_full,
     run_steps,
 )
+from pyracast.incidents.stop_decisions import settle_unseen_stop_questions
 from pyracast.metering.directory_reconcile import (
     reconcile_market_directory,
     reconcile_pending_proposals,
@@ -35,9 +36,10 @@ from pyracast.metering.jobs import (
 )
 from pyracast.metering.market_admission import reserve
 from pyracast.metering.market_prices import watch_market_prices
-from pyracast.metering.market_priority import ExtraLiveDue, due_directory_refreshes
+from pyracast.metering.market_priority import ExtraLiveDue
 from pyracast.metering.official_schedule_discovery import enqueue_discovery
 from pyracast.metering.official_schedule_scheduler import enqueue_official_schedule_jobs
+from pyracast.metering.official_schedules import set_unseen_plan_bases
 from pyracast.metering.periods import reconcile_pending_meter_publications
 from pyracast.metering.scheduler import SWEEP_TURNS, enqueue_due_epias_jobs
 from pyracast.method_forecasts.access_probe import dispatch_access_probe
@@ -63,7 +65,6 @@ from pyracast.orchestration.kinds import (
     CENTRE_RUN,
     FORECAST_UPDATE,
     FORECAST_UPDATE_FORWARD,
-    MARKET_DIRECTORY,
     MARKET_KINDS,
     METER_ACQUISITION,
     METERING,
@@ -155,6 +156,7 @@ def _schedule_market(now: datetime, sweep_turn: int | None = None) -> None:
         partial(enqueue_due_epias_jobs, now=now, turn=sweep_turn),
         partial(enqueue_official_schedule_jobs, now),
         partial(enqueue_discovery, now),
+        set_unseen_plan_bases,
         partial(expire_meter_jobs, now),
         partial(reconcile_market_directory, now),
         partial(watch_market_prices, now),
@@ -237,6 +239,12 @@ def _outages(judge: Actor[[int], None], now: datetime) -> PhaseOutcome:
     except Exception as error:
         failure = type(error).__name__
         log_failure(logger, "open_stop_checks_failed", error)
+        close_old_connections()
+    try:
+        settle_unseen_stop_questions(now)
+    except Exception as error:
+        failure = failure or type(error).__name__
+        log_failure(logger, "stop_question_settling_failed", error)
         close_old_connections()
     try:
         published = dispatch_stop_judgements(judge, now=now)
@@ -372,24 +380,32 @@ def _wait_publishing_mail(
     return False
 
 
+def _publish_market_turn(actors: Mapping[str, Actor[[int], None]]) -> None:
+    if queue_full(actors[METERING.actor], logger):
+        return
+    if chosen := reserve(timezone.now(), extra_live_due=morning_opportunity_open):
+        kind, work_id = chosen
+        actors[kind].send(work_id)
+
+
 def _publish_between_cycles(
     actors: Mapping[str, Actor[[int], None]], refill: BackgroundRefill
 ) -> None:
     publish_outbound_mail(actors[OUTBOUND_MAIL.actor])
-    try:
-        now = timezone.now()
-        reconcile_pending_proposals(now)
-        reconcile_production()
-        if (
-            due_directory_refreshes(now).exists()
-            and not queue_full(actors[MARKET_DIRECTORY.actor], logger)
-            and (chosen := reserve(now, extra_live_due=morning_opportunity_open))
-        ):
-            kind, work_id = chosen
-            actors[kind].send(work_id)
-    except Exception as error:
-        log_failure(logger, "proposal_reconcile_between_cycles_failed", error)
-        close_old_connections()
+    for event, step in (
+        (
+            "proposal_reconcile_between_cycles_failed",
+            lambda: reconcile_pending_proposals(timezone.now()),
+        ),
+        ("production_reconcile_between_cycles_failed", reconcile_production),
+        # Before the refill, so live work takes the market account first.
+        ("market_turn_between_cycles_failed", partial(_publish_market_turn, actors)),
+    ):
+        try:
+            step()
+        except Exception as error:
+            log_failure(logger, event, error)
+            close_old_connections()
     refill()
     publish_outreach_mail(actors[OUTREACH_MAIL.actor])
 
