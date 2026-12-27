@@ -94,7 +94,7 @@ from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_opportunities import OpportunityBusy, ensure_sealed_opportunity
 from .morning_schedule import morning_opportunity_open, opportunity
 from .refresh import DAY, RefreshPlan, newer_for_day, recorded, refresh_paused
-from .refresh_reads import meter_states, newest_shown_issues, refresh_plans
+from .refresh_reads import Meter, meter_states, newest_shown_issues, refresh_plans
 from .slots import WAITING, due_slot_jobs
 
 logger = logging.getLogger(__name__)
@@ -733,6 +733,16 @@ def _compute_start(elapsed: Callable[[], float]) -> float:
     return started
 
 
+def _meter(lease: Lease, site: WeatherSite) -> Meter:
+    pk = lease.job.plant_id
+    return meter_states(
+        {pk: history_start(lease.facts.history_from, lease.capacity)},
+        lease.job.slot_at.date(),
+        lease.job.slot_at,
+        {pk: site.measurement_basis},
+    )[pk]
+
+
 def _compute(
     lease: Lease,
     check: MorningCheck,
@@ -740,18 +750,14 @@ def _compute(
     days: tuple[date, ...],
     elapsed: Callable[[], float],
     *,
-    shared: SharedWork | None = None,
+    shared: SharedWork,
 ) -> list[MethodIssue]:
     if not days:
         return []
     _compute_start(elapsed)
-    pk = lease.job.plant_id
-    meter = meter_states(
-        {pk: history_start(lease.facts.history_from, lease.capacity)},
-        lease.job.slot_at.date(),
-        lease.job.slot_at,
-        {pk: check.site.measurement_basis},
-    )[pk]
+    # Before the readings: one stored in between is then new to the state, never hidden by it.
+    meter = _meter(lease, check.site)
+    shared.follow_meter(meter.values)
     prepared = prepare(
         check.site,
         check.as_of,
@@ -1053,6 +1059,7 @@ def _deliver_check(
         needed = progress.needed(site, label, catch_up, days)
         if replay is None:
             as_of = attempt.snapshot_at
+            shared.follow_meter(_meter(lease, site).values)
             attempt = replace(
                 attempt,
                 runs=tuple(run for run in attempt.runs if run.member in needed.get(run.day, set())),
@@ -1135,7 +1142,7 @@ def _check(
     ready: set[date],
     elapsed: Callable[[], float],
     *,
-    shared: SharedWork | None = None,
+    shared: SharedWork,
 ) -> None:
     site = check.site
     today = slot_day(site.slot, site.plant.timezone)

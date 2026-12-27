@@ -55,7 +55,6 @@ from pyracast.plants.measurements import (
 from pyracast.plants.models import (
     MeasurementBasis,
     MethodIssue,
-    Plant,
     PlantCapacity,
     PlantConfiguration,
     PlantFactsValidity,
@@ -365,26 +364,23 @@ def _effective_meter_capacity(
 
 
 class SharedWork:
-    """History reads and base calculations shared across the target days of one job."""
+    """Readings, weather and base calculations shared across the target days of one job. What a
+    person can still change while it runs (stop decisions, configurations) is read each time."""
 
     def __init__(self) -> None:
         self.base = SharedBase()
-        self._meter_snapshots: dict[
-            tuple[int, datetime], tuple[tuple[PlantConfiguration, ...], int | None]
-        ] = {}
+        self._meter_state: Mapping[str, int] | None = None
         self._meters: dict[_Key, tuple[tuple[Measurement, ...], int, MeterEvidence]] = {}
-        self._left_outs: dict[_Key, LeftOut] = {}
         self._weather_snapshots: dict[_Key, tuple[RunSummary, ...]] = {}
         self._weather: dict[int, StoredWeather] = {}
 
-    def meter_configuration_snapshot(
-        self, plant: Plant, cutoff: datetime
-    ) -> tuple[Sequence[PlantConfiguration], int | None]:
-        key = (plant.pk, cutoff)
-        if key not in self._meter_snapshots:
-            configurations, watermark = meter_configuration_snapshot(plant, cutoff)
-            self._meter_snapshots[key] = (tuple(configurations), watermark)
-        return self._meter_snapshots[key]
+    def follow_meter(self, state: Mapping[str, int]) -> None:
+        """Reads the meter again once its state is another. A withdrawal or a reading may be stored
+        after the first read and still count before the cutoff; a forecast that records the new
+        state on the old readings would never be found out of date."""
+        if state != self._meter_state:
+            self._meters.clear()
+            self._meter_state = dict(state)
 
     def select_meter(
         self,
@@ -399,7 +395,7 @@ class SharedWork:
         meter_withdrawal_ids: list[int] | None = None,
         capacity: PlantCapacity | None = None,
         policy: str = MEASUREMENT_POLICY,
-    ) -> tuple[_Key, tuple[Measurement, ...], int, MeterEvidence]:
+    ) -> tuple[tuple[Measurement, ...], int, MeterEvidence]:
         key: _Key = (
             tuple(row.pk for row in configurations),
             window,
@@ -430,21 +426,7 @@ class SharedWork:
                 policy=policy,
             )
             self._meters[key] = (tuple(rows), dropped, evidence)
-        cached_rows, dropped, evidence = self._meters[key]
-        return key, cached_rows, dropped, evidence
-
-    def left_out(
-        self,
-        site: WeatherSite,
-        window: MeterWindow,
-        meter: Sequence[Measurement],
-        known_at: datetime,
-        meter_key: _Key | None,
-    ) -> LeftOut:
-        key: _Key = (site.capacity.pk, site.plant.timezone, known_at, meter_key or window)
-        if key not in self._left_outs:
-            self._left_outs[key] = _left_out(site, window, meter, known_at)
-        return self._left_outs[key]
+        return self._meters[key]
 
     def visible_weather_snapshot(
         self,
@@ -539,10 +521,10 @@ def history_refusal(
     window = meter_window(site, None)
     outages = _outages_read(site, window, target_days)
     revision_ids = sorted(row.revision_id for row in outages)
-    configurations, watermark = work.meter_configuration_snapshot(site.facts.plant, window.cutoff)
+    configurations, watermark = meter_configuration_snapshot(site.facts.plant, window.cutoff)
     plain = meter_configurations_at(site.facts.plant, window.cutoff)
     same_configs = [row.pk for row in plain] == [row.pk for row in configurations]
-    meter_key, rows, _, _ = work.select_meter(
+    rows, _, _ = work.select_meter(
         configurations if same_configs else plain,
         window,
         measurement_basis=site.measurement_basis,
@@ -554,8 +536,7 @@ def history_refusal(
         meter_policy=MeterHourPolicy.COMPLETE_HOURS,
         policy=MEASUREMENT_POLICY,
     )
-    left_out = work.left_out(site, window, rows, window.cutoff, meter_key)
-    learnt = without_hours(rows, left_out.spans)
+    learnt = without_hours(rows, _left_out(site, window, rows, window.cutoff).spans)
     meter_starts = tuple(row.starts_at for row in learnt)
     weather = (
         work.visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
@@ -622,7 +603,7 @@ def prepare(
     installed = begun_by(held_rows, last_capacity_day)
     plant = _plant_in_service(site, outages, last_capacity_day)
     if snapshot_ids is None and meter_evidence_id_cutoff is None:
-        configurations, meter_evidence_id_cutoff = work.meter_configuration_snapshot(
+        configurations, meter_evidence_id_cutoff = meter_configuration_snapshot(
             site.facts.plant, window.cutoff
         )
     else:
@@ -630,12 +611,11 @@ def prepare(
             site.facts.plant, window.cutoff, evidence_id_cutoff=meter_evidence_id_cutoff
         )
     if window.end <= window.start:
-        meter_key: _Key | None = None
         rows: Sequence[Measurement] = ()
         dropped = 0
         evidence = MeterEvidence()
     else:
-        meter_key, rows, dropped, evidence = work.select_meter(
+        rows, dropped, evidence = work.select_meter(
             configurations,
             window,
             measurement_basis=site.measurement_basis,
@@ -654,7 +634,7 @@ def prepare(
             policy=measurement_selection_policy,
         )
     left_out = (
-        work.left_out(site, window, rows, stops_known_at or window.cutoff, meter_key)
+        _left_out(site, window, rows, stops_known_at or window.cutoff)
         if recorded_left_out is None
         else recorded_left_out
     )
