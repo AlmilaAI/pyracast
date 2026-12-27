@@ -400,7 +400,8 @@ def _silence_counts(member: Member, mornings: Collection[datetime]) -> dict[str,
 
 def _silences(now: datetime) -> QuerySet[MethodCheck, RegionOfChecks]:
     """With a flag for each model: every one of the last mornings whose looks are over asked for
-    it, and it brought no whole run since the first. A late run or an evening's ends the silence."""
+    it, and it brought no whole run since the first. A morning's look that finds one ends the
+    silence, of a late run or an evening's."""
     last = morning_of(now)
     if not grid_passed(last, now):
         last -= timedelta(days=1)

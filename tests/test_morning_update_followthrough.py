@@ -574,7 +574,8 @@ def test_a_model_without_a_run_on_three_mornings_alarms_once_their_looks_are_ove
     ("back", "minutes"),
     [
         (2, 225),  # a catch-up of the first morning, long after its email
-        (0, 5 * 60),  # a renewal after the looks of the last
+        (0, 225),  # the last look of the last
+        (-1, 0),  # the first look of the next morning
     ],
 )
 def test_a_late_run_of_a_model_ends_its_silence(
@@ -582,9 +583,12 @@ def test_a_late_run_of_a_model_ends_its_silence(
 ) -> None:
     system, plant = neutral_plant(monkeypatch)
     enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
-    run_check(silent_icon(plant)[back], minutes + 1, {Member.ICON_GLOBAL: outcome})
+    jobs = silent_icon(plant)
+    job = jobs[back] if back >= 0 else pending_slot(plant, REFERENCE + timedelta(days=1))
+    run_check(job, minutes + 1, {Member.ICON_GLOBAL: outcome})
 
-    assert health_count("weather_model_silent", REFERENCE + timedelta(hours=6)) == 0
+    at = max(REFERENCE, job.slot_at) + timedelta(hours=6)
+    assert health_count("weather_model_silent", at) == 0
 
 
 def test_two_mornings_without_a_model_are_no_silence(monkeypatch: pytest.MonkeyPatch) -> None:
