@@ -21,9 +21,7 @@ type JSONValue = str | bool | int | float | list[JSONValue] | dict[str, JSONValu
 REQUIRED_CI_JOB = "CI result"
 IMAGE_JOB = "Production images"
 MERGE_PROOF_JOB = "Proof from merge queue run"
-TREE_CHECK_JOB = "Check each tree once"
 SONAR_JOB = "Sonar quality gate"
-STOP_JOBS = frozenset({"Stop on tree check"})
 # A push to main skips these jobs when the merge queue run of its commit passed them.
 PROVEN_JOBS = frozenset(
     {
@@ -35,10 +33,10 @@ PROVEN_JOBS = frozenset(
         "Web coverage",
         "Scientific libraries",
         "Static checks",
-        "Browser scenarios",
+        "Web static checks",
     }
 )
-PROVING_RUN_JOBS = PROVEN_JOBS | {TREE_CHECK_JOB, SONAR_JOB, REQUIRED_CI_JOB}
+PROVING_RUN_JOBS = PROVEN_JOBS | {SONAR_JOB, REQUIRED_CI_JOB}
 # GitHub lists a matrix job that was skipped once, with its matrix expression unexpanded.
 SKIPPED_PART = "(part ${{ matrix.part }})"
 SHIPPED_WEB_SKIPPED = f"Shipped web tests {SKIPPED_PART}"
@@ -47,19 +45,7 @@ SHIPPED_WEB_SKIPPED = f"Shipped web tests {SKIPPED_PART}"
 REUSED_JOBS = (PROVEN_JOBS - {IMAGE_JOB}) | {
     f"Python tests {SKIPPED_PART}",
     f"Web tests {SKIPPED_PART}",
-}
-# A pull request run on a tree its pull request already passed runs only its tree check and Sonar.
-REPEATED_TREE_JOBS = REUSED_JOBS | {
-    IMAGE_JOB,
-    "Build image (${{ matrix.image }})",
-    "Image checks (${{ matrix.check }})",
-    SHIPPED_WEB_SKIPPED,
-}
-REMAINING_WORK = {
-    "merge_group": (
-        "This run builds and checks the release images, tests the shipped web and runs Sonar."
-    ),
-    "pull_request": "This run only checks the tree and runs Sonar.",
+    f"Browser scenarios {SKIPPED_PART}",
 }
 PROOF_HOURS = 24
 # Shorter than the day GitHub keeps the tree marker, so that main and Release can still read it.
@@ -97,7 +83,6 @@ class Proof:
 class Reuse:
     pull_request: int
     run: int
-    coverage: int
     web_coverage: int
 
 
@@ -275,8 +260,8 @@ def _readable(facts: object) -> Iterator[Mapping[str, Any]]:
 
 
 def _skippable(facts: Mapping[str, Any]) -> frozenset[str]:
-    # Sonar skips only while off; the push-only jobs and an idle stop job always skip.
-    skippable = STOP_JOBS | {MERGE_PROOF_JOB, TREE_CHECK_JOB}
+    # Sonar skips only while off; a pull request run has no earlier run to prove it.
+    skippable = frozenset({MERGE_PROOF_JOB})
     if facts.get("sonar_enabled") is False:
         return skippable | {SONAR_JOB}
     return skippable
@@ -346,37 +331,6 @@ def _pull_request_run(
     return _full_run(facts, pull, tested, started, tree)
 
 
-def _earlier_run(
-    facts: Mapping[str, Any], head: Mapping[str, Any], tree: str | None
-) -> Mapping[str, Any]:
-    pull = head["pull_request"]
-    number = int(pull["number"])
-    _require_own_pull_request(facts, pull, number)
-    started = _instant(head["run"]["created_at"])
-    tested = _newest_until(
-        [
-            candidate
-            for candidate in _pull_request_runs(facts, pull)
-            if int(candidate["run"]["id"]) < int(head["run"]["id"])
-            and number in candidate["run"]["pulls"]
-            and not _stopped_before_a_verdict(candidate)
-        ],
-        started,
-    )
-    if tested is None:
-        raise UnprovenError(f"No earlier CI run of pull request #{number} tested this tree")
-    return _full_run(facts, pull, tested, started, tree)
-
-
-def _stopped_before_a_verdict(candidate: Mapping[str, Any]) -> bool:
-    # The next push cancels a run; its result job then fails although no check did.
-    return candidate["run"]["conclusion"] == "cancelled" and all(
-        job["conclusion"] in {"success", "skipped", "cancelled"}
-        for job in candidate["jobs"]
-        if job["name"] != REQUIRED_CI_JOB
-    )
-
-
 def _require_own_pull_request(
     facts: Mapping[str, Any], pull: Mapping[str, Any], number: int
 ) -> None:
@@ -411,47 +365,14 @@ def _full_run(
     started: datetime,
     tree: str | None,
 ) -> Mapping[str, Any]:
-    # A run that reused another one proves nothing by itself: the full run it names is judged too.
-    skippable = _skippable(facts) - {TREE_CHECK_JOB}
-    records = [
-        artifact["name"]
-        for artifact in tested["artifacts"]
-        if artifact["name"].startswith(REUSED_RUN_PREFIX)
-    ]
-    full, complete_by = tested, started
-    if records:
-        _require_pass(pull, tested, skippable | REPEATED_TREE_JOBS, started)
-        _require_tree(pull, tested, tree)
-        full = _recorded_run(facts, pull, tested, records)
-        complete_by = _instant(tested["run"]["created_at"])
-    _require_pass(pull, full, skippable | {SHIPPED_WEB_SKIPPED}, complete_by)
-    if started - _instant(full["run"]["created_at"]) > timedelta(hours=PULL_REQUEST_PROOF_HOURS):
+    _require_pass(pull, tested, _skippable(facts) | {SHIPPED_WEB_SKIPPED}, started)
+    if started - _instant(tested["run"]["created_at"]) > timedelta(hours=PULL_REQUEST_PROOF_HOURS):
         raise UnprovenError(
-            f"{_run_name(pull, full['run'])} was created more than {PULL_REQUEST_PROOF_HOURS} "
+            f"{_run_name(pull, tested['run'])} was created more than {PULL_REQUEST_PROOF_HOURS} "
             "hours before the run that reuses it"
         )
-    _require_tree(pull, full, tree)
-    return full
-
-
-def _recorded_run(
-    facts: Mapping[str, Any],
-    pull: Mapping[str, Any],
-    tested: Mapping[str, Any],
-    records: Sequence[str],
-) -> Mapping[str, Any]:
-    recorded = [
-        candidate
-        for candidate in _pull_request_runs(facts, pull)
-        if records == [f"{REUSED_RUN_PREFIX}{candidate['run']['id']}"]
-        and candidate["run"]["head_branch"] == tested["run"]["head_branch"]
-    ]
-    if len(recorded) != 1:
-        raise UnprovenError(
-            f"{_run_name(pull, tested['run'])} names no single run it reused ({', '.join(records)})"
-        )
-    made_artifact(tested, records[0], MERGE_PROOF_JOB)
-    return recorded[0]
+    _require_tree(pull, tested, tree)
+    return tested
 
 
 def _require_tree(pull: Mapping[str, Any], candidate: Mapping[str, Any], tree: str | None) -> None:
@@ -462,7 +383,7 @@ def _require_tree(pull: Mapping[str, Any], candidate: Mapping[str, Any], tree: s
     ]
     if tree is None or markers != [TREE_MARKER_PREFIX + tree]:
         raise UnprovenError(f"{_run_name(pull, candidate['run'])} tested another tree")
-    made_artifact(candidate, markers[0], TREE_CHECK_JOB)
+    made_artifact(candidate, markers[0], REQUIRED_CI_JOB)
 
 
 def _require_pass(
@@ -504,11 +425,8 @@ def made_artifact(candidate: Mapping[str, Any], name: str, producer: str) -> int
     return int(ids[0])
 
 
-def coverage_artifacts(candidate: Mapping[str, Any]) -> tuple[int, int]:
-    return (
-        made_artifact(candidate, "coverage", "Python coverage"),
-        made_artifact(candidate, "web-coverage", "Web coverage"),
-    )
+def web_coverage_artifact(candidate: Mapping[str, Any]) -> int:
+    return made_artifact(candidate, "web-coverage", "Web coverage")
 
 
 def _proof(facts: Mapping[str, Any], main_sha: str, tree: str | None) -> Proof:
@@ -730,26 +648,7 @@ def prove_group(root: Path, facts: object, sha: str, run_id: str) -> Reuse:
 
 
 def _reuse(pull: Mapping[str, Any], full: Mapping[str, Any]) -> Reuse:
-    coverage, web_coverage = coverage_artifacts(full)
-    return Reuse(int(pull["number"]), int(full["run"]["id"]), coverage, web_coverage)
-
-
-def prove_head(root: Path, facts: object, sha: str, run_id: str) -> Reuse:
-    with _readable(facts) as known:
-        _require_facts_of(known, sha)
-        heads = [
-            candidate
-            for candidate in known["runs"]
-            if _repository_ci(run := candidate["run"], known)
-            and run["event"] == "pull_request"
-            and str(run["id"]) == run_id
-        ]
-        if len(heads) != 1:
-            raise UnprovenError(f"Run {run_id} is not a pull request run of this repository")
-        (head,) = heads
-        if head["run"]["run_attempt"] != 1:
-            raise UnprovenError(f"Run {run_id} was run again")
-        return _reuse(head["pull_request"], _earlier_run(known, head, commit_tree(root, sha)))
+    return Reuse(int(pull["number"]), int(full["run"]["id"]), web_coverage_artifact(full))
 
 
 def _reusable_images(facts: object, proof: Proof, sha: str) -> Images:
@@ -765,7 +664,7 @@ def _reusable_images(facts: object, proof: Proof, sha: str) -> Images:
 def _require_sonar_reports(facts: object, proof: Proof) -> None:
     with _readable(facts) as known:
         if known["sonar_enabled"] is not False:
-            coverage_artifacts(covering_run(known, proof))
+            web_coverage_artifact(covering_run(known, proof))
 
 
 def _append(path: str | None, line: str) -> None:
@@ -821,15 +720,10 @@ def _prove(proof_path: Path, environ: Mapping[str, str], root: Path) -> None:
     reports: dict[str, int] = {}
     event = environ.get("GITHUB_EVENT_NAME")
     try:
-        if event in {"merge_group", "pull_request"}:
-            prove = prove_group if event == "merge_group" else prove_head
-            reuse = prove(root, facts, sha, environ.get("GITHUB_RUN_ID", ""))
-            reports = {
-                "run": reuse.run,
-                "coverage": reuse.coverage,
-                "web-coverage": reuse.web_coverage,
-            }
-            message = f"{_reused(reuse)} {REMAINING_WORK[event]}"
+        if event == "merge_group":
+            reuse = prove_group(root, facts, sha, environ.get("GITHUB_RUN_ID", ""))
+            reports = {"run": reuse.run, "web-coverage": reuse.web_coverage}
+            message = _reused(reuse)
         else:
             proof = prove_landing(root, facts, sha)
             _require_sonar_reports(facts, proof)
@@ -854,7 +748,10 @@ def _inherited(proof: Proof, images: Images) -> str:
 
 
 def _reused(reuse: Reuse) -> str:
-    return f"CI run {reuse.run} of pull request #{reuse.pull_request} passed its jobs on this tree."
+    return (
+        f"CI run {reuse.run} of pull request #{reuse.pull_request} passed its jobs on this tree. "
+        "This run builds and checks the release images, tests the shipped web and runs Sonar."
+    )
 
 
 def _runner_file(

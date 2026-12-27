@@ -14,6 +14,7 @@ SUITES = (
     "web_coverage",
     "scientific",
     "static",
+    "web_static",
     "browser_scenarios",
 )
 BUILDS = (
@@ -38,7 +39,7 @@ def failures(needs: dict[str, Any], event: str, *, sonar_enabled: bool = False) 
 
 
 def part_job_results() -> dict[str, dict[str, object]]:
-    return {name: dict(PASSED) for name in ("merge_proof", "same_tree", *SUITES, *BUILDS, "sonar")}
+    return {name: dict(PASSED) for name in ("merge_proof", *SUITES, *BUILDS, "sonar")}
 
 
 def needs(**results: str) -> dict[str, dict[str, object]]:
@@ -52,10 +53,7 @@ def push_needs(proof: str = "success", proven: object = "true", **results: str) 
     value: dict[str, Any] = part_job_results()
     value.update(
         merge_proof={"result": proof, "outputs": {"proven": proven, "run": "5001"}},
-        **{
-            name: {"result": "skipped", "outputs": {}}
-            for name in (*SUITES, *BUILDS, "sonar", "same_tree")
-        },
+        **{name: {"result": "skipped", "outputs": {}} for name in (*SUITES, *BUILDS, "sonar")},
     )
     for name, result in results.items():
         value[name] = {"result": result, "outputs": {}}
@@ -153,18 +151,13 @@ def test_a_push_whose_first_job_did_not_pass_fails_even_when_every_suite_ran() -
     assert failures(push_needs(proven="false", **ran), "push") == []
 
 
-def test_only_a_dispatched_run_skips_the_first_job() -> None:
-    ran = {name: "success" for name in (*SUITES, *BUILDS, "same_tree")}
+def test_only_a_queue_run_and_a_push_need_the_first_job() -> None:
+    ran = {name: "success" for name in (*SUITES, *BUILDS)}
     jobs = push_needs(proof="skipped", **ran)
 
     assert failures(jobs, "workflow_dispatch") == []
-    assert failures(jobs, "pull_request") == ["merge_proof"]
-
-
-def test_a_pull_request_proven_by_its_first_job_still_checks_its_tree() -> None:
-    assert failures(push_needs(same_tree="success"), "pull_request") == []
-    assert failures(push_needs(), "pull_request") == ["same_tree"]
-    assert failures(push_needs(same_tree="success", sonar="failure"), "pull_request") == ["sonar"]
+    assert failures(jobs, "pull_request") == []
+    assert failures(jobs, "merge_group") == ["merge_proof"]
 
 
 @pytest.mark.parametrize(("sonar", "ran", "skipped"), [("success", 16, 1), ("skipped", 15, 2)])
@@ -196,7 +189,7 @@ def result_rows(summary: str) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    ("event", "failed", "applicable"), [("pull_request", 4, 15), ("workflow_dispatch", 6, 13)]
+    ("event", "failed", "applicable"), [("pull_request", 4, 15), ("workflow_dispatch", 6, 14)]
 )
 def test_red_result_reports_only_failed_or_blocked_direct_jobs_in_order(
     event: str,
@@ -222,7 +215,6 @@ def test_red_result_reports_only_failed_or_blocked_direct_jobs_in_order(
     if event == "workflow_dispatch":
         for name, result in (
             ("merge_proof", "skipped"),
-            ("same_tree", "skipped"),
             ("web_part", "failure"),
             ("web_coverage", "skipped"),
         ):
@@ -290,7 +282,7 @@ def test_main_counts_the_jobs_a_proven_push_skipped(capsys: pytest.CaptureFixtur
     assert ci_result.main({"NEEDS": json.dumps(push_needs()), "GITHUB_EVENT_NAME": "push"}) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
         "All required CI checks passed. Jobs run: 1. "
-        "Jobs verified by the merge queue run: 14. Other jobs skipped: 2."
+        "Jobs verified by the merge queue run: 15. Other jobs skipped: 1."
     )
 
 
@@ -302,19 +294,7 @@ def test_main_counts_the_jobs_a_proven_group_took_from_its_pull_request_run(
     assert ci_result.main({"NEEDS": json.dumps(jobs), "GITHUB_EVENT_NAME": "merge_group"}) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
         "All required CI checks passed. Jobs run: 6. "
-        "Jobs verified by the pull request run 5001: 10. Other jobs skipped: 1."
-    )
-
-
-def test_main_counts_the_jobs_a_proven_pull_request_took_from_its_earlier_run(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    jobs = push_needs(same_tree="success", sonar="success")
-
-    assert ci_result.main({"NEEDS": json.dumps(jobs), "GITHUB_EVENT_NAME": "pull_request"}) == 0
-    assert capsys.readouterr().out.splitlines()[-1] == (
-        "All required CI checks passed. Jobs run: 3. "
-        "Jobs verified by the pull request run 5001: 13. Other jobs skipped: 1."
+        "Jobs verified by the pull request run 5001: 11. Other jobs skipped: 0."
     )
 
 
@@ -331,7 +311,7 @@ def test_a_push_with_proof_and_no_skipped_suites_uses_the_ordinary_count(
     jobs = push_needs(**dict.fromkeys((*SUITES, *BUILDS), "success"))
     assert ci_result.main({"NEEDS": json.dumps(jobs), "GITHUB_EVENT_NAME": "push"}) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
-        "All required CI checks passed. Jobs run: 15. Jobs skipped: 2."
+        "All required CI checks passed. Jobs run: 16. Jobs skipped: 1."
     )
 
 
@@ -390,20 +370,16 @@ def test_the_aggregate_requires_the_exact_job_list(
     ("job", "event", "proof", "expected"),
     [
         ("python_part", "pull_request", "false", 1),
-        ("python_part", "pull_request", "true", 0),
+        ("python_part", "pull_request", "true", 1),
         ("images", "pull_request", "false", 1),
-        ("images", "pull_request", "true", 0),
-        ("merge_proof", "pull_request", "true", 1),
-        ("same_tree", "pull_request", "true", 1),
+        ("images", "pull_request", "true", 1),
+        ("merge_proof", "pull_request", "false", 0),
         ("python_part", "push", "false", 1),
         ("python_part", "push", "true", 0),
         ("images", "push", "false", 1),
         ("images", "push", "true", 0),
         *((name, "merge_group", "true", 1) for name in ADDED_BY_THE_QUEUE),
         ("python_part", "merge_group", "false", 1),
-        ("same_tree", "pull_request", "false", 1),
-        ("same_tree", "push", "false", 0),
-        ("same_tree", "merge_group", "false", 0),
         ("python_part", "merge_group", "true", 0),
         ("merge_proof", "merge_group", "true", 1),
     ],
@@ -418,12 +394,8 @@ def test_only_the_event_and_proof_allow_a_required_job_to_skip(
     assert ci_result.main({"NEEDS": json.dumps(jobs), "GITHUB_EVENT_NAME": event}) == expected
 
 
-def merge_group_needs(**results: str) -> dict[str, dict[str, object]]:
-    return needs(**({"same_tree": "skipped"} | results))
-
-
 def proven_merge_group_needs(skipped: str) -> dict[str, dict[str, object]]:
-    jobs = merge_group_needs(**{skipped: "skipped"})
+    jobs = needs(**{skipped: "skipped"})
     jobs["merge_proof"] = {"result": "success", "outputs": {"proven": "true", "run": "5001"}}
     return jobs
 
@@ -435,20 +407,18 @@ def not_run(name: str) -> str:
 @pytest.mark.parametrize(
     ("jobs", "event", "sonar_enabled", "rows"),
     [
-        pytest.param(merge_group_needs(sonar="skipped"), "merge_group", None, [], id="sonar unset"),
+        pytest.param(needs(sonar="skipped"), "merge_group", None, [], id="sonar unset"),
+        pytest.param(needs(sonar="skipped"), "merge_group", "false", [], id="sonar off"),
+        pytest.param(needs(), "merge_group", "true", [], id="sonar passed"),
         pytest.param(
-            merge_group_needs(sonar="skipped"), "merge_group", "false", [], id="sonar off"
-        ),
-        pytest.param(merge_group_needs(), "merge_group", "true", [], id="sonar passed"),
-        pytest.param(
-            merge_group_needs(merge_proof="skipped"),
+            needs(merge_proof="skipped"),
             "merge_group",
             "true",
             [not_run("merge_proof")],
             id="first job skipped",
         ),
         pytest.param(
-            merge_group_needs(sonar="skipped"),
+            needs(sonar="skipped"),
             "merge_group",
             "true",
             [not_run("sonar")],
@@ -472,7 +442,7 @@ def not_run(name: str) -> str:
         ),
         *(
             pytest.param(
-                merge_group_needs(**{name: "skipped"}),
+                needs(**{name: "skipped"}),
                 "merge_group",
                 "false",
                 [not_run(name)],
@@ -491,7 +461,7 @@ def not_run(name: str) -> str:
             for name in (*SUITES, *BUILDS)
         ),
         pytest.param(
-            merge_group_needs(python_part="cancelled", sonar="cancelled"),
+            needs(python_part="cancelled", sonar="cancelled"),
             "merge_group",
             "true",
             [
