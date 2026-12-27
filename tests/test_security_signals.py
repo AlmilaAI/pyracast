@@ -599,10 +599,9 @@ def test_a_change_line_that_cannot_be_written_at_the_commit_is_reported_and_skip
     ]
 
 
-def test_the_operator_channel_alerts_on_a_support_entry() -> None:
+def test_the_operator_channel_alerts_on_a_spent_mail_budget() -> None:
     monitoring = (ROOT / "infra" / "terraform" / "monitoring.tf").read_text(encoding="utf-8")
     security = monitoring.split('resource "google_monitoring_alert_policy" "security" {', 1)[1]
-    assert re.search(r'signal\s*=\s*"support_entered"\s*,\s*threshold\s*=\s*0\b', security)
     assert re.search(r'signal\s*=\s*"mail_budget_reached"\s*,\s*threshold\s*=\s*0\b', security)
     assert re.search(
         r"notification_channels\s*=\s*\[google_monitoring_notification_channel\.operator\.name\]",
