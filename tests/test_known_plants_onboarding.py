@@ -47,7 +47,7 @@ from pyracast.platform_admin.production_review import production_review
 from pyracast.regions.models import Region
 from pyracast.trash import restore_region, trash_region
 from tests.support.approvals import approve_region
-from tests.support.domain import System, make_system
+from tests.support.domain import NOW, System, make_system
 from tests.support.market_directory import hold_directory
 
 HAMAL_EIC = "40W0000000123055"
@@ -731,9 +731,13 @@ def test_console_plant_page_renders_while_agreed_code_is_checking() -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_between_cycle_tick_dispatches_directory_refresh_when_list_is_missing() -> None:
+def test_between_cycle_tick_dispatches_directory_refresh_when_list_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from unittest.mock import MagicMock
 
+    # The list waits out the morning, so the hour the suite runs at must not decide.
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
     system = make_system()
     response = _post_site(system, _site_payload())
     assert response.status_code == 201, response.content
