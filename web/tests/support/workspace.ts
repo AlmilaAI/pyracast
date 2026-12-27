@@ -368,12 +368,13 @@ function allauthSession(account: Account) {
     };
 }
 
+const TERMS_PATH = /\/api\/tenants\/\d+\/terms\/$/;
+const noNewTerms = () => answer("TermsNoticeOutput", { version: null });
+
 export async function mockTerms(page: Page) {
-    await page.route(/^.*\/api\/tenants\/\d+\/terms\/$/, (route) =>
+    await page.route(TERMS_PATH, (route) =>
         route.request().method() === "GET"
-            ? route.fulfill({
-                  json: answer("TermsNoticeOutput", { version: null }),
-              })
+            ? route.fulfill({ json: noNewTerms() })
             : route.fallback(),
     );
 }
@@ -713,8 +714,7 @@ export async function mockApi(
             data = answer("PaginatedTrashedRegionOutputList", paged([]));
         else if (path === "/api/invitations/preview/") data = invitationPreview;
         // Answered here and not by a second route: a test that mocks again under an open page would leave a gap.
-        else if (/^\/api\/tenants\/\d+\/terms\/$/.test(path) && method === "GET")
-            data = answer("TermsNoticeOutput", { version: null });
+        else if (TERMS_PATH.test(path) && method === "GET") data = noNewTerms();
         else throw new Error(`Unmocked API: ${method} ${path}`);
         await route.fulfill({
             status: path.startsWith("/api/auth/")

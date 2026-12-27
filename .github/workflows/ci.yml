@@ -284,16 +284,18 @@ jobs:
         timeout-minutes: 2
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN: ${{ steps.running.outputs.run }}
-          NAME: ${{ steps.folder.outputs.name }}
+          ARTIFACT: ${{ steps.running.outputs.artifact }}
+          SHA256: ${{ steps.running.outputs.sha256 }}
         run: |
+          zip=$RUNNER_TEMP/image.zip
           for attempt in 1 2; do
-            rm -rf "$RUNNER_TEMP/image"
-            if timeout 30 gh run download "$RUN" --repo "$GITHUB_REPOSITORY" --name "$NAME" --dir "$RUNNER_TEMP/image"; then
+            if timeout 30 gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > "$zip" &&
+              echo "$SHA256  $zip" | sha256sum --check --status; then
+              unzip -q "$zip" -d "$RUNNER_TEMP/image"
               exit 0
             fi
+            echo "Attempt $attempt did not bring the whole archive." >&2
           done
-          rm -rf "$RUNNER_TEMP/image"
           exit 1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: &not-taken steps.taken.outcome != 'success'

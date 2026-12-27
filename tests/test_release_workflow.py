@@ -1,4 +1,5 @@
 import ast
+import hashlib
 import ipaddress
 import json
 import os
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tomllib
+import zipfile
 from collections import Counter, deque
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -1379,8 +1381,8 @@ def test_a_support_image_is_taken_from_the_release_that_left_it_or_built() -> No
     assert take["if"] == "steps.running.outputs.artifact != ''"
     assert take["env"] == {
         "GH_TOKEN": "${{ github.token }}",
-        "RUN": "${{ steps.running.outputs.run }}",
-        "NAME": f"${{{{ steps.{name['id']}.outputs.name }}}}",
+        "ARTIFACT": "${{ steps.running.outputs.artifact }}",
+        "SHA256": "${{ steps.running.outputs.sha256 }}",
     }
     assert [candidate["if"] for candidate in building] == [
         f"steps.{take['id']}.outcome != 'success'"
@@ -1390,45 +1392,51 @@ def test_a_support_image_is_taken_from_the_release_that_left_it_or_built() -> No
 @pytest.mark.skipif(sys.platform == "win32", reason="the step runs on the hosted Linux")
 @pytest.mark.parametrize(
     ("answers", "outcome", "tries"),
-    [("ok", 0, 1), ("hang ok", 0, 2), ("fail ok", 0, 2), ("hang fail", 1, 2)],
+    [("ok", 0, 1), ("hang ok", 0, 2), ("part ok", 0, 2), ("hang part", 1, 2)],
 )
-def test_a_download_that_hangs_is_tried_once_more_and_never_leaves_a_part_behind(
+def test_only_the_whole_archive_of_the_named_artifact_is_unpacked_in_two_tries(
     tmp_path: Path, answers: str, outcome: int, tries: int
 ) -> None:
     script = step(ci_jobs()["image_build"], TAKE_RUNNING)["run"]
-    assert "timeout 30 gh run download" in script
-    # The stand-in leaves a part file however it ends; a hang outlasts the shortened limit.
-    stand_in = """gh() { :; }
-    timeout() {
-      echo try >> "$LOG"
+    archive = tmp_path / "left.zip"
+    with zipfile.ZipFile(archive, "w") as packed:
+        packed.writestr("gateway.digest", "sha256:" + "0" * 64)
+    # In place of the download and its time limit: a hang ends as `timeout` ends it.
+    stand_in = """timeout() {
+      echo "$4" >> "$LOG"
       read -r answer rest < "$ANSWERS"
       echo "$rest" > "$ANSWERS"
-      mkdir -p "$RUNNER_TEMP/image"
-      if [[ $answer == ok ]]; then touch "$RUNNER_TEMP/image/whole"; return 0; fi
-      touch "$RUNNER_TEMP/image/part"
-      if [[ $answer == hang ]]; then return 124; fi
-      return 1
+      case $answer in
+        ok) cat "$ARCHIVE" ;;
+        part) head -c 20 "$ARCHIVE" ;;
+        hang) head -c 20 "$ARCHIVE"; return 124 ;;
+      esac
     }
     """
     (tmp_path / "answers").write_text(answers)
-    finished = subprocess.run(
-        ["bash", "-e", "-c", stand_in + script],
+    bash = shutil.which("bash")
+    assert bash is not None
+    finished = subprocess.run(  # noqa: S603 -- Resolved bash on the step's own script.
+        [bash, "-e", "-c", stand_in + script],
         env={
             **os.environ,
             "RUNNER_TEMP": str(tmp_path),
+            "ARCHIVE": str(archive),
             "ANSWERS": str(tmp_path / "answers"),
             "LOG": str(tmp_path / "log"),
-            "RUN": "1",
-            "NAME": "support-image",
+            "ARTIFACT": "70",
+            "SHA256": hashlib.sha256(archive.read_bytes()).hexdigest(),
             "GITHUB_REPOSITORY": "AlmilaAI/pyracast",
         },
         check=False,
     )
 
     assert finished.returncode == outcome
-    assert (tmp_path / "log").read_text().split() == ["try"] * tries
+    assert (tmp_path / "log").read_text().split() == [
+        "repos/AlmilaAI/pyracast/actions/artifacts/70/zip"
+    ] * tries
     left = tmp_path / "image"
-    assert [path.name for path in left.glob("*")] == ([] if outcome else ["whole"])
+    assert [path.name for path in left.glob("*")] == ([] if outcome else ["gateway.digest"])
 
 
 SUPPORT_IMAGE = ".github/scripts/support_image.cjs"
@@ -1507,7 +1515,15 @@ def test_only_a_successful_release_from_main_hands_ci_the_image_of_the_same_fold
     facts = {
         "releases": releases,
         "left": {
-            run: [{"id": run * 10, "name": name, "expired": False, **artifact}]
+            run: [
+                {
+                    "id": run * 10,
+                    "name": name,
+                    "expired": False,
+                    "digest": "sha256:" + "a" * 64,
+                    **artifact,
+                }
+            ]
             for run, artifact in left.items()
         },
     }
@@ -1532,7 +1548,9 @@ def test_only_a_successful_release_from_main_hands_ci_the_image_of_the_same_fold
             "per_page": 20,
         }
     ]
-    assert answer["outputs"] == ({} if found is None else {"run": found, "artifact": found * 10})
+    assert answer["outputs"] == (
+        {} if found is None else {"artifact": found * 10, "sha256": "a" * 64}
+    )
     assert answer["log"][-1] == (
         f"None of the last 20 releases left {name}: building it."
         if found is None
@@ -3212,7 +3230,8 @@ def test_no_workflow_looks_for_an_artifact_by_name_across_the_repository() -> No
     for path in sources:
         source = path.read_text(encoding="utf-8")
         assert "listArtifactsForRepo" not in source, path.name
-        assert not re.search(r"actions/artifacts\b", source), path.name
+        # One named by its id is that artifact and no other.
+        assert not re.search(r"actions/artifacts\b(?!/\$ARTIFACT/zip)", source), path.name
 
 
 PROOF_BROKEN_SHAPES: list[tuple[str, Callable[[dict[str, Any]], object], str]] = [
