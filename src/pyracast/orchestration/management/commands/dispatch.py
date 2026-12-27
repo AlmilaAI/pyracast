@@ -11,6 +11,7 @@ from pyracast.shutdown import shutdown_control
 
 class Command(BaseCommand):
     help = "Schedule and dispatch forecasts, reported production and email reminders."
+    requires_system_checks = ()
 
     def add_arguments(self, parser: Any) -> None:
         parser.add_argument("--loop", action="store_true")

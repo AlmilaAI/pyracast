@@ -142,19 +142,20 @@ test("visible and hidden tabs never reload by themselves, ignore unreadable sign
         await expect(releaseRegion(page)).toBeHidden();
     }
 
-    // Hidden tab on a newer release shows the notice and never reloads by itself.
+    // A hidden tab does not poll /app/version/ and never reloads by itself.
     reply = { build: NEW_BUILD };
     await setVisibility(page, "hidden");
     const beforeHidden = countRequests();
-    await page.clock.runFor(POLL_INTERVAL_MS);
+    await page.clock.runFor(2 * POLL_INTERVAL_MS);
+    expect(countRequests()).toBe(beforeHidden);
+    await expect(releaseRegion(page)).toBeHidden();
+    expect(await isMarked(page)).toBe(true);
+
+    // Returning to visibility checks at once, shows the notice, and visible polls never reload by themselves.
+    await setVisibility(page, "visible");
     await expect.poll(() => countRequests()).toBeGreaterThan(beforeHidden);
     await expect(releaseRegion(page)).toBeVisible();
     expect(await isMarked(page)).toBe(true);
-
-    // Returning to visibility and polling again still never reloads by itself.
-    const beforeVisible = countRequests();
-    await setVisibility(page, "visible");
-    await expect.poll(() => countRequests()).toBeGreaterThan(beforeVisible);
     const beforePoll = countRequests();
     await page.clock.runFor(POLL_INTERVAL_MS);
     await expect.poll(() => countRequests()).toBeGreaterThan(beforePoll);
@@ -543,12 +544,12 @@ test("aborts a hanging version check after ten seconds and supersedes an outstan
     await expect(page.getByRole("link", { name: /East array/ })).toBeVisible();
     await markDocument(page);
 
-    // Request 1 starts while hidden and hangs on an old response.
-    await setVisibility(page, "hidden");
+    // Request 1 starts from a visible poll and hangs on an old response.
     await page.clock.runFor(POLL_INTERVAL_MS);
     await expect.poll(() => requestNumber).toBe(1);
 
-    // A newer release becomes available while Request 1 is still pending.
+    // A newer release becomes available while Request 1 is still pending; returning to the tab supersedes it.
+    await setVisibility(page, "hidden");
     nextMode = "new";
     await setVisibility(page, "visible");
     await expect.poll(() => requestNumber).toBe(2);
