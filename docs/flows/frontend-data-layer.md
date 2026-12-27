@@ -6,10 +6,16 @@ How screens read and write: `web/src/lib/api`, `web/src/lib/idempotency.ts`, `we
   retry of `session_busy`); the public language link is the one other caller. Read the session again after
   sign-in, sign-out or a password change: it carries the new tokens.
 - `web/src/features/session/opening.ts` asks for the session and the language's texts before the page
-  hydrates; the first render takes them over. Its code travels with every page, so it stays small.
+  hydrates, and beside them the sign-in options or, for a browser last seen signed in, the workspaces and the
+  address's plants; the first render takes them over. Its code travels with every page, so it stays small.
+  A read asked beside the session carries the session tag the browser last observed: the server answers it
+  only while it holds that tag, and `web/src/lib/api/lane.ts` uses the answer only for a session of that tag.
+- A plant's sections, views and days change the address through the browser's history, without a request to
+  the web server: the plant's layout draws them from the address, so nothing under it may read the route's
+  parameters for them.
 - Query keys start with the session owner and workspace and carry no language, so accounts and workspaces
   never share cached data and a language change reads the active queries again. Polls run only in a visible
-  tab.
+  tab, and no oftener than the figures can change.
 - A write whose answer is lost shows as not confirmed; a form resending the same input reuses its idempotency
   key.
 - Lint keeps colours and spacing to the design tokens, imports pointing down and route changes on the leave

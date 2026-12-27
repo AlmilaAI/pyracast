@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from hashlib import sha256
 
+from django.contrib.postgres.expressions import ArraySubquery
 from django.db import models as db
 from django.db.models import F, OuterRef, Q, QuerySet
 from django.db.models.aggregates import BitXor
@@ -15,6 +16,7 @@ from pyracast.forecast_method.weather_selection import RunSummary, daylight_star
 from pyracast.hosted_weather.points import coordinate_decimal, rounded_point
 from pyracast.hosted_weather.selection import admissible_runs, summaries, summary
 from pyracast.local_time import local_day_bounds
+from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision, MeterWithdrawal
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import Point
 from pyracast.plants.capacity import usable_history_start
@@ -57,6 +59,9 @@ from .models import MethodSlotJob
 from .refresh import DAY, RefreshPlan, Run, Shown, newer_for_day
 
 OPEN_STATUSES = (SlotStatus.PENDING, SlotStatus.RETRY, SlotStatus.RUNNING)
+# The market corrects a reading within days. An older one that comes by itself waits for the next
+# weather run or morning; a new plant's past would otherwise forecast it again with every day read.
+MARKET_READINGS_KEPT_CURRENT = 7 * DAY
 
 
 def newest_shown_issues(
@@ -86,7 +91,11 @@ def newest_shown_issues(
     latest = rows.order_by(
         "plant_id", "target_date", "-reference_at", "-slot_at", "-issued_at", "-pk"
     ).distinct("plant_id", "target_date")
-    values = latest.values_list("plant_id", "target_date", "reference_at", pins)
+    # Chosen first: unpacking the inputs of a day's every forecast costs more than all the rest.
+    chosen = MethodIssue.objects.filter(pk__in=latest.values("pk")).order_by(
+        "plant_id", "target_date"
+    )
+    values = chosen.values_list("plant_id", "target_date", "reference_at", pins)
     return {(pk, day): Shown(at, inputs) for pk, day, at, inputs in values}
 
 
@@ -122,10 +131,44 @@ class Meter:
         return {k: v for k, v in self.values.items() if k <= day.isoformat()}
 
 
+def _digest(value: object) -> int:
+    return int(sha256(canonical_json(value).encode()).hexdigest()[:16], 16)
+
+
+def _meters(ids: Collection[int], before: date, now: datetime) -> dict[int, list[object]]:
+    """Which meter a plant has, and which readings of days before `before` a person withdrew."""
+    revision = EpiasConnectionRevision.objects.filter(
+        connection_id=OuterRef("pk"), revision=OuterRef("revision")
+    )
+    withdrawn = MeterWithdrawal.objects.filter(
+        effective_at__lte=now,
+        starts_at__lt=local_day_bounds(before, "Europe/Istanbul")[0],
+        edition__publication__epiassnapshot__connection_id=OuterRef("pk"),
+    )
+    rows = EpiasConnection.objects.filter(plant__in=ids, enabled=True).values_list(
+        "plant_id",
+        "eic",
+        "provider_plant_id",
+        "settlement_plant_id",
+        db.Subquery(revision.values("meter_period_start")[:1]),
+        ArraySubquery(withdrawn.order_by("pk").values("pk").distinct()),
+    )
+    return {pk: meter for pk, *meter in rows}
+
+
 def meter_states(
     history: Mapping[int, date], today: date, now: datetime, basis: Mapping[int, str | None]
 ) -> dict[int, Meter]:
-    result = {pk: Meter({}, {}) for pk in history}
+    """What of the production makes a forecast due: all that a person entered or withdrew, which
+    meter it is, where the history starts, and the market's readings of the last days."""
+    recent = today - MARKET_READINGS_KEPT_CURRENT
+    net = [pk for pk in history if basis[pk] == MeasurementBasis.NET_EXPORT]
+    meters = _meters(net, recent, now)
+    before_yesterday = (today - 2 * DAY).isoformat()
+    result = {
+        pk: Meter({before_yesterday: _digest((first, meters.get(pk)))}, {})
+        for pk, first in history.items()
+    }
     # Qualified sites share Istanbul's day boundary. Today learns one day less than tomorrow.
     start, end = local_day_bounds(today - DAY, "Europe/Istanbul")
     scopes: dict[tuple[date, str | None], list[int]] = defaultdict(list)
@@ -157,17 +200,16 @@ def meter_states(
     )
     for group in groups:
         meter = result[group["plant_id"]]
-        key = (today - DAY if group["recent"] else today - 2 * DAY).isoformat()
-        meter.values[key] = group["value"]
+        key = (today - DAY).isoformat() if group["recent"] else before_yesterday
+        meter.values[key] = meter.values.get(key, 0) ^ group["value"]
         meter.arrivals[key] = group["arrival"]
-    net = [pk for pk in history if basis[pk] == MeasurementBasis.NET_EXPORT]
     published = current_meter_publications(now).filter(
         configuration__plant_id__in=net,
         configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
     )
     # Only partitions affected by withdrawals need their individual hours.
     ranked = (
-        rank_meter_snapshots(published, min(history.values()), today - DAY)
+        rank_meter_snapshots(published, max(recent, min(history.values())), today - DAY)
         .select_related(None)
         .select_related("configuration")
         .only(
@@ -192,9 +234,7 @@ def meter_states(
             arrival = max(row.available_at, row.collected_at)
             meter = result[pk]
             key = day.isoformat()
-            meter.values[key] = meter.values.get(key, 0) ^ int(
-                sha256(f"{kind}:{digest}".encode()).hexdigest()[:16], 16
-            )
+            meter.values[key] = meter.values.get(key, 0) ^ _digest((kind, digest))
             meter.arrivals[key] = max(meter.arrivals.get(key, arrival), arrival)
     return result
 
@@ -345,15 +385,22 @@ def due_refreshes(
 def round_rank(morning: datetime, now: datetime) -> db.Case:
     bid: set[int] = set()
     first: set[int] = set()
+    tomorrow = morning.date() + DAY
     if now < bid_finish_end(morning):
         pending = jobs(morning).filter(status__in=OPEN_STATUSES)
         zones = dict(pending.values_list("plant_id", "plant__region__timezone"))
-        bid = {
-            pk
-            for pk, p in refresh_plans(morning, now, zones.keys()).items()
-            if any(c.bid for c in p.pending.values())
-        }
-    tomorrow = morning.date() + DAY
+        # Only the bid's run makes a plan a bid's; the plans read every meter history.
+        if (
+            zones
+            and CentreRun.objects.filter(
+                source=Source.WEATHERNEXT, starts_at=bid_run(tomorrow).starts_at, day=tomorrow
+            ).exists()
+        ):
+            bid = {
+                pk
+                for pk, p in refresh_plans(morning, now, zones.keys()).items()
+                if any(c.bid for c in p.pending.values())
+            }
     if bid and now < gate_window(MarketGate.SALE, tomorrow).deadline:
         latest = PlantRegime.objects.filter(plant_id=OuterRef("plant_id")).order_by("-revision")
         rows = (

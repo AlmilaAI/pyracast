@@ -2,7 +2,15 @@ import type { QueryClient } from "@tanstack/react-query";
 import { expect, instant, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { errorBody } from "./support/errors";
-import { mockApi, paged, plant, region, tenantRow } from "./support/workspace";
+import {
+    firstAccount,
+    mockApi,
+    paged,
+    plant,
+    region,
+    sessionIdentity,
+    tenantRow,
+} from "./support/workspace";
 
 function requestName(request: {
     url(): string;
@@ -198,18 +206,17 @@ test("a signed-in launch reaches the plants through one navigation behind the la
     const events = recordRequests(page);
     const response = await page.goto("/app/");
     await expect(plantCard(page)).toContainText("No forecast for tomorrow.");
-    await expect
-        .poll(() => events.includes("answered GET /api/tenants/1/terms/"))
-        .toBe(true);
     const shown = [...events];
     expect(
-        shown.filter((event) => event === "sent GET /api/tenants/1/terms/"),
+        shown.filter(
+            (event) => event === "sent GET /api/auth/browser/v1/config",
+        ),
     ).toHaveLength(1);
     expect(
         shown.filter(
             (event) =>
                 event.startsWith("sent ") &&
-                event !== "sent GET /api/tenants/1/terms/",
+                event !== "sent GET /api/auth/browser/v1/config",
         ),
     ).toEqual([
         "sent document /app/",
@@ -481,19 +488,7 @@ test("a start address opened with a cached workspace list chooses from the list 
     await openStartAddress(page);
     await expect(plantCard(page)).toContainText("No forecast for tomorrow.");
     await expect(page).toHaveURL("/app/w/1/");
-    await expect
-        .poll(() => events.includes("answered GET /api/tenants/1/terms/"))
-        .toBe(true);
-    expect(
-        events.filter((event) => event === "sent GET /api/tenants/1/terms/"),
-    ).toHaveLength(1);
-    expect(
-        events.filter(
-            (event) =>
-                event.startsWith("sent ") &&
-                event !== "sent GET /api/tenants/1/terms/",
-        ),
-    ).toEqual([
+    expect(events.filter((event) => event.startsWith("sent "))).toEqual([
         "sent RSC /app/",
         "sent GET /api/tenants/",
         "sent RSC /app/w/1/",
@@ -687,4 +682,197 @@ test("the shell shows the plants while it reads a workspace list that turned sta
     );
     secondListAnswer.resolve();
     await answered;
+});
+
+test("a returning browser sends workspaces and plants before the session answers, carrying the observed tag, and reuses them once", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(instant);
+    await mockApi(page);
+    await page.addInitScript(() => {
+        window.localStorage.setItem("pyracast.sessionTag", "tag-1");
+    });
+    const sessionGate = Promise.withResolvers<void>();
+    const tenantsArrived = Promise.withResolvers<void>();
+    const sitesArrived = Promise.withResolvers<void>();
+    const tenantTags: (string | undefined)[] = [];
+    const siteTags: (string | undefined)[] = [];
+    await page.route("**/api/session/", async (route) => {
+        await sessionGate.promise;
+        await route.fulfill({
+            json: { ...sessionIdentity(firstAccount), session_tag: "tag-1" },
+        });
+    });
+    await page.route("**/api/tenants/", async (route) => {
+        tenantTags.push(route.request().headers()["x-session-tag"]);
+        tenantsArrived.resolve();
+        await route.fallback();
+    });
+    await page.route("**/api/tenants/1/sites/", async (route) => {
+        siteTags.push(route.request().headers()["x-session-tag"]);
+        sitesArrived.resolve();
+        await route.fallback();
+    });
+    await page.goto("/app/w/1/plants/11/forecast/", { waitUntil: "commit" });
+    await Promise.all([tenantsArrived.promise, sitesArrived.promise]);
+    expect(tenantTags).toEqual(["tag-1"]);
+    expect(siteTags).toEqual(["tag-1"]);
+    sessionGate.resolve();
+    await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
+    await expect(
+        page.getByRole("heading", { name: "East array", level: 1 }),
+    ).toBeVisible();
+    expect(tenantTags).toEqual(["tag-1"]);
+    expect(siteTags).toEqual(["tag-1"]);
+});
+
+test("a changed account between the early reads and the session answer shows none of the early answers", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(instant);
+    await mockApi(page);
+    await page.addInitScript(() => {
+        window.localStorage.setItem("pyracast.sessionTag", "tag-old");
+        const seen: string[] = [];
+        Object.assign(window, { seenText: seen });
+        new MutationObserver(() => {
+            if (document.body) seen.push(document.body.textContent ?? "");
+        }).observe(document, {
+            childList: true,
+            subtree: true,
+            characterData: true,
+        });
+    });
+    const tenantTags: (string | undefined)[] = [];
+    const siteTags: (string | undefined)[] = [];
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(firstAccount), session_tag: "tag-new" },
+        }),
+    );
+    await page.route("**/api/tenants/", (route) => {
+        const tag = route.request().headers()["x-session-tag"];
+        tenantTags.push(tag);
+        return route.fulfill({
+            json: paged([
+                tenantRow({
+                    id: 1,
+                    name: tag === "tag-old" ? "Old Company" : "New Company",
+                    role: "admin",
+                }),
+            ]),
+        });
+    });
+    await page.route("**/api/tenants/1/sites/", (route) => {
+        const tag = route.request().headers()["x-session-tag"];
+        siteTags.push(tag);
+        return route.fulfill({
+            json: paged([
+                {
+                    ...region,
+                    plant: {
+                        ...plant,
+                        name: tag === "tag-old" ? "Old Array" : "New Array",
+                    },
+                    reminder: null,
+                },
+            ]),
+        });
+    });
+    await page.goto("/app/w/1/plants/11/forecast/");
+    await expect(
+        page.getByRole("heading", { name: "New Array", level: 1 }),
+    ).toBeVisible();
+    expect(tenantTags).toEqual(["tag-old", "tag-new"]);
+    expect(siteTags).toEqual(["tag-old", "tag-new"]);
+    const snapshots = await page.evaluate(
+        () => Reflect.get(window, "seenText") as string[],
+    );
+    expect(snapshots.some((text) => text.includes("Old Company"))).toBe(false);
+    expect(snapshots.some((text) => text.includes("Old Array"))).toBe(false);
+});
+
+test("a refused early read shows no error and is asked again once the session answers", async ({
+    page,
+}) => {
+    await page.clock.setFixedTime(instant);
+    await mockApi(page);
+    await page.addInitScript(() => {
+        window.localStorage.setItem("pyracast.sessionTag", "tag-1");
+    });
+    const sessionGate = Promise.withResolvers<void>();
+    const tenantsFailed = Promise.withResolvers<void>();
+    const sitesFailed = Promise.withResolvers<void>();
+    let tenantReads = 0;
+    let siteReads = 0;
+    await page.route("**/api/session/", async (route) => {
+        await sessionGate.promise;
+        await route.fulfill({
+            json: { ...sessionIdentity(firstAccount), session_tag: "tag-1" },
+        });
+    });
+    await page.route("**/api/tenants/", async (route) => {
+        tenantReads += 1;
+        if (tenantReads === 1) {
+            await route.fulfill({
+                status: 503,
+                json: errorBody("busy", "Early workspace failure."),
+            });
+            tenantsFailed.resolve();
+            return;
+        }
+        await route.fallback();
+    });
+    await page.route("**/api/tenants/1/sites/", async (route) => {
+        siteReads += 1;
+        if (siteReads === 1) {
+            await route.fulfill({
+                status: 409,
+                json: errorBody("session_changed", "Early session changed."),
+            });
+            sitesFailed.resolve();
+            return;
+        }
+        await route.fallback();
+    });
+    await page.goto("/app/w/1/plants/11/forecast/", { waitUntil: "commit" });
+    await Promise.all([tenantsFailed.promise, sitesFailed.promise]);
+    sessionGate.resolve();
+    await expect(
+        page.getByRole("heading", { name: "East array", level: 1 }),
+    ).toBeVisible();
+    await expect(page.getByText("Early workspace failure.")).toHaveCount(0);
+    await expect(page.getByText("Early session changed.")).toHaveCount(0);
+    expect(tenantReads).toBe(2);
+    expect(siteReads).toBe(2);
+});
+
+test("a signed-out visit asks sign-in options before the session answers and reuses them once", async ({
+    page,
+}) => {
+    await mockApi(page, { anonymous: true });
+    const sessionGate = Promise.withResolvers<void>();
+    const configArrived = Promise.withResolvers<void>();
+    let configReads = 0;
+    await page.route("**/api/session/", async (route) => {
+        await sessionGate.promise;
+        await route.fallback();
+    });
+    await page.route("**/api/auth/browser/v1/config", async (route) => {
+        configReads += 1;
+        configArrived.resolve();
+        await route.fulfill({
+            json: {
+                status: 200,
+                data: { socialaccount: { providers: [{ id: "google" }] } },
+            },
+        });
+    });
+    await page.goto("/app/", { waitUntil: "commit" });
+    await configArrived.promise;
+    sessionGate.resolve();
+    await expect(
+        page.getByRole("button", { name: "Sign in with Google" }),
+    ).toBeVisible();
+    expect(configReads).toBe(1);
 });

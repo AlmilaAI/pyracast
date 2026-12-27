@@ -73,13 +73,13 @@ test("after the connection drops, the production screen and the shell say so at 
     ).toBeVisible();
     const reconnect = await loseConnection(page);
     const production = savedProductionFailed(page);
-    await page.clock.runFor(30_000);
-    await expect(production).toContainText("Pyracast could not be reached.");
-    await expect(refreshFailed(page)).toHaveCount(0);
-    await page.clock.runFor(90_000);
+    await page.clock.runFor(120_000);
     await expect(refreshFailed(page).first()).toContainText(
         "Pyracast could not be reached.",
     );
+    await expect(production).toHaveCount(0);
+    await page.clock.runFor(180_000);
+    await expect(production).toContainText("Pyracast could not be reached.");
     await reconnect();
     await expect(refreshFailed(page)).toHaveCount(0);
     await expect(production).toHaveCount(0);
@@ -177,7 +177,7 @@ test("plants hidden by a refusal stay hidden through a later lost read until a r
     const card = page.getByRole("link", { name: /East array/ });
     await expect(card).toBeVisible();
     outcome = "denied";
-    await page.clock.runFor(30_000);
+    await page.clock.runFor(120_000);
     const denial = page
         .getByRole("alert")
         .filter({ hasText: "You are not a member of this workspace." });

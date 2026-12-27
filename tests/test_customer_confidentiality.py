@@ -167,6 +167,7 @@ CUSTOMER_FIELDS = {
     "visit_id",
     "editing",
     "support_changed_at",
+    "terms_to_accept",
     "actual_energy_mwh",
     "actual_mwh",
     "action",
@@ -993,7 +994,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "job_id": job_id,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 26
+    assert len(routes) == 25
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:

@@ -406,11 +406,11 @@ test("yesterday's compared hours are read again with the forecast, and a failed 
     await expect(page.locator(".day-total")).toContainText("9,00");
 
     forecast = 7;
-    await page.clock.fastForward(31_000);
+    await page.clock.fastForward(301_000);
     await expect(page.locator(".day-total")).toContainText("7,00");
 
     fails = true;
-    await page.clock.fastForward(31_000);
+    await page.clock.fastForward(301_000);
     await expect(page.locator(".notice.error[role='alert']")).toContainText(
         "Sunucu meşgul.",
     );
@@ -422,7 +422,7 @@ test("yesterday's compared hours are read again with the forecast, and a failed 
     await expect(page).toHaveURL(/date=2026-11-10$/);
     await expect.poll(() => reads).toContain("2026-11-10");
     reads.length = 0;
-    await page.clock.fastForward(61_000);
+    await page.clock.fastForward(601_000);
     await expect(page.locator(".day-total")).toContainText("7,00");
     expect(reads).toEqual([]);
 });

@@ -317,6 +317,11 @@ function observedTag(): string | null {
     }
 }
 
+// The tag to ask beside the session read; none once a sign-out began in this tab.
+export function lastSessionTag() {
+    return readShownOwner()?.signOut ? null : observedTag();
+}
+
 function observedRevision() {
     return readStored(observedRevisionKey) ?? null;
 }
@@ -949,7 +954,11 @@ function notSent() {
 // Work admitted before the sign-out began can still reach the send while the sign-out is pending.
 function refusal(request: LaneRequest, tag: string) {
     if (state.retired === "signedOutHere") return notSent();
-    if (state.retired === "otherOwner" || tagOf(state.session) !== tag)
+    // Before a session is adopted, an early read's tag is judged by the server alone.
+    if (
+        state.retired === "otherOwner" ||
+        (state.session && tagOf(state.session) !== tag)
+    )
         return changedSession();
     if (signingOut && !isSignOut(request)) return notSent();
     return undefined;

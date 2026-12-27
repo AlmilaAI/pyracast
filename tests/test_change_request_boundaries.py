@@ -563,6 +563,7 @@ def test_workspace_rows_show_when_support_last_changed_something_and_a_visit_get
                 "pending_review_count": 2,
                 "unread_outcome_count": 0,
                 "support_changed_at": "2026-11-09T13:05:00Z",
+                "terms_to_accept": None,
             }
         ],
     }
