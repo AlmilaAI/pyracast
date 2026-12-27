@@ -432,6 +432,7 @@ CUSTOMER_FIELDS = {
     "open_loss_next_ask_on",
     "open_loss_question",
     "open_loss_recorded_by",
+    "open_loss_stations_back",
     "operation",
     "options",
     "outage",
