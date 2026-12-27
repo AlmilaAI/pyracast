@@ -7,7 +7,8 @@ import {
     withFigures,
 } from "../src/lib/content/figures";
 import { latestGuideUpdate, readBundle } from "../src/lib/content/store";
-import { plantDay } from "../src/lib/format/time";
+import { formatDay, plantDay } from "../src/lib/format/time";
+import { checkedOnDay } from "../src/lib/market-rules";
 import { languages } from "../src/i18n/language";
 import {
     marketPages,
@@ -190,6 +191,87 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     });
     expect(parsedSchema.citation).toHaveLength(guide.sources.length);
     expect(schema).not.toContain("FAQPage");
+});
+
+test("every guide shows its structured-data date once beside the register comparison date", async ({
+    page,
+}) => {
+    const readOn = checkedOnDay(today, marketRules);
+    const readOnLabel = `Metinlerle son karşılaştırma: ${formatDay("tr", readOn)}`;
+    const articleSchema = async () => {
+        const raw = await page
+            .locator('script[type="application/ld+json"]')
+            .textContent();
+        const parsed = JSON.parse(raw!) as
+            | {
+                  "@type"?: string;
+                  datePublished?: string;
+                  dateModified?: string;
+              }
+            | {
+                  "@graph": {
+                      "@type"?: string;
+                      datePublished?: string;
+                      dateModified?: string;
+                  }[];
+              };
+        const nodes = "@graph" in parsed ? parsed["@graph"] : [parsed];
+        return nodes.find((node) => node["@type"] === "Article")!;
+    };
+
+    for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        for (const item of allGuides) {
+            await page.goto(item.path);
+            const schema = await articleSchema();
+            expect(schema.datePublished, item.path).toBe(item.published);
+            expect(schema.dateModified, item.path).toBe(item.updated);
+            await expect(
+                page.locator('meta[property="article:modified_time"]'),
+            ).toHaveAttribute("content", schema.dateModified!);
+
+            const visibleTimes = page.locator("main time:visible");
+            await expect(visibleTimes, `${item.path} at ${width}`).toHaveCount(
+                2,
+            );
+
+            const textDate = visibleTimes.nth(0);
+            const expectedLabel =
+                item.updated > item.published ? "Güncellendi" : "Yayımlandı";
+            await expect(textDate, `${item.path} at ${width}`).toHaveAttribute(
+                "datetime",
+                schema.dateModified!,
+            );
+            await expect(textDate, `${item.path} at ${width}`).toHaveText(
+                formatDay("tr", schema.dateModified!),
+            );
+            await expect(
+                textDate.locator(".."),
+                `${item.path} at ${width}`,
+            ).toHaveText(
+                `${expectedLabel}: ${formatDay("tr", schema.dateModified!)}`,
+            );
+
+            const comparisonDate = visibleTimes.nth(1);
+            await expect(
+                comparisonDate,
+                `${item.path} at ${width}`,
+            ).toHaveAttribute("datetime", readOn);
+            await expect(
+                comparisonDate.locator(".."),
+                `${item.path} at ${width}`,
+            ).toHaveText(readOnLabel);
+
+            expect(
+                await page.evaluate(
+                    () =>
+                        document.documentElement.scrollWidth <=
+                        window.innerWidth,
+                ),
+                `no overflow ${item.path} at ${width}`,
+            ).toBe(true);
+        }
+    }
 });
 
 test("the guide shares its own illustrated cover", async ({

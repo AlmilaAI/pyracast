@@ -112,6 +112,15 @@
 .page .date {
     margin-bottom: var(--space-6);
 }
+@container (width < 34rem) {
+    .date {
+        display: grid;
+        line-height: 1.45;
+    }
+    .date > [aria-hidden="true"] {
+        display: none;
+    }
+}
 .reading {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
