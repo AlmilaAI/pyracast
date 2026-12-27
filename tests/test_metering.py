@@ -18,7 +18,7 @@ from pyracast.accounts.models import Membership, Tenant
 from pyracast.background.clock import Clock
 from pyracast.epias import TIMEZONE, EpiasDay, EpiasError, EpiasPlant, EpiasReading
 from pyracast.metering.code_state import plant_code_state
-from pyracast.metering.jobs import LEASE_DURATION, pending_epias_ids
+from pyracast.metering.jobs import LEASE_DURATION, expire_meter_jobs, pending_epias_ids
 from pyracast.metering.market_admission import finish_permit
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -445,6 +445,34 @@ def test_revoked_pending_work_is_superseded_before_request(monkeypatch: pytest.M
     job.refresh_from_db()
     assert job.status == "superseded"
     assert job.attempts == 0
+
+
+def test_a_job_awaiting_publication_closes_once_a_later_one_read_the_period_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def partial(plant: EpiasPlant, day: date) -> EpiasDay:
+        data = day_data(plant, day)
+        return replace(data, readings=data.readings[:-1])
+
+    connected(monkeypatch)
+    job = EpiasCollectionJob.objects.first()
+    assert job is not None
+    assert not run_admitted_epias_job(job.pk, fetch=partial, now=NOW)
+    job.refresh_from_db()
+    assert job.requirement
+    later = MeterRequirement.objects.get(period=job.requirement.period, status="pending")
+    expire_meter_jobs(NOW)
+    job.refresh_from_db()
+    assert job.status == "awaiting_publication"
+
+    enqueue_due_epias_jobs(now=later.available_at)
+    retry = EpiasCollectionJob.objects.get(requirement=later)
+    assert run_admitted_epias_job(retry.pk, fetch=day_data, now=later.available_at)
+    expire_meter_jobs(later.available_at)
+    enqueue_due_epias_jobs(now=later.available_at + timedelta(minutes=1))
+
+    job.refresh_from_db()
+    assert job.status == "superseded"
 
 
 @pytest.mark.parametrize("empty", [True, False])

@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
+from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.urls import reverse
 
@@ -22,12 +23,16 @@ from pyracast.metering.models import (
     EpiasConnectionRevision,
     EpiasJobStatus,
     LookupOutcome,
+    OfficialScheduleBasis,
     OfficialScheduleDiscoveryError,
     OfficialScheduleMapping,
     PlantCodeProposal,
     ScheduleDiscoveryJob,
 )
-from pyracast.metering.official_schedules import confirm_official_schedule_basis
+from pyracast.metering.official_schedules import (
+    confirm_official_schedule_basis,
+    set_unseen_plan_bases,
+)
 from pyracast.orchestration.delivery_health import (
     DISPATCH_LAG,
     Window,
@@ -53,6 +58,7 @@ from pyracast.regions.models import (
 )
 from pyracast.regions.operations import reject_location_change, request_location_change
 from tests.support.budgets import captured_statements
+from tests.support.customer_ranks import only_pyracast_looks
 from tests.support.delivery_health import AnsweringBroker, dispatched
 from tests.support.domain import NOW, System
 from tests.support.meter_periods import seed_activation
@@ -799,3 +805,59 @@ def test_only_an_unresolved_code_adds_a_waiting_plant(
     assert (
         WaitingStep.PLANT_CODE_UNRESOLVED in waiting_steps(NOW).get(target.region_id, ())
     ) == bool(count)
+
+
+def test_a_plant_nobody_outside_sees_is_not_asked_what_its_plan_measures(
+    plant: tuple[System, Plant],
+) -> None:
+    system, unseen = plant
+    address = system.member.email
+    plan_basis_unconfirmed(system, unseen)
+    set_unseen_plan_bases()
+    assert not OfficialScheduleBasis.objects.exists()
+    assert waiting_count() == 1
+
+    only_pyracast_looks(system)
+    set_unseen_plan_bases()
+    set_unseen_plan_bases()
+
+    basis = OfficialScheduleBasis.objects.get()
+    assert (basis.confirmed_by, basis.measurement_basis) == (None, MeasurementBasis.NET_EXPORT)
+    assert waiting_count() == 0
+
+    User.objects.filter(pk=system.member.pk).update(email=address)
+    assert waiting_count() == 1
+
+    confirm_official_schedule_basis(
+        basis.mapping_id,
+        actor=system.admin,
+        starts_on=None,
+        measurement_basis=MeasurementBasis.NET_EXPORT,
+    )
+    assert waiting_count() == 0
+    only_pyracast_looks(system)
+    set_unseen_plan_bases()
+    people = OfficialScheduleBasis.objects.values_list("confirmed_by", flat=True).order_by("pk")
+    assert list(people) == [None, system.admin.pk]
+
+
+def test_an_answer_given_while_ours_is_being_set_is_not_followed_by_ours(
+    plant: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, unseen = plant
+    answer = plan_basis_unconfirmed(system, unseen)
+    only_pyracast_looks(system)
+    lock = official_schedules.__dict__["_lock_plan_scope"]
+
+    def answered_first(locked: Plant) -> None:
+        monkeypatch.setattr(official_schedules, "_lock_plan_scope", lock)
+        answer()
+        lock(locked)
+
+    monkeypatch.setattr(official_schedules, "_lock_plan_scope", answered_first)
+
+    set_unseen_plan_bases()
+
+    assert list(OfficialScheduleBasis.objects.values_list("confirmed_by", flat=True)) == [
+        system.admin.pk
+    ]

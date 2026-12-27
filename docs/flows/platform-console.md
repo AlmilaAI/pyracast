@@ -46,8 +46,8 @@ review plants and workspaces, change settings and read records.
 ## Weather grid review
 - `/admin/weather-grid/` counts occurrences apart from distinct series. For fixed leads, the
   first hour starts the window and run time is unknown.
-- Occurrences stay open until a platform administrator records a reason for that exact pair;
-  disposition, actor and time are permanent. A support visit closes these pages to its operator.
+- A changed height stays open until a platform administrator records a reason for that exact pair; a cell
+  that only moved asks for none. Disposition, actor and time are permanent. A support visit closes these pages to its operator.
 - `pyracast inspect_weather_grid_changes --json` reads transitions.
 
 ## Changing settings and workspaces
@@ -67,6 +67,9 @@ review plants and workspaces, change settings and read records.
   (blocked by open non-platform proposals for another code; platform proposals retire) require a current
   approved configuration. Ordinary code changes and withdrawing another code's proposal on an approved plant
   use an editing support visit ([support-visit](support-visit.md)).
+- Of a plant that nobody outside Pyracast sees, we ask neither what its plan measures nor, when files feed
+  it, for an EPİAŞ connection. The plan counts as net export, stored without a person, until somebody sees the
+  plant or a person answers.
 - Production data shows paused settlement reads, contradictions and only this plant's connection. A registration in review names another
   workspace running its code only while nobody outside Pyracast sees it.
   “Reconnection pending” means a restored plant's connection awaits checks. Outside support visits, verify pairs

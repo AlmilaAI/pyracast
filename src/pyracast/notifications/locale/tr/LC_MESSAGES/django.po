@@ -41,6 +41,10 @@ msgstr[0] "%(count)d inverter istasyonu yeniden devrede sayılıyor."
 msgstr[1] "%(count)d inverter istasyonu yeniden devrede sayılıyor."
 
 #, python-format
+msgid "%(count)s plants are approved"
+msgstr "%(count)s santral onaylandı"
+
+#, python-format
 msgid "%(count)s plants: the forecast email needs one step each from you"
 msgstr "%(count)s santral: tahmin e-postası için sizden birer adım bekliyoruz"
 
@@ -505,6 +509,9 @@ msgstr "Bu yapılmadan günlük tahmin e-postası başlamaz."
 
 msgid "The forecast could not be updated."
 msgstr "Tahmin güncellenemedi."
+
+msgid "The forecast email is switched on for the person who added each plant."
+msgstr "Tahmin e-postası her santral için onu ekleyen kişiye açıldı."
 
 msgid "The forecast email is switched on for the person who added the plant."
 msgstr "Tahmin e-postası santrali ekleyen kişiye açıldı."

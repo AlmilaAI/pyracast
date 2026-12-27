@@ -52,7 +52,7 @@
     <article class="panel">
       <div class="panel-head">
         <h2><a class="text-link" href="{% url 'admin:workspace_weather_grid_change' change.id %}">#{{ change.id|unlocalize }} · {{ change.model }} · {% include "admin/workspace/weather_grid_kind.html" %}</a></h2>
-        {% if change.disposition %}<span class="badge badge--healthy">{% translate "Reviewed" %}</span>{% else %}<span class="badge badge--needs-attention">{% translate "Open" context "grid status" %}</span>{% endif %}
+        {% if change.disposition %}<span class="badge badge--healthy">{% translate "Reviewed" %}</span>{% elif change.change_kind != "cell" %}<span class="badge badge--needs-attention">{% translate "Open" context "grid status" %}</span>{% endif %}
       </div>
       <p class="row-meta">{% translate "Request point" %} {{ change.latitude|unlocalize }}, {{ change.longitude|unlocalize }} · {{ change.mode }} · {{ change.kind }} · {{ change.utc_cycle|stringformat:"02d" }}:00 UTC</p>
       <dl class="facts">

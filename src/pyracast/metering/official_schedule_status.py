@@ -19,7 +19,10 @@ from pyracast.metering.models import (
     ScheduleReceipt,
 )
 from pyracast.metering.official_schedule_discovery import current_discoveries
-from pyracast.metering.official_schedule_knowledge import latest_receipts
+from pyracast.metering.official_schedule_knowledge import (
+    latest_receipts,
+    standing_basis_confirmations,
+)
 from pyracast.metering.official_schedule_precedence import (
     preferred_schedule_days,
     preferred_schedule_mappings,
@@ -264,7 +267,7 @@ class StoredDayScope(TypedDict):
 def _stored_days_before_confirmation(
     receipts: QuerySet[ScheduleReceipt], *, after: date | None = None
 ) -> QuerySet[WithAnnotations[ScheduleReceipt, StoredDayScope]]:
-    confirmations = OfficialScheduleBasis.objects.filter(mapping_id=OuterRef("mapping_id"))
+    confirmations = standing_basis_confirmations().filter(mapping_id=OuterRef("mapping_id"))
     if after is not None:
         confirmations = confirmations.filter(starts_on__gt=after)
     else:
@@ -280,7 +283,7 @@ def _stored_days_before_confirmation(
 def _unconfirmed_days(
     plant_ids: Collection[int],
 ) -> QuerySet[WithAnnotations[ScheduleReceipt, StoredDayScope]]:
-    confirmed_from_start = OfficialScheduleBasis.objects.filter(
+    confirmed_from_start = standing_basis_confirmations().filter(
         mapping_id=OuterRef("pk"),
         knowledge__available_at__isnull=False,
         starts_on__lte=OuterRef("starts_on"),

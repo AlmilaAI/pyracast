@@ -7,6 +7,7 @@ from django.contrib import messages
 from django.contrib.auth.models import User
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
+from django.db.models import Prefetch
 from django.http import Http404, HttpRequest, HttpResponse, QueryDict
 from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
@@ -25,8 +26,9 @@ from pyracast.metering.market_controls import (
     reopen_official_resource,
     stop_official_resource,
 )
-from pyracast.metering.models import OfficialScheduleMapping
+from pyracast.metering.models import EpiasConnection, OfficialScheduleMapping
 from pyracast.metering.official_schedule_discovery import current_discoveries
+from pyracast.metering.official_schedule_knowledge import standing_basis_confirmations
 from pyracast.metering.official_schedule_scheduler import (
     DAY,
     HISTORY_DAYS,
@@ -58,6 +60,7 @@ from pyracast.metering.official_schedules import (
 from pyracast.plants.models import MeasurementBasis, Plant
 from pyracast.platform_admin.official_schedule_catalog import ScheduleCatalogForm
 from pyracast.platform_admin.plan_steps import plants_with_missed_days, read_plan_steps
+from pyracast.regions.customer_order import region_ids, silent_by
 from pyracast.regions.models import Region
 
 if TYPE_CHECKING:
@@ -521,7 +524,9 @@ def official_schedules(
             )
         mappings = (
             OfficialScheduleMapping.objects.filter(plant=plant)
-            .prefetch_related("units", "basis_confirmations")
+            .prefetch_related(
+                "units", Prefetch("basis_confirmations", queryset=standing_basis_confirmations())
+            )
             .order_by("-starts_on", "-pk")
         )
         return TemplateResponse(
@@ -569,13 +574,15 @@ def official_schedules(
     basis_items = _stored_basis_items(pending, stored_basis_form)
     review_mapping = needs_mapping_review(collection, held_day_missing=facts.held_day_missing)
     source_needs_attention = review_mapping or collection.status == "disconnected"
+    needs_connection = collection.status == "disconnected" and not _unseen_file_fed(plant)
     return TemplateResponse(
         request,
         "admin/workspace/official_schedules.html",
         {
             **context,
-            "attention": source_needs_attention or basis_items or facts.missed,
+            "attention": review_mapping or needs_connection or basis_items or facts.missed,
             "review_mapping": review_mapping,
+            "needs_connection": needs_connection,
             "show_history": not source_needs_attention or facts.coverage is not None,
             "basis_items": basis_items,
             "unplaced_basis_form": stored_basis_form
@@ -590,6 +597,16 @@ def official_schedules(
             and not source_needs_attention,
         },
         status=status,
+    )
+
+
+def _unseen_file_fed(plant: Plant) -> bool:
+    """Production only ever came from files, at a plant nobody outside Pyracast sees: nobody is
+    told to connect it."""
+    return (
+        plant.production_imports.exists()
+        and not EpiasConnection.objects.filter(plant=plant).exists()
+        and Plant.objects.filter(silent_by("region", region_ids), pk=plant.pk).exists()
     )
 
 
