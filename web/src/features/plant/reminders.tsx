@@ -31,6 +31,7 @@ import {
 } from "./reminder-draft";
 import { FirstEmail } from "./first-email";
 import { ReminderOutcome } from "./reminder-line";
+import { STARTS_WITH_APPROVAL } from "./first-email-at-approval";
 import styles from "./reminders.module.css";
 type Delivery = Answer["deliveries"][number];
 const PATH = "/api/tenants/{tenant_id}/regions/{region_id}/reminders/";
@@ -290,8 +291,12 @@ function ReminderSettings({ scope, region, focusFallback }: ReminderProps) {
                     {t("emailReminders")}
                 </h2>
                 <p>
-                    {t("startsWithApproval")}
-                    {manage && ` ${t("changeAfterApproval")}`}
+                    {answer.first_email_to
+                        ? t(STARTS_WITH_APPROVAL[answer.first_email_to])
+                        : t("chooseAfterApproval")}
+                    {manage &&
+                        answer.first_email_to &&
+                        ` ${t("changeAfterApproval")}`}
                 </p>
             </section>
         );
