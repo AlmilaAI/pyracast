@@ -1183,6 +1183,19 @@ def test_withdrawing_published_meter_readings_refreshes_once(
     assert len(_refresh_jobs(plant)) == 2
 
 
+def test_ranking_open_refreshes_skips_meter_history_until_the_bid_run_arrives(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, plant = _setup_morning(monkeypatch, settings, with_met_office_morning=False)
+    _keep_at(morning_run(TOMORROW), at=UPLOAD_1000)
+    _dispatch_method(BID_TIME, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    with CaptureQueriesContext(connection) as queries:
+        turns = waiting_turns(BID_TIME)
+    assert turns[0][2] == job.pk
+    assert not any(ProductionObservation._meta.db_table in q["sql"] for q in queries)
+
+
 def test_bid_turns_put_plants_filing_a_plan_first(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
