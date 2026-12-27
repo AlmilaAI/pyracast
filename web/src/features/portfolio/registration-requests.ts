@@ -136,18 +136,20 @@ export function useRegistrationRequests({
         if (running.current) return false;
         running.current = true;
         dispatch({ type: "locationCheckStarted" });
-        function stillCurrent() {
+        function stillWanted() {
             if (!open.current) return false;
             if (source === "found") return true;
             const current = typedLocation(answersRef.current);
-            if (current && sameLocation(current, place)) return true;
+            return current !== null && sameLocation(current, place);
+        }
+        function dropAnswer() {
             dispatch({ type: "locationCheckFinished" });
             return false;
         }
         try {
             if (restore === "offer" && !existing) {
                 const rows = (await regions.reload()).results;
-                if (!stillCurrent()) return false;
+                if (!stillWanted()) return dropAnswer();
                 const binned = binnedAt(rows, place);
                 if (binned) {
                     dispatch({
@@ -169,7 +171,7 @@ export function useRegistrationRequests({
                         body: place,
                     },
                 );
-                if (!stillCurrent()) return false;
+                if (!stillWanted()) return dropAnswer();
                 dispatch({ type: "locationCheckFinished", place });
             } else {
                 dispatch({ type: "locationCheckFinished" });

@@ -17,8 +17,8 @@ console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/pyrac
   optional `scheme`/`scheme_ends_on`; `POST /api/tenants/<id>/sites/preview/` previews them (`array_overrides`
   apply only to roof and fixed-ground arrays; tracker assumptions change via support). The preview answers
   what it assumed, compass azimuths included, so the screen keeps no copy of those rules.
-- Review takes inverter AC optionally (assumed from agreement power on own-site plants, never capping
-  forecasts; unknown elsewhere). Zero-export plants are refused. Readiness reasons come from
+- Review takes inverter AC optionally (assumed from agreement power on own-site plants, unknown
+  elsewhere; a forecast never exceeds it). Zero-export plants are refused. Readiness reasons come from
   `src/pyracast/method_forecasts/readiness.py`.
 - Location, plant, technical details, capacity/layout/equipment and initial regime commit atomically
   (`register_plant` → `create_plant`). A licensed EIC is proposed in the same transaction without directory
