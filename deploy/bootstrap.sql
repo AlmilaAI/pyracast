@@ -20,6 +20,17 @@ CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA public;
 REVOKE SELECT ON public.pg_stat_statements, public.pg_stat_statements_info FROM PUBLIC;
 REVOKE EXECUTE ON FUNCTION public.pg_stat_statements(boolean), public.pg_stat_statements_info()
     FROM PUBLIC;
+-- The application role reads the counters, and the text of its own statements only.
+GRANT SELECT ON public.pg_stat_statements, public.pg_stat_statements_info TO pyracast_app;
+GRANT EXECUTE ON FUNCTION public.pg_stat_statements(boolean), public.pg_stat_statements_info()
+    TO pyracast_app;
+-- A statement's text carries its values, so no error, lock wait or temporary file line repeats it
+-- in the server log; the application logs its slow statements without values.
+DO $$
+BEGIN
+  EXECUTE format('ALTER DATABASE %I SET log_min_error_statement = panic', current_database());
+  EXECUTE format('ALTER DATABASE %I SET log_temp_files = %L', current_database(), '16MB');
+END $$;
 ALTER SCHEMA public OWNER TO pyracast_owner;
 SET LOCAL ROLE pyracast_owner;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
