@@ -255,7 +255,10 @@ def test_an_outage_not_yet_worked_in_holds_the_email_six_minutes_at_most(morning
     m.publish(SLOT - 20 * MINUTE)
     m.publish(at("09:25"), 40)
 
-    steps: dict[str, Step] = {"13:40": lambda: m.outage(at("13:40")), "14:00": lambda: None}
+    steps: dict[str, Step] = {
+        "13:40": lambda: m.outage(at("13:40"), since=TODAY - DAY),
+        "14:00": lambda: None,
+    }
     assert day_of(m, steps=steps) == ["14:06"]
 
     body = str(mail.outbox[0].body)
@@ -264,7 +267,7 @@ def test_an_outage_not_yet_worked_in_holds_the_email_six_minutes_at_most(morning
 
 
 @pytest.mark.parametrize(
-    ("updates", "expected"), [("plan", ["09:00", "09:40", "14:30"]), ("none", ["09:00"])]
+    ("updates", "expected"), [("plan", ["09:00", "09:40", "14:15"]), ("none", ["09:00"])]
 )
 def test_updates_follow_only_where_the_firm_wants_them(
     morning: Morning, updates: str, expected: list[str]
@@ -407,7 +410,7 @@ def test_the_settings_name_the_email_that_is_held_and_then_tomorrows(morning: Mo
     m = morning
     choose(m, "08:00", "14:00")
     m.publish(SLOT - 20 * MINUTE)
-    m.outage(at("13:58"))
+    m.outage(at("13:58"), since=TODAY - DAY)
     schedule = ReminderSchedule.objects.select_related("region").get()
 
     assert look(m, at("14:00")) == []

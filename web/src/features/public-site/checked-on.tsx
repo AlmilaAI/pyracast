@@ -7,18 +7,29 @@ import { formatDay } from "@/lib/format/time";
 import { checkedOnDay, type MarketRuleBook } from "@/lib/market-rules";
 import styles from "./market-page.module.css";
 
-export function CheckedOn({
+export function GuideDates({
+    published,
+    updated,
     day,
     rules,
 }: {
+    published: string;
+    updated: string;
     day: string;
     rules: MarketRuleBook;
 }) {
     const readOn = checkedOnDay(day, rules);
+    const label = updated > published ? "Güncellendi" : "Yayımlandı";
     return (
         <>
-            Metinlerle son karşılaştırma:{" "}
-            <time dateTime={readOn}>{formatDay("tr", readOn)}</time>
+            <span>
+                {label}:{" "}
+                <time dateTime={updated}>{formatDay("tr", updated)}</time>
+            </span>
+            <span>
+                Metinlerle son karşılaştırma:{" "}
+                <time dateTime={readOn}>{formatDay("tr", readOn)}</time>
+            </span>
         </>
     );
 }

@@ -21,7 +21,7 @@ Optional positional arguments: `[contentDir] [YYYY-MM-DD]` (defaults to `content
 | `title`, `description` | Yes | Placeholders allowed; resolved in page, SEO, OG, JSON-LD, Atom feed and index. |
 | `heading`, `headingAccent` | No | On-page heading and optional italic ending. |
 | `market`, `language` | Yes | `"TR"` and `"tr"`. |
-| `published`, `updated`, `checked` | Yes | Real `YYYY-MM-DD` dates (`updated >= published`). |
+| `published`, `updated`, `checked` | Yes | Real `YYYY-MM-DD` dates not after today (`updated >= published`). |
 | `sources` | Yes | Non-empty list of source keys from `content/rules/TR/rules.json`. |
 | `cover` | No | `{ url, alt }`; `url` must exist in `/content-media/` or `/identity/`. |
 | `topic`, `questions` | No | Index grouping on `/tr/rehber/`; each question uses `anchor` or `href`, not both. |

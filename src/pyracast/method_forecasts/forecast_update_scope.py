@@ -8,8 +8,19 @@ from datetime import UTC, date, datetime, timedelta
 from typing import cast
 from zoneinfo import ZoneInfo
 
-from django.db.models import BooleanField, Case, F, OuterRef, Q, QuerySet, Subquery, Value, When
+from django.db.models import (
+    BooleanField,
+    Case,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
 
+from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.capacity_timeline import CapacityTimeline, capacity_timeline
 from pyracast.incidents.evidence import (
@@ -473,11 +484,17 @@ def recorded_meter_window_end(
     target_days: tuple[date, ...],
     zone: str,
 ) -> datetime:
+    """No later reading can have changed the call: the method learns up to `METER_LAG_DAYS` before
+    a target day, and only from hours that had ended when the readings were taken."""
     max_meter_end, _ = local_day_bounds(min(target_days), zone)
-    window_end = meter_window_end(
-        reference_at, zone, has_meter_cutoff=isinstance(inputs.get("meter_known_by"), str)
+    lag_end, _ = local_day_bounds(max(target_days) - timedelta(days=METER_LAG_DAYS - 1), zone)
+    has_meter_cutoff = isinstance(inputs.get("meter_known_by"), str)
+    read_until = (
+        meter_window_end(reference_at, zone, has_meter_cutoff=True)
+        if has_meter_cutoff
+        else reference_at
     )
-    return min(max_meter_end, window_end)
+    return min(max_meter_end, lag_end, read_until)
 
 
 def day_fingerprint(
@@ -1068,8 +1085,10 @@ def _evaluate_call(
         validated_calls = _validate_call_evidence(call_issues)
         target_days = _recorded_target_days(call_issues)
         rep_call = validated_calls[0]
-        max_meter_end, _ = local_day_bounds(min(target_days), zone)
-        effective_meter_end = min(max_meter_end, rep_call.window.end)
+        effective_meter_end = min(
+            rep_call.window.end,
+            recorded_meter_window_end(rep.reference_at, rep.inputs, target_days, zone),
+        )
     except _MALFORMED_EVIDENCE_ERRORS as exc:
         logger.warning(
             "forecast_update_malformed_evidence plant_id=%s call_scope=%s slot_at=%s error_type=%s",

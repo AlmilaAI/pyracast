@@ -31,6 +31,7 @@ from pyracast.incidents.models import (
     OpenLossAnswer,
     OutageCandidate,
     OutageCandidateEvidence,
+    PartialLossContradiction,
     PlantIncident,
     StopDecision,
 )
@@ -467,6 +468,7 @@ def _delete_plant_records(plant: Plant, budget: _Budget) -> None:
     _delete(StopDecision.objects.filter(plant=plant), budget)
     _delete(OutageCandidateEvidence.objects.filter(candidate__plant=plant), budget)
     _delete(OutageCandidate.objects.filter(plant=plant), budget)
+    _delete(PartialLossContradiction.objects.filter(plant=plant), budget)
     _delete(OpenLossAnswer.objects.filter(revision__incident__plant=plant), budget)
     _delete(IncidentRevision.objects.filter(incident__plant=plant), budget)
     _delete(PlantIncident.objects.filter(plant=plant), budget)

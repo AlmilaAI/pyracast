@@ -8,20 +8,24 @@ from django.dispatch import Signal
 
 from pyracast.plants.models import Plant
 
-# Sent with `plant_id` after the commit of a write that can end the plant's open full stop.
+# Sent with `plant_id` after the commit of a write that can end or contradict an open loss.
 open_stop_check_due = Signal()
 
 
-def open_stop_recorded(plant_id: int, now: datetime) -> None:
+def open_loss_changed(plant_id: int, now: datetime) -> None:
     _request_check(Plant.objects.filter(pk=plant_id), plant_id, now)
 
 
-def readings_arrived(plant_id: int, since: datetime, now: datetime) -> None:
-    """Readings from `since` on may end an open stop, or show one that nobody recorded."""
-    stop_evidence_changed(plant_id, since, now)
+def check_open_losses_again(plant_id: int, now: datetime) -> None:
+    """For a change of what the readings are compared with; nothing where no loss is watched."""
     _request_check(
         Plant.objects.filter(pk=plant_id, next_stop_check_at__isnull=False), plant_id, now
     )
+
+
+def readings_arrived(plant_id: int, since: datetime, now: datetime) -> None:
+    """Readings from `since` on may end an open stop, contradict a partial loss, or show a stop."""
+    stop_evidence_changed(plant_id, since, now)
 
 
 def request_stop_judgement(plant_id: int, since: datetime, now: datetime) -> None:
@@ -38,6 +42,7 @@ def stop_evidence_changed(plant_id: int, since: datetime, now: datetime) -> None
     Plant.objects.filter(pk=plant_id).update(
         stop_evidence_changed_since=_no_later_than(since, "stop_evidence_changed_since")
     )
+    check_open_losses_again(plant_id, now)
 
 
 def on_seen_evidence(end: str) -> Q:

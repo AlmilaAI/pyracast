@@ -2,7 +2,7 @@ import logging
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
@@ -14,7 +14,11 @@ from django.utils.translation import pgettext
 from pyracast.background.failures import limited_read, log_failure
 from pyracast.db import limited_savepoint, limited_transaction
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
-from pyracast.incidents.open_losses import open_loss_prompts_known_at
+from pyracast.incidents.open_losses import (
+    ContradictionEvidence,
+    open_contradictions_in,
+    open_loss_prompts_known_at,
+)
 from pyracast.json_transforms import KT
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assumed_state import AssumedState, limited_assumed_state
@@ -109,8 +113,9 @@ _WAITING_STATUSES = (NotificationDeliveryStatus.PENDING, NotificationDeliverySta
 
 ASKS_ABOUT_LOSSES = Q(prepared_message__report_context__open_losses__0__isnull=False)
 
-# Less than the other reads: the email is complete without this line.
+# Less than the other reads: the email is complete without these optional lines.
 LAST_MAIL_LIMIT = timedelta(seconds=1)
+CONTRADICTION_LIMIT = timedelta(seconds=1)
 
 _NOT_PREPARED: Mapping[str, object] = {
     "method_issue": None,
@@ -444,6 +449,12 @@ class LastMailRead:
 
 
 @dataclass(frozen=True, slots=True)
+class ContradictionRead:
+    items: Mapping[int, tuple[int, ContradictionEvidence]] = field(default_factory=dict)
+    read: bool = True
+
+
+@dataclass(frozen=True, slots=True)
 class ProductionDays:
     """Read before the delivery's locks; the plant state belongs to the issue in `latest_usable`.
     Without `outages_read` the email keeps the outages its forecast was issued with, and says so."""
@@ -457,6 +468,7 @@ class ProductionDays:
     # Why an updated forecast leaves; empty where that could not be read.
     update_causes: tuple[UpdateCause, ...] = ()
     last_mail: LastMailRead | None = None
+    contradictions: ContradictionRead | None = None
 
 
 NOTHING_READ = ProductionDays({})
@@ -578,6 +590,22 @@ def _read_last_mail(delivery: NotificationDelivery) -> LastMailRead:
     return LastMailRead(line)
 
 
+def limited_contradictions(
+    delivery: NotificationDelivery, now: datetime, known: ContradictionRead | None
+) -> ContradictionRead:
+    """Read once, before the locks; a failed read costs the email only these lines."""
+    if known is not None:
+        return known
+    return limited_read(
+        lambda: ContradictionRead(open_contradictions_in(delivery.schedule.region_id, now)),
+        ContradictionRead(read=False),
+        limit=CONTRADICTION_LIMIT,
+        logger=logger,
+        event="partial_loss_contradictions_read_failed",
+        delivery_id=delivery.pk,
+    )
+
+
 def limited_last_mail(delivery: NotificationDelivery, known: LastMailRead | None) -> LastMailRead:
     """Read anew each time, as a yes may come while the email waits; a read that failed once is
     not tried again."""
@@ -674,7 +702,7 @@ def read_outages(delivery: NotificationDelivery, now: datetime) -> None:
     start, end = local_day_bounds(today, zone)[0], local_day_bounds(tomorrow, zone)[1]
 
     def questions() -> object:
-        return open_loss_prompts_known_at(plant.pk, now, zone)
+        return open_loss_prompts_known_at(plant.pk, now, zone, contradictions={})
 
     with limited_transaction(READ_LIMIT):
         overlay_records(plant.pk, start, end, now)
@@ -717,6 +745,11 @@ def compose(
     same_day = days.get(today)
     today_issue = same_day.issue if same_day is not None else None
     today_issue_version = same_day.version if same_day is not None else None
+    contradictions = (
+        production.contradictions.items
+        if production is not None and production.contradictions is not None
+        else (limited_contradictions(delivery, now, None).items if outages_read else {})
+    )
     context = report_context(
         delivery,
         days,
@@ -725,6 +758,7 @@ def compose(
         resolution_minutes=requested,
         update_statuses=update_statuses,
         outages_read=outages_read,
+        contradictions=contradictions,
     )
     if issue and not outages_read:
         context[OUTAGES_UNCHECKED_SINCE] = issue.reference_at.isoformat()
@@ -828,8 +862,8 @@ def discard_freeze(delivery: NotificationDelivery) -> tuple[str, ...]:
 
 
 def _assign(delivery: NotificationDelivery, values: Mapping[str, object]) -> None:
-    for field, value in values.items():
-        setattr(delivery, field, value)
+    for name, value in values.items():
+        setattr(delivery, name, value)
 
 
 def defer_for_morning_forecast(
@@ -872,6 +906,16 @@ def defer_for_morning_forecast(
 
 def _prompt_key(item: Mapping[str, Any]) -> tuple[object, ...]:
     panels = item["panels_mwp"]
+    contradiction = item.get("contradiction")
+    contradiction_key = (
+        (
+            contradiction.get("starts_at"),
+            contradiction.get("ends_at"),
+            float(contradiction["peak_mw"]),
+        )
+        if isinstance(contradiction, Mapping)
+        else None
+    )
     return (
         item["effect"],
         item["since"],
@@ -881,24 +925,38 @@ def _prompt_key(item: Mapping[str, Any]) -> tuple[object, ...]:
         item["stations_out_count"],
         tuple(item.get("stations_out") or ()),
         item.get("expected_return_on"),
+        contradiction_key,
     )
 
 
 def _remaining_open_losses(
-    context: Mapping[str, Any], frozen_losses: list[dict[str, Any]], now: datetime
+    context: Mapping[str, Any],
+    frozen_losses: list[dict[str, Any]],
+    now: datetime,
+    contradictions: ContradictionRead | None,
 ) -> list[dict[str, Any]]:
+    """Without `contradictions`, read before the locks, they are read here; those that could not
+    be read stay in the email as it was drawn up."""
     plant_id = context["plant_id"]
     if isinstance(plant_id, bool) or not isinstance(plant_id, int):
         raise ValueError("Frozen report context is missing plant_id.")
     fresh = [
         serialize_open_loss_prompt(prompt)
-        for prompt in open_loss_prompts_known_at(plant_id, now, cast(str, context["timezone"]))
+        for prompt in open_loss_prompts_known_at(
+            plant_id,
+            now,
+            cast(str, context["timezone"]),
+            contradictions=contradictions.items if contradictions else None,
+        )
     ]
+    unread = contradictions is not None and not contradictions.read
     available = Counter(_prompt_key(item) for item in fresh)
     kept: list[dict[str, Any]] = []
     for item in frozen_losses:
         key = _prompt_key(item)
-        if available[key] > 0:
+        if unread and item.get("contradiction") is not None:
+            kept.append(item)
+        elif available[key] > 0:
             available[key] -= 1
             kept.append(item)
     return kept
@@ -909,6 +967,7 @@ def _refresh_open_losses(
     payload: dict[str, Any],
     now: datetime,
     reading: AbstractContextManager[None] | None = None,
+    contradictions: ContradictionRead | None = None,
 ) -> None:
     context = payload.get("report_context")
     if not isinstance(context, dict):
@@ -922,7 +981,7 @@ def _refresh_open_losses(
         return
     try:
         with reading or nullcontext():
-            kept = _remaining_open_losses(context, frozen_losses, now)
+            kept = _remaining_open_losses(context, frozen_losses, now, contradictions)
         if len(kept) == len(frozen_losses):
             return
         updated_context: dict[str, object] = {**context, "open_losses": kept}
@@ -983,8 +1042,17 @@ def _prepare_loss_prompt(
     def format_prompt() -> Mapping[str, object]:
         prompts = open_loss_prompts(raw_losses)
         tomorrow_state = tomorrow_assumed_state(context)
+        today_day, _ = slot_days(delivery)
+        zone = cast(str | None, context.get("timezone")) or delivery.schedule.region.timezone
         with translation.override(delivery.language):
-            return format_open_loss_prompt(prompts, units, mail, tomorrow_state=tomorrow_state)
+            return format_open_loss_prompt(
+                prompts,
+                units,
+                mail,
+                tomorrow_state=tomorrow_state,
+                timezone=zone,
+                today=today_day,
+            )
 
     return isolate_optional_part(delivery.pk, format_prompt, None, event=OPEN_LOSS_PROMPT_FAILED)
 
@@ -1001,7 +1069,12 @@ def prepare_delivery(
         if _outages_were_read(delivery) == _outages_read(production) and _message_matches_live(
             delivery, plant, now, production
         ):
-            _refresh_open_losses(delivery, delivery.prepared_message, now)
+            _refresh_open_losses(
+                delivery,
+                delivery.prepared_message,
+                now,
+                contradictions=production.contradictions if production else None,
+            )
         else:
             _recompose(delivery, plant, now, production)
 
