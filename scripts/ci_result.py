@@ -6,7 +6,7 @@ from typing import Any
 
 SONAR_JOB = "sonar"
 PROOF_JOB = "merge_proof"
-REUSING_EVENTS = frozenset({"push", "merge_group"})
+QUEUE_EVENT = "merge_group"
 PROVEN_JOBS = frozenset(
     {
         "audit",
@@ -33,7 +33,7 @@ JOB_NAMES = {
     "image_build": "Build image",
     "image_checks": "Image checks",
     "images": "Production images",
-    "merge_proof": "Proof from merge queue run",
+    "merge_proof": "Proof from pull request run",
     "python_coverage": "Python coverage",
     "python_part": "Python tests",
     "scientific": "Scientific libraries",
@@ -62,13 +62,13 @@ def proven(needs: Mapping[str, Mapping[str, Any]]) -> bool:
 def skippable(
     needs: Mapping[str, Mapping[str, Any]], event: str, *, sonar_enabled: bool
 ) -> frozenset[str]:
-    if event not in REUSING_EVENTS:
+    if event != QUEUE_EVENT:
         return frozenset({SONAR_JOB, PROOF_JOB})
     if proven(needs):
         return PROVEN_JOBS | {SONAR_JOB}
     # The verdict judges Sonar's prerequisites even when the scan is skipped; the run that tests
     # what lands on main must also pass the scan while Sonar is on.
-    return frozenset() if event == "merge_group" and sonar_enabled else frozenset({SONAR_JOB})
+    return frozenset() if sonar_enabled else frozenset({SONAR_JOB})
 
 
 def failures(
@@ -128,12 +128,6 @@ def report_failed_jobs(
             print(table, f"[CI run]({run})", sep="\n\n", file=output)
 
 
-def proving_run(needs: Mapping[str, Mapping[str, Any]], event: str) -> str:
-    if event == "push":
-        return "merge queue run"
-    return f"pull request run {needs[PROOF_JOB]['outputs']['run']}"
-
-
 def report_result(
     needs: Mapping[str, Mapping[str, Any]], event: str, environ: Mapping[str, str]
 ) -> int:
@@ -146,7 +140,8 @@ def report_result(
         return 1
     proved = skipped & PROVEN_JOBS if proven(needs) else frozenset()
     counts = (
-        f"Jobs verified by the {proving_run(needs, event)}: {len(proved)}. "
+        f"Jobs verified by the pull request run {needs[PROOF_JOB]['outputs']['run']}: "
+        f"{len(proved)}. "
         f"Other jobs skipped: {len(skipped - proved)}."
         if proved
         else f"Jobs skipped: {len(skipped)}."

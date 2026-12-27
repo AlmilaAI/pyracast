@@ -1,0 +1,51 @@
+name: Dependency caches
+
+# Every run may read the caches of main, but no other run on main fills the two CI reads: without
+# them each first run of a pull request and each full merge queue run downloads every package.
+on:
+  push:
+    branches: [main]
+    # What the keys hash, and this file.
+    paths:
+      - pyproject.toml
+      - uv.lock
+      - scripts/*.py.lock
+      - web/package-lock.json
+      - .github/workflows/dependency-caches.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fill:
+    name: Fill the package caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.13.10
+          enable-cache: true
+      - name: Read the Node.js release of the web image
+        id: node_release
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          version=$(python3 deploy/pinned_image.py web/Dockerfile node --stage base --release)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Set up Node.js
+        if: ${{ !cancelled() && steps.node_release.outcome == 'success' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.node_release.outputs.version }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: uv sync --locked --no-build
+      - run: npm ci --ignore-scripts
+        working-directory: web
