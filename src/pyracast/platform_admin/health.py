@@ -228,6 +228,16 @@ PRESENTATION: Mapping[str, Presentation] = {
         "review",
         recent=False,
     ),
+    "weather_model_silent": Presentation(
+        gettext_lazy("Weather model silent"),
+        gettext_lazy(
+            "A weather model has brought nothing for three mornings. Forecasts go on without it, "
+            "a little less exact."
+        ),
+        PLANTS,
+        "action",
+        recent=False,
+    ),
     "weather_without_access": Presentation(
         gettext_lazy("Paid and free weather access refused"),
         gettext_lazy(

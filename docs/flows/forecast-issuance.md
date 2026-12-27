@@ -26,12 +26,14 @@ Each morning plants receive [forecasts](../FORECAST_METHOD.md#weather-to-power-c
 - Gather arrivals for 90 seconds of quiet, at most three minutes. Skip gathering at the last safe
   pre-bid start. Refreshes pause 08:30–09:20 and 12:10–12:25 and expire at midnight. Outages go
   first, then pre-bid until 15:10, then ordinary refreshes. Plan filers lead pre-bid until sale closes.
-- Under the plant lock, open one refresh and recheck before publishing. Weather must advance or
-  usable production change. Missing sources alone neither trigger nor block. Older shared runs
-  block refreshes unless withdrawn. Yesterday never blocks a morning. A retry yields to a result
-  from this morning or later if every shared run regresses. A shared advance counts even with
-  correction withheld. Pin only used runs. Today may use yesterday's 18 UTC or pre-bid WeatherNext.
-  Scan and calculation apply identical meter withdrawals. Terminal jobs remember refused and
+- Under the plant lock, open one refresh and recheck before publishing. Weather must advance, a
+  withdrawn run issued again included, or usable production change. Older shared runs block
+  refreshes unless withdrawn. A retry of a morning yields to a result from this morning or later if
+  every shared run regresses.
+- A refresh without the learnt correction, or without a source of the plant's latest version, is
+  not shown; a withdrawn run excuses its own source only. Changed production, a new outage or
+  another capacity is always shown. Mornings are never held back.
+- Today may use yesterday's 18 UTC or pre-bid WeatherNext. Terminal jobs remember refused and
   exhausted inputs including outage and capacity revisions in `check_retry.outcomes`.
 - `of_the_morning` (`src/pyracast/plants/present_version.py`) scores each day, clears the
   missing-tomorrow alarm and sets correction weather (`morning_reference`); pages, downloads,
