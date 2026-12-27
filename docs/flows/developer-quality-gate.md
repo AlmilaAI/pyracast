@@ -44,12 +44,12 @@
 - One coordinator lands ready PRs whose `CI result` passed via GraphQL `enqueuePullRequest` with
   `expectedHeadOid` set to the reviewed head, without updating the branch first. The queue tests each entry
   stacked on earlier ones.
-- A tree is proven once, by a full pull request run, green at its first attempt and at most 12 hours old. A
-  later run of that pull request on the same tree only checks the tree and runs Sonar. A queue group on it
-  only builds and checks the release images, tests the shipped web and runs Sonar. A push of `main` reuses
-  the queue run ([release-pipeline.md](release-pipeline.md)). What the queue and `main` run in full: a
-  pipeline change, queue groups until its `main` run passes, a manual dispatch, a tree no run tested (`main`
-  moved, or a group of several pull requests) and any doubtful proof.
+- A queue group reuses its pull request's run on the same tree, green at its first attempt and at most 12
+  hours old: it only builds and checks the release images, tests the shipped web and runs Sonar. A push of
+  `main` reuses the queue run ([release-pipeline.md](release-pipeline.md)). Every ready pull request run, a
+  manual dispatch, an untested tree (`main` moved, or several pull requests grouped) and any doubtful proof
+  run in full; the first job logs why. A pipeline change is judged by its own jobs, so only review guards the
+  gate.
 - A failed or cancelled queue run drops that entry and rebuilds those behind it. Re-enqueue only after its
   PR run passes and Sonar re-scans its head (the queue scan replaced the PR's).
 - CI runs `main` once at a time: a landing waits for the run in progress and replaces the waiting one. A

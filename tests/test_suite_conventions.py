@@ -169,11 +169,14 @@ def test_the_coverage_floor_and_every_scanner_read_the_deployment_code() -> None
     assert coverage["coverage"]["run"]["source"] == ["src", "deploy"]
     assert coverage["coverage"]["report"]["fail_under"] == 100
     assert {"src", "scripts", "deploy", ".github"} <= set(sonar["sonar.sources"].split(","))
-    assert not [
+    # Sonar reads no Python report: what it leaves out of src and deploy, the floor must measure,
+    # also in a directory without __init__.py.
+    assert [
         pattern
         for pattern in sonar["sonar.coverage.exclusions"].split(",")
         if pattern.startswith(("src", "deploy"))
-    ]
+    ] == ["src/**/*.py", "deploy/**/*.py"]
+    assert coverage["coverage"]["report"]["include_namespace_packages"] is True
     assert {"deploy", "scripts", ".agents/hooks.py"} <= set(coverage["mypy"]["files"])
     assert skipped == ["web"]
 

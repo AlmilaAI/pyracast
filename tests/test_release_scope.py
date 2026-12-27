@@ -493,6 +493,7 @@ WORKFLOW_FILES = frozenset(
 JOBS_THAT_NEED_EVERY_PATH = frozenset(
     {
         "ci.yml static",
+        "ci.yml web_static",
         "ci.yml browser_scenarios",
         "ci.yml python_part",
         "ci.yml python_coverage",
@@ -582,10 +583,7 @@ def _jobs_with_an_unreduced_checkout(
     return [
         name
         for name, job in _jobs(directory).items()
-        if name not in needing_every_path
-        and not _checks_out_without_the_unshipped_paths(
-            job, ["/scripts/same_tree.py"] if name == "ci.yml same_tree" else None
-        )
+        if name not in needing_every_path and not _checks_out_without_the_unshipped_paths(job, None)
     ]
 
 

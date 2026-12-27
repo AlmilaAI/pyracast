@@ -87,6 +87,106 @@ esac
     assert ("TLS handshake timeout" in outcome.stderr) == (pulls > 0 and failures > 0)
 
 
+FAKE_REGISTRY = """
+import hashlib
+import os
+import sys
+import time
+from pathlib import Path
+
+state = Path(os.environ["FAKE_STATE"])
+arguments = sys.argv[1:]
+
+
+def manifest(image):
+    return f"manifest of {image}".encode()
+
+
+if arguments[0] != "run" or "login" in arguments:
+    raise SystemExit(0)
+if "inspect" in arguments:
+    image = arguments[-1].rsplit("/", 1)[1].split("@")[0]
+    if not (state / f"holds-{image}").exists():
+        print("manifest unknown", file=sys.stderr)
+        raise SystemExit(1)
+    sys.stdout.buffer.write(manifest(image))
+    raise SystemExit(0)
+image = arguments[-1].rsplit("/", 1)[1].split(":")[0]
+(state / f"started-{image}").touch()
+# Every copy waits for the others, so copies made one after another fail here.
+expected = os.environ["COPIES"].split()
+deadline = time.monotonic() + 30
+while not all((state / f"started-{other}").exists() for other in expected):
+    if time.monotonic() > deadline:
+        raise SystemExit(9)
+    time.sleep(0.01)
+if image == os.environ["FAILING"]:
+    raise SystemExit(1)
+(state / f"holds-{image}").touch()
+volume = next(a for a in arguments if a.endswith(":/credentials"))
+credentials = Path(volume.removesuffix(":/credentials"))
+digest = "sha256:" + hashlib.sha256(manifest(image)).hexdigest()
+(credentials / f"{image}.digest").write_text(digest)
+"""
+REGISTRY = "us-central1-docker.pkg.dev/project/repository"
+
+
+@pytest.mark.parametrize(
+    ("held", "failing"),
+    [((), ""), (("gateway", "postgres", "rabbitmq"), ""), ((), "web"), (("backend",), "gateway")],
+)
+def test_images_are_copied_side_by_side_and_named_only_when_every_one_is_in_the_registry(
+    tmp_path: Path, held: tuple[str, ...], failing: str
+) -> None:
+    fakes, state, directory = (tmp_path / name for name in ("bin", "state", "images"))
+    for created in (fakes, state, directory):
+        created.mkdir()
+    docker = fakes / "docker"
+    docker.write_text(f"#!{sys.executable}\n{FAKE_REGISTRY}", encoding="utf-8")
+    docker.chmod(0o755)
+    digests = {
+        image: "sha256:" + hashlib.sha256(f"manifest of {image}".encode()).hexdigest()
+        for image in ci_images.IMAGES
+    }
+    (directory / "images.json").write_text(
+        json.dumps({"images": {image: {"digest": digests[image]} for image in digests}}),
+        encoding="utf-8",
+    )
+    for image in held:
+        (state / f"holds-{image}").touch()
+    copies = [image for image in ci_images.IMAGES if image not in held]
+    bash = shutil.which("bash")
+    assert bash is not None
+
+    outcome = subprocess.run(  # noqa: S603 -- Resolved bash on the tracked publish script.
+        [bash, "deploy/oci-images.sh", "publish", str(directory), SHA, REGISTRY],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
+            "TMPDIR": str(tmp_path),
+            "GITHUB_ENV": str(tmp_path / "environment"),
+            "REGISTRY_ACCESS_TOKEN": "token",
+            "FAKE_STATE": str(state),
+            "COPIES": " ".join(copies),
+            "FAILING": failing,
+        },
+    )
+
+    assert sorted(path.name for path in state.glob("started-*")) == sorted(
+        f"started-{image}" for image in copies
+    )
+    assert outcome.returncode == (1 if failing else 0), outcome.stderr
+    named = tmp_path / "environment"
+    if failing:
+        assert not named.exists()
+    else:
+        assert sorted(named.read_text(encoding="utf-8").splitlines()) == sorted(
+            f"{image.upper()}_IMAGE={REGISTRY}/{image}@{digests[image]}" for image in digests
+        )
+
+
 def test_json_object_rejects_non_string_keys() -> None:
     with pytest.raises(ValueError, match="JSON object keys must be strings"):
         ci_images._object({"name": "image", 1: "invalid"})

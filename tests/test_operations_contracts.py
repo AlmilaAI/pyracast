@@ -833,7 +833,7 @@ def test_every_workflow_job_caches_exactly_the_locked_dependencies_it_installs()
         for path in sorted(WORKFLOWS.glob("*.y*ml"))
         for identifier, job in workflow(path.name)["jobs"].items()
     }
-    assert {("release.yml", "scan"), ("release.yml", "deploy")} <= jobs.keys()
+    assert ("release.yml", "deploy") in jobs
     for key, job in jobs.items():
         commands = "\n".join(step.get("run", "") for step in job["steps"])
         scripts = run_scripts(commands)

@@ -9,15 +9,17 @@ Scans in `.github/workflows/` and Dependabot keep known vulnerabilities out of p
   warns in an image scan, because the advisory ratings move back and forth.
 - End an image exception by pinning a base image that carries the fix and removing the entry in the same
   change; otherwise recheck it before it expires and renew it.
-- Results follow today's advisory databases, so an unchanged commit can turn red. Release re-runs only the
-  image scans; a daily image rescan and a daily dependency audit report advisories published after a green
-  run.
+- Results follow today's advisory databases, so an unchanged commit can turn red. Release scans nothing
+  again: it deploys the archives CI scanned, which expire after a day. A daily image rescan and a daily
+  dependency audit report advisories published after a green run.
 - An automatic release keeps the serving gateway, PostgreSQL and RabbitMQ images while their folders are
   unchanged. When the daily rescan is red but `main` is green, dispatch CI on `main` and, once it passed,
   Release: only a dispatched release installs the rebuilt images.
 - An enabled Sonar quality gate is part of `CI result`; CodeQL findings stay in GitHub code scanning and gate
   nothing. The CI scan step gets one waited retry when its first try fails, so a short connection fault does
   not fail the job while a failing quality gate still does.
+- Sonar reads the web coverage report only, so it starts when `Web coverage` ends; `src/` and `deploy/` are
+  held by the floor of `Python coverage`, and other Python counts as uncovered.
 - On a merge group Sonar analyses the queue commit as its pull request into `main` (`scripts/merge_queue.py`
   reads both from the queue ref), because the organization's Free plan analyses no branch but `main`. `main`'s
   analysis stays as it was; the pull request's analysis then shows the queue commit. `CI result` requires the

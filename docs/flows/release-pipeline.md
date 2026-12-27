@@ -4,9 +4,12 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 `deploy/install-release.sh`. Landing itself:
 [developer-quality-gate.md](developer-quality-gate.md#landing-a-pull-request).
 
-- The merge queue run builds the images of the exact commit that becomes `main`, without a shared cache. Release
-  deploys those archives by digest, after scanning them again and before any cloud credential exists
+- The merge queue run builds and scans the images of the exact commit that becomes `main`, without a shared cache
+  except for `gateway`, which reads `main`'s build cache. Release verifies those archives before any cloud
+  credential exists and deploys them by digest
   ([dependency-and-code-scanning.md](dependency-and-code-scanning.md)).
+- Only a full run of `main` writes that cache. After a change in `deploy/gateway` or an eviction, the queue's
+  `gateway` build is slow until CI is dispatched on `main`.
 - Release deploys a commit of `main` that passed `CI result`, with its own images and migrations, also after
   `main` moved on. Production never goes back: a commit ends green when a deployed one, or a newer one waiting
   as `deploy` begins, contains it. A deployed commit goes out again only by a dispatch. `admit` compares again
@@ -16,10 +19,9 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   So does a commit whose waiting `main` run a newer landing replaced.
 - `deploy/release_authorization.py` reads CI jobs by display name: renaming a job it names breaks releases.
 - A push of `main` skips what the newest merge queue run of that exact commit passed, if that run ended before
-  `main` reached it, within 24 hours and at its first attempt, still has its images, and nothing `main` gained
-  since its last successful push run touches a pipeline path (`PIPELINE_DIRECTORIES`, `PIPELINE_FILES`);
-  otherwise it runs in full and releases its own images. CI, Release and Sonar main judge this one proof
-  (`prove_landing`).
+  `main` reached it, within 24 hours and at its first attempt, and still has its images, also after a change to
+  the pipeline itself; otherwise it runs in full and releases its own images. CI, Release and Sonar main judge
+  this one proof (`prove_landing`).
 - `admit` is the installer's one gate under the release lock. While `/var/lib/pyracast/release-blocked`
   exists, CI's first Release try exits 3 without changes (a claimed restore exits 2 first). Only an operator's
   dispatch or re-run installs over it, or a second try over what its first began.
