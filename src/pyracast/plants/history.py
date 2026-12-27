@@ -85,9 +85,15 @@ class OutlookReadingsReader(Protocol):
 
 
 def _known_from_now_on(plant: Plant, target_date: date, now: datetime) -> KnownOutages:
-    """Those of a day to come and those before it that may go on into it."""
+    """Those of a day to come and those before it that may go on into it. A damaged record before
+    the day leaves the day its own."""
     start, end = local_day_bounds(target_date, plant.region.timezone)
-    return known_outages(plant.pk, min(start, now), end, now)
+    if now < start:
+        try:
+            return known_outages(plant.pk, now, end, now)
+        except DamagedStoredDataError as error:
+            log_fault("plant", plant.pk, target_date, "other_figure", error)
+    return known_outages(plant.pk, start, end, now)
 
 
 def _forecast_update_payload(

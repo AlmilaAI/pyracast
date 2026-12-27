@@ -80,7 +80,8 @@ class OtherFigureReader(Protocol):
         shown: Mapping[str, Any],
         known: KnownOutages,
         now: datetime,
-    ) -> dict[str, Any] | None: ...
+    ) -> dict[str, Any] | None:
+        """The figure beside the forecast `shown`; None where there is none."""
 
 
 def issue_figure_source(
