@@ -312,7 +312,7 @@ def approve_region(
         region = lock_approval_region(region_id)
         if seen is not None and seen.revision != region.revision:
             raise ConflictError(ErrorCode.CONFLICT, SETUP_CHANGED)
-        if region.status == RegionStatus.APPROVED and region.approved_revision == region.revision:
+        if region.is_approved:
             return False
         if seen is not None:
             require_seen_status(region, seen.status)

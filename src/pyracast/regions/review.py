@@ -102,8 +102,7 @@ def require_seen_status(region: Region, status: str | None) -> None:
 def update_start(region: Region) -> datetime | None:
     if (
         region.deleted_at is not None
-        or region.status != RegionStatus.APPROVED
-        or region.approved_revision != region.revision
+        or not region.is_approved
         or not qualified_zone(region.timezone)
     ):
         return None

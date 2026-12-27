@@ -366,10 +366,7 @@ def save_locked_plant_parameters(
     actor = by.person
     current = declared_parameters(plant)
     configuration = plant.current_configuration
-    approved = (
-        region.status == RegionStatus.APPROVED and region.approved_revision == region.revision
-    )
-    rebound = approved and (
+    rebound = region.is_approved and (
         configuration is None or configuration.region_revision != region.approved_revision
     )
     if current == parameters and not rebound:
@@ -391,7 +388,7 @@ def save_locked_plant_parameters(
     _rename(actor, plant, region, parameters.name)
     activated = False
     if current is None or current.declared() != parameters.declared() or rebound:
-        if approved:
+        if region.is_approved:
             activate_configuration(actor, plant, region, parameters)
             activated = True
         else:
