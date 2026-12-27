@@ -205,7 +205,7 @@ test("the figures of extreme prices follow the rules of the chosen day", async (
     await expect(price(page)).toContainText("Artırılmış tavan");
     await expect(price(page)).toContainText(/4\.725\sTL/);
     await expect(page.locator("#ne-degisiyor")).toContainText(
-        /2026 formülüyle 1\.017\sTL, 2027 formülüyle 540\sTL/,
+        /2026 kurallarıyla 1\.017\sTL, 2027 için yayımlanan kurallarla 540\sTL/,
     );
 
     await form(page).getByLabel("Tarih").fill("2027-01-02");
@@ -219,8 +219,12 @@ test("the figures of extreme prices follow the rules of the chosen day", async (
     await direction.selectOption("deficit");
     await expect(loss(page)).toHaveText(lira("540"));
     await expect(form(page)).toContainText(
-        "Uç fiyatlarda uygulama kesinleşmedi.",
+        /Resmî Gazete formülüyle dengesizlik 540\sTL, EPDK'nın derlediği metinle 1\.017\sTL/,
     );
+    await ptf.fill("2450");
+    await smf.fill("3200");
+    await expect(loss(page)).not.toHaveText(lira("540"));
+    await expect(form(page)).not.toContainText("iki resmî metin");
 });
 
 test("a balancing group pays outside its limit and shows no total", async ({

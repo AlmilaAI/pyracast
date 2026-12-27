@@ -61,7 +61,7 @@ No duty to send forecasts or weather was found for solar.
 The 2027 publication list [LIST] names output per plant for D, and KGÜP and EAK without "per plant". No published interface files anything on TPYS or DBP; TPYS sign-in has an SMS step.
 
 ## What an error costs
-Per hour, on net injection A (unlicensed: output alone). B = final plan corrected for operator instructions and reserves. PTF: day-ahead price; SMF: system marginal price.
+Per hour. A = injection less offtake since 1 November 2026; before, and for unlicensed plants always, injection alone. B = final plan corrected for operator instructions and reserves.
 
 **Deviation (KÜPST)**, output against the **plan** = max(0, |A − B| − m × B) × max(750 TL, PTF, SMF) × n [DEV] [DUY] 110
 
@@ -69,27 +69,30 @@ Per hour, on net injection A (unlicensed: output alone). B = final plan correcte
 |---|---|---|
 | Licensed solar | 0.08 | 0.05; 0.08 with 30 or more fault entries in the month |
 | Solar committed to storage | 0.05 | 0.10 |
-| Unlicensed, transmission; zero-export sites and the other cases of [LÜY] 5(1)(ç)-(e) pay none | 0.20 | 0.02 |
+| Licensed, pooled by an aggregator for the balancing market | Average by MW | 0.05 |
+| Unlicensed, transmission; [LÜY] 5(1)(ç)-(e) sites there pay none | 0.20 | 0.02 |
 | Unlicensed, distribution, pooled | 0.25 | 0.01 |
 
-A balance group does not reduce it; plants an aggregator pools for the balancing market are counted together, with a weighted band [DUY] 110(6). The public pages take these figures from `content/rules/TR/rules.json` (also read by `web/content-tools/market-register.ts`): change both.
+The distribution pool and the exemption hold since 1 November 2026, the rest since 1 January 2026. A balance group does not reduce the charge. The public pages take these figures from `content/rules/TR/rules.json` (also read by `web/content-tools/market-register.ts`): change both.
 
 **Imbalance**, output against what was **sold**:
 
-| | 2026 [IMB] | From 1 January 2027 [IMB27] |
+| | 2026 [IMB] | 2027 as printed in the gazette, **not settled** [IMB27] |
 |---|---|---|
 | Short pays | max(V, PTF, SMF) × (1+k); at the price cap, cap × 1.05 × (1+k) | max(PTF, SMF) × (1+k) |
 | Surplus earns | min(PTF, SMF) × (1−l); below V it pays B₀ × (1+l) | min(PTF, SMF) × (1−l) |
 
-The 2027 text drops the 100 TL floor and the price-cap step; whether EPDK puts them back before 1 January is unknown. V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. System short: k 0.06, l 0.03; long: k 0.03, l 0.06; new values need three months' notice. Price limits 0 to 4,500 TL/MWh [CAP]. In a balance group a member's imbalance is netted up to 4.9 % of its market volume from 2027, 5 % before [GRP]; aggregators cannot join one.
+The gazette's 2027 text has no V, B₀ or price-cap step; EPDK's own consolidation keeps them. Show both results where they differ, until the gazette or a January settlement tells. V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. System short: k 0.06, l 0.03; long: k 0.03, l 0.06. Price limits 0 to 4,500 TL/MWh since 4 April 2026, 3,400 before [CAP].
 
-**YEKDEM and YEKA**: in hours with a reduction instruction, or a long system and PTF or SMF below V, output above the plan, corrected for instructions and reserves, loses its support when PTF is below the YEK price plus any domestic-part price. A plan not filed counts as zero [YEK] 23(6). Never say that an update saves support: the definition points to the 15:30 plan.
+In a balance group a member's imbalance enters up to 5 % of its hour's volume, 4.9 % from 2027 [GRP]; volume is the larger of output and sale when nothing is bought or drawn. Only opposite errors of the hour cancel; the rest is priced alone and billed to the group's responsible party [DUY] 111(3)-(5). Aggregators cannot join one.
+
+**YEKDEM and YEKA**, since 19 October 2026: in hours with a reduction instruction, or a long system and PTF or SMF below V, output above the plan, corrected for instructions and reserves, loses its support when PTF is below the YEK price plus any domestic-part price. A plan not filed counts as zero [YEK] 23(6)-(7). Never say that an update saves support: the definition points to the 15:30 plan.
 
 ## Sources
 RG = resmigazete.gov.tr/eskiler/; M = mevzuat.gov.tr consolidated text, by number.
 - [DUY] M 12985, to 5 Dec 2026. [LÜY] M 31502. [LIC] M 18985. [YEK] M 18907, to 19 Oct 2026. [GRID] M 19722, to 29 Dec 2025
 - [AGG] RG 2024/12/20241217-27.htm. [TR] RG 2026/02/20260214-5.htm; start date RG 2026/05/20260523-1.htm. [DBP] RG 2026/10/20261020-11.pdf. [LIST] RG 2026/10/20261020-12.pdf
-- [DEV] RG 2026/10/20261019-9.pdf, also V. [IMB] RG 2025/12/20251229-1.htm; k, l 20251229-19.pdf. [IMB27] RG 2025/01/20250121-3.htm, also the slip
+- [DEV] RG 2026/10/20261019-9.pdf, also V; until 31 October 2026: 2025/12/20251229-18.pdf. [IMB] RG 2025/12/20251229-1.htm; k, l 20251229-19.pdf. [IMB27] RG 2025/01/20250121-3.htm, also the slip
 - [CAP] RG 2026/04/20260403-12.pdf. [GRP] RG 2026/12/20261205-12.pdf. [DEC5] RG 2026/12/20261205-10.htm. [NET] RG 2026/05/20260505-6.pdf
 - [EP] epias.com.tr, gun-oncesi-piyasasi/surecler, gun-ici-piyasasi/surecler, uzlastirma/ikili-anlasmalar. [2016] its notice of 30 Oct 2016, under [DUY] prov. 36. [2018] its notice on 60 minutes from 1 Oct 2018, under [DUY] 66/A(1)(f)
 - [API] seffaflik.epias.com.tr/electricity-service/technical/tr. [YTBS] ytbsbilgi.teias.gov.tr FAQ; hour from EPİAŞ notice, 23 Oct 2018
