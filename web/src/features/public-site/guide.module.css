@@ -338,9 +338,10 @@
 .page:has([data-stage]) .date {
     margin-bottom: var(--space-2);
 }
-/* Three narrow columns stay a table on a phone instead of a card per row. */
+/* Three narrow columns of figures stay a table on a phone instead of a card per
+   row; a table with article links needs the card. */
 @container (width < 24rem) {
-    .page:has([data-stage]) table:not(:has(th:nth-child(4))) {
+    .page:has([data-stage]) table:not(:has(th:nth-child(4)), :has(a)) {
         thead {
             position: static;
             clip-path: none;

@@ -592,7 +592,7 @@ test("without scripts the answer, the drawing and every term remain", async ({
 test("KGÜP counts no bilateral notice down and sends an aggregated plant to its aggregator at once", async ({
     page,
 }) => {
-    await open(page, "#case=hour=12&plant=aggregator&at=-600");
+    await open(page, "#case=hour=12&plant=aggregator", "17:00:00");
     await expect(instrument(page)).toContainText("sonra açılır");
     await expect(page.locator("main")).not.toContainText("İkili anlaşma");
     await expect(page.locator("main")).toContainText(
