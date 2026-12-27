@@ -444,8 +444,8 @@ function Workspace({
                                 Satış plana eşitse dengesizliği hesaplayın →
                             </a>
                             {!market &&
-                                charge.dayAheadPrice ===
-                                    charge.systemMarginalPrice && (
+                                charge?.dayAheadPrice ===
+                                    charge?.systemMarginalPrice && (
                                     <small>Sistem dengede varsayılır.</small>
                                 )}
                         </p>

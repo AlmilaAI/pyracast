@@ -273,7 +273,7 @@ const readerCase = (change: Record<string, string>) =>
         dayAheadPrice: "2450",
         systemMarginalPrice: "3200",
         ...change,
-    });
+    }).toString();
 
 test("the two prices decide the system direction, also against a shared link", async ({
     page,
