@@ -65,7 +65,7 @@ from pyracast.regions.models import LocationChangeStatus, Region, RegionLocation
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.centre_light import CentreWeather
 from pyracast.shared_correction.repaired_base import SharedBase
-from pyracast.update_clock import is_morning
+from pyracast.update_clock import is_morning, is_refresh_slot, morning_reference
 from pyracast.weather_centres.runs import Source
 
 from .assemble import (
@@ -161,13 +161,17 @@ class Prepared:
     def _source(self, source: Source, day: date) -> SourceReading:
         if (day, source) not in self._sources:
             first = min((run.day for run in self.inputs.history), default=day)
-            today = slot_day(self.inputs.slot_at, self.inputs.plant.timezone)
+            known_at = datetime.fromisoformat(cast(str, self.manifest["as_of"]))
+            slot = self.inputs.slot_at
+            today = slot_day(
+                known_at if is_refresh_slot(slot) else slot, self.inputs.plant.timezone
+            )
             reading = read_source(
                 source,
                 self.inputs.plant.site,
                 first,
                 day,
-                known_at=datetime.fromisoformat(cast(str, self.manifest["as_of"])),
+                known_at=known_at,
                 recorded=self.centre_runs,
                 missing=self.missing_points,
                 include_bid=not is_morning(self.inputs.slot_at) or day == today,
@@ -447,6 +451,11 @@ class SharedWork:
         return [self._weather[pk] for pk in wanted if pk in self._weather]
 
 
+def meter_window_end(slot: datetime, zone: str, *, has_meter_cutoff: bool) -> datetime:
+    start, end = local_day_bounds(slot_day(morning_reference(slot), zone), zone)
+    return start if has_meter_cutoff else end
+
+
 def meter_window(
     site: WeatherSite, meter_known_by: datetime | None, *, rows: Sequence[Row] | None = None
 ) -> MeterWindow:
@@ -454,10 +463,8 @@ def meter_window(
     start, _ = local_day_bounds(
         history_start(site.facts.history_from, site.capacity, rows=rows), zone
     )
-    slot_start, slot_end = local_day_bounds(slot_day(site.slot, zone), zone)
-    if meter_known_by is None:
-        return MeterWindow(start, slot_end, site.slot)
-    return MeterWindow(start, slot_start, meter_known_by)
+    end = meter_window_end(site.slot, zone, has_meter_cutoff=meter_known_by is not None)
+    return MeterWindow(start, end, meter_known_by or site.slot)
 
 
 def _outages_read(

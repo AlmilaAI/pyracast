@@ -64,6 +64,7 @@ from .assemble import canonical_json, slot_day
 from .inputs import (
     RecordedCall,
     meter_window,
+    meter_window_end,
     pinned_ids,
     pins_reads,
     recorded_call,
@@ -486,10 +487,10 @@ def recorded_meter_window_end(
     a target day, and only from hours that had ended when the readings were taken."""
     max_meter_end, _ = local_day_bounds(min(target_days), zone)
     lag_end, _ = local_day_bounds(max(target_days) - timedelta(days=METER_LAG_DAYS - 1), zone)
-    raw_known = inputs.get("meter_known_by")
+    has_meter_cutoff = isinstance(inputs.get("meter_known_by"), str)
     read_until = (
-        local_day_bounds(slot_day(reference_at, zone), zone)[0]
-        if isinstance(raw_known, str)
+        meter_window_end(reference_at, zone, has_meter_cutoff=True)
+        if has_meter_cutoff
         else reference_at
     )
     return min(max_meter_end, lag_end, read_until)

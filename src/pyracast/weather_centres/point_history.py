@@ -2,7 +2,9 @@ from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 
-from django.db.models import QuerySet
+from django.db.models import Q
+
+from pyracast.update_clock import morning_of
 
 from .models import CentreRun
 from .reading.weathernext_files import box_cell
@@ -40,26 +42,36 @@ class Coverage:
 
 
 def point_coverage(now: datetime, *, day: date | None = None) -> dict[Run, Coverage]:
+    primary, _ = collected_points(now, day=day)
+    return primary
+
+
+def collected_points(
+    now: datetime, *, day: date | None = None
+) -> tuple[dict[Run, Coverage], dict[Run, Coverage]]:
+    """The usual forecast day and the earlier one must not fill each other's gaps."""
     first = now.astimezone(UTC).date() - (HISTORY_DAYS - 1) * DAY
-    base = CentreRun.objects.filter(source__in=POINT_SOURCES).exclude(FOR_TODAY)
-    return _coverage(base.filter(day=day) if day is not None else base.filter(day__gte=first))
-
-
-def coverage_for_today(run: Run) -> Coverage:
-    """Of the hours that a run for tomorrow also has of the day before it."""
-    rows = CentreRun.objects.filter(
-        FOR_TODAY, source=run.source, starts_at=run.starts_at, day=run.day - DAY
+    base = CentreRun.objects.filter(source__in=POINT_SOURCES)
+    if day is not None:
+        base = base.filter(day=day)
+    else:
+        base = base.filter(~FOR_TODAY | Q(day__gte=morning_of(now).date()), day__gte=first)
+    rows = base.annotate(in_time=CAME_IN_TIME).values_list(
+        "source",
+        "starts_at",
+        "gap",
+        "layout__points",
+        "layout__archive_gap",
+        "in_time",
+        "part",
+        "day",
     )
-    return _coverage(rows).get(run, Coverage())
-
-
-def _coverage(kept: QuerySet[CentreRun]) -> dict[Run, Coverage]:
-    rows = kept.annotate(in_time=CAME_IN_TIME).values_list(
-        "source", "starts_at", "gap", "layout__points", "layout__archive_gap", "in_time", "part"
-    )
-    held: dict[Run, Coverage] = {}
-    for source, starts_at, gap, points, archive_gap, in_time, part in rows.iterator():
-        cover = held.setdefault(Run(Source(source), starts_at), Coverage())
+    primary: dict[Run, Coverage] = {}
+    earlier: dict[Run, Coverage] = {}
+    for source, starts_at, gap, points, archive_gap, in_time, part, target in rows.iterator():
+        run = Run(Source(source), starts_at)
+        held = primary if target == run.day else earlier
+        cover = held.setdefault(run, Coverage())
         cover.last_part = max(cover.last_part, part)
         if gap:
             cover.gaps.update(point_pairs(points or []))
@@ -68,7 +80,7 @@ def _coverage(kept: QuerySet[CentreRun]) -> dict[Run, Coverage]:
             cover.points.update(point_pairs(points or []))
             if in_time:
                 cover.in_time.update(point_pairs(points or []))
-    return held
+    return primary, earlier
 
 
 def past_work(

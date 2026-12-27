@@ -37,6 +37,9 @@ from pyracast.method_forecasts.gate import (
     history_candidates,
     target_candidates,
 )
+from pyracast.method_forecasts.gate import horizons as horizons
+from pyracast.method_forecasts.gate import morning_day_over as morning_day_over
+from pyracast.method_forecasts.gate import slot_day as slot_day
 
 
 @dataclass(frozen=True)
@@ -68,19 +71,6 @@ class StoredWeather:
             self.sha256,
             mask,
         )
-
-
-def slot_day(slot: datetime, zone: str) -> date:
-    return slot.astimezone(ZoneInfo(zone)).date()
-
-
-def morning_day_over(slot_at: datetime, zone: str, now: datetime) -> bool:
-    return slot_day(slot_at, zone) < slot_day(now, zone)
-
-
-def horizons(slot: datetime, zone: str) -> tuple[date, date]:
-    today = slot_day(slot, zone)
-    return today + DAY, today + 2 * DAY
 
 
 def weather_hours_on(row: StoredWeather, starts: tuple[datetime, ...]) -> tuple[WeatherHour, ...]:
