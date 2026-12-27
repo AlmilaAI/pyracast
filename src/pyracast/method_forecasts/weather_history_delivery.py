@@ -82,6 +82,9 @@ logger = logging.getLogger(__name__)
 
 SLICE_CALLS = 20
 PACE_SECONDS = 1.0
+# A turn that sent nothing lets another point go first; the point that lacks least would otherwise
+# be chosen again at once.
+UNSENT_REST = timedelta(seconds=10)
 
 
 @dataclass(frozen=True)
@@ -303,7 +306,9 @@ def _finish_feed(
     if lease.extension and lease.extension_failures and answered:
         WeatherPointSpend.objects.filter(**point_fields(feed)).update(extension_failures=0)
     if not lease.extension:
-        refresh_progress(feed, now())
+        refresh_progress(feed, sampled := now())
+        if not answered and feed.next_work_at and feed.next_work_at <= sampled:
+            feed.next_work_at = sampled + UNSENT_REST
     refresh_extension_progress(feed, now())
     if not owns(feed, lease.token, WeatherFeedStatus.COLLECTING, now()):
         transaction.set_rollback(True)

@@ -605,6 +605,7 @@ def test_store_first_history_handles_reservation_pause_lost_and_unsent(
     load.refresh_from_db()
     assert load.status == "active"
     monkeypatch.setattr(delivery, "arm_history", arm_history)
+    scenario.clock.advance(delivery.UNSENT_REST)
 
     # 2. LOST reservation on store returns immediately without asking free.
     monkeypatch.setattr(delivery, "reserve_weather_call", lambda *a, **kw: ReservationDecision.LOST)
@@ -620,6 +621,7 @@ def test_store_first_history_handles_reservation_pause_lost_and_unsent(
     scenario.slice(load.pk)
     assert scenario.requests == []
     monkeypatch.setattr(delivery, "reserve_weather_call", reserve_weather_call)
+    scenario.clock.advance(delivery.UNSENT_REST)
 
     # 4. Lease lost during store miss stops cleanly without calling free.
     from uuid import uuid4
