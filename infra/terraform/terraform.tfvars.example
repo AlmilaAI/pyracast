@@ -7,5 +7,5 @@ acme_email = "operator@example.com"
 operator_members = ["user:operator@example.com"]
 
 # PostgreSQL shares the single application VM; hourly backups live in a private bucket.
-machine_type = "e2-standard-2"
+machine_type = "e2-standard-4"
 data_disk_gb = 30

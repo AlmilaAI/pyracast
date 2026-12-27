@@ -2,7 +2,8 @@
 
 One Compute Engine VM runs every service under Docker Compose behind Cloudflare; PostgreSQL, RabbitMQ and the
 gateway's certificates live on a persistent data disk. Hourly and pre-release dumps go to a private bucket
-that deletes each generation seven days after creation; there is no
+that deletes each generation seven days after creation; the first of each UTC day stays 30 days under
+`daily/`, and the data disk is snapshotted daily for three days. There is no
 point-in-time recovery and no failover. A release may run at any time; it closes the site while it migrates,
 otherwise for seconds. On the VM, `compose` stands for
 `docker compose --env-file deploy/release.env -f deploy/compose.yaml`,

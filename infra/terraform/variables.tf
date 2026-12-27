@@ -55,7 +55,7 @@ variable "acme_email" {
 variable "machine_type" {
   description = "VM capacity for PostgreSQL, frontend, API, broker and independent workers."
   type        = string
-  default     = "e2-standard-2"
+  default     = "e2-standard-4"
 }
 
 variable "artifact_cleanup_dry_run" {
@@ -95,13 +95,13 @@ variable "backup_retention_days" {
 variable "backup_daily_tier" {
   description = "Keep the first hourly backup of each UTC day for 30 days under daily/ (storage cost)."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "data_disk_snapshot_days" {
   description = "Days a daily snapshot of the data disk is kept (storage cost); 0 takes none. At most seven days."
   type        = number
-  default     = 0
+  default     = 3
 
   validation {
     condition     = var.data_disk_snapshot_days >= 0 && var.data_disk_snapshot_days <= 7 && floor(var.data_disk_snapshot_days) == var.data_disk_snapshot_days
