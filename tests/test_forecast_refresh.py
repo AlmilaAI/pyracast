@@ -1355,7 +1355,10 @@ def test_a_reading_of_last_week_before_the_history_starts_is_left_out(
     owner, plant = _market_plant(monkeypatch, settings)
     day = TODAY - 7 * DAY
     _market_reading(plant, meter_source(plant, owner), day, REFERENCE - HOUR)
-    history, basis = {plant.pk: TODAY - starts * DAY}, {plant.pk: "net_export"}
+    # A plant with a longer history widens the question that is asked for all of them.
+    other = plant.pk + 1
+    history = {plant.pk: TODAY - starts * DAY, other: TODAY - 30 * DAY}
+    basis = dict.fromkeys(history, "net_export")
     state = meter_states(history, TODAY, REFERENCE, basis)[plant.pk]
     assert (day.isoformat() in state.values) == read
 
