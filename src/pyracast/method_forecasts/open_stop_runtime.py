@@ -1,13 +1,14 @@
 import logging
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from functools import partial
 from zoneinfo import ZoneInfo
 
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, QuerySet
 from django.utils import timezone
 
 from pyracast.background.claims import claim_unless_contended
@@ -29,8 +30,10 @@ from pyracast.incidents.partial_contradictions import (
     detect_partial_contradictions,
 )
 from pyracast.incidents.stop_readings import StopReading, daylight_hours, read_stop
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.runtime import lock_plant_for_forecast
 from pyracast.plants.models import Plant, active_plant
+from pyracast.plants.production import plant_today
 
 PLANTS_PER_CYCLE = 10
 RECHECK_AFTER = timedelta(days=1)
@@ -39,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 
 def check_open_stops(now: datetime) -> None:
-    """Repeat the checks of open full stops that a write or the daily round left due."""
+    """Repeat the checks of open losses that a write or the daily round left due."""
     due = Plant.objects.filter(active_plant(), next_stop_check_at__lte=now).order_by(
         "next_stop_check_at", "pk"
     )
@@ -68,7 +71,6 @@ class _PartialCheck:
     incident_id: int
     revision: IncidentRevision
     detected: DetectedContradiction | None
-    dismissed: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,87 +113,45 @@ def _record(read: Plant, finding: _Finding, now: datetime) -> None:
             next_check = now + RECHECK_AFTER
             _rest_question(plant, revision, finding, now)
     if _record_partials(plant, finding.partials, now):
-        next_check = now + RECHECK_AFTER
+        # At midnight today's readings become a completed day, in time for the morning email.
+        midnight = local_day_bounds(plant_today(plant, now), plant.region.timezone)[1]
+        next_check = min(midnight, now + RECHECK_AFTER)
     Plant.objects.filter(pk=plant.pk).update(next_stop_check_at=next_check)
 
 
 def _record_partials(plant: Plant, checks: Sequence[_PartialCheck], now: datetime) -> bool:
     """Persist or retract contradictions on open partial losses; return whether to recheck."""
-    locked = {
-        item.pk: item
-        for item in PlantIncident.objects.select_for_update(nowait=True)
-        .filter(
-            plant=plant,
-            effect__in=PARTIAL_EFFECTS,
-            ends_at__isnull=True,
-            cancelled_at__isnull=True,
-        )
-        .order_by("pk")
-    }
+    locked = {row.pk: row for row in _open_partials(plant).select_for_update(nowait=True)}
     if not locked:
         return False
-    open_by_incident = {
-        row.incident_id: row
-        for row in PartialLossContradiction.objects.select_for_update(nowait=True).filter(
-            incident_id__in=locked,
-            resolved_at__isnull=True,
-        )
-    }
-    checked_by_id = {item.incident_id: item for item in checks}
-    keep_checking = False
-    for incident_id, live in locked.items():
-        check = checked_by_id.get(incident_id)
-        if check is None or live.revision != check.revision.revision:
-            keep_checking = True
-            continue
-        existing = open_by_incident.get(incident_id)
-        if check.dismissed:
-            if existing is not None:
-                existing.resolved_at = now
-                existing.resolution = ContradictionResolution.RETRACTED
-                existing.save(update_fields=("resolved_at", "resolution"))
-            continue
-        keep_checking = True
-        detected = check.detected
-        if detected is not None:
-            if existing is None:
-                PartialLossContradiction.objects.create(
-                    plant=plant,
-                    incident=live,
-                    revision=check.revision,
-                    starts_at=detected.starts_at,
-                    ends_at=detected.ends_at,
-                    peak_mw=detected.peak_mw,
-                    remaining_cap_mw=detected.remaining_cap_mw,
-                    recorded_stations_out_count=detected.recorded_stations_out_count,
-                    detected_at=now,
-                )
-            elif (
-                existing.starts_at != detected.starts_at
-                or existing.ends_at != detected.ends_at
-                or existing.peak_mw != detected.peak_mw
-                or existing.remaining_cap_mw != detected.remaining_cap_mw
-                or existing.recorded_stations_out_count != detected.recorded_stations_out_count
-            ):
-                existing.starts_at = detected.starts_at
-                existing.ends_at = detected.ends_at
-                existing.peak_mw = detected.peak_mw
-                existing.remaining_cap_mw = detected.remaining_cap_mw
-                existing.recorded_stations_out_count = detected.recorded_stations_out_count
-                existing.save(
-                    update_fields=(
-                        "starts_at",
-                        "ends_at",
-                        "peak_mw",
-                        "remaining_cap_mw",
-                        "recorded_stations_out_count",
-                    )
-                )
-        elif existing is not None:
-            existing.resolved_at = now
-            existing.resolution = ContradictionResolution.RETRACTED
-            existing.save(update_fields=("resolved_at", "resolution"))
-    return keep_checking
+    # Read under the lock: a person may have answered while the readings were compared.
+    asked = locked.keys() - _dismissed(_revisions(locked))
+    for check in checks:
+        if check.incident_id in asked and (
+            locked[check.incident_id].revision == check.revision.revision
+        ):
+            _record_contradiction(plant, check, now)
+    return bool(asked)
+
+
+def _record_contradiction(plant: Plant, check: _PartialCheck, now: datetime) -> None:
+    if check.detected is None:
+        PartialLossContradiction.objects.filter(
+            incident_id=check.incident_id, resolved_at__isnull=True
+        ).update(resolved_at=now, resolution=ContradictionResolution.RETRACTED)
+        return
+    evidence = asdict(check.detected)
+    PartialLossContradiction.objects.update_or_create(
+        incident_id=check.incident_id,
+        resolved_at=None,
+        defaults=evidence,
+        create_defaults={
+            **evidence,
+            "plant": plant,
+            "revision": check.revision,
+            "detected_at": now,
+        },
+    )
 
 
 def _rest_question(
@@ -217,54 +177,51 @@ def _open_stop(plant: Plant, *, lock: bool = False) -> PlantIncident | None:
     return (stops.select_for_update(nowait=True) if lock else stops).first()
 
 
-def _find_partials(plant: Plant, now: datetime) -> tuple[_PartialCheck, ...]:
-    open_partials = list(
-        PlantIncident.objects.filter(
-            plant=plant,
-            effect__in=PARTIAL_EFFECTS,
-            ends_at__isnull=True,
-            cancelled_at__isnull=True,
-        ).order_by("pk")
-    )
-    if not open_partials:
-        return ()
-    by_incident: dict[int, list[IncidentRevision]] = {row.pk: [] for row in open_partials}
-    for rev in IncidentRevision.objects.filter(incident_id__in=by_incident).order_by(
+def _open_partials(plant: Plant) -> QuerySet[PlantIncident]:
+    return PlantIncident.objects.filter(
+        plant=plant,
+        effect__in=PARTIAL_EFFECTS,
+        ends_at__isnull=True,
+        cancelled_at__isnull=True,
+    ).order_by("pk")
+
+
+def _revisions(incident_ids: Iterable[int]) -> dict[int, list[IncidentRevision]]:
+    """Each outage's revisions since a person stated its present loss, from the newest."""
+    by_incident: defaultdict[int, list[IncidentRevision]] = defaultdict(list)
+    for revision in IncidentRevision.objects.filter(incident_id__in=incident_ids).order_by(
         "incident_id", "-revision"
     ):
-        by_incident[rev.incident_id].append(rev)
-    suffix_by_incident = {
-        pk: unchanged_loss_state_revisions(revs) for pk, revs in by_incident.items() if revs
+        by_incident[revision.incident_id].append(revision)
+    return {
+        pk: list(unchanged_loss_state_revisions(revisions)) for pk, revisions in by_incident.items()
     }
-    suffix_rev_ids = [rev.pk for suffix in suffix_by_incident.values() for rev in suffix]
-    dismissed_revs = set(
+
+
+def _dismissed(revisions: Mapping[int, Sequence[IncidentRevision]]) -> set[int]:
+    """The losses whose contradiction a person has answered with "none is back"."""
+    return set(
         PartialLossContradiction.objects.filter(
-            revision_id__in=suffix_rev_ids,
+            revision__in=[row for suffix in revisions.values() for row in suffix],
             resolution=ContradictionResolution.DISMISSED,
-        ).values_list("revision_id", flat=True)
+        ).values_list("incident_id", flat=True)
     )
-    dismissed_incidents = {
-        pk
-        for pk, suffix in suffix_by_incident.items()
-        if any(rev.pk in dismissed_revs for rev in suffix)
-    }
-    undismissed = [row for row in open_partials if row.pk not in dismissed_incidents]
+
+
+def _find_partials(plant: Plant, now: datetime) -> tuple[_PartialCheck, ...]:
     configuration = plant.current_configuration
-    detected = (
-        detect_partial_contradictions(plant, configuration, undismissed, now)
-        if configuration is not None and undismissed
-        else {}
+    open_partials = list(_open_partials(plant))
+    if configuration is None or not open_partials:
+        return ()
+    revisions = _revisions(row.pk for row in open_partials)
+    detected = detect_partial_contradictions(
+        plant,
+        configuration,
+        open_partials,
+        {pk: suffix[-1].created_at for pk, suffix in revisions.items()},
+        now,
     )
-    return tuple(
-        _PartialCheck(
-            incident_id=row.pk,
-            revision=by_incident[row.pk][0],
-            detected=detected.get(row.pk),
-            dismissed=row.pk in dismissed_incidents,
-        )
-        for row in open_partials
-        if by_incident[row.pk]
-    )
+    return tuple(_PartialCheck(pk, suffix[0], detected.get(pk)) for pk, suffix in revisions.items())
 
 
 def _find(plant: Plant, now: datetime) -> _Finding:

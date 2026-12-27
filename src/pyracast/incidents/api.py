@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
@@ -335,16 +335,13 @@ class _OptionalContradictionField(serializers.Field[Any, Any, Any, Any]):
         if state is None or state.contradiction is None:
             raise serializers.SkipField()
         zone = ZoneInfo(self.context["plant_timezone"])
-        start_day = instance.starts_at.astimezone(zone).date()
-        contradiction_day = state.contradiction.starts_at.astimezone(zone).date()
-        suggested = max(start_day + timedelta(days=1), contradiction_day)
         return {
             "starts_at": state.contradiction.starts_at,
             "ends_at": state.contradiction.ends_at,
             "peak_mw": state.contradiction.peak_mw,
             "remaining_cap_mw": state.contradiction.remaining_cap_mw,
             "recorded_stations_out_count": state.contradiction.recorded_stations_out_count,
-            "suggested_return_on": suggested,
+            "suggested_return_on": state.contradiction.starts_at.astimezone(zone).date(),
         }
 
     def to_representation(self, value: Any) -> dict[str, Any]:

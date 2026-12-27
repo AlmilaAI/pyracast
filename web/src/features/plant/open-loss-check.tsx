@@ -424,12 +424,11 @@ function contradictionText(
                   end,
                   power,
               });
+    const stationsOut =
+        c.recorded_stations_out_count ?? row.stations_out.length;
     const impossible =
         row.effect === "stations_out"
-            ? t("contradictionStationsImpossible", {
-                  count:
-                      c.recorded_stations_out_count ?? row.stations_out.length,
-              })
+            ? t("contradictionStationsImpossible", { count: stationsOut })
             : t("contradictionPanelsImpossible", {
                   panels: format.recordedQuantityScaled(
                       row.available_dc_mw,
@@ -439,9 +438,14 @@ function contradictionText(
               });
     const ask = !includeQuestion
         ? null
-        : row.effect === "stations_out" && row.stations_out.length > 1
-          ? t("whichStationsBackQuestion")
-          : t("isItBackQuestion");
+        : row.effect === "stations_out" && row.stations_out.length < stationsOut
+          ? t("whichOfTheseBackQuestion", {
+                numbers: row.stations_out.join(", "),
+                count: row.stations_out.length,
+            })
+          : row.effect === "stations_out" && row.stations_out.length > 1
+            ? t("whichStationsBackQuestion")
+            : t("isItBackQuestion");
     return [produced, impossible, ask].filter(Boolean).join(" ");
 }
 

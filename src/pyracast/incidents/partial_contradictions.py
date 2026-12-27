@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from math import isclose, isfinite
@@ -8,9 +8,9 @@ from zoneinfo import ZoneInfo
 from pyracast.incidents.capacity_timeline import (
     CapacityInService,
     CapacityInServiceError,
-    PartialOutage,
 )
 from pyracast.incidents.models import OutageEffect, PlantIncident
+from pyracast.incidents.operations import partial_outage
 from pyracast.incidents.stop_readings import hours_in_daylight, meters_only_panels
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
@@ -19,6 +19,7 @@ from pyracast.plants.models import MeasurementBasis, Plant, PlantConfiguration
 from pyracast.plants.production import slot_value
 
 _HOUR = timedelta(hours=1)
+_DAY = timedelta(days=1)
 # Real outdoor AC peak of panels stays below STC nameplate (44-plant check, Jan 2025-Mar 2026).
 DC_PEAK_FACTOR = 0.90
 CONTRADICTION_MULTIPLIER = 1.05
@@ -106,15 +107,6 @@ def find_contradicting_run(
     return best
 
 
-def _partial_outage_from_row(row: PlantIncident) -> PartialOutage:
-    return PartialOutage(
-        starts_at=row.starts_at,
-        ends_at=row.ends_at,
-        stations=frozenset(row.stations_out),
-        panels_mw=row.available_dc_mw,
-    )
-
-
 def _hourly_daylight_energy(
     configuration: PlantConfiguration, day: date, rows: list[Measurement]
 ) -> list[tuple[datetime, float | None]]:
@@ -125,41 +117,24 @@ def _hourly_daylight_energy(
     return result
 
 
-def _detect_station_contradiction(
+def _detect(
     day: date,
     installed: Row,
-    station_rows: Sequence[PlantIncident],
+    rows: Sequence[PlantIncident],
     hourly: Sequence[tuple[datetime, float | None]],
     measurement_basis: str,
 ) -> DetectedContradiction | None:
-    station_losses = tuple(_partial_outage_from_row(row) for row in station_rows)
-    cis = CapacityInService(day, installed, station_losses)
-    if cis.every_station_out:
+    in_service = CapacityInService(day, installed, tuple(partial_outage(row) for row in rows))
+    if in_service.every_station_out:
         return None
+    whole = CapacityInService(day, installed, ())
     try:
-        cap = remaining_capacity_mw(installed, cis, measurement_basis)
+        cap = remaining_capacity_mw(installed, in_service, measurement_basis)
     except CapacityInServiceError, ValueError:
         return None
-    if cap <= 0 or (run := find_contradicting_run(hourly, cap)) is None:
+    # Where the loss does not lower the limit, its return would not explain the output either.
+    if cap >= remaining_capacity_mw(installed, whole, measurement_basis):
         return None
-    return DetectedContradiction(
-        starts_at=run.starts_at,
-        ends_at=run.ends_at,
-        peak_mw=run.peak_mw,
-        remaining_cap_mw=run.remaining_cap_mw,
-        recorded_stations_out_count=len(cis.stations_out),
-    )
-
-
-def _detect_panel_contradiction(
-    day: date,
-    installed: Row,
-    row: PlantIncident,
-    hourly: Sequence[tuple[datetime, float | None]],
-    measurement_basis: str,
-) -> DetectedContradiction | None:
-    cis = CapacityInService(day, installed, (_partial_outage_from_row(row),))
-    cap = remaining_capacity_mw(installed, cis, measurement_basis)
     if (run := find_contradicting_run(hourly, cap)) is None:
         return None
     return DetectedContradiction(
@@ -167,86 +142,57 @@ def _detect_panel_contradiction(
         ends_at=run.ends_at,
         peak_mw=run.peak_mw,
         remaining_cap_mw=run.remaining_cap_mw,
-        recorded_stations_out_count=None,
+        recorded_stations_out_count=len(in_service.stations_out) or None,
     )
-
-
-def _detect_day_contradictions(
-    day: date,
-    installed: Row,
-    active: Sequence[PlantIncident],
-    remaining_ids: set[int],
-    hourly: Sequence[tuple[datetime, float | None]],
-    measurement_basis: str,
-    found: dict[int, DetectedContradiction],
-) -> None:
-    station_rows = [row for row in active if row.effect == OutageEffect.STATIONS_OUT]
-    station_targets = [row for row in station_rows if row.pk in remaining_ids]
-    if station_targets:
-        detected = _detect_station_contradiction(
-            day, installed, station_rows, hourly, measurement_basis
-        )
-        if detected is not None:
-            for row in station_targets:
-                found[row.pk] = detected
-                remaining_ids.remove(row.pk)
-
-    for row in active:
-        if row.effect != OutageEffect.REDUCED_CAPACITY or row.pk not in remaining_ids:
-            continue
-        detected = _detect_panel_contradiction(day, installed, row, hourly, measurement_basis)
-        if detected is not None:
-            found[row.pk] = detected
-            remaining_ids.remove(row.pk)
 
 
 def detect_partial_contradictions(
     plant: Plant,
     configuration: PlantConfiguration,
     open_partials: Sequence[PlantIncident],
+    stated_at: Mapping[int, datetime],
     now: datetime,
 ) -> dict[int, DetectedContradiction]:
-    """Newest completed-day meter contradiction for each open partial loss on `plant`."""
-    if not open_partials:
-        return {}
+    """First completed day whose readings contradict each open partial loss on `plant`.
+
+    Only days after the loss began and after a person last stated it count: a record covers its
+    first day whole although the fault may have come at noon, and earlier output was known then.
+    """
     zone = ZoneInfo(configuration.timezone)
     today = now.astimezone(zone).date()
-    yesterday = today - timedelta(days=1)
-    first_day = min(row.starts_at.astimezone(zone).date() for row in open_partials)
-    if first_day > yesterday:
+    asked_from = {
+        row.pk: max(row.starts_at, stated_at[row.pk]).astimezone(zone).date() + _DAY
+        for row in open_partials
+    }
+    first_day = min(asked_from.values(), default=today)
+    if first_day >= today:
         return {}
-    window_start, _ = local_day_bounds(first_day, zone.key)
-    today_start, _ = local_day_bounds(today, zone.key)
+    today_start = local_day_bounds(today, zone.key)[0]
     selected = select_production_measurements(
-        plant, configuration, window_start, today_start, now
+        plant, configuration, local_day_bounds(first_day, zone.key)[0], today_start, now
     ).selection
     readings_by_day: defaultdict[date, list[Measurement]] = defaultdict(list)
     for item in selected.effective:
         if item.quality != "invalid":
             readings_by_day[item.starts_at.astimezone(zone).date()].append(item)
-    if not readings_by_day:
-        return {}
-    capacity_history = capacity_rows(current_capacity(plant.pk))
-    if not capacity_history:
-        return {}
+    capacity_history = capacity_rows(current_capacity(plant.pk)) if readings_by_day else ()
 
     found: dict[int, DetectedContradiction] = {}
-    remaining_ids = {row.pk for row in open_partials}
-    span_days = (yesterday - first_day).days
-    for offset in range(span_days + 1):
-        if not remaining_ids:
+    for day in sorted(readings_by_day):
+        if len(found) == len(open_partials):
             break
-        day = yesterday - timedelta(days=offset)
-        day_rows = readings_by_day.get(day)
-        installed = in_force(capacity_history, day) if day_rows else None
-        if day_rows is None or installed is None or not meters_only_panels(installed):
+        installed = in_force(capacity_history, day)
+        if installed is None or not meters_only_panels(installed):
             continue
-        day_start, _ = local_day_bounds(day, zone.key)
+        hourly = _hourly_daylight_energy(configuration, day, readings_by_day[day])
+        day_start = local_day_bounds(day, zone.key)[0]
         active = [row for row in open_partials if row.starts_at <= day_start]
-        if not any(row.pk in remaining_ids for row in active):
-            continue
-        hourly = _hourly_daylight_energy(configuration, day, day_rows)
-        _detect_day_contradictions(
-            day, installed, active, remaining_ids, hourly, configuration.measurement_basis, found
-        )
+        stations = [row for row in active if row.effect == OutageEffect.STATIONS_OUT]
+        for row in active:
+            if row.pk in found or day < asked_from[row.pk]:
+                continue
+            together = stations if row.effect == OutageEffect.STATIONS_OUT else [row]
+            detected = _detect(day, installed, together, hourly, configuration.measurement_basis)
+            if detected is not None:
+                found[row.pk] = detected
     return found

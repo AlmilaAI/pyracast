@@ -33,7 +33,13 @@ async function mountSite(
         role = "admin",
         language = "tr",
         effect = "stations_out",
-    }: { role?: Role; language?: "tr" | "en"; effect?: Effect } = {},
+        stationsOutTogether = 4,
+    }: {
+        role?: Role;
+        language?: "tr" | "en";
+        effect?: Effect;
+        stationsOutTogether?: number;
+    } = {},
 ) {
     await page.clock.setFixedTime(new Date("2026-12-25T08:00:00Z")); // 25 Dec 11:00 Istanbul
     await mockApi(page, { account: { current: firstAccount } });
@@ -113,7 +119,9 @@ async function mountSite(
                       peak_mw: effect === "stations_out" ? 9.8 : 8.6,
                       remaining_cap_mw: effect === "stations_out" ? 6.78 : 5.4,
                       recorded_stations_out_count:
-                          effect === "stations_out" ? 4 : null,
+                          effect === "stations_out"
+                              ? stationsOutTogether
+                              : null,
                   },
         created_at: "2026-12-14T06:00:00Z",
         updated_at: "2026-12-14T06:00:00Z",
@@ -387,4 +395,19 @@ test("panel-only loss asks without station choices and viewer only proposes retu
     await expect(
         viewerSection.getByRole("button", { name: "Hiçbiri", exact: true }),
     ).toHaveCount(0);
+});
+
+test("a record names its own stations where another record holds more out", async ({
+    page,
+}) => {
+    await mountSite(page, { stationsOutTogether: 6 });
+    await page.goto(FORECAST_PATH);
+    await expect(
+        page.getByRole("region", {
+            name: "Devam eden kesintiler",
+            exact: true,
+        }),
+    ).toContainText(
+        "6 istasyon devre dışıyken bu olamaz. 1, 2, 3, 4 numaralı istasyonlardan hangileri döndü?",
+    );
 });

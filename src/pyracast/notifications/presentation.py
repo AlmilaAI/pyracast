@@ -442,17 +442,13 @@ def _day(
 def _contradiction(raw: object) -> ContradictionEvidence | None:
     if raw is None:
         return None
-    if not isinstance(raw, Mapping):
-        raise ValueError("Invalid contradiction in open-loss prompt.")
-    count = raw.get("recorded_stations_out_count")
-    if count is not None and (isinstance(count, bool) or not isinstance(count, int) or count < 1):
-        raise ValueError("Invalid recorded_stations_out_count in open-loss prompt.")
+    evidence = cast(Mapping[str, Any], raw)
     return ContradictionEvidence(
-        starts_at=datetime.fromisoformat(cast(str, raw["starts_at"])),
-        ends_at=datetime.fromisoformat(cast(str, raw["ends_at"])),
-        peak_mw=float(raw["peak_mw"]),
-        remaining_cap_mw=float(raw["remaining_cap_mw"]),
-        recorded_stations_out_count=count,
+        starts_at=datetime.fromisoformat(evidence["starts_at"]),
+        ends_at=datetime.fromisoformat(evidence["ends_at"]),
+        peak_mw=evidence["peak_mw"],
+        remaining_cap_mw=evidence["remaining_cap_mw"],
+        recorded_stations_out_count=evidence["recorded_stations_out_count"],
     )
 
 

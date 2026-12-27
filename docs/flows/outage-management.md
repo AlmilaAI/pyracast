@@ -37,12 +37,11 @@ found: [full-stops.md](full-stops.md).
   other source) end nothing. After a person reopens it, only later hours count; a concurrent manual end
   outweighs it. A measured standstill (two zero hours or one below 0.5 % of AC capacity) rests the
   question below.
-- An open partial outage is never ended by the meter. The same check (`partial_contradictions.py`)
-  records a `PartialLossContradiction` when two consecutive valid daylight hours on a completed day
-  exceed 1.05 times remaining capacity (`min(inverter AC left, 0.90 × DC left, export limit)` for net
-  export), overriding the seven-day rest on Forecast, Outages, mail and the administrator plant list.
-  Shared meters (battery or other source) and missing or invalid readings raise nothing. “None”
-  (`meter_contradiction`) dismisses it for that `loss_state_key`; returning stations resolves it.
+- The meter never ends a partial outage; it raises a question despite the seven-day rest
+  (`partial_contradictions.py`): two consecutive daylight hours above 1.05 times what is left, on a
+  completed day after the loss began and was last stated. The first is the suggested return.
+  Open station losses count together; limits the loss does not lower, shared meters and invalid readings
+  do not. “None” holds until the loss changes.
 - Every write adds an immutable revision.
 - An open outage is asked about from the day after recording or change until return: full outages by day
   and hour, partial losses by first whole day in service. Without a question due, Forecast still offers

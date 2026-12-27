@@ -231,6 +231,17 @@ def _power_text(power_mw: float, units: DisplayUnits) -> str:
     return f"{energy_number(power_mw, scale=units.scale, decimals=decimals)}{NBSP}{units.power}"
 
 
+def _which_are_back(stations: tuple[int, ...], recorded_out: int) -> str:
+    """Names the stations of this record where others are out too, so each question is its own."""
+    if stations and len(stations) < recorded_out:
+        return ngettext(
+            "Is station %(numbers)s back in service?",
+            "Which of stations %(numbers)s are back?",
+            len(stations),
+        ) % {"numbers": _station_numbers(stations)}
+    return _("Which ones are back?") if recorded_out > 1 else _("Is it back in service?")
+
+
 def _contradiction_line(
     prompt: OpenLossPrompt,
     units: DisplayUnits,
@@ -278,11 +289,7 @@ def _contradiction_line(
             "This is not possible with %(count)d stations out.",
             count,
         ) % {"count": count}
-        ask = (
-            _("Which ones are back?")
-            if len(prompt.stations_out) > 1 or (not prompt.stations_out and count > 1)
-            else _("Is it back in service?")
-        )
+        ask = _which_are_back(prompt.stations_out, count)
         return f"{produced} {impossible} {ask}"
     if prompt.effect == OutageEffect.REDUCED_CAPACITY and prompt.panels_mwp is not None:
         impossible = _("This is not possible with %(panels)s of panels in service.") % {

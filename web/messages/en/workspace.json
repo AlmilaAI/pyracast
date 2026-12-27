@@ -1005,6 +1005,7 @@
         "contradictionStationsImpossible": "{count, plural, one {This is not possible with # station out.} other {This is not possible with # stations out.}}",
         "contradictionPanelsImpossible": "This is not possible with {panels} of panels in service.",
         "whichStationsBackQuestion": "Which ones are back?",
+        "whichOfTheseBackQuestion": "{count, plural, one {Is station {numbers} back in service?} other {Which of stations {numbers} are back?}}",
         "allReturned": "All",
         "chooseStations": "Choose stations",
         "noneReturned": "None",

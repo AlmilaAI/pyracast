@@ -1005,6 +1005,7 @@
         "contradictionStationsImpossible": "{count} istasyon devre dışıyken bu olamaz.",
         "contradictionPanelsImpossible": "Devredeki panel gücü {panels} iken bu olamaz.",
         "whichStationsBackQuestion": "Hangileri döndü?",
+        "whichOfTheseBackQuestion": "{count, plural, one {{numbers} numaralı istasyon yeniden devrede mi?} other {{numbers} numaralı istasyonlardan hangileri döndü?}}",
         "allReturned": "Hepsi",
         "chooseStations": "İstasyon seç",
         "noneReturned": "Hiçbiri",

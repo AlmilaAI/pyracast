@@ -1,14 +1,16 @@
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from importlib import import_module
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
+from django.apps import apps
 from django.contrib.auth.models import User
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
-from django.utils import timezone
+from django.utils import timezone, translation
 
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, WorkspaceRole
@@ -32,13 +34,18 @@ from pyracast.incidents.partial_contradictions import (
     remaining_capacity_mw,
 )
 from pyracast.local_time import local_day_bounds
+from pyracast.method_forecasts import open_stop_runtime
+from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.method_forecasts.open_stop_runtime import check_open_stops
 from pyracast.notifications.rendering import ForecastMail, format_open_loss_prompt
 from pyracast.plants.capacity import (
+    Correct,
     OtherGenerationSpec,
     Row,
     StorageSpec,
     Values,
+    capacity_rows,
+    current_capacity,
 )
 from pyracast.plants.display_units import display_units_for
 from pyracast.plants.models import MeasurementBasis, Plant, ProductionObservation
@@ -304,8 +311,6 @@ def test_forgotten_return_asked_on_api_list_and_mail_without_auto_closing(
     prompts = open_loss_prompts_known_at(plant.pk, _at(TODAY, 9), ISTANBUL)
     mail_links = ForecastMail("", "", "", "", "", "")
     units = display_units_for(14.6, "licensed")
-    from django.utils import translation
-
     with translation.override("tr"):
         rendered_tr = format_open_loss_prompt(
             prompts, units, mail_links, timezone=ISTANBUL, today=TODAY
@@ -453,7 +458,7 @@ def test_contradiction_overrides_seven_day_rest_and_none_suppresses_same_state(
         == 0
     )
 
-    # Changing the loss state (3 stations left out instead of 4) allows a new contradiction.
+    # A changed loss state (3 stations out instead of 4) is weighed against later days only.
     # 7/10 * 11.3 = 7.91 MW -> 1.05 * 7.91 = 8.3055 MW < 10.1 MW.
     outage = save_incident(
         Member(system.member),
@@ -472,6 +477,15 @@ def test_contradiction_overrides_seven_day_rest_and_none_suppresses_same_state(
         available_dc_mw=None,
     )
     check_open_stops(_at(TOMORROW, 9, 10))
+    assert not PartialLossContradiction.objects.filter(
+        incident=outage, resolved_at__isnull=True
+    ).exists()
+    later = TOMORROW + timedelta(days=1)
+    _write_hours(
+        system, plant, later, {12: 10.1, 13: 10.4}, now=_at(later, 18), monkeypatch=monkeypatch
+    )
+    monkeypatch.setattr(timezone, "now", lambda: _at(later + timedelta(days=1), 9))
+    check_open_stops(_at(later + timedelta(days=1), 9))
     open_new = PartialLossContradiction.objects.get(incident=outage, resolved_at__isnull=True)
     assert open_new.recorded_stations_out_count == 3
 
@@ -576,8 +590,6 @@ def test_panel_only_loss_contradiction_wording_and_dismissal(
     prompts = open_loss_prompts_known_at(plant.pk, _at(TODAY, 9), ISTANBUL)
     mail_links = ForecastMail("", "", "", "", "", "")
     units = display_units_for(14.6, "licensed")
-    from django.utils import translation
-
     with translation.override("tr"):
         rendered_tr = format_open_loss_prompt(
             prompts, units, mail_links, timezone=ISTANBUL, today=TODAY
@@ -865,14 +877,11 @@ def test_query_count_stays_bounded_as_plants_grow(monkeypatch: pytest.MonkeyPatc
 def test_detector_edge_cases_and_runtime_update_and_concurrency(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from django.utils import translation
-
     from pyracast.incidents.open_losses import ContradictionEvidence, OpenLossPrompt
     from pyracast.incidents.partial_contradictions import (
-        _detect_station_contradiction,
+        _detect,
         detect_partial_contradictions,
     )
-    from pyracast.method_forecasts.open_stop_runtime import _PartialCheck, _record_partials
 
     # Non-positive / NaN remaining capacity, multiple runs keeping highest peak, non-contiguous gap.
     row_no_ac = Row(
@@ -904,46 +913,30 @@ def test_detector_edge_cases_and_runtime_update_and_concurrency(
     assert best is not None
     assert best.peak_mw == pytest.approx(10.5)
 
-    # Empty open_partials and plant without capacity rows return {}.
+    # No open partial loss.
     system, plant, _ = _make_site(monkeypatch)
     cfg = plant.current_configuration
     assert cfg is not None
-    assert detect_partial_contradictions(plant, cfg, [], _at(TODAY, 9)) == {}
+    assert detect_partial_contradictions(plant, cfg, [], {}, _at(TODAY, 9)) == {}
 
-    # All stations out across two overlapping losses, plus capacity-error guards.
-    row_low_stations = Row(
-        entry=1,
-        first_day=date(2026, 1, 1),
-        export_limit_mw=11.3,
-        dc_capacity_mw=14.6,
-        inverter_capacity_mw=11.3,
-        inverter_station_count=4,
-    )
+    # Every station out, or no station count, says nothing about what is left.
     outage_all4 = _record_partial(system, plant, stations_out=[1, 2, 3, 4])
     hourly = [(_at(YESTERDAY, 12), 10.0), (_at(YESTERDAY, 13), 10.0)]
-    assert (
-        _detect_station_contradiction(
-            YESTERDAY, row_low_stations, [outage_all4], hourly, MeasurementBasis.NET_EXPORT
+    for count in (4, None):
+        installed = Row(
+            entry=1,
+            first_day=date(2026, 1, 1),
+            export_limit_mw=11.3,
+            dc_capacity_mw=14.6,
+            inverter_capacity_mw=11.3,
+            inverter_station_count=count,
         )
-        is None
-    )
-    row_no_stations = Row(
-        entry=1,
-        first_day=date(2026, 1, 1),
-        export_limit_mw=11.3,
-        dc_capacity_mw=14.6,
-        inverter_capacity_mw=11.3,
-        inverter_station_count=None,
-    )
-    assert (
-        _detect_station_contradiction(
-            YESTERDAY, row_no_stations, [outage_all4], hourly, MeasurementBasis.NET_EXPORT
+        assert (
+            _detect(YESTERDAY, installed, [outage_all4], hourly, MeasurementBasis.NET_EXPORT)
+            is None
         )
-        is None
-    )
 
-    # Newer day stronger reading updates existing open contradiction in place; overlapping loss on
-    # an earlier day and a plant with no capacity rows are handled cleanly.
+    # The first contradicting day stays the evidence, so the question and its return day hold.
     older_day = YESTERDAY - timedelta(days=1)
     _write_hours(
         system,
@@ -973,7 +966,6 @@ def test_detector_edge_cases_and_runtime_update_and_concurrency(
         for line in old_lines
     )
 
-    # Stronger reading on yesterday updates the open contradiction row in place.
     _write_hours(
         system,
         plant,
@@ -982,59 +974,25 @@ def test_detector_edge_cases_and_runtime_update_and_concurrency(
         now=_at(TODAY, 8),
         monkeypatch=monkeypatch,
     )
-    # Add a newer station loss starting today (not active on yesterday or older_day).
-    newer = _record_partial(
-        system, plant, starts_on=YESTERDAY, stations_out=[5, 6], title="Later fault"
-    )
     monkeypatch.setattr(timezone, "now", lambda: _at(TODAY, 9))
     check_open_stops(_at(TODAY, 9))
     first_c.refresh_from_db()
-    assert first_c.peak_mw == pytest.approx(9.9)
-    assert PartialLossContradiction.objects.filter(
-        incident=newer, resolved_at__isnull=True
-    ).exists()
+    assert first_c.peak_mw == pytest.approx(9.2)
 
-    # Older day with readings where an outage was not yet active hits the active-skip branch,
-    # and a sound panel loss with readings below threshold raises no contradiction.
-    still_newer = _record_partial(
-        system, plant, starts_on=TODAY, stations_out=[7], title="Today fault"
-    )
-    sound_panel = _record_partial(
-        system,
-        plant,
-        effect=OutageEffect.REDUCED_CAPACITY,
-        available_dc_mw=12.0,
-        title="Sound panels",
-    )
-    assert (
-        detect_partial_contradictions(plant, cfg, [still_newer], _at(TODAY + timedelta(days=1), 9))
-        == {}
-    )
-    assert sound_panel.pk not in detect_partial_contradictions(
-        plant, cfg, [outage_all4, still_newer, sound_panel], _at(TODAY, 9)
-    )
+    # A corrected reading of that day changes the open row in place.
+    _write_hours(system, plant, older_day, {13: 9.4}, now=_at(TODAY, 10), monkeypatch=monkeypatch)
+    check_open_stops(_at(TODAY, 10))
+    first_c.refresh_from_db()
+    assert first_c.peak_mw == pytest.approx(9.4)
 
-    # Plant with no capacity rows returns {}.
+    # Without capacity rows nothing is compared.
     monkeypatch.setattr(
         "pyracast.incidents.partial_contradictions.capacity_rows",
         lambda _cap: (),
     )
-    assert detect_partial_contradictions(plant, cfg, [outage_all4], _at(TODAY, 9)) == {}
+    stated = {outage_all4.pk: _at(START_DAY, 9)}
+    assert detect_partial_contradictions(plant, cfg, [outage_all4], stated, _at(TODAY, 9)) == {}
     monkeypatch.undo()
-
-    # _record_partials handles revision mismatch and retracting an open row on a dismissed check.
-    rev = outage_all4.revisions.get(revision=outage_all4.revision)
-    from django.db import transaction
-
-    with transaction.atomic():
-        assert _record_partials(plant, (), _at(TODAY, 9)) is True
-        _record_partials(
-            plant,
-            (_PartialCheck(outage_all4.pk, rev, dismissed=True, detected=None),),
-            _at(TODAY, 9),
-        )
-    first_c.refresh_from_db()
-    assert first_c.resolution == ContradictionResolution.RETRACTED
 
     # Invalid contradiction prompts fail explicitly in rendering.
     bad_no_ev = OpenLossPrompt(
@@ -1067,3 +1025,188 @@ def test_detector_edge_cases_and_runtime_update_and_concurrency(
     )
     with pytest.raises(ValueError, match="Invalid contradiction"):
         format_open_loss_prompt((bad_effect,), units, mail_links)
+
+
+def _answer_none(system: System, plant: Plant, outage: PlantIncident) -> None:
+    record_open_loss_answer(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        incident_id=outage.pk,
+        expected_revision=outage.revision,
+        question=OpenLossQuestionKind.METER_CONTRADICTION,
+    )
+
+
+def _open_contradictions(plant: Plant) -> set[int]:
+    return set(
+        PartialLossContradiction.objects.filter(plant=plant, resolved_at__isnull=True).values_list(
+            "incident_id", flat=True
+        )
+    )
+
+
+def test_two_records_ask_about_their_own_stations_and_are_weighed_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, client = _make_site(monkeypatch)
+    first = _record_partial(system, plant, stations_out=[1, 2], title="First fault")
+    second = _record_partial(system, plant, stations_out=[3], title="Second fault")
+    _write_hours(
+        system, plant, YESTERDAY, {12: 8.4, 13: 8.4}, now=_at(TODAY, 8), monkeypatch=monkeypatch
+    )
+    check_open_stops(_at(TODAY, 9))
+    assert _open_contradictions(plant) == {first.pk, second.pk}
+
+    prompts = open_loss_prompts_known_at(plant.pk, _at(TODAY, 9), ISTANBUL)
+    with translation.override("tr"):
+        rendered = format_open_loss_prompt(
+            prompts,
+            display_units_for(14.6, "licensed"),
+            ForecastMail("", "", "", "", "", ""),
+            timezone=ISTANBUL,
+            today=TODAY,
+        )
+    lines = rendered["text_loss_lines"]
+    assert isinstance(lines, list)
+    assert [line.split("bu olamaz. ")[1] for line in lines] == [
+        "1, 2 numaralı istasyonlardan hangileri döndü?",  # noqa: RUF001 -- Turkish copy.
+        "3 numaralı istasyon yeniden devrede mi?",  # noqa: RUF001 -- Turkish copy.
+    ]
+
+    # "None" for the first leaves its stations out, so the second question stands.
+    _answer_none(system, plant, first)
+    readings_arrived(plant.pk, _at(YESTERDAY, 12), _at(TODAY, 10))
+    check_open_stops(_at(TODAY, 10))
+    assert _open_contradictions(plant) == {second.pk}
+
+    # Once the first is back, the meter no longer contradicts the second.
+    response = client.post(
+        f"{_outages_url(system, plant)}{first.pk}/resolve/",
+        {"expected_revision": first.revision, "ends_at": _midnight(YESTERDAY).isoformat()},
+        content_type="application/json",
+    )
+    assert response.status_code == 200
+    check_open_stops(_at(TODAY, 11))
+    assert _open_contradictions(plant) == set()
+
+
+def test_only_days_after_the_loss_was_stated_and_began_are_compared(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = _make_site(monkeypatch)
+    early = _record_partial(system, plant, stations_out=[5])
+    _write_hours(
+        system,
+        plant,
+        YESTERDAY,
+        {12: 10.8, 13: 10.9},
+        now=_at(YESTERDAY, 18),
+        monkeypatch=monkeypatch,
+    )
+    # The fault came in the afternoon and is recorded the next morning, for its whole first day.
+    monkeypatch.setattr(timezone, "now", lambda: _at(TODAY, 8))
+    late = _record_partial(system, plant, starts_on=YESTERDAY)
+    check_open_stops(_at(TODAY, 9))
+    assert _open_contradictions(plant) == {early.pk}
+    _write_hours(
+        system, plant, TOMORROW, {12: 9.5, 13: 9.8}, now=_at(TOMORROW, 18), monkeypatch=monkeypatch
+    )
+    after = TOMORROW + timedelta(days=1)
+    monkeypatch.setattr(timezone, "now", lambda: _at(after, 0, 5))
+    check_open_stops(_at(after, 0, 5))
+    assert _open_contradictions(plant) == {early.pk, late.pk}
+
+
+def test_same_day_readings_are_compared_in_time_for_the_next_morning_mail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = _make_site(monkeypatch)
+    outage = _record_partial(system, plant)
+    _write_hours(
+        system,
+        plant,
+        TODAY,
+        {12: 9.5, 13: 9.8},
+        now=_at(TODAY, 14, 15),
+        monkeypatch=monkeypatch,
+    )
+    check_open_stops(_at(TODAY, 14, 15))
+    plant.refresh_from_db()
+    assert plant.next_stop_check_at == _midnight(TOMORROW)
+    monkeypatch.setattr(timezone, "now", lambda: _midnight(TOMORROW))
+    check_open_stops(_midnight(TOMORROW))
+    assert _open_contradictions(plant) == {outage.pk}
+
+
+def test_an_answer_given_while_the_readings_were_compared_holds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = _make_site(monkeypatch)
+    outage = _record_partial(system, plant)
+    _write_hours(
+        system, plant, YESTERDAY, {12: 9.5, 13: 9.8}, now=_at(TODAY, 8), monkeypatch=monkeypatch
+    )
+    check_open_stops(_at(TODAY, 9))
+    find = open_stop_runtime._find
+
+    def answered_meanwhile(read: Plant, now: datetime) -> open_stop_runtime._Finding:
+        finding = find(read, now)
+        _answer_none(system, plant, outage)
+        return finding
+
+    monkeypatch.setattr(open_stop_runtime, "_find", answered_meanwhile)
+    Plant.objects.filter(pk=plant.pk).update(next_stop_check_at=_at(TODAY, 9))
+    check_open_stops(_at(TODAY, 9))
+    assert _open_contradictions(plant) == set()
+
+
+def test_no_question_where_the_grid_limit_and_not_the_loss_binds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = _make_site(monkeypatch, export_mw=5.0)
+    _record_partial(system, plant)
+    _write_hours(
+        system, plant, YESTERDAY, {12: 5.3, 13: 5.3}, now=_at(TODAY, 8), monkeypatch=monkeypatch
+    )
+    check_open_stops(_at(TODAY, 9))
+    assert _open_contradictions(plant) == set()
+
+
+def test_a_battery_reported_later_withdraws_the_question(monkeypatch: pytest.MonkeyPatch) -> None:
+    system, plant, _ = _make_site(monkeypatch)
+    outage = _record_partial(system, plant)
+    _write_hours(
+        system, plant, YESTERDAY, {12: 9.5, 13: 9.8}, now=_at(TODAY, 8), monkeypatch=monkeypatch
+    )
+    check_open_stops(_at(TODAY, 9))
+    assert _open_contradictions(plant) == {outage.pk}
+    (installed,) = capacity_rows(current_capacity(plant.pk))
+    monkeypatch.setattr(timezone, "now", lambda: _at(TODAY, 10))
+    save_capacity(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        current_capacity(plant.pk).revision,
+        Correct(replace(installed, storage=StorageSpec(present=True))),
+    )
+    check_open_stops(_at(TODAY, 10))
+    assert _open_contradictions(plant) == set()
+
+
+def test_losses_recorded_before_the_readings_were_compared_are_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = _make_site(monkeypatch)
+    _, whole, _ = _make_site(monkeypatch, label="whole")
+    _record_partial(system, plant)
+    Plant.objects.update(next_stop_check_at=None)
+    migration = import_module("pyracast.incidents.migrations.0003_check_open_partial_losses")
+    with connection.schema_editor() as editor:
+        migration._request_checks(apps, editor)
+    plant.refresh_from_db()
+    whole.refresh_from_db()
+    assert plant.next_stop_check_at is not None
+    assert whole.next_stop_check_at is None

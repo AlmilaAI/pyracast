@@ -387,6 +387,12 @@ msgid "Is it back in service?"
 msgstr "Yeniden devrede mi?"
 
 #, python-format
+msgid "Is station %(numbers)s back in service?"
+msgid_plural "Which of stations %(numbers)s are back?"
+msgstr[0] "%(numbers)s numaralı istasyon yeniden devrede mi?"
+msgstr[1] "%(numbers)s numaralı istasyonlardan hangileri döndü?"
+
+#, python-format
 msgid "Last update: %(time)s"
 msgstr "Son güncelleme: %(time)s"
 
