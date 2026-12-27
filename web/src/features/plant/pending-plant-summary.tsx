@@ -19,6 +19,7 @@ import {
     type RegistrationSummaryRowKey,
 } from "@/features/portfolio/registration-summary-rows";
 import { ContactText } from "@/ui/contact-email";
+import { FirstEmailAtApproval } from "./first-email-at-approval";
 import { ForecastNoticeLine } from "./forecast-notice-line";
 import {
     asksForFile,
@@ -42,7 +43,6 @@ export function PendingPlantSummary({
     const config = useTranslations("PlantConfiguration");
     const plantCode = useTranslations("PlantCode");
     const layout = useTranslations("PlantLayout");
-    const reminders = useTranslations("Reminders");
     const locale = useLocale();
     const format = useFormat();
     const label = useLabel();
@@ -322,7 +322,7 @@ export function PendingPlantSummary({
             {inReview && (
                 <p>
                     {t(canManage ? "inReview" : "inReviewReadonly")}
-                    {!region.reminder && ` ${reminders("startsWithApproval")}`}
+                    {!region.reminder && <FirstEmailAtApproval scope={scope} />}
                 </p>
             )}
             {plant.readings_unavailable && (
