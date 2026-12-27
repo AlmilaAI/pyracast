@@ -185,6 +185,13 @@ def converge_database(release: Path, directory: Path) -> list[str]:
     return changed
 
 
+def runtime_current(release: Path, directory: Path) -> bool:
+    """Whether the runtime role's stored password is the staged one."""
+    passwords = role_passwords(directory, (RUNTIME_ROLE,))
+    stored = stored_verifiers(psql_command(release))
+    return not stale_roles(stored, passwords, (RUNTIME_ROLE,))
+
+
 def switch_runtime(release: Path, directory: Path) -> bool:
     passwords = role_passwords(directory, (RUNTIME_ROLE,))
     psql = psql_command(release)
@@ -197,7 +204,7 @@ def switch_runtime(release: Path, directory: Path) -> bool:
 def main() -> None:
     parser = argparse.ArgumentParser()
     steps = parser.add_subparsers(dest="step", required=True)
-    for step in ("converge", "switch-runtime"):
+    for step in ("converge", "switch-runtime", "runtime-current"):
         command = steps.add_parser(step)
         command.add_argument("release", type=Path)
         command.add_argument("environment_directory", type=Path)
@@ -205,8 +212,10 @@ def main() -> None:
     if arguments.step == "converge":
         for role in converge_database(arguments.release, arguments.environment_directory):
             print(role)
-    else:
+    elif arguments.step == "switch-runtime":
         switch_runtime(arguments.release, arguments.environment_directory)
+    elif not runtime_current(arguments.release, arguments.environment_directory):
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

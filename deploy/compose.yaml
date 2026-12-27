@@ -141,8 +141,8 @@ services:
         mode: blocking
         cache-max-size: 10m
         cache-max-file: "5"
-    # Beside the 160 MB of its processes: two password checks (Argon2, 100 MB each), a release's mail
-    # check and a support shell (about 100 MB each).
+    # Beside the 160 MB of its processes: two password checks (Argon2, 100 MB each) and two operator
+    # commands such as a support shell (about 100 MB each).
     mem_limit: 640m
     cpus: 1.0
     pids_limit: 100

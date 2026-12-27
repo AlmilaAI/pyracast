@@ -284,7 +284,7 @@ def test_a_refused_epias_answer_is_one_named_row_and_the_plant_page_shows_the_da
 
     assert problems.count("<strong>EPİAŞ data could not be read</strong>") == 1
     assert f">{plant.name}</a>" in problems
-    days = unread_market_days(plant.pk, NOW - timedelta(days=1))
+    days = unread_market_days(plant.pk)
     assert days == [(period.period_start, period.period_end)]
     client, _ = verified_admin()
     shown = client.get(reverse("admin:workspace_plant", args=(system.region.pk,)))

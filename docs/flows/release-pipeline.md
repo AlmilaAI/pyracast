@@ -29,15 +29,15 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   refuses if `/var/lib/pyracast/release-run` records a reset-helper withdrawal. Stop a release unit with
   `systemctl stop`, never SIGKILL: a migration outliving its killed client keeps its lock.
 - An automatic release keeps the serving `postgres`, `rabbitmq` or `gateway` image while its folder under
-  `deploy/` is unchanged; a dispatch or re-run installs its own. A release is light when these containers can
+  `deploy/` is unchanged; a dispatch or re-run installs its own. A release is light when these can
   run on (healthy, same Compose hash) and no migration, unit or runtime password changes: it replaces `api`
-  and `web` while the gateway holds requests up to 8 s, and dumps beside the pull and checks. A full
-  one dumps, for recovery, after both stopped.
+  and `web` while the gateway holds requests up to 8 s, and dumps only if no backup is under an hour
+  old; a full one dumps, for recovery, after both.
 - The gateway mounts its files from `/opt/pyracast/gateway-files/<content hash>`, never pruned: Compose
   compares mounted paths, not contents.
 - Commits that each touch only unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) do not release; a
   dispatch does.
-- Checks that refuse a release run before maintenance, on its own directory and staged secrets.
+- Checks that refuse a release run before maintenance on its own directory and staged secrets.
 - A failure before `migrate`, or before a light release is current, restarts the previous release; a later
   one leaves the site stopped for an operator
   ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion keeps it

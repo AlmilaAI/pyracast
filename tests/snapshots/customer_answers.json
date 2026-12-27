@@ -2391,6 +2391,7 @@
             ]
           },
           "awaits_first_approval": false,
+          "first_email_to": null,
           "deliveries": [
             {
               "collected_at": null,
@@ -2468,6 +2469,7 @@
             ]
           },
           "awaits_first_approval": true,
+          "first_email_to": null,
           "deliveries": [],
           "enabled": true,
           "files_plan": true,
@@ -4988,6 +4990,7 @@
         {
           "addresses": null,
           "awaits_first_approval": false,
+          "first_email_to": null,
           "deliveries": [
             {
               "collected_at": null,
@@ -5030,6 +5033,7 @@
         {
           "addresses": null,
           "awaits_first_approval": true,
+          "first_email_to": null,
           "deliveries": [],
           "enabled": true,
           "files_plan": true,
