@@ -364,11 +364,6 @@ resource "google_monitoring_alert_policy" "security" {
   }
 }
 
-moved {
-  from = google_monitoring_alert_policy.security["support_entries"]
-  to   = google_monitoring_alert_policy.support_entries
-}
-
 # Matches the lines themselves: only such a condition takes a notification rate limit.
 resource "google_monitoring_alert_policy" "support_entries" {
   display_name          = "${var.name} security support_entries"
