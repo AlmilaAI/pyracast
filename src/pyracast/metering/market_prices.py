@@ -191,25 +191,14 @@ def _first_day(series: str, newest: date) -> date:
     return max(min(production_start or newest, newest - DAY), MARKET_OPENED)
 
 
-def _stored_days(series: str, first: date) -> set[date]:
-    # A balancing day counts by its direction: a release that predates the series reads its feed
-    # as day-ahead and stores those prices under it, which have to be read again.
-    rows = (
-        SystemDirection.objects.all()
-        if series == PriceSeries.SYSTEM_MARGINAL
-        else MarketPrice.objects.filter(series=series)
-    )
-    return set(
-        rows.filter(starts_at__gte=kgup_day_bounds(first)[0])
-        .values_list(TruncDate("starts_at", tzinfo=TIMEZONE), flat=True)
-        .distinct()
-    )
-
-
 def _wanted_days(feed: MarketPriceFeed, now: datetime) -> Wanted | None:
     newest = _newest_day(feed.series, now)
     first = _first_day(feed.series, newest)
-    stored = _stored_days(feed.series, first)
+    stored = set(
+        MarketPrice.objects.filter(series=feed.series, starts_at__gte=kgup_day_bounds(first)[0])
+        .values_list(TruncDate("starts_at", tzinfo=TIMEZONE), flat=True)
+        .distinct()
+    )
     recent = next((day for day in _days_back(newest, newest - DAY) if day not in stored), None)
     if recent is not None:
         # The daily call also reads the day before, so a correction of its prices is seen.

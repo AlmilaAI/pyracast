@@ -39,7 +39,6 @@ from pyracast.metering.models import (
     OfficialSubscription,
     PriceSeries,
     ScheduleDiscoveryJob,
-    SystemDirection,
 )
 from pyracast.metering.requirements import checks_yesterday
 from pyracast.plants.models import active_plant
@@ -311,7 +310,7 @@ def due_price_feeds(now: datetime) -> QuerySet[MarketPriceFeed]:
 def _price_candidate(feed: MarketPriceFeed, now: datetime) -> Candidate:
     if feed.series == PriceSeries.SYSTEM_MARGINAL:
         newest = kgup_day_bounds(newest_balancing_day(now))[0]
-        if SystemDirection.objects.filter(starts_at=newest).exists():
+        if MarketPrice.objects.filter(series=feed.series, starts_at=newest).exists():
             return Candidate(PRICE, feed.pk, 6, feed.available_at)
         # Daily SMF sits at the lowest rank that still precedes background readings.
         return Candidate(PRICE, feed.pk, HISTORY, feed.available_at)
