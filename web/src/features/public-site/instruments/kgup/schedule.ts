@@ -24,6 +24,8 @@ export const plants = {
     transmission: "Lisanssız · iletim",
 };
 export type Plant = keyof typeof plants;
+export const showsSales = (plant: Plant) =>
+    plant === "licensed" || plant === "aggregator";
 type Selection = {
     day: string;
     hour: number;

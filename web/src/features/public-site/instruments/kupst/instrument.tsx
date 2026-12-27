@@ -10,7 +10,7 @@ import {
     type MarketRuleBook,
 } from "@/lib/market-rules";
 import type { InstrumentProps } from "@/features/public-site/guide-route";
-import { marketHours, marketSample } from "../market-days.server";
+import { marketHours, marketSample } from "../market-days";
 import Calculator from "./calculator";
 import { PlanTime } from "./plan-time";
 

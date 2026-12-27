@@ -29,7 +29,7 @@ import {
     formatInputNumber,
     readNumber,
 } from "@/features/public-site/number-input";
-import { marketHours } from "../market-days.server";
+import { marketHours } from "../market-days";
 import { hourSpan } from "../gates";
 
 export type Fields = ImbalanceText & {

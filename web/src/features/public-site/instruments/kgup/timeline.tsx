@@ -1,8 +1,8 @@
 import { Fragment } from "react";
 import { linearScale } from "../drawing";
 import { DragRange } from "../drag-range";
-import { clock, deliveryHours, hourSpan, canSell } from "../gates";
-import { dayMinutes, type Plant, type Reading } from "./schedule";
+import { clock, deliveryHours, hourSpan } from "../gates";
+import { dayMinutes, showsSales, type Plant, type Reading } from "./schedule";
 
 const position = linearScale([-dayMinutes, dayMinutes - 1], [0, 100]);
 const left = (minute: number) => position(minute) + "%";
@@ -21,7 +21,7 @@ export function Timeline({
     onTime: (minute: number) => void;
 }) {
     const { at, gates, hour, sunny, plan } = reading;
-    const sales = canSell(plant);
+    const sales = showsSales(plant);
     const hours = night ? deliveryHours : sunny;
     return (
         <div>

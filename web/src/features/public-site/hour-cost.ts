@@ -1,7 +1,7 @@
 import { imbalanceOfHour, imbalanceRules } from "@/lib/imbalance";
 import { kupstOfHour, kupstRules } from "@/lib/kupst";
 import type { MarketRuleBook } from "@/lib/market-rules";
-import { marketHours } from "./instruments/market-days.server";
+import { marketHours } from "./instruments/market-days";
 import { konya } from "./places";
 import { solarDay } from "./solar";
 

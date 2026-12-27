@@ -53,10 +53,6 @@ export function gatesOf(rules: MarketRuleBook, day: string) {
 
 type Gates = NonNullable<ReturnType<typeof gatesOf>>;
 
-export function canSell(kind: string): boolean {
-    return kind === "licensed" || kind === "aggregator";
-}
-
 export function saleState(gates: Gates, at: number, hour: number) {
     const close = hour * 60 - gates.intradayGate;
     if (at < gates.offers)

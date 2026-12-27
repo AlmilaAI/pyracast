@@ -1,6 +1,8 @@
 import type { SystemDirection } from "@/lib/imbalance";
 import sample from "./market-days.json";
 
+// A client import downloads all 510 hours; only the imbalance page may.
+
 const directions: Readonly<Record<number, SystemDirection>> = {
     1: "deficit",
     0: "balanced",

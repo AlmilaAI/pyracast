@@ -7,7 +7,7 @@ import tr from "@/features/public-site/imbalance-calculator.tr.json";
 import { deliveryHours, hourSpan } from "../gates";
 import { DragRange } from "../drag-range";
 import { linePath, linearScale } from "../drawing";
-import { marketSample, marketHours } from "../market-days.server";
+import { marketSample, marketHours } from "../market-days";
 import { perUnit, tl } from "./model";
 import css from "./page.module.css";
 

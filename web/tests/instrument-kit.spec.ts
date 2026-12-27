@@ -1,7 +1,7 @@
+import type { Response } from "@playwright/test";
 import { test, expect } from "./support/test";
 import { readBundle } from "../src/lib/content/store";
 import {
-    canSell,
     clock,
     deliveryHours,
     deliveryMinute,
@@ -16,7 +16,7 @@ import {
 import {
     marketHours,
     marketSample,
-} from "../src/features/public-site/instruments/market-days.server";
+} from "../src/features/public-site/instruments/market-days";
 import {
     caseFragment,
     readCaseFragment,
@@ -115,9 +115,6 @@ test("sales and plan close on their own minute for every delivery hour", () => {
             close: hour * 60 - 30,
         });
     }
-    expect(canSell("licensed")).toBe(true);
-    expect(canSell("aggregator")).toBe(true);
-    expect(canSell("unlicensedDistribution")).toBe(false);
     const sunny = sunHours(day);
     expect(sunny).not.toContain(5);
     expect(sunHours("2026-06-21")).toContain(5);
@@ -161,6 +158,80 @@ test("the market sample retains every local day and keeps its directions", () =>
     });
     expect(marketHours("constructor")).toEqual([]);
     expect(marketHours("2026-11-01", 17, 8)).toEqual([]);
+});
+
+test("only the imbalance page downloads the market sample", async ({
+    page,
+}) => {
+    const downloads = async (path: string) => {
+        const scripts: Promise<string>[] = [];
+        const collect = (response: Response) => {
+            if (new URL(response.url()).pathname.endsWith(".js"))
+                scripts.push(response.text());
+        };
+        page.on("response", collect);
+        await page.goto(path, { waitUntil: "networkidle" });
+        page.off("response", collect);
+        const bodies = await Promise.all(scripts);
+        expect(bodies.length, path).toBeGreaterThan(0);
+        return bodies.some((body) => body.includes("610.11,1.28"));
+    };
+    for (const path of ["/tr/", "/tr/hesapla/kupst/", "/tr/rehber/kgup/"])
+        expect(await downloads(path), path).toBe(false);
+    expect(await downloads("/tr/rehber/enerji-dengesizligi/")).toBe(true);
+});
+
+test("guide pages style the plant finder and the article links of a calculation", async ({
+    page,
+}) => {
+    await page.goto("/tr/hesapla/kupst/");
+    const finder = page.getByRole("combobox", { name: "Santralinizi bulun" });
+    await finder.fill("GES");
+    const plants = page.getByRole("listbox", { name: "Santralinizi bulun" });
+    await expect(plants.getByRole("option").first()).toHaveCSS(
+        "display",
+        "block",
+    );
+    await expect(page.getByRole("button", { name: "Temizle" })).toHaveCSS(
+        "border-top-style",
+        "none",
+    );
+    await expect(
+        page.getByRole("link", { name: "Listede yok mu? Hesap açın" }),
+    ).toHaveCSS("text-decoration-line", "underline");
+    await expect(page.locator("table[aria-label] td a").first()).toHaveCSS(
+        "text-decoration-line",
+        "underline",
+    );
+});
+
+test("a refused copy leaves the text to take and print shows the case only on request", async ({
+    page,
+}) => {
+    await page.addInitScript(() => {
+        Object.defineProperty(navigator, "clipboard", {
+            value: { writeText: () => Promise.reject(new Error("refused")) },
+        });
+        window.print = () => {};
+    });
+    await page.goto("/tr/rehber/enerji-dengesizligi/");
+    await page.getByRole("button", { name: "Özeti kopyala" }).click();
+    const manual = page.getByRole("textbox", { name: "Kopyalanacak metin" });
+    await expect(manual).toHaveValue(/TL/);
+    await expect(manual).toHaveCSS("display", "block");
+    await expect(page.getByRole("status").getByRole("textbox")).toHaveCount(0);
+
+    const article = page.getByRole("heading", {
+        name: /Enerji dengesizliği o saat/,
+    });
+    await page.emulateMedia({ media: "print" });
+    await expect(article).toBeVisible();
+    await page.emulateMedia({ media: "screen" });
+    await page.getByRole("button", { name: "Yazdır" }).click();
+    await page.emulateMedia({ media: "print" });
+    await expect(article).toBeHidden();
+    await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+    await expect(article).toBeVisible();
 });
 
 test("case fragments preserve localized text and keep ordinary anchors available", () => {

@@ -6,10 +6,11 @@ import { ruleOnOrAfter, type MarketRuleBook } from "@/lib/market-rules";
 import { CaseActions, useCaseFragment } from "../case-actions";
 import { CaseChips } from "../case-chips";
 import { ClockDigits } from "../clock-digits";
-import { canSell, clock, deliveryHours, hourSpan } from "../gates";
+import { clock, deliveryHours, hourSpan } from "../gates";
 import {
     dayMinutes,
     plants,
+    showsSales,
     nextDailyStep,
     readView,
     resolveView,
@@ -107,7 +108,7 @@ function Panel({
     } = reading;
     const daily = nextDailyStep(reading, rules);
     const { trade, update, next } = verdict(reading, plant);
-    const sales = canSell(plant);
+    const sales = showsSales(plant);
     const night = showNight || !sunny.includes(hour);
     const delay = ruleOnOrAfter(rules, "market.dayAheadMaxDelay", today);
     const scenario = {

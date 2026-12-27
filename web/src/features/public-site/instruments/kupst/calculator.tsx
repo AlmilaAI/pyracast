@@ -26,7 +26,7 @@ import { CaseActions, useCaseFragment } from "../case-actions";
 import { caseFragment } from "../case-fragment";
 import { CaseChips } from "../case-chips";
 import { deliveryHours, hourSpan } from "../gates";
-import type { MarketHour } from "../market-days.server";
+import type { MarketHour } from "../market-days";
 import {
     example,
     fields,

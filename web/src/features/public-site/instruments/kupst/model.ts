@@ -10,7 +10,7 @@ import {
 import type { MarketRuleBook } from "@/lib/market-rules";
 import { readHour, type HourText } from "@/features/public-site/kupst-input";
 import { formatInputNumber } from "@/features/public-site/number-input";
-import type { MarketHour } from "../market-days.server";
+import type { MarketHour } from "../market-days";
 
 export const scenarios = [
     { id: "surprise", label: "Beklenmedik" },
