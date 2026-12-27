@@ -51,17 +51,33 @@ def _replace_destination(
     previous.delete()
 
 
+def _move_stop(
+    schedule: ReminderSchedule, old_key: str, new_key: str, *, listed_old: bool, listed_new: bool
+) -> bool:
+    """A stop is its person's and follows them. What the new address already does on this plant
+    stays: whoever also received there keeps receiving. A stop left there by an earlier reader
+    ends when someone who receives takes the address over."""
+    stopped = schedule.stopped_recipients
+    if old_key in stopped:
+        kept = [key for key in stopped if key != old_key]
+        if not listed_new and new_key not in kept:
+            kept.append(new_key)
+    elif listed_old and new_key in stopped:
+        kept = [key for key in stopped if key != new_key]
+    else:
+        return False
+    schedule.stopped_recipients = kept
+    return True
+
+
 def replace_confirmed_email(
     actor: User, old: str, new: str, region_ids: Sequence[int], *, included_old_primary: bool
 ) -> None:
     old_key, new_key = recipient_key(old), recipient_key(new)
     schedules = ReminderSchedule.objects.filter(region_id__in=region_ids)
-    changing = ReminderRecipient.objects.filter(schedule__in=schedules, key=old_key).values(
-        "schedule_id"
-    )
     matching = list(
         ReminderRecipient.objects.select_for_update()
-        .filter(schedule_id__in=changing, key__in=[old_key, new_key])
+        .filter(schedule__in=schedules, key__in=[old_key, new_key])
         .order_by("pk")
     )
     list(
@@ -78,13 +94,20 @@ def replace_confirmed_email(
     for schedule in schedules.select_related("region").order_by("region_id"):
         rows = destinations.get(schedule.pk, {})
         previous = rows.get(old_key)
+        listed_old = previous is not None or (
+            included_old_primary and schedule.include_workspace_members
+        )
+        stop_moved = _move_stop(
+            schedule, old_key, new_key, listed_old=listed_old, listed_new=new_key in rows
+        )
         if previous is not None:
             _replace_destination(previous, rows.get(new_key), new, new_key)
+        if previous is not None or stop_moved:
             schedule.revision += 1
-            schedule.save(update_fields=["revision"])
+            schedule.save(update_fields=["revision", "stopped_recipients"])
             changed.append(schedule)
-        if previous is not None or (included_old_primary and schedule.include_workspace_members):
-            affected[schedule.pk] = {old_key}
+        if listed_old or stop_moved:
+            affected[schedule.pk] = {old_key, new_key}
     withdraw_open_candidates(affected, mode=DeleteUnmarked())
     for schedule in changed:
         record_schedule_update(actor, schedule, resolve(schedule))

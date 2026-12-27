@@ -4,11 +4,13 @@ from collections.abc import Callable
 from datetime import timedelta
 from io import StringIO
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from allauth.account.models import EmailAddress
 from django.contrib.auth.models import User
 from django.core.checks import Tags, run_checks
+from django.core.mail import EmailMultiAlternatives
 from django.core.management import call_command
 from django.db import connection
 from django.http import HttpResponse
@@ -834,3 +836,77 @@ def test_an_inherited_blind_copy_follows_a_second_collision_and_a_visibility_cha
     )
     assert placements(visible) == [(final_spelling, "bcc", "bcc"), (OUTSIDE, None, "bcc")]
     assert_send(queued(system, 0), ([ADMIN], [], [final_spelling, OUTSIDE]))
+
+
+def sent(delivery: NotificationDelivery) -> EmailMultiAlternatives:
+    with replying(lambda _: None) as messages:
+        assert process_notification(delivery.pk, delivery.scheduled_for)
+    (message,) = messages
+    assert isinstance(message, EmailMultiAlternatives)
+    return message
+
+
+def stop_by_link(delivery: NotificationDelivery, address: str) -> None:
+    """The reader's own press on the page the mail links to, without an account."""
+    link = next(line.split()[-1] for line in sent(delivery).body.splitlines() if "#token=" in line)
+    token = parse_qs(urlsplit(link).fragment)["token"][0]
+    client = Client()
+    csrf = client.get("/api/session/").json()["csrf_token"]
+    response = client.post(
+        "/api/forecast-email/stop/",
+        {"token": token, "address": address},
+        content_type="application/json",
+        HTTP_X_CSRFTOKEN=csrf,
+    )
+    assert response.status_code == 204, response.content
+
+
+def company() -> tuple[System, User]:
+    system = make_system(approved=True)
+    system.member.email = ADMIN
+    system.member.save(update_fields=["email"])
+    EmailAddress.objects.create(user=system.member, email=ADMIN, primary=True, verified=True)
+    return system, member(system, OLD)
+
+
+def next_round(system: System, day: int = 1) -> set[str]:
+    return set(sent(queued(system, day)).recipients())
+
+
+@pytest.mark.parametrize("listed_as", ["typed address", "workspace member"])
+def test_a_stop_follows_its_person_to_the_new_address(listed_as: str) -> None:
+    system, person = company()
+    if listed_as == "typed address":
+        save(system, [OLD, OUTSIDE])
+    else:
+        save(system, [OUTSIDE], include_workspace_members=True)
+    stop_by_link(queued(system, 0), OLD)
+
+    pending_address_change(person, NEW)()
+
+    assert NEW not in next_round(system)
+    assert schedule(system).stopped_recipients == [NEW]
+
+
+def test_a_person_who_stopped_one_of_two_copies_keeps_the_other() -> None:
+    system, person = company()
+    save(system, [OLD, NEW])
+    stop_by_link(queued(system, 0), OLD)
+
+    pending_address_change(person, NEW)()
+
+    assert next_round(system) == {NEW}
+    assert schedule(system).stopped_recipients == []
+
+
+def test_a_stop_of_the_new_address_by_its_earlier_reader_does_not_silence_its_new_one() -> None:
+    system, person = company()
+    save(system, [NEW, OUTSIDE])
+    stop_by_link(queued(system, 0), NEW)
+    save(system, [OLD, OUTSIDE])
+    assert schedule(system).stopped_recipients == [NEW]
+
+    pending_address_change(person, NEW)()
+
+    assert next_round(system) == {NEW, OUTSIDE}
+    assert schedule(system).stopped_recipients == []
