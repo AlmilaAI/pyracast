@@ -54,8 +54,8 @@ _LIVE_HIT = 1
 _PROJECTION_HIT = 2
 # Judging one reading loads its values, so a question judges the newest and leaves a backlog.
 READINGS_JUDGED = 20
-# A no stands this long from its question, so live work never waits longer for the next one; a
-# question slower than that still serves those who ask within a second of its answer.
+# A no stands this long from its question, so a slow answer does not delay live work, and at least a
+# second from its answer, so a slow question is not repeated by everybody.
 QUIET_KEPT = timedelta(seconds=5)
 QUIET_AFTER_ANSWER = timedelta(seconds=1)
 
@@ -203,6 +203,7 @@ class _Quiet:
     """When this process last found no live work. A yes is never kept."""
 
     since: datetime | None = None
+    yeses = 0
 
 
 def live_priority_beside_requests(now: datetime) -> bool:
@@ -212,11 +213,16 @@ def live_priority_beside_requests(now: datetime) -> bool:
         return True
     if _Quiet.since is not None and _Quiet.since <= now < _Quiet.since + QUIET_KEPT:
         return False
-    asked = monotonic()
-    live = live_work_open(now, market=False)
+    asked, yeses = monotonic(), _Quiet.yeses
+    if live_work_open(now, market=False):
+        _Quiet.since = None
+        _Quiet.yeses += 1
+        return True
     answered = now + timedelta(seconds=monotonic() - asked)
-    _Quiet.since = None if live else max(now, answered + QUIET_AFTER_ANSWER - QUIET_KEPT)
-    return live
+    # Another thread may have found live work since this question was asked.
+    if yeses == _Quiet.yeses:
+        _Quiet.since = max(now, answered + QUIET_AFTER_ANSWER - QUIET_KEPT)
+    return False
 
 
 def customer_work_held(now: datetime, rank: int) -> bool:

@@ -113,6 +113,7 @@ from tests.support.delivery_health import dispatched
 from tests.support.domain import System, make_system
 from tests.support.forecast_replay import without_reconcile_time_budget
 from tests.support.hosted_weather import seed_hosted_run
+from tests.support.job_states import seed_completed_meter_history
 from tests.support.meter_periods import second_plant, seed_activation
 from tests.support.method_issues import capacity_of, enroll, neutral_plant
 from tests.support.notifications import store
@@ -1359,12 +1360,14 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
 
 
 def _subscribed_meter(
-    monkeypatch: pytest.MonkeyPatch, at: datetime
+    monkeypatch: pytest.MonkeyPatch,
+    at: datetime,
+    source_kind: EpiasSourceKind = EpiasSourceKind.REALTIME_GENERATION,
 ) -> tuple[System, MeterSubscription]:
     system, plant = make_plant(monkeypatch)
     eic = "40X000000000001R"
     collection = MeterCollection.objects.create(
-        source_kind=EpiasSourceKind.REALTIME_GENERATION,
+        source_kind=source_kind,
         eic=eic,
         provider_plant_id=701,
         opened_at=at - 500 * DAY,
@@ -1469,20 +1472,12 @@ def test_the_live_work_question_costs_no_more_with_400_readings_waiting(
     assert judged == [job.target_date for job in waiting[:READINGS_JUDGED]]
 
 
-def _check(
-    period: MeterPeriod,
-    at: datetime,
-    status: str,
-    receipt: MeterReceipt | None = None,
-    **values: Any,
-) -> MeterRequirement:
+def _awaited_check(period: MeterPeriod, at: datetime, **values: Any) -> MeterRequirement:
     return MeterRequirement.objects.create(
         period=period,
         check_key=uuid4().hex,
         reason=CheckReason.INITIAL,
         background=True,
-        status=status,
-        receipt=receipt,
         scheduled_for=at,
         available_at=at,
         **values,
@@ -1494,7 +1489,8 @@ def test_only_arrived_readings_of_yesterday_or_a_known_day_are_judged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     at = QUIET_AT
-    system, subscription = _subscribed_meter(monkeypatch, at)
+    # Only this source answers for several days at once.
+    system, subscription = _subscribed_meter(monkeypatch, at, EpiasSourceKind.SETTLEMENT_INJECTION)
     plant, collection = subscription.plant, subscription.collection
     connection, configuration = subscription.connection, plant.current_configuration
     assert configuration is not None
@@ -1543,46 +1539,47 @@ def test_only_arrived_readings_of_yesterday_or_a_known_day_are_judged(
         "known at another plant": (False, old, old, known_at_the_neighbour),
     }
 
-    def arrived(first: date, last: date) -> tuple[MeterPeriod, MeterReceipt]:
-        period, _, receipt, _ = _seed_edition_with_receipt(collection, first, acquired_at=at - HOUR)
-        period.period_end, period.latest_receipt = last, receipt
-        period.save()
-        return period, receipt
-
     def awaited(first: date, last: date) -> dict[str, Any]:
         period = MeterPeriod.objects.create(
             collection=collection, period_start=first, period_end=last
         )
-        return {"requirement": _check(period, at, "pending")}
+        return {"requirement": _awaited_check(period, at)}
+
+    def given_up(first: date, last: date) -> dict[str, Any]:
+        reading = awaited(first, last)
+        MeterRequirement.objects.update(status="superseded")
+        return reading
+
+    def arrives(check: MeterRequirement) -> dict[str, Any]:
+        # An active subscription would get a job here, beside the one that `judged` makes.
+        MeterSubscription.objects.update(active=False)
+        seed_completed_meter_history([check], now=at - HOUR)
+        MeterSubscription.objects.update(active=True)
+        check.refresh_from_db()
+        return {"requirement": check, "receipt": check.receipt}
 
     def answered(first: date, last: date) -> dict[str, Any]:
-        period, receipt = arrived(first, last)
-        return {"requirement": _check(period, at, "completed", receipt), "receipt": receipt}
+        return arrives(awaited(first, last)["requirement"])
 
     def asked_again(first: date, last: date) -> dict[str, Any]:
         reading = answered(first, last)
-        _check(reading["requirement"].period, at, "pending", generation=1)
+        _awaited_check(reading["requirement"].period, at, generation=5)
         return reading
 
     def answered_again(first: date, last: date) -> dict[str, Any]:
         reading = answered(first, last)
-        period, receipt = reading["requirement"].period, reading["receipt"]
-        _check(period, at, "completed", receipt, generation=1)
-        return reading
-
-    def failed(first: date, last: date) -> dict[str, Any]:
-        reading = awaited(first, last)
-        MeterRequirement.objects.update(status="failed")
+        arrives(_awaited_check(reading["requirement"].period, at, generation=5))
         return reading
 
     def held(first: date, last: date) -> dict[str, Any]:
-        return {"receipt": arrived(first, last)[1]}
+        reading = answered(first, last)
+        MeterRequirement.objects.update(status="superseded")
+        return {"receipt": reading["receipt"]}
 
     def held_and_replaced(first: date, last: date) -> dict[str, Any]:
-        period, receipt = arrived(first, last)
-        period.latest_receipt = None
-        period.save()
-        return {"receipt": receipt}
+        reading = held(first, last)
+        MeterPeriod.objects.update(latest_receipt=None)
+        return reading
 
     def withdrawn(first: date, last: date) -> dict[str, Any]:
         reading = answered(first, last)
@@ -1601,7 +1598,7 @@ def test_only_arrived_readings_of_yesterday_or_a_known_day_are_judged(
 
     readings: dict[Callable[[date, date], dict[str, Any]], bool] = {
         awaited: False,
-        failed: False,
+        given_up: False,
         answered: True,
         asked_again: True,
         answered_again: False,
@@ -1671,7 +1668,7 @@ def test_the_live_work_question_looks_nothing_up_for_readings_that_have_not_arri
         for day, check in zip(days, checks, strict=True)
     )
     arrived = days[:3]
-    MeterRequirement.objects.filter(period__period_start__in=arrived).update(status="completed")
+    seed_completed_meter_history(checks[:3], now=at - HOUR)
 
     question: list[tuple[str, Any]] = []
     judged: list[date] = []

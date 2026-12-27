@@ -370,6 +370,24 @@ def test_a_slow_no_still_serves_those_who_ask_right_after_it(
     assert questions == 2
 
 
+def test_a_no_is_not_kept_when_live_work_was_found_while_it_was_asked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked = datetime(2026, 11, 10, 12, tzinfo=UTC)
+    beside = retrospective_throttle.live_priority_beside_requests
+
+    def live_work_arrives(now: datetime, *, market: bool) -> bool:
+        if now > asked:
+            return True
+        assert beside(asked + timedelta(seconds=2))
+        return False
+
+    monkeypatch.setattr(retrospective_throttle, "live_work_open", live_work_arrives)
+
+    assert not beside(asked)
+    assert beside(asked + timedelta(seconds=3))
+
+
 @pytest.mark.parametrize("resource", Resource)
 def test_no_background_unit_starts_in_a_morning_window(resource: Resource) -> None:
     morning = datetime(2026, 11, 10, 5, 30, tzinfo=UTC)
