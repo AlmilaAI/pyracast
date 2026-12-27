@@ -2,18 +2,17 @@
 
 ## Settings
 
-- An enabled plant sends once daily at 09:00 or a later half hour, with updates off, until the plan is
+- An enabled plant sends daily at 09:00 or a later half hour, with updates off, until the plan is
   due, or all day. Moving the time earlier sends today's unsent email at once (`regular_plan.py`).
-- First approval enables mail, unless already configured, for the member who added the plant, else the
-  company's administrator, never an address of ours (`first_schedule.py`). Before it, a save would
-  keep the mail off for good, so none is taken and Settings offers no form. Only plants approved
-  at their current location send. Visible To and Cc require review. Bcc choices and conflicts use Bcc.
+- First approval enables mail, unless configured, for the member who added the plant, else the
+  company's administrator, never our address (`first_schedule.py`). Before it, Settings offers no form.
+  Only plants approved at their current location send. Visible To and Cc require review; Bcc choices and
+  conflicts use Bcc.
 - Switching off cancels open mail. Operator withdrawal takes effect at the plant's next midnight.
   Resumption by hand or [offer](company-offers.md) shows coming days at once and mails at the next slot.
-- `pyracast preview_forecast_email` sends a preview with a stop link that only explains the preview.
-  Delivery rechecks approval, recipients and the
-  [console](platform-console.md) limit. An over-limit list skips. Internal mail goes to active
-  platform administrators with a unique verified primary address.
+- `pyracast preview_forecast_email` sends a preview whose stop link only explains the preview.
+  Delivery rechecks approval, recipients and the [console](platform-console.md) limit; an over-limit
+  list skips. Internal mail goes to active platform administrators with a unique verified primary address.
 
 ## The daily email
 
@@ -25,7 +24,9 @@
 - Retry mail proven unsent at most ten minutes apart until cutoff, refusal or eight consecutive worker
   deaths. Never repeat an [uncertain send](../ARCHITECTURE.md#background-work).
 - If outages cannot be read, send tomorrow as issued without today, name when checks stopped and
-  update after reading. Emails due together wait once.
+  update after reading. Emails due together wait once. Open partial-outage meter contradictions are read
+  in a separate short transaction before delivery locks; if unreadable or locked, mail leaves on time
+  without that line.
 - For a company already told its [trial](company-offers.md) is ending, name the last email's day.
   If that day falls away, three days' emails or the next to leave announce continuation.
 - Late mail names its due time. Skip slots before the [restore cutoff](host-supervision-and-alerting.md#backups).

@@ -86,8 +86,8 @@ def daylight_hours(
     for offset in range((max(readings, default=first_day) - first_day).days + 1):
         day = first_day + timedelta(days=offset)
         installed = in_force(capacity, day)
-        starts = [start for start in _hours_in_daylight(configuration, day) if start >= since]
-        if installed is None or not _meters_only_panels(installed):
+        starts = [start for start in hours_in_daylight(configuration, day) if start >= since]
+        if installed is None or not meters_only_panels(installed):
             yield from (DaylightHour(start, Output.UNKNOWN) for start in starts)
             continue
         rows = readings.get(day, [])
@@ -104,7 +104,7 @@ def daylight_hours(
         yield from hours
 
 
-def _hours_in_daylight(configuration: PlantConfiguration, day: date) -> Iterator[datetime]:
+def hours_in_daylight(configuration: PlantConfiguration, day: date) -> Iterator[datetime]:
     windows = daylight_window(
         day, configuration.timezone, configuration.latitude, configuration.longitude
     ).windows
@@ -177,6 +177,6 @@ def _published_as_standing_before(snapshot: EpiasSnapshot) -> set[datetime]:
     }
 
 
-def _meters_only_panels(installed: Row) -> bool:
+def meters_only_panels(installed: Row) -> bool:
     """A battery or another source can feed the meter while the panels stand still."""
     return not installed.storage.present and not installed.other_generation.present

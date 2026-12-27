@@ -998,9 +998,9 @@ def test_open_loss_decision_helpers_and_constant_query_budget(
     with django_assert_num_queries(0):
         assert open_loss_states_for_incidents(plant, [], now) == {}
 
-    # Constant 2 queries regardless of how many open partial losses are passed
+    # Constant 3 queries (revisions, answers, contradictions) regardless of open partial loss count
     one = create_partial(system, plant, date(2026, 12, 1), available_dc_mw=125.0)
-    with django_assert_num_queries(2):
+    with django_assert_num_queries(3):
         states_one = open_loss_states_for_incidents(plant, [one], now)
     assert set(states_one) == {one.pk}
 
@@ -1014,7 +1014,7 @@ def test_open_loss_decision_helpers_and_constant_query_budget(
         )
         for i in range(6)
     ]
-    with django_assert_num_queries(2):
+    with django_assert_num_queries(3):
         states_many = open_loss_states_for_incidents(plant, many, now)
     assert set(states_many) == {row.pk for row in many}
 

@@ -168,6 +168,7 @@ KEPT = {
     "incidents.PlantIncident.updated_by": HISTORY,
     "incidents.IncidentRevision.actor": HISTORY,
     "incidents.OpenLossAnswer.actor": HISTORY,
+    "incidents.PartialLossContradiction.resolved_by": HISTORY,
     "incidents.OutageCandidate.reviewed_by": HISTORY,
     "notifications.ReminderSchedule.configured_by": HISTORY,
     "outreach.Contact.created_by": HISTORY,

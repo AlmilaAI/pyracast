@@ -29,10 +29,12 @@ from pyracast.incidents.models import (
     CREATE_KEY_FIELDS,
     PARTIAL_EFFECTS,
     WHOLE_PLANT_EFFECTS,
+    ContradictionResolution,
     IncidentKind,
     IncidentRevision,
     OpenLossAnswer,
     OutageEffect,
+    PartialLossContradiction,
     PlantIncident,
 )
 from pyracast.incidents.open_losses import (
@@ -56,7 +58,7 @@ from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
-from pyracast.plants.stop_checks import open_stop_recorded
+from pyracast.plants.stop_checks import open_loss_changed
 from pyracast.regions.models import Region
 
 
@@ -366,8 +368,20 @@ def _write(plant: Plant, row: PlantIncident, actor: User | None) -> PlantInciden
         incident=row, revision=row.revision, snapshot=_snapshot(row), actor=actor
     )
     now = timezone.now()
-    if is_open_stop(row):
-        open_stop_recorded(plant.pk, now)
+    starts, effects = {row.starts_at}, {row.effect}
+    if previous is not None:
+        starts.add(previous[0])
+        effects.add(previous[3])
+    partial_changed = forecast_changed and bool(effects.intersection(PARTIAL_EFFECTS))
+    if partial_changed:
+        # Losses are weighed together, so what is out in one record decides about the others too.
+        PartialLossContradiction.objects.filter(plant=plant, resolved_at__isnull=True).update(
+            resolved_at=now,
+            resolution=ContradictionResolution.STATE_CHANGED,
+            resolved_by=actor,
+        )
+    if partial_changed or is_open_loss(row):
+        open_loss_changed(plant.pk, now)
     if forecast_changed:
         Plant.objects.filter(pk=plant.pk).update(
             forecast_updates_dirty_since=Coalesce("forecast_updates_dirty_since", now),
@@ -376,10 +390,6 @@ def _write(plant: Plant, row: PlantIncident, actor: User | None) -> PlantInciden
         plant.forecast_incident_revision_id = revision.pk
         if plant.forecast_updates_dirty_since is None:
             plant.forecast_updates_dirty_since = now
-    starts, effects = {row.starts_at}, {row.effect}
-    if previous is not None:
-        starts.add(previous[0])
-        effects.add(previous[3])
     if forecast_changed and effects.intersection(WHOLE_PLANT_EFFECTS):
         whole_plant_record_changed(plant.pk, min(starts), now)
     return row
@@ -812,12 +822,24 @@ def record_open_loss_answer(
             row = _reopen(actor, plant, row, check_impact)
             current_revision = row.revisions.get(revision=row.revision)
         today = plant_today(plant, now)
-        answer = OpenLossAnswer.objects.create(
-            revision=current_revision,
-            actor=actor,
-            answered_at=now,
-            answered_on=today,
-        )
+        if question_kind == OpenLossQuestionKind.METER_CONTRADICTION:
+            PartialLossContradiction.objects.filter(incident=row, resolved_at__isnull=True).update(
+                resolved_at=now,
+                resolution=ContradictionResolution.DISMISSED,
+                resolved_by=actor,
+            )
+            answer, _ = OpenLossAnswer.objects.get_or_create(
+                revision=current_revision,
+                answered_on=today,
+                defaults={"actor": actor, "answered_at": now},
+            )
+        else:
+            answer = OpenLossAnswer.objects.create(
+                revision=current_revision,
+                actor=actor,
+                answered_at=now,
+                answered_on=today,
+            )
         answered_state = evaluate_open_loss_question(
             expected_return_on=row.expected_return_on,
             latest_answer_on=answer.answered_on,

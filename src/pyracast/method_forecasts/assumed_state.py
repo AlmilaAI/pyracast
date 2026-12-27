@@ -125,7 +125,10 @@ class AssumedState:
 
     def asked_about_in_full(self, prompts: Iterable[OpenLossPrompt]) -> bool:
         open_prompts = [
-            prompt for prompt in prompts if prompt.question != OpenLossQuestionKind.RAN_OVER
+            prompt
+            for prompt in prompts
+            if prompt.question
+            not in (OpenLossQuestionKind.RAN_OVER, OpenLossQuestionKind.METER_CONTRADICTION)
         ]
         counted_stations = self._counted_stations()
         if counted_stations is None:

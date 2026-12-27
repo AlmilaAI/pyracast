@@ -72,6 +72,7 @@ from pyracast.plants.parameters import (
     without_negative_zero,
 )
 from pyracast.plants.regime import RegimeRow, plant_regime
+from pyracast.plants.stop_checks import check_open_losses_again
 from pyracast.regions.models import Region
 
 UNSET: object = object()
@@ -750,6 +751,7 @@ def record_capacity_change(
     if metered_differently is not None:
         since = local_day_bounds(metered_differently, plant.region.timezone)[0]
         capacity_behind_stops_changed(plant.pk, since, now)
+    check_open_losses_again(plant.pk, now)
 
 
 def _shown_by_the_meter(row: Row) -> tuple[object, ...]:
