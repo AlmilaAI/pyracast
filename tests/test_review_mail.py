@@ -35,7 +35,8 @@ from pyracast.accounts.models import (
 from pyracast.accounts.operations import reassign_workspace_admin, remove_workspace_member
 from pyracast.background.retry_policy import MAIL
 from pyracast.mail.errors import DeliveryUncertainError, NotSentError
-from pyracast.notifications import outbox
+from pyracast.notifications import event_messages, outbox
+from pyracast.notifications.models import ReminderSchedule
 from pyracast.notifications.outbox import send_outbound_mail
 from pyracast.plants.approval import ReviewDecision
 from pyracast.plants.models import Plant, PlantSubmission
@@ -43,6 +44,7 @@ from pyracast.regions.models import AuditAction, AuditEvent, Region
 from pyracast.regions.operations import submit_region
 from tests.support.api import verified_admin
 from tests.support.approvals import approve_region
+from tests.support.customer_ranks import mail_to
 from tests.support.domain import System, make_system, plant_today
 from tests.support.notifications import ABSENT_HEADERS, links
 from tests.support.outbox import after_the_quiet, deliver_mail
@@ -878,6 +880,25 @@ def test_approvals_that_share_a_message_share_its_outcome(
     assert deliver_mail(after_the_quiet() + timedelta(hours=1)) == 1
     assert len(recorder.sent) == 1
     assert list(OutboundMail.objects.values_list("status", "attempts")) == [("sent", 2)] * 2
+
+
+def test_one_mail_for_plants_that_ask_nothing_says_the_forecast_email_is_on(
+    recorder: type[Recorder], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(event_messages, "plant_forecast_reasons", lambda plant: ())
+    system = plant_system()
+    approve_each(
+        system, [system.region, approvable_plant(system, system.tenant, "Konya field", 38)]
+    )
+    ReminderSchedule.objects.all().delete()
+    for plant in Plant.objects.all():
+        mail_to(plant)
+
+    assert deliver_mail(after_the_quiet()) == 1
+
+    (message,) = recorder.sent
+    assert "The forecast email is switched on for the person who added each plant." in message.body
+    assert message.body.endswith(f"Open workspace: {ORIGIN}/app/w/{system.tenant.pk}/")
 
 
 def test_a_retry_that_waits_its_turn_is_not_drawn_into_a_newer_approval(

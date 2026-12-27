@@ -839,3 +839,25 @@ def test_a_plant_nobody_outside_sees_is_not_asked_what_its_plan_measures(
     set_unseen_plan_bases()
     people = OfficialScheduleBasis.objects.values_list("confirmed_by", flat=True).order_by("pk")
     assert list(people) == [None, system.admin.pk]
+
+
+def test_an_answer_given_while_ours_is_being_set_is_not_followed_by_ours(
+    plant: tuple[System, Plant], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    system, unseen = plant
+    answer = plan_basis_unconfirmed(system, unseen)
+    only_pyracast_looks(system)
+    lock = official_schedules.__dict__["_lock_plan_scope"]
+
+    def answered_first(locked: Plant) -> None:
+        monkeypatch.setattr(official_schedules, "_lock_plan_scope", lock)
+        answer()
+        lock(locked)
+
+    monkeypatch.setattr(official_schedules, "_lock_plan_scope", answered_first)
+
+    set_unseen_plan_bases()
+
+    assert list(OfficialScheduleBasis.objects.values_list("confirmed_by", flat=True)) == [
+        system.admin.pk
+    ]

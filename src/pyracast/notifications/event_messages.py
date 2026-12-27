@@ -374,7 +374,7 @@ def _approvals(mails: Sequence[OutboundMail]) -> EventMessage:
     else:
         sentence = "" if steps else _("There is nothing for you to do.")
     tenant_id = cast(int, mails[0].tenant_id)
-    if not steps and len(plants) == 1:
+    if not steps:
         steps.append(Step("", _("Open workspace"), workspace_url(tenant_id)))
     return EventMessage(
         tenant_id,
