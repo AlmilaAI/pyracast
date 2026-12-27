@@ -347,7 +347,7 @@ class Admission:
     weight: Decimal
 
 
-def admission(
+def admission(  # noqa: C901
     service: WeatherService,
     access: Access,
     spec: ExchangeSpec,

@@ -235,7 +235,7 @@ def _classify_projection(
     return touched_spans, earlier, post_active_spans, post_manual_spans
 
 
-def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:
+def classify(job: ProductionImportJob, chunk: Chunk, now: datetime) -> Changes:  # noqa: C901
     zone = ZoneInfo((job.configuration or job.plant.region).timezone)
     h_start, h_end = local_hour_span(chunk.rows, zone)
     start, end = utc_hour_bounds(h_start - timedelta(hours=1), h_end + timedelta(hours=1))

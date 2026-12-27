@@ -351,7 +351,7 @@ def retry_all_missed(request: HttpRequest) -> HttpResponse:
 
 
 @require_http_methods(["GET", "POST"])
-def official_schedules(
+def official_schedules(  # noqa: C901
     request: HttpRequest, region_id: int, *, site: PlatformAdminSite
 ) -> HttpResponse:
     region = get_object_or_404(Region.objects.active().select_related("tenant"), pk=region_id)

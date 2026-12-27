@@ -103,6 +103,12 @@ export default defineConfig([
             "no-eval": "error",
         },
     },
+    // Higher than Python's 15: the rule counts every ?., ?? and && of a screen.
+    {
+        files: ["src/**/*.{ts,tsx}", "content-tools/**/*.ts"],
+        ignores: ["**/*.test.ts"],
+        rules: { complexity: ["error", 30] },
+    },
     {
         files: ["public/app/sw.js", "testing/sw-withdraw.js"],
         extends: [js.configs.recommended],

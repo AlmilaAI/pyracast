@@ -182,7 +182,7 @@ def _array_geometry_incomplete(array: CapacityArray) -> bool:
     )
 
 
-def layout_refusal(
+def layout_refusal(  # noqa: C901
     rows: Sequence[Row], measurement_basis: MeasurementBasis | str
 ) -> MethodIssueStatus | None:
     basis = MeasurementBasis(measurement_basis)

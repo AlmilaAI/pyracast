@@ -306,7 +306,7 @@ def wait_ready(process: psutil.Process, role: str, timeout: float = 90) -> None:
     raise RuntimeError(f"{role} did not become ready; see .dev/{role}.log.")
 
 
-def start(root: Path, state: dict[str, Any]) -> None:
+def start(root: Path, state: dict[str, Any]) -> None:  # noqa: C901
     existing = {role: discover(root, role) for role in ROLES}
     for role in BACKGROUND_ROLES:
         process = existing[role]
