@@ -7,22 +7,13 @@ import {
     money,
     percent,
 } from "@/lib/content/figures";
-import type { MarketRule } from "@/lib/market-rules";
 import copy from "@/features/public-site/kupst-calculator.tr.json";
 import { countsConsumption } from "@/features/public-site/kupst-input";
+import { Article } from "../article";
 import { Ruler } from "../ruler";
 import { useCase } from "./case";
 import { chargeWithoutFloor, type View } from "./model";
 import shared from "../stage.module.css";
-
-function Article({ rule: { source, article } }: { rule: MarketRule }) {
-    const [short] = /^madde \S+( \(\p{Ll}\))?/u.exec(article) ?? [article];
-    return (
-        <a href={source.url} title={article}>
-            {short}
-        </a>
-    );
-}
 
 // Plan, tolerance and what lies beyond it, wide enough for the miss.
 export function energyDomain({ charge, frame }: View) {
