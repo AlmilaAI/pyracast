@@ -16,7 +16,7 @@ from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.day_overlays import Overlays, past_day_overlays
 from pyracast.plants.forecast_selection import RequestedMode
 from pyracast.plants.forecasting import missing_forecast, require_resolution
-from pyracast.plants.incident_forecasts import overlay_records
+from pyracast.plants.incident_forecasts import KnownOutages, known_outages
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days, chosen_retrospective_day
 from pyracast.plants.issued_forecasts import (
@@ -84,10 +84,10 @@ class OutlookReadingsReader(Protocol):
     ) -> OutlookReadings: ...
 
 
-def _stops_from_now_on(plant: Plant, target_date: date, now: datetime) -> Overlays:
+def _known_from_now_on(plant: Plant, target_date: date, now: datetime) -> KnownOutages:
     """Those of a day to come and those before it that may go on into it."""
     start, end = local_day_bounds(target_date, plant.region.timezone)
-    return overlay_records(plant.pk, min(start, now), end, now)
+    return known_outages(plant.pk, min(start, now), end, now)
 
 
 def _forecast_update_payload(
@@ -256,15 +256,15 @@ def plant_outlook(
                 has_incidents_out=has_incidents,
             )
             chosen = selections[target_date]
-            stops: Overlays = ()
+            known = KnownOutages()
             if chosen.issue is None or (has_incidents and not has_incidents[0]):
                 pass
             elif as_issued:
-                stops = issued_overlays(chosen.issue)
+                known = KnownOutages(issued_overlays(chosen.issue))
             elif target_date < today:
-                stops = past_day_overlays(plant, target_date, now)
+                known = KnownOutages(past_day_overlays(plant, target_date, now))
             else:
-                stops = _stops_from_now_on(plant, target_date, now)
+                known = _known_from_now_on(plant, target_date, now)
             day_bounds = local_day_bounds(target_date, region.timezone)
             effective_chosen = Chosen(chosen.issue, chosen.selection, None) if as_issued else chosen
             outlook = day_outlook(
@@ -274,7 +274,7 @@ def plant_outlook(
                 resolution_minutes=requested,
                 chosen=chosen,
                 as_issued=as_issued,
-                overlays=tuple(row for row in stops if row.overlaps(*day_bounds)),
+                overlays=tuple(row for row in known.stops if row.overlaps(*day_bounds)),
             )
             outlook["other_figure"] = (
                 other_figure(
@@ -284,7 +284,7 @@ def plant_outlook(
                         cast(dict[str, Any], outlook["result"]),
                         cast(dict[str, Any] | None, outlook["outage_scenario"]),
                     ),
-                    stops,
+                    known,
                     now,
                 )
                 if other_figure and chosen.issue is not None

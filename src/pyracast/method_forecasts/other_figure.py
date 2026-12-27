@@ -1,7 +1,7 @@
 """The one figure shown beside the forecast of a day with an outage, for page, mail and file."""
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from enum import StrEnum
@@ -10,9 +10,11 @@ from typing import Any, cast
 
 from pyracast.background.failures import log_failure
 from pyracast.forecast_method.contract import DatedFacts, PlantFacts, Site
+from pyracast.incidents.capacity_in_service import partial_outages
 from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timeline
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.local_time import local_day_bounds
+from pyracast.plants.incident_forecasts import KnownOutages
 from pyracast.plants.issued_forecasts import capacity_for_source
 from pyracast.plants.layout import dated_layouts, method_cap_mw
 from pyracast.plants.method_outlook import issued_day, stops_laid_on
@@ -52,21 +54,21 @@ def _covers(outage: Outage, start: datetime, end: datetime) -> bool:
 
 def assumed_instead(
     outages: Sequence[Outage], start: datetime, end: datetime, now: datetime
-) -> tuple[Assumption, tuple[Outage, ...]] | None:
+) -> Iterator[tuple[Assumption, tuple[Outage, ...]]]:
     """What a reader of the day from `start` to `end` may have to reckon with besides the forecast,
-    and the outages it leaves: one without an end is over, else one that should end goes on, else
-    none comes. The first two are nobody's question once the day has passed."""
+    the likeliest first, and the outages it leaves: one without an end is over, else one that should
+    end goes on, else none comes. The first two are nobody's question once the day has passed."""
     if now < end:
         running = [row for row in outages if row.starts_at <= now and _covers(row, now, end)]
         if open_ended := [row for row in running if row.ends_at is None]:
-            return Assumption.OUTAGE_OVER, tuple(r for r in outages if r not in open_ended)
-        if ending := [row for row in running if row.ends_at is not None and row.ends_at < end]:
-            return Assumption.OUTAGE_GOES_ON, tuple(
-                replace(row, ends_at=None) if row in ending else row for row in outages
+            yield Assumption.OUTAGE_OVER, tuple(r for r in outages if r not in open_ended)
+        elif ending := [row for row in running if row.ends_at is not None and row.ends_at < end]:
+            yield (
+                Assumption.OUTAGE_GOES_ON,
+                tuple(replace(row, ends_at=None) if row in ending else row for row in outages),
             )
     if any(_covers(row, start, end) for row in outages):
-        return Assumption.NO_OUTAGE, ()
-    return None
+        yield Assumption.NO_OUTAGE, ()
 
 
 def _with_losses(
@@ -117,44 +119,45 @@ def other_figure(
     issue: MethodIssue,
     version: MethodIssueVersion | None,
     shown: Mapping[str, Any],
-    stops: Sequence[IncidentEvidence],
+    known: KnownOutages,
     now: datetime,
 ) -> OtherFigure | None:
-    """`shown` is the forecast, full stops included; `stops` are those known now that last beyond
-    `now` or touch the day. None where nothing else is asked or it would read the same."""
+    """`shown` is the forecast, full stops included. `known` holds the records that last beyond
+    `now` or touch the day; an end stated since the forecast counts, though it moves no figure. None
+    where nothing else would read differently."""
     configuration = cast(PlantConfiguration, issue.configuration)
     with decoding("method_issue", issue.pk):
         day = DayWithoutLosses.recorded((version or issue).stages)
-    losses = day.losses if day else ()
+    counted = day.losses if day else ()
+    losses = counted if known.losses is None else partial_outages(known.losses)
     start, end = local_day_bounds(issue.target_date, configuration.timezone)
-    full_stops = tuple(row for row in stops if row.stops_plant)
-    instead = assumed_instead((*full_stops, *losses), start, end, now)
-    if instead is None:
-        return None
-    assumption, left = instead
-    result: Mapping[str, Any]
-    result, _, steps = issued_day(issue, version, shown["resolution_minutes"])
-    left_losses = tuple(row for row in left if isinstance(row, PartialOutage))
-    if day is not None and left_losses != losses:
-        result, steps = _with_losses(issue, version, day, left_losses, result, steps)
-    left_stops = tuple(
-        row for row in left if isinstance(row, IncidentEvidence) and _covers(row, start, end)
-    )
-    if scenario := stops_laid_on(issue, version, result, steps, left_stops, now):
-        result = scenario["result"]
-    return None if _reads_the_same(result, shown) else OtherFigure(assumption, dict(result))
+    full_stops = tuple(row for row in known.stops if row.stops_plant)
+    for assumption, left in assumed_instead((*full_stops, *losses), start, end, now):
+        result: Mapping[str, Any]
+        result, _, steps = issued_day(issue, version, shown["resolution_minutes"])
+        left_losses = tuple(row for row in left if isinstance(row, PartialOutage))
+        if day is not None and left_losses != counted:
+            result, steps = _with_losses(issue, version, day, left_losses, result, steps)
+        left_stops = tuple(
+            row for row in left if isinstance(row, IncidentEvidence) and _covers(row, start, end)
+        )
+        if scenario := stops_laid_on(issue, version, result, steps, left_stops, now):
+            result = scenario["result"]
+        if not _reads_the_same(result, shown):
+            return OtherFigure(assumption, dict(result))
+    return None
 
 
 def safe_other_figure(
     issue: MethodIssue,
     version: MethodIssueVersion | None,
     shown: Mapping[str, Any],
-    stops: Sequence[IncidentEvidence],
+    known: KnownOutages,
     now: datetime,
 ) -> dict[str, Any] | None:
     """Beside the forecast, which it never holds back."""
     try:
-        figure = other_figure(issue, version, shown, stops, now)
+        figure = other_figure(issue, version, shown, known, now)
     except Exception as error:
         log_failure(
             logger, "other_figure_failed", error, plant_id=issue.plant_id, issue_id=issue.pk

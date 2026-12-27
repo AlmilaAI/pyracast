@@ -19,6 +19,7 @@ from pyracast.plants.forecasting import (
 )
 from pyracast.plants.incident_forecasts import (
     IncidentEvidence,
+    KnownOutages,
     MethodDayPower,
     decode_scenario_incident,
     incident_scenario,
@@ -77,7 +78,7 @@ class OtherFigureReader(Protocol):
         issue: MethodIssue,
         version: MethodIssueVersion | None,
         shown: Mapping[str, Any],
-        stops: Sequence[IncidentEvidence],
+        known: KnownOutages,
         now: datetime,
     ) -> dict[str, Any] | None: ...
 

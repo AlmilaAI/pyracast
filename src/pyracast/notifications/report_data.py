@@ -26,7 +26,7 @@ from pyracast.plants.display_units import (
     display_units_for,
     plant_display_units,
 )
-from pyracast.plants.incident_forecasts import overlay_records
+from pyracast.plants.incident_forecasts import KnownOutages, known_outages
 from pyracast.plants.intervals import (
     DEFAULT_FORECAST_INTERVAL_MINUTES,
     plant_forecast_interval,
@@ -181,9 +181,9 @@ def _issued_day(
     *,
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     update_status: str = "",
-    stops: tuple[IncidentEvidence, ...],
+    known: KnownOutages,
 ) -> ReportDay:
-    """`stops` may lie outside the day: one of today can go on into tomorrow."""
+    """`known` may lie outside the day: an outage of today can go on into tomorrow."""
     require_forecast_interval(resolution_minutes)
     issue = selected.issue if selected is not None else None
     version = selected.version if isinstance(selected, Chosen) else None
@@ -220,7 +220,7 @@ def _issued_day(
         issue,
         resolution_minutes,
         known_at,
-        tuple(row for row in stops if row.overlaps(*bounds)),
+        tuple(row for row in known.stops if row.overlaps(*bounds)),
         version=version,
     )
     row["normal"] = cast(dict[str, object], normal)
@@ -233,7 +233,7 @@ def _issued_day(
         row["incident_revision_ids"] = revisions
         row["overlay_revision_ids"] = sorted(dict.fromkeys(revisions))
     row["other"] = safe_other_figure(
-        issue, version, result_to_act_on(normal, scenario), stops, known_at
+        issue, version, result_to_act_on(normal, scenario), known, known_at
     )
     return row
 
@@ -251,11 +251,9 @@ def needs_plant_id(delivery: NotificationDelivery, name: str) -> bool:
         return any(mail_plant_name(other, short=True).casefold() == label for other in others)
 
 
-def _recorded_stops(
-    plant_id: int, zones: Mapping[date, str], known_at: datetime
-) -> tuple[IncidentEvidence, ...]:
+def _recorded_outages(plant_id: int, zones: Mapping[date, str], known_at: datetime) -> KnownOutages:
     bounds = [local_day_bounds(day, zone) for day, zone in zones.items()]
-    return overlay_records(
+    return known_outages(
         plant_id, min(start for start, _ in bounds), max(end for _, end in bounds), known_at
     )
 
@@ -308,7 +306,7 @@ def report_context(
         if (selected := days.get(day)) and (issue := selected.issue)
     }
     if outages_read and issues:
-        recorded = _recorded_stops(
+        recorded = _recorded_outages(
             plant.pk if plant is not None else next(iter(issues.values())).plant_id,
             # Today also without a forecast: a stop that ends in the course of it says when.
             {today: timezone}
@@ -318,9 +316,9 @@ def report_context(
             },
             known_at,
         )
-        stops_by_day = dict.fromkeys((today, tomorrow), recorded)
+        known_by_day = dict.fromkeys((today, tomorrow), recorded)
     else:
-        stops_by_day = {day: issued_overlays(issue) for day, issue in issues.items()}
+        known_by_day = {day: KnownOutages(issued_overlays(issue)) for day, issue in issues.items()}
     region = plant.region if plant else delivery.schedule.region
     name = plant.name if plant is not None else region.name
     context = ReportContext(
@@ -342,14 +340,14 @@ def report_context(
                 known_at,
                 resolution_minutes=requested,
                 update_status=statuses.get(day, ""),
-                stops=stops_by_day.get(day, ()),
+                known=known_by_day.get(day, KnownOutages()),
             )
             for day in (today, tomorrow)
         ],
     )
     if outages_read and tomorrow in issues:
         back_at = _plant_back_at(
-            chain.from_iterable(stops_by_day.values()),
+            chain.from_iterable(known.stops for known in known_by_day.values()),
             known_at,
             local_day_bounds(tomorrow, timezone)[1],
         )

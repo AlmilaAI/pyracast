@@ -47,6 +47,7 @@ from pyracast.notifications.rendering import (
 )
 from pyracast.plants.approval import ReviewDecision, decide_review
 from pyracast.plants.display_units import display_units_for, plant_display_units
+from pyracast.plants.incident_forecasts import KnownOutages
 from pyracast.plants.models import (
     IssueVersionReason,
     MeasurementBasis,
@@ -519,7 +520,7 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
     elif case == "bounded_stop_overlay":
         # A plan takes whole hours only, so record a real past full stop for the PostgreSQL
         # figure-identity trigger and supply a bounded tomorrow stop (09:30-10:00) at the shared
-        # overlay_records seam so Forecast API, mail body, and workbook run real incident_scenario
+        # known_outages seam so Forecast API, mail body, and workbook run real incident_scenario
         # with 09:00 reduced (35.000) and 10:00 unaffected (70.000).
         today_start, _ = local_day_bounds(TODAY, TZ)
         tomorrow_start, _ = local_day_bounds(TOMORROW, TZ)
@@ -557,14 +558,14 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
             cancelled_at=None,
         )
 
-        def bounded_overlays(
+        def bounded_outages(
             plant_id: int, start: datetime, end: datetime, _known_at: datetime
-        ) -> tuple[IncidentEvidence, ...]:
+        ) -> KnownOutages:
             assert plant_id == plant.pk
-            return (bounded,) if bounded.overlaps(start, end) else ()
+            return KnownOutages((bounded,) if bounded.overlaps(start, end) else (), ())
 
-        monkeypatch.setattr("pyracast.notifications.report_data.overlay_records", bounded_overlays)
-        monkeypatch.setattr("pyracast.plants.history.overlay_records", bounded_overlays)
+        monkeypatch.setattr("pyracast.notifications.report_data.known_outages", bounded_outages)
+        monkeypatch.setattr("pyracast.plants.history.known_outages", bounded_outages)
     elif case == "full_stop_overlay":
         monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=10))
         save_incident(

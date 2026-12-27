@@ -16,11 +16,14 @@ from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
 from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timeline
+from pyracast.incidents.models import IncidentRevision, PlantIncident
+from pyracast.incidents.operations import _snapshot
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import other_figure as module
 from pyracast.method_forecasts.other_figure import Assumption, assumed_instead
 from pyracast.method_forecasts.part_out import DayWithoutLosses, parts_in_service
 from pyracast.notifications.jobs import process_notification
+from pyracast.plants import api
 from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.models import MethodIssue, Plant
 from pyracast.shared_correction.part_out import WholeHour, WholePlantDay
@@ -80,11 +83,11 @@ def test_one_question_is_asked_about_a_day_to_come(
     outages: tuple[PartialOutage, ...], assumption: Assumption | None, left: tuple[Any, ...]
 ) -> None:
     expected = None if assumption is None else (assumption, left)
-    assert assumed_instead(outages, START, END, SLOT) == expected
+    assert next(assumed_instead(outages, START, END, SLOT), None) == expected
 
 
 def test_a_day_that_has_passed_is_asked_only_what_it_was_without_its_outage() -> None:
-    assert assumed_instead((OPEN,), START, END, END) == (Assumption.NO_OUTAGE, ())
+    assert list(assumed_instead((OPEN,), START, END, END)) == [(Assumption.NO_OUTAGE, ())]
 
 
 def _publish(m: Morning, *losses: PartialOutage, quarters: bool = False) -> MethodIssue:
@@ -93,11 +96,38 @@ def _publish(m: Morning, *losses: PartialOutage, quarters: bool = False) -> Meth
     return _with_losses(row, *losses) if losses else row
 
 
+def _record(row: MethodIssue, loss: PartialOutage) -> PlantIncident:
+    """As a form that takes hours for a part of the plant will store it."""
+    configuration = row.configuration
+    assert configuration is not None
+    incident = PlantIncident.objects.create(
+        plant_id=row.plant_id,
+        declared_configuration=configuration,
+        kind="maintenance",
+        effect="stations_out",
+        starts_at=loss.starts_at,
+        ends_at=loss.ends_at,
+        stations_out=sorted(loss.stations),
+        created_by=configuration.created_by,
+        updated_by=configuration.created_by,
+    )
+    _revise(incident)
+    return incident
+
+
+def _revise(incident: PlantIncident) -> None:
+    IncidentRevision.objects.create(
+        incident=incident, revision=incident.revision, snapshot=_snapshot(incident)
+    )
+
+
 def _with_losses(row: MethodIssue, *losses: PartialOutage) -> MethodIssue:
     assert row.payloads
     assert row.steps
     whole = WholePlantDay(CAP_MW, tuple(WholeHour(step["power_mw"], ()) for step in row.steps))
     hours = [datetime.fromisoformat(step["start"]) for step in row.steps]
+    for loss in losses:
+        _record(row, loss)
     timeline = capacity_timeline(capacity_rows(row.capacity), losses, ZONE)
     left = whole.left_by(parts_in_service(timeline, hours, CAP_MW))
     for payload in row.payloads.values():
@@ -193,6 +223,13 @@ def _of_file(message: EmailMessage, name: str, heading: str) -> Shown:
             id="stations expected at ten",
         ),
         pytest.param(
+            (ENDS_TONIGHT, out(START, END)),
+            None,
+            Assumption.NO_OUTAGE,
+            Shown((85.71, 100), ((42.857, 50), (42.857, 50))),
+            id="stations expected back tonight and planned out again",
+        ),
+        pytest.param(
             (PLANNED,),
             None,
             Assumption.NO_OUTAGE,
@@ -264,15 +301,31 @@ def test_the_quarters_of_a_loss_add_up_to_its_hours(morning: Morning) -> None:
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_day_without_an_outage_has_one_figure_and_a_loss_costs_no_query(morning: Morning) -> None:
+def test_the_figure_costs_no_query(morning: Morning, monkeypatch: pytest.MonkeyPatch) -> None:
     row = _publish(morning)
-    _page(morning)
-    with CaptureQueriesContext(connection) as sound:
-        assert _page(morning)["other_figure"] is None
+    assert _page(morning)["other_figure"] is None
     _with_losses(row, OPEN)
-    with CaptureQueriesContext(connection) as lost:
+    with CaptureQueriesContext(connection) as with_the_figure:
         assert _page(morning)["other_figure"] is not None
-    assert len(lost) == len(sound)
+    monkeypatch.setattr(api, "safe_other_figure", lambda *_: None)
+    with CaptureQueriesContext(connection) as without:
+        assert _page(morning)["other_figure"] is None
+    assert len(with_the_figure) == len(without)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_an_end_stated_after_the_forecast_changes_the_question(morning: Morning) -> None:
+    _publish(morning, OPEN)
+    assert _page(morning)["other_figure"]["assumption"] == "outage_over"
+
+    incident = PlantIncident.objects.get()
+    incident.ends_at, incident.revision = END + HOUR, incident.revision + 1
+    incident.save()
+    _revise(incident)
+
+    assert _page(morning)["other_figure"]["assumption"] == "no_outage"
+    morning.sent()
+    assert "Without an outage: 100.00 MWh" in str(mail.outbox[0].body)
 
 
 @pytest.mark.django_db(transaction=True)
