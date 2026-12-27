@@ -69,5 +69,6 @@
   and sends confirmation. A transmission already started can finish. The administrator in office at
   transmission gets one notice and learns if nobody gets the enabled mail. An administrator can resume
   on request, with addresses hidden until reviewed.
+- A stop follows its person to a confirmed new address (`email_replacement.py`).
 - After 90 days, the sweep removes ended deliveries' rendered mail and addresses. History keeps the
   count from handoff. The sweep fills missing counts before removing older addresses.
