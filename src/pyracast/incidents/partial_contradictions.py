@@ -159,10 +159,7 @@ def _detect_panel_contradiction(
     measurement_basis: str,
 ) -> DetectedContradiction | None:
     cis = CapacityInService(day, installed, (_partial_outage_from_row(row),))
-    try:
-        cap = remaining_capacity_mw(installed, cis, measurement_basis)
-    except CapacityInServiceError, ValueError:
-        return None
+    cap = remaining_capacity_mw(installed, cis, measurement_basis)
     if (run := find_contradicting_run(hourly, cap)) is None:
         return None
     return DetectedContradiction(
@@ -184,15 +181,15 @@ def _detect_day_contradictions(
     found: dict[int, DetectedContradiction],
 ) -> None:
     station_rows = [row for row in active if row.effect == OutageEffect.STATIONS_OUT]
-    if station_rows and any(row.pk in remaining_ids for row in station_rows):
+    station_targets = [row for row in station_rows if row.pk in remaining_ids]
+    if station_targets:
         detected = _detect_station_contradiction(
             day, installed, station_rows, hourly, measurement_basis
         )
         if detected is not None:
-            for row in station_rows:
-                if row.pk in remaining_ids:
-                    found[row.pk] = detected
-                    remaining_ids.remove(row.pk)
+            for row in station_targets:
+                found[row.pk] = detected
+                remaining_ids.remove(row.pk)
 
     for row in active:
         if row.effect != OutageEffect.REDUCED_CAPACITY or row.pk not in remaining_ids:

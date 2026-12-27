@@ -175,3 +175,76 @@ def test_partial_outage_touching_today_still_calculates(
     check_at = recorded_at + timedelta(minutes=1)
     assessment = assess_plant_calls(rp.plant, check_at)
     assert {call.call_key.call_scope for call in assessment.due} == {"today", "ahead"}
+
+
+def test_effective_meter_window_end_uses_epias_snapshot_and_cache(
+    monkeypatch: pytest.MonkeyPatch,
+    settings: LazySettings,
+) -> None:
+    from pyracast.metering.models import EpiasSnapshot
+    from pyracast.method_forecasts.forecast_update_scope import effective_meter_window_end
+    from pyracast.plants.models import MeasurementBasis
+
+    rp = _seed(monkeypatch, settings)
+    today = LIVE_SLOT.date()
+    tomorrow = today + timedelta(days=1)
+    day_after = today + timedelta(days=2)
+    today_start, _ = local_day_bounds(today, ZONE)
+    rp.meters(
+        today,
+        kind="realtime_generation",
+        value="20",
+        collected_at=LIVE_SLOT - timedelta(minutes=10),
+    )
+    base = EpiasSnapshot.objects.filter(target_date=today).latest("pk")
+    snapshot = EpiasSnapshot.objects.create(
+        job=base.job,
+        attempt=base.attempt + 1,
+        connection=base.connection,
+        configuration=base.configuration,
+        target_date=today,
+        source_kind=base.source_kind,
+        collected_at=LIVE_SLOT - timedelta(minutes=10),
+        available_at=LIVE_SLOT - timedelta(minutes=10),
+        raw_payload={},
+        readings=[{"bad": True}, *base.readings[:10]],
+        content_sha256="a" * 64,
+    )
+    inputs: dict[str, object] = {
+        "meter_cutoff": LIVE_SLOT.isoformat(),
+        "meter_known_by": None,
+    }
+    cache: dict[tuple[object, ...], object] = {}
+    end1 = effective_meter_window_end(
+        rp.plant.pk,
+        MeasurementBasis.NET_EXPORT,
+        LIVE_SLOT,
+        inputs,
+        (tomorrow, day_after),
+        ZONE,
+        snapshot_ids=(snapshot.pk,),
+        slot_day_cache=cache,  # type: ignore[arg-type]
+    )
+    assert end1 == today_start + timedelta(hours=8)
+    # Second call with same cache returns cached value; call without cache also succeeds.
+    end2 = effective_meter_window_end(
+        rp.plant.pk,
+        MeasurementBasis.NET_EXPORT,
+        LIVE_SLOT,
+        inputs,
+        (tomorrow, day_after),
+        ZONE,
+        snapshot_ids=(snapshot.pk,),
+        slot_day_cache=cache,  # type: ignore[arg-type]
+    )
+    assert end2 == end1
+    end3 = effective_meter_window_end(
+        rp.plant.pk,
+        MeasurementBasis.NET_EXPORT,
+        LIVE_SLOT,
+        inputs,
+        (tomorrow, day_after),
+        ZONE,
+        snapshot_ids=None,
+    )
+    assert end3 == today_start

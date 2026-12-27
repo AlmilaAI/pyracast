@@ -821,15 +821,11 @@ def record_open_loss_answer(
             current_revision = row.revisions.get(revision=row.revision)
         today = plant_today(plant, now)
         if question_kind == OpenLossQuestionKind.METER_CONTRADICTION:
-            updated = PartialLossContradiction.objects.filter(
-                incident=row, resolved_at__isnull=True
-            ).update(
+            PartialLossContradiction.objects.filter(incident=row, resolved_at__isnull=True).update(
                 resolved_at=now,
                 resolution=ContradictionResolution.DISMISSED,
                 resolved_by=actor,
             )
-            if not updated:
-                raise StaleIncidentError(row)
             answer, _ = OpenLossAnswer.objects.get_or_create(
                 revision=current_revision,
                 answered_on=today,

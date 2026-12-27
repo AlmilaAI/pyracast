@@ -165,3 +165,24 @@ def test_daily_mail_leaves_on_time_when_contradiction_table_is_revoked_or_locked
     assert "Hangileri döndü?" not in body
     errors = [rec.getMessage() for rec in caplog.records if rec.levelname == "ERROR"]
     assert any(msg.startswith("partial_loss_contradictions_read_failed") for msg in errors)
+
+
+def test_limited_contradictions_short_circuits_failed_read_and_missing_plant(
+    morning: Morning,
+) -> None:
+    from pyracast.notifications.models import NotificationDelivery
+    from pyracast.notifications.preparation import ContradictionRead, limited_contradictions
+    from pyracast.plants.models import Plant
+
+    enqueue_due(SLOT)
+    delivery = NotificationDelivery.objects.get(schedule=morning.schedule)
+    failed = ContradictionRead(read=False)
+    assert limited_contradictions(delivery, SLOT, failed) is failed
+
+    morning.patch.setattr(
+        "pyracast.notifications.preparation.Plant.objects.filter",
+        lambda **_kwargs: Plant.objects.none(),
+    )
+    result = limited_contradictions(delivery, SLOT, None)
+    assert result.read is True
+    assert result.items == {}

@@ -229,12 +229,10 @@ def _find_partials(plant: Plant, now: datetime) -> tuple[_PartialCheck, ...]:
     if not open_partials:
         return ()
     by_incident: dict[int, list[IncidentRevision]] = {row.pk: [] for row in open_partials}
-    max_rev = {row.pk: row.revision for row in open_partials}
     for rev in IncidentRevision.objects.filter(incident_id__in=by_incident).order_by(
         "incident_id", "-revision"
     ):
-        if rev.revision <= max_rev[rev.incident_id]:
-            by_incident[rev.incident_id].append(rev)
+        by_incident[rev.incident_id].append(rev)
     suffix_by_incident = {
         pk: unchanged_loss_state_revisions(revs) for pk, revs in by_incident.items() if revs
     }
