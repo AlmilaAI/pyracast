@@ -25,8 +25,7 @@ def answered(order: dict[str, Any]) -> dict[str, object]:
             if (
                 not order["wait"]
                 or until - monotonic() <= PAUSE_SECONDS
-                or error.status_code == 429
-                or (error.status_code == 503 and error.retry_after_seconds is not None)
+                or error.status_code in {429, 503}
             ):
                 if isinstance(error, RefusedLightError):
                     return {"refused_light": error.summary}

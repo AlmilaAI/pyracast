@@ -97,6 +97,7 @@ from .state import (
     load_boxes_and_states,
     record_outcome,
     refusal_key,
+    save_road_wait,
 )
 from .values import digest
 
@@ -145,6 +146,7 @@ class _Attempt:
     had_explicit_wait: bool = False
     last_error: str = ""
     remaining: bool = False
+    renewal_deferred: bool = False
 
 
 def _waited_for(run: Run, now: datetime) -> bool:
@@ -307,7 +309,7 @@ def _load_centre_runs(
 
 
 def _failed_touch(state: RunState | None) -> datetime | None:
-    if state is None or state.held_at is not None:
+    if state is None or not state.last_error:
         return None
     return max(
         (t for t in (state.last_asked_at, state.dispatched_at) if t is not None), default=None
@@ -337,7 +339,7 @@ def _due_runs(
     in_time = {run for run, came in on_record.items() if came}
     evening, afternoon = later_runs(morning_of(now).date() + DAY)
     since = datetime.combine(first - 2 * DAY, time(), UTC)
-    boxes, states = load_boxes_and_states(since, now)
+    boxes, states = load_boxes_and_states(since)
     tomorrow = today + DAY
     morning_held = morning_run(tomorrow) in on_record
 
@@ -345,10 +347,17 @@ def _due_runs(
         if run == bid_run(run.day):
             if run not in point_rows:
                 return True
+            cover = point_rows[run]
+            if (
+                not cover.archive_gap
+                and (now < last_use(run) or run.starts_at in boxes)
+                and bool(points - cover.points - cover.gaps)
+            ):
+                return True
             return (
                 run.starts_at in boxes
                 and _wants_today(run, now)
-                and bool(_renewal_points(run, points & point_rows[run].public_bid, earlier, now))
+                and bool(_renewal_points(run, points & cover.public_bid, earlier, now))
             )
         if run in (evening, afternoon) or (
             not past_only and run.starts_at in boxes and _wants_today(run, now)
@@ -498,10 +507,15 @@ def _record_road_error(
             attempt.had_broken = True
         until = now + wait
         attempt.road_waits[road] = max(attempt.road_waits.get(road, until), until)
+        save_road_wait(run, road, attempt.road_waits[road])
         attempt.last_error = f"http_{error.status_code}" if error.status_code else error.code
         return
     attempt.had_broken = True
     attempt.last_error = error.code
+    if len(ROADS[run.source]) > 1:
+        until = now + broken_wait(attempt.broken_answers)
+        attempt.road_waits[road] = max(attempt.road_waits.get(road, until), until)
+        save_road_wait(run, road, attempt.road_waits[road])
 
 
 def _finish_attempt(
@@ -530,7 +544,7 @@ def _finish_attempt(
             broken_answers=0,
             last_error="",
             first_seen_at=first_seen,
-            held_at=None if attempt.remaining else now,
+            held_at=None if attempt.remaining or attempt.renewal_deferred else now,
             road_waits=attempt.road_waits,
             point_refusals=attempt.point_refusals,
         )
@@ -542,7 +556,7 @@ def _finish_attempt(
             next_ask = paid_opens_at
         broken = attempt.broken_answers if attempt.had_broken else 0
         last_error = attempt.last_error
-    elif attempt.had_broken:
+    elif attempt.had_broken and not attempt.had_not_ready:
         wait = broken_wait(attempt.broken_answers)
         if now >= run.starts_at + OLD_AFTER:
             wait = max(wait, OLD_STEP)
@@ -552,7 +566,7 @@ def _finish_attempt(
     else:
         resolved = habit if habit is not None else _habit_for(run)
         next_ask = next_ask_at(run, now, resolved)
-        broken = 0
+        broken = attempt.broken_answers if attempt.had_broken else 0
         last_error = attempt.last_error or NOT_READY
     record_outcome(
         run,
@@ -601,7 +615,7 @@ class _PrimaryWork:
 
 
 def _prepare_primary_work(run: Run, now: datetime) -> _PrimaryWork | None:
-    point_run = run.source in POINT_SOURCES and run != bid_run(run.day)
+    point_run = run.source in POINT_SOURCES
     if (not point_run and _held(run)) or (
         run.source == Source.WEATHERNEXT and run.day < FIRST_WEATHERNEXT_DAY
     ):
@@ -628,6 +642,13 @@ def _prepare_primary_work(run: Run, now: datetime) -> _PrimaryWork | None:
                 return None
             points = sorted(work[run])
         else:
+            if (
+                run == bid_run(run.day)
+                and run in held
+                and now >= last_use(run)
+                and run.starts_at not in boxes
+            ):
+                return None
             points = sorted(set(points) - cover.points - cover.gaps)
             if not points or cover.archive_gap:
                 return None
@@ -794,7 +815,10 @@ def _deliver_renewal(run: Run, now: datetime, attempt: _Attempt) -> None:
             return
     elif run not in later_runs(morning_of(now).date() + DAY):
         return
-    if not _seconds_for(run, now):
+    if not _seconds_for(run, now) or _in_morning_protection(
+        now, MOST_SECONDS + most_seconds(Source.ICON)
+    ):
+        attempt.renewal_deferred = True
         return
     _, earlier = collected_points(now, day=day)
     wanted = set(_points(run))
@@ -1031,7 +1055,7 @@ def _read_weathernext(  # noqa: C901
     stored = False
     bid = run == bid_run(run.day)
     paid_at = None if past else reserve_from(run, habit)
-    if bid and now >= last_use(run):
+    if bid and box is None and now >= last_use(run):
         return [_gap(run, Gap.MISSING)], stored, (Road.GOOGLE,), None
     if box is None and attempt.road_waits.get(Road.GOOGLE, now) <= now:
         left = seconds

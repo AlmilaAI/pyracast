@@ -23,8 +23,7 @@ class RunState:
     next_ask_at: datetime | None
     dispatched_at: datetime | None
     last_asked_at: datetime | None
-    held_at: datetime | None
-    road_waits: Mapping[Road, datetime]
+    last_error: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,9 +60,7 @@ def refusal_key(day: date, point: WeatherPoint) -> str:
     return f"{day.isoformat()}|{point[0]},{point[1]}"
 
 
-def load_boxes_and_states(
-    since: datetime, now: datetime
-) -> tuple[set[datetime], dict[Run, RunState]]:
+def load_boxes_and_states(since: datetime) -> tuple[set[datetime], dict[Run, RunState]]:
     """Loads WeatherNext boxes and active run states in one query."""
     boxes: set[datetime] = set()
     states: dict[Run, RunState] = {}
@@ -71,12 +68,11 @@ def load_boxes_and_states(
         cursor.execute(
             """
             SELECT 0, NULL::smallint, starts_at, NULL::timestamptz, NULL::timestamptz,
-                   NULL::timestamptz, NULL::timestamptz, NULL::jsonb
+                   NULL::timestamptz, NULL::text
             FROM weather_centres_weathernextbox
             WHERE starts_at >= %s
             UNION ALL
-            SELECT 1, source, starts_at, next_ask_at, dispatched_at, last_asked_at,
-                   held_at, road_waits
+            SELECT 1, source, starts_at, next_ask_at, dispatched_at, last_asked_at, last_error
             FROM weather_centres_centrerunstate
             WHERE starts_at >= %s
             """,
@@ -89,8 +85,7 @@ def load_boxes_and_states(
             next_ask,
             dispatched,
             last_asked,
-            held,
-            waits,
+            last_error,
         ) in cursor.fetchall():
             if kind == 0:
                 boxes.add(starts_at)
@@ -99,10 +94,27 @@ def load_boxes_and_states(
                     next_ask_at=next_ask,
                     dispatched_at=dispatched,
                     last_asked_at=last_asked,
-                    held_at=held,
-                    road_waits=parse_road_waits(waits, now),
+                    last_error=last_error or "",
                 )
     return boxes, states
+
+
+def save_road_wait(run: Run, road: Road, until: datetime) -> None:
+    """Persists a road wait immediately so a crash on another road never forgets it."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE weather_centres_centrerunstate
+            SET road_waits = jsonb_set(
+                road_waits,
+                ARRAY[%s],
+                to_jsonb(%s::text),
+                true
+            )
+            WHERE source = %s AND starts_at = %s
+            """,
+            [road.value, until.astimezone(UTC).isoformat(), int(run.source), run.starts_at],
+        )
 
 
 def claim_dispatch(run: Run, now: datetime) -> bool:

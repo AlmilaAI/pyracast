@@ -1,5 +1,6 @@
 """PostgreSQL proofs for learnt weather-centre cadence, waits, concurrency and mail safety."""
 
+import math
 from datetime import UTC, date, datetime, timedelta
 from threading import Barrier, Thread
 from time import monotonic
@@ -19,6 +20,7 @@ from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY, point_answer
+from pyracast.openmeteo.public_store.objects import Limits, StoreObjects
 from pyracast.weather_centres import collection, point_history, reads, schedule
 from pyracast.weather_centres.models import CentreRun, CentreRunState, WeatherNextBox
 from pyracast.weather_centres.reading import order, roads
@@ -32,6 +34,7 @@ from pyracast.weather_centres.runs import (
     ensemble_run,
     evening_run,
     icon_run,
+    last_use,
     later_runs,
     morning_run,
     weathernext_runs,
@@ -811,3 +814,316 @@ def test_road_waits_and_dispatch_contention_edge_cases(
     assert collection.dispatch_centre_run(actor, now=now) == 1
     assert attempts == [first_run, second_run]
     actor.send.assert_called_once_with(second_run.job)
+
+
+def test_failing_azure_road_never_suppresses_healthy_aws_in_morning_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Finding 2: AWS answers NOT_READY while Azure returns headerless 429 at 08:37, 08:38, 08:40,
+    # 08:44 Istanbul (05:37..05:44 UTC). Healthy AWS must still be asked throughout 08:46-08:49.
+    now = datetime(2026, 12, 24, 5, 37, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    open_point_feed(38.81, 29.94, "Europe/Istanbul", now)
+    run = morning_run(DAY)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+
+    seen_roads: list[tuple[datetime, Road]] = []
+
+    def road_reply(_run: Run, road: Road, *_a: object, **_kw: object) -> ReadRun:
+        seen_roads.append((now, road))
+        if road == Road.AWS:
+            raise OpenMeteoError(NOT_READY, retryable=True)
+        raise OpenMeteoError("provider_request_failed", retryable=True, status_code=429)
+
+    monkeypatch.setattr(collection, "read_apart", road_reply)
+    for minute in (37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48):
+        now = datetime(2026, 12, 24, 5, minute, tzinfo=UTC)
+        if collection.next_run(now) == run:
+            deliver(run)
+
+    # AWS was asked throughout the 05:46-05:48 UTC (08:46-08:48 Istanbul) morning window.
+    aws_minutes = [at.minute for at, road in seen_roads if road == Road.AWS]
+    assert {46, 47, 48}.issubset(aws_minutes)
+
+
+def test_road_wait_survives_crash_on_subsequent_road(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Finding 3: Azure returns Retry-After: 600, then worker crashes while reading Google.
+    # The persisted wait must survive so the next worker skips Azure after 1 minute.
+    now = datetime(2026, 12, 24, 1, 0, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    open_point_feed(38.81, 29.94, "Europe/Istanbul", now)
+    run = ensemble_run(DAY)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+
+    def crash_on_google(_run: Run, road: Road, *_a: object, **_kw: object) -> ReadRun:
+        if road == Road.AZURE:
+            raise OpenMeteoError(
+                "provider_request_failed",
+                retryable=True,
+                status_code=429,
+                retry_after_seconds=600,
+            )
+        raise RuntimeError("worker killed mid-read")
+
+    monkeypatch.setattr(collection, "read_apart", crash_on_google)
+    with pytest.raises(RuntimeError, match="worker killed mid-read"):
+        deliver(run)
+
+    state = CentreRunState.objects.get(source=run.source, starts_at=run.starts_at)
+    assert Road.AZURE.value in state.road_waits
+
+    now += MINUTE
+    asked_after: list[Road] = []
+
+    def after_restart(_run: Run, road: Road, *_a: object, **_kw: object) -> ReadRun:
+        asked_after.append(road)
+        raise OpenMeteoError(NOT_READY, retryable=True)
+
+    monkeypatch.setattr(collection, "read_apart", after_restart)
+    deliver(run)
+    assert Road.AZURE not in asked_after
+    assert Road.GOOGLE in asked_after
+
+
+def test_weathernext_06z_learns_its_arrival_habit(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Finding 6: WeatherNext 06 UTC stores only renewal rows (day = starts_at.date() + 1).
+    # After 14 deliveries at +5 h, habits_by_cycle() must learn +5 h so 1 min before +5 h asks
+    # again in 1 minute (not 14 minutes).
+    for back in range(1, 15):
+        day = DAY - back * ONE_DAY
+        run_06 = later_runs(day)[1]
+        pub = run_06.starts_at + timedelta(hours=5)
+        CentreRun.objects.create(
+            source=Source.WEATHERNEXT,
+            starts_at=run_06.starts_at,
+            day=run_06.day - ONE_DAY,
+            part=0,
+            road=Road.GOOGLE.value,
+            gap="",
+            published_at=pub,
+            first_seen_at=pub + MINUTE,
+            read_at=pub + 2 * MINUTE,
+            layout={"points": [[38.81, 29.94]]},
+            sha256="0" * 64,
+            content=packed(np.array([100.0, 200.0], dtype=np.float64), 16),
+        )
+
+    habits = reads.habits_by_cycle([Source.WEATHERNEXT])
+    assert (Source.WEATHERNEXT, 6) in habits
+    habit = habits[(Source.WEATHERNEXT, 6)]
+    assert habit.count == 14
+    assert habit.earliest == timedelta(hours=5)
+
+    target = later_runs(DAY)[1]
+    before_pub = target.starts_at + timedelta(hours=4, minutes=59)
+    assert schedule.next_ask_at(target, before_pub, habit) == before_pub + MINUTE
+
+
+def test_headerless_503_is_bounded_and_preserves_status_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Finding 7: persistent headerless 503 never hammers infinitely and never drops status 503.
+    calls = 0
+
+    def always_503(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503)
+
+    limits = Limits(
+        requests=100,
+        bytes=1024 * 1024,
+        part_bytes=1024,
+        seconds=60.0,
+        part_seconds=math.inf,
+        pause=lambda: None,
+    )
+    with httpx.Client(
+        base_url="https://store.example", transport=httpx.MockTransport(always_503)
+    ) as client:
+        store = StoreObjects(client, limits)
+        with pytest.raises(OpenMeteoError) as raised:
+            store.part("file.bin", 0, 16)
+    assert calls == 4
+    assert raised.value.status_code == 503
+
+    # Also verify status_code=503 is preserved even if the request limit expires first.
+    calls_tight = 0
+
+    def always_503_tight(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls_tight
+        calls_tight += 1
+        return httpx.Response(503)
+
+    tight = Limits(
+        requests=2,
+        bytes=1024 * 1024,
+        part_bytes=1024,
+        seconds=60.0,
+        part_seconds=math.inf,
+        pause=lambda: None,
+    )
+    with httpx.Client(
+        base_url="https://store.example", transport=httpx.MockTransport(always_503_tight)
+    ) as client:
+        store_tight = StoreObjects(client, tight)
+        with pytest.raises(OpenMeteoError) as raised_tight:
+            store_tight.part("file.bin", 0, 16)
+    assert calls_tight == 2
+    assert raised_tight.value.status_code == 503
+
+    # order.answered(wait=True) returns headerless 503 immediately without retrying.
+    order_calls = 0
+
+    def fake_read(_order: object, _left: float) -> dict[str, object]:
+        nonlocal order_calls
+        order_calls += 1
+        raise OpenMeteoError("provider_request_failed", retryable=True, status_code=503)
+
+    monkeypatch.setattr(order, "_read", fake_read)
+    monkeypatch.setattr(order, "sleep", pytest.fail)
+    reply = order.answered({"wait": True, "seconds": 20.0})
+    assert order_calls == 1
+    assert reply == {"failure": "provider_request_failed", "status_code": 503}
+
+
+def test_newly_approved_point_receives_already_collected_bid_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Finding 8: after storing both days of bid_run for point A, approving point B makes bid_run
+    # eligible and stores both tomorrow and today rows for point B from the cached box.
+    now = datetime(2026, 12, 24, 9, 30, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    point_a = (38.81, 29.94)
+    point_b = (39.50, 32.50)
+    open_point_feed(*point_a, "Europe/Istanbul", now - ONE_DAY)
+    run = bid_run(DAY)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
+    monkeypatch.setattr(collection, "past_work", lambda *_a, **_kw: iter(()))
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+
+    pub = run.starts_at + timedelta(hours=7)
+    box = WeatherNextBox.objects.create(
+        starts_at=run.starts_at,
+        published_at=pub,
+        first_seen_at=pub + MINUTE,
+        downloaded_bytes=16,
+        content=b"box",
+    )
+    for target_day in (DAY, DAY - ONE_DAY):
+        CentreRun.objects.create(
+            source=run.source,
+            starts_at=run.starts_at,
+            day=target_day,
+            part=0,
+            road=Road.GOOGLE.value,
+            gap="",
+            published_at=pub,
+            first_seen_at=pub + MINUTE,
+            read_at=pub + 2 * MINUTE,
+            layout={"points": [list(point_a)]},
+            sha256="0" * 64,
+            content=packed(np.array([100.0, 200.0], dtype=np.float64), 16),
+        )
+    assert collection.next_run(now) is None
+
+    # Approve point B: bid_run becomes due even after last_use because the box is held locally.
+    open_point_feed(*point_b, "Europe/Istanbul", now)
+    assert collection.next_run(now) == run
+
+    def fake_cut(_box: WeatherNextBox, pts: list[tuple[float, float]]) -> ReadRun:
+        assert _box.pk == box.pk
+        return ReadRun(
+            published_at=pub,
+            first_seen_at=pub + MINUTE,
+            downloaded_bytes=16,
+            layout={"points": [list(p) for p in pts]},
+            content=packed(np.array([120.0, 220.0], dtype=np.float64), 16),
+        )
+
+    def fake_read_today(
+        _run: Run, _road: Road, pts: list[tuple[float, float]], **_kw: object
+    ) -> ReadRun:
+        return ReadRun(
+            published_at=pub,
+            first_seen_at=pub + MINUTE,
+            downloaded_bytes=16,
+            layout={"points": [list(p) for p in pts]},
+            content=packed(np.array([110.0, 210.0], dtype=np.float64), 16),
+        )
+
+    monkeypatch.setattr(collection, "cut_box", fake_cut)
+    monkeypatch.setattr(collection, "read_apart", fake_read_today)
+    deliver(run)
+
+    for target_day in (DAY, DAY - ONE_DAY):
+        stored = [
+            pt
+            for layout in CentreRun.objects.filter(
+                source=run.source, starts_at=run.starts_at, day=target_day, gap=""
+            ).values_list("layout", flat=True)
+            for pt in layout["points"]
+        ]
+        assert list(point_b) in stored
+
+    # After last_use without a local box, direct delivery for a newly added point C does nothing.
+    now = last_use(run) + MINUTE
+    WeatherNextBox.objects.filter(pk=run.starts_at).delete()
+    open_point_feed(40.10, 31.20, "Europe/Istanbul", now)
+    assert collection.next_run(now) is None
+    monkeypatch.setattr(collection, "read_apart", pytest.fail)
+    deliver(run)
+
+
+def test_held_at_waits_for_deferred_morning_protection_renewal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Finding 10: at 08:35 Istanbul (05:35 UTC), WeatherNext stores tomorrow's row and defers
+    # today's protected renewal; held_at must stay None until today's renewal is stored at 09:21.
+    now = datetime(2026, 12, 24, 5, 35, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    open_point_feed(38.81, 29.94, "Europe/Istanbul", now)
+    run = weathernext_runs(DAY)[0]
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([run]))
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+
+    pub = run.starts_at + timedelta(hours=7)
+    WeatherNextBox.objects.create(
+        starts_at=run.starts_at,
+        published_at=pub,
+        first_seen_at=pub + MINUTE,
+        downloaded_bytes=16,
+        content=b"box",
+    )
+    monkeypatch.setattr(
+        collection,
+        "cut_box",
+        lambda _box, pts: ReadRun(
+            published_at=pub,
+            first_seen_at=pub + MINUTE,
+            downloaded_bytes=16,
+            layout={"points": [list(p) for p in pts]},
+            content=packed(np.array([100.0, 200.0], dtype=np.float64), 16),
+        ),
+    )
+    deliver(run)
+    state = CentreRunState.objects.get(source=run.source, starts_at=run.starts_at)
+    assert state.held_at is None
+
+    now = datetime(2026, 12, 24, 6, 21, tzinfo=UTC)
+    monkeypatch.setattr(
+        collection,
+        "read_apart",
+        lambda _r, _rd, pts, **_kw: ReadRun(
+            published_at=pub,
+            first_seen_at=pub + MINUTE,
+            downloaded_bytes=16,
+            layout={"points": [list(p) for p in pts]},
+            content=packed(np.array([100.0, 200.0], dtype=np.float64), 16),
+        ),
+    )
+    deliver(run)
+    state.refresh_from_db()
+    assert state.held_at == now

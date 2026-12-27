@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 from django.db import DatabaseError, connection
-from django.db.models import BooleanField, Count, Exists, F, OuterRef, Q, QuerySet
+from django.db.models import BooleanField, Count, Exists, F, OuterRef, Q, QuerySet, Subquery
 from django.db.models.expressions import RawSQL
 
 from pyracast.db import limited_transaction
@@ -146,6 +146,7 @@ def habits_by_cycle(sources: Collection[Source] = tuple(Source)) -> dict[Cycle, 
                   AND gap = ''
                   AND NOT (
                       source = %s
+                      AND EXTRACT(HOUR FROM starts_at AT TIME ZONE 'UTC')::int <> 6
                       AND starts_at > (day::timestamp AT TIME ZONE 'UTC') - INTERVAL '1 day'
                   )
                 GROUP BY source, starts_at
@@ -179,16 +180,14 @@ def newest_runs_in_time(sources: Collection[Source]) -> QuerySet[CentreRun]:
 
 def newest_arrived_runs(sources: Collection[Source]) -> QuerySet[CentreRun]:
     """The newest non-gap primary-day run of each source, including late and pre-bid arrivals."""
-    kept = CentreRun.objects.exclude(FOR_TODAY).filter(gap="")
-    earlier_part = kept.filter(
-        source=OuterRef("source"),
-        starts_at=OuterRef("starts_at"),
-        day=OuterRef("day"),
-        part__lt=OuterRef("part"),
+    latest = (
+        CentreRun.objects.exclude(FOR_TODAY)
+        .filter(gap="", source__in=sources)
+        .order_by("source", "-starts_at", "part")
+        .distinct("source")
+        .values("pk")
     )
-    first_parts = kept.filter(~Exists(earlier_part))
-    later = first_parts.filter(source=OuterRef("source"), starts_at__gt=OuterRef("starts_at"))
-    return first_parts.filter(~Exists(later), source__in=sources)
+    return CentreRun.objects.filter(pk__in=Subquery(latest))
 
 
 def _expected_runs(source: Source, now: datetime) -> list[Run]:
@@ -231,10 +230,11 @@ def silent_condition(now: datetime, sources: Collection[Source] = tuple(Source))
     if not src_col:
         # Never return Q(pk__in=[]): Django raises EmptyResultSet inside ExpressionWrapper.
         return Q(source__in=[-1])
+    source_ids = [int(source) for source in sources]
     return Q(
         RawSQL(
             """
-            EXISTS (
+            weather_centres_centrerun.source IN (
                 WITH expected AS (
                     SELECT * FROM UNNEST(
                         %s::smallint[],
@@ -246,60 +246,63 @@ def silent_condition(now: datetime, sources: Collection[Source] = tuple(Source))
                         %s::boolean[]
                     ) AS t(source, starts_at, cycle, lim, dec_passed, first_ok, fb_ok)
                 ),
-                candidate AS (
-                    SELECT e.*
-                    FROM expected e
-                    WHERE e.source = weather_centres_centrerun.source
-                      AND weather_centres_centrerun.starts_at < e.starts_at
-                ),
-                recent AS (
+                runs AS MATERIALIZED (
                     SELECT
-                        c.starts_at AS expected_at,
-                        c.lim,
-                        c.dec_passed,
-                        c.first_ok,
-                        c.fb_ok,
-                        MIN(r.published_at) - r.starts_at AS delay,
-                        ROW_NUMBER() OVER (
-                            PARTITION BY c.starts_at
-                            ORDER BY r.starts_at DESC
-                        ) AS rn
-                    FROM candidate c
-                    JOIN weather_centres_centrerun r
-                      ON r.source = c.source
-                     AND r.gap = ''
-                     AND EXTRACT(HOUR FROM r.starts_at AT TIME ZONE 'UTC')::int = c.cycle
-                     AND NOT (
-                         r.source = %s
-                         AND r.starts_at > (r.day::timestamp AT TIME ZONE 'UTC') - INTERVAL '1 day'
-                     )
-                    GROUP BY c.starts_at, c.lim, c.dec_passed, c.first_ok, c.fb_ok, r.starts_at
+                        source,
+                        EXTRACT(HOUR FROM starts_at AT TIME ZONE 'UTC')::int AS cycle,
+                        starts_at,
+                        MIN(published_at) - starts_at AS delay
+                    FROM weather_centres_centrerun
+                    WHERE source = ANY(%s::smallint[])
+                      AND gap = ''
+                      AND NOT (
+                          source = %s
+                          AND starts_at > (day::timestamp AT TIME ZONE 'UTC') - INTERVAL '1 day'
+                      )
+                    GROUP BY source, starts_at
                 ),
-                stats AS (
+                latest AS (
+                    SELECT source, MAX(starts_at) AS latest_at
+                    FROM runs
+                    GROUP BY source
+                ),
+                ranked AS (
                     SELECT
-                        expected_at,
-                        BOOL_OR(dec_passed) AS dec_passed,
-                        BOOL_OR(first_ok) AS first_ok,
-                        BOOL_OR(fb_ok) AS fb_ok,
-                        COUNT(*) AS seen_cnt,
+                        source,
+                        cycle,
+                        delay,
+                        ROW_NUMBER() OVER (PARTITION BY source, cycle ORDER BY starts_at DESC) AS rn
+                    FROM runs
+                ),
+                cycle_stats AS (
+                    SELECT
+                        source,
+                        cycle,
                         COUNT(*) FILTER (WHERE delay >= INTERVAL '0' AND delay < %s) AS valid_cnt,
-                        COUNT(*) FILTER (
-                            WHERE delay >= INTERVAL '0' AND delay < %s AND delay > lim
-                        ) AS over_cnt
-                    FROM recent
+                        ARRAY_AGG(delay ORDER BY delay DESC) FILTER (
+                            WHERE delay >= INTERVAL '0' AND delay < %s
+                        ) AS desc_delays
+                    FROM ranked
                     WHERE rn <= %s
-                    GROUP BY expected_at
+                    GROUP BY source, cycle
                 )
-                SELECT 1
-                FROM stats
-                WHERE seen_cnt > 0
-                  AND (
-                      dec_passed
-                      OR (valid_cnt >= 14 AND over_cnt <= 1)
-                      OR (valid_cnt >= 2 AND valid_cnt < 14 AND first_ok AND over_cnt <= 1)
-                      OR (valid_cnt = 1 AND first_ok AND over_cnt = 0)
-                      OR (valid_cnt = 0 AND fb_ok)
-                  )
+                SELECT DISTINCT l.source
+                FROM latest l
+                JOIN expected e
+                  ON e.source = l.source
+                 AND l.latest_at < e.starts_at
+                LEFT JOIN cycle_stats s
+                  ON s.source = e.source
+                 AND s.cycle = e.cycle
+                WHERE e.dec_passed
+                   OR (COALESCE(s.valid_cnt, 0) >= 14 AND s.desc_delays[2] <= e.lim)
+                   OR (
+                       COALESCE(s.valid_cnt, 0) BETWEEN 2 AND 13
+                       AND e.first_ok
+                       AND s.desc_delays[2] <= e.lim
+                   )
+                   OR (COALESCE(s.valid_cnt, 0) = 1 AND e.first_ok AND s.desc_delays[1] <= e.lim)
+                   OR (COALESCE(s.valid_cnt, 0) = 0 AND e.fb_ok)
             )
             """,
             [
@@ -310,6 +313,7 @@ def silent_condition(now: datetime, sources: Collection[Source] = tuple(Source))
                 dec_col,
                 first_col,
                 fb_col,
+                source_ids,
                 int(Source.WEATHERNEXT),
                 GAP_AFTER,
                 GAP_AFTER,

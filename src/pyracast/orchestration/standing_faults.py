@@ -45,6 +45,10 @@ class Observation:
     # What is mailed when it begins, and also when it ends.
     told: Collection[str]
     told_ended: Collection[str]
+    # Keys whose threshold already waited (such as weather silence / decision deadlines), and
+    # keys tracked independently per detail so two silent sources begin and end separately.
+    immediate: Collection[str] = ()
+    by_detail: Collection[str] = ()
 
 
 @dataclass(frozen=True)
@@ -82,7 +86,7 @@ def record(seen: Observation, now: datetime) -> list[Notice]:
     HealthFault.objects.filter(ended_at__lt=now - KEPT).delete()
     _follow_states(seen, now)
     _write_events(seen.events, now)
-    _number_beginnings(seen.told, now)
+    _number_beginnings(seen, now)
     _number_ends(seen, now)
     return [*_untold(ended=False), *_untold(ended=True)]
 
@@ -142,7 +146,23 @@ def _follow_states(seen: Observation, now: datetime) -> None:
             resumed.save(update_fields=("ended_at",))
 
 
-def _owed(told: Collection[str], now: datetime) -> QuerySet[HealthFault]:
+def _blocked_query(
+    pairs: Collection[tuple[str, str]],
+    by_detail: Collection[str],
+    unread: Collection[str] = (),
+) -> Q | None:
+    parts: list[Q] = []
+    blocked_keys = {key for key, _ in pairs if key not in by_detail} | set(unread)
+    if blocked_keys:
+        parts.append(Q(key__in=blocked_keys))
+    for key, detail in sorted({(key, detail) for key, detail in pairs if key in by_detail}):
+        parts.append(Q(key=key, detail=detail))
+    return Q(*parts, _connector=Q.OR) if parts else None
+
+
+def _owed(
+    told: Collection[str], now: datetime, immediate: Collection[str] = ()
+) -> QuerySet[HealthFault]:
     """What the operator is to hear of and no notice tells yet, also when it is over by now."""
     lasted = Q(ended_at__isnull=True, began_at__lte=now - LASTING) | Q(
         ended_at__gt=F("began_at") + LASTING
@@ -151,22 +171,29 @@ def _owed(told: Collection[str], now: datetime) -> QuerySet[HealthFault]:
     untold = HealthFault.objects.filter(news, key__in=told, began_notice__isnull=True)
     returning = [
         row.pk
-        for row in untold.filter(ended_at__isnull=True, began_at__gt=now - LASTING).select_related(
-            "region"
-        )
+        for row in untold.filter(ended_at__isnull=True, began_at__gt=now - LASTING)
+        .exclude(key__in=immediate)
+        .select_related("region")
         if _keeps_returning(row, now)
     ]
-    return untold.filter(lasted | Q(delivery__isnull=False) | Q(pk__in=returning))
+    return untold.filter(
+        lasted | Q(delivery__isnull=False) | Q(key__in=immediate) | Q(pk__in=returning)
+    )
 
 
-def _number_beginnings(told: Collection[str], now: datetime) -> None:
+def _number_beginnings(seen: Observation, now: datetime) -> None:
     if HealthFault.objects.filter(began_notice__isnull=False, told_at__isnull=True).exists():
         # One at a time: the cloud drops the third new mail of a minute.
         return
-    gathering = HealthFault.objects.filter(
-        key__in=told, told_at__gt=now - GATHERED, began_notice__isnull=False
-    ).values("key")
-    _number(_owed(told, now).exclude(key__in=gathering), "began_notice")
+    recent = list(
+        HealthFault.objects.filter(
+            key__in=seen.told, told_at__gt=now - GATHERED, began_notice__isnull=False
+        ).values_list("key", "detail")
+    )
+    due = _owed(seen.told, now, seen.immediate)
+    if blocked := _blocked_query(recent, seen.by_detail):
+        due = due.exclude(blocked)
+    _number(due, "began_notice")
 
 
 def _number(rows: QuerySet[HealthFault], field: str) -> None:
@@ -187,32 +214,39 @@ def _keeps_returning(fault: HealthFault, now: datetime) -> bool:
 
 
 def _number_ends(seen: Observation, now: datetime) -> None:
-    open_keys = HealthFault.objects.filter(ended_at__isnull=True).values_list("key", flat=True)
-    not_over = {*open_keys, *seen.unread}
+    open_pairs = list(
+        HealthFault.objects.filter(ended_at__isnull=True).values_list("key", "detail")
+    )
     offered = HealthFault.objects.filter(ended_notice__isnull=False, end_told_at__isnull=True)
     # The log did not take the line, and meanwhile a fault it calls over is back.
-    refuted = offered.filter(key__in=not_over).values_list("ended_notice", flat=True)
-    offered.filter(ended_notice__in=list(refuted)).update(ended_notice=None)
+    if active := _blocked_query(open_pairs, seen.by_detail, seen.unread):
+        refuted = list(offered.filter(active).values_list("ended_notice", flat=True))
+        offered.filter(ended_notice__in=refuted).update(ended_notice=None)
     if offered.exists():
         return
     states = HealthFault.objects.filter(delivery__isnull=True)
-    just_over = states.filter(began_notice__isnull=False, ended_at__gt=now - LASTING).values("key")
-    beginning_untold = HealthFault.objects.filter(
-        began_notice__isnull=False, told_at__isnull=True
-    ).values("key")
-    _number(
-        states.filter(
-            key__in=seen.told_ended,
-            told_at__isnull=False,
-            ended_at__isnull=False,
-            ended_notice__isnull=True,
-        )
-        .exclude(key__in=not_over)
-        .exclude(key__in=just_over)
-        .exclude(key__in=beginning_untold)
-        .exclude(key__in=_owed(seen.told, now).values("key")),
-        "ended_notice",
+    just_over = list(
+        states.filter(began_notice__isnull=False, ended_at__gt=now - LASTING)
+        .exclude(key__in=seen.immediate)
+        .values_list("key", "detail")
     )
+    beginning_untold = list(
+        HealthFault.objects.filter(began_notice__isnull=False, told_at__isnull=True).values_list(
+            "key", "detail"
+        )
+    )
+    owed_pairs = list(_owed(seen.told, now, seen.immediate).values_list("key", "detail"))
+    candidates = states.filter(
+        key__in=seen.told_ended,
+        told_at__isnull=False,
+        ended_at__isnull=False,
+        ended_notice__isnull=True,
+    )
+    if blocked := _blocked_query(
+        [*open_pairs, *just_over, *beginning_untold, *owed_pairs], seen.by_detail, seen.unread
+    ):
+        candidates = candidates.exclude(blocked)
+    _number(candidates, "ended_notice")
 
 
 def _untold(*, ended: bool) -> list[Notice]:

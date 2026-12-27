@@ -3,15 +3,25 @@ source, and clears with the arrival itself."""
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
+from time import monotonic
 
 import pytest
 from django.utils import timezone
 
 from pyracast.method_forecasts.centre_weather import sources_of
-from pyracast.orchestration.delivery_health import CHECKS, Told, delivery_health
+from pyracast.orchestration.delivery_health import (
+    CHECKS,
+    DISPATCH_LAG,
+    Told,
+    Window,
+    delivery_health,
+)
+from pyracast.orchestration.fault_observation import observation
+from pyracast.orchestration.models import HealthFault
+from pyracast.orchestration.standing_faults import State, acknowledge, record
 from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.weather_centres.models import CentreRun
-from pyracast.weather_centres.reads import source_states
+from pyracast.weather_centres.reads import newest_arrived_runs, silent_condition, source_states
 from pyracast.weather_centres.runs import (
     Run,
     Source,
@@ -24,6 +34,7 @@ from pyracast.weather_centres.runs import (
 )
 from tests.support.api import verified_admin
 from tests.support.centre_weather import keep
+from tests.support.delivery_health import dispatched
 from tests.support.shared_correction import SITE
 
 pytestmark = pytest.mark.django_db
@@ -80,6 +91,11 @@ def test_silence_uses_second_latest_of_last_14_plus_one_hour_and_ignores_one_out
     outlier = timedelta(hours=8, minutes=30)
     for back in range(1, 15):
         _keep_at_delay(_run(source, TOMORROW - back * DAY), outlier if back == 3 else normal)
+    if source == Source.MET_OFFICE:
+        _keep_at_delay(evening_run(TOMORROW), normal)
+    elif source == Source.WEATHERNEXT:
+        _keep_at_delay(bid_run(TOMORROW - DAY), normal)
+        _keep_at_delay(weathernext_runs(TOMORROW)[1], normal)
 
     target = _run(source, TOMORROW)
     threshold = target.starts_at + normal + HOUR
@@ -94,16 +110,18 @@ def test_silence_uses_second_latest_of_last_14_plus_one_hour_and_ignores_one_out
 
 def test_only_a_kept_run_ends_the_silence() -> None:
     keep(SITE, evening_run(TOMORROW - 5 * DAY), ensemble_run(TOMORROW - 5 * DAY))
-    _gap(morning_run(TOMORROW))
+    _gap(evening_run(TOMORROW))
     assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 2
 
-    keep(SITE, evening_run(TOMORROW))
+    keep(SITE, morning_run(TOMORROW))
     assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 1
 
 
 def test_late_arrival_and_pre_bid_arrival_end_silence_without_affecting_morning_table() -> None:
     for back in range(1, 15):
         _keep_at_delay(weathernext_runs(TOMORROW - back * DAY)[0], timedelta(hours=7))
+    _keep_at_delay(bid_run(TOMORROW - DAY), timedelta(hours=7))
+    _keep_at_delay(weathernext_runs(TOMORROW)[1], timedelta(hours=7))
     before = {state.source: state for state in source_states()}
 
     # At 03:00 UTC (18Z + 9h), WeatherNext 18Z is past its +8h threshold.
@@ -128,6 +146,8 @@ def test_decision_deadlines_ring_even_when_habit_drifted_and_never_ring_twice() 
     for back in range(1, 15):
         delay = timedelta(hours=13) if back in (1, 2) else timedelta(hours=7)
         _keep_at_delay(weathernext_runs(TOMORROW - back * DAY)[0], delay)
+    _keep_at_delay(bid_run(TOMORROW - DAY), timedelta(hours=7))
+    _keep_at_delay(weathernext_runs(TOMORROW)[1], timedelta(hours=7))
 
     morning_round = datetime.combine(TOMORROW - DAY, time(5, 40), UTC)
     assert KEY not in delivery_health(morning_round - MINUTE).alarms
@@ -137,6 +157,7 @@ def test_decision_deadlines_ring_even_when_habit_drifted_and_never_ring_twice() 
 
     # Pre-bid 00Z run missing by 12:10 Istanbul (09:10 UTC, before 12:30 offer) also warns once.
     _keep_at_delay(weathernext_runs(TOMORROW)[0], timedelta(hours=7))
+    CentreRun.objects.filter(starts_at=bid_run(TOMORROW - DAY).starts_at).delete()
     for back in range(1, 15):
         delay = timedelta(hours=10) if back in (1, 2) else timedelta(hours=7)
         _keep_at_delay(bid_run(TOMORROW - back * DAY), delay)
@@ -146,6 +167,120 @@ def test_decision_deadlines_ring_even_when_habit_drifted_and_never_ring_twice() 
     assert delivery_health(bid_deadline).alarms[KEY] == 1
     _keep_at_delay(bid_run(TOMORROW), timedelta(hours=9, minutes=20))
     assert KEY not in delivery_health(bid_deadline + 25 * MINUTE).alarms
+
+
+def test_unseen_midnight_cycles_still_ring_at_decision_deadlines() -> None:
+    # Upgraded DB with only evening 18Z Met Office and 18Z WeatherNext rows (zero 00Z runs ever).
+    _keep_at_delay(evening_run(TOMORROW), timedelta(hours=5, minutes=45))
+    _keep_at_delay(weathernext_runs(TOMORROW)[0], timedelta(hours=6, minutes=40))
+
+    # Missing Met Office 00Z rings at its 05:50 UTC decision deadline.
+    assert delivery_health(AFTER_THE_LAST_LOOK).alarms[KEY] == 1
+    _keep_at_delay(morning_run(TOMORROW), timedelta(hours=6))
+    assert KEY not in delivery_health(AFTER_THE_LAST_LOOK + 15 * MINUTE).alarms
+
+    # Missing WeatherNext 00Z pre-bid run rings by 09:10 UTC (12:10 Istanbul, before 12:30 offers).
+    bid_deadline = datetime.combine(TOMORROW - DAY, time(9, 10), UTC)
+    assert delivery_health(bid_deadline).alarms[KEY] == 1
+    _keep_at_delay(bid_run(TOMORROW), timedelta(hours=9, minutes=15))
+    assert KEY not in delivery_health(bid_deadline + 20 * MINUTE).alarms
+
+
+def test_pre_bid_warning_is_immediate_and_two_silent_sources_are_independent() -> None:
+    for back in range(1, 15):
+        _keep_at_delay(ensemble_run(TOMORROW - back * DAY), timedelta(hours=7))
+        _keep_at_delay(morning_run(TOMORROW - back * DAY), timedelta(hours=5, minutes=45))
+        _keep_at_delay(evening_run(TOMORROW - back * DAY), timedelta(hours=5, minutes=45))
+        _keep_at_delay(weathernext_runs(TOMORROW - back * DAY)[0], timedelta(hours=7))
+        _keep_at_delay(bid_run(TOMORROW - back * DAY), timedelta(hours=10))
+    _keep_at_delay(evening_run(TOMORROW), timedelta(hours=5, minutes=45))
+    _keep_at_delay(weathernext_runs(TOMORROW)[0], timedelta(hours=7))
+
+    def _observe_and_record(at: datetime) -> list[tuple[bool, dict[str, int]]]:
+        dispatched(at)
+        window = Window(at, DISPATCH_LAG)
+        report = delivery_health(at, window=window)
+        seen = observation(report, window)
+        emitted: list[tuple[bool, dict[str, int]]] = []
+        for notice in record(seen, at):
+            emitted.append((notice.ended, notice.faults))
+            acknowledge(notice.number, at, ended=notice.ended)
+        return emitted
+
+    # 1. At 05:40 UTC Ensemble misses 08:40 round -> immediate beginning notice.
+    t1 = datetime.combine(TOMORROW - DAY, time(5, 40), UTC)
+    assert _observe_and_record(t1) == [(False, {KEY: 0})]
+
+    # 2. At 05:50 UTC Met Office 00Z also misses -> distinct State and independent notice.
+    t2 = datetime.combine(TOMORROW - DAY, time(5, 50), UTC)
+    window2 = Window(t2, DISPATCH_LAG)
+    seen_both = observation(delivery_health(t2, window=window2), window2)
+    silent_states = {s for s in seen_both.states if s.key == KEY}
+    assert silent_states == {State(KEY, detail="ensemble"), State(KEY, detail="met_office")}
+    assert _observe_and_record(t2) == [(False, {KEY: 0})]
+
+    # 3. Ensemble arrives while Met Office stays silent -> Ensemble resolves independently.
+    _keep_at_delay(ensemble_run(TOMORROW), timedelta(hours=12))
+    t3 = datetime.combine(TOMORROW - DAY, time(6, 5), UTC)
+    assert _observe_and_record(t3) == [(True, {KEY: 0})]
+    assert list(
+        HealthFault.objects.filter(key=KEY, ended_at__isnull=True).values_list("detail", flat=True)
+    ) == ["met_office"]
+
+    # 4. Met Office arrives -> resolves; then WeatherNext 00Z misses 09:10 UTC -> immediate notice
+    #    at 12:10 Istanbul (20 min before 12:30 offers close, not delayed to 12:30).
+    _keep_at_delay(morning_run(TOMORROW), timedelta(hours=6, minutes=10))
+    assert _observe_and_record(datetime.combine(TOMORROW - DAY, time(6, 15), UTC)) == [
+        (True, {KEY: 0})
+    ]
+    bid_at = datetime.combine(TOMORROW - DAY, time(9, 10), UTC)
+    assert _observe_and_record(bid_at) == [(False, {KEY: 0})]
+
+
+def test_silence_query_stays_fast_with_thousands_of_centre_runs() -> None:
+    rows: list[CentreRun] = []
+    for back in range(1, 700):
+        day = TOMORROW - back * DAY
+        for run in (
+            ensemble_run(day),
+            morning_run(day),
+            evening_run(day),
+            cloud_run(day),
+            weathernext_runs(day)[0],
+        ):
+            pub = run.starts_at + timedelta(hours=6)
+            rows.append(
+                CentreRun(
+                    source=run.source,
+                    starts_at=run.starts_at,
+                    day=run.day,
+                    part=0,
+                    road="aws",
+                    gap="",
+                    published_at=pub,
+                    first_seen_at=pub + MINUTE,
+                    read_at=pub + 2 * MINUTE,
+                    layout={},
+                    sha256="0" * 64,
+                    content=b"x",
+                )
+            )
+    CentreRun.objects.bulk_create(rows, ignore_conflicts=True)
+    assert CentreRun.objects.count() >= 3000
+
+    sources = sources_of(PRESENT_VERSION)
+    qs = newest_arrived_runs(sources).filter(silent_condition(AFTER_THE_LAST_LOOK, sources))
+    assert qs.count() == 4
+    started_sql = monotonic()
+    assert qs.count() == 4
+    sql_ms = (monotonic() - started_sql) * 1000
+    assert sql_ms < 50.0
+
+    started = monotonic()
+    report = delivery_health(AFTER_THE_LAST_LOOK)
+    elapsed_ms = (monotonic() - started) * 1000
+    assert report.alarms[KEY] == 4
+    assert elapsed_ms < 1000.0
 
 
 def test_a_source_without_any_run_and_one_the_version_does_not_read_ring_nothing() -> None:

@@ -96,6 +96,10 @@ class _Part:
     generation: datetime | None
 
 
+# Cap inner 5xx retries so a persistent 503 returns promptly to the scheduler with its status.
+_MAX_SERVER_RETRIES = 3
+
+
 class StoreObjects:
     """Parts of the store's objects, read within one limit of time, requests and bytes.
 
@@ -176,14 +180,19 @@ class StoreObjects:
     def _read(self, path: str, span: str, version: str = "") -> _Part:
         attempt = 0
         asked = monotonic()
+        last_error: OpenMeteoError | None = None
         while True:
             attempt += 1
-            self._count_request()
             try:
+                self._count_request()
                 return self._read_once(path, span, version, attempt)
             except OpenMeteoError as error:
+                if error.status_code is None and last_error is not None:
+                    raise last_error from None
+                last_error = error
                 if (
                     not self._may_pass(error)
+                    or (error.status_code is not None and attempt > _MAX_SERVER_RETRIES)
                     or monotonic() - asked > self._limits.part_seconds
                     or (self._limits.pause is None and attempt > 1)
                 ):
