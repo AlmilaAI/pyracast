@@ -280,10 +280,8 @@ def test_site_free_declared_plant_asks_for_the_document_and_shows_the_weather_es
 
     monkeypatch.setattr(
         weather_history,
-        "_initial_notice",
-        lambda _estimate, _now: weather_history.ApprovalEstimate(
-            "Approving starts 2 weather history calls."
-        ),
+        "_loading_limit",
+        lambda _estimate, _now: "Approve as usual: past weather loads later.",
     )
     member_client = Client()
     member_client.force_login(site_free.member)

@@ -49,15 +49,7 @@
       <a href="{{ silent_record.url }}">{% translate "Open workspace" %}</a>
     </p>
   {% endif %}
-  {% if other_code_workspaces %}
-    <div class="callout callout--warn" data-other-workspaces>
-      <p>
-        {% blocktranslate count counter=other_code_workspaces|length %}Another workspace already has this code:{% plural %}Other workspaces already have this code:{% endblocktranslate %}
-        {% for other in other_code_workspaces %}{% if not forloop.first %}, {% endif %}<a href="{{ other.plant_url }}">{{ other.workspace }}</a> ({{ other.status_label }}){% endfor %}.
-      </p>
-      <p>{% translate "Both workspaces keep a plant of their own and neither sees the other's. Never name that firm to the asking firm." %}</p>
-    </div>
-  {% endif %}
+  {% include "admin/regions/region/other_workspaces.html" %}
   {% if next_waiting_plant %}
     <div class="next-waiting-bar">
       <span>{% translate "Next waiting plant" %}: <strong>{{ next_waiting_plant.name }}</strong> · <span class="muted">{{ next_waiting_plant.company }}</span></span>
@@ -376,12 +368,9 @@
   {% if region.status != "approved" %}{% include "admin/regions/region/outcomes.html" %}{% endif %}
 
   {% if approves_here and public_record %}
-        {% if weather_approval or production.approval_market_code or production.eic %}
+        {% if production.approval_market_code or production.eic %}
           <section class="panel" aria-labelledby="approval-details-title">
             <div class="panel-head"><h2 id="approval-details-title">{% translate "Preparation" %}</h2></div>
-            {% if weather_approval %}
-              <p class="row-meta">{{ weather_approval.notice }}{% if weather_approval.limit %} {{ weather_approval.limit }}{% endif %}</p>
-            {% endif %}
             {% if production.approval_market_code or production.eic %}{% include "admin/regions/region/production_state.html" with approval_summary=True %}{% endif %}
           </section>
         {% endif %}

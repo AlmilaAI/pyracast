@@ -336,9 +336,6 @@ msgstr "%(price)s + KDV"
 msgid "%(ready)s of %(total)s records ready"
 msgstr "%(total)s kaydın %(ready)s tanesi hazır"
 
-msgid "%(remaining)s calls are left this month; the rest loads from %(date)s."
-msgstr "Bu ay %(remaining)s çağrı kaldı; kalanı %(date)s itibarıyla yüklenir."
-
 msgid "%(typed)s can mean two numbers. Write %(whole)s or %(decimal)s."
 msgstr ""
 "%(typed)s iki farklı sayı olarak okunabilir. %(whole)s veya %(decimal)s "
@@ -802,6 +799,11 @@ msgstr ""
 msgid "Approve"
 msgstr "Onayla"
 
+msgid "Approve as usual: past weather still missing loads from %(date)s."
+msgstr ""
+"Her zamanki gibi onaylayın: eksik geçmiş hava %(date)s tarihinden itibaren "
+"yüklenir."
+
 msgid "Approve despite the differences"
 msgstr "Farklara rağmen onayla"
 
@@ -819,24 +821,6 @@ msgstr ""
 
 msgid "Approved"
 msgstr "Onaylandı"
-
-msgid ""
-"Approving opens ongoing weather collection for this location: 0 initial "
-"weather requests, then daily published runs."
-msgstr ""
-"Onaylama bu konum için sürekli hava verisi toplamayı başlatır: 0 başlangıç "
-"isteği ve ardından günlük yayımlanan çalışmalar."
-
-#, python-format
-msgid ""
-"Approving opens ongoing weather collection for this location: about "
-"%(calls)s initial weather requests, then daily published runs."
-msgstr ""
-"Onaylama bu konum için sürekli hava verisi toplamayı başlatır: yaklaşık "
-"%(calls)s başlangıç isteği ve ardından günlük yayımlanan çalışmalar."
-
-msgid "Approving starts weather data and forecasts."
-msgstr "Onaylayınca hava verisi ve tahmin başlar."
 
 msgid "Archived days"
 msgstr "Arşivlenen günler"
@@ -1473,6 +1457,9 @@ msgstr "Bağlı"
 #, python-format
 msgid "Connected market identity (rev. %(revision)s)"
 msgstr "Bağlı piyasa kimliği (sürüm %(revision)s)"
+
+msgid "Connected to EPİAŞ"
+msgstr "EPİAŞ'a bağlı"
 
 msgid "Connected · Review EIC match"
 msgstr "Bağlı · EIC eşleşmesini kontrol edin"
@@ -2718,10 +2705,6 @@ msgstr "Durdurulan akışlardaki sorunlar"
 
 msgid "Initial call limit per point"
 msgstr "Nokta başına başlangıç istek sınırı"
-
-#, python-format
-msgid "Initial limit per point: %(limit)s calls."
-msgstr "Nokta başına başlangıç sınırı: %(limit)s çağrı."
 
 msgid "Initial limit reached"
 msgstr "Başlangıç sınırına ulaşıldı"
@@ -4399,6 +4382,13 @@ msgstr ""
 msgid "Past plans"
 msgstr "Geçmiş planlar"
 
+msgid ""
+"Past weather stops at %(limit)s calls per location: raise that limit in "
+"Settings to load all of it."
+msgstr ""
+"Geçmiş hava konum başına %(limit)s çağrıda kesilir: tamamı için Ayarlar'da "
+"bu sınırı yükseltin."
+
 msgid "Past-day estimate replacement started for the listed days."
 msgstr "Listelenen günler için geçmiş gün tahmini yenilemesi başlatıldı."
 
@@ -5384,9 +5374,6 @@ msgstr "Şirketteki görevi"
 msgid "Rolling usage (31 days)"
 msgstr "Kayan kullanım (31 gün)"
 
-msgid "Rolling usage limit applies."
-msgstr "Kayan kullanım sınırı geçerli."
-
 msgid "Rotation limit (°)"
 msgstr "Dönüş sınırı (°)"
 
@@ -5774,9 +5761,6 @@ msgstr "Bazı saatler hesaplanamadı"
 
 msgid "Some plants could not be read."
 msgstr "Bazı santraller okunamadı."
-
-msgid "Some requests must wait to protect capacity for operations."
-msgstr "İşletme kapasitesini korumak için bazı istekler bekleyecek."
 
 msgid ""
 "Some values exceed what the plant can produce. Check the unit, then confirm "
@@ -6896,10 +6880,6 @@ msgstr "Yazıyla başka koşul istedi; bu teklif kapanır"
 msgid "They asked us to write again"
 msgstr "Yeniden yazmamızı istediler"
 
-#, python-format
-msgid "They count as %(weight)s calls."
-msgstr "Kotadan %(weight)s çağrı düşer."
-
 msgid "They do not want it; the offer ends"
 msgstr "İstemiyor; teklif kapanır"
 
@@ -7066,11 +7046,6 @@ msgstr ""
 msgid ""
 "This month's weather request limit is too low for the rest; see Settings."
 msgstr "Bu ayın hava verisi istek sınırı kalanına yetmiyor; Ayarlar'a bakın."
-
-msgid ""
-"This month’s call limit has been reached. Loading can start from %(date)s."
-msgstr ""
-"Bu ayın çağrı sınırına ulaşıldı. Yükleme %(date)s itibarıyla başlayabilir."
 
 msgid ""
 "This occurrence was already reviewed or its evidence no longer matches the "
@@ -7690,12 +7665,6 @@ msgid ""
 " calls)."
 msgstr "İstenen konumda hava verisi toplama zaten etkin (0 ek çağrı)."
 
-msgid ""
-"Weather collection is already active for this location (0 additional initial"
-" calls)."
-msgstr ""
-"Bu konum için hava verisi toplama zaten etkin (0 ek başlangıç çağrısı)."
-
 msgid "Weather collection requests returned no data"
 msgstr "Hava verisi toplama isteklerinden veri alınamadı"
 
@@ -7749,6 +7718,13 @@ msgstr "%(generation)s numaralı hava verisi olayı kapatıldı."
 msgid "Weather model"
 msgstr "Hava modeli"
 
+msgid ""
+"Weather needs cannot be estimated, so approval is refused. Check the weather"
+" account in Settings."
+msgstr ""
+"Hava verisi ihtiyacı hesaplanamadığı için onay reddedilir. Ayarlar'da hava "
+"hesabını kontrol edin."
+
 msgid "Weather observation withdrawn from future use."
 msgstr "Hava gözlemi gelecekteki kullanımlardan geri çekildi."
 
@@ -7763,6 +7739,9 @@ msgstr "Bu noktada hava verisi isteği reddedildi"
 
 msgid "Weather requests are paused for credential rotation."
 msgstr "Hava istekleri kimlik bilgisi değişimi için duraklatıldı."
+
+msgid "Weather requests are stopped (%(reason)s): clear this in Settings."
+msgstr "Hava istekleri durdu (%(reason)s): Ayarlar'dan giderin."
 
 msgid ""
 "Weather requests were refused and accepted again %(count)s times in the last"
@@ -8008,6 +7987,12 @@ msgid "and %(count)s more"
 msgid_plural "and %(count)s more"
 msgstr[0] "ve %(count)s gün daha"
 msgstr[1] "ve %(count)s gün daha"
+
+msgctxt "firms"
+msgid "and %(count)s more"
+msgid_plural "and %(count)s more"
+msgstr[0] "ve %(count)s firma daha"
+msgstr[1] "ve %(count)s firma daha"
 
 #, python-format
 msgid "and %(count)s more plant"

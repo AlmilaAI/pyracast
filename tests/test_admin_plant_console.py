@@ -12,6 +12,7 @@ import pytest
 from django.apps import apps
 from django.conf import LazySettings
 from django.contrib.auth.models import User
+from django.core.signing import Signer
 from django.db import DatabaseError, connection
 from django.db.models import QuerySet
 from django.http import Http404
@@ -388,6 +389,14 @@ def described_by(page: str, action: str) -> set[str]:
     return set(description[1].split()) if description else set()
 
 
+def quoted_calls(page: str) -> int:
+    """The initial weather requests that pressing Approve on this page confirms."""
+    token = re.search(r'name="weather_preview_token" value="([^"]+)"', page)
+    assert token
+    preview = Signer(salt="weather-extension-preview").unsign_object(token[1])
+    return int(preview["entry"])
+
+
 def assert_approval_describes(page: str, copy: str) -> None:
     for identifier in described_by(page, "approve"):
         element = re.search(
@@ -434,10 +443,7 @@ def test_the_approval_form_describes_the_paid_history_and_returns_to_its_panel(
     url = f"/admin/plants/{plant.region_id}/"
     page = weather.client.get(url)
     assert page.status_code == 200
-    assert_approval_describes(
-        page.content.decode(),
-        "Weather collection is already active for this location (0 additional initial calls).",
-    )
+    assert b'id="weather-approval-estimate"' not in page.content
     assert b'id="weather-history"' not in page.content
     seen = form_fields(page.content, "approve")
     assert seen["declaration"]
@@ -463,8 +469,8 @@ def test_the_approval_form_describes_the_paid_history_and_returns_to_its_panel(
             1_000,
             10_000,
             0,
-            "Initial limit per point: 1,000 calls.",
-            "limit has been reached",
+            "Past weather stops at 1,000 calls per location",
+            "loads from",
             "",
         ),
         (
@@ -472,8 +478,8 @@ def test_the_approval_form_describes_the_paid_history_and_returns_to_its_panel(
             2_500,
             10_000,
             9_600,
-            "400 calls are left this month;",
-            "Initial limit per point:",
+            "past weather still missing loads from",
+            "Past weather stops",
             "Jan",
         ),
         (
@@ -481,8 +487,8 @@ def test_the_approval_form_describes_the_paid_history_and_returns_to_its_panel(
             2_500,
             10_000,
             10_000,
-            "This month\u2019s call limit has been reached.",
-            "Initial limit per point:",
+            "past weather still missing loads from",
+            "Past weather stops",
             "Jan",
         ),
         (
@@ -490,8 +496,8 @@ def test_the_approval_form_describes_the_paid_history_and_returns_to_its_panel(
             1_000,
             10_000,
             10_000,
-            "Bu ay\u0131n çağr\u0131 s\u0131n\u0131r\u0131na ulaş\u0131ld\u0131.",
-            "çağr\u0131da durur",
+            "eksik geçmiş hava",
+            "konum baş\u0131na",
             "Oca",
         ),
         (
@@ -499,8 +505,8 @@ def test_the_approval_form_describes_the_paid_history_and_returns_to_its_panel(
             1_000,
             9_999,
             10_000,
-            "Bu ay\u0131n çağr\u0131 s\u0131n\u0131r\u0131na ulaş\u0131ld\u0131.",
-            "çağr\u0131 kald\u0131",
+            "eksik geçmiş hava",
+            "konum baş\u0131na",
             "Oca",
         ),
     ],
@@ -518,8 +524,7 @@ def test_approval_describes_the_applicable_limit_and_suppresses_it_for_held_weat
 ) -> None:
     plant = plant_for_history_review(weather)
     weather.feeds(plant).delete()
-    quote = {"en": "1,984 initial weather requests", "tr": "1.984 başlang\u0131ç isteği"}[language]
-    assert_approval_describes(weather.page(plant, language), quote)
+    assert quoted_calls(weather.page(plant, language)) == 1984
     weather.limits(load, month)
     seed_calls(AS_OF.date().replace(day=1), used)
 
@@ -534,8 +539,8 @@ def test_approval_describes_the_applicable_limit_and_suppresses_it_for_held_weat
     held = weather.page(plant, language)
     spending = {"en": "paid calls", "tr": "ücretli çağr\u0131"}[language]
     assert spending not in held
-    assert ("0 initial weather requests" if language == "en" else "0 başlang\u0131ç isteği") in held
-    assert warning not in html.unescape(held)
+    assert quoted_calls(held) == 0
+    assert 'id="weather-approval-estimate"' not in held
     assert weather.requests == []
 
 
@@ -547,7 +552,7 @@ def test_a_first_approval_quotes_weather_before_meter_collection(
     page = weather.client.get(url)
     assert b'id="weather-history"' not in page.content
     assert "40X000000000001R" in page.content.decode()
-    assert "1,984 initial weather requests" in page.content.decode()
+    assert quoted_calls(page.content.decode()) == 1984
     response = weather.client.post(
         url, form_fields(page.content, "approve") | {"action": "approve"}
     )
@@ -564,7 +569,7 @@ def test_a_database_failure_while_building_the_approval_page_returns_an_error(
     weather.feeds(plant).delete()
     url = f"/admin/plants/{plant.region_id}/"
     page = weather.client.get(url)
-    assert_approval_describes(page.content.decode(), "1,984 initial weather requests")
+    assert quoted_calls(page.content.decode()) == 1984
 
     def unreadable(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
         if "hosted_weather_hostedrun" in sql.lower():

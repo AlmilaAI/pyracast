@@ -323,3 +323,26 @@ def test_a_long_waiting_list_folds_after_five_rows(plants: int, shown: int, fold
     assert above.count("row-title") == shown
     assert below.count("row-title") == folded
     assert (f"and {folded} more plants" in below) == bool(folded)
+
+
+@pytest.mark.parametrize(("total", "open_names", "folded"), [(3, 3, 0), (5, 3, 2)])
+def test_a_long_list_of_names_folds_after_three(total: int, open_names: int, folded: int) -> None:
+    plants = [{"url": f"/p/{n}/", "name": f"Plant {n}"} for n in range(total)]
+    html = render_to_string("admin/workspace/folded_names.html", {"plants": plants})
+    shown, _, rest = html.partition("<details")
+    assert shown.count("<li>") == open_names
+    assert rest.count("<li>") == folded
+
+
+def test_other_workspaces_with_the_code_fold_after_three() -> None:
+    others = [
+        {"plant_url": f"/p/{n}/", "workspace": f"Firm {n}", "status_label": "Approved"}
+        for n in range(5)
+    ]
+    html = render_to_string(
+        "admin/regions/region/other_workspaces.html", {"other_code_workspaces": others}
+    )
+    shown, _, rest = html.partition("<details")
+    assert shown.count('<a href="/p/') == 3
+    assert rest.count('<a href="/p/') == 2
+    assert "and 2 more" in rest

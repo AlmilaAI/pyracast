@@ -13,7 +13,7 @@
     </div>
     {% if mail.missing %}
       <p>{% blocktranslate with missing=mail.missing|length planned=mail.planned %}Did not get today's email: {{ missing }} of {{ planned }}.{% endblocktranslate %}</p>
-      <ul class="plain-list">{% for plant in mail.missing %}<li><a class="text-link" href="{{ plant.url }}">{{ plant.name }}</a> · {{ plant.note }}</li>{% endfor %}</ul>
+      {% include "admin/workspace/folded_names.html" with plants=mail.missing %}
     {% endif %}
     {% if mail.due_at %}
       <p>{% blocktranslate with time=mail.due_at|date:"H:i" %}Email time: {{ time }}.{% endblocktranslate %}{% if mail.gone %} {% blocktranslate with gone=mail.gone planned=mail.planned %}Sent so far: {{ gone }} of {{ planned }}.{% endblocktranslate %}{% endif %}</p>
@@ -22,8 +22,8 @@
     {% elif not mail.missing %}
       <p>{% translate "No customer email is due today." %}</p>
     {% endif %}
-    {% if mail.without_forecast %}<p class="callout callout--warn">{% translate "Sent without a forecast:" %} {% for plant in mail.without_forecast %}<a class="text-link" href="{{ plant.url }}">{{ plant.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
-    {% if mail.partial %}<p class="callout callout--warn">{% translate "Sent with part of the forecast missing:" %} {% for plant in mail.partial %}<a class="text-link" href="{{ plant.url }}">{{ plant.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+    {% if mail.without_forecast %}<div class="callout callout--warn">{% translate "Sent without a forecast:" %}{% include "admin/workspace/folded_names.html" with plants=mail.without_forecast %}</div>{% endif %}
+    {% if mail.partial %}<div class="callout callout--warn">{% translate "Sent with part of the forecast missing:" %}{% include "admin/workspace/folded_names.html" with plants=mail.partial %}</div>{% endif %}
   </section>
 
   <section class="panel" aria-labelledby="waiting-title">

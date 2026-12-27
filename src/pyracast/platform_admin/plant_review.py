@@ -1220,7 +1220,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         identifier
         for enabled, identifier in (
             (bool(layout_refusal_reason), "layout-forecast-hint"),
-            (quote is not None, "weather-approval-estimate"),
+            (bool(quote and quote.limit), "weather-approval-estimate"),
         )
         if enabled
     )

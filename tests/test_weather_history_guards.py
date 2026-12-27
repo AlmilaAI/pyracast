@@ -108,7 +108,7 @@ def test_local_limits_cannot_supply_missing_terms_for_approval(weather: WeatherS
     )
     assert WeatherHistorySettings.objects.get().calls_per_month == 8000
     page = weather.page(pending)
-    assert "Estimate unavailable" in page
+    assert "Weather needs cannot be estimated, so approval is refused." in page
     assert not weather.requests
 
 
@@ -117,9 +117,7 @@ def test_approval_shows_the_refusal_even_with_verified_capacity(weather: Weather
     _verified_period(weather, spent=0)
     deny_access(AS_OF)
     page = weather.page(pending)
-    assert "initial weather requests" in page
-    assert "Rolling usage limit applies." not in page
-    assert "Stopped: The weather service refused access" in page
+    assert "Weather requests are stopped (The weather service refused access)" in page
     assert not weather.requests
 
 

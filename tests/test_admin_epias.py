@@ -547,18 +547,15 @@ def test_both_approval_forms_show_current_eic_without_controlling_approval(
         assert html.count(message) == 1
         assert html.count(LONG_DIRECTORY_NAME.strip()) == 2
         summary = html.split('<a href="#production-data-title">', 1)[1].split("</a>", 1)[0]
-        assert " ".join(summary.split()) == (
-            f"Production data: Matched market proposal · {CONSOLE_EIC} · "
-            f"{LONG_DIRECTORY_NAME.strip()} "
-            f"· Real-time · {PROVIDER_PLANT.id} · Settlement · —"
-        )
+        assert " ".join(summary.split()) == (f"Production data: Not connected · EIC {CONSOLE_EIC}")
     else:
-        assert html.count(message) == (1 if outcome == "blank" else 2)
-        approval_link = f'<a href="#production-data-title">Production data: {message}</a>'
+        assert html.count(message) == 1
+        summary = f"Production data: Not connected · EIC {CONSOLE_EIC}"
+        approval_link = f'<a href="#production-data-title">{summary}</a>'
         if outcome == "blank":
             assert 'href="#production-data-title"' not in html
         else:
-            assert approval_link in html
+            assert approval_link in " ".join(html.split())
     assert _production_controls(html) == (["epias_retry"] if outcome == "unnamed" else [])
     assert not EpiasCollectionJob.objects.filter(plant=plant).exists()
     fields = form_fields(page.content, "approve")
