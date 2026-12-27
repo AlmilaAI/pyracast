@@ -1,10 +1,15 @@
+import logging
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from uuid import UUID, uuid4
 
 from django.contrib.auth.models import User
 from django.db import connection, transaction
+from django.db.models import F, Q, Value
+from django.db.models.functions import Greatest
 from django.utils import timezone
 
 from pyracast.accounts.authorization import is_platform_admin
@@ -15,7 +20,13 @@ from pyracast.background.deadlines import (
     LAST_REQUEST_START,
 )
 from pyracast.background.failures import BACK_OFF
-from pyracast.epias import EpiasCredentialsError, EpiasError, SendEvent, guard_requests
+from pyracast.epias import (
+    EpiasCredentialsError,
+    EpiasError,
+    SendEvent,
+    barred_status,
+    guard_requests,
+)
 from pyracast.metering.market_priority import (
     CONSOLE,
     DIRECTORY,
@@ -42,7 +53,14 @@ from pyracast.metering.models import (
 )
 from pyracast.provider_retry import MAX_RETRY_AT, next_retry_at, rate_limit_retry_after
 
+logger = logging.getLogger(__name__)
 SOURCE_LOCK = 0x4B475550
+OUTAGE_PAUSE = timedelta(seconds=60)
+UNREACHABLE = ("timeout", "network", "slow_body")
+# A page of another server where the service's JSON or ticket belongs.
+NOT_THE_SERVICE = ("invalid_epias_json", "invalid_epias_ticket")
+PERSON_WAIT_SECONDS = 10.0
+PERSON_POLL_SECONDS = 0.2
 SCHEDULE_JOBS: dict[str, type[OfficialScheduleJob | ScheduleDiscoveryJob | OfficialRequest]] = {
     PLAN: OfficialScheduleJob,
     PUBLICATION: OfficialRequest,
@@ -67,6 +85,35 @@ def provider_cooldown(now: datetime, error: Exception | None) -> tuple[datetime 
     return start + min(timedelta(seconds=delay), MAX_RETRY_AT - start), rate_limited
 
 
+def refusal_pause(now: datetime, error: EpiasError) -> datetime | None:
+    """How long the whole account rests after what the source has just answered."""
+    pause, _ = provider_cooldown(now, error)
+    status = error.http_status
+    if (status is not None and barred_status(status)) or error.args[0] in NOT_THE_SERVICE:
+        rest = BACK_OFF
+    elif error.transport in UNREACHABLE or (
+        status is not None and (status in (408, 425) or status >= 500)
+    ):
+        rest = OUTAGE_PAUSE
+    else:
+        return pause
+    return max(pause or now, now + rest)
+
+
+def record_refusal(clock: Clock, error: EpiasError) -> None:
+    pause = refusal_pause(clock.now(), error)
+    if pause is None:
+        return
+    account = MarketAccount.objects.filter(pk=1)
+    if isinstance(error, EpiasCredentialsError):
+        account = account.exclude(kind=CONSOLE)
+    # PostgreSQL's GREATEST passes over a pause that was never set.
+    account.update(provider_pause_until=Greatest(F("provider_pause_until"), Value(pause)))
+    logger.warning(
+        "market_account_paused call=%s status=%s until=%s", *refused_call(error), pause.isoformat()
+    )
+
+
 def job_retry_at(
     now: datetime, attempts: int, provider_pause_until: datetime | None, *, minimum: timedelta
 ) -> datetime:
@@ -81,6 +128,19 @@ def shared_provider_pause_until(now: datetime) -> datetime:
         MarketAccount.objects.filter(pk=1).values_list("provider_pause_until", flat=True).first()
     )
     return max(now, pause or now)
+
+
+def account_paused(now: datetime) -> bool:
+    return MarketAccount.objects.filter(pk=1, provider_pause_until__gt=now).exists()
+
+
+def account_free(now: datetime) -> bool:
+    """Read without a lock: a worker that finds the account locked drops its message, and the
+    account then rests until the reservation ends."""
+    taken = (
+        Q(provider_pause_until__gt=now) | Q(lease_expires_at__gt=now) | Q(reserved_until__gt=now)
+    )
+    return not MarketAccount.objects.filter(taken, pk=1).exists()
 
 
 def _account() -> MarketAccount | None:
@@ -241,6 +301,8 @@ def reserve(
     extra_live_due: ExtraLiveDue | None = None,
 ) -> tuple[str, int] | None:
     flush_reservation_cleanups()
+    if not account_free(now):
+        return None
     skipped: dict[str, list[int]] = {}
     for _ in range(6):
         chosen = _reserve_account(
@@ -438,10 +500,12 @@ def request_scope(
     def check() -> None:
         if not owns_permit(token, clock.now()) or not current():
             raise EpiasError("market_request_cancelled", retryable=False)
+        if account_paused(clock.now()):
+            raise EpiasError("market_account_unavailable")
         if clock.elapsed() >= LAST_REQUEST_START.total_seconds():
             raise EpiasError("epias_deadline_exceeded")
 
-    with guard_requests(check, on_send):
+    with guard_requests(check, on_send, partial(record_refusal, clock)):
         check()
         yield
 
@@ -474,16 +538,27 @@ def finish_permit(token: UUID, now: datetime, error: Exception | None = None) ->
     return True
 
 
+def _permit_for_person(actor_id: int) -> tuple[UUID, Clock]:
+    started = time.monotonic()
+    while True:
+        clock = Clock(timezone.now())
+        if account_free(clock.now()):
+            token = uuid4()
+            with transaction.atomic():
+                if may_claim(CONSOLE, actor_id, clock.now()):
+                    grant(CONSOLE, actor_id, token, clock.now() + DISPATCH_RESERVATION)
+                    return token, clock
+        if account_paused(clock.now()) or time.monotonic() - started >= PERSON_WAIT_SECONDS:
+            raise EpiasError("market_account_unavailable", retryable=False)
+        time.sleep(PERSON_POLL_SECONDS)
+
+
 @contextmanager
 def manual_request(
     actor_id: int, *, current: Callable[[], bool] | None = None
 ) -> Iterator[tuple[UUID, Clock]]:
-    clock = Clock(timezone.now())
-    token = uuid4()
-    with transaction.atomic():
-        if not may_claim(CONSOLE, actor_id, clock.now()):
-            raise EpiasError("market_account_unavailable", retryable=False)
-        grant(CONSOLE, actor_id, token, clock.now() + DISPATCH_RESERVATION)
+    """Waits a few seconds for the request that is running, never for a pause of the source."""
+    token, clock = _permit_for_person(actor_id)
 
     def authorized() -> bool:
         actor = User.objects.filter(pk=actor_id).first()

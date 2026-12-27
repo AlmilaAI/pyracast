@@ -35,6 +35,7 @@ from pyracast.metering.client import get_epias_client
 from pyracast.metering.collection_models import (
     RESPONSE_FAULTS,
     CallKind,
+    CheckReason,
     CollectionState,
     Coverage,
     EpiasSourceKind,
@@ -601,7 +602,12 @@ def _acquire(claim: Claim, clock: Clock) -> EpiasDay:
         client = get_epias_client()
         if feed.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION:
             data = client.fetch_settlement(
-                plant, period.period_start, period.period_end, deadline=deadline
+                plant,
+                period.period_start,
+                period.period_end,
+                deadline=deadline,
+                whole=claim.requirement.attempts == 1
+                and claim.requirement.reason not in (CheckReason.REPAIR, CheckReason.INCIDENT),
             )
         else:
             data = client.fetch_day(plant, period.period_start, deadline=deadline)

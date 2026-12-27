@@ -112,11 +112,7 @@ def live_work_open(
     lookahead = now + LIVE_WORK_LOOKAHEAD
     meter_condition = holding(EpiasJobStatus.RUNNING, now)
     if period_store.store is not None:
-        meter_condition = (
-            meter_condition
-            | Q(pk__in=due_requirements(now).values("pk"))
-            | Q(pk__in=due_requirements(lookahead).values("pk"))
-        )
+        meter_condition = meter_condition | Q(pk__in=due_requirements(now).values("pk"))
     plans = OfficialScheduleJob.objects.filter(mapping__plant__region__tenant__is_internal=False)
     discoveries = ScheduleDiscoveryJob.objects.filter(
         connection_revision__connection__plant__region__tenant__is_internal=False
