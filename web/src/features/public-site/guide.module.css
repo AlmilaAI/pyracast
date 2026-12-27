@@ -264,6 +264,62 @@
         font-size: 1.08rem;
     }
 }
+@media (min-width: 64rem) {
+    .page[data-instrument-page] .lead:has([data-stage]) {
+        grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+        grid-template-rows: auto auto 1fr;
+        gap: var(--space-5) var(--space-14);
+        padding-block: var(--space-8) var(--space-10);
+    }
+    .lead:has([data-stage]) > header {
+        z-index: 1;
+        grid-area: 1 / 1;
+    }
+    .lead:has([data-stage]) header p {
+        margin-top: var(--space-4);
+        font-size: 1.08rem;
+    }
+    .lead > section:has([data-stage]),
+    .lead > section > :has(> [data-stage]),
+    .lead [data-stage] {
+        display: grid;
+        grid-area: 1 / 1 / -1 / -1;
+        grid-template: subgrid / subgrid;
+    }
+    .lead [data-stage] > :nth-child(1) {
+        grid-area: 2 / 1;
+    }
+    .lead [data-stage] > :nth-child(2) {
+        grid-area: 1 / 2 / -1;
+    }
+    .lead [data-stage] > :nth-child(3) {
+        grid-area: 3 / 1;
+        align-self: start;
+    }
+}
+@media (min-width: 64rem) and (max-height: 45rem) {
+    .page[data-instrument-page] .lead:has([data-stage]) {
+        row-gap: var(--space-2);
+        padding-top: var(--space-5);
+    }
+    .lead:has([data-stage]) h1 {
+        font-size: 2.6rem;
+    }
+    .lead:has([data-stage]) header p {
+        margin-top: var(--space-3);
+        line-height: 1.5;
+    }
+}
+.page:has([data-stage]) .reading article > section {
+    padding-block: var(--space-6);
+}
+.lead > section:has([data-stage]) > h2 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
 @container (width < 17rem) {
     .bar {
         display: block;

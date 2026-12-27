@@ -11,7 +11,7 @@ export function CaseChips<T extends string | number>({
 }: {
     label: string;
     cases: readonly { id: T; label: string }[];
-    selected: T;
+    selected: T | null;
     onSelect: (id: T) => void;
     className?: string;
 }) {
