@@ -110,6 +110,7 @@ async function openForecast(
                               })),
                           },
                       },
+                      other_figure: { assumption: "outage_goes_on", result },
                   }
                 : {}),
         };
@@ -321,13 +322,13 @@ for (const scenario of ["outage"] as const) {
             }),
         ).toBeVisible();
         await expect(page.locator(".chart-legend")).toHaveText(
-            "With full outageWithout full outage",
+            "ForecastIf the outage goes on",
         );
         const table = page.getByRole("table");
         await expect(table.getByRole("columnheader")).toHaveText([
             "Time",
-            "With full outage (MWh)",
-            "Without full outage (MWh)",
+            "Forecast (MWh)",
+            "If the outage goes on (MWh)",
         ]);
         await expect(table.locator(".interval-value")).toHaveText([
             "1.000",
@@ -381,12 +382,12 @@ for (const scenario of ["outage"] as const) {
             "Date",
             "Start",
             "End",
-            "Without full outage (MWh)",
-            "With full outage (MWh)",
+            "Forecast (MWh)",
+            "If the outage goes on (MWh)",
         ]);
         expect(records[0]).toMatchObject({
-            "Without full outage (MWh)": 2,
-            "With full outage (MWh)": 1,
+            "Forecast (MWh)": 1,
+            "If the outage goes on (MWh)": 2,
         });
     });
 }

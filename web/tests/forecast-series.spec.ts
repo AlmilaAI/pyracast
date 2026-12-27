@@ -160,16 +160,15 @@ for (const language of ["en", "tr"] as const) {
                 page.getByRole("img", { name: words.chart }),
             ).toBeVisible();
             if (known) {
-                await expect(page.locator(".day-total strong")).toHaveText([
+                await expect(page.locator(".day-total strong")).toHaveText(
                     language === "tr" ? "6,00 MWh" : "6.00 MWh",
-                    words.total,
-                ]);
+                );
             } else {
                 await expect(
                     page.getByText(
                         language === "tr"
-                            ? /Kesintinin üretime etkisi bilinmiyor/
-                            : /Outage impact is unknown/,
+                            ? /Etkisi bilinmeyen kesinti tahmine dahil değil/
+                            : /An outage of unknown effect is not included/,
                     ),
                 ).toBeVisible();
             }

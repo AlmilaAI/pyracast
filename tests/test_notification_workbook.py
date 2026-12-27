@@ -205,12 +205,12 @@ def test_a_calculated_full_outage_adds_the_figure_without_it_and_says_so() -> No
     assert daily_columns == [
         "Date",
         "Forecast (MWh)",
-        "Without full outage (MWh)",
+        "Without an outage (MWh)",
     ]
     tomorrow_totals = [sheet.cell(7, column).value for column in (3, 4)]
     assert tomorrow_totals == [4.25, 12.5]
     today_totals = [sheet.cell(8, column).value for column in (3, 4)]
-    assert today_totals == [12.5, 12.5]
+    assert today_totals == [12.5, None]
     assert sheet["A9"].value == "The Forecast column includes the recorded full outage."
     hourly_heading = [sheet.cell(row, 1).value for row in (10, 11)]
     assert hourly_heading == [None, "Hourly values"]
@@ -220,7 +220,7 @@ def test_a_calculated_full_outage_adds_the_figure_without_it_and_says_so() -> No
         "From",
         "To",
         "Forecast (MWh)",
-        "Without full outage (MWh)",
+        "Without an outage (MWh)",
     ]
     forecast = [sheet.cell(row, 3).value for row in (15, 16)]
     assert forecast == [1.0, None]
@@ -240,12 +240,12 @@ def test_each_day_without_a_total_or_with_an_excluded_outage_has_one_note(langua
         "en": [
             "The forecast could not be updated. Last update: 26 Oct 2026, 14:02",
             "Tue 27 Oct 2026: data is missing for part of the day; no daily total.",
-            "Mon 26 Oct 2026: the recorded outage is not included.",
+            "Mon 26 Oct 2026: an outage of unknown effect is not included.",
         ],
         "tr": [
             "Tahmin güncellenemedi. Son güncelleme: 26 Ekim 2026, 14:02",
             "27 Ekim 2026 Sal\u0131: günün bir bölümünde veri eksik; günlük toplam yok.",
-            "26 Ekim 2026 Pazartesi: kay\u0131tl\u0131 kesinti dahil değildir.",
+            "26 Ekim 2026 Pazartesi: etkisi bilinmeyen kesinti dahil değildir.",
         ],
     }[language]
     note_rows = [sheet.cell(row, 1).value for row in (9, 10, 11, 12)]
@@ -819,6 +819,9 @@ def test_quarter_plant_workbook_has_three_sections_and_lists_only_quarter_days()
                     "normal": second_normal,
                     "outage": second_outage,
                     "outage_status": "estimated" if second_outage else None,
+                    "other": {"assumption": "outage_over", "result": second_normal}
+                    if second_outage
+                    else None,
                 },
             ],
         }

@@ -40,6 +40,8 @@ from pyracast.notifications.report_notes import (
     NBSP,
     assumed_state_line,
     back_in_service_lines,
+    figure_columns,
+    other_figure_name,
     panels_text,
     since_day_text,
     stale_notice,
@@ -171,20 +173,22 @@ def _previous_total(
     return [_("In the previous email: %(energy)s") % {"energy": _amount(previous, units, space)}]
 
 
-def _notes(shown: Figure, units: DisplayUnits, space: str) -> list[str]:
+def _notes(day: ReportDay, shown: Figure, units: DisplayUnits, space: str) -> list[str]:
+    notes = []
     if shown.outage == "included":
-        note = (
-            _("Includes the planned full outage. Without it: %(energy)s.")
+        notes.append(
+            _("Includes the planned full outage.")
             if shown.outage_planned
-            else _("Includes the recorded full outage. Without it: %(energy)s.")
+            else _("Includes the recorded full outage.")
         )
-        return [
-            note % {"energy": _amount(shown.without_outage or 0, units, space)},
-            *([_("An outage of unknown effect is not included.")] if shown.outage_unknown else []),
-        ]
-    if shown.outage in ("excluded", "unknown"):
-        return [_("The recorded outage is not included in this figure.")]
-    return []
+    if day.other and day.other.day.total is not None:
+        energy = _amount(day.other.day.total, units, space)
+        notes.append(f"{other_figure_name(day.other.assumption)}: {energy}")
+    if shown.outage_unknown:
+        notes.append(_("An outage of unknown effect is not included."))
+    if shown.outage == "excluded":
+        notes.append(_("The recorded outage is not included in this figure."))
+    return notes
 
 
 def _station_numbers(stations: tuple[int, ...]) -> str:
@@ -455,19 +459,20 @@ def format_open_loss_prompt(
 
 def _hourly_rows(
     day: ReportDay, shown: Figure, units: DisplayUnits, timezone: str
-) -> list[tuple[str, str]]:
+) -> list[tuple[str, list[str]]]:
     zone = ZoneInfo(timezone)
-    entries: list[tuple[datetime, str]] = []
-    for item in listed_intervals(day.intervals, units):
-        value = interval_value(item, shown)
-        entries.append(
-            (
-                item.start.astimezone(zone),
-                "—"
-                if value is None
-                else energy_number(value, scale=units.scale, decimals=units.hourly_decimals),
-            )
-        )
+
+    def amount(value: float | None) -> str:
+        if value is None:
+            return "—"
+        return energy_number(value, scale=units.scale, decimals=units.hourly_decimals)
+
+    entries: list[tuple[datetime, list[str]]] = []
+    for item in listed_intervals(day.intervals, units, day.other):
+        amounts = [amount(interval_value(item, shown))]
+        if day.other:
+            amounts.append(amount(day.other.energy(item)))
+        entries.append((item.start.astimezone(zone), amounts))
     clocks = [local.strftime("%H:%M") for local, _ in entries]
     duplicate_clocks = len(set(clocks)) != len(clocks)
     return [
@@ -475,9 +480,9 @@ def _hourly_rows(
             f"{local.strftime('%H:%M')} ({utc_offset(local)})"
             if duplicate_clocks
             else local.strftime("%H:%M"),
-            formatted,
+            amounts,
         )
-        for local, formatted in entries
+        for local, amounts in entries
     ]
 
 
@@ -502,7 +507,7 @@ def _day(
         "missing": missing,
     }[shown.gap]
     notes, text_notes = (
-        _previous_total(previous_total, shown, units, space) + _notes(shown, units, space)
+        _previous_total(previous_total, shown, units, space) + _notes(day, shown, units, space)
         for space in (NBSP, " ")
     )
     for line in (
@@ -522,6 +527,7 @@ def _day(
         "notes": notes,
         "text_notes": text_notes,
         "hours": _hourly_rows(day, shown, units, timezone) if include_hours else [],
+        "columns": figure_columns(units, day.other) if day.other else (units.energy,),
     }
 
 

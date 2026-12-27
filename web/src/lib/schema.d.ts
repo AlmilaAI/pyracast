@@ -1226,7 +1226,16 @@ export interface components {
             /** Format: date */
             since: string | null;
             whole_plant: boolean;
+            /** @description Stations out on the day before that this day counts as in service. */
+            stations_back: number;
         };
+        /**
+         * @description * `outage_over` - outage_over
+         *     * `outage_goes_on` - outage_goes_on
+         *     * `no_outage` - no_outage
+         * @enum {string}
+         */
+        AssumptionEnum: "outage_over" | "outage_goes_on" | "no_outage";
         /**
          * @description * `region_created` - Plant sent for approval
          *     * `region_renamed` - Plant renamed
@@ -2813,6 +2822,17 @@ export interface components {
          */
         OpenLossQuestionKindEnum:
             "still_so" | "expected_return" | "ran_over" | "meter_contradiction";
+        OtherFigureOutput: {
+            /**
+             * @description What the figure assumes instead: the outage without an end is over, the one with an end goes on, or there is none.
+             *
+             *     * `outage_over` - outage_over
+             *     * `outage_goes_on` - outage_goes_on
+             *     * `no_outage` - no_outage
+             */
+            assumption: components["schemas"]["AssumptionEnum"];
+            result: components["schemas"]["PlantForecastResultOutput"];
+        };
         OutageCandidate: {
             readonly id: number;
             readonly revision: number;
@@ -3364,6 +3384,7 @@ export interface components {
             result: components["schemas"]["PlantForecastResultOutput"] | null;
             outage_scenario?:
                 components["schemas"]["OutageScenarioOutput"] | null;
+            other_figure?: components["schemas"]["OtherFigureOutput"] | null;
             retrospective?:
                 components["schemas"]["RetrospectiveValueOutput"] | null;
         };

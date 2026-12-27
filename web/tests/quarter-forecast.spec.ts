@@ -175,6 +175,10 @@ async function openQuarterForecast(
                               },
                           }
                         : null,
+                other_figure:
+                    outage && !retrospective
+                        ? { assumption: "outage_over", result: figure }
+                        : null,
             }),
         });
     });
@@ -201,7 +205,7 @@ test("15-minute forecast renders gapless quarter chart, closed hour table with d
 
     await expect(page.locator(".chart.quarter")).toBeVisible();
     await expect(page.locator(".chart-legend")).toHaveText(
-        "With full outageWithout full outage",
+        "ForecastIf the outage ends",
     );
     // Default view shows only the 2 producing hours (09:00-11:00 = 8 quarters), not 06:00-17:00 daylight.
     await expect(page.locator(".chart.quarter .chart-column")).toHaveCount(8);
@@ -212,7 +216,7 @@ test("15-minute forecast renders gapless quarter chart, closed hour table with d
         .evaluateAll((columns) =>
             columns.map((column) =>
                 Number(
-                    /without full outage: ([\d.]+)\sMWh/i.exec(
+                    /if the outage ends: ([\d.]+)\sMWh/i.exec(
                         (column as HTMLElement).title,
                     )?.[1],
                 ),
@@ -553,7 +557,7 @@ test("quarter forecast with mixed full-stop and unknown-impact outages preserves
                 },
                 retrospective: null,
                 outage_scenario: {
-                    status: "unknown_impact",
+                    status: "estimated",
                     incidents: [
                         { id: 31, effect: "plant_stopped" },
                         { id: 32, effect: "unknown" },
@@ -700,6 +704,19 @@ test("quarter forecast handles all-zero days without explicit bounds and estimat
                             intervals: partialAffected,
                         },
                     },
+                    other_figure: {
+                        assumption: "outage_over",
+                        result: {
+                            start: nextDayStartIso,
+                            end: "2026-11-15T21:00:00.000Z",
+                            complete: true,
+                            resolution_minutes: 15,
+                            energy_mwh: 2,
+                            coverage_fraction: 1,
+                            quality_flags: [],
+                            intervals: normalIntervals,
+                        },
+                    },
                 }),
             });
         }
@@ -753,7 +770,7 @@ test("quarter forecast handles all-zero days without explicit bounds and estimat
     await expect(
         page
             .locator(".day-total")
-            .getByText("Without full outage", { exact: true }),
+            .getByText("If the outage ends", { exact: true }),
     ).not.toHaveClass(/sr-only/);
     await expect(
         section.getByText("— means no value.", { exact: true }),

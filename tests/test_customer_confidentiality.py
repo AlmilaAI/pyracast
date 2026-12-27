@@ -447,6 +447,8 @@ CUSTOMER_FIELDS = {
     "operation",
     "options",
     "outage",
+    "assumption",
+    "other_figure",
     "outage_scenario",
     "page",
     "parameters",
@@ -1644,6 +1646,7 @@ def test_forecast_assumptions_and_open_outage_filter_have_a_public_contract() ->
         "panels_mwp": "number",
         "whole_plant": "boolean",
         "since": "string",
+        "stations_back": "integer",
     }
     assert fields["since"]["format"] == "date"
     assert fields["since"]["nullable"]

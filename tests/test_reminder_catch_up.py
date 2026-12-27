@@ -423,7 +423,7 @@ def test_an_outage_recorded_before_a_late_composition_is_in_its_figures(
     delivery_id = reminder(local("11:00"))
     assert process_notification(delivery_id, local("11:00"))
     message = assert_sent(delivery_id, issue_id=fresh.pk, kind="current", late=True, stale=False)
-    assert "Includes the recorded full outage. Without it: 140.00 MWh." in message.body
+    assert "Includes the recorded full outage.\nIf the outage ends: 140.00 MWh" in message.body
     assert report_day(delivery_id, 1)["incident_revision_ids"] == revisions
 
 
@@ -450,7 +450,7 @@ def test_a_restarted_reminder_waits_for_a_catch_up_issue_and_reports_it_whole(
     assert process_notification(delivery_id, local("10:56"))
     message = assert_sent(delivery_id, issue_id=catch_up.pk, kind="current", late=True, stale=False)
     assert "Tomorrow · Wed 11 Nov 2026: 0.00 MWh" in message.body
-    assert "Includes the recorded full outage. Without it: 140.00 MWh." in message.body
+    assert "Includes the recorded full outage.\nIf the outage ends: 140.00 MWh" in message.body
     sheet = attached_sheet(message)
     row = next(cell.row for cell in sheet["A"] if cell.value == datetime(2026, 11, 11))
     assert (sheet.cell(row, 3).value, sheet.cell(row, 4).value) == (0, 140)

@@ -37,6 +37,7 @@ FORECAST_KEYS = {
     "unavailable_reason",
     "result",
     "retrospective",
+    "other_figure",
     "outage_scenario",
     "issue",
     "selection",

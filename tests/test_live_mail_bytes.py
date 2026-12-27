@@ -71,6 +71,9 @@ def _live_context(*, with_outage: bool) -> dict[str, object]:
                 "normal": normal_tomorrow,
                 "outage": outage_tomorrow,
                 "outage_status": "estimated" if with_outage else None,
+                "other": {"assumption": "no_outage", "result": normal_tomorrow}
+                if with_outage
+                else None,
             },
         ],
     }
