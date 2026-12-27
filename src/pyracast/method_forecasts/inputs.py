@@ -9,6 +9,7 @@ from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
 
 from pyracast.forecast_method.contract import (
+    DayForecast,
     Member,
     MemberRun,
     MeterHour,
@@ -64,6 +65,7 @@ from pyracast.plants.models import (
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
 from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.centre_light import CentreWeather
+from pyracast.shared_correction.centre_version import DayPast
 from pyracast.shared_correction.repaired_base import SharedBase
 from pyracast.update_clock import is_morning
 from pyracast.weather_centres.runs import Source
@@ -115,6 +117,13 @@ class WeatherSite:
         return rounded_point(self.plant.site.latitude, self.plant.site.longitude)
 
 
+@dataclass
+class DayCalculations:
+    made: dict[date, DayPast] = field(default_factory=dict)
+    full: dict[date, DayForecast] = field(default_factory=dict)
+    applied: dict[date, tuple[Calculation, DayForecast]] = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class Prepared:
     inputs: MethodInput
@@ -136,6 +145,8 @@ class Prepared:
     )
     _shared: SharedWork | None = field(default=None, compare=False, repr=False)
 
+    days: DayCalculations | None = field(default=None, compare=False, repr=False)
+
     def calculation(self, version: str) -> Calculation:
         """As the issue recorded it; of another version, the correction of the day."""
         recorded = self.recorded
@@ -144,6 +155,14 @@ class Prepared:
     def centre(self, day: date, version: str) -> CentreWeather:
         """What the version reads of the weather centres for the day."""
         return centre_weather({source: self._source(source, day) for source in sources_of(version)})
+
+    def history_centres(self, day: date, last: date, version: str) -> list[int]:
+        return sorted(
+            run.pk
+            for source in sources_of(version)
+            for run in self._source(source, day).runs
+            if run.day <= last
+        )
 
     def weather_arrival(self, day: date, version: str | None) -> str | None:
         latest = self.arrivals.get(day.isoformat())

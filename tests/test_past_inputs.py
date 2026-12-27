@@ -26,7 +26,10 @@ def _columns(reads: CaptureQueriesContext) -> set[tuple[str, str]]:
         if item["sql"].startswith(("SELECT ", "WITH ")) and "set_config(" not in item["sql"]
     }
     with connection.cursor() as cursor:
-        union = " UNION ALL ".join(f"SELECT count(*) FROM ({query}) q" for query in queries)
+        union = " UNION ALL ".join(
+            f"SELECT count(*) FROM ({query}) q"  # noqa: S608
+            for query in queries
+        )
         cursor.execute("CREATE TEMP VIEW traced_reads AS " + union)
         cursor.execute("""
             SELECT DISTINCT c.relname, a.attname
@@ -84,6 +87,27 @@ def test_a_change_to_the_calculation_alone_changes_the_build(
     def changed(path: Path) -> bytes:
         return read(path) + (b"\n" if path.name == "repaired_base.py" else b"")
 
-    assert BUILD and BUILD == calculation_build()
+    assert BUILD
+    assert calculation_build() == BUILD
     monkeypatch.setattr(Path, "read_bytes", changed)
-    assert BUILD != calculation_build()
+    assert calculation_build() != BUILD
+
+
+def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(morning: Morning) -> None:
+    from dataclasses import replace
+
+    from pyracast.forecast_method.contract import DayDiagnostics, DayForecast
+    from pyracast.method_forecasts import kept_past
+    from pyracast.method_forecasts.models import KeptPast
+
+    first = DayForecast(TOMORROW, "issued", (), (), DayDiagnostics({}, {}, 0.0, 0, 0), None)
+    other = replace(first, diagnostics=replace(first.diagnostics, blend_mwh=-0.0))
+    assert not kept_past.approved()
+    kept_past.approve(morning.plant.pk)
+    assert kept_past.approved()
+    assert kept_past.compare(morning.plant.pk, first, first) == ""
+    assert kept_past.compare(morning.plant.pk, first, other) == "day.diagnostics.blend_mwh"
+    KeptPast.objects.all().delete()
+    connection.close()
+    kept_past.approve(morning.plant.pk + 1)
+    assert not kept_past.approved()

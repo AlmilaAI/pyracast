@@ -1,0 +1,396 @@
+"""Disposable forecast arithmetic. All evidence for the issue still comes from this call."""
+
+import logging
+import struct
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field, fields, is_dataclass, replace
+from datetime import date, datetime, timedelta
+from hashlib import sha256
+from time import monotonic
+from typing import Any, cast
+from zoneinfo import ZoneInfo
+
+from django.conf import settings
+from django.db import connection, transaction
+from django.db.models import QuerySet
+from django.utils import timezone
+
+from pyracast.accounts.fairness import advance_discovery_cursor, read_discovery_cursor
+from pyracast.accounts.models import ServiceCursor
+from pyracast.forecast_method.contract import DayForecast
+from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_METER_DAYS
+from pyracast.local_time import local_day_bounds
+from pyracast.shared_correction.centre_light import CentreWeather
+from pyracast.shared_correction.centre_version import (
+    OPEN_BLEND_V7,
+    DayAtIssue,
+    DayMembers,
+    DayPast,
+    WithheldError,
+    apply_day,
+)
+from pyracast.shared_correction.old_readings import at_age, last_reading
+from pyracast.shared_correction.version import BaseDiagnostics
+
+from . import issue, past_codec
+from .assemble import history_digest, horizons, meter_digest
+from .calculation import Calculation
+from .inputs import DayCalculations, Prepared, WeatherSite
+from .models import KeptPast
+from .past_build import BUILD
+from .past_inputs import PastInputs
+
+logger = logging.getLogger(__name__)
+_JUDGED = "past:" + BUILD.hex()[:48]
+_STOPPED = "past_difference"
+_SAMPLES = tuple(f"past_sample_{i}" for i in range(5))
+
+
+def enabled() -> bool:
+    return bool(BUILD) and settings.PYRACAST_KEPT_PAST != "off"
+
+
+@contextmanager
+def storage() -> Iterator[None]:
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT current_setting('lock_timeout'), current_setting('statement_timeout')"
+        )
+        previous = cursor.fetchone()
+        limits = "SELECT set_config('lock_timeout',%s,true),set_config('statement_timeout',%s,true)"
+        cursor.execute(limits, ("20ms", "2s"))
+        yield
+        cursor.execute(limits, previous)
+
+
+def members_key(members: DayMembers) -> bytes:
+    return sha256(repr(members).encode()).digest()
+
+
+def _key(row: KeptPast, tenant: int) -> bytes:
+    identity = tenant, row.plant_id, row.target_date, row.last_read
+    return sha256(
+        repr(identity).encode() + row.members + row.build + row.inputs + row.selection
+    ).digest()
+
+
+def _selection(prepared: Prepared, day: date) -> bytes:
+    # A replay can be pinned to a subset of the rows now visible. Compare the actual
+    # selection as well, including the hours read but excluded from learning.
+    data = prepared.inputs
+    last = day - timedelta(days=METER_LAG_DAYS)
+    _, end = local_day_bounds(last, data.plant.timezone)
+    history = data.history
+    weather = prepared.manifest["history_sha256"]
+    if history and history[-1].day > last:
+        weather = history_digest(tuple(run for run in history if run.day <= last))
+    meter = prepared.manifest["meter_sha256"]
+    if data.meter and data.meter[-1].start >= end:
+        meter = meter_digest(tuple(hour for hour in data.meter if hour.start < end))
+    evidence = (
+        data.plant.site,
+        data.plant.timezone,
+        tuple(f for f in data.plant.facts_by_date if f.first_day <= last),
+        tuple(f for f in data.plant.layouts_by_date if f.first_day <= last),
+        tuple(ac for ac in prepared.inverter_ac if ac.starts_at < end),
+        sorted(hour for hour in prepared.unlearnt_hours if hour < end),
+        meter,
+        weather,
+        prepared.history_centres(day, last, OPEN_BLEND_V7),
+    )
+    return sha256(repr(evidence).encode()).digest()
+
+
+def first_difference(left: Any, right: Any, path: str = "day") -> str:
+    if type(left) is not type(right):
+        return path
+    if is_dataclass(left):
+        names = (f.name for f in fields(left))
+        pairs = ((name, getattr(left, name), getattr(right, name)) for name in names)
+    elif isinstance(left, Mapping):
+        if tuple(left) != tuple(right):
+            return path
+        pairs = ((str(key), value, right[key]) for key, value in left.items())
+    elif isinstance(left, tuple | list):
+        if len(left) != len(right):
+            return path
+        pairs = ((str(i), value, right[i]) for i, value in enumerate(left))
+    elif isinstance(left, float):
+        return "" if struct.pack("!d", left) == struct.pack("!d", right) else path
+    else:
+        return "" if left == right else path
+    for part, a, b in pairs:
+        if found := first_difference(a, b, f"{path}.{part}"):
+            return found
+    return ""
+
+
+def approved() -> bool:
+    return bool(read_discovery_cursor(_JUDGED)) and not read_discovery_cursor(_STOPPED)
+
+
+def compare(plant: int, full: DayForecast, applied: DayForecast) -> str:
+    difference = first_difference(full, applied)
+    if difference:
+        logger.critical("past_difference plant=%s day=%s field=%s", plant, full.day, difference)
+        advance_discovery_cursor(_STOPPED, plant, timezone.now())
+    return difference
+
+
+def _samples(now: datetime) -> dict[str, int]:
+    start, _ = local_day_bounds(
+        now.astimezone(ZoneInfo("Europe/Istanbul")).date(), "Europe/Istanbul"
+    )
+    return dict(
+        ServiceCursor.objects.filter(
+            scope__in=_SAMPLES, workspace_id=0, updated_at__gte=start
+        ).values_list("scope", "last_item_id")
+    )
+
+
+def judge_due(plant: int, now: datetime) -> bool:
+    checked = _samples(now)
+    return not read_discovery_cursor(_JUDGED) or (
+        len(checked) < len(_SAMPLES) and plant not in checked.values()
+    )
+
+
+def last_judged() -> int:
+    return read_discovery_cursor("past_rotation")
+
+
+def approve(plant: int) -> None:
+    now = timezone.now()
+    with transaction.atomic():
+        advance_discovery_cursor(_JUDGED, plant, now)
+        advance_discovery_cursor("past_rotation", plant, now)
+        checked = _samples(now)
+        if plant not in checked.values():
+            for scope in _SAMPLES:
+                if scope not in checked:
+                    advance_discovery_cursor(scope, plant, now)
+                    break
+
+
+def restore(row: KeptPast, tenant: int) -> DayPast:
+    return past_codec.decode(bytes(row.body), _key(row, tenant))
+
+
+@dataclass
+class Candidate:
+    source: PastInputs
+    fingerprint: bytes
+    selection: bytes
+    tenant: int
+    reason: str = "missing"
+    ready: datetime | None = None
+    used: int | None = None
+
+    @classmethod
+    def of(cls, source: PastInputs, prepared: Prepared) -> Candidate:
+        with storage():
+            selection = _selection(prepared, source.day)
+            tenant = source.site.facts.plant.region.tenant_id
+            fingerprint = source.fingerprint()
+        return cls(source, fingerprint, selection, tenant)
+
+    @property
+    def plant(self) -> int:
+        return self.source.site.facts.plant_id
+
+    def rows(self) -> QuerySet[KeptPast]:
+        return KeptPast.objects.filter(
+            plant_id=self.plant,
+            plant__region__tenant_id=self.tenant,
+            target_date=self.source.day,
+        )
+
+    def keep(self, past: DayPast, last: date | None) -> None:
+        row = KeptPast(
+            plant_id=self.plant,
+            target_date=past.day,
+            members=members_key(past.members),
+            prepared_at=timezone.now(),
+            last_read=last,
+            build=BUILD,
+            inputs=self.fingerprint,
+            selection=self.selection,
+        )
+        row.body = past_codec.encode(past, _key(row, self.tenant))
+        with storage():
+            KeptPast.objects.bulk_create(
+                [row],
+                update_conflicts=True,
+                unique_fields=["plant", "target_date", "members"],
+                update_fields=["prepared_at", "last_read", "build", "inputs", "selection", "body"],
+            )
+
+    def applied(self, prepared: Prepared) -> tuple[Calculation, DayForecast] | None:
+        with storage():
+            rows = list(self.rows().filter(prepared_at__isnull=False).order_by("-prepared_at")[:8])
+        for row in rows:
+            if row.build != BUILD:
+                self.reason = "build"
+            elif row.inputs != self.fingerprint:
+                self.reason = "inputs"
+            elif row.selection != self.selection:
+                self.reason = "selection"
+            else:
+                try:
+                    return self._apply(row, prepared)
+                except WithheldError as error:
+                    self.reason = str(error)
+        return None
+
+    def _apply(self, row: KeptPast, prepared: Prepared) -> tuple[Calculation, DayForecast]:
+        past = restore(row, self.tenant)
+        day = self.source.day
+        first = issue.SERVED[0]
+        if past.day != day or past.fit != first.fit_on(day) or past.record_days < MIN_METER_DAYS:
+            raise WithheldError("full_record_required")
+        data = prepared.inputs
+        after = horizons(data.slot_at, data.plant.timezone)[1]
+        old = at_age(row.last_read, issue.last_readable(prepared, day))
+        centre = prepared.centre(day, first.version)
+        dates = set(past.starts.astype("datetime64[D]").astype(object))
+
+        def target[T](held: Mapping[date, T]) -> dict[date, T]:
+            return {d: held[d] for d in dates if d in held}
+
+        weather = DayAtIssue(
+            data.slot_at,
+            tuple(r for r in data.runs if r.day == day),
+            CentreWeather(
+                target(centre.ensemble),
+                target(centre.met_office),
+                target(centre.clouds),
+                target(centre.weathernext),
+            ),
+            old,
+            day != after,
+        )
+        if not weather.runs:
+            raise WithheldError("no_target_weather")
+        result = apply_day(past, weather, data.plant, prepared.inverter_ac)
+        if result.status != "issued" or cast(BaseDiagnostics, result.diagnostics).is_above_level:
+            raise WithheldError("full_record_required")
+        self.reason = "ready"
+        self.ready = row.prepared_at
+        self.used = row.pk
+        return replace(first, old_readings=old), result
+
+    def current(self) -> bool:
+        with storage():
+            if self.fingerprint != self.source.fingerprint():
+                return False
+            return (
+                self.used is not None
+                and approved()
+                and self.rows().filter(pk=self.used, prepared_at=self.ready).exists()
+            )
+
+
+class PastChangedError(Exception):
+    pass
+
+
+@dataclass
+class Trial:
+    candidates: dict[date, Candidate] = field(default_factory=dict)
+    full_only: bool = False
+
+    def begin(self, site: WeatherSite, prepared: Prepared, cutoff: datetime) -> Prepared:
+        if not enabled() or issue.SERVED[0].version != OPEN_BLEND_V7:
+            return prepared
+        work = DayCalculations()
+        group = {}
+        try:
+            known = datetime.fromisoformat(cast(str, prepared.manifest["as_of"]))
+            use = settings.PYRACAST_KEPT_PAST == "on" and not self.full_only
+            if use:
+                with storage():
+                    use = approved()
+            for day in prepared.inputs.target_days:
+                source = PastInputs(site, day, known, cutoff)
+                candidate = Candidate.of(source, prepared)
+                group[day] = candidate
+                if use and (answer := candidate.applied(prepared)):
+                    work.applied[day] = answer
+            self.candidates.update(group)
+        except Exception as error:
+            logger.warning(
+                "past_unreadable plant=%s reason=%s", site.facts.plant_id, type(error).__name__
+            )
+            return prepared
+        return replace(prepared, days=work)
+
+    def finish(self, prepared: Prepared, seconds: float) -> None:
+        work = prepared.days
+        if not work:
+            return
+        for day, past in work.made.items():
+            candidate = self.candidates.get(day)
+            if candidate is None:
+                continue
+            try:
+                self._keep(candidate, prepared, past, work.full[day], seconds)
+            except Exception as error:
+                logger.warning(
+                    "past_unreadable plant=%s day=%s reason=%s",
+                    candidate.plant,
+                    day,
+                    type(error).__name__,
+                )
+
+    def _keep(
+        self,
+        candidate: Candidate,
+        prepared: Prepared,
+        past: DayPast,
+        full: DayForecast,
+        seconds: float,
+    ) -> None:
+        start = monotonic()
+        outcome = "miss"
+        if (
+            not self.full_only
+            and settings.PYRACAST_KEPT_PAST == "shadow"
+            and (answer := candidate.applied(prepared))
+        ):
+            outcome = compare(candidate.plant, full, answer[1]) or "equal"
+
+        logger.info(
+            "past_issue morning=%s plant=%s day=%s state=%s ready_at=%s "
+            "comparison=%s apply_s=%.4f full_group_s=%.4f",
+            prepared.inputs.slot_at.date(),
+            candidate.plant,
+            past.day,
+            candidate.reason,
+            candidate.ready.isoformat() if candidate.ready else None,
+            outcome,
+            monotonic() - start,
+            seconds,
+        )
+        if not candidate.ready:
+            last = last_reading(prepared.record, past.day, prepared.unlearnt_hours)
+            candidate.keep(past, last)
+
+    def verify(self) -> None:
+        try:
+            valid = all(c.current() for c in self.candidates.values() if c.used is not None)
+        except Exception:
+            valid = False
+        if not valid:
+            for candidate in self.candidates.values():
+                if candidate.used is not None:
+                    logger.warning(
+                        "past_changed morning=%s plant=%s day=%s",
+                        candidate.source.site.slot.date(),
+                        candidate.plant,
+                        candidate.source.day,
+                    )
+        self.candidates.clear()
+        if not valid and settings.PYRACAST_KEPT_PAST == "on":
+            self.full_only = True
+            raise PastChangedError

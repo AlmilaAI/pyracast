@@ -35,6 +35,12 @@ def old_readings(
     """None where the readings are as new as they can be, or the record is too short to know a
     level of the year. The hours not learnt from, such as those of an outage, were read too: a
     plant that is read every night never leans."""
+    return at_age(last_reading(record, day, unlearnt_hours), last_readable)
+
+
+def last_reading(
+    record: BaseRecord, day: date, unlearnt_hours: Collection[datetime]
+) -> date | None:
     world = record.world
     index = world.days.index(day)
     if record.base.record_days(index) < LEAST_RECORD_DAYS:
@@ -44,6 +50,11 @@ def old_readings(
         world.starts, np.array([_utc_second(hour) for hour in unlearnt_hours], "datetime64[s]")
     )
     read = known & world.daylight & (np.isfinite(world.meter_mwh) | unlearnt)
-    last_read = world.days[int(world.day_index[read].max())]
+    return world.days[int(world.day_index[read].max())]
+
+
+def at_age(last_read: date | None, last_readable: date) -> OldReadings | None:
+    if last_read is None:
+        return None
     days = (last_readable - last_read).days
     return OldReadings(last_read, days, share_of_the_year(days)) if days > 0 else None

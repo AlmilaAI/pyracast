@@ -111,7 +111,10 @@ def _forecast_day(calculation: Calculation, prepared: Prepared, day: date) -> Da
     version = calculation.version
     # Only v7 was measured without a centre run for the day after tomorrow.
     after_tomorrow = horizons(prepared.inputs.slot_at, prepared.inputs.plant.timezone)[1]
-    return centre_forecast(
+    work = prepared.days if version == OPEN_BLEND_V7 else None
+    if work and day in work.applied:
+        return work.applied[day][1]
+    result = centre_forecast(
         version,
         prepared.record,
         prepared.centre(day, version),
@@ -119,7 +122,11 @@ def _forecast_day(calculation: Calculation, prepared: Prepared, day: date) -> Da
         fit=calculation.fit_on(day),
         needs_a_run=version != OPEN_BLEND_V7 or day != after_tomorrow,
         old_readings=calculation.old_readings,
+        **({"keep": work.made} if work else {}),
     )
+    if work:
+        work.full[day] = result
+    return result
 
 
 def at_the_age_of_the_readings(
@@ -128,12 +135,17 @@ def at_the_age_of_the_readings(
     """For a day that no issue has recorded: an issue keeps to what it recorded."""
     if calculation.version != OPEN_BLEND_V7:
         return calculation
+    if prepared.days and day in prepared.days.applied:
+        return prepared.days.applied[day][0]
+    old = old_readings(prepared.record, day, last_readable(prepared, day), prepared.unlearnt_hours)
+    return replace(calculation, old_readings=old)
+
+
+def last_readable(prepared: Prepared, day: date) -> date:
     inputs = prepared.inputs
     # Two days before the day after tomorrow is today, whose readings are still to come.
     yesterday = slot_day(inputs.slot_at, inputs.plant.timezone) - timedelta(days=1)
-    last_readable = min(day - timedelta(days=METER_LAG_DAYS), yesterday)
-    old = old_readings(prepared.record, day, last_readable, prepared.unlearnt_hours)
-    return replace(calculation, old_readings=old)
+    return min(day - timedelta(days=METER_LAG_DAYS), yesterday)
 
 
 def forecast(calculation: Calculation, prepared: Prepared, days: tuple[date, ...]) -> MethodOutput:
@@ -439,6 +451,9 @@ class _Issuance:
 
     def counted_days(self, first: Calculation) -> dict[date, int]:
         """Of the record behind each target day; empty where the count fails."""
+        work = self.prepared.days
+        if work and work.applied.keys() == set(self.prepared.inputs.target_days):
+            return dict.fromkeys(work.applied, MIN_METER_DAYS)
         try:
             return record_days(self.prepared.record)
         except OperationalError:

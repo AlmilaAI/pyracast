@@ -418,6 +418,7 @@ def centre_forecast(
     fit: Fit | None = None,
     needs_a_run: bool = True,
     old_readings: OldReadings | None = None,
+    keep: dict[date, DayPast] | None = None,
 ) -> DayForecast:
     """The base with the weather centres' runs beside the weather models, and
     the mean of what decision trees and a net, learnt from other solar plants, make of it. The day
@@ -428,4 +429,7 @@ def centre_forecast(
     if needs_a_run:
         asked.require_run()
     past = asked.prepare(asked.members, old_readings.last_read if old_readings else None)
-    return asked.forecast(past, old_readings)
+    forecast = asked.forecast(past, old_readings)
+    if keep is not None:
+        keep[day] = past
+    return forecast
