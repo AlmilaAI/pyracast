@@ -134,6 +134,7 @@ export function compileArticle(
         file,
         slug,
         ruleData,
+        day,
         (text, line, localData) =>
             checkProseFigures(
                 text,

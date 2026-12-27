@@ -95,9 +95,7 @@ def test_an_outage_is_mailed_for_the_days_the_firm_follows(
         m, steps={"14:00": lambda: m.outage(at("14:00"), since=since, until=until, title="Secret")}
     )
 
-    # A stop that has begun is first calculated anew.
-    leaves = "14:15" if since.date() == TOMORROW else "14:30"
-    assert left == ["09:00", *([leaves] if updates in followed else [])]
+    assert left == ["09:00", *(["14:15"] if updates in followed else [])]
     if len(left) == 2:
         lead, *details = said(last())
         assert details == ["Reason: the outage record changed.", f"Changed hours: {hours}."]
@@ -144,16 +142,16 @@ def test_weather_and_an_outage_together_are_one_email_and_each_window_takes_one_
 
     steps: dict[str, Step] = {
         "12:40": both,
-        "13:10": lambda: None,
+        "12:55": lambda: None,
         "14:00": lambda: today(m, at("14:00"), 30),
         "15:40": lambda: today(m, at("15:40"), 30),
     }
 
-    assert day_of(m, steps=steps, last="15:35") == ["09:00", "13:10"]
+    assert day_of(m, steps=steps, last="15:35") == ["09:00", "12:55"]
 
     _, reason, hours = said(last())
     assert reason == "Reason: the outage record changed, the weather forecast was renewed."
-    assert hours == "Changed hours: today 14:00\u201317:00, tomorrow 09:00\u201311:00."
+    assert hours == "Changed hours: today 13:00\u201317:00, tomorrow 09:00\u201311:00."
 
 
 @pytest.mark.parametrize(
@@ -463,7 +461,7 @@ def test_an_update_leaves_without_hours_that_cannot_be_compared(
 
     m.patch.setattr(preparation, "changed_hours", fails)
 
-    assert day_of(m, "10:00", steps={"14:00": lambda: m.outage(at("14:00"))}) == ["14:30"]
+    assert day_of(m, "10:00", steps={"14:00": lambda: m.outage(at("14:00"))}) == ["14:15"]
 
     lead, *details = said(last())
     assert lead == expected
@@ -480,7 +478,7 @@ def test_an_email_without_today_is_followed_for_tomorrow_alone(
 
     left = day_of(m, steps={"14:00": lambda: m.outage(at("14:00"), until=until)})
 
-    assert left == ["09:00", *([] if until else ["14:30"])]
+    assert left == ["09:00", *([] if until else ["14:15"])]
 
 
 def test_a_day_that_turns_provisional_is_neither_followed_nor_named(morning: Morning) -> None:
@@ -517,7 +515,7 @@ def test_today_is_compared_with_the_last_email_that_carried_it(morning: Morning)
         "14:00": lambda: m.outage(at("14:00"), since=at("16:00"), until=at("19:00")),
     }
 
-    assert day_of(m, steps=steps) == ["09:00", "10:15", "14:30"]
+    assert day_of(m, steps=steps) == ["09:00", "10:15", "14:15"]
 
     lead, *details = said(last())
     assert lead.endswith("replaces the 10:15 email. Tomorrow is unchanged.")

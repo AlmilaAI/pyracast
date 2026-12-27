@@ -2477,6 +2477,8 @@ export interface components {
             /** Format: date */
             readonly open_loss_confirmed_on: string | null;
             readonly open_loss_stations_back: number[];
+            open_loss_contradiction?:
+                components["schemas"]["OpenLossContradictionOutput"] | null;
             dbp_notice?: components["schemas"]["DbpNoticeOutput"] | null;
         };
         IncidentOutput: {
@@ -3000,13 +3002,28 @@ export interface components {
          * @enum {string}
          */
         ObservationQualityEnum: "valid" | "outage" | "curtailed" | "invalid";
+        OpenLossContradictionOutput: {
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            /** Format: double */
+            peak_mw: number;
+            /** Format: double */
+            remaining_cap_mw: number;
+            recorded_stations_out_count: number | null;
+            /** Format: date */
+            suggested_return_on: string;
+        };
         /**
          * @description * `still_so` - Still so
          *     * `expected_return` - Expected return
          *     * `ran_over` - Ran over
+         *     * `meter_contradiction` - Meter contradicts outage
          * @enum {string}
          */
-        OpenLossQuestionKindEnum: "still_so" | "expected_return" | "ran_over";
+        OpenLossQuestionKindEnum:
+            "still_so" | "expected_return" | "ran_over" | "meter_contradiction";
         OutageCandidate: {
             readonly id: number;
             readonly revision: number;
@@ -4974,6 +4991,8 @@ export interface components {
             /** Format: date */
             readonly open_loss_confirmed_on: string | null;
             readonly open_loss_stations_back: number[];
+            open_loss_contradiction?:
+                components["schemas"]["OpenLossContradictionOutput"] | null;
             dbp_notice?: components["schemas"]["DbpNoticeOutput"] | null;
             forecast_update?:
                 components["schemas"]["ForecastUpdateImpactOutput"] | null;

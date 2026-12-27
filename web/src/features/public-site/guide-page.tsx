@@ -18,7 +18,7 @@ import {
     type RuleData,
 } from "@/lib/market-rules";
 import { publicPath } from "@/lib/public-metadata";
-import { CheckedOn, QuarantineBanner } from "./checked-on";
+import { GuideDates, QuarantineBanner } from "./checked-on";
 import { GuideBlocks } from "./guide-blocks";
 import styles from "./guide.module.css";
 import { GuideDropdown, GuideMenu } from "./guide-menu";
@@ -73,7 +73,14 @@ export function GuidePage({
             : []),
         ...titledSections.map(({ id, title }) => ({ id, title })),
     ];
-    const checked = <CheckedOn day={day} rules={ruleData.rules} />;
+    const dates = (
+        <GuideDates
+            published={meta.published}
+            updated={meta.updated}
+            day={day}
+            rules={ruleData.rules}
+        />
+    );
     const reviews = articleReviews(article, ruleData);
     const calculations = {
         kupst: calculatorData(ruleData, kupstCalculatorRuleIds),
@@ -134,7 +141,6 @@ export function GuidePage({
                             ← Tüm rehberler
                         </a>
                         <GuideDropdown label="İçindekiler" items={tocItems} />
-                        <span>{checked}</span>
                     </nav>
                     <QuarantineBanner reviews={reviews} />
                     <div className={styles.lead}>
@@ -148,6 +154,7 @@ export function GuidePage({
                                     </>
                                 )}
                             </h1>
+                            <div className={styles.date}>{dates}</div>
                             <GuideBlocks {...blockProps} blocks={answer} />
                         </header>
                         {exercise && (
@@ -177,7 +184,6 @@ export function GuidePage({
                             </section>
                         )}
                     </div>
-                    <p className={styles.date}>{checked}</p>
                     <div className={styles.reading}>
                         <nav
                             aria-label="İçindekiler"

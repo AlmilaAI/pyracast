@@ -11,6 +11,7 @@ from pyracast.background.failures import log_failure
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.incidents.models import IncidentKind, OutageEffect
 from pyracast.incidents.open_losses import (
+    ContradictionEvidence,
     OpenLossPrompt,
     OpenLossQuestionKind,
     StopQuestionKind,
@@ -77,10 +78,14 @@ def _load_open_losses(
     known_at: datetime,
     timezone: str,
     tomorrow: date,
+    *,
+    contradictions: Mapping[int, tuple[int, ContradictionEvidence]] | None = None,
 ) -> list[OpenLossPromptData]:
     def load() -> list[OpenLossPromptData]:
         try:
-            prompts = open_loss_prompts_known_at(plant_id, known_at, timezone)
+            prompts = open_loss_prompts_known_at(
+                plant_id, known_at, timezone, contradictions=contradictions
+            )
             return [
                 serialize_open_loss_prompt(prompt)
                 for prompt in prompts
@@ -108,6 +113,14 @@ class ReportDay(TypedDict):
     update_as_of: str | None
 
 
+class ContradictionPromptData(TypedDict):
+    starts_at: str
+    ends_at: str
+    peak_mw: float
+    remaining_cap_mw: float
+    recorded_stations_out_count: int | None
+
+
 class OpenLossPromptData(TypedDict):
     effect: str
     since: str
@@ -117,6 +130,7 @@ class OpenLossPromptData(TypedDict):
     stations_out_count: int | None
     stations_out: NotRequired[list[int]]
     expected_return_on: str | None
+    contradiction: NotRequired[ContradictionPromptData]
 
 
 def serialize_open_loss_prompt(prompt: OpenLossPrompt) -> OpenLossPromptData:
@@ -134,6 +148,14 @@ def serialize_open_loss_prompt(prompt: OpenLossPrompt) -> OpenLossPromptData:
         data["since_clock"] = prompt.since_clock
     if prompt.stations_out:
         data["stations_out"] = list(prompt.stations_out)
+    if prompt.contradiction is not None:
+        data["contradiction"] = ContradictionPromptData(
+            starts_at=prompt.contradiction.starts_at.isoformat(),
+            ends_at=prompt.contradiction.ends_at.isoformat(),
+            peak_mw=prompt.contradiction.peak_mw,
+            remaining_cap_mw=prompt.contradiction.remaining_cap_mw,
+            recorded_stations_out_count=prompt.contradiction.recorded_stations_out_count,
+        )
     return data
 
 
@@ -281,6 +303,7 @@ def report_context(
     resolution_minutes: int | None = None,
     update_statuses: Mapping[date, str] | None = None,
     outages_read: bool = True,
+    contradictions: Mapping[int, tuple[int, ContradictionEvidence]] | None = None,
 ) -> dict[str, object]:
     """Without `outages_read` each day keeps the outages its forecast was issued with."""
     requested = plant_forecast_interval(plant, resolution_minutes)
@@ -293,7 +316,9 @@ def report_context(
         else display_units_for(None, None)
     )
     losses = (
-        _load_open_losses(delivery, plant.pk, known_at, timezone, tomorrow)
+        _load_open_losses(
+            delivery, plant.pk, known_at, timezone, tomorrow, contradictions=contradictions
+        )
         if plant is not None and outages_read
         else []
     )

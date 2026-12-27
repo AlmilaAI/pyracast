@@ -1,7 +1,7 @@
 from base64 import b64encode
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import cast
 from zoneinfo import ZoneInfo
 
@@ -226,13 +226,90 @@ def _loss_state(prompt: OpenLossPrompt, units: DisplayUnits) -> str:
     raise ValueError("Invalid open-loss prompt.")
 
 
+def _power_text(power_mw: float, units: DisplayUnits) -> str:
+    decimals = 0 if units.scale == 1000 else 1
+    return f"{energy_number(power_mw, scale=units.scale, decimals=decimals)}{NBSP}{units.power}"
+
+
+def _which_are_back(stations: tuple[int, ...], recorded_out: int) -> str:
+    """Names the stations of this record where others are out too, so each question is its own."""
+    if stations and len(stations) < recorded_out:
+        return ngettext(
+            "Is station %(numbers)s back in service?",
+            "Which of stations %(numbers)s are back?",
+            len(stations),
+        ) % {"numbers": _station_numbers(stations)}
+    return _("Which ones are back?") if recorded_out > 1 else _("Is it back in service?")
+
+
+def _contradiction_line(
+    prompt: OpenLossPrompt,
+    units: DisplayUnits,
+    *,
+    timezone: str | None,
+    today: date | None,
+) -> str:
+    evidence = prompt.contradiction
+    if evidence is None:
+        raise ValueError("Invalid contradiction open-loss prompt.")
+    zone = ZoneInfo(timezone) if timezone else evidence.starts_at.tzinfo
+    start_local = evidence.starts_at.astimezone(zone) if zone else evidence.starts_at
+    end_local = evidence.ends_at.astimezone(zone) if zone else evidence.ends_at
+    start_clock = start_local.strftime("%H:%M")
+    end_clock = end_local.strftime("%H:%M")
+    power = _power_text(evidence.peak_mw, units)
+    is_yesterday = today is not None and start_local.date() == today - timedelta(days=1)
+    if is_yesterday:
+        produced = _(
+            "Yesterday between %(start)s–%(end)s, output reached %(power)s."  # noqa: RUF001 -- range
+        ) % {
+            "start": start_clock,
+            "end": end_clock,
+            "power": power,
+        }
+    else:
+        produced = _(
+            "On %(day)s between %(start)s–%(end)s, output reached %(power)s."  # noqa: RUF001 -- range
+        ) % {
+            "day": since_day_text(start_local.date()),
+            "start": start_clock,
+            "end": end_clock,
+            "power": power,
+        }
+    if prompt.effect == OutageEffect.STATIONS_OUT:
+        count = (
+            evidence.recorded_stations_out_count
+            or len(prompt.stations_out)
+            or prompt.stations_out_count
+        )
+        if not count:
+            raise ValueError("Invalid station contradiction open-loss prompt.")
+        impossible = ngettext(
+            "This is not possible with %(count)d station out.",
+            "This is not possible with %(count)d stations out.",
+            count,
+        ) % {"count": count}
+        ask = _which_are_back(prompt.stations_out, count)
+        return f"{produced} {impossible} {ask}"
+    if prompt.effect == OutageEffect.REDUCED_CAPACITY and prompt.panels_mwp is not None:
+        impossible = _("This is not possible with %(panels)s of panels in service.") % {
+            "panels": panels_text(prompt.panels_mwp, units)
+        }
+        return f"{produced} {impossible} {_('Is it back in service?')}"
+    raise ValueError("Invalid contradiction open-loss prompt.")
+
+
 def _loss_line(
     prompt: OpenLossPrompt,
     units: DisplayUnits,
     *,
     tomorrow_state: AssumedState | None = None,
+    timezone: str | None = None,
+    today: date | None = None,
 ) -> str:
     day = since_day_text(prompt.since)
+    if prompt.question == OpenLossQuestionKind.METER_CONTRADICTION:
+        return _contradiction_line(prompt, units, timezone=timezone, today=today)
     if prompt.question == StopQuestionKind.STOPPED_YESTERDAY:
         return _(
             "The plant produced nothing yesterday from %(time)s until the evening. "
@@ -311,9 +388,21 @@ def _loss_prompt(
     mail: ForecastMail,
     *,
     tomorrow_state: AssumedState | None = None,
+    timezone: str | None = None,
+    today: date | None = None,
 ) -> dict[str, object]:
     return _outage_lines(
-        [_loss_line(prompt, units, tomorrow_state=tomorrow_state) for prompt in prompts], mail
+        [
+            _loss_line(
+                prompt,
+                units,
+                tomorrow_state=tomorrow_state,
+                timezone=timezone,
+                today=today,
+            )
+            for prompt in prompts
+        ],
+        mail,
     )
 
 
@@ -351,8 +440,17 @@ def format_open_loss_prompt(
     mail: ForecastMail,
     *,
     tomorrow_state: AssumedState | None = None,
+    timezone: str | None = None,
+    today: date | None = None,
 ) -> dict[str, object]:
-    return _loss_prompt(prompts, units, mail, tomorrow_state=tomorrow_state)
+    return _loss_prompt(
+        prompts,
+        units,
+        mail,
+        tomorrow_state=tomorrow_state,
+        timezone=timezone,
+        today=today,
+    )
 
 
 def _hourly_rows(
@@ -447,11 +545,15 @@ def render_no_forecast(
     subject: str | None = None,
     loss_prompt: Mapping[str, object] | None = None,
     last_mail: LastMailNote | None = None,
+    timezone: str | None = None,
+    today: date | None = None,
 ) -> dict[str, str]:
     label = plant.mail_plant()
     resolved_subject = no_forecast_subject(plant, tomorrow) if subject is None else subject
     resolved_loss_prompt = (
-        _loss_prompt(open_losses, units, mail) if loss_prompt is None else loss_prompt
+        _loss_prompt(open_losses, units, mail, timezone=timezone, today=today)
+        if loss_prompt is None
+        else loss_prompt
     )
     context = {
         **resolved_loss_prompt,
@@ -540,6 +642,8 @@ def _render_report_bodies(
             subject=subject,
             loss_prompt=loss_prompt,
             last_mail=report.last_mail,
+            timezone=report.timezone,
+            today=today.day,
         )
     tomorrow_shown = figure(tomorrow)
     resolved_subject = _subject(report, tomorrow_shown) if subject is None else subject
@@ -577,6 +681,8 @@ def _render_report_bodies(
             report.display_units,
             mail,
             tomorrow_state=report.tomorrow_assumed_state,
+            timezone=report.timezone,
+            today=today.day,
         )
         if loss_prompt is None
         else loss_prompt

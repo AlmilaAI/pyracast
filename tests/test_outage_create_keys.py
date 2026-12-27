@@ -22,7 +22,7 @@ from pyracast.plants.capacity import Values
 from pyracast.plants.models import Plant
 from pyracast.plants.operations import create_plant
 from pyracast.plants.parameters import PlantParameters
-from pyracast.plants.stop_checks import open_stop_recorded
+from pyracast.plants.stop_checks import open_loss_changed
 from tests.support.domain import System, established_start, make_system
 from tests.support.trash_operations import sibling_plant
 
@@ -65,9 +65,9 @@ def counted_open_stops(monkeypatch: pytest.MonkeyPatch) -> Callable[[], int]:
 
     def count(plant_id: int, now: datetime) -> None:
         calls.append(plant_id)
-        open_stop_recorded(plant_id, now)
+        open_loss_changed(plant_id, now)
 
-    monkeypatch.setattr("pyracast.incidents.operations.open_stop_recorded", count)
+    monkeypatch.setattr("pyracast.incidents.operations.open_loss_changed", count)
     return lambda: len(calls)
 
 

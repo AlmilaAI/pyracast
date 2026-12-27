@@ -348,7 +348,7 @@ def _recording(waits: dict[int, list[str]]) -> MailJob:
         limits = waits.setdefault(pk, [])
 
         def run(execute: Any, sql: str, params: Any, many: bool, context: Any) -> Any:
-            if f'"{OUTAGES}' in sql:
+            if f'"{OUTAGES}' in sql and '"incidents_partiallosscontradiction"' not in sql:
                 session = connection.connection
                 (limit,) = session.execute("SHOW statement_timeout").fetchone()
                 limits.append(limit)

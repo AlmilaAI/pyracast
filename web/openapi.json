@@ -11610,6 +11610,14 @@
                         },
                         "readOnly": true
                     },
+                    "open_loss_contradiction": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/OpenLossContradictionOutput"
+                            }
+                        ],
+                        "nullable": true
+                    },
                     "dbp_notice": {
                         "allOf": [
                             {
@@ -12847,10 +12855,52 @@
                 "type": "string",
                 "description": "* `valid` - Valid\n* `outage` - Outage\n* `curtailed` - Curtailed\n* `invalid` - Invalid"
             },
+            "OpenLossContradictionOutput": {
+                "type": "object",
+                "properties": {
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "peak_mw": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "remaining_cap_mw": {
+                        "type": "number",
+                        "format": "double"
+                    },
+                    "recorded_stations_out_count": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "suggested_return_on": {
+                        "type": "string",
+                        "format": "date"
+                    }
+                },
+                "required": [
+                    "ends_at",
+                    "peak_mw",
+                    "recorded_stations_out_count",
+                    "remaining_cap_mw",
+                    "starts_at",
+                    "suggested_return_on"
+                ]
+            },
             "OpenLossQuestionKindEnum": {
-                "enum": ["still_so", "expected_return", "ran_over"],
+                "enum": [
+                    "still_so",
+                    "expected_return",
+                    "ran_over",
+                    "meter_contradiction"
+                ],
                 "type": "string",
-                "description": "* `still_so` - Still so\n* `expected_return` - Expected return\n* `ran_over` - Ran over"
+                "description": "* `still_so` - Still so\n* `expected_return` - Expected return\n* `ran_over` - Ran over\n* `meter_contradiction` - Meter contradicts outage"
             },
             "OutageCandidate": {
                 "type": "object",
@@ -18081,6 +18131,14 @@
                             "type": "integer"
                         },
                         "readOnly": true
+                    },
+                    "open_loss_contradiction": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/OpenLossContradictionOutput"
+                            }
+                        ],
+                        "nullable": true
                     },
                     "dbp_notice": {
                         "allOf": [
