@@ -3,7 +3,11 @@
 import { useRef, useState } from "react";
 import { decimal } from "@/lib/content/figures";
 import { formatDay } from "@/lib/format/time";
-import { systemDirections, type SystemDirection } from "@/lib/imbalance";
+import {
+    canPriceImbalance,
+    systemDirections,
+    type SystemDirection,
+} from "@/lib/imbalance";
 import { plantKinds, type PlantKind } from "@/lib/kupst";
 import { ruleOn, type Citation } from "@/lib/market-rules";
 import {
@@ -14,6 +18,7 @@ import {
 import tr from "@/features/public-site/imbalance-calculator.tr.json";
 import plants from "@/features/public-site/kupst-calculator.tr.json";
 import { CaseChips } from "../case-chips";
+import { dayProblem, type DayRange } from "../day-range";
 import { clock, gatesOf, hourSpan } from "../gates";
 import { InlineNumber } from "../inline-number";
 import kit from "../instrument.module.css";
@@ -35,8 +40,7 @@ import { amountOf, lineOf, noticesOf, priceNote, summaryOf } from "./texts";
 import styles from "./page.module.css";
 
 export type StageProps = {
-    start: string;
-    end: string;
+    days: DayRange;
     source: Pick<Citation["source"], "title" | "url">;
     period: string;
     kgupPath?: string;
@@ -118,7 +122,7 @@ function useField(field: keyof View["texts"]) {
 }
 
 function Ask() {
-    const { book, view, act } = useCase();
+    const { view, act } = useCase();
     const { seller, settlement, loss, cost, total } = view;
     const settle = () => act({ type: "settle" });
     const sale = useField("soldMwh");
@@ -193,7 +197,7 @@ function Ask() {
             </div>
             <div className={styles.note}>
                 <p>{priceNote(view)}</p>
-                {noticesOf(view, book).map((notice) => (
+                {noticesOf(view).map((notice) => (
                     <p key={notice}>{notice}</p>
                 ))}
             </div>
@@ -251,7 +255,7 @@ function Corrections({ kgupPath }: Pick<StageProps, "kgupPath">) {
     );
 }
 
-function Settings({ start, end, source, period }: StageProps) {
+function Settings({ days, source, period }: StageProps) {
     const { book, view, act } = useCase();
     const { plant, seller, day, priced, known, read, stale } = view;
     const { kind, faults, inGroup } = plant;
@@ -260,17 +264,18 @@ function Settings({ start, end, source, period }: StageProps) {
     const wanted = useRef("");
     const setPlant = (patch: Partial<Plant>) =>
         act({ type: "plant", plant: { ...plant, ...patch } });
+    const problemOf = (day: string) =>
+        dayProblem(day, days, (priced) => canPriceImbalance(book, priced));
     async function choose(chosen: string) {
         wanted.current = chosen;
         setTyped(chosen);
-        if (chosen < start || chosen > end) return;
+        if (problemOf(chosen)) return;
         const prices = await pricesOf(chosen);
         if (wanted.current !== chosen) return;
         act({ type: "day", day: chosen, prices });
         setTyped(undefined);
     }
     const date = typed ?? day;
-    const outside = date < start || date > end;
     const ptf = useField("dayAheadPrice");
     const smf = useField("systemMarginalPrice");
     const plan = useField("planMwh");
@@ -284,19 +289,15 @@ function Settings({ start, end, source, period }: StageProps) {
                 <Labelled
                     label={tr.fields.day}
                     hint={formatDay("tr", day)}
-                    problem={
-                        outside
-                            ? `${formatDay("tr", start)} – ${formatDay("tr", end)} arasında bir gün seçin.`
-                            : undefined
-                    }
+                    problem={problemOf(date)}
                 >
                     {(control) => (
                         <input
                             {...control}
                             type="date"
                             value={date}
-                            min={start}
-                            max={end}
+                            min={days.start}
+                            max={days.end}
                             onChange={(event) =>
                                 void choose(event.target.value)
                             }

@@ -184,6 +184,7 @@ CONSOLE_ROUTES = sorted(
         "admin/market-collection/<int:collection_id>/stop/",
         "admin/market-collection/<int:collection_id>/reopen/",
         "admin/market-collection/incidents/<int:incident_id>/recheck/",
+        "admin/market-rules/",
         "admin/operations/",
         "admin/operations/incidents/<int:incident_id>/check/",
         "admin/operations/past-forecasts/",

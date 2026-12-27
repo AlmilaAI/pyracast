@@ -113,7 +113,7 @@ test("the solar figures stay the same on 1 January 2027, as the guide says", () 
 });
 
 test("a day outside the rules has no calculation", () => {
-    for (const day of ["2026-10-31", "2028-01-01", "20270-01-01", ""])
+    for (const day of ["2024-12-31", "2028-01-01", "20270-01-01", ""])
         expect(
             kupstRules(marketRules, "licensed", false, day),
             day,
@@ -181,7 +181,7 @@ test("every rule has a version that has not ended, and its versions follow each 
                 ...(also ?? []).map((entry) => entry.source),
             ]) {
                 expect(cited.url, id).toMatch(
-                    /^https:\/\/www\.(?:resmigazete\.gov\.tr\/eskiler|mevzuat\.gov\.tr\/File|epias\.com\.tr)\//,
+                    /^https:\/\/www\.(?:resmigazete\.gov\.tr\/eskiler|epdk\.gov\.tr\/Detay|mevzuat\.gov\.tr\/File|epias\.com\.tr)\//,
                 );
                 expect(cited.readOn <= today, id).toBe(true);
             }

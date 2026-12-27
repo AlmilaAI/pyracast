@@ -557,6 +557,9 @@ msgstr "Önce başka bir geçiş anahtarı ekleyin."
 msgid "Add array"
 msgstr "Dizi ekle"
 
+msgid "Add decision"
+msgstr "Karar ekle"
+
 msgid "Add last month's comparison with the KGÜP"
 msgstr "Geçen ayın KGÜP karşılaştırmasını da ekle"
 
@@ -623,6 +626,9 @@ msgstr ""
 
 msgid "After this, your authenticator app and recovery codes no longer work."
 msgstr "Bundan sonra doğrulama uygulamanız ve kurtarma kodlarınız çalışmaz."
+
+msgid "Aggregator common unit · coefficient"
+msgstr "Toplayıcı ortak birimi · katsayı"
 
 msgid "Agrees with record"
 msgstr "Kayıtla uyumlu"
@@ -841,6 +847,9 @@ msgstr "Dizi DC gücü (MWp)"
 msgid "Array DC powers must sum to the row panel capacity."
 msgstr "Dizi DC güçlerinin toplamı satırın panel gücüyle eşleşmelidir."
 
+msgid "Article"
+msgstr "Madde"
+
 msgid "Ask about outages we do not know"
 msgstr "Bilmediğimiz arıza olup olmadığını sor"
 
@@ -947,6 +956,9 @@ msgstr "Arka plan işleri ele alınmıyor"
 
 msgid "Backtracking"
 msgstr "Geri takip"
+
+msgid "Balancing group limit"
+msgstr "Dengeleme grubu sınırı"
 
 msgid "Bcc"
 msgstr "Gizli"
@@ -1096,6 +1108,9 @@ msgstr "Şebekeden şarj"
 
 msgid "Check again"
 msgstr "Yeniden kontrol et"
+
+msgid "Check decision"
+msgstr "Kontrol et"
 
 msgid "Check it"
 msgstr "Bakın"
@@ -1327,6 +1342,9 @@ msgstr "Kod kayıtlı haliyle onaylandı"
 msgid "Code run changed"
 msgstr "Kod dönemi değişti"
 
+msgid "Coefficient from the threshold"
+msgstr "Eşikten itibaren katsayı"
+
 msgid "Collecting"
 msgstr "Toplanıyor"
 
@@ -1474,6 +1492,12 @@ msgstr "Bağlı · EIC eşleşmesini kontrol edin"
 msgid "Consumers"
 msgstr "Tüketiciler"
 
+msgid "Consumption under article 17/2 (a-ç) · tolerance"
+msgstr "17/2 (a–ç) kapsamındaki tüketim · tolerans"
+
+msgid "Consumption · coefficient"
+msgstr "Tüketim · katsayı"
+
 #, python-format
 msgid "Continue: %(counter)s email"
 msgid_plural "Continue: %(counter)s emails"
@@ -1600,6 +1624,12 @@ msgstr "Tahmini olan gün"
 msgid "Dead letters"
 msgstr "Teslim edilemeyen mesajlar"
 
+msgid "Decision recorded."
+msgstr "Karar kaydedildi."
+
+msgid "Decision title and number"
+msgstr "Karar adı ve sayısı"
+
 msgctxt "offer"
 msgid "Declined"
 msgstr "İstemiyor"
@@ -1665,6 +1695,9 @@ msgstr "Ayrıntılar"
 
 msgid "Detected"
 msgstr "Saptandı"
+
+msgid "Deviation charge"
+msgstr "Sapma bedeli"
 
 msgid "Diagnostics: %(calls)s request"
 msgid_plural "Diagnostics: %(calls)s requests"
@@ -1914,6 +1947,9 @@ msgstr ""
 msgid "Early end"
 msgstr "Erken bitiş"
 
+msgid "Edit"
+msgstr "Düzenle"
+
 msgid "Edit forecast details"
 msgstr "Tahmin bilgilerini düzenle"
 
@@ -1931,6 +1967,9 @@ msgstr "Düzenleme kapandı"
 
 msgid "Editing on"
 msgstr "Düzenleme açıldı"
+
+msgid "Either enter a value or end this rate."
+msgstr "Yeni bir değer girin veya oranı sonlandırın."
 
 msgid "Email address"
 msgstr "E-posta adresi"
@@ -1977,6 +2016,9 @@ msgstr ""
 msgid "End the active support visit before writing emails."
 msgstr "E-posta yazmadan önce açık destek ziyaretini bitirin."
 
+msgid "End this rate"
+msgstr "Oranı sonlandır"
+
 msgctxt "offer"
 msgid "Ended"
 msgstr "Bitti"
@@ -1991,6 +2033,9 @@ msgstr "Yeni koşul için kapandı"
 #, python-format
 msgid "Ended on %(day)s"
 msgstr "%(day)s günü bitti"
+
+msgid "Ends"
+msgstr "Sona eriyor"
 
 msgid "Ends by itself"
 msgstr "Kendiliğinden biter"
@@ -2073,11 +2118,21 @@ msgstr "Birimi elle gir"
 msgid "Enter a valid weight."
 msgstr "Geçerli bir ağırlık girin."
 
+#, python-format
+msgid "Enter a value between %(low)s and %(high)s."
+msgstr "%(low)s ile %(high)s arasında bir değer girin."
+
 msgid "Enter a value."
 msgstr "Bir değer girin."
 
+msgid "Enter a whole number."
+msgstr "Tam sayı girin."
+
 msgid "Enter an axis direction from 0 to under 360 degrees."
 msgstr "0 ile 360 derece arasında bir eksen yönü girin."
+
+msgid "Enter at least one change."
+msgstr "En az bir değişiklik girin."
 
 msgid "Enter between one and %(maximum)s market units."
 msgstr "Bir ile %(maximum)s arasında piyasa birimi girin."
@@ -2163,6 +2218,9 @@ msgstr ""
 msgid "Evidence date (UTC)"
 msgstr "Kanıt tarihi (UTC)"
 
+msgid "Example for a licensed solar plant"
+msgstr "Lisanslı bir GES için örnek"
+
 msgid "Exceeds plant capacity"
 msgstr "Santral kapasitesini aşıyor"
 
@@ -2242,11 +2300,17 @@ msgstr "Alındı"
 msgid "File refused"
 msgstr "Dosya reddedildi"
 
+msgid "Fill in only the rates in the decision. Write percentages as 4,9."
+msgstr "Yalnız karardaki oranları girin. Yüzdeleri 4,9 biçiminde yazın."
+
 msgid "Filter"
 msgstr "Filtrele"
 
 msgid "Filter plants"
 msgstr "Santralleri filtrele"
+
+msgid "Finalize"
+msgstr "Kesinleştir"
 
 msgid "Find a plant and open it."
 msgstr "Bir santral bulun ve açın."
@@ -2290,6 +2354,9 @@ msgstr "Eşleme kapsamı dışındaki ilk tarih"
 
 msgid "First day"
 msgstr "İlk gün"
+
+msgid "First day moved"
+msgstr "İlk gün değişikliği"
 
 msgid "First effective date"
 msgstr "İlk geçerlilik tarihi"
@@ -2625,6 +2692,9 @@ msgstr "Durdurulan EIC kodu silindi."
 msgid "Hide list"
 msgstr "Listeyi kapat"
 
+msgid "History"
+msgstr "Geçmiş"
+
 msgid "History and preparation: %(calls)s request"
 msgid_plural "History and preparation: %(calls)s requests"
 msgstr[0] "Geçmiş ve hazırlık: %(calls)s istek"
@@ -2643,6 +2713,9 @@ msgstr "Saatlik tablo"
 
 msgid "I checked it"
 msgstr "Kontrol ettim"
+
+msgid "I checked the first day, source and rates."
+msgstr "İlk günü, dayanağı ve oranları kontrol ettim."
 
 msgid ""
 "I have reviewed the affected forecasts and want to withdraw this observation"
@@ -2685,6 +2758,12 @@ msgstr "Firmaya %(day)s gününü yazdıysanız daha erken bir gün seçmeyin."
 msgid "If you want to go on, write and we will send our offer."
 msgstr "Devam etmek isterseniz yazın, teklifimizi gönderelim."
 
+msgid "Imbalance"
+msgstr "Dengesizlik"
+
+msgid "Imbalance formula"
+msgstr "Dengesizlik hesabı"
+
 msgid ""
 "In more than 2% of the hours at least 10% of the installed capacity, or a "
 "part of unknown size, was stopped or limited."
@@ -2713,11 +2792,17 @@ msgstr "Devre dışı hesap"
 msgid "Incidents on stopped feeds"
 msgstr "Durdurulan akışlardaki sorunlar"
 
+msgid "Increase at the ceiling"
+msgstr "Tavandaki artış"
+
 msgid "Initial call limit per point"
 msgstr "Nokta başına başlangıç istek sınırı"
 
 msgid "Initial limit reached"
 msgstr "Başlangıç sınırına ulaşıldı"
+
+msgid "Initial register"
+msgstr "İlk kayıt"
 
 msgid "Inside licence"
 msgstr "Lisans içinde"
@@ -2846,6 +2931,9 @@ msgstr "Fatura tarihi"
 
 msgid "Invoice number"
 msgstr "Fatura numarası"
+
+msgid "Is it final?"
+msgstr "Kesin mi?"
 
 msgid "It did not reach the address"
 msgstr "Adrese ulaşmadı"
@@ -3049,6 +3137,12 @@ msgstr "Eski kayıt (teslim zamanı öncesi)"
 msgid "Licence power"
 msgstr "Lisans gücü"
 
+msgid "Licensed solar · coefficient"
+msgstr "Lisanslı GES · katsayı"
+
+msgid "Licensed solar · tolerance"
+msgstr "Lisanslı GES · tolerans"
+
 msgid "Live work goes first. It then continues by itself."
 msgstr "Canlı işler önce yapılıyor. Ardından kendiliğinden sürer."
 
@@ -3122,6 +3216,9 @@ msgstr "Önce gelen kutunuza bakın."
 
 msgid "Looked at"
 msgstr "Bakıldı"
+
+msgid "Low price threshold (V)"
+msgstr "Düşük fiyat eşiği (V)"
 
 msgid "Lower monthly limit kept pending review."
 msgstr "Düşük aylık sınır inceleme bekliyor."
@@ -3221,6 +3318,9 @@ msgstr "Piyasa verisi geçici olarak kullanılamıyor."
 msgid "Market directory evidence is being refreshed. Try again shortly."
 msgstr "Piyasa dizini kanıtı yenileniyor. Kısa süre sonra tekrar deneyin."
 
+msgid "Market rates"
+msgstr "Piyasa oranları"
+
 msgid "Market response changed"
 msgstr "Piyasa yanıtı değişti"
 
@@ -3232,6 +3332,9 @@ msgstr "Piyasa birimleri doğrulandı. Toplama otomatik başlayacak."
 
 msgid "Matched market proposal"
 msgstr "Eşleşen piyasa önerisi"
+
+msgid "Maximum offer price"
+msgstr "Azami teklif fiyatı"
 
 msgid "Measurement basis changed"
 msgstr "Ölçüm esası değişti"
@@ -3286,6 +3389,12 @@ msgstr "Sayaç uzlaştırma kimliği çelişkisi"
 msgid "Metering"
 msgstr "Sayaç verileri"
 
+msgid "Minimum offer price"
+msgstr "Asgari teklif fiyatı"
+
+msgid "Minimum price"
+msgstr "Taban fiyat"
+
 msgid "Missed schedule"
 msgstr "Planlanan zaman kaçırıldı"
 
@@ -3318,6 +3427,9 @@ msgstr "Aylık kota"
 
 msgid "Monthly call limit"
 msgstr "Aylık istek sınırı"
+
+msgid "Monthly fault threshold"
+msgstr "Aylık arıza eşiği"
 
 msgid "Monthly history weight (UTC)"
 msgstr "Aylık geçmiş ağırlığı (UTC)"
@@ -3373,6 +3485,9 @@ msgstr "Montaj"
 
 msgid "Mounting type not supported"
 msgstr "Montaj türü desteklenmiyor"
+
+msgid "Move first day"
+msgstr "İlk günü değiştir"
 
 msgid "Multiple market units or organizations matched"
 msgstr "Birden fazla piyasa birimi veya kuruluş eşleşti"
@@ -3827,6 +3942,9 @@ msgstr ""
 "Her santrale gerekmez. Verilmezse hiçbir şey bitmez, kimseye bir şey "
 "yazılmaz."
 
+msgid "Not final"
+msgstr "Kesinleşmedi"
+
 msgid "Not in the bank? Send this text to the company."
 msgstr "Hesapta yok mu? Firmaya bu metni gönderin."
 
@@ -3975,6 +4093,9 @@ msgstr "Henüz bir şey yok"
 msgid "Notifications"
 msgstr "Bildirimler"
 
+msgid "Now"
+msgstr "Şimdi"
+
 #, python-format
 msgid "Now: %(current)s · Found: %(candidate)s"
 msgstr "Şu an: %(current)s · Bulunan: %(candidate)s"
@@ -4032,6 +4153,9 @@ msgstr "Sizi bağlayan teklifler"
 
 msgid "Official EPİAŞ UEVÇB catalog reference"
 msgstr "Resmî EPİAŞ UEVÇB katalog başvurusu"
+
+msgid "Official Gazette link"
+msgstr "Resmî Gazete bağlantısı"
 
 msgid ""
 "Official catalogue or unit schedule collection hit an unresolved provider, "
@@ -4148,6 +4272,9 @@ msgstr ""
 msgid "Only certain days"
 msgstr "Yalnız belirli günler"
 
+msgid "Only used by the public calculator."
+msgstr "Yalnız sitedeki hesaplayıcıda kullanılır."
+
 msgid "Only we receive this plant's emails. Add a person of the firm first."
 msgstr ""
 "Bu santralin e-postasını yalnız biz alıyoruz. Önce firmadan birini ekleyin."
@@ -4250,6 +4377,9 @@ msgstr "Kuruluş listesi"
 
 msgid "Other calculations"
 msgstr "Diğer hesaplamalar"
+
+msgid "Other consumption · tolerance"
+msgstr "Diğer tüketim · tolerans"
 
 msgid "Other decisions"
 msgstr "Diğer kararlar"
@@ -4396,6 +4526,9 @@ msgstr ""
 "deposu kaldı. Yeni hava verisi alıp almadıkları Ayarlar sayfasında yazar. "
 "Ödemeyi veya anahtarı hemen kontrol edin."
 
+msgid "Past months will change too."
+msgstr "Geçmiş aylar da değişir."
+
 msgid "Past plans"
 msgstr "Geçmiş planlar"
 
@@ -4418,6 +4551,9 @@ msgstr ""
 
 msgid "Paste a pair such as 41.0082, 28.9784 into either field."
 msgstr "41,0082; 28,9784 gibi bir çifti iki alandan birine yapıştırın."
+
+msgid "Paste the decision link from resmigazete.gov.tr."
+msgstr "Kararın resmigazete.gov.tr adresindeki bağlantısını yapıştırın."
 
 msgid "Pause the forecast email of the plants listed above"
 msgstr "Yukarıdaki santrallerin tahmin e-postasını duraklat"
@@ -4487,6 +4623,9 @@ msgstr "Yerleşim"
 
 msgid "Plan"
 msgstr "Plan"
+
+msgid "Plan and sale of 10 MWh each hour"
+msgstr "Her saat 10 MWh plan ve satış"
 
 msgid "Plan date"
 msgstr "Plan tarihi"
@@ -4855,6 +4994,9 @@ msgstr "Sağlayıcı yanıtı değişti"
 msgid "Public record"
 msgstr "Kamusal kayıt"
 
+msgid "Published"
+msgstr "Siteye yansıdı"
+
 msgid "Pyracast console"
 msgstr "Pyracast konsolu"
 
@@ -4889,6 +5031,9 @@ msgstr ""
 "Pyracast bu santrali askıya aldı; bu nedenle teknik bilgileri "
 "değiştirilemez."
 
+msgid "Quarter-hour balancing"
+msgstr "15 dakikalık dengeleme"
+
 msgid "Queue"
 msgstr "Kuyruk"
 
@@ -4900,6 +5045,12 @@ msgstr "Sırada veya işleniyor"
 
 msgid "Queues"
 msgstr "Kuyruklar"
+
+msgid "Rate"
+msgstr "Oran"
+
+msgid "Rates changed. Review the latest decision and try again."
+msgstr "Oranlar değişti. Son kararı kontrol edip tekrar deneyin."
 
 msgid "Raw value"
 msgstr "Ham değer"
@@ -5248,6 +5399,9 @@ msgstr "Ziyarete dön"
 msgid "Returned cell"
 msgstr "Dönen hücre"
 
+msgid "Reversal"
+msgstr "Geri alma"
+
 msgid "Review"
 msgstr "İncele"
 
@@ -5268,6 +5422,9 @@ msgid "Review confirmed grid-cell and elevation changes by weather series."
 msgstr ""
 "Hava serilerine göre doğrulanan ızgara hücresi ve rakım değişikliklerini "
 "inceleyin."
+
+msgid "Review decision"
+msgstr "Kararı kontrol et"
 
 msgid "Review dispatcher"
 msgstr "Zamanlayıcı durumunu aç"
@@ -5411,6 +5568,9 @@ msgstr ""
 
 msgid "Same value repeated for hours"
 msgstr "Saatlerce tekrarlanan aynı değer"
+
+msgid "Save"
+msgstr "Kaydet"
 
 msgid "Save 1 to 2,000 values at a time."
 msgstr "Tek seferde 1 ile 2.000 arasında değer kaydedin."
@@ -5700,6 +5860,15 @@ msgstr ""
 msgid "Sheet"
 msgstr "Sayfa"
 
+msgid "Shortage (k) · balanced"
+msgstr "Eksik üretim (k) · sistem dengede"
+
+msgid "Shortage (k) · system long"
+msgstr "Eksik üretim (k) · sistem fazla"
+
+msgid "Shortage (k) · system short"
+msgstr "Eksik üretim (k) · sistem açık"
+
 msgid "Show %(count)s more date range"
 msgid_plural "Show %(count)s more date ranges"
 msgstr[0] "%(count)s tarih aralığı daha göster"
@@ -5807,6 +5976,9 @@ msgstr ""
 
 msgid "Something went wrong. Try again."
 msgstr "Bir sorun oluştu. Tekrar deneyin."
+
+msgid "Source"
+msgstr "Dayanak"
 
 msgid ""
 "Standard customer workspace with ordinary scheduling, mail, and shared "
@@ -5925,6 +6097,12 @@ msgstr "Depolama"
 msgid "Storage on site"
 msgstr "Sahada depolama"
 
+msgid "Storage · coefficient"
+msgstr "Depolamalı GES · katsayı"
+
+msgid "Storage · tolerance"
+msgstr "Depolamalı GES · tolerans"
+
 msgid "Stored outage records invalid"
 msgstr "Kayıtlı kesinti verisi geçersiz"
 
@@ -5954,6 +6132,18 @@ msgstr "Destek ziyareti sona erdi."
 
 msgid "Support visits"
 msgstr "Destek ziyaretleri"
+
+msgid "Surplus (l) · balanced"
+msgstr "Fazla üretim (l) · sistem dengede"
+
+msgid "Surplus (l) · system long"
+msgstr "Fazla üretim (l) · sistem fazla"
+
+msgid "Surplus (l) · system short"
+msgstr "Fazla üretim (l) · sistem açık"
+
+msgid "Surplus charge below V (B)"
+msgstr "Eşiğin altında fazla üretim bedeli (B)"
 
 msgid "Suspend for location error"
 msgstr "Konum hatası nedeniyle askıya al"
@@ -6057,6 +6247,9 @@ msgstr "Yanıtın tarihi teklif günü ile bugün arasında olmalı."
 
 msgid "The answer changed after you opened this page. Open it again."
 msgstr "Bu sayfayı açtıktan sonra yanıt değişti. Sayfayı yeniden açın."
+
+msgid "The ceiling must exceed the minimum price."
+msgstr "Tavan fiyat asgari fiyatı aşmalı."
 
 msgid "The change took too long, so nothing was saved. Try again in a moment."
 msgstr ""
@@ -6331,6 +6524,12 @@ msgstr[0] ""
 msgstr[1] ""
 "%(count)s santralin son e-posta günü geri yüklemeyle düştü. Yanıtı arayın, "
 "gün hâlâ geçerliyse yeniden yazın:"
+
+msgid ""
+"The last month's prices, directions or rates are incomplete. The effect "
+"could not be calculated."
+msgstr ""
+"Geçen ayın fiyatları, sistem yönü veya oranları eksik. Etki hesaplanamadı."
 
 #, python-format
 msgid "The last production record is from %(day)s."
@@ -6719,6 +6918,10 @@ msgstr "Yanıt çok büyüktü."
 
 msgid "The restore period has ended."
 msgstr "Geri yükleme süresi doldu."
+
+#, python-format
+msgid "The result changes in %(changed)s of %(hours)s hours."
+msgstr "%(hours)s saatin %(changed)s tanesinde sonuç değişir."
 
 msgid "The review changed. Check the updated summary before confirming."
 msgstr "İnceleme değişti. Onaylamadan önce güncel özeti kontrol edin."
@@ -7413,6 +7616,9 @@ msgstr ""
 "gelir. Girişiniz, geçmiş günleriniz ve dosyalarınız açık kalır; hiçbir veri "
 "silinmez. Yeniden başlamak isterseniz yazmanız yeterli."
 
+msgid "Undo"
+msgstr "Geri al"
+
 msgid "Unit check"
 msgstr "Birim kontrolü"
 
@@ -7430,6 +7636,18 @@ msgstr "Santrale göre birimler"
 
 msgid "Unknown"
 msgstr "Bilinmiyor"
+
+msgid "Unlicensed distribution · coefficient"
+msgstr "Lisanssız dağıtım · katsayı"
+
+msgid "Unlicensed distribution · tolerance"
+msgstr "Lisanssız dağıtım · tolerans"
+
+msgid "Unlicensed transmission · coefficient"
+msgstr "Lisanssız iletim · katsayı"
+
+msgid "Unlicensed transmission · tolerance"
+msgstr "Lisanssız iletim · tolerans"
 
 msgid "Unpublished data"
 msgstr "Yayımlanmamış veri"
@@ -7623,6 +7841,9 @@ msgstr "Üretim verisi bekleniyor"
 msgid "Waiting for provider publication"
 msgstr "Sağlayıcının yayımlaması bekleniyor"
 
+msgid "Waiting for publication"
+msgstr "Siteye yansıması bekleniyor"
+
 msgid "Waiting for weather data."
 msgstr "Hava verileri bekleniyor."
 
@@ -7791,6 +8012,9 @@ msgstr "Hava durumu kaynakları"
 msgid "What a change does"
 msgstr "Değişikliğin etkisi"
 
+msgid "What changes?"
+msgstr "Ne değişiyor?"
+
 msgid "What do we send?"
 msgstr "Ne gönderelim?"
 
@@ -7849,6 +8073,12 @@ msgstr "Gidecek"
 msgid "Will retry"
 msgstr "Yeniden denenecek"
 
+msgid "Wind · tolerance"
+msgstr "Rüzgâr · tolerans"
+
+msgid "With threshold and ceiling increase"
+msgstr "Eşik ve tavan artışı var"
+
 msgid "Withdraw"
 msgstr "Geri çek"
 
@@ -7876,6 +8106,9 @@ msgstr "Geri çekilen hava gözlemi"
 
 msgid "Without a verified mapping"
 msgstr "Doğrulanmış eşlemesi olmayan"
+
+msgid "Without threshold or ceiling increase"
+msgstr "Eşik ve tavan artışı yok"
 
 msgid "Work is late"
 msgstr "İşler gecikti"
@@ -7932,6 +8165,12 @@ msgstr "Zaman gerekiyorsa daha geç bir gün yazın."
 msgid "Write an introduction without figures"
 msgstr "Rakamsız tanışma yazısı hazırla"
 
+#, python-format
+msgid "Write decimals with a comma, as in 4,5, at most %(places)s places."
+msgstr ""
+"Ondalığı virgülle yazın (4,5 gibi), en fazla %(places)s basamak. Binlik "
+"ayırıcı kullanmayın."
+
 msgid "Write the price like 84.000 or 84.000,50."
 msgstr "Bedeli 84.000 veya 84.000,50 gibi yazın."
 
@@ -7950,6 +8189,9 @@ msgstr "Hazırlandı"
 
 msgid "Wrong time zone"
 msgstr "Yanlış saat dilimi"
+
+msgid "YEKDEM · solar (j)"
+msgstr "YEKDEM · güneş (j)"
 
 msgid "Yes"
 msgstr "Evet"
@@ -8045,8 +8287,17 @@ msgstr "%(end)s öncesi"
 msgid "days held: %(days)s · late: %(late)s · missing: %(missing)s"
 msgstr "eldeki gün: %(days)s · geç gelen: %(late)s · eksik: %(missing)s"
 
+msgid "ends without a successor"
+msgstr "yerine yeni oran girilmeden sona eriyor"
+
+msgid "entries"
+msgstr "bildirim"
+
 msgid "give a trial or end it"
 msgstr "deneme verin ya da sona erdirin"
+
+msgid "is not final"
+msgstr "kesinleşmedi"
 
 msgid "leaves %(time)s"
 msgstr "gidiş: %(time)s"
@@ -8056,6 +8307,9 @@ msgstr "şu an gidiyor"
 
 msgid "location change"
 msgstr "konum değişikliği"
+
+msgid "minutes"
+msgstr "dakika"
 
 msgid "no forecast: %(missing)s"
 msgstr "tahmin yok: %(missing)s"

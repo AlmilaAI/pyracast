@@ -99,7 +99,7 @@ helper.running_services = lambda host: set(json.loads(running))
 helper.sync = lambda path: None
 for name in (
     "write_runtime_secrets", "start_support", "require_roles", "purge_queues", "provision",
-    "check_roles",
+    "check_roles", "publish_market_rules",
 ):
     setattr(helper, name, lambda host: None)
 helper.download_archive = download_archive

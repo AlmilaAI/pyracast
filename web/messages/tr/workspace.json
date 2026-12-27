@@ -1074,9 +1074,11 @@
         "confirm": "Evet, dursun"
     },
     "DbpNotice": {
-        "requiredPlant": "Bu kesintide yaklaşık {mw} MW devre dışı. 30 MW ve üzeri kayıplar, ortaya çıkınca ya da kesinleşince en geç 1 saat içinde Dahili Bilgi Platformu'na (DBP) girilir; değişirse veya biterse orada da güncellenir. Pyracast bu girişi yapmaz.",
-        "possiblePlant": "Lisanslı bir tesiste kayıp 30 MW veya üzeriyse, ortaya çıkınca ya da kesinleşince en geç 1 saat içinde Dahili Bilgi Platformu'na (DBP) girilir; değişirse veya biterse orada da güncellenir. Pyracast bu girişi yapmaz.",
+        "requiredPlant": "Bu kesintide yaklaşık {mw} MW devre dışı. 30 MW ve üzeri kayıplar, gecikmeksizin, ortaya çıktığı andan itibaren en geç 1 saat içinde Dahili Bilgi Platformu'na (DBP) girilir; değişirse veya biterse orada da gecikmeksizin güncellenir. Pyracast bu girişi yapmaz.",
+        "requiredOverlap": "Çakışan kesintilerle birlikte en fazla {mw} MW devre dışı. Alanlar santralin toplam kaybıdır; aynı saatleri diğer kesintinin kartından yeniden girmeyin. 30 MW ve üzeri kayıplar, gecikmeksizin, ortaya çıktığı andan itibaren en geç 1 saat içinde Dahili Bilgi Platformu'na (DBP) girilir; değişirse veya biterse orada da gecikmeksizin güncellenir. Pyracast bu girişi yapmaz.",
+        "possiblePlant": "Lisanslı bir tesiste kayıp 30 MW veya üzeriyse, gecikmeksizin, ortaya çıktığı andan itibaren en geç 1 saat içinde Dahili Bilgi Platformu'na (DBP) girilir; değişirse veya biterse orada da gecikmeksizin güncellenir. Pyracast bu girişi yapmaz.",
         "aggregatorLoss": "Bu kesintide yaklaşık {mw} MW devre dışı. Toplayıcınıza hemen bildirin; KGÜP'ü ve gerekirse DBP açıklamasını o girer. Değişirse veya biterse yine bildirin. Pyracast bu bildirimi yapmaz.",
+        "aggregatorOverlap": "Çakışan kesintilerle birlikte en fazla {mw} MW devre dışı. Toplayıcınıza hemen bildirin; KGÜP'ü ve gerekirse DBP açıklamasını o girer. Değişirse veya biterse yine bildirin. Pyracast bu bildirimi yapmaz.",
         "aggregator": "Kesintiyi toplayıcınıza hemen bildirin; KGÜP'ü ve gerekirse DBP açıklamasını o girer. Değişirse veya biterse yine bildirin. Pyracast bu bildirimi yapmaz.",
         "toggleFields": "DBP alanları",
         "copyFields": "Alanları kopyala",
@@ -1098,7 +1100,7 @@
         "fields": {
             "facility": "Santral/Tesis",
             "eic": "Santral/Tesis EIC Kodu",
-            "uevcb": "UEVÇB",
+            "uevcb": "UEVÇB EIC Kodu",
             "plannedUnplanned": "Planlı/Plansız",
             "faultMaintenance": "Arıza/Bakım",
             "eventStatus": "Olay Durumu",

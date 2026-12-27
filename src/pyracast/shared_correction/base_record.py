@@ -20,6 +20,7 @@ from pyracast.forecast_method.contract import (
     MethodInput,
     TimeArray,
 )
+from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.forecast_method.method import _member_weather, _utc, _validated_inputs
 from pyracast.forecast_method.open_blend import (
     World,
@@ -158,6 +159,11 @@ class BaseRecord:
         return RepairedBase(
             self.world, self.chains, whole_cap_mw=self._whole_world.cap_mw, shared=self._shared
         )
+
+    def meter_days(self, day: int) -> int:
+        world = self.world
+        read = np.isfinite(world.meter_mwh) & (world.day_index <= day - METER_LAG_DAYS)
+        return len(np.unique(world.day_index[read]))
 
     def utc_hours(self, day: int) -> npt.NDArray[np.intp]:
         starts = self.world.starts[self.world.day_index == day]

@@ -305,6 +305,7 @@ release_lightly() {
   "${compose[@]}" stop -t 660 background
   "${compose[@]}" stop -t 660 worker
   "${compose[@]}" stop -t 660 dispatcher notifications
+  "${compose[@]}" run --rm --no-deps dispatcher pyracast publish_market_rules
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 api web
   ready
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 worker notifications
@@ -345,6 +346,7 @@ release_in_full() {
   converge_roles
   rm -f "$secrets/migration.env"
 
+  "${compose[@]}" run --rm --no-deps dispatcher pyracast publish_market_rules
   # From here an application may send, so a restore of the recorded dump must hold until lifted.
   if (( recorded == 1 )); then
     python3 "$release/deploy/release_record.py" /etc/pyracast/host.json serving
@@ -391,6 +393,7 @@ fi
 secrets="/run/pyracast/releases/${release##*/}"
 mkdir -p "$release"
 install -d -o root -g root -m 0755 /var/lib/pyracast/content
+install -d -o 65532 -g 65532 -m 0755 /var/lib/pyracast/market-rules
 cp -a "$bundle/deploy" "$release/"
 chown -R root:root "$release"
 chmod -R go-w "$release"

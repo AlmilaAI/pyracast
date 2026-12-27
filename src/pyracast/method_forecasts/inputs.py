@@ -10,6 +10,7 @@ from django.db.models.functions import Coalesce
 
 from pyracast.forecast_method.contract import (
     Member,
+    MemberRun,
     MeterHour,
     MethodInput,
     PlantFacts,
@@ -22,7 +23,7 @@ from pyracast.hosted_weather.points import (
     rounded_point,
 )
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
-from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
+from pyracast.incidents.capacity_in_service import facts_on_timeline, partial_outages
 from pyracast.incidents.capacity_timeline import CapacityPeriod, capacity_timeline
 from pyracast.incidents.evidence import (
     IncidentEvidence,
@@ -483,17 +484,30 @@ def _left_out(
     )
 
 
+@dataclass(frozen=True)
+class _PlantInService:
+    plant: PlantFacts
+    periods: tuple[CapacityPeriod, ...]
+    rows: tuple[Row, ...]
+    capacity_until: date | None
+
+
 def _plant_in_service(
     site: WeatherSite, outages: Iterable[IncidentEvidence], capacity_until: date = date.max
-) -> PlantFacts:
+) -> _PlantInService:
     if site.measurement_basis is None:
         raise ValueError("Forecast method requires a measurement basis.")
-    rows = begun_by(capacity_rows(site.capacity), capacity_until)
-    facts = dated_facts_in_service(
-        rows, partial_outages(outages), site.plant.timezone, site.measurement_basis
+    rows = capacity_rows(site.capacity)
+    installed = begun_by(rows, capacity_until)
+    timeline = capacity_timeline(installed, partial_outages(outages), site.plant.timezone)
+    plant = replace(
+        site.plant,
+        facts_by_date=facts_on_timeline(timeline, site.measurement_basis),
+        layouts_by_date=dated_layouts(installed),
     )
-    layouts = dated_layouts(rows)
-    return replace(site.plant, facts_by_date=facts, layouts_by_date=layouts)
+    return _PlantInService(
+        plant, timeline.periods, rows, capacity_until if installed != rows else None
+    )
 
 
 def history_refusal(
@@ -543,6 +557,157 @@ def _starts(meter: Iterable[Measurement]) -> set[datetime]:
     return {row.starts_at for row in meter}
 
 
+@dataclass(frozen=True)
+class _MeterHistory:
+    learnt: tuple[Measurement, ...]
+    unlearnt: frozenset[datetime]
+    dropped: int
+    pins: dict[str, object]
+
+
+def _meter_history(
+    site: WeatherSite,
+    work: SharedWork,
+    window: MeterWindow,
+    outages: tuple[IncidentEvidence, ...],
+    *,
+    snapshot_ids: list[int] | None,
+    meter_evidence_id_cutoff: int | None,
+    meter_withdrawal_ids: list[int] | None,
+    meter_policy: MeterHourPolicy,
+    measurement_selection_policy: str,
+    recorded_left_out: LeftOut | None,
+    stops_known_at: datetime | None,
+) -> _MeterHistory:
+    if snapshot_ids is None and meter_evidence_id_cutoff is None:
+        configurations, meter_evidence_id_cutoff = meter_configuration_snapshot(
+            site.facts.plant, window.cutoff
+        )
+    else:
+        configurations = meter_configurations_at(
+            site.facts.plant, window.cutoff, evidence_id_cutoff=meter_evidence_id_cutoff
+        )
+    if window.end <= window.start:
+        rows: Sequence[Measurement] = ()
+        dropped = 0
+        evidence = MeterEvidence()
+    else:
+        rows, dropped, evidence = work.select_meter(
+            configurations,
+            window,
+            measurement_basis=site.measurement_basis,
+            snapshot_ids=snapshot_ids,
+            evidence_id_cutoff=meter_evidence_id_cutoff,
+            meter_withdrawal_ids=meter_withdrawal_ids,
+            incident_revision_ids=sorted(row.revision_id for row in outages),
+            capacity=_effective_meter_capacity(
+                site.facts.plant_id,
+                window.cutoff,
+                outages,
+                site.capacity,
+                measurement_selection_policy,
+            ),
+            meter_policy=meter_policy,
+            policy=measurement_selection_policy,
+        )
+    left_out = (
+        _left_out(site, window, rows, stops_known_at or window.cutoff)
+        if recorded_left_out is None
+        else recorded_left_out
+    )
+    learnt = without_hours(rows, left_out.spans)
+    snapshot_pins = evidence.snapshot_ids or {
+        row.snapshot.pk for row in rows if row.snapshot is not None
+    }
+    pins: dict[str, object] = {
+        "meter_snapshot_ids": sorted(snapshot_pins),
+        "stood_hours": _encoded(left_out.stood),
+        "measurement_selection_policy": measurement_selection_policy,
+    }
+    if left_out.false_zeros:
+        pins["false_zeros"] = [
+            {"asked": _encoded((zeros.asked,))[0], "left_out": _encoded(zeros.left_out)}
+            for zeros in left_out.false_zeros
+        ]
+    if meter_evidence_id_cutoff is not None:
+        pins["meter_evidence_id_cutoff"] = meter_evidence_id_cutoff
+    if extra := evidence.unpublished_ids - snapshot_pins:
+        pins["pre_exclusion_snapshot_ids"] = sorted(extra)
+    write_withdrawals = (
+        bool(evidence.snapshot_ids) if snapshot_ids is None else meter_withdrawal_ids is not None
+    )
+    if write_withdrawals:
+        pins["meter_withdrawal_ids"] = sorted(evidence.withdrawal_ids)
+    if meter_policy != MeterHourPolicy.WHOLE_HOURS:
+        pins["meter_policy"] = meter_policy.value
+    unlearnt = frozenset(evidence.outage_hours | _starts(rows) - _starts(learnt))
+    return _MeterHistory(tuple(learnt), unlearnt, dropped, pins)
+
+
+@dataclass(frozen=True)
+class _TargetRuns:
+    runs: dict[str, dict[str, dict[str, object]]]
+    elevations: dict[str, dict[str, float]]
+    arrivals: dict[str, datetime]
+
+
+def _target_runs(
+    days: tuple[date, ...], chosen: Iterable[tuple[MemberRun, StoredWeather]]
+) -> _TargetRuns:
+    runs: dict[str, dict[str, dict[str, object]]] = {day.isoformat(): {} for day in days}
+    elevations: dict[str, dict[str, float]] = {day.isoformat(): {} for day in days}
+    arrivals: dict[str, datetime] = {}
+    for run, row in chosen:
+        name, day = run.member.value, run.day.isoformat()
+        arrivals[day] = max(arrivals.get(day, row.available_at), row.available_at)
+        runs[day][name] = {
+            "id": row.id,
+            "sha256": row.sha256,
+            "kind": row.kind,
+            "initialised_at": row.hours[0].start.isoformat(),
+        }
+        elevations[day][name] = row.elevation_m
+    return _TargetRuns(runs, elevations, arrivals)
+
+
+def _manifest(
+    inputs: MethodInput,
+    service: _PlantInService,
+    readings: _MeterHistory,
+    snapshot: Sequence[RunSummary],
+    revision_ids: list[int],
+    as_of: datetime,
+    errors: dict[str, str],
+    target_days: tuple[date, ...] | None,
+    meter_known_by: datetime | None,
+) -> dict[str, object]:
+    plant = inputs.plant
+    location: Site = plant.site
+    manifest: dict[str, object] = {
+        "as_of": as_of.isoformat(),
+        "site": {
+            "latitude": location.latitude,
+            "longitude": location.longitude,
+            "timezone": plant.timezone,
+        },
+        "history_sha256": history_digest(inputs.history),
+        "weather_ids": [row.id for row in snapshot],
+        "meter_sha256": meter_digest(inputs.meter),
+        **readings.pins,
+        "incident_revision_ids": revision_ids,
+        "facts_sha256": facts_digest(inputs.plant.facts_by_date),
+        "layout_sha256": layout_digest(canonical_layout_rows(service.rows)),
+        "provider_outcomes": errors,
+    }
+    if service.capacity_until is not None:
+        manifest["capacity_until"] = service.capacity_until.isoformat()
+    if target_days is not None:
+        manifest["target_days"] = [day.isoformat() for day in target_days]
+    if meter_known_by is not None:
+        manifest["meter_known_by"] = meter_known_by.isoformat()
+    return manifest
+
+
 def prepare(
     site: WeatherSite,
     as_of: datetime,
@@ -588,126 +753,54 @@ def prepare(
         if meter_incident_revision_ids is None
         else pinned_incidents(site.facts.plant_id, meter_incident_revision_ids)
     )
-    meter_revision_ids = sorted(row.revision_id for row in meter_outages_rows)
-    held_rows = capacity_rows(site.capacity)
-    last_capacity_day = max(days) if capacity_until is None else capacity_until
-    installed = begun_by(held_rows, last_capacity_day)
-    plant = _plant_in_service(site, outages, last_capacity_day)
-    if snapshot_ids is None and meter_evidence_id_cutoff is None:
-        configurations, meter_evidence_id_cutoff = meter_configuration_snapshot(
-            site.facts.plant, window.cutoff
-        )
-    else:
-        configurations = meter_configurations_at(
-            site.facts.plant, window.cutoff, evidence_id_cutoff=meter_evidence_id_cutoff
-        )
-    if window.end <= window.start:
-        rows: Sequence[Measurement] = ()
-        dropped = 0
-        evidence = MeterEvidence()
-    else:
-        rows, dropped, evidence = work.select_meter(
-            configurations,
-            window,
-            measurement_basis=site.measurement_basis,
-            snapshot_ids=snapshot_ids,
-            evidence_id_cutoff=meter_evidence_id_cutoff,
-            meter_withdrawal_ids=meter_withdrawal_ids,
-            incident_revision_ids=meter_revision_ids,
-            capacity=_effective_meter_capacity(
-                site.facts.plant_id,
-                window.cutoff,
-                meter_outages_rows,
-                site.capacity,
-                measurement_selection_policy,
-            ),
-            meter_policy=meter_policy,
-            policy=measurement_selection_policy,
-        )
-    left_out = (
-        _left_out(site, window, rows, stops_known_at or window.cutoff)
-        if recorded_left_out is None
-        else recorded_left_out
+    service = _plant_in_service(
+        site, outages, max(days) if capacity_until is None else capacity_until
     )
-    learnt = without_hours(rows, left_out.spans)
-    meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in learnt)
+    plant = service.plant
+    readings = _meter_history(
+        site,
+        work,
+        window,
+        meter_outages_rows,
+        snapshot_ids=snapshot_ids,
+        meter_evidence_id_cutoff=meter_evidence_id_cutoff,
+        meter_withdrawal_ids=meter_withdrawal_ids,
+        meter_policy=meter_policy,
+        measurement_selection_policy=measurement_selection_policy,
+        recorded_left_out=recorded_left_out,
+        stops_known_at=stops_known_at,
+    )
+    meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in readings.learnt)
     snapshot = work.visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
     chosen_ids = chosen_weather_ids(plant, slot, first, days, snapshot)
     weather = work.read_weather_rows(chosen_ids)
     inputs, chosen = assemble_with_weather(
         plant, slot, first, weather, meter, as_of=as_of, target_days=target_days
     )
-    runs: dict[str, dict[str, dict[str, object]]] = {
-        day.isoformat(): {} for day in inputs.target_days
-    }
-    elevations: dict[str, dict[str, float]] = {day.isoformat(): {} for day in inputs.target_days}
-    arrivals: dict[str, datetime] = {}
-    for run, row in chosen:
-        name, day = run.member.value, run.day.isoformat()
-        arrivals[day] = max(arrivals.get(day, row.available_at), row.available_at)
-        runs[day][name] = {
-            "id": row.id,
-            "sha256": row.sha256,
-            "kind": row.kind,
-            "initialised_at": row.hours[0].start.isoformat(),
-        }
-        elevations[day][name] = row.elevation_m
-    location: Site = plant.site
-    snapshot_pins = evidence.snapshot_ids or {
-        row.snapshot.pk for row in rows if row.snapshot is not None
-    }
-    manifest: dict[str, object] = {
-        "as_of": as_of.isoformat(),
-        "site": {
-            "latitude": location.latitude,
-            "longitude": location.longitude,
-            "timezone": plant.timezone,
-        },
-        "history_sha256": history_digest(inputs.history),
-        "weather_ids": [row.id for row in snapshot],
-        "meter_sha256": meter_digest(inputs.meter),
-        "meter_snapshot_ids": sorted(snapshot_pins),
-        "stood_hours": _encoded(left_out.stood),
-        "incident_revision_ids": revision_ids,
-        "facts_sha256": facts_digest(inputs.plant.facts_by_date),
-        "layout_sha256": layout_digest(canonical_layout_rows(held_rows)),
-        "measurement_selection_policy": measurement_selection_policy,
-        "provider_outcomes": errors,
-    }
-    if installed != held_rows:
-        manifest["capacity_until"] = last_capacity_day.isoformat()
-    if left_out.false_zeros:
-        manifest["false_zeros"] = [
-            {"asked": _encoded((zeros.asked,))[0], "left_out": _encoded(zeros.left_out)}
-            for zeros in left_out.false_zeros
-        ]
-    if meter_evidence_id_cutoff is not None:
-        manifest["meter_evidence_id_cutoff"] = meter_evidence_id_cutoff
-    if extra := evidence.unpublished_ids - snapshot_pins:
-        manifest["pre_exclusion_snapshot_ids"] = sorted(extra)
-    write_withdrawals = (
-        bool(evidence.snapshot_ids) if snapshot_ids is None else meter_withdrawal_ids is not None
+    target = _target_runs(days, chosen)
+    manifest = _manifest(
+        inputs,
+        service,
+        readings,
+        snapshot,
+        revision_ids,
+        as_of,
+        errors,
+        target_days,
+        meter_known_by,
     )
-    if write_withdrawals:
-        manifest["meter_withdrawal_ids"] = sorted(evidence.withdrawal_ids)
-    if meter_policy != MeterHourPolicy.WHOLE_HOURS:
-        manifest["meter_policy"] = meter_policy.value
-    if target_days is not None:
-        manifest["target_days"] = [day.isoformat() for day in target_days]
-    if meter_known_by is not None:
-        manifest["meter_known_by"] = meter_known_by.isoformat()
     return Prepared(
         inputs,
         manifest,
-        runs,
-        elevations,
-        dropped,
-        tuple(learnt),
-        capacity_timeline(installed, partial_outages(outages), site.plant.timezone).periods,
+        target.runs,
+        target.elevations,
+        readings.dropped,
+        readings.learnt,
+        service.periods,
         centre_runs,
         recorded,
-        frozenset(evidence.outage_hours | _starts(rows) - _starts(learnt)),
-        arrivals,
+        readings.unlearnt,
+        target.arrivals,
         _shared=shared,
     )
 

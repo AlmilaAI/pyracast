@@ -81,6 +81,7 @@ from .fetching import (
     aligned_checks,
 )
 from .inputs import (
+    Prepared,
     SharedWork,
     WeatherSite,
     history_refusal,
@@ -743,6 +744,24 @@ def _meter(lease: Lease, site: WeatherSite) -> Meter:
     )[pk]
 
 
+def _compute_group(
+    site: WeatherSite,
+    configuration: PlantConfiguration | None,
+    prepared: Prepared,
+    label: datetime,
+    elapsed: Callable[[], float],
+) -> list[MethodIssue]:
+    started = _compute_start(elapsed)
+    return issue.compute_rows(
+        site,
+        cast(PlantConfiguration, configuration),
+        prepared,
+        lambda: elapsed() - started,
+        retry_database_errors=is_refresh_slot(site.slot),
+        label=label,
+    )
+
+
 def _compute(
     lease: Lease,
     check: MorningCheck,
@@ -766,13 +785,8 @@ def _compute(
         target_days=days,
         shared=shared,
     )
-    started = _compute_start(elapsed)
-    rows = issue.compute_rows(
-        check.site,
-        cast(PlantConfiguration, lease.configuration),
-        prepared,
-        lambda: elapsed() - started,
-        label=attempt.label(lease.job.slot_at),
+    rows = _compute_group(
+        check.site, lease.configuration, prepared, attempt.label(lease.job.slot_at), elapsed
     )
     if all(row.status == MethodIssueStatus.METHOD_ERROR for row in rows):
         raise ComputationError
@@ -1277,18 +1291,8 @@ def _compute_refresh(
         _compute_start(elapsed)
         prepared = prepare(site, claim_now, {}, target_days=group, meter_known_by=claim_now)
         weather_ids.update(cast(list[int], prepared.manifest["weather_ids"]))
-        started = _compute_start(elapsed)
-
-        def group_elapsed(origin: float = started) -> float:
-            return elapsed() - origin
-
-        rows = issue.compute_rows(
-            site,
-            cast(PlantConfiguration, lease.configuration),
-            prepared,
-            group_elapsed,
-            retry_database_errors=True,
-            label=max(lease.job.slot_at, claim_now),
+        rows = _compute_group(
+            site, lease.configuration, prepared, max(lease.job.slot_at, claim_now), elapsed
         )
         if any(
             row.status == MethodIssueStatus.METHOD_ERROR or row.diagnostics.get(FAILED_VERSIONS)

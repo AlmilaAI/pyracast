@@ -72,10 +72,17 @@ def base_forecast(
     """`other_base` holds further weather models beside those of the record."""
     world, repaired = record.world, other_base or record.base
     index = world.days.index(day)
-    target = world.day_index == index
-    record_days = record.base.counted_days(index)
+    return forecast_from_base(
+        record, day, repaired.on(index), record.base.counted_days(index), record.meter_days(index)
+    )
+
+
+def forecast_from_base(
+    record: BaseRecord, day: date, base: BaseDay | None, record_days: int, meter_days: int
+) -> DayForecast:
+    world = record.world
+    target = world.day_index == world.days.index(day)
     lowest_cap_mw = float(world.cap_mw[target].min())
-    base = repaired.on(index)
     if base is None:
         fallback = issue_day(world, record.chains, day)
         diagnostics = BaseDiagnostics(
@@ -85,13 +92,12 @@ def base_forecast(
 
     hours = _hours(record, target, base)
     blend = base.blend_mw[world.daylight[target] & np.isfinite(base.blend_mw)]
-    read = np.isfinite(world.meter_mwh) & (world.day_index <= index - METER_LAG_DAYS)
     diagnostics = BaseDiagnostics(
         levels=base.levels,
         runs={member: world.runs.get((member, day)) for member in base.levels},
         blend_mwh=float(blend.sum()) if len(blend) else None,
         analog_history_hours=base.similar_hours,
-        meter_days=len(np.unique(world.day_index[read])),
+        meter_days=meter_days,
         record_days=record_days,
         recent_from=base.recent_from,
         lowest_cap_mw=lowest_cap_mw,
@@ -107,7 +113,7 @@ def base_forecast(
     )
 
 
-def _own_misses(
+def own_misses(
     record: BaseRecord, day: int, from_noon: FloatArray, past_mw: FloatArray
 ) -> tuple[FloatArray, FloatArray]:
     """Meter less the base as a share of AC over the last 14 and 60 days, per hour of the day."""
@@ -124,18 +130,18 @@ def _own_misses(
     return over(_RECENT_MISS_DAYS), over(PAST_DAYS)
 
 
-def plant_inputs(
+def day_inputs(
     record: BaseRecord,
     weather: Mapping[str, FloatArray],
     day: int,
     base_mw: FloatArray,
-    past_mw: FloatArray,
+    misses: tuple[FloatArray, FloatArray],
     clear_mw: FloatArray,
 ) -> dict[str, FloatArray]:
     world = record.world
     target = world.day_index == day
     cap_mw = world.cap_mw[target]
-    recent, long = _own_misses(record, day, weather["noon"], past_mw)
+    recent, long = misses
     tracking = mostly_tracking(record.layout_on(day).arrays)
     return {
         **{name: values[target] for name, values in weather.items()},

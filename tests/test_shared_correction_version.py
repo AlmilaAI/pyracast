@@ -31,7 +31,7 @@ from pyracast.shared_correction.level_fits import LevelFits
 from pyracast.shared_correction.repaired_base import _span
 from pyracast.shared_correction.version import (
     BaseDiagnostics,
-    _own_misses,
+    own_misses,
 )
 from tests.support.open_blend import base_output, with_layouts
 from tests.support.shared_correction import (
@@ -533,7 +533,7 @@ def test_own_misses_cover_fourteen_and_sixty_days_up_to_two_days_before() -> Non
         meter = np.zeros(len(world.starts))
         meter[(world.day_index == target - days_before) & (from_noon == 0)] = energy_mwh
         record.world = replace(world, meter_mwh=meter)
-        recent, long = _own_misses(record, target, from_noon, past_mw)
+        recent, long = own_misses(record, target, from_noon, past_mw)
         assert recent[7] == long[7] == recent[16] == long[16] == 0
         return float(recent[12]), float(long[12])
 

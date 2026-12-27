@@ -1,0 +1,432 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from importlib import import_module
+from pathlib import Path
+from threading import Barrier
+from unittest.mock import patch
+
+import pytest
+from django.apps import apps
+from django.conf import settings
+from django.core.management import CommandError, call_command
+from django.db import DatabaseError, connection, connections, transaction
+from django.test import Client
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
+
+from pyracast.epias import TIMEZONE
+from pyracast.error_cost import Direction, HourPrices
+from pyracast.market_rules import preview
+from pyracast.market_rules.models import MarketDecision, MarketRuleValue
+from pyracast.market_rules.publication import publish
+from pyracast.market_rules.register import Entry, history, on_day, record, revision, timeline
+from pyracast.metering.market_price_models import MarketPrice, SystemDirection
+from pyracast.platform_admin import market_rules as console
+from tests.support.api import expired_admin, verified_admin
+from tests.support.passkeys import PasskeyDevice
+from tests.support.step_up import with_proof
+
+pytestmark = pytest.mark.django_db
+SEED = Path("src/pyracast/market_rules/migrations/TR.json")
+KEY = "imbalance.lowPriceThreshold"
+DAY = date(2026, 11, 1)
+URL = "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf"
+
+
+@pytest.fixture(autouse=True)
+def rates() -> None:
+    if not revision():
+        import_module("pyracast.market_rules.migrations.0002_rates").seed(
+            apps, connection.schema_editor()
+        )
+
+
+def proposal(value: int) -> Entry:
+    return Entry(
+        MarketDecision(
+            first_day=DAY,
+            article="17",
+            gazette_url=URL,
+            title="Test",
+            is_final=True,
+            read_on=DAY,
+        ),
+        {KEY: Decimal(value)},
+    )
+
+
+def test_seed_and_daily_costs(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = timeline(history())
+    old = on_day(lines, date(2026, 10, 31))
+    new = on_day(lines, DAY)
+    assert old[KEY].values[KEY] == 150
+    assert new[KEY].values[KEY] == 100
+    assert new[KEY].decision.gazette_url == URL
+    future = on_day(lines, date(2027, 1, 1))
+    formula = future["imbalance.formula"]
+    assert not formula.decision.is_final
+    assert formula.values["imbalance.formula"] == "stepped"
+    assert future["imbalance.groupLimit"].values["imbalance.groupLimit"] == Decimal("0.049")
+    prices = HourPrices(Decimal(100), Decimal(100), Direction.SURPLUS)
+    monkeypatch.setattr(preview, "month_prices", lambda start, stop: [prices] * 720)
+    effect = preview.preview(old, new, "imbalance", date(2026, 12, 27))
+    assert effect
+    assert effect.changed == 720
+    assert effect.month == DAY
+    assert effect.before[1] == 412 * 720
+    assert effect.after[1] == 12 * 720
+    assert preview.example(new, prices, "kupst") == (Decimal(45), Decimal(45))
+    assert preview.example(on_day(lines, date(2025, 6, 1)), prices, "imbalance") == (
+        Decimal(6),
+        Decimal(6),
+    )
+    assert preview.preview(new, on_day(lines, date(2028, 1, 1)), "imbalance", DAY) is None
+
+
+def test_publication_is_private_atomic_and_recovers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "PYRACAST_MARKET_RULES_DIR", str(tmp_path))
+    file = tmp_path / "TR.json"
+    publish()
+    snapshot = json.loads(file.read_text())
+    assert snapshot["decisions"] == json.loads(SEED.read_text())["decisions"]
+    file.write_text("{")
+    publish()
+    assert json.loads(file.read_text()) == snapshot
+    for value in range(180):
+        assert record(proposal(value), revision())
+    with CaptureQueriesContext(connection) as queries:
+        publish()
+    assert len(queries) == 3
+    assert "recorded" not in file.read_text()
+    assert json.loads(file.read_text())["decisions"][-1]["values"][KEY] == ["179", "TL/MWh"]
+    stamp = file.stat().st_ino
+    with CaptureQueriesContext(connection) as queries:
+        publish()
+    assert len(queries) == 1
+    assert file.stat().st_ino == stamp
+
+
+def test_review_move_and_undo_preserve_source_and_reject_stale_forms() -> None:
+    path = reverse("admin:workspace_market_rules")
+    assert Client().get(path).status_code == 302
+    refused, _ = expired_admin()
+    assert refused.post(path, {}).status_code == 403
+    client, user = verified_admin()
+    assert client.get(path + "?add=imbalance").status_code == 200
+    assert client.get(path + "?history").status_code == 200
+    assert client.get(path).status_code == 200
+    first = revision()
+    code = "imbalance.groupLimit"
+    data = {
+        "group": "imbalance",
+        "revision": first,
+        "title": "Change",
+        "article": "17",
+        "first_day": str(DAY),
+        "gazette_url": URL,
+        "final": "yes",
+        code: "4,9",
+    }
+    for field, invalid in [
+        (code, "101"),
+        (code, "0,12345"),
+        (code, "NaN"),
+        ("gazette_url", "https://example.com"),
+    ]:
+        assert field in client.post(path, {**data, field: invalid}).context["form"].errors
+    ticket = client.post(path, data).context["ticket"]
+    assert revision() == first
+    other, _ = verified_admin()
+    assert other.post(path, {"ticket": ticket, "confirm": "yes"}).status_code == 400
+    assert client.post(path, {"ticket": ticket}).status_code == 400
+    save = {"ticket": ticket, "confirm": "yes"}
+    assert client.post(path, save).status_code == 403
+    key = PasskeyDevice().seed(user, "Console")
+    with_proof(client, user, "mfa", age=0, reauthenticated=True, type=key.type, id=key.pk)
+    assert client.post(path, save).status_code == 302
+    latest = revision()
+    assert latest != first
+    assert client.post(path, save).status_code == 302
+    assert revision() == latest
+    moved = client.post(path, {"revision": latest, "move": latest, "first_day": "2026-12-01"})
+    assert client.post(path, {**save, "ticket": moved.context["ticket"]}).status_code == 302
+    lines = timeline(history())
+    assert on_day(lines, DAY)[code].values[code] == Decimal("0.05")
+    assert on_day(lines, date(2026, 12, 1))[code].values[code] == Decimal("0.049")
+    for target in [revision(), latest]:
+        review = client.post(path, {"revision": revision(), "undo": target})
+        assert client.post(path, {**save, "ticket": review.context["ticket"]}).status_code == 302
+    assert on_day(timeline(history()), DAY)[code].decision.source_id == "groupLimit2026Decision"
+    assert MarketDecision.objects.filter(pk=latest).exists()
+
+
+def moved(entry: Entry, day: date | None) -> Entry:
+    """The entry on another first day; without a day, taken back."""
+    row = entry.decision
+    return Entry(
+        MarketDecision(
+            first_day=day or row.first_day,
+            title=row.title,
+            gazette_url=row.gazette_url,
+            article=row.article,
+            is_final=row.is_final,
+            read_on=row.read_on,
+            undoes=row,
+        ),
+        entry.values if day else {},
+    )
+
+
+def test_a_first_day_moved_twice_keeps_only_the_last_and_each_undo_goes_back_one_step() -> None:
+    february, march, april = date(2027, 2, 1), date(2027, 3, 1), date(2027, 4, 1)
+    first = proposal(120)
+    first.decision.first_day = february
+    second = moved(first, march)
+    third = moved(second, april)
+
+    def days() -> list[date]:
+        return [
+            entry.decision.first_day
+            for entry in timeline(history())[KEY]
+            if entry.values[KEY] == 120
+        ]
+
+    for entry, expected in (
+        (first, [february]),
+        (second, [march]),
+        (third, [april]),
+        (moved(third, None), [march]),
+        (moved(second, None), [february]),
+        (moved(first, None), []),
+    ):
+        assert record(entry, revision())
+        assert days() == expected
+    assert on_day(timeline(history()), april)[KEY].values[KEY] == 100
+
+
+def test_moving_shows_both_days_and_keeps_the_source() -> None:
+    path = reverse("admin:workspace_market_rules")
+    client, user = verified_admin()
+    key = PasskeyDevice().seed(user, "Console")
+    with_proof(client, user, "mfa", age=0, reauthenticated=True, type=key.type, id=key.pk)
+    seeded = next(e.decision for e in history() if e.decision.source_id == "groupLimit2027Decision")
+    move = {"move": seeded.pk, "revision": revision(), "first_day": "2027-03-01"}
+    review = client.post(path, move).context
+    code = "imbalance.groupLimit"
+    assert [
+        (day, [(change["before"], change["after"]) for change in changes])
+        for day, changes in review["days"]
+    ] == [(date(2027, 1, 1), [("%4.9", "%5")]), (date(2027, 3, 1), [("%4.9", "%4.9")])]
+    assert client.post(path, {"ticket": review["ticket"], "confirm": "yes"}).status_code == 302
+    row = on_day(timeline(history()), date(2027, 3, 1))[code].decision
+    assert (row.source_id, row.read_on, row.recorded_by) == (
+        seeded.source_id,
+        seeded.read_on,
+        user,
+    )
+    assert client.get(path + "?history").status_code == 200
+    review = client.post(path, {"undo": row.pk, "revision": revision()}).context
+    assert [day for day, _ in review["days"]] == [date(2027, 1, 1), date(2027, 3, 1)]
+
+
+def test_a_review_names_the_later_value_and_reopens_with_everything_typed() -> None:
+    path = reverse("admin:workspace_market_rules")
+    client, _ = verified_admin()
+    floor = "kupst.priceFloor"
+    data = {
+        "group": "kupst",
+        "revision": revision(),
+        "title": "Change",
+        "article": "17",
+        "first_day": "2026-12-29",
+        "gazette_url": URL,
+        "final": "no",
+        floor: "900",
+    }
+    review = client.post(path, data)
+    ((_, (change,)),) = review.context["days"]
+    assert change["later"].decision.first_day == date(2027, 1, 1)
+    assert "1 January 2027: 750 TL/MWh" in review.text
+    reopened = client.post(path, {"ticket": review.context["ticket"], "edit": "yes"})
+    form = reopened.context["form"]
+    assert not form.is_bound
+    assert {name: form[name].value() for name in (floor, "title", "final", "first_day")} == {
+        floor: "900",
+        "title": "Change",
+        "final": "no",
+        "first_day": "2026-12-29",
+    }
+    wrong = client.post(path, {**data, floor: "4.500"})
+    assert "data-error-summary" in wrong.text
+    assert "Write decimals with a comma" in wrong.text
+
+
+def test_an_end_never_falls_back_and_rows_cannot_change() -> None:
+    entry = proposal(1)
+    entry.values[KEY] = None
+    assert record(entry, revision())
+    assert KEY not in on_day(timeline(history()), DAY)
+    with pytest.raises(DatabaseError), transaction.atomic():
+        MarketRuleValue.objects.filter(decision=entry.decision).delete()
+    with pytest.raises(DatabaseError), transaction.atomic():
+        MarketDecision.objects.filter(pk=entry.decision.pk).update(title="Other")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_simultaneous_confirmation_only_appends_once() -> None:
+    latest = revision()
+    ready = Barrier(2, timeout=10)
+
+    def submit(value: int) -> bool:
+        try:
+            ready.wait()
+            return record(proposal(value), latest)
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(submit, [103, 104])) == [False, True]
+
+
+def test_launch_rebuilds_a_damaged_export_and_refuses_an_empty_register(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "PYRACAST_MARKET_RULES_DIR", "")
+    with pytest.raises(CommandError, match="PYRACAST_MARKET_RULES_DIR"):
+        call_command("publish_market_rules")
+    monkeypatch.setattr(settings, "PYRACAST_MARKET_RULES_DIR", str(tmp_path))
+    call_command("publish_market_rules")
+    path = reverse("admin:workspace_market_rules")
+    client, _ = verified_admin()
+    assert client.get(path).context["published"]
+    with patch.object(Path, "stat", side_effect=FileNotFoundError):
+        assert console._published(revision()) is None
+    file = tmp_path / "TR.json"
+    expected = file.read_bytes()
+    file.write_bytes(expected.replace(b'"0.06"', b'"0.09"'))
+    assert client.get(path).context["published"] is None
+    publish()
+    assert file.read_bytes() == expected
+    with (
+        patch("pyracast.market_rules.publication.history", return_value=[]),
+        pytest.raises(ValueError, match="Empty market register"),
+    ):
+        call_command("publish_market_rules")
+    assert file.read_bytes() == expected
+
+
+def test_confirmation_dates_ending_rules_and_limits() -> None:
+    path = reverse("admin:workspace_market_rules")
+    client, _ = verified_admin()
+    today = timezone.localdate()
+    first = revision()
+    data = {
+        "group": "imbalance",
+        "revision": first,
+        "title": "Test",
+        "article": "17",
+        "first_day": str(DAY),
+        "gazette_url": URL,
+        "final": "no",
+    }
+    for code, day, value in [
+        ("imbalance.formula", "2027-01-01", "stepped"),
+        ("imbalance.groupLimit", "2027-01-01", "4,9"),
+    ]:
+        form = client.get(path, {"add": "imbalance", "day": day, "code": code}).context["form"]
+        assert form.initial[code] == value
+        assert form.initial["article"]
+    for invalid in (
+        {"move": first, "undo": first},
+        {"move": "invalid"},
+        {"undo": first},
+        {"move": first, "first_day": "bad"},
+        {"move": first, "first_day": str(history()[0].decision.first_day)},
+        {"group": "invalid"},
+    ):
+        assert client.post(path, {**data, **invalid}).status_code == 400
+    assert client.post(path, data).context["form"].non_field_errors()
+    assert (
+        client.post(path, {**data, "market.priceFloor": "5000"}).context["form"].non_field_errors()
+    )
+    end = {**data, "end_" + KEY: "on"}
+    assert KEY in client.post(path, {**end, KEY: "300"}).context["form"].errors
+    assert client.post(path, end).context["ticket"]
+    item = proposal(0)
+    item.decision.first_day = today + timedelta(days=15)
+    item.values[KEY] = None
+    assert record(item, first)
+    assert any(a[3:] == (KEY, "end") for a in client.get(path).context["alerts"])
+    assert revision() == item.decision.pk
+
+
+def test_rejected_changes_do_not_overwrite_a_new_decision(monkeypatch: pytest.MonkeyPatch) -> None:
+    path = reverse("admin:workspace_market_rules")
+    client, user = verified_admin()
+    key = PasskeyDevice().seed(user, "Console")
+    with_proof(client, user, "mfa", age=0, reauthenticated=True, type=key.type, id=key.pk)
+    row = proposal(0)
+    row.decision.recorded_by = user
+    row.values.clear()
+    row.values["market.priceFloor"] = Decimal(4000)
+    assert record(row, revision())
+    latest = revision()
+    move = {"move": latest, "revision": latest, "first_day": "2026-01-01"}
+    assert client.post(path, move).status_code == 302
+    assert client.post(path, {"ticket": "broken"}).status_code == 302
+    undo = {"undo": latest, "revision": latest}
+    ticket = client.post(path, undo).context["ticket"]
+    monkeypatch.setattr(console, "record", lambda entry, expected: False)
+    assert client.post(path, {"ticket": ticket, "confirm": "yes"}).status_code == 302
+    monkeypatch.setattr(console, "has_live_support_visit", lambda user: True)
+    assert client.post(path, undo).status_code == 403
+    assert revision() == latest
+
+
+def test_effect_reads_the_latest_price_and_direction_of_every_hour() -> None:
+    start = datetime.combine(DAY, time(), TIMEZONE)
+    stop = DAY + timedelta(days=1)
+    hours = [start + timedelta(hours=i) for i in range(24)]
+
+    def price(series: str, hour: datetime, publication: int, value: int) -> MarketPrice:
+        return MarketPrice(
+            series=series,
+            starts_at=hour,
+            publication=publication,
+            price=Decimal(value),
+            first_seen_at=start,
+        )
+
+    def direction(hour: datetime, publication: int, value: str) -> SystemDirection:
+        return SystemDirection(
+            starts_at=hour, publication=publication, direction=value, first_seen_at=start
+        )
+
+    MarketPrice.objects.bulk_create(
+        price(series, hour, 1, 4500)
+        for hour in hours
+        for series in ("day_ahead", "system_marginal")
+    )
+    SystemDirection.objects.bulk_create(direction(hour, 1, "short") for hour in hours[:-1])
+    assert preview.month_prices(DAY, stop) == []
+    direction(hours[-1], 1, "short").save()
+    price("system_marginal", hours[1], 2, 4400).save()
+    direction(hours[2], 2, "surplus").save()
+    month = preview.month_prices(DAY, stop)
+    assert len(month) == 24
+    assert month[0] == HourPrices(Decimal(4500), Decimal(4500), Direction.SHORT)
+    assert month[1] == HourPrices(Decimal(4500), Decimal(4400), Direction.SHORT)
+    assert month[2] == HourPrices(Decimal(4500), Decimal(4500), Direction.SURPLUS)
+    rates = on_day(timeline(history()), DAY)
+    assert preview.example(rates, month[0], "imbalance")[0] == 1017
+    rates[KEY].values[KEY] = None
+    with pytest.raises(ValueError, match=KEY):
+        preview.example(rates, month[0], "imbalance")
+    rates["imbalance.formula"].values["imbalance.formula"] = "unknown"
+    with pytest.raises(ValueError, match="Unknown formula"):
+        preview.example(rates, month[0], "imbalance")
