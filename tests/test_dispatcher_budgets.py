@@ -76,7 +76,6 @@ from pyracast.method_forecasts.models import (
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.retrospective_throttle import (
     LIVE_WORK_LOOKAHEAD,
-    READINGS_JUDGED,
     live_work_open,
 )
 from pyracast.method_forecasts.weather_extension_discovery import discover_weather_extensions
@@ -1459,7 +1458,7 @@ def test_the_live_work_question_costs_no_more_with_400_readings_waiting(
     EpiasCollectionJob.objects.bulk_create(waiting[1:])
     assert statements() == alone
 
-    # Readings of days already known may be corrections; only the newest of them are judged.
+    # Any known day may have a correction, so a negative answer requires judging every reading.
     EpiasSnapshot.objects.bulk_create(_known_day(job, job.target_date, at) for job in waiting)
     judged: list[date] = []
 
@@ -1470,7 +1469,7 @@ def test_the_live_work_question_costs_no_more_with_400_readings_waiting(
         return {job.pk: ProjectionPriority(foreground=False, deadline=None) for job in jobs}
 
     assert not live_work_open(at, classify=classify)
-    assert judged == [job.target_date for job in waiting[:READINGS_JUDGED]]
+    assert judged == [job.target_date for job in waiting]
 
 
 def _awaited_check(period: MeterPeriod, at: datetime, **values: Any) -> MeterRequirement:
@@ -1483,6 +1482,35 @@ def _awaited_check(period: MeterPeriod, at: datetime, **values: Any) -> MeterReq
         available_at=at,
         **values,
     )
+
+
+@pytest.mark.django_db
+def test_the_live_work_question_finds_an_urgent_settlement_after_20_other_readings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    at = QUIET_AT
+    _, subscription = _subscribed_meter(monkeypatch, at, EpiasSourceKind.SETTLEMENT_INJECTION)
+    last = at.date() - 10 * DAY
+    earliest = last - 20 * DAY
+    periods = [
+        MeterPeriod.objects.create(
+            collection=subscription.collection, period_start=last - age * DAY, period_end=last
+        )
+        for age in range(21)
+    ]
+    seed_completed_meter_history([_awaited_check(period, at) for period in periods], now=at)
+    source = EpiasCollectionJob.objects.get(subscription=subscription, target_date=last)
+    _known_day(source, last, at).save()
+
+    def classify(
+        jobs: Sequence[EpiasCollectionJob], _now: datetime
+    ) -> dict[int, ProjectionPriority]:
+        return {
+            job.pk: ProjectionPriority(foreground=job.target_date == earliest, deadline=None)
+            for job in jobs
+        }
+
+    assert live_work_open(at, classify=classify)
 
 
 @pytest.mark.django_db
