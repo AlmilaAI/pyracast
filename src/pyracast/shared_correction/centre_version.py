@@ -2,17 +2,27 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import date
-from functools import cache, cached_property
+from datetime import date, datetime
+from functools import cache
 from types import MappingProxyType
 from typing import cast
 
 import numpy as np
 import numpy.typing as npt
 
-from pyracast.forecast_method.contract import BoolArray, DayForecast, FloatArray
+from pyracast.forecast_method.contract import (
+    BoolArray,
+    DayForecast,
+    FloatArray,
+    Member,
+    MemberRun,
+    MethodInput,
+    PlantFacts,
+    Site,
+    TimeArray,
+)
 
-from .base_record import BaseRecord
+from .base_record import BaseRecord, InverterAcInService
 from .centre_base import CentreBase
 from .centre_light import DAY_HOURS, CentreWeather
 from .correction_file import SharedCorrection, packaged_correction
@@ -20,8 +30,8 @@ from .day_net import DayNet, packaged_net
 from .hourly_inputs import WEATHER_MODELS
 from .last_days import LastDays
 from .old_readings import OldReadings
-from .repaired_base import RepairedBase, YearBase
-from .version import BaseDiagnostics, base_forecast, plant_inputs, with_misses
+from .repaired_base import BasePast, YearBase
+from .version import BaseDiagnostics, day_inputs, forecast_from_base, own_misses, with_misses
 
 type Hours = npt.NDArray[np.intp]
 
@@ -122,7 +132,7 @@ def centre_net(fit: Fit) -> DayNet:
 
 
 def _net_only_inputs(
-    record: BaseRecord, own: RepairedBase, centre: CentreWeather, day: int
+    record: BaseRecord, levels: Mapping[Member, float], centre: CentreWeather, day: int
 ) -> dict[str, FloatArray]:
     """Power and light of each weather model and the clouds, at the hours of the day."""
     world = record.world
@@ -130,14 +140,14 @@ def _net_only_inputs(
     count, cap_mw = int(target.sum()), world.cap_mw[target]
     out: dict[str, FloatArray] = {}
     for name, member in WEATHER_MODELS.items():
-        run, level = record.weather.get(member), own.level(member, day)
+        run, level = record.weather.get(member), levels.get(member)
         absent = np.full(count, np.nan)
         out[f"{name}_dni"] = absent if run is None else run.dni[target]
         out[f"{name}_dhi"] = absent if run is None else run.dhi[target]
         if run is None or level is None:
             out[f"{name}_power"] = absent
         else:
-            power = record.chains[member].power_mw[target] * level[day]
+            power = record.chains[member].power_mw[target] * level
             out[f"{name}_power"] = np.minimum(power, cap_mw[:, None]).mean(axis=1) / cap_mw
     clouds = centre.clouds.get(world.days[day], np.full((len(CLOUD_LAYERS), DAY_HOURS), np.nan))
     hours = record.utc_hours(day)
@@ -184,6 +194,51 @@ def _misses(
     return misses
 
 
+@dataclass(frozen=True)
+class DayMembers:
+    ordinary: tuple[Member, ...]
+    with_centres: tuple[Member, ...]
+
+
+@dataclass(frozen=True)
+class DayAtIssue:
+    """What an issue adds to the plant's past. The readings grow older from one issue to the next
+    although no row changes, so their age belongs here."""
+
+    slot: datetime
+    runs: tuple[MemberRun, ...]
+    centre: CentreWeather
+    old_readings: OldReadings | None
+    needs_a_run: bool = True
+
+
+@dataclass(frozen=True)
+class _BaseLevels:
+    ordinary: Mapping[Member, float]
+    with_centres: BasePast | None
+
+
+@dataclass(frozen=True)
+class DayPast:
+    day: date
+    site: Site
+    starts: TimeArray
+    version: CentreVersion
+    fit: Fit
+    members: DayMembers
+    meter_days: int
+    record_days: int
+    misses: tuple[FloatArray, FloatArray]
+    last_days: LastDays | None
+    latest: _BaseLevels
+    year: tuple[date, _BaseLevels] | None  # before that last reading
+
+    def levels_of_the_year(self, last_read: date) -> _BaseLevels | None:
+        if self.year is None or self.year[0] != last_read:
+            return None
+        return self.year[1]
+
+
 class _AskedDay:
     """What a version reads of a day, for any level of the weather models on it."""
 
@@ -194,6 +249,8 @@ class _AskedDay:
         record: BaseRecord,
         centre: CentreWeather,
         day: date,
+        *,
+        day_levels: Mapping[Member, float] | None = None,
     ) -> None:
         self._version = version
         self._fit = fit
@@ -201,54 +258,95 @@ class _AskedDay:
         self._centre = centre
         self._day = day
         self._index = record.world.days.index(day)
-        self.centres = CentreBase(record, centre, centre_net(fit).direct_share, self._index)
-
-    @cached_property
-    def _past_mw(self) -> FloatArray:
-        return self.centres.base.past_mw(self._index)
-
-    @cached_property
-    def _last_days(self) -> LastDays:
-        return LastDays.before(self._record, self._index, self._past_mw)
-
-    def forecast(self) -> DayForecast:
-        return self._corrected(self._record.base, self.centres.base)
-
-    def at_the_level_of_the_year(self, last_read: date) -> DayForecast:
-        until = self._record.world.days.index(last_read)
-        own, base = (
-            YearBase(held, self._index, until) for held in (self._record.base, self.centres.base)
+        self.centres = CentreBase(
+            record, centre, centre_net(fit).direct_share, self._index, day_levels=day_levels
         )
-        of_the_year = self._corrected(own, base)
+
+    @property
+    def members(self) -> DayMembers:
+        return DayMembers(
+            self._record.base.in_hand(self._index), self.centres.base.in_hand(self._index)
+        )
+
+    def require_run(self, levelled: tuple[Member, ...] | None = None) -> None:
+        if not self.centres.rests_on_a_run(levelled):
+            raise WithheldError("no_run_of_a_weather_centre")
+
+    def _levels(self, members: DayMembers, last_read: date | None = None) -> _BaseLevels:
+        own, combined = self._record.base, self.centres.base
+        if last_read is not None:
+            until = self._record.world.days.index(last_read)
+            own, combined = (YearBase(base, self._index, until) for base in (own, combined))
+        return _BaseLevels(
+            own.levels_for(self._index, tuple(Member)),
+            combined.prepare(self._index, members.with_centres),
+        )
+
+    def prepare(self, members: DayMembers, last_read: date | None = None) -> DayPast:
+        record, index = self._record, self._index
+        power = self.centres.base.past_mw(index)
+        return DayPast(
+            self._day,
+            record.site,
+            record.world.starts[record.world.day_index == index],
+            self._version,
+            self._fit,
+            members,
+            record.meter_days(index),
+            record.base.counted_for(index, members.ordinary),
+            own_misses(record, index, record.weather_inputs["noon"], power),
+            LastDays.before(record, index, power) if self._version.reads_last_days else None,
+            self._levels(members),
+            (last_read, self._levels(members, last_read)) if last_read is not None else None,
+        )
+
+    def forecast(
+        self, past: DayPast | None = None, old_readings: OldReadings | None = None
+    ) -> DayForecast:
+        past = past or self.prepare(self.members)
+        present = self._corrected(past, past.latest)
+        if old_readings is None:
+            return present
+        try:
+            of_the_year = self.at_the_level_of_the_year(old_readings.last_read, past)
+        except WithheldError:
+            return present
+        return leaning(present, of_the_year, old_readings.share)
+
+    def at_the_level_of_the_year(self, last_read: date, past: DayPast | None = None) -> DayForecast:
+        past = past or self.prepare(self.members)
+        levels = past.levels_of_the_year(last_read) or self._levels(past.members, last_read)
+        of_the_year = self._corrected(past, levels)
         if cast(BaseDiagnostics, of_the_year.diagnostics).is_above_level:
             raise WithheldError("above_level")
         return of_the_year
 
-    def _corrected(self, own: RepairedBase, with_centres: RepairedBase) -> DayForecast:
-        """`own` is the base of the four weather models alone."""
+    def _corrected(self, past: DayPast, levels: _BaseLevels) -> DayForecast:
         record, world, index = self._record, self._record.world, self._index
-        base = base_forecast(record, self._day, with_centres)
+        prepared = levels.with_centres
+        result = self.centres.base.apply(prepared, index) if prepared else None
+        base = forecast_from_base(record, self._day, result, past.record_days, past.meter_days)
         if base.status != "issued":
             raise WithheldError(base.status)
 
         target = world.day_index == index
         cap_mw = world.cap_mw[target]
         base_mw = np.array([hour.power_mw for hour in base.hours], np.float64)
+        own = {m: levels.ordinary[m] for m in past.members.ordinary if m in levels.ordinary}
+        clear = record.base.clear_at_levels(index, own)
         inputs = {
-            **plant_inputs(
-                record, record.weather_inputs, index, base_mw, self._past_mw, own.clear_mw(index)
-            ),
-            **_net_only_inputs(record, own, self._centre, index),
+            **day_inputs(record, record.weather_inputs, index, base_mw, past.misses, clear),
+            **_net_only_inputs(record, levels.ordinary, self._centre, index),
             "ens_spread": self.centres.spread[target],
         }
         light, hours = world.daylight[target], record.utc_hours(index)
         model, shares = CENTRE_MODEL, _HALF_TREES
-        if self._version.reads_last_days:
-            inputs |= self._last_days.inputs(hours, inputs["base"], inputs["clear"])
+        if past.last_days is not None:
+            inputs |= past.last_days.inputs(hours, inputs["base"], inputs["clear"])
             weathernext = self.centres.clear_share_of_weathernext[target]
             inputs["d_weathernext"] = weathernext - inputs["kb"]
             shares = _WITHOUT_LAST_DAYS
-            if self._last_days.fresh:
+            if past.last_days.fresh:
                 model, shares = LAST_DAYS_MODEL, _WITH_LAST_DAYS
         misses = _misses(self._fit, base_mw / cap_mw, inputs, hours, light, shares)
         named = replace(
@@ -271,6 +369,46 @@ def leaning(day: DayForecast, to: DayForecast, share: float) -> DayForecast:
     )
 
 
+def prepare_day_past(
+    version: str,
+    record: BaseRecord,
+    centre: CentreWeather,
+    day: date,
+    members: DayMembers,
+    *,
+    fit: Fit | None = None,
+    last_read: date | None = None,
+) -> DayPast:
+    """With the last reading, also at the level of the year before it."""
+    known = CENTRE_VERSIONS[version]
+    asked = _AskedDay(known, fit or known.fit_on(day), record, centre, day)
+    return asked.prepare(members, last_read)
+
+
+def apply_day(
+    past: DayPast,
+    at_issue: DayAtIssue,
+    plant: PlantFacts,
+    inverter_ac: tuple[InverterAcInService, ...] = (),
+) -> DayForecast:
+    inputs = MethodInput(plant, at_issue.slot, (past.day,), at_issue.runs, (), ())
+    record = BaseRecord(inputs, inverter_ac)
+    if record.site != past.site or not np.array_equal(record.world.starts, past.starts):
+        raise ValueError("Expected the same site and target hours")
+    asked = _AskedDay(
+        past.version, past.fit, record, at_issue.centre, past.day, day_levels=past.latest.ordinary
+    )
+    if asked.members != past.members:
+        raise WithheldError("different_weather_models")
+    combined, old = past.latest.with_centres, at_issue.old_readings
+    of_the_year = past.latest if old is None else past.levels_of_the_year(old.last_read)
+    if combined is None or of_the_year is None or of_the_year.with_centres is None:
+        raise WithheldError("full_record_required")
+    if at_issue.needs_a_run:
+        asked.require_run(tuple(combined.whole.levels))
+    return asked.forecast(past, old)
+
+
 def centre_forecast(
     version: str,
     record: BaseRecord,
@@ -287,13 +425,7 @@ def centre_forecast(
     the year, unless that one is withheld."""
     known = CENTRE_VERSIONS[version]
     asked = _AskedDay(known, fit or known.fit_on(day), record, centre, day)
-    if needs_a_run and not asked.centres.rests_on_a_run:
-        raise WithheldError("no_run_of_a_weather_centre")
-    present = asked.forecast()
-    if old_readings is None:
-        return present
-    try:
-        of_the_year = asked.at_the_level_of_the_year(old_readings.last_read)
-    except WithheldError:
-        return present
-    return leaning(present, of_the_year, old_readings.share)
+    if needs_a_run:
+        asked.require_run()
+    past = asked.prepare(asked.members, old_readings.last_read if old_readings else None)
+    return asked.forecast(past, old_readings)

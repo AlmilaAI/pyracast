@@ -1,4 +1,5 @@
 from bisect import bisect_left
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -307,6 +308,16 @@ def own_pending_outages(
     return {
         row["incident_id"]: OwnPendingOutage(row["latest"], row["latest_return"]) for row in rows
     }
+
+
+def outages_proposed_at(incident_ids: Sequence[int]) -> dict[int, datetime]:
+    """When a proposer entered each of these outages that an approval then recorded."""
+    return dict(
+        IncidentChange.objects.filter(
+            action=IncidentChangeAction.CREATE,
+            applied_revision__incident_id__in=incident_ids,
+        ).values_list("applied_revision__incident_id", "request__created_at")
+    )
 
 
 def outage_proposal(authority: Authority, plant: Plant) -> dict[str, Any]:

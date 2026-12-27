@@ -13,6 +13,7 @@ from pyracast.errors import DomainError, ErrorCode
 from pyracast.forecast_method.contract import DatedFacts
 from pyracast.incidents.capacity_timeline import (
     CapacityInServiceError,
+    CapacityTimeline,
     PartialOutage,
     capacity_timeline,
     in_force,
@@ -52,7 +53,10 @@ def dated_facts_in_service(
     measurement_basis: str,
 ) -> tuple[DatedFacts, ...]:
     """One method fact per change of panels in service or active method power cap."""
-    timeline = capacity_timeline(rows, outages, zone)
+    return facts_on_timeline(capacity_timeline(rows, outages, zone), measurement_basis)
+
+
+def facts_on_timeline(timeline: CapacityTimeline, measurement_basis: str) -> tuple[DatedFacts, ...]:
     return _first_of_each_run(
         DatedFacts(state.day, state.dc_mw, method_cap_mw(state.row, measurement_basis))
         for state in map(timeline.on, timeline.change_days())
