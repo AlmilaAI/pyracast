@@ -4380,10 +4380,6 @@ msgstr ""
 "deposu kaldı. Yeni hava verisi alıp almadıkları Ayarlar sayfasında yazar. "
 "Ödemeyi veya anahtarı hemen kontrol edin."
 
-#, python-format
-msgid "Past days are being loaded. Plants ready: %(ready)s of %(total)s."
-msgstr "Geçmiş günler yükleniyor. Hazır santral: %(ready)s / %(total)s."
-
 msgid "Past plans"
 msgstr "Geçmiş planlar"
 
@@ -6459,6 +6455,12 @@ msgstr "Ücretli dönem %(day)s günü bitiyor: yeni teklifi yazın"
 
 msgid "The passkey could not be confirmed. Try again."
 msgstr "Geçiş anahtarı doğrulanamadı. Tekrar deneyin."
+
+#, python-format
+msgid "The past days of %(count)s plant are still being calculated."
+msgid_plural "The past days of %(count)s plants are still being calculated."
+msgstr[0] "%(count)s santralin geçmiş günleri hâlâ hesaplanıyor."
+msgstr[1] "%(count)s santralin geçmiş günleri hâlâ hesaplanıyor."
 
 msgid "The per-point initial limit cannot exceed the monthly limit."
 msgstr "Nokta başına başlangıç sınırı, aylık sınırı aşamaz."
