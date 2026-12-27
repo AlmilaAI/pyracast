@@ -13,7 +13,7 @@ from math import isfinite
 from typing import Any, TextIO
 from zipfile import BadZipFile, ZipFile
 
-from openpyxl import load_workbook
+lazy from openpyxl import load_workbook
 
 from pyracast.background.child import LIMIT_EXIT, limit_child, program
 
