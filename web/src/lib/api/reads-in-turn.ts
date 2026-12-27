@@ -6,7 +6,8 @@ import { ApiError } from "./errors";
 import { apiRead, shownAnswer, useOwner, type Loaded } from "./query";
 
 const KEPT_MS = 5 * 60_000;
-// With a beat every 30 seconds this leaves a third of the 60 reads a minute to the person's other pages.
+// With the quickest beat, 30 seconds while plants are waited for, this leaves a third of the 60
+// reads a minute to the person's other pages.
 const MOST_IN_A_BEAT = 20;
 
 export type TurnRead<T> = Pick<

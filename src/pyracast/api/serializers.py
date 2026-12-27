@@ -114,6 +114,7 @@ class TenantOutput(serializers.ModelSerializer[Tenant]):
     pending_review_count = serializers.IntegerField(allow_null=True, read_only=True)
     unread_outcome_count = serializers.IntegerField(read_only=True)
     support_changed_at = serializers.DateTimeField(allow_null=True, read_only=True)
+    terms_to_accept = serializers.DateField(allow_null=True, read_only=True)
 
     class Meta:
         model = Tenant
@@ -124,6 +125,7 @@ class TenantOutput(serializers.ModelSerializer[Tenant]):
             "pending_review_count",
             "unread_outcome_count",
             "support_changed_at",
+            "terms_to_accept",
         )
         read_only_fields = fields
 

@@ -15,6 +15,7 @@ function tenant(id: number, name: string): Tenant {
         pending_review_count: 0,
         unread_outcome_count: 0,
         support_changed_at: null,
+        terms_to_accept: null,
     };
 }
 

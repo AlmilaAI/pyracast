@@ -3,6 +3,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useLayoutEffect } from "react";
 import { whenWritesChange, writesUnanswered } from "./api/writes";
 import { isReleaseReady } from "./release-update";
+import { samePlant } from "./routes";
 
 const entries = new Set<() => boolean>();
 // Set by the first question and never cleared: Next may have left a soft change suspended behind it.
@@ -91,7 +92,10 @@ export function useNavigate() {
                 else location.replace(href);
                 return false;
             }
-            router[mode](href);
+            // The pinned router takes up an address set through history without a request.
+            if (samePlant(window.location.pathname, href))
+                window.history[`${mode}State`](null, "", href);
+            else router[mode](href);
             return true;
         },
         [router],

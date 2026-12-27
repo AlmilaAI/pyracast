@@ -140,6 +140,7 @@ export const tenantRow = (
     pending_review_count: tenant.role === "admin" ? 0 : null,
     unread_outcome_count: 0,
     support_changed_at: null,
+    terms_to_accept: null,
     ...tenant,
     ...counts,
 });
@@ -366,17 +367,6 @@ function allauthSession(account: Account) {
         },
         meta: { is_authenticated: true },
     };
-}
-
-const TERMS_PATH = /\/api\/tenants\/\d+\/terms\/$/;
-const noNewTerms = () => answer("TermsNoticeOutput", { version: null });
-
-export async function mockTerms(page: Page) {
-    await page.route(TERMS_PATH, (route) =>
-        route.request().method() === "GET"
-            ? route.fulfill({ json: noNewTerms() })
-            : route.fallback(),
-    );
 }
 
 export async function mockApi(
@@ -713,8 +703,6 @@ export async function mockApi(
         else if (path.endsWith("/trash/regions/"))
             data = answer("PaginatedTrashedRegionOutputList", paged([]));
         else if (path === "/api/invitations/preview/") data = invitationPreview;
-        // Answered here and not by a second route: a test that mocks again under an open page would leave a gap.
-        else if (TERMS_PATH.test(path) && method === "GET") data = noNewTerms();
         else throw new Error(`Unmocked API: ${method} ${path}`);
         await route.fulfill({
             status: path.startsWith("/api/auth/")

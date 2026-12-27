@@ -17,7 +17,7 @@ function forecastRead(page: Page, id?: string | null) {
 // Advances exactly one poll period and waits for the answer of that single poll.
 async function pollOnce(page: Page) {
     const polled = forecastRead(page);
-    await page.clock.runFor(30_000);
+    await page.clock.runFor(120_000);
     return polled;
 }
 

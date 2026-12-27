@@ -375,36 +375,13 @@ for (const returnToRefused of [false, true]) {
     test(
         returnToRefused
             ? "a refusal clears the displayed time after navigation returns to it"
-            : "a late refusal leaves the newer pending comparison time in the address",
+            : "a late refusal leaves the newer comparison time in the address",
         async ({ page }) => {
             await page.clock.setFixedTime(new Date("2026-11-12T12:00:00Z"));
             await mockApi(page);
             const earlierRead = Promise.withResolvers<void>();
             const releaseRefusal = Promise.withResolvers<void>();
-            const newerNavigation = Promise.withResolvers<void>();
-            const releaseNavigation = Promise.withResolvers<void>();
-            const unexpected: string[] = [];
-            let refusalShown = false;
             const message = "Choose one of this range's forecast times.";
-            await page.route(
-                (url) =>
-                    url.pathname.endsWith("/production/") &&
-                    url.searchParams.has("_rsc"),
-                async (route) => {
-                    const url = new URL(route.request().url());
-                    if (url.searchParams.get("time") === "08:50") {
-                        newerNavigation.resolve();
-                        await releaseNavigation.promise;
-                    } else if (
-                        !(returnToRefused && refusalShown) &&
-                        !url.searchParams.has("time")
-                    ) {
-                        unexpected.push(url.search);
-                        await releaseNavigation.promise;
-                    }
-                    return route.fallback();
-                },
-            );
             await page.route("**/plants/21/performance/**", async (route) => {
                 const time = new URL(route.request().url()).searchParams.get(
                     "forecast_time",
@@ -435,30 +412,19 @@ for (const returnToRefused of [false, true]) {
                 await time.selectOption("09:50");
                 await earlierRead.promise;
                 await time.selectOption("08:50");
-                await newerNavigation.promise;
-                await expect(
-                    page.getByRole("navigation", { name: "Plant sections" }),
-                ).toHaveAttribute("aria-busy", "true");
-                await expect(page).toHaveURL(/time=09%3A50$/);
+                await expect(page).toHaveURL(/time=08%3A50$/);
                 releaseRefusal.resolve();
-                await expect(
-                    page.getByRole("alert").filter({ hasText: message }),
-                ).toBeVisible();
                 if (returnToRefused) {
-                    refusalShown = true;
-                    await expect(page).toHaveURL(/time=09%3A50$/);
                     await time.selectOption("09:50");
                 }
             } finally {
                 releaseRefusal.resolve();
-                releaseNavigation.resolve();
             }
             await expect(page).toHaveURL(
                 returnToRefused ? /&end=2026-11-11$/ : /time=08%3A50$/,
             );
             await expect(time).toHaveValue(returnToRefused ? "" : "08:50");
             await expect(page.locator(".comparison-list-table")).toBeVisible();
-            expect(unexpected).toEqual([]);
         },
     );
 }

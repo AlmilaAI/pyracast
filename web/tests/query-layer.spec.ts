@@ -76,7 +76,7 @@ test("a failing second forecast poll keeps the chart on screen", async ({
     await openPlant(page);
     await expectChart(page);
     fail = true;
-    await page.clock.runFor(30_000);
+    await page.clock.runFor(120_000);
     await expect(
         page.locator("main").getByRole("alert").filter({
             hasText: "Could not refresh",

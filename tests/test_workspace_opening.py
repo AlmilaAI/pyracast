@@ -165,6 +165,7 @@ def test_signed_in_customer_opens_another_workspace() -> None:
         "pending_review_count": 0,
         "unread_outcome_count": 0,
         "support_changed_at": None,
+        "terms_to_accept": None,
     }
     assert second.is_internal is False
     assert second.designation_revision == 1

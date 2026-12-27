@@ -269,7 +269,7 @@ for (const [language, width] of [
 }
 
 browserTest(
-    "a day button pressed while another day is still loading wins",
+    "a day button pressed while another day's forecast is still loading wins",
     async ({ page }) => {
         await page.clock.setFixedTime(new Date("2026-11-10T22:30:00Z"));
         await mockPublishedForecast(page, "en");
@@ -277,8 +277,8 @@ browserTest(
         const release = Promise.withResolvers<void>();
         await page.route(
             (url) =>
-                url.searchParams.get("date") === "2026-11-10" &&
-                url.searchParams.has("_rsc"),
+                url.pathname.endsWith("/forecast/") &&
+                url.searchParams.get("date") === "2026-11-10",
             async (route) => {
                 requested.resolve();
                 await release.promise;
@@ -292,8 +292,6 @@ browserTest(
         try {
             await yesterday.click();
             await requested.promise;
-            // The figures on screen are still tomorrow's.
-            await expect(tomorrow).toHaveAttribute("aria-pressed", "true");
             await tomorrow.click();
         } finally {
             release.resolve();
