@@ -20,7 +20,7 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 @pytest.mark.parametrize("denied", [False, True], ids=["locked", "revoked"])
 def test_an_unavailable_past_costs_no_attempt_or_day(
-    morning: Morning, application_role: None, *, denied: bool
+    morning: Morning, application_role: None, caplog: pytest.LogCaptureFixture, *, denied: bool
 ) -> None:
     morning.hold_previous()
     morning_version(morning)
@@ -28,6 +28,8 @@ def test_an_unavailable_past_costs_no_attempt_or_day(
     kept_past.approve(morning.plant.pk)
     with (revoked if denied else locked)(KeptPast._meta.db_table):
         morning.cycle(REFERENCE + TICK)
+    expected = "denied" if denied else "locked"
+    assert any(f"state={expected}" in message for message in caplog.messages)
     job = morning.job()
     assert (job.status, job.attempts) == ("succeeded", 0)
     assert list(morning.rows().values_list("status", flat=True)) == ["issued"] * 3

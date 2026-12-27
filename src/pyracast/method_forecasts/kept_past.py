@@ -48,6 +48,13 @@ PAST_DIFFERENCE = "past_difference"
 _SAMPLES = tuple(f"past_sample_{i}" for i in range(5))
 
 
+def _reason(error: Exception) -> str:
+    state = str(getattr(error.__cause__, "sqlstate", ""))
+    return {"55P03": "locked", "42501": "denied", "42P01": "missing_table", "57014": "timeout"}.get(
+        state, type(error).__name__
+    )
+
+
 def enabled() -> bool:
     return bool(BUILD) and settings.PYRACAST_KEPT_PAST != "off"
 
@@ -297,15 +304,21 @@ class Candidate:
     def current(self) -> bool:
         with storage():
             if self.fingerprint != self.source.fingerprint():
+                self.reason = "inputs"
                 return False
             if self.used is None or not approved():
+                self.reason = "not_approved"
                 return False
             current = self.rows().filter(pk=self.used.pk, prepared_at=self.ready).first()
-            return (
-                current is not None
-                and current.body == self.used.body
-                and _key(current, self.tenant) == _key(self.used, self.tenant)
-            )
+            if current is None:
+                self.reason = "missing"
+                return False
+            if current.body != self.used.body or _key(current, self.tenant) != _key(
+                self.used, self.tenant
+            ):
+                self.reason = "replaced"
+                return False
+            return True
 
 
 class PastChangedError(Exception):
@@ -352,7 +365,7 @@ class Trial:
             self.candidates.update(group)
         except Exception as error:
             for day in prepared.inputs.target_days:
-                self._miss(site, day, type(error).__name__)
+                self._miss(site, day, _reason(error))
             return prepared
         return replace(prepared, days=work)
 
@@ -370,7 +383,7 @@ class Trial:
             try:
                 self._keep(candidate, prepared, past, work.full[day], seconds)
             except Exception as error:
-                self._miss(candidate.source.site, day, type(error).__name__)
+                self._miss(candidate.source.site, day, _reason(error))
 
     def _keep(
         self,
@@ -412,12 +425,12 @@ class Trial:
         for candidate in self.candidates.values():
             if candidate.used is None:
                 continue
-            reason = "inputs_row_or_approval"
             try:
                 if candidate.current():
                     continue
+                reason = candidate.reason
             except Exception as error:
-                reason = type(error).__name__
+                reason = _reason(error)
             valid = False
             slot = candidate.source.site.slot
             logger.warning(
