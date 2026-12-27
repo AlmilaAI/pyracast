@@ -79,6 +79,7 @@ def facts(run_changes: dict[str, Any] | None = None, **changes: Any) -> dict[str
         "on_main": True,
         "changed_since": [],
         "deployed": None,
+        "tree": TREE,
         "repository": REPOSITORY,
         "workflow_id": WORKFLOW,
         "run": {
@@ -198,7 +199,7 @@ def test_only_a_single_passing_ci_result_job_authorizes(jobs: list[dict[str, str
 
 
 def images(attempt: int, artifact: int = 91, **changes: Any) -> dict[str, Any]:
-    name = f"release-images-{MAIN}-{attempt}"
+    name = f"release-images-{TREE}-{attempt}"
     uploaded = IMAGE_BUILDS[attempt][1] if attempt in IMAGE_BUILDS else None
     return {
         "id": artifact,
@@ -322,31 +323,6 @@ def test_a_whole_run_whose_image_binding_lacks_a_time_is_refused_and_says_why(
     assert summary.startswith("Refused: The image artifact of attempt")
 
 
-def test_a_release_rerun_after_its_cleanup_finds_no_earlier_build_to_deploy() -> None:
-    artifacts = [images(1, 90), images(2, 91), {**images(1, 89), "name": "coverage-1"}]
-    released = decide(facts(artifacts=artifacts))
-    assert isinstance(released, Authorized)
-
-    removed = release_authorization.cleanup_order(artifacts, released.sha, released.ci_run_attempt)
-    remaining = [artifact for artifact in artifacts if artifact["id"] not in removed]
-
-    with pytest.raises(RefusedError, match="Run CI again"):
-        decide(facts(artifacts=remaining))
-    assert remaining == [artifacts[2]]
-
-
-def test_the_cleanup_keeps_later_attempts_and_other_commits_and_removes_the_selected_last() -> None:
-    artifacts = [
-        images(2, 91),
-        images(3, 93),
-        images(1, 90),
-        images(1, 88, expired=True),
-        {**images(1, 87), "name": f"release-images-{OLDER}-1"},
-    ]
-
-    assert release_authorization.cleanup_order(artifacts, MAIN, 2) == [90, 91]
-
-
 @pytest.mark.parametrize(
     "artifacts",
     [
@@ -362,10 +338,11 @@ def test_the_cleanup_keeps_later_attempts_and_other_commits_and_removes_the_sele
         [images(2), images(2, 93)],
         [images(3)],
         [{**images(2), "name": f"release-images-{OLDER}-2"}],
-        [{**images(2), "name": f"release-images-{MAIN}-0"}],
+        [{**images(2), "name": f"release-images-{MAIN}-2"}],
+        [{**images(2), "name": f"release-images-{TREE}-0"}],
     ],
 )
-def test_the_newest_image_build_must_be_one_unexpired_artifact_of_the_commit(
+def test_the_newest_image_build_must_be_one_unexpired_artifact_of_the_tree(
     artifacts: list[dict[str, Any]],
 ) -> None:
     with pytest.raises(RefusedError, match="unexpired image artifact"):
@@ -430,12 +407,6 @@ PULL_JOBS_STARTED = "2026-11-21T04:01:00Z"
 PULL_JOBS_ENDED = "2026-11-21T04:20:00Z"
 PART = "(part ${{ matrix.part }})"
 SHIPPED_SKIPPED = f"Shipped web tests {PART}"
-REUSED_SUITES = (
-    *SUITES,
-    f"Python tests {PART}",
-    f"Web tests {PART}",
-    f"Browser scenarios {PART}",
-)
 
 
 def pull_artifact(artifact: int, name: str, **changes: Any) -> dict[str, Any]:
@@ -444,9 +415,8 @@ def pull_artifact(artifact: int, name: str, **changes: Any) -> dict[str, Any]:
 
 
 def pull_jobs(**conclusions: str) -> list[dict[str, Any]]:
-    names = dict.fromkeys(PROVING_JOBS, "success") | dict.fromkeys(
-        (MERGE_PROOF, SHIPPED_SKIPPED), "skipped"
-    )
+    names = dict.fromkeys((*PROVING_JOBS, "Shipped web tests (part 1)"), "success")
+    names[MERGE_PROOF] = "skipped"
     return [
         {
             "name": name,
@@ -465,7 +435,7 @@ def pull_run(
     **changes: Any,
 ) -> dict[str, Any]:
     reports = [
-        pull_artifact(51, f"ci-tree-{TREE}"),
+        pull_artifact(51, f"release-images-{TREE}-1"),
         pull_artifact(53, "web-coverage"),
     ]
     return {
@@ -900,7 +870,7 @@ UNUSABLE_QUEUE_IMAGES = [
     pytest.param(
         [QUEUE_IMAGES | {"name": f"release-images-{OTHER}-1"}],
         "Run CI again",
-        id="named for another commit",
+        id="built from another tree",
     ),
     pytest.param(
         [QUEUE_IMAGES | {"created_at": "2026-11-21T04:51:00Z"}],
@@ -1073,6 +1043,8 @@ def run_main(
     tmp_path: Path, value: dict[str, Any], root: Path, workflow: str | None = None
 ) -> tuple[int, dict[str, str], str]:
     path = tmp_path / "release-facts.json"
+    tree = release_authorization.commit_tree(root, value["release_sha"]) or TREE
+    value = json.loads(json.dumps(value).replace(TREE, tree))
     path.write_text(json.dumps(value), encoding="utf-8")
     proof = write_proof(tmp_path, value.get("proof"))
     event = {"GITHUB_WORKFLOW_SHA": workflow or git(root, "rev-parse", "HEAD")}
@@ -1207,17 +1179,21 @@ def test_landed_paths_are_absent_when_git_cannot_read_them(
     assert landed_paths(repository, base, head) is None
 
 
-def landing_facts(sha: str) -> dict[str, Any]:
-    built = QUEUE_IMAGES | {"name": f"release-images-{sha}-1", "head_sha": sha}
+def landing_facts(sha: str, tree: str) -> dict[str, Any]:
+    built = QUEUE_IMAGES | {"name": f"release-images-{tree}-1", "head_sha": sha}
     report = QUEUE_IMAGES | {"id": 63, "name": "web-coverage", "head_sha": sha}
     run = queue_run(head_sha=sha) | {"artifacts": [built, report]}
     return queue_facts(sha=sha, runs=[run])
 
 
+def tree_of(repository: Path, sha: str) -> str:
+    return git(repository, "rev-parse", f"{sha}^{{tree}}")
+
+
 def landing_from(repository: Path) -> tuple[str, dict[str, Any]]:
     commit(repository, "src/a.py")
     head = commit(repository, "src/b.py", date=STARTED)
-    return head, landing_facts(head)
+    return head, landing_facts(head, tree_of(repository, head))
 
 
 def released_from(repository: Path) -> dict[str, Any]:
@@ -1245,7 +1221,7 @@ def test_main_releases_a_run_whose_skipped_suites_its_merge_queue_run_passed(
     }
     assert summary == (
         f"Authorized main commit {value['release_sha']} with image artifact 61 of CI run 6001, "
-        "the merge queue run that passed the jobs main skipped on this commit.\n"
+        "which passed the jobs main skipped on the same tree.\n"
     )
 
 
@@ -1276,7 +1252,7 @@ def test_the_first_job_of_a_push_proves_a_commit_its_merge_queue_run_passed(
     assert (status, outputs) == (0, {"proven": "true"})
     assert summary == (
         "Merge queue run 6001 passed every job on this commit; none of them runs again. "
-        "Release deploys image artifact 61 of that run.\n"
+        "Release deploys image artifact 61 of CI run 6001.\n"
     )
 
 
@@ -1301,7 +1277,7 @@ def test_the_first_job_of_a_push_runs_every_job_when_no_image_can_be_reused(
     )
 
     assert (status, outputs) == (0, {"proven": "false"})
-    assert summary.startswith("Every job runs: Merge queue run 6001 left no images to release: ")
+    assert summary.startswith("Every job runs: CI run 6001 left no images to release: ")
     assert reason in summary
 
 
@@ -1416,7 +1392,7 @@ def unfinished(
     return {"name": f"Release of CI run 71 attempt 1 at {sha}", "jobs": jobs}
 
 
-GOES_ON = (0, {"current": "true", "deployments": "read"}, "")
+GOES_ON = (0, {"current": "true"}, "")
 
 
 class Main:
@@ -1617,7 +1593,7 @@ def test_unreadable_deployments_leave_the_decision_to_the_host(main: Main) -> No
     main.deployments = [{"sha": older}, {"sha": main.land()}]
 
     assert main.authorize(older)[1]["authorized"] == "true"
-    assert main.decide_again(older) == (0, {"current": "true", "deployments": "unknown"}, "")
+    assert main.decide_again(older) == GOES_ON
 
 
 def test_a_deployed_commit_that_git_does_not_know_does_not_supersede(main: Main) -> None:
@@ -1641,11 +1617,7 @@ def test_a_deployed_commit_that_git_does_not_know_does_not_supersede(main: Main)
 def test_the_serialized_deploy_goes_on_without_a_successful_release_of_the_commit(
     tmp_path: Path, records: object
 ) -> None:
-    assert current_after(tmp_path, records) == (
-        0,
-        {"current": "true", "deployments": "read"},
-        "",
-    )
+    assert current_after(tmp_path, records) == GOES_ON
 
 
 @pytest.mark.parametrize(
@@ -1656,25 +1628,20 @@ def test_the_serialized_deploy_goes_on_without_a_successful_release_of_the_commi
         [deployment(statuses=[{"state": "success"}])],
     ],
 )
-def test_the_serialized_deploy_goes_on_and_says_the_deployments_are_unknown_when_unreadable(
+def test_the_serialized_deploy_goes_on_when_the_deployments_are_unreadable(
     tmp_path: Path, records: object
 ) -> None:
-    assert current_after(tmp_path, records) == (
-        0,
-        {"current": "true", "deployments": "unknown"},
-        "",
-    )
+    assert current_after(tmp_path, records) == GOES_ON
 
 
 def test_the_serialized_deploy_goes_on_when_the_deployment_lookup_wrote_nothing(
     tmp_path: Path,
 ) -> None:
-    unknown = (0, {"current": "true", "deployments": "unknown"}, "")
     write_json(tmp_path / UNFINISHED, [])
 
-    assert decide_again(tmp_path) == unknown
+    assert decide_again(tmp_path) == GOES_ON
     (tmp_path / DEPLOYMENTS).write_text("{", encoding="utf-8")
-    assert decide_again(tmp_path) == unknown
+    assert decide_again(tmp_path) == GOES_ON
 
 
 @pytest.mark.parametrize("lookup", ["", "unknown", "True"])
@@ -1787,9 +1754,11 @@ def test_a_run_attempt_without_the_starts_of_its_earlier_attempts_is_refused_at_
 
 
 def reused_jobs(**conclusions: str) -> list[dict[str, Any]]:
-    names = dict.fromkeys(REUSED_SUITES, "skipped") | {MERGE_PROOF: "success"} | conclusions
-    others = [job for job in queue_jobs() if job["name"] not in names]
-    return [*others, *(queue_job(name, conclusion) for name, conclusion in names.items())]
+    names = dict.fromkeys(PROVING_JOBS, "skipped") | {
+        MERGE_PROOF: "success",
+        "CI result": "success",
+    }
+    return [queue_job(name, conclusion) for name, conclusion in (names | conclusions).items()]
 
 
 def reuse_record(run_id: int = 5001, **changes: Any) -> dict[str, Any]:
@@ -1797,7 +1766,7 @@ def reuse_record(run_id: int = 5001, **changes: Any) -> dict[str, Any]:
 
 
 def reusing_queue_run(pull: dict[str, Any], *records: dict[str, Any]) -> dict[str, Any]:
-    artifacts = [QUEUE_IMAGES, *(records or (reuse_record(),))]
+    artifacts = [*(records or (reuse_record(),))]
     return queue_run(jobs=reused_jobs()) | {"pull_request": pull, "artifacts": artifacts}
 
 
@@ -1806,24 +1775,25 @@ UNTESTED = f"No CI run of pull request #{PULL_REQUEST} tested its head"
 FOREIGN = f"#{PULL_REQUEST} is not a pull request of this repository into main"
 FAILED = f"{RUN} did not pass every job"
 OTHER_TREE = f"{RUN} tested another tree"
-NO_MARKER = f"Expected one live ci-tree-{TREE} artifact from CI result"
+NO_IMAGES = f"{RUN} left no images to release: "
 LATER = "2026-11-21T04:30:01Z"
 
 
-def tree_marker(**changes: Any) -> list[dict[str, Any]]:
-    return [pull_artifact(51, f"ci-tree-{TREE}") | changes, *pull_run()["artifacts"][1:]]
+def pull_images(**changes: Any) -> list[dict[str, Any]]:
+    return [pull_run()["artifacts"][0] | changes, *pull_run()["artifacts"][1:]]
 
 
 def pull_jobs_without(name: str) -> list[dict[str, Any]]:
     return [job for job in pull_jobs() if job["name"] != name]
 
 
-MARKER_FORGERIES: dict[str, dict[str, Any]] = {
+UNUSABLE_PULL_IMAGES: dict[str, dict[str, Any]] = {
     "that expired": {"expired": True},
     "of unknown expiry": {"expired": None},
     "of another head": {"head_sha": OTHER},
-    "uploaded before the result job": {"created_at": PULL_RUN_CREATED},
-    "uploaded after the result job": {"created_at": "2026-11-21T04:20:01Z"},
+    "of a later attempt": {"name": f"release-images-{TREE}-2"},
+    "uploaded before the image job": {"created_at": PULL_RUN_CREATED},
+    "uploaded after the image job": {"created_at": "2026-11-21T04:20:01Z"},
 }
 ATTACKS = {
     "a fork's run": (queued_pull(pull_run(head_repository=FORK)), UNTESTED),
@@ -1881,6 +1851,10 @@ ATTACKS = {
         f"{name} missing": (queued_pull(pull_run(jobs=pull_jobs_without(name))), FAILED)
         for name in PROVING_JOBS
     },
+    "shipped web tests skipped": (
+        queued_pull(pull_run(jobs=pull_jobs(**{SHIPPED_SKIPPED: "skipped"}))),
+        FAILED,
+    ),
     "a skipped part": (
         queued_pull(pull_run(jobs=pull_jobs(**{f"Python tests {PART}": "skipped"}))),
         FAILED,
@@ -1899,21 +1873,23 @@ ATTACKS = {
         f"{RUN} was created more than 12 hours before the run that reuses it",
     ),
     "another tree": (
-        queued_pull(pull_run(artifacts=tree_marker(name=f"ci-tree-{OTHER}"))),
+        queued_pull(pull_run(artifacts=pull_images(name=f"release-images-{OTHER}-1"))),
         OTHER_TREE,
     ),
-    "no tree marker": (queued_pull(pull_run(artifacts=tree_marker()[1:])), OTHER_TREE),
-    "a second tree marker": (
-        queued_pull(pull_run(artifacts=[*tree_marker(), pull_artifact(54, f"ci-tree-{OTHER}")])),
+    "images of two trees": (
+        queued_pull(
+            pull_run(artifacts=[*pull_images(), pull_artifact(54, f"release-images-{OTHER}-1")])
+        ),
         OTHER_TREE,
     ),
-    "a doubled tree marker": (
-        queued_pull(pull_run(artifacts=[*tree_marker(), *tree_marker()[:1]])),
-        OTHER_TREE,
+    "no images": (queued_pull(pull_run(artifacts=pull_images()[1:])), NO_IMAGES),
+    "doubled images": (
+        queued_pull(pull_run(artifacts=[*pull_images(), *pull_images()[:1]])),
+        NO_IMAGES,
     ),
     **{
-        f"a tree marker {name}": (queued_pull(pull_run(artifacts=tree_marker(**change))), NO_MARKER)
-        for name, change in MARKER_FORGERIES.items()
+        f"images {name}": (queued_pull(pull_run(artifacts=pull_images(**change))), NO_IMAGES)
+        for name, change in UNUSABLE_PULL_IMAGES.items()
     },
 }
 every_attack = pytest.mark.parametrize(("pull", "reason"), ATTACKS.values(), ids=ATTACKS.keys())
@@ -1934,20 +1910,22 @@ def test_main_and_release_judge_again_the_pull_request_run_a_group_reused(
 
 
 @pytest.mark.parametrize("pulls", [[PULL_REQUEST], []], ids=["named", "no longer named"])
-def test_main_inherits_a_group_that_reused_its_merged_pull_request(pulls: list[int]) -> None:
+def test_main_releases_the_images_of_the_merged_pull_request_its_group_reused(
+    pulls: list[int],
+) -> None:
     pull = queued_pull(pull_run(pulls=pulls), merged=True)
     facts = queue_facts(runs=[reusing_queue_run(pull)])
 
     assert merge_proof(facts, MAIN, TREE) == Proof(6001, 5001)
     released = decide(proven_run(proof=facts) | {"tree": TREE})
     assert isinstance(released, Authorized)
-    assert (released.ci_run_id, released.artifact_id) == (6001, 61)
+    assert (released.ci_run_id, released.ci_run_attempt, released.artifact_id) == (5001, 1, 51)
 
 
 @pytest.mark.parametrize(
     "record",
     [
-        QUEUE_IMAGES,
+        reuse_record(name="another record"),
         reuse_record(5002),
         reuse_record(expired=True),
         reuse_record(head_sha=OTHER),
@@ -1980,10 +1958,16 @@ def test_a_group_that_skipped_suites_is_no_proof_while_its_tree_is_unknown() -> 
     unproven(facts, OTHER_TREE)
 
 
-@pytest.mark.parametrize(
-    "name", [IMAGE_JOB, "Image checks (scan)", SHIPPED_SKIPPED, SONAR, "CI result"]
-)
-def test_a_group_may_never_skip_what_it_adds_to_its_pull_request_run(name: str) -> None:
+def test_a_group_that_reused_a_run_skips_every_job_that_run_passed() -> None:
+    parts = ("Image checks (${{ matrix.check }})", SHIPPED_SKIPPED, f"Python tests {PART}")
+    run = reusing_queue_run(queued_pull())
+    run["jobs"] += [queue_job(name, "skipped") for name in parts]
+
+    assert merge_proof(queue_facts(runs=[run]), MAIN, TREE) == Proof(6001, 5001)
+
+
+@pytest.mark.parametrize("name", [MERGE_PROOF, "CI result"])
+def test_a_group_never_skips_the_jobs_that_reused_the_run(name: str) -> None:
     run = queue_run(jobs=reused_jobs(**{name: "skipped"}))
 
     with pytest.raises(UnprovenError, match=QUEUE_RUN_FAILED):
@@ -2007,10 +1991,9 @@ def test_a_pull_request_run_of_exactly_12_hours_is_reused() -> None:
 def group_from(repository: Path, *paths: str) -> tuple[str, dict[str, Any]]:
     commit(repository, "src/a.py")
     head = commit(repository, *(paths or ("src/b.py",)))
-    tree = git(repository, "rev-parse", f"{head}^{{tree}}")
-    artifacts = [pull_artifact(51, f"ci-tree-{tree}"), *pull_run()["artifacts"][1:]]
-    pull = queued_pull(pull_run(artifacts=artifacts))
-    facts = landing_facts(head)
+    tree = tree_of(repository, head)
+    pull = queued_pull(pull_run(artifacts=pull_images(name=f"release-images-{tree}-1")))
+    facts = landing_facts(head, tree)
     running = queue_run(jobs=[], head_sha=head, status="in_progress", conclusion=None)
     facts.update(landings=[], runs=[running | {"pull_request": pull}])
     return head, facts
@@ -2023,7 +2006,7 @@ def prove_group(repository: Path, facts: object, sha: str, run_id: str = "6001")
 def test_a_group_reuses_the_run_that_tested_its_tree(repository: Path) -> None:
     head, facts = group_from(repository)
 
-    assert prove_group(repository, facts, head) == Reuse(PULL_REQUEST, 5001, 53)
+    assert prove_group(repository, facts, head) == Reuse(PULL_REQUEST, 5001)
 
 
 @every_attack
@@ -2059,7 +2042,7 @@ def test_a_pipeline_change_is_proven_on_the_tree_a_run_tested(repository: Path, 
 
     assert prove_group(repository, facts, head).run == 5001
 
-    landed = landing_facts(head)
+    landed = landing_facts(head, tree_of(repository, head))
     landed["landings"] = [{"id": LANDING, "created_at": LANDED}]
     assert release_authorization.prove_landing(repository, landed, head) == Proof(6001)
 
@@ -2078,7 +2061,9 @@ def test_a_group_without_live_coverage_for_sonar_runs_in_full(repository: Path) 
     head, facts = group_from(repository)
     pull = facts["runs"][0]["pull_request"]
     pull["runs"][0]["artifacts"][1]["expired"] = True
+    without_sonar = facts | {"sonar_enabled": False}
 
+    assert prove_group(repository, without_sonar, head) == Reuse(PULL_REQUEST, 5001)
     with pytest.raises(UnprovenError, match="Expected one live"):
         prove_group(repository, facts, head)
 
@@ -2136,20 +2121,18 @@ def prove_in_group(
     return run_command(tmp_path, *arguments, root=repository, sha=sha, event=event)
 
 
-def test_the_first_job_of_a_group_hands_the_reused_reports_to_sonar(
-    tmp_path: Path, repository: Path
-) -> None:
+def test_the_first_job_of_a_group_names_the_run_it_reuses(tmp_path: Path, repository: Path) -> None:
     head, facts = group_from(repository)
 
     status, outputs, summary = prove_in_group(tmp_path, repository, facts, head)
 
     assert (status, outputs) == (
         0,
-        {"proven": "true", "run": "5001", "web-coverage": "53"},
+        {"proven": "true", "run": "5001"},
     )
     assert summary == (
-        "CI run 5001 of pull request #82 passed its jobs on this tree. This run builds and checks "
-        "the release images, tests the shipped web and runs Sonar.\n"
+        "CI run 5001 of pull request #82 passed every job on this tree; none of them runs again. "
+        "Release deploys its images.\n"
     )
 
 
@@ -2159,7 +2142,7 @@ def test_a_group_that_records_new_bundle_sizes_reuses_a_run(repository: Path) ->
     assert prove_group(repository, facts, head).run == 5001
 
 
-def test_the_first_job_of_an_unproven_group_names_no_reports_and_logs_why(
+def test_the_first_job_of_an_unproven_group_names_no_run_and_logs_why(
     tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     head, facts = group_from(repository)
@@ -2172,19 +2155,75 @@ def test_the_first_job_of_an_unproven_group_names_no_reports_and_logs_why(
     assert capsys.readouterr().out == summary
 
 
-def test_a_push_names_the_pull_request_run_its_group_reused(
-    tmp_path: Path, repository: Path
-) -> None:
+def landed_group(repository: Path) -> tuple[str, dict[str, Any]]:
     head, facts = group_from(repository)
-    built = QUEUE_IMAGES | {"name": f"release-images-{head}-1", "head_sha": head}
     facts["landings"] = [{"id": LANDING, "created_at": LANDED}]
     group = facts["runs"][0]
     group["run"].update(status="completed", conclusion="success")
-    group.update(jobs=reused_jobs(), artifacts=[built, reuse_record(head_sha=head)])
+    group.update(jobs=reused_jobs(), artifacts=[reuse_record(head_sha=head)])
+    return head, facts
+
+
+def test_a_push_names_the_pull_request_run_its_group_reused(
+    tmp_path: Path, repository: Path
+) -> None:
+    head, facts = landed_group(repository)
 
     status, outputs, summary = run_command(
         tmp_path, "prove", str(write_proof(tmp_path, facts)), root=repository, sha=head
     )
 
     assert (status, outputs) == (0, {"proven": "true"})
-    assert summary.startswith("Merge queue run 6001 with CI run 5001 passed every job")
+    assert summary == (
+        "Merge queue run 6001 with CI run 5001 passed every job on this commit; none of them runs "
+        "again. Release deploys image artifact 51 of CI run 5001.\n"
+    )
+
+
+@pytest.mark.parametrize("artifact", [0, 1], ids=["images", "coverage"])
+def test_a_push_runs_in_full_once_the_pull_request_run_lost_what_main_needs(
+    tmp_path: Path, repository: Path, artifact: int
+) -> None:
+    head, facts = landed_group(repository)
+    pull = facts["runs"][0]["pull_request"]
+    pull["runs"][0]["artifacts"][artifact]["expired"] = True
+
+    _, outputs, summary = run_command(
+        tmp_path, "prove", str(write_proof(tmp_path, facts)), root=repository, sha=head
+    )
+
+    assert outputs == {"proven": "false"}
+    assert summary.startswith("Every job runs: ")
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_a_landing_releases_the_images_of_its_pull_request_run_while_they_last(
+    tmp_path: Path, repository: Path, expired: bool
+) -> None:
+    head, proof = landed_group(repository)
+    proof["runs"][0]["pull_request"]["runs"][0]["artifacts"][0]["expired"] = expired
+    value = facts(jobs=skipped_suites(), release_sha=head, proof=proof, artifacts=[])
+    value["run"]["head_sha"] = head
+
+    status, outputs, summary = run_main(tmp_path, value, repository)
+
+    if expired:
+        assert (status, outputs) == (1, {"authorized": "false"})
+        assert "Run CI again" in summary
+    else:
+        assert status == 0
+        assert (outputs["ci_run_id"], outputs["artifact_id"]) == ("5001", "51")
+        assert outputs["sha"] == head
+
+
+@pytest.mark.parametrize("event", ["workflow_run", "workflow_dispatch"])
+def test_a_ci_dispatch_on_main_releases_its_own_images_without_any_proof(
+    tmp_path: Path, repository: Path, event: str
+) -> None:
+    head = commit(repository, "src/a.py")
+    value = facts({"event": "workflow_dispatch"}, event=event, proof={"error": "Server Error"})
+
+    status, outputs, _ = run_main(tmp_path, for_commit(value, head), repository)
+
+    assert status == 0
+    assert (outputs["ci_run_id"], outputs["artifact_id"]) == ("7001", "91")
