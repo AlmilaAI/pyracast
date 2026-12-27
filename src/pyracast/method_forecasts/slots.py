@@ -1,8 +1,9 @@
 from datetime import datetime
 
-from django.db.models import Q, QuerySet
+from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from pyracast.background.lease import holding
+from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import Plant, PlantMethodFacts
 from pyracast.plants.morning_work import (
     available_slots,
@@ -76,4 +77,17 @@ def open_method_slots(now: datetime, lookahead: datetime) -> QuerySet[MethodSlot
         | Q(pk__in=due_slot_jobs(now, include_refresh=True).values("pk"))
         | Q(pk__in=due_slot_jobs(lookahead, include_refresh=True).values("pk")),
         plant__region__tenant__is_internal=False,
+    )
+
+
+def failed_mornings() -> QuerySet[MethodSlotJob]:
+    """Mornings that ended without a forecast, until a later one of the plant ends well."""
+    mornings = MethodSlotJob.objects.filter(morning_phase(), at_the_morning("slot_at"))
+    later = mornings.filter(
+        plant_id=OuterRef("plant_id"),
+        slot_at__gt=OuterRef("slot_at"),
+        status__in=(SlotStatus.SUCCEEDED, SlotStatus.NO_NEW_RUN),
+    )
+    return mornings.filter(issuable(), ~Exists(later), status=SlotStatus.FAILED).exclude(
+        last_error__in=LAYOUT_REFUSALS
     )

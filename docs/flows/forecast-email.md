@@ -4,7 +4,8 @@
 
 - An enabled plant sends once daily at 09:00 or a later half hour, with updates off, until the plan is
   due, or all day. Moving the time earlier sends today's unsent email at once (`regular_plan.py`).
-- First approval enables mail for the plant's creator unless already configured. Before it, a save would
+- First approval enables mail, unless already configured, for the member who added the plant, else the
+  company's administrator, never an address of ours (`first_schedule.py`). Before it, a save would
   keep the mail off for good, so none is taken and Settings offers no form. Only plants approved
   at their current location send. Visible To and Cc require review. Bcc choices and conflicts use Bcc.
 - Switching off cancels open mail. Operator withdrawal takes effect at the plant's next midnight.
@@ -68,5 +69,6 @@
   and sends confirmation. A transmission already started can finish. The administrator in office at
   transmission gets one notice and learns if nobody gets the enabled mail. An administrator can resume
   on request, with addresses hidden until reviewed.
+- A stop follows its person to a confirmed new address (`email_replacement.py`).
 - After 90 days, the sweep removes ended deliveries' rendered mail and addresses. History keeps the
   count from handoff. The sweep fills missing counts before removing older addresses.

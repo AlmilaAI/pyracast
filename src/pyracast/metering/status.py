@@ -140,8 +140,8 @@ def connection_reading_days(connection: EpiasConnection, now: datetime) -> set[d
     return days
 
 
-def _unread_meter_jobs(since: datetime) -> QuerySet[EpiasCollectionJob]:
-    """A plant's own meter readings that got an answer nobody could use, not read since."""
+def failed_meter_jobs() -> QuerySet[EpiasCollectionJob]:
+    """A plant's own meter readings that ended without an answer and were not read since."""
     period_end = Coalesce("period_end_day", "target_date")
     later_success = EpiasCollectionJob.objects.annotate(period_end=period_end).filter(
         status=EpiasJobStatus.SUCCEEDED,
@@ -154,13 +154,14 @@ def _unread_meter_jobs(since: datetime) -> QuerySet[EpiasCollectionJob]:
     return (
         eligible_meter_jobs()
         .annotate(period_end=period_end)
-        .filter(
-            status=EpiasJobStatus.FAILED,
-            last_error=EpiasJobError.RESPONSE_CHANGED,
-            attempt_ended_at__gte=since,
-        )
+        .filter(status=EpiasJobStatus.FAILED)
         .exclude(Exists(later_success))
     )
+
+
+def _unread_meter_jobs() -> QuerySet[EpiasCollectionJob]:
+    """Those that got an answer nobody could use."""
+    return failed_meter_jobs().filter(last_error=EpiasJobError.RESPONSE_CHANGED)
 
 
 def _response_fault_plants() -> QuerySet[MeterSubscription]:
@@ -173,15 +174,15 @@ def _response_fault_plants() -> QuerySet[MeterSubscription]:
     )
 
 
-def regions_with_changed_market_responses(since: datetime) -> QuerySet[EpiasCollectionJob, int]:
-    meters = _unread_meter_jobs(since).values_list("plant__region_id", flat=True)
+def regions_with_changed_market_responses() -> QuerySet[EpiasCollectionJob, int]:
+    meters = _unread_meter_jobs().values_list("plant__region_id", flat=True)
     return meters.union(_response_fault_plants().values_list("plant__region_id", flat=True))
 
 
-def unread_market_days(plant_id: int, since: datetime) -> list[tuple[date, date]]:
-    """The periods whose answer could not be used, of the plant's own readings since `since`
-    and of its shared feeds' open incidents."""
-    own = _unread_meter_jobs(since).filter(plant_id=plant_id)
+def unread_market_days(plant_id: int) -> list[tuple[date, date]]:
+    """The periods whose answer could not be used, of the plant's own readings and
+    of its shared feeds' open incidents."""
+    own = _unread_meter_jobs().filter(plant_id=plant_id)
     # One filter call, so that every condition holds for the same subscription and incident.
     shared = MeterIncident.objects.filter(
         resolved_at=None,

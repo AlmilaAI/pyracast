@@ -493,11 +493,11 @@ def test_a_warning_proven_unsent_is_tried_until_the_purge(
         deliver_mail(at)
         at += timedelta(minutes=5)
     assert OutboundMail.objects.get().status == "retry"
-    assert health_count("failed_outbound_mail", at) == 1
+    assert health_count("overdue_outbound_mail", at) == 1
     recorder.failure = None
 
     assert deliver_mail(back + timedelta(minutes=31)) == 1
-    assert health_count("failed_outbound_mail", at) == 0
+    assert health_count("overdue_outbound_mail", at) == 0
 
 
 def test_a_warning_whose_worker_dies_waits_before_the_next_try(

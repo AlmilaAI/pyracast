@@ -79,15 +79,21 @@ def clock_mark() -> dict[str, object]:
     return {"boot_id": boot, "uptime_seconds": uptime}
 
 
-def minimum_age(mark: object) -> float:
+def known_age(mark: object) -> float | None:
     # Uptime counts from boot and never steps with the wall clock. A mark of an earlier boot, or
-    # one that cannot be read, is at least as old as this boot.
+    # one that cannot be read, has no known age.
     boot, uptime = boot_clock()
     if isinstance(mark, dict) and mark.get("boot_id") == boot:
         then = mark.get("uptime_seconds")
         if isinstance(then, int | float) and not isinstance(then, bool) and 0 <= then <= uptime:
             return uptime - then
-    return uptime
+    return None
+
+
+def minimum_age(mark: object) -> float:
+    # A mark without a known age is at least as old as this boot.
+    age = known_age(mark)
+    return boot_clock()[1] if age is None else age
 
 
 def release_blocked_since(marker: Path) -> float | None:

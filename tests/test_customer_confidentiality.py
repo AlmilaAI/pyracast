@@ -96,6 +96,7 @@ CUSTOMER_FIELDS = {
     "findings",
     "first_days",
     "first_email",
+    "first_email_to",
     "fits_capacity",
     "frozen",
     "gap_intervals",

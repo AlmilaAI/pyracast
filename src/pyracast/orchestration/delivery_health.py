@@ -4,6 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from enum import StrEnum
 from functools import cached_property, partial, reduce
 from operator import or_
 from typing import Any, Literal
@@ -33,12 +34,11 @@ from django.db.models.lookups import IsNull, LessThan
 from django.db.models.sql.compiler import SQLCompiler
 from psycopg import sql
 
-from pyracast.accounts.models import OutboundMailStatus
+from pyracast.accounts.models import OutboundMail, OutboundMailStatus
 from pyracast.background.broker import QueueState, queue_states
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, HEARTBEAT_LAG, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import claimable
-from pyracast.background.retry_policy import MAIL
 from pyracast.epias import TIMEZONE
 from pyracast.mail.errors import SENDER_FAILURES
 from pyracast.metering import jobs as metering_jobs
@@ -55,6 +55,7 @@ from pyracast.metering.meter_periods import unresolved_contradictions
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasJobStatus,
+    MarketAccount,
     MeterRequest,
     MeterRequirement,
     OfficialAttempt,
@@ -63,6 +64,7 @@ from pyracast.metering.models import (
 from pyracast.metering.official_schedule_status import ScheduleSteps
 from pyracast.metering.requirements import open_meter_incidents
 from pyracast.metering.status import (
+    failed_meter_jobs,
     regions_with_capacity_refused_official_schedules,
     regions_with_changed_market_responses,
     regions_with_silent_meters,
@@ -95,7 +97,7 @@ from pyracast.method_forecasts.scheduler import (
     unreadable_weather,
 )
 from pyracast.method_forecasts.slots import WAITING as METHOD_WAITING
-from pyracast.method_forecasts.slots import due_slot_jobs, issuable
+from pyracast.method_forecasts.slots import due_slot_jobs, failed_mornings, issuable
 from pyracast.method_forecasts.stop_judgement_runtime import regions_with_stops_unjudged
 from pyracast.method_forecasts.weather_feeds import current_point_feeds
 from pyracast.method_forecasts.weather_history_progress import (
@@ -103,7 +105,7 @@ from pyracast.method_forecasts.weather_history_progress import (
     weather_counts,
 )
 from pyracast.notifications import outbox
-from pyracast.notifications.delivery_ends import outages_unchecked
+from pyracast.notifications.delivery_ends import MAY_HAVE_ARRIVED, OPEN_STATUSES, outages_unchecked
 from pyracast.notifications.mail_queue import scoped_mail
 from pyracast.notifications.models import (
     PAUSED_DELIVERY_ERRORS,
@@ -121,9 +123,10 @@ from pyracast.orchestration import waiting_steps as waiting
 from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus, RestoreHold
 from pyracast.orchestration.restore_hold import standing_hold
+from pyracast.orchestration.standing_faults import standing_since
+from pyracast.orchestration.statement_share import heavy_share
 from pyracast.outreach.models import SenderDetails
 from pyracast.plants import production_import_jobs as import_jobs
-from pyracast.plants.layout import LAYOUT_REFUSALS
 from pyracast.plants.models import (
     ProductionImportJobStatus,
     ProductionImportStopReason,
@@ -142,6 +145,7 @@ from pyracast.update_clock import (
     QUIET_AFTER,
     QUIET_BEFORE,
     in_update_window,
+    morning_of,
 )
 from pyracast.weather_centres.reads import newest_light_runs, silent_condition
 
@@ -165,6 +169,7 @@ type Scope = Literal[
     "production_imports",
     "market_incidents",
     "market_acquisitions",
+    "market_account",
     "market_prices",
     "official_schedules",
 ]
@@ -187,6 +192,12 @@ class Window:
         return self.now - RECENT_WINDOW
 
     @cached_property
+    def waiting(self) -> Mapping[int, tuple[waiting.WaitingStep, ...]]:
+        if self.steps is not None:
+            return self.steps
+        return waiting.waiting_steps(self.now, plan_steps=self.plan_steps)
+
+    @cached_property
     def restore_hold(self) -> RestoreHold | None:
         return standing_hold()
 
@@ -207,12 +218,24 @@ class Window:
         return above_power_by_region(self.now)
 
 
+class Told(StrEnum):
+    """What the operator's mail tells of a fault; every fault stands in the console."""
+
+    NOTHING = "nothing"
+    BEGINNING = "beginning"
+    BOTH_ENDS = "both_ends"
+
+
 @dataclass(frozen=True)
 class Check:
     key: str
     scope: Scope
     condition: Callable[[Window], Q]
     alarm: bool = True
+    # A mail only where the operator must act now or a customer may miss an email or a forecast.
+    told: Told = Told.NOTHING
+    # Each row is a past event, told once, not a state that lasts until it is repaired.
+    event: bool = False
     # A plant's own trouble can last for weeks. At a plant that nobody outside Pyracast sees it is
     # counted apart, or its standing alarm would hide the same trouble at a customer's.
     customers_only: bool = False
@@ -229,6 +252,7 @@ TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
     "market_acquisitions": lambda: MeterRequirement.objects.filter(
         period__collection__status="active"
     ),
+    "market_account": MarketAccount.objects.all,
     "market_prices": watched_price_feeds,
     "deliveries": lambda: NotificationDelivery.objects.defer("prepared_message").filter(
         active_region("schedule__region__")
@@ -289,10 +313,7 @@ def _regular_mail_not_planned(window: Window) -> Q:
 
 
 def _steps_waiting(window: Window) -> Q:
-    steps = window.steps
-    if steps is None:
-        steps = waiting.waiting_steps(window.now, plan_steps=window.plan_steps)
-    return _regions(steps.keys())
+    return _regions(window.waiting.keys())
 
 
 def _not_forecast_yet(window: Window) -> Q:
@@ -306,15 +327,45 @@ def _recent(window: Window, **lookups: object) -> Q:
     return Q(scheduled_for__gte=window.recent, **lookups)
 
 
+def _overdue_notifications(window: Window) -> Q:
+    # A retry and a wait for the forecast move `available_at`, so a regular email and any tried
+    # one are late by the time they were promised for.
+    late = Q(scheduled_for__lt=window.cutoff) & (Q(gate="") | Q(attempts__gt=0))
+    untried = Q(status__in=REMINDER_WAITING, available_at__lt=window.cutoff)
+    return Q(status__in=OPEN_STATUSES) & ~Q(update_decision_reason__in=PARKED) & (late | untried)
+
+
+def _sender_refused(window: Window) -> Q:
+    """One mail account sends every email, so whichever left since proves that it works again. A
+    refusal leaves its own time, or that of the next attempt, in `available_at`."""
+    forecasts = NotificationDelivery.objects.filter(sent_at__gt=OuterRef("available_at"))
+    others = OutboundMail.objects.filter(
+        status=OutboundMailStatus.SENT, finished_at__gt=OuterRef("available_at")
+    )
+    return (
+        # Sent emails are kept no longer than this; an older refusal has lost its proof.
+        Q(last_error__in=SENDER_FAILURES, available_at__gt=window.now - outbox.FINISHED_MAIL_KEPT)
+        & ~Q(Exists(forecasts))
+        & ~Q(Exists(others))
+    )
+
+
 def _method_job_regions(jobs: QuerySet[MethodSlotJob]) -> Q:
     return Q(pk__in=jobs.values("plant__region_id"))
 
 
 def _overdue_method_jobs(window: Window) -> Q:
+    due = due_slot_jobs(window.now).filter(available_at__lt=window.cutoff)
+    # A failed attempt moves `available_at`, so a tried morning is late by its own time.
+    tried = MethodSlotJob.objects.filter(
+        morning_phase(),
+        at_the_morning("slot_at"),
+        issuable(),
+        attempts__gt=0,
+        slot_at=morning_of(window.now - QUIET_AFTER),
+    )
     return _method_job_regions(
-        due_slot_jobs(window.now)
-        .filter(status__in=METHOD_WAITING, available_at__lt=window.cutoff)
-        .exclude(pk__in=window.plants_in_turn)
+        (due | tried).filter(status__in=METHOD_WAITING).exclude(pk__in=window.plants_in_turn)
     )
 
 
@@ -324,17 +375,16 @@ def _interrupted_method_jobs(window: Window) -> Q:
     )
 
 
-def _failed_method_jobs(window: Window) -> Q:
-    # A morning update belongs to its slot, so it counts for one day from it.
-    return _method_job_regions(
-        MethodSlotJob.objects.filter(
-            morning_phase(),
-            at_the_morning("slot_at"),
-            issuable(),
-            status=SlotStatus.FAILED,
-            slot_at__gte=window.recent,
-        ).exclude(last_error__in=LAYOUT_REFUSALS)
-    )
+def _failed_method_jobs(_window: Window) -> Q:
+    return _method_job_regions(failed_mornings())
+
+
+def _market_refused(window: Window) -> Q:
+    # An answered call empties `last_call_status`; the end of the pause alone proves nothing, but
+    # without a call for a while the account may simply have no work.
+    paused = Q(provider_pause_until__gt=window.now)
+    untried = Q(provider_pause_until__gt=window.now - 2 * window.lag) & ~Q(last_call_status="")
+    return paused | untried
 
 
 def _overdue_market_acquisitions(window: Window) -> Q:
@@ -430,11 +480,13 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         _meter_identity_contradictions,
         customers_only=True,
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "invalid_reminder_recipients",
         "plants",
         lambda _: _regions(invalid_recipient_region_ids()),
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "tomorrow_missing",
@@ -445,12 +497,14 @@ CHECKS: tuple[Check, ...] = (
             )
         ),
         customers_only=True,
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "forecasts_stopped",
         "plants",
         lambda window: Q(pk__in=regions_with_stopped_forecasts(window.now)),
         customers_only=True,
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "forecast_version_failed",
@@ -463,11 +517,7 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda window: _regions(regions_with_broken_version(window.now)),
     ),
-    Check(
-        "regular_mail_not_planned",
-        "plants",
-        _regular_mail_not_planned,
-    ),
+    Check("regular_mail_not_planned", "plants", _regular_mail_not_planned, told=Told.BOTH_ENDS),
     Check(
         "full_stops_not_checked",
         "plants",
@@ -479,10 +529,17 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda window: Q(pk__in=regions_with_silent_meters(window.now)),
         customers_only=True,
+        told=Told.BOTH_ENDS,
     ),
-    Check("overdue_method_jobs", "plants", _overdue_method_jobs),
+    Check("overdue_method_jobs", "plants", _overdue_method_jobs, told=Told.BOTH_ENDS),
     Check("interrupted_method_jobs", "plants", _interrupted_method_jobs),
-    Check("failed_method_jobs", "plants", _failed_method_jobs, customers_only=True),
+    Check(
+        "failed_method_jobs",
+        "plants",
+        _failed_method_jobs,
+        customers_only=True,
+        told=Told.BOTH_ENDS,
+    ),
     Check(
         "morning_weather_late",
         "plants",
@@ -499,12 +556,14 @@ CHECKS: tuple[Check, ...] = (
         "weather_without_access",
         "weather",
         lambda window: attention_conditions(window.now)["weather_without_access"],
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "weather_history_stopped",
         "weather",
         lambda window: attention_conditions(window.now)["weather_history_stopped"],
         customers_only=True,
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "weather_history_no_data",
@@ -544,7 +603,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "market_response_changed",
         "plants",
-        lambda window: Q(pk__in=regions_with_changed_market_responses(window.recent)),
+        lambda window: Q(pk__in=regions_with_changed_market_responses()),
         customers_only=True,
     ),
     Check(
@@ -559,10 +618,12 @@ CHECKS: tuple[Check, ...] = (
         lambda _: Q(collection__status="stopped"),
         alarm=False,
     ),
+    Check("market_refused", "market_account", _market_refused, told=Told.BOTH_ENDS),
     Check(
         "overdue_market_acquisitions",
         "market_acquisitions",
         _overdue_market_acquisitions,
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "interrupted_market_acquisitions",
@@ -592,76 +653,66 @@ CHECKS: tuple[Check, ...] = (
         lambda _: Q(pk__in=regions_with_capacity_refused_official_schedules()),
         customers_only=True,
     ),
-    Check(waiting.CHECK_KEY, "sites", _steps_waiting, customers_only=True),
+    Check(waiting.CHECK_KEY, "sites", _steps_waiting, customers_only=True, told=Told.BEGINNING),
     Check(
         "overdue_notifications",
         "deliveries",
-        lambda window: (
-            Q(status__in=REMINDER_WAITING, available_at__lt=window.cutoff)
-            & ~Q(update_decision_reason__in=PARKED)
-        ),
-    ),
-    Check(
-        "interrupted_notifications",
-        "deliveries",
-        lambda window: claimable(NotificationDeliveryStatus.SENDING, window.now),
+        _overdue_notifications,
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "failed_notifications",
         "deliveries",
-        lambda window: (
-            _recent(
-                window,
-                status__in=(
-                    NotificationDeliveryStatus.FAILED,
-                    NotificationDeliveryStatus.UNCERTAIN,
-                ),
-            )
-            | Q(
-                ~Q(update_decision_reason__in=PARKED),
-                Q(last_error=NotificationDeliveryError.MAIL_PREPARATION_FAILED)
-                | (~Q(last_error="") & Q(attempts__gte=MAIL.max_attempts)),
-                status=NotificationDeliveryStatus.RETRY,
-            )
-            # A new attempt clears the error of the last one, which left nothing prepared.
-            | Q(
-                status=NotificationDeliveryStatus.SENDING,
-                attempts__gt=1,
-                prepared_at__isnull=True,
-            )
+        lambda window: _recent(
+            window,
+            status__in=(NotificationDeliveryStatus.FAILED, NotificationDeliveryStatus.UNCERTAIN),
         ),
+        told=Told.BEGINNING,
+        event=True,
     ),
     Check(
         "missed_notifications",
         "deliveries",
         lambda window: _recent(
             window,
-            status__in=(NotificationDeliveryStatus.SKIPPED, NotificationDeliveryStatus.FAILED),
+            status=NotificationDeliveryStatus.SKIPPED,
             last_error__in=(
                 NotificationDeliveryError.MISSED_SCHEDULE,
                 NotificationDeliveryError.DELIVERY_DEADLINE_EXCEEDED,
             ),
         ),
+        told=Told.BEGINNING,
+        event=True,
     ),
     Check(
         "unavailable_forecasts",
         "deliveries",
-        lambda window: _recent(window, forecast_kind=PreparedMessageKind.UNAVAILABLE) & ~RESTORED,
+        lambda window: (
+            _recent(window, forecast_kind=PreparedMessageKind.UNAVAILABLE)
+            & MAY_HAVE_ARRIVED
+            & ~RESTORED
+        ),
+        told=Told.BEGINNING,
+        event=True,
     ),
     Check(
         "partial_forecasts",
         "deliveries",
-        lambda window: _recent(window, forecast_complete=False) & ~RESTORED,
+        lambda window: _recent(window, forecast_complete=False) & MAY_HAVE_ARRIVED & ~RESTORED,
+        told=Told.BEGINNING,
+        event=True,
     ),
     Check(
         "unchecked_outage_notifications",
         "deliveries",
         lambda window: outages_unchecked(window.now),
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "mail_authentication_failures",
         "deliveries",
-        lambda window: _recent(window, last_error__in=SENDER_FAILURES),
+        _sender_refused,
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "saved_forecast_notifications",
@@ -690,18 +741,19 @@ CHECKS: tuple[Check, ...] = (
         lambda window: (
             Q(status__in=outbox.WAITING, available_at__lt=window.cutoff)
             | claimable(OutboundMailStatus.SENDING, window.now)
+            # A failed attempt moves `available_at`.
+            | Q(
+                status__in=(OutboundMailStatus.RETRY, OutboundMailStatus.SENDING),
+                attempts__gt=0,
+                created_at__lt=window.cutoff,
+            )
         ),
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "failed_outbound_mail",
         "mail",
-        lambda window: (
-            Q(status=OutboundMailStatus.FAILED, finished_at__gte=window.recent)
-            | Q(
-                status__in=(OutboundMailStatus.RETRY, OutboundMailStatus.SENDING),
-                attempts__gte=MAIL.max_attempts,
-            )
-        ),
+        lambda window: Q(status=OutboundMailStatus.FAILED, finished_at__gte=window.recent),
     ),
     Check(
         "uncertain_outbound_mail",
@@ -709,7 +761,10 @@ CHECKS: tuple[Check, ...] = (
         lambda window: Q(status=OutboundMailStatus.UNCERTAIN, finished_at__gte=window.recent),
     ),
     Check(
-        "outreach_mailbox_refused", "outreach", lambda _window: Q(mailbox_refused_at__isnull=False)
+        "outreach_mailbox_refused",
+        "outreach",
+        lambda _window: Q(mailbox_refused_at__isnull=False),
+        told=Told.BOTH_ENDS,
     ),
     Check("overdue_metering", "metering", _overdue_metering),
     Check(
@@ -720,7 +775,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "failed_metering",
         "metering",
-        lambda window: _recent(window, status=EpiasJobStatus.FAILED),
+        lambda _: Q(pk__in=failed_meter_jobs().values("pk")),
         customers_only=True,
     ),
     Check(
@@ -764,12 +819,14 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda window: _regions(overdue_forecast_update_region_ids(window.now)),
         customers_only=True,
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "failed_forecast_updates",
         "plants",
         lambda _: Q(pk__in=failed_forecast_update_regions()),
         customers_only=True,
+        told=Told.BOTH_ENDS,
     ),
 )
 _BY_KEY = {item.key: item for item in CHECKS}
@@ -813,6 +870,7 @@ _PLATFORM_SCOPES: frozenset[Scope] = frozenset(
         "official_schedules",
         "market_incidents",
         "market_acquisitions",
+        "market_account",
         "market_prices",
     )
 )
@@ -991,6 +1049,10 @@ class HealthReport:
     internal_counts: Mapping[str, int] = field(default_factory=dict)
     # Plants that nobody outside Pyracast sees; `counts` leaves them out.
     silent_counts: Mapping[str, int] = field(default_factory=dict)
+    # The part of the last hour's database time that one statement took, when it was too much.
+    heavy_statement: float | None = None
+    # When each fault that still stands was first seen.
+    since: Mapping[str, datetime] = field(default_factory=dict)
 
     @property
     def unhealthy_phases(self) -> list[str]:
@@ -1018,6 +1080,11 @@ class HealthReport:
             for state in self.broker.queues
             if not state.missing and state.messages and state.consumers == 0
         ]
+
+    @property
+    def dead_letters(self) -> int:
+        """Messages that failed for good; the broker drops them after a week."""
+        return 0 if self.broker is None else sum(s.dead_letters or 0 for s in self.broker.queues)
 
     @property
     def healthy(self) -> bool:
@@ -1084,4 +1151,6 @@ def delivery_health(
         silent_counts=silent,
         broker=broker,
         restore_hold=window.restore_hold,
+        heavy_statement=heavy_share(),
+        since=standing_since(),
     )

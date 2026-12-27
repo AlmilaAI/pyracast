@@ -25,7 +25,6 @@ from allauth.core.exceptions import ImmediateHttpResponse, ReauthenticationRequi
 from allauth.headless.base.views import APIView
 from allauth.mfa.models import Authenticator
 from allauth.socialaccount.models import SocialAccount
-from django.conf import settings
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.contrib.auth.models import User
 from django.contrib.sessions.exceptions import SessionInterrupted
@@ -35,7 +34,7 @@ from django.utils.crypto import salted_hmac
 from django.utils.http import base36_to_int
 
 from pyracast.accounts.security import CONFIRMATION
-from pyracast.accounts.session_cookie import persist
+from pyracast.accounts.session_cookie import persist, persist_early
 
 PROVIDER_SIGNUP_SESSION_KEY = "socialaccount_sociallogin"
 STAMP = "pyracast_authority"
@@ -375,10 +374,7 @@ def renew_authority(request: HttpRequest, user_id: Any) -> None:
     record = [user_id, account_state(user_id)]
     if request.session.get(AUTHORITY) != record:
         request.session[AUTHORITY] = record
-        persist(request)
-        request.session.modified = request.session.session_key != request.COOKIES.get(
-            settings.SESSION_COOKIE_NAME
-        )
+        persist_early(request)
 
 
 @contextmanager

@@ -251,6 +251,14 @@ def silent_weather_store(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_kept_production_days() -> None:
+    """A kept answer would outlive the test that patches its calculation."""
+    from pyracast.method_forecasts import issue_basis
+
+    issue_basis._latest_days.clear()
+
+
+@pytest.fixture(autouse=True)
 def silent_weather_centres(monkeypatch: pytest.MonkeyPatch) -> None:
     """Only the tests of their collection and of the dispatcher's budget ask for their runs."""
     from pyracast.weather_centres import collection
