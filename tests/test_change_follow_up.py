@@ -237,6 +237,8 @@ def test_a_switched_off_email_leaves_the_telling_to_the_person(morning: Morning)
         (stop(at("02:00"), None), True),
         # Over before the first hour whose plan can still be corrected.
         (stop(at("02:00"), at("10:00")), False),
+        # An unknown effect is named beside the forecast and changes no hour of it.
+        ({**stop(at("02:00"), None), "effect": "unknown"}, False),
     ],
 )
 def test_before_the_daily_email_the_change_travels_with_it(
