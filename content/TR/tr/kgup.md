@@ -13,7 +13,6 @@ sources:
   - amendment2025
   - amendmentOctober2026
   - epiasDayAheadProcess
-  - epiasBilateral
   - epiasIntradayProcess
   - epiasIntradayGate
   - aggregationRegulation
@@ -99,6 +98,8 @@ EPİAŞ Dâhilî Bilgi Platformunda (DBP) açıklama yükümlülüğü {from:dbp
 - YEK-G kapsamındaki tesis arıza veya plansız bakım nedeniyle kullanılamıyorsa dâhilî bilgi için güç eşiği aranmaz.
 
 Üretim tesisleri için üretim, OSB üretim ve toplayıcı lisansı sahipleri bildirim yapar. Depolamada üretim, tedarik ve toplayıcı lisansı sahipleri bildirir. Piyasa katılımcısı olmayan taraf için açıklamayı karşı taraf olan katılımcı yapar.
+
+Santraliniz bir toplayıcının portföyündeyse bir saati beklemeyin: dâhilî bilgiyi derhâl toplayıcınıza bildirin. Açıklamayı toplayıcı yapar.
 
 Dâhilî bilgiyi açıklamadan enerji veya çevre ürünlerinde işlem yapmayın, emir değiştirmeyin ya da iptal etmeyin.
 
