@@ -122,6 +122,15 @@ FUNCTION_IMPORTS: dict[tuple[str, str], str] = {
         "method_forecasts.weather_extension_discovery",
     ): "breaks the cycle through background_admission, which imports weather_feeds",
     ("openmeteo.access", "openmeteo.client"): "breaks the cycle with client, which imports Access",
+    ("outreach.offer_mail", "outreach.offer_pdf"): "keeps the PDF library out of the workers",
+    (
+        "platform_admin.outreach_forms",
+        "outreach.offer_pdf",
+    ): "keeps the PDF library out of start-up",
+    (
+        "platform_admin.outreach_offer_forms",
+        "outreach.offer_pdf",
+    ): "keeps the PDF library out of start-up",
     ("plants.operations", "metering.models"): "plant configuration schedules metering",
     ("plants.operations", "metering.scheduler"): "plant configuration schedules metering",
     ("trash", "change_requests.models"): "a purge removes change requests",
