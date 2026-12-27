@@ -164,7 +164,7 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     expect(stated.length).toBeGreaterThan(10);
     for (const figure of stated) expect(ratios).toContain(figure);
     const prices = [...text.matchAll(/([\d.,]*\d) TL\/MWh/g)].map(([, p]) => p);
-    expect(new Set(prices)).toEqual(new Set(["750", "610,11"]));
+    expect(new Set(prices)).toEqual(new Set(["750"]));
     await expect(main).toContainText("45,00");
     const calculation = main.locator("#nasil-hesaplanir");
     await calculation.getByText("Dayanak", { exact: true }).click();
@@ -226,7 +226,7 @@ test("without scripts the figures and calculators show fixed examples without ed
         const page = await context.newPage();
         await page.goto(guide.path);
         const example = page.locator("#hesapla");
-        await expect(example).toContainText("Örnek santral");
+        await expect(example).toContainText("örnek santral");
         await expect(example.locator("output:visible")).toHaveText(
             /^45,00\sTL$/,
         );

@@ -2,7 +2,6 @@ import { expect, test, type Page } from "./support/test";
 import { accessibilityViolations } from "./support/accessibility";
 import { readBundle } from "../src/lib/content/store";
 import {
-    nextDailyStep,
     readView,
     resolveView,
     schedule,
@@ -49,20 +48,6 @@ test("KGÜP changes each daily step at its own minute, including the first legal
                     expect(next?.[0]).toBe(
                         ordered.find(([, t]) => t > at)?.[0],
                     );
-                    if (at < 0) {
-                        const upcoming = ordered.find(
-                            ([, time]) => time < 0 && time > at,
-                        );
-                        const daily = nextDailyStep(reading, rules);
-                        if (upcoming) {
-                            const expected = new Date(
-                                (1440 + upcoming[1]) * 60000,
-                            )
-                                .toISOString()
-                                .slice(11, 16);
-                            expect(daily).toContain(expected);
-                        } else expect(daily).toBeUndefined();
-                    }
                     const { trade, update } = verdict(reading, "licensed");
                     expect(trade[0]).toBe(
                         at < (delayed ? -585 : -690)
@@ -145,7 +130,7 @@ test("KGÜP keeps the first correctable sunny hour until its last minute", () =>
     expect(verdict(noon, "licensed").update[1]).toBe("48 dk kaldı");
     expect(at("16:29:59").day).toBe("2026-12-31");
     expect(at("16:30:00").day).toBe(year);
-    expect(at("16:31:00").hour).toBe(7);
+    expect(at("16:31:00").hour).toBe(8);
     expect(at("23:59:59").at).toBe(-1);
     expect(resolveView(rules, new Date("2026-12-31T21:00:00Z"), live)?.at).toBe(
         0,
@@ -230,7 +215,6 @@ test("KGÜP board applies plant authority, delayed prices and a freeze only to t
     await expect(
         root.getByRole("combobox", { name: /ilk güneşli/ }),
     ).toHaveValue("13");
-    await expect(root).toContainText("GÖP teklifi · 12:30 · 48 dk kaldı");
     await expect(root).toContainText("18 dk kaldı");
     await expect(root).toContainText("48 dk kaldı");
     await root.getByText("Tüm saatler ve dayanakları").click();
@@ -241,7 +225,8 @@ test("KGÜP board applies plant authority, delayed prices and a freeze only to t
     await root.getByRole("button", { name: /10:20/ }).click();
     await expect(root).toContainText("Planı hâlâ güncelleyebilirsiniz");
     await root.getByRole("button", { name: /11:30/ }).click();
-    await expect(root).toContainText("iki süre de doldu");
+    await expect(root).toContainText("Satış ve plan açık");
+    await expect(root).toContainText("13:00–14:00");
     await root.getByRole("button", { name: /16:10/ }).click();
     await expect(root).toContainText("İkili anlaşma");
     await root.getByLabel(/GÖP \+/).check();
@@ -255,6 +240,7 @@ test("KGÜP board applies plant authority, delayed prices and a freeze only to t
         "15:30",
     );
     await expect(root).toContainText("Teslim · 2 Ocak 2027");
+    await expect(root).toContainText("1 dk kaldı");
     await root.getByLabel(/GÖP \+/).uncheck();
     await root.getByRole("button", { name: "Şimdi" }).click();
     const freeze = root.getByLabel(/DGP talimatı/);
@@ -268,6 +254,7 @@ test("KGÜP board applies plant authority, delayed prices and a freeze only to t
     await plant.selectOption("distribution");
     await expect(root.getByText("Satış", { exact: true })).toBeHidden();
     await expect(root).toContainText("görevli tedarik");
+    await expect(root).toContainText("Tedarik şirketinizin planı");
     await plant.selectOption("transmission");
     await expect(root).toContainText("Yetkinizle");
     await plant.selectOption("aggregator");
@@ -310,6 +297,23 @@ test("KGÜP board applies plant authority, delayed prices and a freeze only to t
     ).toBeVisible();
 });
 
+test("KGÜP selects an hour by its row and keeps the clock", async ({
+    page,
+}) => {
+    await open(page);
+    const root = board(page);
+    const time = await range(page).inputValue();
+    const row = root.locator(".kgup-tracks > div[data-selected]").nth(8);
+    await row.click({ position: { x: 40, y: 10 } });
+    await expect(
+        root.getByRole("combobox", { name: /Teslim saati/ }),
+    ).toHaveValue("15");
+    await expect(range(page)).toHaveValue(time);
+    await expect(range(page)).toHaveAttribute("min", "-720");
+    await root.getByRole("button", { name: "Yarın", exact: true }).click();
+    await expect(range(page)).toHaveAttribute("min", "-1440");
+});
+
 test("KGÜP separates the two costs and checks DBP thresholds and the next day", async ({
     page,
 }) => {
@@ -336,11 +340,13 @@ test("KGÜP separates the two costs and checks DBP thresholds and the next day",
     await expect(root).toContainText("Son saat ertesi gün 00:00");
     const mw = root.getByLabel("Güç kaybı (MW)");
     await mw.fill("30");
-    await expect(root).toContainText("30 MW eşiğine ulaşıldı");
+    await expect(root).toContainText("30 MW ve üzeri: açıklayın.");
     await root.getByLabel("Kapsam").selectOption("portfolio");
-    await expect(root).toContainText("Eşiğin altında");
+    await expect(root).toContainText(
+        "50 MW altında: yalnız dâhilî bilgiyse açıklayın.",
+    );
     await mw.fill("50");
-    await expect(root).toContainText("50 MW eşiğine ulaşıldı");
+    await expect(root).toContainText("50 MW ve üzeri: açıklayın.");
     await mw.fill("-5");
     await expect(root).toContainText("güç kaybını girin");
 });

@@ -59,7 +59,7 @@ examples:
     smf: 3200
 ---
 
-Enerji dengesizliği, bir saatteki net üretiminiz ile net satışınız arasındaki farktır. 10 Aralık 2026'da 12:00–13:00 için {example:hour.sold@2026-12-10} satıp {example:hour.produced@2026-12-10} üreten bir GES'in net kaybı {example:hour.netLoss@2026-12-10}'dir. KGÜP'te de {example:plan.plan@2026-12-10} yazıyorsa aynı saate ayrıca {example:plan.amount@2026-12-10} KÜPST çıkar.
+Enerji dengesizliği, bir saatteki net üretiminiz ile net satışınız arasındaki farktır. 10 Aralık 2026'da 12:00–13:00 için {example:hour.sold@2026-12-10} satıp {example:hour.produced@2026-12-10} üreten lisanslı bir GES'in net kaybı {example:hour.netLoss@2026-12-10}'dir. KGÜP'te de {example:plan.plan@2026-12-10} yazıyorsa aynı saate ayrıca {example:plan.amount@2026-12-10} KÜPST çıkar.
 
 ## Kendi saatinizi hesaplayın {% #hesapla role="exercise" %}
 
@@ -83,9 +83,9 @@ Aynı dönemde fiyatlardan biri bile eşiğin altına inerse fazla üretim alaca
 
 ## Dengesizlik ile KÜPST arasındaki fark nedir? {% #kupst-farki %}
 
-**Dengesizlik satışa bakar.** Satıştan alışları çıkarın, talimatları hesaba katın. Tolerans yoktur. Öğleden sonraki fazla üretim öğle saatindeki açığı kapatmaz.
+**Dengesizlik satışa bakar.** Net satışınızla üretiminiz arasındaki farkın tamamı sayılır, tolerans yoktur. Öğleden sonraki fazla üretim öğle saatindeki açığı kapatmaz.
 
-**KÜPST plana bakar.** KGÜP'ü talimatlar ve varsa frekans hizmetleriyle düzeltin. Net üretiminiz bu plandan aşağıda da yukarıda da kalsa yalnızca toleransı aşan kısma KÜPST çıkar. [Santral türüne göre oranları karşılaştırın.](/tr/hesapla/kupst/#oranlar)
+**KÜPST plana bakar.** Talimatlarla ve varsa frekans hizmetleriyle düzeltilen KGÜP'ten sapmanın, aşağı ya da yukarı, yalnız toleransı aşan kısmı sayılır. [Santral türüne göre oranları karşılaştırın.](/tr/hesapla/kupst/#oranlar)
 
 Gün içi piyasasında (GİP) teslimden {rule:plan.intradayGateBeforeDelivery} öncesine kadar açığı kapatabilirsiniz. KGÜP için GİP kapandıktan sonra {rule:plan.updateAfterIntradayGate} daha var. Dengeleme güç piyasasında talimat gelirse veya teklif kısıt listesine alınırsa ilgili saatin planı o anda kilitlenebilir.
 
@@ -112,9 +112,9 @@ Gün içi piyasasında (GİP) teslimden {rule:plan.intradayGateBeforeDelivery} �
 | Kural | 2026 sonu | 2027 | Durum |
 | --- | --- | --- | --- |
 | Genel DSG sınırı | {rule:imbalance.groupLimit@2026-12-31} | {rule:imbalance.groupLimit@2027-01-01} | Kesinleşti (RG 33451) |
-| Eksik üretim tabanı | {rule:imbalance.lowPriceThreshold@2026-12-31} | Metinde yok | Açık (RG 32789) |
-| Ucuz saatte fazla üretim | Borç | Borç yok | Açık (RG 32789) |
-| Tavanda ek artış | {rule:imbalance.ceilingStep@2026-12-31} | Metinde yok | Açık (RG 32789) |
+| Eksik üretim tabanı | {rule:imbalance.lowPriceThreshold@2026-12-31} | 2027 metninde yok | Kesinleşmedi (RG 32789) |
+| Ucuz saatte fazla üretim | Borç | Borç yok | Kesinleşmedi (RG 32789) |
+| Tavanda ek artış | {rule:imbalance.ceilingStep@2026-12-31} | 2027 metninde yok | Kesinleşmedi (RG 32789) |
 
 2027 hesabı yayımlanan formülü kullanır. EPDK'nın daha sonraki kararında eşik hâlâ yer aldığı için uç fiyatlarda sonucu kesin kabul etmeyin. [GES'ler için diğer 2027 değişikliklerine bakın.](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
 

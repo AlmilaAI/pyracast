@@ -40,18 +40,21 @@ function Range({ rules, load }: Archive) {
     const long = rows.filter((r) => r.long > r.short).length;
     const height = linearScale(
         [0, Math.max(...rows.flatMap((r) => [r.short, r.long]))],
-        [0, 100],
+        [0, 48],
     );
     const path = (side: "short" | "long") =>
         rows
-            .map(
-                (r, i) =>
+            .map((r, i) => {
+                const end = 50 + (side === "short" ? -1 : 1) * height(r[side]);
+                return (
                     linePath([
-                        [i, 0],
-                        [i + (side === "short" ? 0 : 1), height(r[side])],
-                        [i + 1, 0],
-                    ]) + "Z",
-            )
+                        [i + 0.12, 50],
+                        [i + 0.12, end],
+                        [i + 0.88, end],
+                        [i + 0.88, 50],
+                    ]) + "Z"
+                );
+            })
             .join("");
     return (
         <>
@@ -85,14 +88,18 @@ function Range({ rules, load }: Archive) {
                 >
                     <path d={path("short")} fill="var(--amber)" />
                     <path d={path("long")} fill="var(--green-139)" />
-                    <rect
-                        x={index}
-                        width="1"
-                        height="100"
-                        fill="var(--white)"
-                        opacity=".28"
+                    <path
+                        d={`M0 50H${rows.length}`}
+                        stroke="var(--white)"
+                        vectorEffect="non-scaling-stroke"
                     />
                 </svg>
+                <span aria-hidden="true">↑ Eksik</span>
+                <span aria-hidden="true">↓ Fazla</span>
+                <i
+                    aria-hidden="true"
+                    style={{ left: ((index + 0.5) / rows.length) * 100 + "%" }}
+                />
                 <DragRange
                     label="Karşılaştırma günü"
                     min={0}

@@ -11,7 +11,6 @@ import {
     dayMinutes,
     plants,
     showsSales,
-    nextDailyStep,
     readView,
     resolveView,
     verdict,
@@ -41,7 +40,7 @@ const currentMinute = () => Math.floor(Date.now() / 60000);
 
 const moments = [
     { id: 620, label: "10:20 · Arıza", hour: 11 },
-    { id: 690, label: "11:30 · Bulut", hour: 12 },
+    { id: 690, label: "11:30 · Bulut", hour: 13 },
     { id: 970 - dayMinutes, label: "16:10 · Yarın", hour: 12 },
 ];
 const live = { mode: "live" } as const;
@@ -106,7 +105,6 @@ function Panel({
         plan,
         gates,
     } = reading;
-    const daily = nextDailyStep(reading, rules);
     const { trade, update, next } = verdict(reading, plant);
     const sales = showsSales(plant);
     const night = showNight || !sunny.includes(hour);
@@ -166,7 +164,6 @@ function Panel({
                         ))}
                     </select>
                 </label>
-                {daily && <span className="kgup-daily">{daily}</span>}
             </div>
             <div className="kgup-board">
                 <div className="kgup-panel">
@@ -184,38 +181,10 @@ function Panel({
                     <small>
                         {date} · TSİ{view.mode === "example" ? " · Örnek" : ""}
                     </small>
-                    <CaseChips
-                        className="kgup-tabs"
-                        label="Teslim günü"
-                        cases={[
-                            { id: today, label: "Bugün" },
-                            { id: tomorrow, label: "Yarın" },
-                        ]}
-                        selected={day}
-                        onSelect={(day) => setView({ ...live, day })}
-                    />
-                    <label className="kgup-control">
-                        {automatic
-                            ? "Düzeltebileceğiniz ilk güneşli saat"
-                            : "Teslim saati"}
-                        <select
-                            value={hour}
-                            onChange={(event) =>
-                                pick(Number(event.target.value))
-                            }
-                        >
-                            {deliveryHours.map((h) => (
-                                <option key={h} value={h}>
-                                    {hourSpan(h)}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
                     <div aria-live="polite" aria-atomic="true">
                         <noscript>
                             Lisanslı · Sayfa açıldığında {hourSpan(hour)}
                         </noscript>
-                        <small>Teslim · {delivery}</small>
                         {[...(sales ? [trade] : []), update].map(
                             ([label, status, end], index) => (
                                 <div
@@ -229,7 +198,11 @@ function Panel({
                                                 ? "Satış"
                                                 : "Plan"}
                                         </b>
-                                        <small>{label}</small>
+                                        <small>
+                                            {plant === "distribution"
+                                                ? "Tedarik şirketinizin planı"
+                                                : label}
+                                        </small>
                                     </span>
                                     <span>
                                         <b>{status}</b>
@@ -243,8 +216,40 @@ function Panel({
                                 </div>
                             ),
                         )}
+                        <small className="kgup-delivering">
+                            Teslim · {delivery} {hourSpan(hour)}
+                        </small>
                         <p>{next}</p>
                     </div>
+                    <CaseChips
+                        className="kgup-tabs"
+                        label="Teslim günü"
+                        cases={[
+                            { id: today, label: "Bugün" },
+                            { id: tomorrow, label: "Yarın" },
+                        ]}
+                        selected={day}
+                        onSelect={(day) => setView({ ...live, day })}
+                    />
+                    <label className="kgup-control">
+                        {!automatic
+                            ? "Teslim saati"
+                            : plant === "distribution"
+                              ? "İlk açık güneşli saat"
+                              : "Düzeltebileceğiniz ilk güneşli saat"}
+                        <select
+                            value={hour}
+                            onChange={(event) =>
+                                pick(Number(event.target.value))
+                            }
+                        >
+                            {deliveryHours.map((h) => (
+                                <option key={h} value={h}>
+                                    {hourSpan(h)}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
                     <label className="kgup-control">
                         <input
                             type="checkbox"
@@ -292,7 +297,7 @@ function Panel({
                                                       )
                                                     : day,
                                             delayed: event.target.checked,
-                                            at: gates.plan,
+                                            at: gates.plan - 1,
                                             frozen: false,
                                         });
                                     }}

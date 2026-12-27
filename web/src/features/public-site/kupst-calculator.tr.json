@@ -31,7 +31,7 @@
     "oneHour": "Tek saat",
     "wholeDay": "Tüm gün",
     "fields": {
-        "planMwh": "Beklenen üretim (MWh)",
+        "planMwh": "Plan (beklenen üretim, MWh)",
         "netMwh": "Net üretim (MWh)",
         "producedMwh": "Üretim (MWh)",
         "dayAheadPrice": "PTF (TL/MWh)",

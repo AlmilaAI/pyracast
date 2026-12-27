@@ -211,6 +211,9 @@
 .opening .selected ~ small {
     visibility: hidden;
 }
+.close .fallback {
+    color: var(--white);
+}
 .close .selected ~ small {
     display: none;
 }

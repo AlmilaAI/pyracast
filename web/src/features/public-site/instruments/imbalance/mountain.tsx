@@ -6,9 +6,11 @@ import css from "./page.module.css";
 
 export function Mountain({
     result,
+    seller,
     move,
 }: {
     result: Result;
+    seller: boolean;
     move: (n: number) => void;
 }) {
     const { hour, settlement, charge, im } = result;
@@ -23,6 +25,22 @@ export function Mountain({
     const ridge = (points: Point[]) =>
         linePath(points.map(([at, v]) => [x(at), y(v)]));
     const sun = x(actual) + "%";
+    const edge = x(actual) < 18 ? 1 : x(actual) > 82 ? -1 : 0;
+    const amount = (value: number, side: number, shift: number) => (
+        <text
+            x={sun}
+            y={104 + y(value) * 1.42 + 4 + (edge ? shift : 0)}
+            dx={(edge || side) * 11}
+            textAnchor={(edge || side) < 0 ? "end" : "start"}
+            stroke="var(--white)"
+            strokeWidth="3"
+            paintOrder="stroke"
+            fill="var(--forest)"
+        >
+            {tl(value)}
+        </text>
+    );
+    const outward = x(actual) > 50 ? -1 : 1;
     const label = (at: number, name: string, top: number, color: string) => {
         const position = x(at) + "%";
         const sign = x(at) > 50 ? -1 : 1;
@@ -102,19 +120,6 @@ export function Mountain({
                             <stop stopColor="var(--teal-708)" />
                             <stop offset="1" stopColor="var(--forest)" />
                         </linearGradient>
-                        <pattern
-                            id="snow"
-                            width="2"
-                            height="25"
-                            patternUnits="userSpaceOnUse"
-                        >
-                            <path
-                                d="M0 0L.7 12M1 0L1.3 5"
-                                stroke="var(--white)"
-                                opacity=".2"
-                                strokeWidth=".12"
-                            />
-                        </pattern>
                     </defs>
                     {charge && (
                         <>
@@ -132,8 +137,12 @@ export function Mountain({
                             />
                         </>
                     )}
-                    <path d={ridge(loss) + " V100 H0 Z"} fill="url(#slope)" />
-                    <path d={ridge(loss) + " V100 H0 Z"} fill="url(#snow)" />
+                    {seller && (
+                        <path
+                            d={ridge(loss) + " V100 H0 Z"}
+                            fill="url(#slope)"
+                        />
+                    )}
                 </svg>
 
                 <line
@@ -150,7 +159,12 @@ export function Mountain({
                     y2={
                         104 +
                         1.42 *
-                            y(Math.max(settlement.netLoss, charge?.amount ?? 0))
+                            y(
+                                Math.max(
+                                    seller ? settlement.netLoss : 0,
+                                    charge?.amount ?? 0,
+                                ),
+                            )
                     }
                     stroke="var(--amber)"
                     strokeWidth="3"
@@ -173,7 +187,7 @@ export function Mountain({
                 </svg>
                 {label(actual, "Üretim", 30, "var(--forest)")}
                 {charge && label(plan, "KGÜP", 61, "var(--teal-753)")}
-                {label(sold, "Satış", 90, "var(--forest)")}
+                {seller && label(sold, "Satış", 90, "var(--forest)")}
                 <g stroke="var(--white)" strokeWidth="2">
                     {charge && (
                         <circle
@@ -183,21 +197,31 @@ export function Mountain({
                             fill="var(--teal-729)"
                         />
                     )}
-                    <circle
-                        cx={sun}
-                        cy={104 + y(settlement.netLoss) * 1.42}
-                        r="6"
-                        fill="var(--forest)"
-                    />
+                    {seller && (
+                        <circle
+                            cx={sun}
+                            cy={104 + y(settlement.netLoss) * 1.42}
+                            r="6"
+                            fill="var(--forest)"
+                        />
+                    )}
                 </g>
+                {seller && amount(settlement.netLoss, outward, 16)}
+                {charge && amount(charge.amount, -outward, -8)}
             </svg>
             <div className={css.legend}>
-                <span>
-                    1 MWh eksik <b>{tl(short)}</b>
-                </span>
-                <span>
-                    1 MWh fazla <b>{tl(long)}</b>
-                </span>
+                {seller && <span data-key="loss">Dengesizlik kaybı</span>}
+                {charge && <span data-key="cost">KÜPST</span>}
+                {seller && (
+                    <>
+                        <span>
+                            1 MWh eksik <b>{tl(short)}</b>
+                        </span>
+                        <span>
+                            1 MWh fazla <b>{tl(long)}</b>
+                        </span>
+                    </>
+                )}
             </div>
             <DragRange
                 label="Üretimi değiştir"
@@ -205,7 +229,10 @@ export function Mountain({
                 max={span}
                 step={0.1}
                 value={actual}
-                valueText={energy(actual) + " · " + tl(settlement.netLoss)}
+                valueText={
+                    energy(actual) +
+                    (seller ? " · " + tl(settlement.netLoss) : "")
+                }
                 onChange={move}
             />
         </div>

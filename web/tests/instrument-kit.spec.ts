@@ -321,3 +321,54 @@ test.describe("the home range on a phone", () => {
         await expect(range).not.toHaveValue("1439");
     });
 });
+
+test.describe("a thumb over a drawing", () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+    test("scrolling past leaves the value, a sideways move or a tap sets it", async ({
+        page,
+    }) => {
+        await page.goto("/tr/rehber/enerji-dengesizligi/");
+        await page.waitForLoadState("networkidle");
+        const range = page.getByRole("slider", { name: "Üretimi değiştir" });
+        const cdp = await page.context().newCDPSession(page);
+        async function swipe(at: number, dx: number, dy: number) {
+            await range.evaluate((element) =>
+                element.scrollIntoView({
+                    block: "center",
+                    behavior: "instant",
+                }),
+            );
+            const box = (await range.boundingBox())!;
+            const x = box.x + box.width * at;
+            const y = box.y + box.height / 2;
+            await cdp.send("Input.dispatchTouchEvent", {
+                type: "touchStart",
+                touchPoints: [{ x, y }],
+            });
+            for (let step = 1; (dx || dy) && step <= 8; step++)
+                await cdp.send("Input.dispatchTouchEvent", {
+                    type: "touchMove",
+                    touchPoints: [
+                        { x: x + (dx * step) / 8, y: y + (dy * step) / 8 },
+                    ],
+                });
+            await cdp.send("Input.dispatchTouchEvent", {
+                type: "touchEnd",
+                touchPoints: [],
+            });
+        }
+        const before = await page.evaluate(() => scrollY);
+        await swipe(0.8, 3, -200);
+        await expect
+            .poll(() => page.evaluate(() => scrollY))
+            .toBeGreaterThan(before);
+        await expect(range).toHaveValue("8");
+        await swipe(0.6, -80, 2);
+        await expect(range).not.toHaveValue("8");
+        await swipe(0.9, 0, 0);
+        await expect
+            .poll(async () => Number(await range.inputValue()))
+            .toBeGreaterThan(12);
+    });
+});

@@ -10,6 +10,7 @@ import {
     deliveryMinute,
     firstOpen,
     gatesOf,
+    midCountry,
     planState,
     saleState,
     sunHours,
@@ -106,7 +107,9 @@ export function resolveView(rules: MarketRuleBook, now: Date, view: View) {
         if (!gates) return;
         const at = view.mode === "example" ? view.at : deliveryMinute(now, day);
         const sunny = sunHours(day);
-        const first = firstOpen(sunny, (hour) => planState(gates, at, hour));
+        const first = firstOpen(sunHours(day, midCountry), (hour) =>
+            planState(gates, at, hour),
+        );
         const picked = selected?.day === day ? selected : undefined;
         const hour = picked?.hour ?? first ?? sunny.at(-1)!;
         const sale = saleState(gates, at, hour);
@@ -220,26 +223,6 @@ function dailySteps(gates: Reading["gates"]): Step[] {
         ["instructions", gates.orders, "Talimat başlangıcı", "TEİAŞ"],
         ["intradayOpen", gates.intradayOpen, "GİP açılışı", "EPİAŞ GİP"],
     ];
-}
-
-export function nextDailyStep(reading: Reading, rules: MarketRuleBook) {
-    const { at, day } = reading;
-    const gates = at < 0 ? reading.gates : schedule(rules, shiftDay(day, 1));
-    const now = at < 0 ? at : at - dayMinutes;
-    const next =
-        gates &&
-        dailySteps(gates)
-            .sort((a, b) => a[1] - b[1])
-            .find(([, minute]) => minute > now);
-    if (next)
-        return (
-            next[2] +
-            " · " +
-            clock(next[1]) +
-            " · " +
-            timeLeft(next[1] - now) +
-            " kaldı"
-        );
 }
 
 export function stepsOf(reading: Reading) {
