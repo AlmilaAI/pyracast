@@ -81,7 +81,9 @@ def _make(candidate: Candidate, prepared: Prepared, members: DayMembers) -> None
 
 
 def _judge(candidate: Candidate, prepared: Prepared) -> bool:
+    started = monotonic()
     answer = candidate.applied(prepared)
+    apply_seconds = monotonic() - started
     if answer is None:
         return False
     calculation = issue.at_the_age_of_the_readings(issue.SERVED[0], prepared, candidate.source.day)
@@ -90,10 +92,12 @@ def _judge(candidate: Candidate, prepared: Prepared) -> bool:
     seconds = monotonic() - start
     difference = kept_past.compare(candidate.plant, full, answer[1])
     logger.info(
-        "past_judge plant=%s day=%s comparison=%s full_s=%.4f",
+        "past_judge morning=%s plant=%s day=%s comparison=%s apply_s=%.4f full_s=%.4f",
+        candidate.source.site.slot.date(),
         candidate.plant,
         full.day,
         difference or "equal",
+        apply_seconds,
         seconds,
     )
     return not difference
@@ -207,7 +211,12 @@ def deliver_past(pk: int) -> None:
             done = prepare_plant(row.plant_id, now)
         except WithheldError as reason:
             done = True
-            logger.info("past_withheld plant=%s reason=%s", row.plant_id, reason)
+            logger.info(
+                "past_withheld morning=%s plant=%s reason=%s",
+                now.astimezone(ZONE).date(),
+                row.plant_id,
+                reason,
+            )
         with storage():
             owned = KeptPast.objects.filter(pk=pk, lease_expires_at=row.lease_expires_at)
             if done:

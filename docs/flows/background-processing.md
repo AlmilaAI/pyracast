@@ -1,18 +1,16 @@
 # Background processing
 
-One dispatcher publishes due work to RabbitMQ and workers run it (`src/pyracast/orchestration/`,
-`src/pyracast/background/`). Job guarantees: [ARCHITECTURE.md](../ARCHITECTURE.md#background-work);
-lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
+The dispatcher publishes due work to RabbitMQ. See [guarantees](../ARCHITECTURE.md#background-work)
+and [lock order](../ARCHITECTURE.md#tenancy-and-authorization).
 
-- Each cycle runs every phase in `src/pyracast/orchestration/dispatcher.py`; one failure never stops
-  others. Phases record failure codes, never provider messages.
-- During a restore hold, no phase runs; only sign-in/reset codes and invitations requested since
-  the restore publish ([backups](host-supervision-and-alerting.md#backups)). Unreadable holds
-  publish nothing.
-- Work for full queues waits in PostgreSQL. Heartbeats renew after broker answers, so
-  the watchdog restarts the dispatcher during outages.
-- `morning_opportunity_open` protects live work across background selection, market reservations and
-  claims. Outside live priority, reconciliation prunes old sealed or superseded checks.
+- Each cycle runs every phase in `src/pyracast/orchestration/dispatcher.py`. Failures record
+  codes without provider messages and leave other phases running.
+- [Restore holds](host-supervision-and-alerting.md#backups) suspend phases except new sign-in,
+  reset and invitation deliveries. Unreadable holds publish nothing.
+- Full queues leave work in PostgreSQL. Broker answers renew heartbeats. The watchdog
+  restarts stalled dispatchers.
+- `morning_opportunity_open` protects background selection, market reservations and claims.
+  Outside live priority, reconciliation prunes old sealed or superseded checks.
 - Market dispatch runs live work, then outside mornings directory updates, past readings and past
   plans; real-time days that every plant on the feed holds in a complete settled month come last,
   and a past plan waits only for the other readings of its customer rank or better. Local checks
@@ -31,8 +29,12 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - Background loads yield to mornings and live work and run side by side on three resources
   (`src/pyracast/method_forecasts/background_admission.py`): weather points up to `WEATHER_POINTS` and the
   account's processing slots, one market request at a time, and one computation (imports, past-day
-  updates, past estimates). Live market work holds only the market, from the moment it is due. Freed
-  places refill every two seconds between cycles; there too the market serves live work first.
+  updates, past estimates, then [forecast preparation](forecast-issuance.md#kept-past)).
+  Due live market work holds only the market. Places refill every two seconds, live first.
+- One fleet query per minute wakes changed plants once yesterday is complete.
+  Full checks run at 05:00 and 08:00. Preparation rests 08:30–09:20, yields to live work,
+  pairs tomorrow with the following day, then handles today. Five plants rotate through
+  bitwise comparison. One difference stops reuse globally and [alarms](delivery-health-check.md).
 - Forecast updates use three bands with rotation (`src/pyracast/accounts/fairness.py`):
   `update_forecast_forward` (singly via `FORWARD_UPDATE_LOCK`, behind `customer_work_held`) runs
   band 0 (newest today/tomorrow, tomorrow first) then band 1 (other forward days), skipping superseded
@@ -68,10 +70,9 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 
 ## Clock ladder
 
-- Each bound stays shorter than the next — actor time limit, job lease, worker drain, Compose stop
-  grace and systemd stop timeout.
+- Actor limit < job lease < worker drain < Compose grace < systemd stop timeout.
 - Health lag must exceed one dispatcher cycle plus poll interval, or phases read stale.
-- Every actor starts and ends with fresh connections. Client keepalives and `tcp_user_timeout` end
-  dead-peer calls after about `DATABASE_DEAD_PEER_SECONDS`.
+- Actors refresh connections at both ends. Keepalives and `tcp_user_timeout` bound dead-peer
+  calls to about `DATABASE_DEAD_PEER_SECONDS`.
 - Worker threads busy past `longest_run` plus `WORKER_LIVENESS_SLACK` fail their service's
   liveness (`src/pyracast/background/liveness.py`).

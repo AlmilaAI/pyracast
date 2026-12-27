@@ -32,6 +32,7 @@ from pyracast.shared_correction.centre_version import (
 )
 from pyracast.shared_correction.old_readings import at_age, last_reading
 from pyracast.shared_correction.version import BaseDiagnostics
+from pyracast.update_clock import is_morning
 
 from . import issue, past_codec
 from .assemble import history_digest, horizons, meter_digest
@@ -310,6 +311,21 @@ class Trial:
     candidates: dict[date, Candidate] = field(default_factory=dict)
     full_only: bool = False
 
+    def _call(self, slot: datetime) -> str:
+        if self.full_only:
+            return "full"
+        return "morning" if is_morning(slot) else "refresh"
+
+    def _miss(self, site: WeatherSite, day: date, reason: str) -> None:
+        logger.info(
+            "past_issue morning=%s plant=%s day=%s call=%s state=%s comparison=miss",
+            site.slot.date(),
+            site.facts.plant_id,
+            day,
+            self._call(site.slot),
+            reason,
+        )
+
     def begin(self, site: WeatherSite, prepared: Prepared, cutoff: datetime) -> Prepared:
         if not enabled() or issue.SERVED[0].version != OPEN_BLEND_V7:
             return prepared
@@ -329,9 +345,8 @@ class Trial:
                     work.applied[day] = answer
             self.candidates.update(group)
         except Exception as error:
-            logger.warning(
-                "past_unreadable plant=%s reason=%s", site.facts.plant_id, type(error).__name__
-            )
+            for day in prepared.inputs.target_days:
+                self._miss(site, day, type(error).__name__)
             return prepared
         return replace(prepared, days=work)
 
@@ -339,6 +354,9 @@ class Trial:
         work = prepared.days
         if not work:
             return
+        for day in prepared.inputs.target_days:
+            if day not in work.made and day not in work.applied and day in self.candidates:
+                self._miss(self.candidates[day].source.site, day, "no_day_past")
         for day, past in work.made.items():
             candidate = self.candidates.get(day)
             if candidate is None:
@@ -346,12 +364,7 @@ class Trial:
             try:
                 self._keep(candidate, prepared, past, work.full[day], seconds)
             except Exception as error:
-                logger.warning(
-                    "past_unreadable plant=%s day=%s reason=%s",
-                    candidate.plant,
-                    day,
-                    type(error).__name__,
-                )
+                self._miss(candidate.source.site, day, type(error).__name__)
 
     def _keep(
         self,
@@ -370,36 +383,45 @@ class Trial:
         ):
             outcome = compare(candidate.plant, full, answer[1]) or "equal"
 
+        apply_seconds = monotonic() - start
+        if not candidate.ready:
+            last = last_reading(prepared.record, past.day, prepared.unlearnt_hours)
+            candidate.keep(past, last)
         logger.info(
-            "past_issue morning=%s plant=%s day=%s state=%s ready_at=%s "
+            "past_issue morning=%s plant=%s day=%s call=%s state=%s ready_at=%s "
             "comparison=%s apply_s=%.4f full_group_s=%.4f",
             prepared.inputs.slot_at.date(),
             candidate.plant,
             past.day,
+            self._call(prepared.inputs.slot_at),
             candidate.reason,
             candidate.ready.isoformat() if candidate.ready else None,
             outcome,
-            monotonic() - start,
+            apply_seconds,
             seconds,
         )
-        if not candidate.ready:
-            last = last_reading(prepared.record, past.day, prepared.unlearnt_hours)
-            candidate.keep(past, last)
 
     def verify(self) -> None:
-        try:
-            valid = all(c.current() for c in self.candidates.values() if c.used is not None)
-        except Exception:
+        valid = True
+        for candidate in self.candidates.values():
+            if candidate.used is None:
+                continue
+            reason = "inputs_row_or_approval"
+            try:
+                if candidate.current():
+                    continue
+            except Exception as error:
+                reason = type(error).__name__
             valid = False
-        if not valid:
-            for candidate in self.candidates.values():
-                if candidate.used is not None:
-                    logger.warning(
-                        "past_changed morning=%s plant=%s day=%s",
-                        candidate.source.site.slot.date(),
-                        candidate.plant,
-                        candidate.source.day,
-                    )
+            slot = candidate.source.site.slot
+            logger.warning(
+                "past_changed morning=%s plant=%s day=%s call=%s reason=%s",
+                slot.date(),
+                candidate.plant,
+                candidate.source.day,
+                self._call(slot),
+                reason,
+            )
         self.candidates.clear()
         if not valid and settings.PYRACAST_KEPT_PAST == "on":
             self.full_only = True

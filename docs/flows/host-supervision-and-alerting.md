@@ -39,6 +39,8 @@ A watchdog checks and repairs the production host; Cloud Monitoring turns host e
 
 ## Backups
 
+- Archives and resets leave the unlogged forecast past empty.
+
 - Hourly, and before a release changes it or a light one finds no backup of the last hour, the database
   is dumped to a private bucket; a weekly rehearsal proves the newest. No WAL archiving. The backup's age
   counts from the later of the last backup and the end of the last maintenance the watchdog saw, since
