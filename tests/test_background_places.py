@@ -1,7 +1,11 @@
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from itertools import groupby
+from typing import Any
 from uuid import uuid4
 
+import httpx
 import pytest
 
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
@@ -12,11 +16,18 @@ from pyracast.metering.models import (
     MeterPeriod,
     MeterRequirement,
 )
-from pyracast.method_forecasts import background_admission, retrospective_throttle
+from pyracast.method_forecasts import (
+    background_admission,
+    retrospective_throttle,
+    weather_history_reservations,
+)
+from pyracast.method_forecasts import weather_history_delivery as delivery
 from pyracast.method_forecasts.background_admission import Resource, free_places
 from pyracast.method_forecasts.models import MethodSlotJob, RetrospectiveUnit
 from pyracast.method_forecasts.weather_feeds import PointFields, new_feed
+from pyracast.method_forecasts.weather_history_delivery import SLICE_CALLS, UNSENT_REST
 from pyracast.openmeteo.access import Mode
+from pyracast.openmeteo.client import RequestNotSentError
 from pyracast.orchestration import background
 from pyracast.orchestration.background import BackgroundRefill
 from pyracast.orchestration.dispatcher import _background_actors
@@ -26,7 +37,12 @@ from tests.support.meter_acquisition import install_store
 from tests.support.retrospective import DAY as TARGET
 from tests.support.retrospective import NOW as AFTER_TARGET
 from tests.support.retrospective import TIMES, retrospective_plant
-from tests.support.weather_loads import WeatherScenario
+from tests.support.weather_loads import (
+    WeatherScenario,
+    request_key,
+    shorten_history,
+    weather_answer,
+)
 from tests.support.weather_loads import weather as weather
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -56,6 +72,102 @@ def test_a_customer_registered_today_leads_49_silent_points(weather: WeatherScen
     customer = weather.feeds(weather.plant()).get().pk
 
     assert published(weather) == [customer, silent[0]]
+
+
+def test_the_history_of_one_point_is_whole_before_the_next_begins(
+    weather: WeatherScenario,
+) -> None:
+    shorten_history(weather, weather.clock.now.date() - timedelta(days=5))
+    plants = [weather.plant(str(i), longitude=35 + i) for i in range(3)]
+
+    while messages := weather.publish_weather():
+        for message in messages:
+            weather.deliver(message.args[0])
+
+    asked = [float(request.url.params["longitude"]) for _, request in weather.requests]
+    assert len(asked) > len(plants) * SLICE_CALLS
+    assert [longitude for longitude, _ in groupby(asked)] == [35, 36, 37]
+    assert not WeatherFeed.objects.filter(entry_complete_at=None).exists()
+
+
+def test_a_point_whose_worker_died_goes_on_after_the_lease_without_losing_a_request(
+    weather: WeatherScenario,
+) -> None:
+    weather.places(2)
+    shorten_history(weather, weather.clock.now.date() - timedelta(days=5))
+    first, second = [
+        weather.feeds(weather.plant(str(i), longitude=35 + i)).get().pk for i in range(2)
+    ]
+
+    def dies(request: httpx.Request) -> httpx.Response:
+        if len(weather.requests) == 3:
+            raise SystemExit
+        return weather_answer(request)
+
+    weather.answer = dies
+    assert published(weather) == [first, second]
+    with pytest.raises(SystemExit):
+        weather.deliver(first)
+    lost = request_key(weather.requests[-1][1])
+    weather.deliver(first)
+    assert len(weather.requests) == 3
+
+    while messages := published(weather):
+        assert messages == [second]
+        weather.deliver(second)
+    weather.clock.advance(LEASE + SECOND)
+    while messages := published(weather):
+        for feed in messages:
+            weather.deliver(feed)
+
+    asked = Counter(
+        (request.url.params["longitude"], request_key(request)) for _, request in weather.requests
+    )
+    assert [key for (_, key), times in asked.items() if times > 1] == [lost]
+    assert not WeatherFeed.objects.filter(entry_complete_at=None).exists()
+
+
+def test_a_point_that_sends_nothing_holds_no_other_point_back(weather: WeatherScenario) -> None:
+    shorten_history(weather, weather.clock.now.date() - timedelta(days=5))
+    stuck, other = [weather.feeds(weather.plant(str(i), longitude=35 + i)).get() for i in range(2)]
+    arm = weather_history_reservations.arm_history
+
+    def refused(feed_id: int, *args: Any) -> None:
+        if feed_id == stuck.pk:
+            raise RequestNotSentError
+        arm(feed_id, *args)
+
+    with weather.monkeypatch.context() as refusing:
+        refusing.setattr(delivery, "arm_history", refused)
+        for _ in range(6):
+            for feed in published(weather):
+                weather.deliver(feed)
+    other.refresh_from_db()
+    assert other.entry_complete_at
+    assert {request.url.params["longitude"] for _, request in weather.requests} == {"36.0"}
+
+    weather.clock.advance(UNSENT_REST)
+    assert published(weather) == [stuck.pk]
+
+
+def test_a_finished_point_gets_its_new_run_before_unfinished_ones_go_on(
+    weather: WeatherScenario,
+) -> None:
+    nearly, uncounted, finished = silent_points(weather, 3)
+    now = weather.clock.now
+    WeatherFeed.objects.filter(pk=nearly).update(entry_remaining_items=1)
+    WeatherFeed.objects.filter(pk=finished).update(
+        entry_remaining_items=0,
+        entry_complete_at=now,
+        recent_entry_complete_at=now,
+        last_served_at=now,
+    )
+
+    assert published(weather) == [finished, nearly]
+    WeatherFeed.objects.filter(pk__in=(finished, nearly)).update(
+        next_attempt_at=now + timedelta(minutes=1), dispatched_at=None
+    )
+    assert published(weather) == [uncounted]
 
 
 def test_two_dispatchers_fill_the_places_once(weather: WeatherScenario) -> None:
@@ -204,10 +316,11 @@ def test_a_computation_whose_worker_died_frees_the_processor_at_the_end_of_its_l
     assert free_places(AFTER_TARGET + LEASE + SECOND, Resource.COMPUTATION)
 
 
-def test_every_point_is_served_within_a_day_beside_customers_that_go_first(
+def test_every_point_is_finished_within_a_day_beside_customers_that_go_first(
     weather: WeatherScenario,
 ) -> None:
-    slices = dict.fromkeys(silent_points(weather, 9), 8)
+    silent = silent_points(weather, 9)
+    slices = dict.fromkeys(silent, 8)
     customers = [weather.feeds(weather.plant(str(i), longitude=35 + i)).get().pk for i in range(3)]
     slices |= dict.fromkeys(customers, 8)
     finished: list[int] = []
@@ -215,7 +328,11 @@ def test_every_point_is_served_within_a_day_beside_customers_that_go_first(
     for _ in range(96):
         for feed in published(weather):
             slices[feed] -= 1
-            state = {"dispatched_at": None, "last_served_at": weather.clock.now}
+            state = {
+                "dispatched_at": None,
+                "last_served_at": weather.clock.now,
+                "entry_remaining_items": slices[feed] * SLICE_CALLS,
+            }
             if not slices[feed]:
                 finished.append(feed)
                 state["next_work_at"] = weather.clock.now + timedelta(days=2)
@@ -223,7 +340,7 @@ def test_every_point_is_served_within_a_day_beside_customers_that_go_first(
         weather.clock.advance(timedelta(minutes=15))
 
     assert set(finished[:3]) == set(customers)
-    assert set(finished) == set(slices)
+    assert finished[3:] == silent
 
 
 def test_a_round_starts_no_more_units_than_places_were_free(

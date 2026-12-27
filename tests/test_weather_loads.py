@@ -833,16 +833,16 @@ def test_weather_monthly_allowance_matches_every_send_and_resets_at_utc_month(
         )
         assert used == len(weather.requests)
         assert calls == sum(addressed_to(owner, sent) for _, sent in weather.requests)
-        if calls == (24 if owner.pk == first.pk else 25):
+        if used == 49:
             weather.clock.advance(100 * SECOND)
         return weather_answer(request)
 
     weather.answer = check_commit
-    for _ in range(4):
+    for _ in range(3):
         _dispatch_slice(weather)
     one.refresh_from_db()
     two.refresh_from_db()
-    assert (charged(one), charged(two), _allowance(AS_OF)) == (24, 25, 49)
+    assert (charged(one), charged(two), _allowance(AS_OF)) == (40, 9, 49)
     _race_weather_publications(weather)
     (final,) = weather.messages()
     weather.deliver(final.args[0])
