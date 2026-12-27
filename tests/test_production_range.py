@@ -534,7 +534,7 @@ def test_the_first_month_discovers_the_settlement_identity_before_collecting_rea
         assert reserve(now) == (METER, job.requirement_id)
         assert run_epias_job(job.pk, now=now)
     assert directory_requests == [night, next_check]
-    assert reading_pages == list(range(1, 9))
+    assert reading_pages == [1]
     snapshots = EpiasSnapshot.objects.filter(job=job, complete=True).order_by("target_date")
     assert list(snapshots.values_list("target_date", flat=True)) == sorted(
         dates(start, date(2026, 12, 31))

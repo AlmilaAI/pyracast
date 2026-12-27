@@ -171,6 +171,16 @@ def test_prepare_refuses_when_the_site_is_not_ready(
     assert commands.running == APPLICATION | EDGE | SUPPORT
 
 
+def test_prepare_refuses_while_the_unit_is_starting_the_site(
+    host: Host, commands: FakeCommands, uploads: dict[str, bytes]
+) -> None:
+    commands.unit_starting = True
+    with pytest.raises(RefusedError, match=r"pyracast\.service is starting the site"):
+        reset_database.prepare(host)
+    assert not host.marker.exists()
+    assert commands.running == APPLICATION | EDGE | SUPPORT
+
+
 @pytest.mark.parametrize("subcommand", ["prepare", "abort", "reset", "restore"])
 def test_every_subcommand_refuses_while_another_operation_holds_the_release_lock(
     host: Host, commands: FakeCommands, uploads: dict[str, bytes], subcommand: str

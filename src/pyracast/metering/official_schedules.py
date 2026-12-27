@@ -95,6 +95,7 @@ from pyracast.metering.plan_identity import (
     plan_identity,
     vetoed,
 )
+from pyracast.metering.plan_months import PlanMonths
 from pyracast.metering.plant_code_models import (
     EicVerification,
     PlantCodeProposal,
@@ -126,6 +127,7 @@ class SchedulePublication:
     refresh: bool = False
     repair: bool = False
     purpose: str = "daily"
+    months: PlanMonths | None = None
     retry_at: datetime | None = None
 
     def lock_permit(self) -> bool:
@@ -275,7 +277,7 @@ def configure_official_schedule(
     units: Sequence[OfficialScheduleUnitInput],
     measurement_basis: MeasurementBasis | None = None,
     client: EpiasClient | None = None,
-    deadline: float | None = None,
+    seconds: float | None = None,
 ) -> OfficialScheduleMapping:
     require_platform_admin(actor)
     plant = schedule_plants().select_related("region").get(pk=plant_id)
@@ -304,6 +306,7 @@ def configure_official_schedule(
             "console",
             may_be_empty=UNIT_LISTS,
         )
+        deadline = None if seconds is None else monotonic() + seconds
         confirmed = _verify_units(provider, units, starts_on, deadline)
         _verify_manual_plant_catalogue(provider, checked_code, units, starts_on, deadline)
     ordered = tuple(sorted(units))
@@ -894,6 +897,7 @@ def collect_official_schedule(
         may_be_empty=frozenset({EpiasCall.UNITS_BY_PLANT})
         if mapping.source == OfficialScheduleSource.MANUAL
         else frozenset(),
+        months=publication.months if publication else None,
     )
     try:
         read = read_official_schedule(mapping, target_date, provider, deadline)

@@ -134,6 +134,10 @@ jobs:
         id: content_unit
         if: *after-checkout
         run: sudo CI=true bash deploy/test-content-sync.sh
+      - name: Start the application unit with its disk, its start and a maintenance in the way
+        id: start_unit
+        if: *after-checkout
+        run: sudo CI=true bash deploy/test-start-unit.sh
       - id: terraform
         if: *after-checkout
         uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
@@ -167,6 +171,7 @@ jobs:
           OUTCOME_boot: ${{ steps.boot.outcome }}
           OUTCOME_systemd: ${{ steps.systemd.outcome }}
           OUTCOME_content_unit: ${{ steps.content_unit.outcome }}
+          OUTCOME_start_unit: ${{ steps.start_unit.outcome }}
           OUTCOME_terraform: ${{ steps.terraform.outcome }}
           OUTCOME_terraform_fmt: ${{ steps.terraform_fmt.outcome }}
           OUTCOME_terraform_init: ${{ steps.terraform_init.outcome }}
@@ -175,6 +180,7 @@ jobs:
             {"checkout": [], "actionlint": ["checkout"], "shellcheck": ["checkout"],
             "release_recovery": ["checkout"], "boot": ["checkout"], "systemd": ["checkout"],
             "content_unit": ["checkout"],
+            "start_unit": ["checkout"],
             "terraform": ["checkout"], "terraform_fmt": ["terraform"],
             "terraform_init": ["terraform"], "terraform_validate": ["terraform_init"]}
         run: &report-step-outcomes |

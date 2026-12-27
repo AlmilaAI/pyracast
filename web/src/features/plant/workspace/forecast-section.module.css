@@ -1,0 +1,20 @@
+/* The open losses stand above the chart. One with no question and no open form is a line, not a card. */
+.losses :global(.outage-candidates) {
+    margin-top: var(--space-4-5);
+}
+.losses :global(.outage-candidate:not(:has(.notice, form))) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+    margin-top: var(--space-2-5);
+    padding: 0;
+    border: 0;
+
+    & > * {
+        margin: 0;
+    }
+    & > h4 {
+        flex-basis: 100%;
+    }
+}

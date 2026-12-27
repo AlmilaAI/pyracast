@@ -157,18 +157,33 @@ def test_provisioning_creates_the_statement_statistics_extension(scratch_databas
         ).fetchall() == [("public",)]
 
 
-def test_statement_statistics_are_reserved_for_the_database_operator(scratch_database: str) -> None:
+def test_the_application_role_alone_reads_statement_statistics(scratch_database: str) -> None:
     provision(scratch_database)
     provision(scratch_database)
     with psycopg.connect(**server_parameters(scratch_database)) as connection:
-        for role in ("pyracast_app", "pyracast_owner"):
+        for role, reads in (("pyracast_app", True), ("pyracast_owner", False)):
             assert connection.execute(
                 "SELECT has_table_privilege(%s, 'public.pg_stat_statements', 'SELECT'), "
                 "has_table_privilege(%s, 'public.pg_stat_statements_info', 'SELECT'), "
                 "has_function_privilege(%s, 'public.pg_stat_statements(boolean)', 'EXECUTE'), "
                 "has_function_privilege(%s, 'public.pg_stat_statements_info()', 'EXECUTE')",
                 (role, role, role, role),
-            ).fetchone() == (False, False, False, False)
+            ).fetchone() == (reads, reads, reads, reads)
+        assert connection.execute(
+            "SELECT pg_has_role('pyracast_app', 'pg_read_all_stats', 'MEMBER')"
+        ).fetchone() == (False,)
+
+
+def test_provisioned_sessions_write_no_statement_text_into_the_server_log(
+    scratch_database: str,
+) -> None:
+    provision(scratch_database)
+    provision(scratch_database)
+    with psycopg.connect(**server_parameters(scratch_database)) as connection:
+        assert connection.execute(
+            "SELECT current_setting('log_min_error_statement'), "
+            "current_setting('log_temp_files'), current_setting('log_lock_waits')"
+        ).fetchone() == ("panic", "16MB", "on")
 
 
 def test_role_check_refuses_runtime_writes_to_the_ledger_until_provisioning_converges(
