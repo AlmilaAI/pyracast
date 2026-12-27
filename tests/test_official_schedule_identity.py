@@ -2468,14 +2468,21 @@ OTHER_PLANT = (PLANT_CODE,)
     ("now", "codes", "roster", "settled"),
     [
         (NOW, None, OTHERS_ONLY, True),
-        (NOW, OTHER_PLANT, NAMED, True),
+        (NOW, OTHER_PLANT, OTHERS_ONLY, True),
+        (NOW, OTHER_PLANT, NAMED, False),
         (NOW, None, {PAST_OWNER: ()}, False),
-        (NOW, (), NAMED, False),
         # The same answers on the delivery day itself.
         (NOW - timedelta(days=7), None, OTHERS_ONLY, False),
-        (NOW - timedelta(days=7), OTHER_PLANT, NAMED, False),
+        (NOW - timedelta(days=7), OTHER_PLANT, OTHERS_ONLY, False),
     ],
-    ids=["unit_unlisted", "plant_unlisted", "no_units", "no_plants", "today_unit", "today_plant"],
+    ids=[
+        "unit_unlisted",
+        "plant_unlisted",
+        "plant_row_dropped",
+        "no_units",
+        "today_unit",
+        "today_plant",
+    ],
 )
 def test_a_past_day_on_which_the_market_did_not_list_the_plant_has_no_plan(
     monkeypatch: pytest.MonkeyPatch,

@@ -35,7 +35,6 @@ from pyracast.epias import (
     EpiasClient,
     EpiasError,
     EpiasScheduleUnit,
-    NotListedError,
     OfficialKgupDay,
     kgup_day_bounds,
 )
@@ -423,6 +422,13 @@ def _trusted_meter_revisions() -> QuerySet[EpiasConnectionRevision]:
     )
 
 
+class UnitsNotListedError(EpiasError):
+    """The day's organization lists name other units, but none of the plant's."""
+
+    def __init__(self) -> None:
+        super().__init__("epias_schedule_discovery_unmatched", retryable=False)
+
+
 def _pms_identity(
     provider: EpiasClient | OfficialPublications,
     plant_eic: str,
@@ -473,7 +479,7 @@ def _discover_units(
             matches[key] = (organization_id, unit)
     if matches.keys() != identities:
         if any_listed and not matches:
-            raise NotListedError
+            raise UnitsNotListedError
         raise EpiasError("epias_schedule_discovery_unmatched", retryable=False)
     return {
         OfficialScheduleUnitInput(organization_id, identifier, eic): unit
@@ -817,7 +823,15 @@ def read_official_schedule(
     else:
         if deadline is None:
             deadline = monotonic() + DISCOVERY_SECONDS
-        pms_id, identities = _pms_identity(provider, catalogue_code, target_date, deadline)
+        try:
+            pms_id, identities = _pms_identity(provider, catalogue_code, target_date, deadline)
+        except EpiasError as error:
+            unlisted = str(error) == "epias_schedule_discovery_unmatched"
+            if unlisted and error.call == EpiasCall.PLANT_LIST:
+                # The plant list drops rows without an EIC, so the organizations' lists decide.
+                linked = {(unit.uevcb_id, unit.uevcb_eic) for unit in units}
+                _discover_units(provider, linked, target_date, deadline)
+            raise
         if plan_identity(
             mapping.plant_id, catalogue_code, (eic for _, eic in identities)
         ) != mapping_plan_identity(mapping):
