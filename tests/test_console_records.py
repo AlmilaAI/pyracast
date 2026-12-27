@@ -450,6 +450,13 @@ VISIT_ACTIVITY = (
         "Plant performance spreadsheet",
         "Santral performans tablosu",
     ),
+    ("GET", "regions/plants/error-cost", "Plant error cost", "Santral hata maliyeti"),
+    (
+        "GET",
+        "regions/plants/error-cost/export",
+        "Plant error cost spreadsheet",
+        "Santral hata maliyeti tablosu",
+    ),
     (
         "GET",
         "regions/plants/production/imports",

@@ -49,6 +49,7 @@ from pyracast.plants.issue_choice import (
 )
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
+    counted_outage_ids,
     issue_options,
     record_start,
 )
@@ -146,8 +147,7 @@ class ComparedDay:
     lower_error: ComparisonSide | None
     plan_matches_forecast: PlanForecastMatch | None
     hours: tuple[ComparedInterval, ...]
-    forecast_issue_id: int | None = None
-    forecast_version_id: int | None = None
+    forecast_outage_revision_ids: tuple[int, ...] | None = None
 
     @property
     def plan_is_compared_forecast(self) -> bool:
@@ -393,6 +393,7 @@ def production_comparison(
     start_date: date | None = None,
     end_date: date | None = None,
     forecast_time: time | None = None,
+    include_forecast_outage_pins: bool = False,
     tenant_id: int | None = None,
     workspace_name: str = "",
     region_id: int | None = None,
@@ -434,6 +435,7 @@ def production_comparison(
             include_retrospective=True,
             include_quarter_intervals=interval == 15,
             whole_versions=True,
+            include_empty_evidence=True,
             plan_deadline=plans.deadline,
             extra_pending_calls=lazy_pending,
         )
@@ -454,6 +456,17 @@ def production_comparison(
         {picked.forecast_id for picked in picks.values()},
         with_overlay_fields=any(row.overlays for row in past.values()),
     )
+    pinned_outage_ids: dict[date, tuple[int, ...]] = {}
+    if include_forecast_outage_pins and picks:
+        for target_day, ids in counted_outage_ids(
+            [issues[picked.forecast_id] for picked in picks.values() if picked.version_id is None]
+        ).items():
+            pinned_outage_ids[target_day] = tuple(int(pk) for pk in ids)
+        for day, picked in picks.items():
+            if picked.version_id is not None:
+                pinned_outage_ids[day] = tuple(
+                    int(pk) for pk in found.versions[picked.version_id].incident_revision_ids
+                )
     figures: dict[date, Figure] = {
         day: comparison_figure(
             issues[picked.forecast_id],
@@ -485,6 +498,7 @@ def production_comparison(
             waiting=day in waiting,
             zone=zone,
             units=units,
+            forecast_outage_revision_ids=pinned_outage_ids.get(day),
         )
 
     native_days = {day: compared(day, row.resolution_minutes) for day, row in past.items()}
@@ -765,6 +779,7 @@ def _build_compared_day(
     waiting: bool,
     zone: ZoneInfo,
     units: DisplayUnits,
+    forecast_outage_revision_ids: tuple[int, ...] | None = None,
 ) -> ComparedDay:
     production = day.production
     forecast_map = parse_figure_intervals(
@@ -953,8 +968,7 @@ def _build_compared_day(
         lower_error=day_lower,
         plan_matches_forecast=plan_match,
         hours=tuple(hours),
-        forecast_issue_id=day.picked.forecast_id if day.picked is not None else None,
-        forecast_version_id=day.picked.version_id if day.picked is not None else None,
+        forecast_outage_revision_ids=forecast_outage_revision_ids,
     )
 
 

@@ -27,11 +27,8 @@ from pyracast.plants.capacity import in_force, plant_capacity, with_latest_capac
 from pyracast.plants.compared_hours import rounded_mwh
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.history import PendingCallsReader
-from pyracast.plants.issued_forecasts import counted_outage_ids
 from pyracast.plants.models import (
     LicenceKind,
-    MethodIssue,
-    MethodIssueVersion,
     Plant,
     SellerKind,
 )
@@ -729,30 +726,6 @@ def _fault_surcharge_segments(
     return tuple(segments)
 
 
-def _forecast_outage_revisions(days: Sequence[ComparedDay]) -> dict[date, tuple[int, ...]]:
-    """Outage revision IDs pinned on each day's selected forecast, if recorded."""
-    version_days = {
-        comp_day.forecast_version_id: comp_day.date
-        for comp_day in days
-        if comp_day.forecast_version_id is not None
-    }
-    issue_stubs = [
-        MethodIssue(pk=comp_day.forecast_issue_id)
-        for comp_day in days
-        if comp_day.forecast_version_id is None and comp_day.forecast_issue_id is not None
-    ]
-    by_day: dict[date, tuple[int, ...]] = {}
-    if issue_stubs:
-        for target_day, ids in counted_outage_ids(issue_stubs).items():
-            by_day[target_day] = tuple(int(pk) for pk in ids)
-    if version_days:
-        for version_id, ids in MethodIssueVersion.objects.filter(
-            pk__in=list(version_days)
-        ).values_list("pk", "incident_revision_ids"):
-            by_day[version_days[version_id]] = tuple(int(pk) for pk in ids)
-    return by_day
-
-
 def plant_month_error_cost(
     access: WorkspaceAccess,
     tenant_id: int,
@@ -831,6 +804,7 @@ def month_error_cost(
         reduced_states=None,
         start_date=month_start,
         end_date=end_date,
+        include_forecast_outage_pins=True,
         tenant_id=tenant_id,
         workspace_name=workspace_name,
         region_id=region_id,
@@ -841,7 +815,6 @@ def month_error_cost(
     prices = market_prices_read(window_start, window_end)
     rates_on = day_rates_read()
     outage_history = outage_history_read(plant.pk, now)
-    forecast_revisions_by_day = _forecast_outage_revisions(comparison.days)
 
     rates_by_day = {day: rates_on(day) for day in span_days}
     quarter_hour_unsupported = all(rates_by_day[day].quarter_hour for day in span_days)
@@ -883,7 +856,7 @@ def month_error_cost(
             outage_history=outage_history,
             now=now,
             standalone_2027=standalone_2027,
-            forecast_revision_ids=forecast_revisions_by_day.get(comp_day.date),
+            forecast_revision_ids=comp_day.forecast_outage_revision_ids,
         )
         for comp_day in comparison.days
     )
@@ -905,7 +878,7 @@ def month_error_cost(
                     outage_history=outage_history,
                     now=now,
                     standalone_2027=False,
-                    forecast_revision_ids=forecast_revisions_by_day.get(comp_day.date),
+                    forecast_revision_ids=comp_day.forecast_outage_revision_ids,
                 )
                 for comp_day in comparison.days
             )

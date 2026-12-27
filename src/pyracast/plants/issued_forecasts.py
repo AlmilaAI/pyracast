@@ -507,6 +507,7 @@ def issue_options(  # noqa: C901
     retrospective_only: bool = False,
     include_quarter_intervals: bool = False,
     whole_versions: bool = False,
+    include_empty_evidence: bool = False,
     plan_deadline: Callable[[date], datetime | None] | None = None,
     extra_pending_calls: Collection[tuple[datetime, datetime, str]]
     | Callable[[], Collection[tuple[datetime, datetime, str]]] = (),
@@ -568,6 +569,8 @@ def issue_options(  # noqa: C901
         ).annotate(**annotations)
     issues: list[Any] = list(candidates)
     if not issues:
+        if not include_empty_evidence:
+            return IssueOptions()
         # Preserve plant-level incident and false-zero evidence even when no forecasts exist.
         has_incidents, raw_false_zeros = Plant.objects.filter(pk=plant_id).annotate(
             has_incidents=has_incident_revisions(plant_id, known_by),

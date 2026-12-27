@@ -606,3 +606,444 @@ test("error-cost view is hidden for unlicensed and storage plants", async ({
         page.getByRole("button", { name: "Hata maliyeti" }),
     ).toHaveCount(0);
 });
+
+test("excel download, month and day navigation, metric switch, and day edge hours", async ({
+    page,
+}) => {
+    const account = await mockApi(page);
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "en" },
+        }),
+    );
+    await page.route("**/api/tenants/1/regions/11/plants/", (route) =>
+        route.fulfill({ json: paged([licensedPlant()]) }),
+    );
+    const seenMonths: string[] = [];
+    const baseData = baseErrorCost({
+        is_partial_month: true,
+        calculated_afterwards_days: 1,
+        not_calculated_hours: 2,
+        not_calculated_by_reason: { curtailed: 1, missing_price: 1 },
+        outage_hours: 1,
+        outage_plan: { imbalance_tl: "1000.00", kupst_tl: "100.00" },
+        days: [
+            makeDay("2026-11-28", {
+                compared_hours: 1,
+                compared_plan: { imbalance_tl: "80.50", kupst_tl: "20.00" },
+                compared_forecast: { imbalance_tl: "80.49", kupst_tl: "20.00" },
+                compared_difference: {
+                    imbalance_tl: "-0.01",
+                    kupst_tl: "0.00",
+                },
+                forecast_calculated_afterwards: false,
+                hours: [],
+            }),
+            makeDay("2026-11-29", {
+                compared_hours: 0,
+                outage_hours: 1,
+                compared_plan: null,
+                compared_forecast: null,
+                compared_difference: null,
+                outage_plan: { imbalance_tl: "1000.00", kupst_tl: "100.00" },
+                forecast_calculated_afterwards: false,
+                hours: [
+                    makeHour(10, {
+                        group: "outage",
+                        forecast_imbalance_tl: null,
+                        forecast_kupst_tl: null,
+                    }),
+                ],
+            }),
+            makeDay("2026-11-30", {
+                compared_hours: 1,
+                outage_hours: 1,
+                no_forecast_hours: 1,
+                not_calculated_hours: 2,
+                not_calculated_by_reason: { curtailed: 1, missing_price: 1 },
+                compared_plan: { imbalance_tl: "650.00", kupst_tl: "25.00" },
+                compared_forecast: { imbalance_tl: "325.00", kupst_tl: "0.00" },
+                compared_difference: {
+                    imbalance_tl: "-325.00",
+                    kupst_tl: "-25.00",
+                },
+                outage_plan: { imbalance_tl: "1000.00", kupst_tl: "100.00" },
+                no_forecast_plan: { imbalance_tl: "500.00", kupst_tl: "50.00" },
+                hours: [
+                    makeHour(10),
+                    makeHour(11, {
+                        group: "outage",
+                        actual_energy_mwh: 4,
+                        forecast_energy_mwh: null,
+                        direction: "balanced",
+                        plan_imbalance_tl: "1000.00",
+                        plan_kupst_tl: "100.00",
+                        forecast_imbalance_tl: null,
+                        forecast_kupst_tl: null,
+                    }),
+                    makeHour(12, {
+                        group: "no_forecast",
+                        actual_energy_mwh: 8,
+                        forecast_energy_mwh: null,
+                        direction: "surplus",
+                        plan_imbalance_tl: "500.00",
+                        plan_kupst_tl: "50.00",
+                        forecast_imbalance_tl: null,
+                        forecast_kupst_tl: null,
+                    }),
+                    makeHour(13, {
+                        group: "not_calculated",
+                        reason: "curtailed",
+                        actual_energy_mwh: 3,
+                        plan_imbalance_tl: null,
+                        plan_kupst_tl: null,
+                        forecast_imbalance_tl: null,
+                        forecast_kupst_tl: null,
+                    }),
+                    makeHour(14, {
+                        group: "not_calculated",
+                        reason: null,
+                        actual_energy_mwh: null,
+                        planned_energy_mwh: null,
+                        forecast_energy_mwh: null,
+                        ptf: null,
+                        smf: null,
+                        direction: null,
+                        plan_imbalance_tl: null,
+                        plan_kupst_tl: null,
+                        forecast_imbalance_tl: null,
+                        forecast_kupst_tl: null,
+                    }),
+                ],
+            }),
+        ],
+    });
+    await page.route(
+        (url) => url.pathname.endsWith("/plants/21/error-cost/"),
+        (route) => {
+            const month =
+                new URL(route.request().url()).searchParams.get("month") ??
+                "2026-11";
+            seenMonths.push(month);
+            if (month === "2026-10") {
+                return route.fulfill({
+                    status: 400,
+                    json: {
+                        code: "invalid_input",
+                        message: "Invalid month",
+                        fields: { month: "Invalid month" },
+                    },
+                });
+            }
+            return route.fulfill({ json: baseData });
+        },
+    );
+    let exportCalls = 0;
+    await page.route("**/plants/21/error-cost/export/**", (route) => {
+        exportCalls += 1;
+        if (exportCalls === 1) {
+            return route.fulfill({
+                status: 200,
+                headers: {
+                    "content-type":
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "content-disposition":
+                        'attachment; filename="east-array-2026-11-error-cost.xlsx"',
+                },
+                body: Buffer.from("PK\x03\x04"),
+            });
+        }
+        return route.fulfill({
+            status: 500,
+            json: { code: "internal_error", detail: "Export unavailable" },
+        });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${plantPath}/production/?view=error-cost&month=2026-11`);
+    await expect(page.getByText("Same")).toBeVisible();
+    await expect(page.getByText("Curtailed in 1 hours")).toBeVisible();
+
+    await page.getByRole("button", { name: "Excel" }).click();
+    await expect(page.getByRole("status")).toContainText(/started/i);
+    await page.getByRole("button", { name: "Excel" }).click();
+    await expect(page.locator(".error-cost-export-error")).toBeVisible();
+
+    await page.getByRole("button", { name: "KÜPST", exact: true }).click();
+    await expect(
+        page.getByRole("button", { name: "KÜPST", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Imbalance", exact: true }).click();
+
+    await page.getByRole("button", { name: /November 30/ }).click();
+    await expect(page.getByRole("heading", { name: /30, 2026/ })).toBeVisible();
+    await expect(
+        page.getByRole("table").getByText("No forecast", { exact: true }),
+    ).toBeVisible();
+    await expect(
+        page.getByRole("table").getByText("Curtailed", { exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: /Previous day/i }).click();
+    await expect(page.getByRole("heading", { name: /29, 2026/ })).toBeVisible();
+    await page.getByRole("button", { name: /Next day/i }).click();
+    await expect(page.getByRole("heading", { name: /30, 2026/ })).toBeVisible();
+    await page.getByRole("button", { name: "Back to month" }).click();
+    await expect(page.getByRole("button", { name: "Excel" })).toBeVisible();
+
+    await page.getByRole("button", { name: /Previous month/i }).click();
+    await expect.poll(() => seenMonths.includes("2026-10")).toBe(true);
+    await expect(page).not.toHaveURL(/month=2026-10/);
+});
+
+test("error-cost renders unsupported, missing-rate, unpublished 2027, billing, and multi-rate states", async ({
+    page,
+}) => {
+    const account = await mockApi(page);
+    await page.route("**/api/session/", (route) =>
+        route.fulfill({
+            json: { ...sessionIdentity(account.current), language: "en" },
+        }),
+    );
+    await page.route("**/api/tenants/1/regions/11/plants/", (route) =>
+        route.fulfill({ json: paged([licensedPlant()]) }),
+    );
+    const byMonth: Record<string, ErrorCostOutput> = {
+        "2026-11": baseErrorCost({
+            month: "2026-11",
+            quarter_hour_unsupported: true,
+        }),
+        "2026-10": baseErrorCost({
+            month: "2026-10",
+            rates_missing_all: true,
+        }),
+        "2026-09": baseErrorCost({
+            month: "2026-09",
+            start_date: "2026-09-01",
+            end_date: "2026-09-30",
+            production_basis: "settled",
+            plan_mode: "unpublished_2027",
+            imbalance_not_final_year: 2027,
+            compared_plan: null,
+            compared_difference: null,
+            has_fixed_support: true,
+            fault_surcharge_segments: [
+                {
+                    threshold: 4,
+                    increase_percent: 60,
+                    from_day: "2026-09-01",
+                    to_day: "2026-09-19",
+                },
+                {
+                    threshold: 4,
+                    increase_percent: 33,
+                    from_day: "2026-09-20",
+                    to_day: "2026-09-30",
+                },
+            ],
+            billing_segments: [
+                {
+                    seller: "self",
+                    seller_other: null,
+                    from_day: "2026-09-01",
+                    to_day: "2026-09-15",
+                },
+                {
+                    seller: "other",
+                    seller_other: "Partner Co",
+                    from_day: "2026-09-16",
+                    to_day: "2026-09-30",
+                },
+            ],
+            rates_used: [
+                {
+                    code: "imbalance.formula",
+                    title: "Formula",
+                    value: "stepped",
+                    unit: "choice",
+                    from_day: "2026-09-01",
+                    to_day: "2026-09-15",
+                    decision_first_day: "2026-09-01",
+                    decision_title: "Decision A",
+                    gazette_url: "https://example.com/a",
+                    article: "",
+                    is_final: false,
+                },
+                {
+                    code: "imbalance.formula",
+                    title: "Formula plain",
+                    value: "plain",
+                    unit: "choice",
+                    from_day: "2026-09-16",
+                    to_day: "2026-09-30",
+                    decision_first_day: "2026-09-16",
+                    decision_title: "Decision B",
+                    gazette_url: "https://example.com/b",
+                    article: "Art 2",
+                    is_final: true,
+                },
+                {
+                    code: "kupst.priceFloor",
+                    title: "Floor",
+                    value: "750",
+                    unit: "TL/MWh",
+                    from_day: "2026-09-01",
+                    to_day: "2026-09-30",
+                    decision_first_day: "2026-09-01",
+                    decision_title: "Decision A",
+                    gazette_url: "https://example.com/a",
+                    article: "Art 3",
+                    is_final: true,
+                },
+                {
+                    code: "kupst.manyFaults",
+                    title: "Fault threshold",
+                    value: "4",
+                    unit: "count",
+                    from_day: "2026-09-01",
+                    to_day: "2026-09-30",
+                    decision_first_day: "2026-09-01",
+                    decision_title: "Decision A",
+                    gazette_url: "https://example.com/a",
+                    article: "Art 4",
+                    is_final: true,
+                },
+                {
+                    code: "kupst.tolerance.licensed",
+                    title: "Tolerance",
+                    value: "0.08",
+                    unit: "ratio",
+                    from_day: "2026-09-01",
+                    to_day: "2026-09-30",
+                    decision_first_day: "2026-09-01",
+                    decision_title: "Decision A",
+                    gazette_url: "https://example.com/a",
+                    article: "Art 5",
+                    is_final: true,
+                },
+            ],
+            days: [
+                makeDay("2026-09-10", {
+                    compared_hours: 0,
+                    no_forecast_hours: 2,
+                    compared_plan: null,
+                    compared_forecast: null,
+                    compared_difference: null,
+                    forecast_calculated_afterwards: false,
+                    hours: [],
+                }),
+                makeDay("2026-09-11", {
+                    compared_hours: 0,
+                    not_calculated_hours: 1,
+                    not_calculated_by_reason: { curtailed: 1 },
+                    compared_plan: null,
+                    compared_forecast: null,
+                    compared_difference: null,
+                    forecast_calculated_afterwards: false,
+                    hours: [
+                        makeHour(10, {
+                            group: "not_calculated",
+                            reason: "curtailed",
+                            actual_energy_mwh: 3,
+                            planned_energy_mwh: null,
+                            plan_imbalance_tl: null,
+                            plan_kupst_tl: null,
+                            forecast_imbalance_tl: null,
+                            forecast_kupst_tl: null,
+                        }),
+                    ],
+                }),
+            ],
+        }),
+        "2026-08": baseErrorCost({
+            month: "2026-08",
+            billing_segments: [
+                {
+                    seller: "self",
+                    seller_other: null,
+                    from_day: "2026-08-01",
+                    to_day: "2026-08-31",
+                },
+            ],
+        }),
+        "2026-07": baseErrorCost({
+            month: "2026-07",
+            billing_segments: [
+                {
+                    seller: "other",
+                    seller_other: null,
+                    from_day: "2026-07-01",
+                    to_day: "2026-07-31",
+                },
+            ],
+        }),
+        "2026-06": baseErrorCost({
+            month: "2026-06",
+            billing_segments: [
+                {
+                    seller: "self",
+                    seller_other: null,
+                    from_day: "2026-06-01",
+                    to_day: "2026-06-10",
+                },
+                {
+                    seller: "aggregator",
+                    seller_other: null,
+                    from_day: "2026-06-11",
+                    to_day: "2026-06-20",
+                },
+                {
+                    seller: "other",
+                    seller_other: null,
+                    from_day: "2026-06-21",
+                    to_day: "2026-06-30",
+                },
+            ],
+        }),
+    };
+    await page.route(
+        (url) => url.pathname.endsWith("/plants/21/error-cost/"),
+        (route) => {
+            const month =
+                new URL(route.request().url()).searchParams.get("month") ??
+                "2026-11";
+            return route.fulfill({
+                json: byMonth[month] ?? byMonth["2026-11"],
+            });
+        },
+    );
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${plantPath}/production/?view=error-cost&month=2026-11`);
+    await expect(
+        page.getByText("Calculations for this period are not available yet."),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Excel" })).toHaveCount(0);
+
+    await page.getByRole("button", { name: "Previous month" }).click();
+    await expect(
+        page.getByText(
+            "Market rates for this period have not been announced yet.",
+        ),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Previous month" }).click();
+    await expect(page.getByText(/Partner Co/)).toBeVisible();
+    await page.getByText("How it was calculated").click();
+    await expect(page.getByText("750 TL/MWh")).toBeVisible();
+    await expect(page.getByText("8%")).toBeVisible();
+    await expect(page.getByText(/60%/)).toBeVisible();
+    await expect(page.getByText(/33%/)).toBeVisible();
+
+    await page.getByRole("button", { name: "Previous month" }).click();
+    await expect(page.getByText(/balancing group/i)).toBeVisible();
+
+    await page.getByRole("button", { name: "Previous month" }).click();
+    await expect(page.getByText(/depends on your contract/i)).toBeVisible();
+
+    await page.getByRole("button", { name: "Previous month" }).click();
+    await expect(page.getByText(/June 10/)).toBeVisible();
+
+    // Also exercise Next month button
+    await page.getByRole("button", { name: "Next month" }).click();
+    await expect(page.getByText(/depends on your contract/i)).toBeVisible();
+});

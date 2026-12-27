@@ -122,6 +122,8 @@ class WorkspaceScreens:
             PLANT + "outages/": (paths["outages"],),
             PLANT + "performance/": (paths["comparison"],),
             PLANT + "performance/export/": (plant + "performance/export/",),
+            PLANT + "error-cost/": (plant + "error-cost/",),
+            PLANT + "error-cost/export/": (plant + "error-cost/export/",),
             PLANT + "production-source/": (paths["source"],),
             PLANT + "production/": (paths["production"],),
             PLANT + "production/imports/": (plant + "production/imports/",),
