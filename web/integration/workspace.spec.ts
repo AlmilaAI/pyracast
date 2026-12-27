@@ -382,9 +382,7 @@ test("a customer manages one plant site through the real API", async ({
         page.getByRole("heading", { name: "Browser inverter outage" }),
     ).toBeVisible();
     // Nothing is asked on the day of recording, so the record's own action ends the stop.
-    await page
-        .getByRole("button", { name: "End outage", exact: true })
-        .click();
+    await page.getByRole("button", { name: "End outage", exact: true }).click();
     await page.getByLabel("End", { exact: true }).fill(outageTimes.ends);
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Ended", { exact: true })).toBeVisible();
