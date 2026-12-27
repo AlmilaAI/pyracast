@@ -8,7 +8,7 @@ export const plantSections = [
 ] as const;
 export type PlantSection = (typeof plantSections)[number];
 export const plantViews = {
-    production: ["actuals", "comparison"],
+    production: ["actuals", "comparison", "error-cost"],
     settings: ["reminders", "configuration", "sales"],
 } as const;
 type ViewSection = keyof typeof plantViews;
@@ -22,6 +22,7 @@ export type PlantAddress = {
     whole?: boolean;
     time?: string;
     day?: string;
+    month?: string;
 };
 const datedSections: readonly PlantSection[] = ["forecast", "production"];
 
@@ -57,10 +58,12 @@ export const routes = {
             whole,
             time,
             day,
+            month,
         }: PlantAddress = {},
     ) {
         const query = new URLSearchParams();
         const comparison = section === "production" && view === "comparison";
+        const errorCost = section === "production" && view === "error-cost";
         if (date && datedSections.includes(section) && isDay(date))
             query.set("date", date);
         const views = viewsOf(section);
@@ -81,7 +84,9 @@ export const routes = {
             if (whole) query.set("whole", "1");
             if (time !== undefined) query.set("time", time);
         }
-        if (comparison && day && isDay(day)) query.set("day", day);
+        if ((comparison || errorCost) && day && isDay(day))
+            query.set("day", day);
+        if (errorCost && month && isMonth(month)) query.set("month", month);
         const search = query.toString();
         return `${workspace(tenant)}plants/${site}/${section}/${search ? `?${search}` : ""}`;
     },
@@ -134,6 +139,10 @@ function isDay(value: string) {
     return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(value);
 }
 
+function isMonth(value: string) {
+    return /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+}
+
 function isForecastChoice(
     value: PlantAddress["forecast"],
 ): value is "best" | number {
@@ -170,6 +179,16 @@ export function plantAddress(
             end,
             ...(params.has("whole") ? { whole: true } : {}),
             time: params.get("time") ?? undefined,
+        };
+    }
+    if (section === "production" && view === "error-cost") {
+        const month = params.get("month");
+        const day = params.get("day");
+        return {
+            ...date,
+            view,
+            ...(month && isMonth(month) ? { month } : {}),
+            ...(day && isDay(day) ? { day } : {}),
         };
     }
     const pick = params.get("forecast");

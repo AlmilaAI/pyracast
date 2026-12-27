@@ -369,6 +369,7 @@
         "saveConfiguration": "Save technical details",
         "productionViews": "Production views",
         "comparison": "Comparison",
+        "error-cost": "Error cost",
         "configurationChanged": "The plant details changed; your unsent entries were discarded.",
         "approvalStatus": "Forecasts for this plant are stopped. Write to Pyracast: {contact}",
         "rejectedNotice": "Pyracast did not approve this plant.",

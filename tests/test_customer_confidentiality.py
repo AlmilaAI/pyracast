@@ -81,13 +81,54 @@ from tests.support.support_visits import editing_on, support_headers
 
 CUSTOMER_FIELDS = {
     "above_capacity",
+    "any_rate_not_final",
+    "article",
+    "billing_segments",
+    "calculated_afterwards_days",
     "column_options",
+    "compared_difference",
+    "compared_forecast",
+    "compared_hours",
+    "compared_plan",
     "coverage_percent",
     "days_done",
     "days_total",
+    "decision_first_day",
+    "decision_title",
     "displaced_earlier_entered",
     "displaced_imported",
     "displaced_meter",
+    "forecast_imbalance_tl",
+    "forecast_kupst_tl",
+    "from_day",
+    "gazette_url",
+    "group",
+    "has_fixed_support",
+    "imbalance_not_final_year",
+    "imbalance_tl",
+    "is_final",
+    "is_partial_month",
+    "kupst_tl",
+    "many_faults_increase_percent",
+    "many_faults_threshold",
+    "month",
+    "month_end",
+    "no_forecast_hours",
+    "no_forecast_plan",
+    "not_calculated_by_reason",
+    "not_calculated_hours",
+    "outage_hours",
+    "outage_plan",
+    "plan_imbalance_tl",
+    "plan_kupst_tl",
+    "plan_mode",
+    "production_basis",
+    "ptf",
+    "quarter_hour_unsupported",
+    "rates_missing_all",
+    "rates_used",
+    "smf",
+    "to_day",
     "displaced_typed",
     "duplicates",
     "eic_registered_name",
@@ -640,6 +681,9 @@ PRIVATE_KEYS = {
 COMPARISON_EXPORT_ROUTE = (
     "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/performance/export/"
 )
+ERROR_COST_EXPORT_ROUTE = (
+    "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/error-cost/export/"
+)
 PLANT_EXPORT_ROUTE = (
     "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/export/"
 )
@@ -999,7 +1043,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "job_id": job_id,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 25
+    assert len(routes) == 27
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:
@@ -1018,7 +1062,11 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                     assert "formula_cell" not in cells
                     content = "\n".join([sheet.title, *cells])
                     keys, strings = set(cells), {content}
-                elif route in {COMPARISON_EXPORT_ROUTE, PLANT_EXPORT_ROUTE}:
+                elif route in {
+                    COMPARISON_EXPORT_ROUTE,
+                    ERROR_COST_EXPORT_ROUTE,
+                    PLANT_EXPORT_ROUTE,
+                }:
                     strings = _workbook_strings(
                         response.getvalue(),
                         response.headers["Content-Disposition"],
