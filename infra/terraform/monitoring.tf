@@ -319,7 +319,6 @@ resource "google_monitoring_alert_policy" "security" {
     mail_budgets           = { signal = "mail_budget_reached", threshold = 0, description = "A shared hourly or daily mail budget (sign-up codes or invitations from workspaces without an approved plant) was reached. Inspect the pyracast.security lines for scope, reason and workspace." }
     proxy_headers          = { signal = "invalid_proxy_headers", threshold = 0, description = "A request reached the API with proxy headers it does not trust. Inspect the gateway configuration and the peer address in the pyracast.security line." }
     admin_factor           = { signal = "admin_mfa_provisioned", threshold = 0, description = "An operator provisioned a platform administrator's second factor. Confirm the change was planned." }
-    support_entries        = { signal = "support_entered", threshold = 0, description = "The platform administrator opened one or more customer workspaces. Confirm they were planned; the console's Support visits lists each visit and its reason." }
   }
   display_name          = "${var.name} security ${each.key}"
   combiner              = "OR"
@@ -362,6 +361,37 @@ resource "google_monitoring_alert_policy" "security" {
   documentation {
     mime_type = "text/markdown"
     content   = each.value.description
+  }
+}
+
+# Matches the lines themselves: only such a condition takes a notification rate limit.
+resource "google_monitoring_alert_policy" "support_entries" {
+  display_name          = "${var.name} security support_entries"
+  combiner              = "OR"
+  enabled               = true
+  notification_channels = [google_monitoring_notification_channel.operator.name]
+  user_labels           = local.labels
+
+  conditions {
+    display_name = "support_entered"
+    condition_matched_log {
+      filter = join(" AND ", [
+        local.security_log_filter,
+        "jsonPayload.message:\"\\\"event\\\": \\\"support_entered\\\"\"",
+      ])
+    }
+  }
+
+  alert_strategy {
+    notification_rate_limit {
+      period = "86400s"
+    }
+    auto_close = "86400s"
+  }
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = "The platform administrator opened a customer workspace; at most one mail a day. Confirm the visits were planned: the console's Support visits lists each one and its reason."
   }
 }
 
