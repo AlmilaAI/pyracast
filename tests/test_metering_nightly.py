@@ -885,3 +885,24 @@ def test_a_final_epias_failure_never_retries(
     req.refresh_from_db()
     assert (req.status, req.attempts, req.last_error) == ("failed", 1, outcome)
     assert (job.status, job.attempts) == ("superseded", 0)
+
+
+@pytest.mark.parametrize(
+    ("held", "asked_again"), [(21, "02:00"), (23, "02:00"), (20, "00:30")], ids=str
+)
+def test_a_day_that_lacks_only_dark_hours_is_asked_again_when_the_last_hour_is_out(
+    monkeypatch: pytest.MonkeyPatch, held: int, asked_again: str
+) -> None:
+    connected(monkeypatch)
+    midnight = istanbul("00:00")
+    yesterday = midnight.date() - timedelta(days=1)
+    identifiers = enqueue_due_epias_jobs(now=midnight)
+    job = EpiasCollectionJob.objects.get(pk__in=identifiers, target_date=yesterday)
+    monkeypatch.setattr("pyracast.background.clock.time.monotonic", lambda: 0.0)
+
+    def evening_missing(plant: EpiasPlant, day: date) -> EpiasDay:
+        data = day_data(plant, day)
+        return replace(data, readings=data.readings[:held])
+
+    assert not run_epias_job(job.pk, fetch=evening_missing, now=midnight)
+    assert current_check(job).available_at == istanbul(asked_again)

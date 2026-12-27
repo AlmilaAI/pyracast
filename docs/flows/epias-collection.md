@@ -37,7 +37,8 @@
   night, repairing 31 older gaps newest-first. Sent pages count unless refused for credentials/429;
   three charged nights without valid replies open an incident; valid incomplete replies leave gaps
   (empty means unpublished, never zero). Ordinary checks get three attempts; yesterday retries half-hourly
-  until 08:55, older rolling days get three publication checks and
+  until 08:55 (an answer that lacks only hours from 21:00 waits for 02:00, when the hour 23:00 has
+  come), older rolling days get three publication checks and
   settlement waits for scheduled runs. A month asks for one page, then
   smaller ones.
 - Acquisition commits whole periods and recovers missing stamps/settlements without resending. Identical replies share an

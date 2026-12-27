@@ -8,7 +8,7 @@ from django.db.models import F, Max, Q, QuerySet
 from pyracast.background.deadlines import LEASE
 from pyracast.background.retry_policy import PROVIDER_JOB
 from pyracast.collection_window import NIGHT_RETRY_DELAY, next_attempt_start
-from pyracast.epias import TIMEZONE
+from pyracast.epias import TIMEZONE, EpiasReading
 from pyracast.metering.collection_models import (
     ANSWERED,
     OPEN,
@@ -27,6 +27,8 @@ from pyracast.metering.collection_models import (
     RequirementState,
 )
 from pyracast.metering.market_calendar import (
+    FIRST_DARK_HOUR,
+    LAST_HOUR_PUBLISHED,
     REPAIR_NIGHTS,
     REPAIRS_PER_NIGHT,
     ROLLING_DAYS,
@@ -182,7 +184,15 @@ def checks_yesterday(req: MeterRequirement) -> bool:
     )
 
 
-def publication_check(req: MeterRequirement, now: datetime) -> None:
+def _daylight_held(readings: Iterable[EpiasReading]) -> bool:
+    held = (row.period_start for row in readings if row.total is not None)
+    return {start.astimezone(TIMEZONE).hour for start in held}.issuperset(range(FIRST_DARK_HOUR))
+
+
+def publication_check(
+    req: MeterRequirement, now: datetime, readings: Iterable[EpiasReading]
+) -> None:
+    """Asks again for a period that `readings` left incomplete."""
     if req.period.collection.source_kind == EpiasSourceKind.SETTLEMENT_INJECTION or req.reason in (
         CheckReason.INCIDENT,
         CheckReason.REPAIR,
@@ -193,7 +203,11 @@ def publication_check(req: MeterRequirement, now: datetime) -> None:
     if end is not None:
         if not checks_yesterday(req) and PROVIDER_JOB.exhausted(seq):
             return
-        at = next_attempt_start(now, now + NIGHT_RETRY_DELAY, end, LEASE)
+        proposed = now + NIGHT_RETRY_DELAY
+        if checks_yesterday(req) and _daylight_held(readings):
+            night = req.scheduled_for.astimezone(TIMEZONE).date()
+            proposed = max(proposed, datetime.combine(night, LAST_HOUR_PUBLISHED, TIMEZONE))
+        at = next_attempt_start(now, proposed, end, LEASE)
         if at >= end:
             return
     elif seq <= 3:
