@@ -383,6 +383,11 @@ msgstr ""
 "Bir günün kesin fiyatları eksik. Kendiliğinden yeniden deneniyor; piyasa "
 "hesabını kontrol edin."
 
+#, python-format
+msgid ""
+"A forecast is made the morning after %(days)s days of production are in."
+msgstr "%(days)s günlük üretim verisi gelince ertesi sabah tahmin hazırlanır."
+
 msgid "A forecast update after an outage or capacity change is late."
 msgstr "Duruş veya güç değişikliği sonrası tahmin güncellemesi gecikti."
 
@@ -6161,14 +6166,6 @@ msgstr "Siz bu sayfayı açtıktan sonra rakamlar değişti. Yeniden bakın."
 #, python-format
 msgid "The first KGÜP is missing on %(gap)s of %(days)s days."
 msgstr "%(days)s günün %(gap)s gününde ilk KGÜP eksik."
-
-#, python-format
-msgid ""
-"The first forecast is made the morning after %(days)s days of production are"
-" in."
-msgstr ""
-"İlk tahmin, %(days)s günlük üretim verisi tamamlandıktan sonraki sabah "
-"hazırlanır."
 
 #, python-format
 msgid "The forecast emails now say that the last one comes on %(day)s."

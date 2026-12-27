@@ -268,7 +268,7 @@
             "no_production_data_either_direct": "Henüz üretim verisi yok. EIC kodunu ekleyin veya Üretim ekranından üretim dosyası yükleyin.",
             "no_production_data_either_readonly": "Henüz üretim verisi yok. Çalışma alanı yöneticisinin EIC kodunu eklemesi veya üretim dosyası yüklemesi gerekiyor.",
             "waiting_for_weather_data": "Santralin konumu için hava verileri bekleniyor.",
-            "gathering_history": "İlk tahmin, 7 günlük üretim verisi tamamlandıktan sonraki sabah hazırlanır.",
+            "gathering_history": "7 günlük üretim verisi gelince ertesi sabah tahmin hazırlanır.",
             "gathering_history_progress": "İlk tahmin için geçmiş veriler toplanıyor: {days, number}/{requiredDays, number} gün.",
             "gathering_history_file": "Tahmin için {requiredDays, number} günlük üretim gerekiyor, şu an {days, number} gün var.",
             "gathering_history_file_hours": "Üretim kaydında tahmin için yeterli gündüz saati yok.",

@@ -134,8 +134,8 @@ def loaded_runs(latitude: Decimal, longitude: Decimal, count: int) -> None:
     )
 
 
-def calculated_days(plant: Plant, *, finished: int, left: int) -> None:
-    facts = PlantMethodFacts.objects.create(
+def year_of_history(plant: Plant) -> PlantMethodFacts:
+    return PlantMethodFacts.objects.create(
         plant=plant,
         revision=1,
         altitude_m=750,
@@ -146,6 +146,10 @@ def calculated_days(plant: Plant, *, finished: int, left: int) -> None:
         actor=User.objects.earliest("pk"),
         reason="test",
     )
+
+
+def calculated_days(facts: PlantMethodFacts, *, finished: int, left: int) -> None:
+    plant = facts.plant
     request = RetrospectiveRequest.objects.create(
         plant=plant,
         capacity=capacity_of(plant),
@@ -177,6 +181,7 @@ def test_past_days_being_loaded_end_by_themselves_and_are_dated_by_their_pace(
     answering_broker(monkeypatch)
     dispatched()
     feed = weather_feed(plant, entry_remaining_items=200, opened_at=NOW - timedelta(hours=1))
+    facts = year_of_history(plant)
     Region.objects.filter(pk=system.region.pk).update(approved_at=NOW - timedelta(days=2))
 
     young = first_page()
@@ -193,10 +198,9 @@ def test_past_days_being_loaded_end_by_themselves_and_are_dated_by_their_pace(
     loaded_runs(feed.latitude, feed.longitude, 60)
     # The weather has a pace, the calculation after it has none yet.
     assert "The day is not known yet." in section(first_page(), "endings-title")
-    calculated_days(plant, finished=60, left=0)
-    # 60 runs in ten hours: 200 more take 33 hours, to the small hours of the 11th in Istanbul.
-    # The calculation of the 219 days without a forecast takes 36 hours.
-    assert "About 11 November, Wednesday." in section(first_page(), "endings-title")
+    calculated_days(facts, finished=60, left=0)
+    # 60 runs in ten hours: 200 more take 33 hours. The 219 past days come after them: 36 hours.
+    assert "About 12 November, Thursday." in section(first_page(), "endings-title")
 
     # What the month's requests cannot hold has no day.
     type(feed).objects.filter(pk=feed.pk).update(entry_remaining_items=10_000_000)
@@ -214,12 +218,12 @@ def test_past_days_being_loaded_end_by_themselves_and_are_dated_by_their_pace(
     assert 'id="endings-title"' not in first_page()
 
 
-def test_past_days_wait_for_the_slowest_of_weather_production_and_calculation(
+def test_past_days_are_counted_until_the_last_is_calculated(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     linked = link_settlement(monkeypatch)
-    plant = linked.plant
-    Region.objects.filter(pk=plant.region_id).update(approved_at=NOW)
+    facts = year_of_history(linked.plant)
+    Region.objects.filter(pk=linked.plant.region_id).update(approved_at=NOW)
     jobs = EpiasCollectionJob.objects.filter(connection=linked)
     jobs.update(background=True, status="pending", created_at=NOW - timedelta(hours=14))
     first = jobs.order_by("pk").first()
@@ -234,10 +238,16 @@ def test_past_days_wait_for_the_slowest_of_weather_production_and_calculation(
     jobs.filter(pk=first.pk).update(status="succeeded", attempt_ended_at=NOW - timedelta(hours=1))
     assert "The day is not known yet." in section(first_page(), "endings-title")
 
+    # A code EPİAŞ no longer lists is a step of ours, not something that ends by itself.
+    feeds = MeterCollection.objects.all()
+    feeds.update(status="blocked_directory", block_reason="directory_omitted")
+    assert words not in first_page()
+    feeds.update(status="active", block_reason="")
+
     # A figure EPİAŞ has not published yet is not work of ours: only the calculation is left.
     jobs.exclude(pk=first.pk).update(status="awaiting_publication", last_error="unpublished_data")
     assert words not in first_page()
-    calculated_days(plant, finished=60, left=200)
+    calculated_days(facts, finished=60, left=200)
     assert words in section(first_page(), "endings-title")
     # 60 days in the last ten hours: 200 more take past the next day in Istanbul.
     assert "About 11 November, Wednesday." in section(first_page(), "endings-title")
