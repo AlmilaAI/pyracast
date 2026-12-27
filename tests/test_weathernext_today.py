@@ -784,3 +784,66 @@ def test_today_refresh_runs_when_same_day_weathernext_arrives_after_morning(
     # Subsequent ticks open no second refresh job.
     assert _dispatch_method(ready + 10 * MINUTE, monkeypatch) == 0
     assert MethodSlotJob.objects.filter(plant=plant, slot_at__gt=REFERENCE).count() == 1
+
+
+@pytest.mark.parametrize(("cycle", "arrival"), [(6, 13), (12, 19), (12, 22)])
+def test_a_later_run_keeps_the_day_of_its_start_across_midnight_and_restart(
+    monkeypatch: pytest.MonkeyPatch, cycle: int, arrival: int
+) -> None:
+    run = Run(Source.WEATHERNEXT, datetime.combine(TODAY, time(cycle), UTC))
+    at = datetime.combine(TODAY, time(arrival, 40), UTC)
+    monkeypatch.setattr(timezone, "now", lambda: at)
+    monkeypatch.setattr(weathernext_files, "_now", lambda _: at)
+    _run_child_in_process(monkeypatch)
+    point = (39.0, 35.0)
+    open_point_feed(*point, "Europe/Istanbul", at)
+    cell = _cell(*point)
+    other = tuple(value + 35 if value else 0 for value in LIGHT)
+    files = _both_day_files(
+        monkeypatch, run, {cell: other}, {cell: LIGHT}, published_at=at - MINUTE
+    )
+    # A previous worker already committed the more distant day.
+    if cycle == 12:
+        keep(Site(*point, 0), run)
+    without = {r.job for r in collection._wanted(at, ()) if r != run}
+    assert collection.next_run(at, without=without) == run
+    deliver(run)
+    row = CentreRun.objects.get(starts_at=run.starts_at, day=TOMORROW)
+    assert unpacked(bytes(row.content or b""), row.layout["shape"], 1).tolist() == [list(LIGHT)]
+    assert CentreRun.objects.filter(starts_at=run.starts_at, day=AFTER).count() == int(cycle == 12)
+    assert collection.next_run(at, without=without) != run
+    count = len(files.requests)
+    deliver(run)
+    assert len(files.requests) == count
+
+
+def test_six_and_twelve_renew_tomorrow_without_teaching_or_replacing_a_newer_run(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, plant = clouded_plant(monkeypatch, settings, RECORD_DAYS)
+    _seed_morning_centres()
+    run_morning_schedule(plant, monkeypatch)
+    morning = MethodIssue.objects.get(plant=plant, target_date=TOMORROW)
+    previous = morning
+    for cycle, share in ((6, 0.25), (12, 0.8)):
+        run = Run(Source.WEATHERNEXT, datetime.combine(TODAY, time(cycle), UTC))
+        at = run.starts_at + 7 * HOUR + 40 * MINUTE
+        near = _keep_same_day(SITE, run, share, at=at)
+        ready = at + GATHER_QUIET
+        assert _dispatch_method(ready, monkeypatch) == 1
+        job = MethodSlotJob.objects.get(plant=plant, slot_at=ready)
+        assert deliver_method_issue(job.pk)
+        renewed = MethodIssue.objects.get(plant=plant, reference_at=ready)
+        assert renewed.target_date == TOMORROW
+        assert renewed.inputs["centre_runs"]["target"]["weathernext"]["id"] == near.pk
+        assert renewed.steps != previous.steps
+        assert renewed.inputs["history_sha256"] == morning.inputs["history_sha256"]
+        assert recorded_inputs_match(renewed, recorded_call(renewed).prepare())
+        previous = renewed
+    late = keep(SITE, bid_run(TOMORROW))[0]
+    CentreRun.objects.filter(pk=late.pk).update(read_at=ready, published_at=ready)
+    assert not _dispatch_method(ready + 2 * MINUTE, monkeypatch)
+    history = read_source(Source.WEATHERNEXT, SITE, TOMORROW, AFTER, known_at=REFERENCE + DAY)
+    assert [row.starts_at for row in history.runs if row.day == TOMORROW] == [
+        weathernext_runs(TOMORROW)[0].starts_at
+    ]

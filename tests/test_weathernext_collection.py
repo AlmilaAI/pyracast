@@ -591,8 +591,9 @@ def test_runs_are_wanted_from_their_usual_hour_and_past_starts_with_dawn() -> No
         return [run for run in found if run.source == Source.WEATHERNEXT]
 
     past, _ = weathernext_runs(DAY - timedelta(days=1))
-    assert wanted(_on_the_25th("01:09")) == [EVENING_RUN, past]
-    assert wanted(_on_the_25th("01:10")) == [DAWN_RUN, EVENING_RUN, past]
+    afternoon = Run(Source.WEATHERNEXT, datetime(2026, 12, 24, 6, tzinfo=UTC))
+    assert wanted(_on_the_25th("01:09")) == [EVENING_RUN, afternoon, past]
+    assert wanted(_on_the_25th("01:10")) == [DAWN_RUN, EVENING_RUN, afternoon, past]
     assert wanted(_on_the_25th("07:09")) == [DAWN_RUN, past]
     assert wanted(_on_the_25th("07:10")) == [BID_RUN, DAWN_RUN, past]
 
@@ -868,3 +869,30 @@ def test_a_replaced_bid_run_is_kept_as_a_gap(
     assert CentreRun.objects.get().gap == "missing"
     deliver(BID_RUN)
     assert files.asked == [BID_RUN]
+
+
+def test_a_new_point_can_use_six_while_the_first_point_already_has_twelve(
+    files: Files, at: Callable[[datetime], None]
+) -> None:
+    at(EVENING)
+    files.there = True
+    afternoon = Run(Source.WEATHERNEXT, EVENING_RUN.starts_at - timedelta(hours=6))
+    deliver(EVENING_RUN)
+    assert set(CentreRun.objects.values_list("day", flat=True)) == {DAY, DAY - timedelta(days=1)}
+    files.asked.clear()
+    deliver(afternoon)
+    assert not files.asked
+    open_point_feed(41.27, 32.68, "Europe/Istanbul", EVENING)
+    deliver(afternoon)
+    assert files.asked == [afternoon]
+    row = CentreRun.objects.get(starts_at=afternoon.starts_at)
+    assert row.day == DAY - timedelta(days=1)
+    assert row.layout["points"] == [[41.27, 32.68]]
+    deliver(EVENING_RUN)
+    parts = CentreRun.objects.filter(starts_at=EVENING_RUN.starts_at, part=1)
+    assert {part.day for part in parts} == {DAY, DAY - timedelta(days=1)}
+    assert all(part.layout["points"] == [[41.27, 32.68]] for part in parts)
+    files.asked.clear()
+    deliver(afternoon)
+    deliver(EVENING_RUN)
+    assert not files.asked

@@ -48,7 +48,7 @@ from pyracast.plants.present_version import PRESENT_VERSION
 from pyracast.stored_data import log_fault
 from pyracast.update_clock import bid_finish_end, morning_of
 from pyracast.weather_centres.models import CentreRun
-from pyracast.weather_centres.reads import FOR_TODAY, covers
+from pyracast.weather_centres.reads import SAME_DAY_ONLY, covers
 from pyracast.weather_centres.runs import Source, bid_run
 
 from .assemble import CoverageIndex, canonical_json
@@ -371,7 +371,7 @@ def refresh_plans(
     sources = sources_of(PRESENT_VERSION)
     bid_known = False
     stored = CentreRun.objects.filter(source__in=sources, day__in=days).exclude(
-        ~Q(day=local_day) & FOR_TODAY
+        ~Q(day=local_day) & SAME_DAY_ONLY
     )
     for run in stored.defer("content").order_by("starts_at", "-part"):
         held = run.published_at and run.published_at <= now and run.read_at <= now

@@ -34,11 +34,14 @@ _QUERY_LIMIT = timedelta(seconds=2)
 CAME_IN_TIME = Q(published_at__lte=F("day") - LAST_LOOK_BEFORE_DAY)
 # WeatherNext runs initialised on or after the day before their valid day never enter history.
 _AFTER_MORNING = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - DAY)
+# The earlier of two days supplied by the same initialisation has separate point coverage.
 FOR_TODAY = Q(source=Source.WEATHERNEXT, starts_at__gt=F("day") - DAY)
+# The 06 and 12 UTC runs can already renew tomorrow. The 18 UTC run waits for its own day.
+SAME_DAY_ONLY = Q(source=Source.WEATHERNEXT, starts_at__gte=F("day") - timedelta(hours=6))
 
 
 def _runs_of_the_morning() -> QuerySet[CentreRun]:
-    """Exclude pre-bid and same-day WeatherNext runs from morning history."""
+    """Keep only morning runs in correction history."""
     return CentreRun.objects.exclude(_AFTER_MORNING)
 
 
@@ -55,12 +58,12 @@ def runs_by_day(
 ) -> dict[date, CentreRun]:
     """The newest available run for each day, checking the target point when supplied.
     The days before the last keep the run of their own morning, as the
-    corrections learnt them; WeatherNext's pre-bid and same-day runs are only read for the target
+    corrections learnt them; later WeatherNext runs are only read for the target
     day when explicitly requested and never enter history."""
     if include_today:
         target = Q(day=last)
     elif include_bid:
-        target = Q(day=last) & ~FOR_TODAY
+        target = Q(day=last) & ~SAME_DAY_ONLY
     else:
         target = Q(day=last) & ~_AFTER_MORNING
     history = CAME_IN_TIME & ~_AFTER_MORNING

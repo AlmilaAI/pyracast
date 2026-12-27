@@ -112,6 +112,11 @@ def weathernext_runs(day: date) -> tuple[Run, Run]:
     return _run(Source.WEATHERNEXT, day, 30), _run(Source.WEATHERNEXT, day, 36)
 
 
+def later_runs(day: date) -> tuple[Run, Run]:
+    """WeatherNext 12 and 06 UTC for the next day, newest first."""
+    return _run(Source.WEATHERNEXT, day, 12), _run(Source.WEATHERNEXT, day, 18)
+
+
 def bid_run(day: date) -> Run:
     """WeatherNext's run that comes after the morning's forecast and before the day-ahead bid."""
     return _run(Source.WEATHERNEXT, day, BID_RUN_HOURS_BEFORE_DAY)

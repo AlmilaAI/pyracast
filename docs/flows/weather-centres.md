@@ -1,7 +1,7 @@
 # Runs of the weather centres
 
-The weather centres supply ICON, the ECMWF ensemble and its cloud layers, the Met Office global model,
-and WeatherNext. [The forecast method](../FORECAST_METHOD.md#versions) describes how their values are used.
+[The forecast method](../FORECAST_METHOD.md#versions) uses ICON, the ECMWF ensemble and cloud layers,
+the Met Office global model and WeatherNext.
 
 - The German ICON run often reaches its public store before the hosted service. A forecast
   [asks for it](hosted-weather.md#access-and-requests) after the paid service.
@@ -32,6 +32,8 @@ and WeatherNext. [The forecast method](../FORECAST_METHOD.md#versions) describes
   a gap. Earlier archive days known to have been backfilled are skipped. The public copy has no guaranteed
   retention. The collector keeps a packed Türkiye box and cuts new points from it. For
   past days it collects the dawn run, with the evening run as reserve.
+- WeatherNext 06 and 12 UTC renew tomorrow, even across midnight. Only 12 UTC also
+  supplies the following day, with separate coverage and eligibility for correction history.
 - The hosted WeatherNext service is the live reserve (paid first, free host when paid is closed).
   It holds its newest run and its note must name the wanted run before and after the answer. Values
   at shared points must differ from other runs of that day. Receipts limit hosted readings and leave

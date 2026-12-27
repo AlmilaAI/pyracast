@@ -33,7 +33,7 @@ from pyracast.openmeteo.access import OPEN_FILES, Access, Mode, configured_acces
 from pyracast.openmeteo.client import Endpoint, ExchangeKind, ExchangeMeter, OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.stored_data import DamagedStoredDataError, decoding
-from pyracast.update_clock import update_windows
+from pyracast.update_clock import morning_of, update_windows
 
 from .boxes import cut_box
 from .models import CentreRun, Gap, WeatherNextBox
@@ -41,6 +41,7 @@ from .point_history import (
     POINT_SOURCES,
     Coverage,
     WeatherPoint,
+    collected_points,
     past_work,
     point_coverage,
     point_pairs,
@@ -68,6 +69,7 @@ from .runs import (
     icon_run,
     last_look,
     last_use,
+    later_runs,
     morning_run,
     weathernext_runs,
 )
@@ -191,12 +193,27 @@ def _wanted(now: datetime, in_time: Collection[Run]) -> Iterator[Run]:
             yield icon_run(day)
             yield bid_run(day)
             yield from weathernext_runs(day)
+            if day == morning_of(now).date() + 2 * DAY:
+                yield later_runs(day - DAY)[1]
 
 
 def _past(run: Run, now: datetime) -> bool:
     if run.source == Source.WEATHERNEXT:
         return run != bid_run(run.day) and now >= last_use(run)
     return run.day <= now.astimezone(UTC).date()
+
+
+def _renewal_points(
+    run: Run, points: set[WeatherPoint], earlier: Mapping[Run, Coverage], now: datetime
+) -> set[WeatherPoint]:
+    if _in_update_window(now, MOST_SECONDS + most_seconds(Source.ICON)):
+        return set()
+    cover = earlier.get(run, Coverage())
+    missing = points - cover.points - cover.gaps
+    for held, newer in earlier.items():
+        if held.source == run.source and held.starts_at > run.starts_at:
+            missing -= newer.points
+    return missing
 
 
 def next_run(
@@ -219,7 +236,8 @@ def next_run(
         .values_list("source", "starts_at", "in_time")
     }
     in_time = {run for run, came in on_record.items() if came}
-    point_rows = point_coverage(now)
+    point_rows, earlier = collected_points(now)
+    evening, afternoon = later_runs(morning_of(now).date() + DAY)
     boxes = set(
         WeatherNextBox.objects.filter(
             starts_at__gte=datetime.combine(first - 2 * DAY, time(), UTC)
@@ -229,6 +247,11 @@ def next_run(
     def wanted(run: Run) -> bool:
         if run == bid_run(run.day):
             return run not in point_rows
+        if run in (evening, afternoon):
+            if _renewal_points(run, points, earlier, now):
+                return True
+            if run == afternoon:
+                return False
         if run.source in POINT_SOURCES:
             if _past(run, now):
                 return False
@@ -302,8 +325,15 @@ def deliver_centre_run(job: int, *, paid_meter: PaidMeter, batch: bool = True) -
     with _only_reading() as free:
         if not free:
             return
-        if not batch or not _past(run, timezone.now()):
+        now = timezone.now()
+        evening, afternoon = later_runs(run.day - DAY)
+        if run == afternoon:
+            _deliver_renewal(run, now)
+            return
+        if not batch or not _past(run, now):
             _deliver(run, paid_meter)
+            if run == evening:
+                _deliver_renewal(run, timezone.now())
             return
         while until - monotonic() >= LEAST_SECONDS:
             if not _deliver(run, paid_meter, until=until):
@@ -418,6 +448,16 @@ def _wants_today(run: Run, now: datetime) -> bool:
     )
 
 
+def _deliver_renewal(run: Run, now: datetime) -> None:
+    day = run.day - DAY
+    if day != morning_of(now).date() + DAY or not _seconds_for(run, now):
+        return
+    _, earlier = collected_points(now, day=day)
+    points = _renewal_points(run, set(_points(run)), earlier, now)
+    if points:
+        _read_earlier_day(run, sorted(points), earlier.get(run, Coverage()).last_part + 1)
+
+
 def _deliver_today(run: Run, points: Points) -> None:
     today = run.day - DAY
     if (
@@ -429,6 +469,11 @@ def _deliver_today(run: Run, points: Points) -> None:
     # Leave the shared collector one full turn for tomorrow before the morning pause.
     if _in_update_window(now, MOST_SECONDS + most_seconds(Source.ICON)):
         return
+    _read_earlier_day(run, points, 0)
+
+
+def _read_earlier_day(run: Run, points: Points, part: int) -> None:
+    today = run.day - DAY
     started = monotonic()
     seconds = most_seconds(run.source)
     try:
@@ -437,7 +482,7 @@ def _deliver_today(run: Run, points: Points) -> None:
         _log_not_read(run, Road.GOOGLE, error)
         return
     row = _row(run, Road.GOOGLE, answer, day=today)
-    row.part = 0
+    row.part = part
     row.seconds = round(monotonic() - started, 1)
     row.read_at = timezone.now()
     if _save_rows([row]):
