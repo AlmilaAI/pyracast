@@ -158,7 +158,7 @@ def _similar_hours(
     )
 
 
-def day_blend(world: World, chains: Chains, levels: Mapping[Member, float]) -> Blend:
+def _day_blend(world: World, chains: Chains, levels: Mapping[Member, float]) -> Blend:
     return blend_members(
         chains,
         {member: np.array([level]) for member, level in levels.items()},
@@ -180,7 +180,7 @@ def _repaired_step(
     usable = _usable(world, record.power_mw, record.clear_mw, compared_from_mw)
     history = usable & read
     similar_hours = int(np.count_nonzero(history))
-    blend = day_blend(target, chains, levels)
+    blend = _day_blend(target, chains, levels)
     blend_mw = np.where(target.daylight, blend.hard_mw, 0.0)
     if similar_hours < MIN_SIMILAR_HOURS:
         nowhere = np.zeros(len(blend_mw), np.bool_)
@@ -209,7 +209,7 @@ def _repaired_step(
     return BaseDay(corrected, blend_mw, here, low_sun, similar_hours, levels, None)
 
 
-def apply_base(past: BasePast, target: World, chains: Chains, whole_cap_mw: float) -> BaseDay:
+def _apply_base(past: BasePast, target: World, chains: Chains, whole_cap_mw: float) -> BaseDay:
     boundary = reference_boundary_mw(whole_cap_mw)
     whole = _repaired_step(past.whole, target, chains, boundary)
     if past.recent is None:
@@ -460,12 +460,12 @@ class RepairedBase:
 
     def clear_at_levels(self, day: int, levels: Mapping[Member, float]) -> FloatArray:
         target, chains = _span(self._world, self._chains, day, day)
-        return day_blend(target, chains, levels).clear_mw.mean(axis=1)
+        return _day_blend(target, chains, levels).clear_mw.mean(axis=1)
 
     def apply(self, past: BasePast, day: int) -> BaseDay:
         target, chains = _span(self._world, self._chains, day, day)
         whole_cap = float(self._whole_cap_mw[self._world.day_index == day][0])
-        return apply_base(past, target, chains, whole_cap)
+        return _apply_base(past, target, chains, whole_cap)
 
     def levels_for(self, day: int, members: tuple[Member, ...]) -> dict[Member, float]:
         return {m: float(level[day]) for m in members if (level := self.level(m, day)) is not None}

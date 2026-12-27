@@ -654,15 +654,15 @@ def _meter_history(
 
 
 @dataclass(frozen=True)
-class _TargetWeather:
+class _TargetRuns:
     runs: dict[str, dict[str, dict[str, object]]]
     elevations: dict[str, dict[str, float]]
     arrivals: dict[str, datetime]
 
 
-def _target_weather(
+def _target_runs(
     days: tuple[date, ...], chosen: Iterable[tuple[MemberRun, StoredWeather]]
-) -> _TargetWeather:
+) -> _TargetRuns:
     runs: dict[str, dict[str, dict[str, object]]] = {day.isoformat(): {} for day in days}
     elevations: dict[str, dict[str, float]] = {day.isoformat(): {} for day in days}
     arrivals: dict[str, datetime] = {}
@@ -676,7 +676,7 @@ def _target_weather(
             "initialised_at": row.hours[0].start.isoformat(),
         }
         elevations[day][name] = row.elevation_m
-    return _TargetWeather(runs, elevations, arrivals)
+    return _TargetRuns(runs, elevations, arrivals)
 
 
 def _manifest(
@@ -786,7 +786,7 @@ def prepare(
     inputs, chosen = assemble_with_weather(
         plant, slot, first, weather, meter, as_of=as_of, target_days=target_days
     )
-    target = _target_weather(days, chosen)
+    target = _target_runs(days, chosen)
     manifest = _manifest(
         inputs,
         service,

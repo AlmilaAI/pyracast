@@ -5,9 +5,9 @@ from pyracast.forecast_method.contract import DayForecast, PlantFacts
 from pyracast.plants.numerics import PowerInterval
 from pyracast.plants.operating_limits import OperatingLimit, affected_power
 from pyracast.shared_correction.base_record import InverterAcInService
-from pyracast.shared_correction.centre_version import DayPast, DayWeather, WithheldError, apply_day
+from pyracast.shared_correction.centre_version import DayAtIssue, DayPast, WithheldError, apply_day
 
-from .payloads import hourly_power
+from .computed_day import hourly_power
 
 
 @dataclass(frozen=True)
@@ -31,12 +31,12 @@ class Withheld:
 
 
 def forecast_outage_states(
-    past: DayPast, weather: DayWeather, states: Sequence[OutageState]
+    past: DayPast, at_issue: DayAtIssue, states: Sequence[OutageState]
 ) -> tuple[OutageForecast | Withheld, ...]:
     answers: list[OutageForecast | Withheld] = []
     for state in states:
         try:
-            day = apply_day(past, weather, state.plant, state.inverter_ac)
+            day = apply_day(past, at_issue, state.plant, state.inverter_ac)
         except WithheldError as error:
             answers.append(Withheld(str(error)))
             continue

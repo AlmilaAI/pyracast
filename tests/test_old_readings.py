@@ -26,10 +26,12 @@ from pyracast.shared_correction.centre_base import ENSEMBLE, MET_OFFICE, WEATHER
 from pyracast.shared_correction.centre_light import CentreWeather
 from pyracast.shared_correction.centre_version import (
     OPEN_BLEND_V7,
+    DayAtIssue,
     DayMembers,
     DayPast,
-    DayWeather,
     NotLearntError,
+    WithheldError,
+    apply_day,
     centre_forecast,
     leaning,
     prepare_day_past,
@@ -267,7 +269,7 @@ def test_the_laboratory_can_still_ask_for_the_two_levels_separately() -> None:
     assert actual == centre_forecast(OPEN_BLEND_V7, record, _centre(), TOMORROW, old_readings=old)
 
 
-def _past_and_weather() -> tuple[DayPast, DayWeather]:
+def _past_and_issue() -> tuple[DayPast, DayAtIssue]:
     inputs, centre, old = _record(14).inputs, _centre(), _old(14)
     day = TOMORROW
     members = DayMembers(
@@ -280,10 +282,14 @@ def _past_and_weather() -> tuple[DayPast, DayWeather]:
         {d: v for d, v in centre.weathernext.items() if d < day},
     )
     past = prepare_day_past(
-        OPEN_BLEND_V7, BaseRecord(replace(inputs, runs=())), history, day, members, old_readings=old
+        OPEN_BLEND_V7,
+        BaseRecord(replace(inputs, runs=())),
+        history,
+        day,
+        members,
+        last_read=old.last_read,
     )
-    assert past.year is not None
-    return past, DayWeather(
+    return past, DayAtIssue(
         inputs.slot_at,
         inputs.runs,
         CentreWeather(
@@ -292,11 +298,29 @@ def _past_and_weather() -> tuple[DayPast, DayWeather]:
             {day: centre.clouds[day]},
             {day: centre.weathernext[day]},
         ),
+        old,
     )
 
 
+def test_one_past_answers_while_its_readings_grow_older() -> None:
+    past, at_issue = _past_and_issue()
+    inputs = _record(14).inputs
+    days = []
+    for last_readable in (YESTERDAY - DAY, YESTERDAY):
+        old = old_readings(_record(14), TOMORROW, last_readable)
+        full = centre_forecast(OPEN_BLEND_V7, _record(14), _centre(), TOMORROW, old_readings=old)
+        days.append(apply_day(past, replace(at_issue, old_readings=old), inputs.plant))
+        assert days[-1] == full
+    assert days[0] != days[1]
+    other = replace(_old(14), last_read=YESTERDAY - DAY)
+    with pytest.raises(WithheldError, match="full_record_required"):
+        apply_day(past, replace(at_issue, old_readings=other), inputs.plant)
+    with pytest.raises(WithheldError, match="full_record_required"):
+        apply_day(replace(past, year=None), at_issue, inputs.plant)
+
+
 def test_one_past_answers_changes_to_the_days_power_and_weather() -> None:
-    past, weather = _past_and_weather()
+    past, at_issue = _past_and_issue()
     saved = asdict(past)
     inputs, centre, old = _record(14).inputs, _centre(), _old(14)
     day = past.day
@@ -310,7 +334,7 @@ def test_one_past_answers_changes_to_the_days_power_and_weather() -> None:
     capped = replace(facts, first_day=day, export_limit_mw=facts.export_limit_mw * 0.9)
     changed = OutageState(replace(inputs.plant, facts_by_date=(facts, capped)))
     states = [whole, partial, replace(partial, limits=(stop, open_end)), changed, whole]
-    answers = forecast_outage_states(past, weather, states)
+    answers = forecast_outage_states(past, at_issue, states)
     for state, answer in zip(states, answers, strict=True):
         full = centre_forecast(
             OPEN_BLEND_V7,
@@ -327,13 +351,13 @@ def test_one_past_answers_changes_to_the_days_power_and_weather() -> None:
     assert answers[0] == answers[-1]
     assert answers[0] != answers[1]
     assert answers[0] != answers[3]
-    fewer = replace(weather, runs=weather.runs[:-1])
+    fewer = replace(at_issue, runs=at_issue.runs[:-1])
     assert forecast_outage_states(past, fewer, [whole]) == (Withheld("different_weather_models"),)
     warmer = tuple(
         replace(run, hours=tuple(replace(hour, temperature_c=26.0) for hour in run.hours))
         for run in inputs.runs
     )
-    (changed_weather,) = forecast_outage_states(past, replace(weather, runs=warmer), [whole])
+    (changed_weather,) = forecast_outage_states(past, replace(at_issue, runs=warmer), [whole])
     assert isinstance(changed_weather, OutageForecast)
     assert changed_weather != answers[0]
     assert changed_weather.day == centre_forecast(
@@ -345,7 +369,7 @@ def test_one_past_answers_changes_to_the_days_power_and_weather() -> None:
         centre,
         day,
         past.members,
-        old_readings=old,
+        last_read=old.last_read,
     )
     np.testing.assert_equal(asdict(rebuilt), saved)
     np.testing.assert_equal(asdict(past), saved)

@@ -113,7 +113,7 @@ def forecast_from_base(
     )
 
 
-def _own_misses(
+def own_misses(
     record: BaseRecord, day: int, from_noon: FloatArray, past_mw: FloatArray
 ) -> tuple[FloatArray, FloatArray]:
     """Meter less the base as a share of AC over the last 14 and 60 days, per hour of the day."""
@@ -128,18 +128,6 @@ def _own_misses(
         return usual_miss(miss[held], part[held], part[world.day_index == day])
 
     return over(_RECENT_MISS_DAYS), over(PAST_DAYS)
-
-
-def plant_inputs(
-    record: BaseRecord,
-    weather: Mapping[str, FloatArray],
-    day: int,
-    base_mw: FloatArray,
-    past_mw: FloatArray,
-    clear_mw: FloatArray,
-) -> dict[str, FloatArray]:
-    misses = _own_misses(record, day, weather["noon"], past_mw)
-    return day_inputs(record, weather, day, base_mw, misses, clear_mw)
 
 
 def day_inputs(

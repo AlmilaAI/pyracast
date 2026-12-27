@@ -31,7 +31,7 @@ from .hourly_inputs import WEATHER_MODELS
 from .last_days import LastDays
 from .old_readings import OldReadings
 from .repaired_base import BasePast, YearBase
-from .version import BaseDiagnostics, _own_misses, day_inputs, forecast_from_base, with_misses
+from .version import BaseDiagnostics, day_inputs, forecast_from_base, own_misses, with_misses
 
 type Hours = npt.NDArray[np.intp]
 
@@ -201,10 +201,14 @@ class DayMembers:
 
 
 @dataclass(frozen=True)
-class DayWeather:
+class DayAtIssue:
+    """What an issue adds to the plant's past. The readings grow older from one issue to the next
+    although no row changes, so their age belongs here."""
+
     slot: datetime
     runs: tuple[MemberRun, ...]
     centre: CentreWeather
+    old_readings: OldReadings | None
     needs_a_run: bool = True
 
 
@@ -227,7 +231,12 @@ class DayPast:
     misses: tuple[FloatArray, FloatArray]
     last_days: LastDays | None
     latest: _BaseLevels
-    year: tuple[OldReadings, _BaseLevels] | None
+    year: tuple[date, _BaseLevels] | None  # before that last reading
+
+    def levels_of_the_year(self, last_read: date) -> _BaseLevels | None:
+        if self.year is None or self.year[0] != last_read:
+            return None
+        return self.year[1]
 
 
 class _AskedDay:
@@ -273,7 +282,7 @@ class _AskedDay:
             combined.prepare(self._index, members.with_centres),
         )
 
-    def prepare(self, members: DayMembers, old: OldReadings | None = None) -> DayPast:
+    def prepare(self, members: DayMembers, last_read: date | None = None) -> DayPast:
         record, index = self._record, self._index
         power = self.centres.base.past_mw(index)
         return DayPast(
@@ -285,27 +294,28 @@ class _AskedDay:
             members,
             record.meter_days(index),
             record.base.counted_for(index, members.ordinary),
-            _own_misses(record, index, record.weather_inputs["noon"], power),
+            own_misses(record, index, record.weather_inputs["noon"], power),
             LastDays.before(record, index, power) if self._version.reads_last_days else None,
             self._levels(members),
-            (old, self._levels(members, old.last_read)) if old is not None else None,
+            (last_read, self._levels(members, last_read)) if last_read is not None else None,
         )
 
-    def forecast(self, past: DayPast | None = None) -> DayForecast:
+    def forecast(
+        self, past: DayPast | None = None, old_readings: OldReadings | None = None
+    ) -> DayForecast:
         past = past or self.prepare(self.members)
         present = self._corrected(past, past.latest)
-        if past.year is None:
+        if old_readings is None:
             return present
-        old, _ = past.year
         try:
-            of_the_year = self.at_the_level_of_the_year(old.last_read, past)
+            of_the_year = self.at_the_level_of_the_year(old_readings.last_read, past)
         except WithheldError:
             return present
-        return leaning(present, of_the_year, old.share)
+        return leaning(present, of_the_year, old_readings.share)
 
     def at_the_level_of_the_year(self, last_read: date, past: DayPast | None = None) -> DayForecast:
         past = past or self.prepare(self.members)
-        levels = past.year[1] if past.year else self._levels(past.members, last_read)
+        levels = past.levels_of_the_year(last_read) or self._levels(past.members, last_read)
         of_the_year = self._corrected(past, levels)
         if cast(BaseDiagnostics, of_the_year.diagnostics).is_above_level:
             raise WithheldError("above_level")
@@ -367,34 +377,36 @@ def prepare_day_past(
     members: DayMembers,
     *,
     fit: Fit | None = None,
-    old_readings: OldReadings | None = None,
+    last_read: date | None = None,
 ) -> DayPast:
+    """With the last reading, also at the level of the year before it."""
     known = CENTRE_VERSIONS[version]
     asked = _AskedDay(known, fit or known.fit_on(day), record, centre, day)
-    return asked.prepare(members, old_readings)
+    return asked.prepare(members, last_read)
 
 
 def apply_day(
     past: DayPast,
-    weather: DayWeather,
+    at_issue: DayAtIssue,
     plant: PlantFacts,
     inverter_ac: tuple[InverterAcInService, ...] = (),
 ) -> DayForecast:
-    inputs = MethodInput(plant, weather.slot, (past.day,), weather.runs, (), ())
+    inputs = MethodInput(plant, at_issue.slot, (past.day,), at_issue.runs, (), ())
     record = BaseRecord(inputs, inverter_ac)
     if record.site != past.site or not np.array_equal(record.world.starts, past.starts):
         raise ValueError("Expected the same site and target hours")
     asked = _AskedDay(
-        past.version, past.fit, record, weather.centre, past.day, day_levels=past.latest.ordinary
+        past.version, past.fit, record, at_issue.centre, past.day, day_levels=past.latest.ordinary
     )
     if asked.members != past.members:
         raise WithheldError("different_weather_models")
-    combined = past.latest.with_centres
-    if combined is None or (past.year is not None and past.year[1].with_centres is None):
+    combined, old = past.latest.with_centres, at_issue.old_readings
+    of_the_year = past.latest if old is None else past.levels_of_the_year(old.last_read)
+    if combined is None or of_the_year is None or of_the_year.with_centres is None:
         raise WithheldError("full_record_required")
-    if weather.needs_a_run:
+    if at_issue.needs_a_run:
         asked.require_run(tuple(combined.whole.levels))
-    return asked.forecast(past)
+    return asked.forecast(past, old)
 
 
 def centre_forecast(
@@ -415,4 +427,5 @@ def centre_forecast(
     asked = _AskedDay(known, fit or known.fit_on(day), record, centre, day)
     if needs_a_run:
         asked.require_run()
-    return asked.forecast(asked.prepare(asked.members, old_readings))
+    past = asked.prepare(asked.members, old_readings.last_read if old_readings else None)
+    return asked.forecast(past, old_readings)
