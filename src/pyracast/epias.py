@@ -579,15 +579,19 @@ def _day_query(target_date: date) -> dict[str, object]:
     }
 
 
-def _kgup_hour(
-    row: dict[str, object], target_date: date, organization_id: int, uevcb_id: int
-) -> OfficialKgupHour | None:
+def _check_plan_owner(row: dict[str, object], organization_id: int, uevcb_id: int) -> None:
     if any(
         _schedule_id(row[key]) != expected
         for key, expected in (("organizationId", organization_id), ("uevcbId", uevcb_id))
         if key in row
     ):
         raise EpiasError("epias_schedule_identity_mismatch")
+
+
+def _kgup_hour(
+    row: dict[str, object], target_date: date, organization_id: int, uevcb_id: int
+) -> OfficialKgupHour | None:
+    _check_plan_owner(row, organization_id, uevcb_id)
     try:
         stamp = datetime.fromisoformat(_text(row.get("date")))
     except ValueError:
@@ -617,6 +621,10 @@ def _kgup_hour(
     if solar >= Decimal("1e9") or solar != solar.quantize(Decimal("0.000001")):
         raise EpiasError("invalid_epias_energy")
     return OfficialKgupHour(stamp.astimezone(UTC), solar)
+
+
+# What one day's rows say about that day alone, not about the answer they came in.
+_DAY_VERDICTS = frozenset({"epias_official_schedule_partial", "epias_schedule_not_solar_only"})
 
 
 def _hours_between(start: datetime, stop: datetime) -> int:
@@ -1041,6 +1049,53 @@ class EpiasClient:
         }
         pages = self._plan_pages(body, _hours_between(start, end), deadline)
         return _kgup_day(pages, organization_id, uevcb_id, target_date)
+
+    def first_kgup_days(
+        self,
+        organization_id: int,
+        uevcb_id: int,
+        first: date,
+        last: date,
+        *,
+        deadline: float | None = None,
+    ) -> dict[date, OfficialKgupDay]:
+        """The whole days of a range, asked in one answer without pages.
+
+        A day that is missing, cut or not solar only is left out: only its own answer can say why.
+        """
+        start, end = kgup_day_bounds(first)[0], kgup_day_bounds(last)[1]
+        payload = self._data(
+            FIRST_KGUP_ENDPOINT,
+            {
+                "startDate": start.isoformat(),
+                "endDate": (end - timedelta(hours=1)).isoformat(),
+                "region": "TR1",
+                "organizationId": _schedule_id(organization_id),
+                "uevcbId": _schedule_id(uevcb_id),
+            },
+            deadline,
+            call=EpiasCall.PLAN,
+        )
+        by_day: dict[date, list[object]] = {}
+        with _answer(EpiasCall.PLAN):
+            for item in _catalog_rows(payload):
+                row = _object(item)
+                _check_plan_owner(row, organization_id, uevcb_id)
+                day = _hour_start(row.get("date"), first, last).date()
+                by_day.setdefault(day, []).append(row)
+            if any(
+                len(rows) > _hours_between(*kgup_day_bounds(day)) for day, rows in by_day.items()
+            ):
+                raise EpiasError("invalid_epias_pagination")
+        digest = publication_digest(payload)
+        days = {}
+        for day, rows in by_day.items():
+            try:
+                days[day] = _kgup_day([PlanPage(rows, digest)], organization_id, uevcb_id, day)
+            except EpiasError as error:
+                if str(error) not in _DAY_VERDICTS:
+                    raise
+        return days
 
     def _plan_pages(
         self, body: dict[str, object], expected: int, deadline: float | None
