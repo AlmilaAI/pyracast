@@ -37,9 +37,7 @@ from pyracast.method_forecasts.gate import (
     history_candidates,
     target_candidates,
 )
-from pyracast.method_forecasts.gate import horizons as horizons
-from pyracast.method_forecasts.gate import morning_day_over as morning_day_over
-from pyracast.method_forecasts.gate import slot_day as slot_day
+from pyracast.method_forecasts.gate import horizons as _horizons
 
 
 @dataclass(frozen=True)
@@ -126,7 +124,7 @@ def chosen_weather_ids(
     rows: Iterable[RunSummary],
 ) -> set[int]:
     index = CoverageIndex(rows)
-    lead_day = horizons(slot, plant.timezone)[0]
+    lead_day = _horizons(slot, plant.timezone)[0]
     history = index.history_days(first, min(days[0], lead_day), plant.timezone)
     daylight = daylight_by_day(
         plant.site, (*history, *days), plant.timezone, calculate=daylight_starts
@@ -270,7 +268,7 @@ def history_refusal(
     if not target_days:
         return None
     meter_hours = frozenset(start.astimezone(UTC) for start in meter_starts)
-    live_days = horizons(slot, plant.timezone)
+    live_days = _horizons(slot, plant.timezone)
     max_cutoff = max(target_days) - timedelta(days=thresholds.meter_lag_days)
     history_end = min(max_cutoff + DAY, live_days[0])
     covered_by_member: dict[Member, dict[date, int]] = {member: {} for member in Member}
@@ -318,7 +316,7 @@ def assemble_with_weather(
     as_of: datetime,
     target_days: tuple[date, ...] | None = None,
 ) -> tuple[MethodInput, tuple[tuple[MemberRun, StoredWeather], ...]]:
-    live_days = horizons(slot, plant.timezone)
+    live_days = _horizons(slot, plant.timezone)
     days = live_days if target_days is None else target_days
     index = WeatherIndex(row for row in rows if row.available_at <= as_of)
     chosen = tuple(target_rows(plant.site, plant.timezone, slot, days, index))

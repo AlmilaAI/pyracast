@@ -59,7 +59,6 @@ from pyracast.update_clock import (
 )
 
 from . import issue, morning_opportunities
-from .assemble import horizons, morning_day_over, slot_day
 from .checking import (
     MorningCheck,
     Progress,
@@ -80,6 +79,7 @@ from .fetching import (
     RunRecord,
     aligned_checks,
 )
+from .gate import horizons, morning_day_over, slot_day
 from .inputs import (
     Prepared,
     SharedWork,

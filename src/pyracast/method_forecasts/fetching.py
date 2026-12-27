@@ -58,8 +58,8 @@ from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point
 from pyracast.update_clock import window_checks
 from pyracast.weather_centres.reads import icon_answer
 
-from .assemble import daylight_starts, horizons, slot_day
-from .gate import DAY, gate_run, previous_run, target_candidates
+from .assemble import daylight_starts
+from .gate import DAY, gate_run, horizons, previous_run, slot_day, target_candidates
 
 COMPUTE_RESERVE = timedelta(seconds=120)
 COMPUTE_START_LIMIT = (TIME_LIMIT - COMPUTE_RESERVE).total_seconds()

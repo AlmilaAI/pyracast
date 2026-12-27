@@ -76,10 +76,8 @@ from .assemble import (
     chosen_weather_ids,
     facts_digest,
     history_digest,
-    horizons,
     layout_digest,
     meter_digest,
-    slot_day,
 )
 from .assemble import (
     history_refusal as assemble_history_refusal,
@@ -93,7 +91,7 @@ from .centre_weather import (
     read_source,
     sources_of,
 )
-from .gate import HOUR, cycle_at, history_candidates
+from .gate import HOUR, cycle_at, history_candidates, horizons, slot_day
 from .models import RetrospectiveRequest
 from .standing_hours import LeftOut, stood_hours, without_hours
 

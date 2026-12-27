@@ -5,8 +5,8 @@ the Met Office global model and WeatherNext.
 
 - The German ICON run often reaches its public store before the hosted service. A forecast
   [asks for it](hosted-weather.md#access-and-requests) after the paid service.
-- A run can have several immutable parts. Each forecast pins the newest part covering its point.
-  Clouds and WeatherNext add parts for newly approved points.
+- Clouds and WeatherNext add immutable parts for newly approved points. The forecast selects
+  the newest eligible run covering its point and pins the lowest-numbered usable part for replay.
 - A run belongs to the day after its last look (`LAST_LOOK_UTC` in `src/pyracast/weather_centres/runs.py`).
   Late runs can renew that day. Later forecasts learn from the run available that morning.
 - Missing runs remain eligible after a lost message. `collect_centre_run` reads one at a time.

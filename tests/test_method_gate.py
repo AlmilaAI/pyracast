@@ -175,8 +175,7 @@ def test_icon_evening_cycle_does_not_change_the_history_candidates() -> None:
 
 def test_old_evening_reference_cannot_use_icon_evening_run_for_local_tomorrow() -> None:
     from pyracast.forecast_method.contract import Member
-    from pyracast.method_forecasts.assemble import horizons
-    from pyracast.method_forecasts.gate import target_candidates
+    from pyracast.method_forecasts.gate import horizons, target_candidates
 
     legacy_reference = datetime(2026, 12, 3, 22, tzinfo=UTC)
     local_tomorrow, _ = horizons(legacy_reference, "Europe/Istanbul")

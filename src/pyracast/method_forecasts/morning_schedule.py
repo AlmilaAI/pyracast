@@ -19,9 +19,9 @@ from pyracast.openmeteo.public_store.child import MAX_BATCH_POINTS
 from pyracast.openmeteo.series import Point
 from pyracast.update_clock import QUALIFIED_ZONES, catch_up_checks, morning_of, window_checks
 
-from .assemble import morning_day_over
 from .checking import due_check, next_check
 from .feed_ranks import point_rank
+from .gate import morning_day_over
 from .models import SlotPhase
 from .weather_feeds import current_point_feeds, point_fields
 
