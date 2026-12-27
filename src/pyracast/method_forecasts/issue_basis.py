@@ -1,5 +1,7 @@
 import logging
+from collections import OrderedDict
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from typing import Literal
@@ -182,6 +184,29 @@ def forecast_basis_payload(source: Chosen) -> dict[str, object] | None:
     return resolved[0].as_dict() if resolved else None
 
 
+# A stored issue or version never changes and pins, or cuts off in time, every reading it was made
+# from: the answer holds as long as the process, and a release starts a new one. Only for the days
+# read: the forecast page and the mail must notice when readings cannot be read.
+_KEPT_LATEST_DAYS = 4096
+_latest_days: OrderedDict[tuple[int, int | None], date | None] = OrderedDict()
+
+
+def _kept_latest_day(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    rows: Sequence[Row],
+    cache: LatestProductionCache,
+) -> date | None:
+    key = (issue.pk, None if version is None else version.pk)
+    with suppress(KeyError):
+        return _latest_days[key]
+    day = latest_usable_production_day(issue, version=version, rows=rows, cache=cache)
+    _latest_days[key] = day
+    if len(_latest_days) > _KEPT_LATEST_DAYS:
+        _latest_days.popitem(last=False)
+    return day
+
+
 def forecast_basis_with_latest_production() -> Callable[
     [Chosen | Issued | MethodIssue | None], dict[str, object] | None
 ]:
@@ -196,7 +221,7 @@ def forecast_basis_with_latest_production() -> Callable[
         if resolved is None:
             return None
         basis, rows = resolved
-        latest_day = latest_usable_production_day(issue, version=version, rows=rows, cache=cache)
+        latest_day = _kept_latest_day(issue, version, rows, cache)
         return {
             **basis.as_dict(),
             "latest_usable_production_day": (
