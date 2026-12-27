@@ -124,6 +124,9 @@ async function workspace(
             ]),
         }),
     );
+    await page.route("**/regions/*/reminders/", (route) =>
+        route.fulfill({ json: { first_email_to: "creator" } }),
+    );
     await page.route("**/plants/21/forecast/**", (route) =>
         route.fulfill({
             json: {

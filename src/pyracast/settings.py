@@ -69,6 +69,7 @@ INSTALLED_APPS = [
     "pyracast.method_forecasts",
     "pyracast.change_requests",
     "pyracast.orchestration",
+    "pyracast.platform_admin",
 ]
 MIDDLEWARE = [
     "pyracast.proxy.TrustedProxyHeaders",

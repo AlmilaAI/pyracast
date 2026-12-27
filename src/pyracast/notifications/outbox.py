@@ -81,6 +81,7 @@ logger = logging.getLogger(__name__)
 
 LEASE_DURATION = ACTORS["send_outbound_mail"].lease
 REPUBLISH_AFTER = timedelta(minutes=1)
+FINISHED_MAIL_KEPT = timedelta(days=7)
 ANONYMOUS_MAIL_PER_HOUR = 20
 SIGNUP_CODE_PER_HOUR = 60
 SIGNUP_CODE_PER_DAY = 300

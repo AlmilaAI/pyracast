@@ -9,6 +9,7 @@ from rest_framework.fields import empty
 from pyracast.accounts.models import Language
 from pyracast.api.serializers import InputSerializer
 from pyracast.notifications.first_email import FirstEmailWait
+from pyracast.notifications.first_schedule import FirstReader
 from pyracast.notifications.models import (
     MAX_RECIPIENT_LIMIT,
     SEND_TIMES,
@@ -230,6 +231,7 @@ class ReminderOutput(serializers.Serializer[ReminderOverview]):
     forecasts_off_since = serializers.DateField(allow_null=True)
     first_email = FirstEmailWaitOutput(allow_null=True)
     awaits_first_approval = serializers.BooleanField()
+    first_email_to = serializers.ChoiceField(choices=list(FirstReader), allow_null=True)
 
 
 class ReminderPreviewOutput(ReminderOutput):

@@ -110,6 +110,9 @@ def record_refusal(clock: Clock, error: EpiasError) -> None:
         account = account.exclude(kind=CONSOLE)
     # PostgreSQL's GREATEST passes over a pause that was never set.
     account.update(provider_pause_until=Greatest(F("provider_pause_until"), Value(pause)))
+    if error.args[0] in NOT_THE_SERVICE and error.call is not None:
+        # No status tells this refusal; it stands, like the others, until a call is answered.
+        account.update(last_call=error.call, last_call_status="200")
     logger.warning(
         "market_account_paused call=%s status=%s until=%s", *refused_call(error), pause.isoformat()
     )
