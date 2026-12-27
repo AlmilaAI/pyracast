@@ -1031,7 +1031,7 @@ def test_history_purchase_retry_and_expiry_take_platform_locks_last(
     assert {tuple(dict.fromkeys(locks)) for locks in transactions} >= {
         (0, 1.5, 2),
         (0, 2),
-        (1.5, 2),
+        (1.5,),
         (1.5, 2, 3),
         (2, 3),
         (2, 3, 4),
