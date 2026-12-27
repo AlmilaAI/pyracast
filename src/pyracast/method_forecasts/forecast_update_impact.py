@@ -6,7 +6,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.db import models
-from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.fields.json import KeyTextTransform
 
 from pyracast.incidents.evidence import IncidentEvidence, select_incidents
 from pyracast.incidents.models import OutageEffect, PlantIncident
@@ -24,9 +24,9 @@ from .forecast_update_scope import (
     clipped_meter_exclusions,
     effective_changed_spans,
     effective_layouts_series,
-    effective_meter_window_end,
     eligible_live_issues,
     merge_time_spans,
+    recorded_meter_window_end,
     value_on_day,
 )
 
@@ -224,11 +224,7 @@ def incident_forecast_impact(  # noqa: C901
     issues = list(
         eligible_live_issues(plant, today=today)
         .select_related("facts")
-        .annotate(
-            meter_known_by_raw=KeyTextTransform("meter_known_by", "inputs"),
-            meter_snapshot_ids_raw=KeyTransform("meter_snapshot_ids", "inputs"),
-            pre_excl_snapshot_ids_raw=KeyTransform("pre_exclusion_snapshot_ids", "inputs"),
-        )
+        .annotate(meter_known_by_raw=KeyTextTransform("meter_known_by", "inputs"))
         .only(
             "id",
             "plant_id",
@@ -279,7 +275,6 @@ def incident_forecast_impact(  # noqa: C901
         key = call_key_for_issue(row, zone)
         grouped.setdefault((key.reference_at, key.slot_at, key.call_scope), []).append(row)
 
-    slot_day_cache: dict[tuple[datetime, datetime, datetime, tuple[int, ...]], datetime] = {}
     for call_issues in grouped.values():
         rep = call_issues[0]
         call_days = tuple(sorted({r.target_date for r in call_issues}))
@@ -287,22 +282,10 @@ def incident_forecast_impact(  # noqa: C901
         inputs_map: dict[str, object] = (
             {"meter_known_by": rep.meter_known_by_raw} if rep.meter_known_by_raw is not None else {}
         )
-        snapshot_ids = [
-            item
-            for raw in (rep.meter_snapshot_ids_raw, rep.pre_excl_snapshot_ids_raw)
-            if isinstance(raw, list)
-            for item in raw
-            if type(item) is int
-        ]
-        effective_meter_end = effective_meter_window_end(
-            plant.pk,
-            basis,
+        # A forecast read no reading of the hours after its reference time.
+        effective_meter_end = min(
             rep.reference_at,
-            inputs_map,
-            call_days,
-            zone,
-            snapshot_ids=snapshot_ids,
-            slot_day_cache=slot_day_cache,
+            recorded_meter_window_end(rep.reference_at, inputs_map, call_days, zone),
         )
         try:
             before_facts = call_facts(
