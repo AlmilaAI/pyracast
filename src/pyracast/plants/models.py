@@ -1023,7 +1023,7 @@ METHOD_SERIES = (
 class MethodIssueOrigin(models.TextChoices):
     LIVE = "live", "Live"
     RETROSPECTIVE = "retrospective", "Retrospective"
-    SHADOW = "shadow", gettext_lazy("Shadow")
+    SHADOW = "shadow", gettext_lazy("Shadow")  # Stored forecasts only.
 
 
 class MethodIssueStatus(models.TextChoices):
