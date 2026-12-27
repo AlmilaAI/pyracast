@@ -76,7 +76,7 @@
     background: var(--white);
 }
 .note.note p {
-    margin-top: var(--space-2);
+    margin-top: var(--space-1);
     font-size: 1rem;
     color: var(--ink);
     font-variant-numeric: tabular-nums;
