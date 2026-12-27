@@ -232,7 +232,7 @@
         "differentSearch": "Farklı bir ad veya durum deneyin.",
         "addDetails": "Çoğu lisanslı santral için santral adı veya EIC kodu yeterlidir.",
         "members": "Üyeler",
-        "inbox": "Gelen kutusu",
+        "inbox": "Değişiklik talepleri",
         "inboxCount": "{count, number}",
         "inboxUnread": "{count, number} okunmamış",
         "inboxPending": "{count, number} onay bekleyen",
@@ -255,6 +255,7 @@
         "forecastEmail": "Tahmin e-postası: {state}",
         "tomorrowTotal": "Yarın <strong>{energy}</strong>",
         "tomorrowProvisional": "geçici tahmin",
+        "tomorrowPrevious": "önceki tahmin",
         "tomorrowNone": "Yarın için tahmin yok.",
         "tomorrowIncomplete": "Yarının tahmininde bazı saatler eksik.",
         "tomorrowReading": "Yarının tahmini yükleniyor…",
@@ -350,7 +351,9 @@
             "eic": "EIC kodu",
             "workspace": "Çalışma alanı",
             "all_plants_mwh": "Toplam ({unit})",
-            "all_plants_provisional_mwh": "Toplam · geçici tahmin ({unit})"
+            "all_plants_provisional_mwh": "Toplam · geçici tahmin ({unit})",
+            "all_plants_previous_mwh": "Toplam · önceki tahmin içerir ({unit})",
+            "all_plants_provisional_previous_mwh": "Toplam · geçici ve önceki tahmin içerir ({unit})"
         },
         "words": {
             "mixed": "Farklı durumlar",
@@ -384,6 +387,8 @@
             "day_total_with_planned_full_outage": "Günlük toplam, planlı tam kesinti dahil ({unit})",
             "all_plants_total": "Tüm santraller toplamı ({unit})",
             "all_plants_provisional_total": "Tüm santraller toplamı · geçici ({unit})",
+            "all_plants_previous_total": "Tüm santraller toplamı · önceki tahmin içerir ({unit})",
+            "all_plants_provisional_previous_total": "Tüm santraller toplamı · geçici ve önceki tahmin içerir ({unit})",
             "note": "Not"
         },
         "files": {

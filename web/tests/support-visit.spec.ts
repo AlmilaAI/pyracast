@@ -817,8 +817,8 @@ for (const language of ["en", "tr"] as const) {
 }
 
 for (const [language, label, description] of [
-    ["en", "Inbox 2", "2 to review"],
-    ["tr", "Gelen kutusu 2", "2 onay bekleyen"],
+    ["en", "Change requests 2", "2 to review"],
+    ["tr", "Değişiklik talepleri 2", "2 onay bekleyen"],
 ] as const) {
     test(`the Inbox names the two pending reviews during a visit in ${language}`, async ({
         page,

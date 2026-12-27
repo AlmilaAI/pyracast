@@ -69,6 +69,7 @@ export type PlantHours = {
     hours: readonly HourEnergy[] | "no_forecast" | "unreadable_forecast";
     dayTotalMwh?: number | null;
     provisional?: boolean;
+    previous?: boolean;
 };
 
 const MARKET_TIMEZONE = "Europe/Istanbul";
@@ -611,6 +612,12 @@ export function plantsForecastExport(
         }),
     }));
     const provisional = plants.some((item) => item.provisional);
+    const previous = plants.some((item) => item.previous);
+    // The sum says what any of its columns says.
+    const marks =
+        `${provisional ? "provisional_" : ""}${previous ? "previous_" : ""}` as const;
+    const totalColumn = `all_plants_${marks}mwh` as const;
+    const totalFact = `all_plants_${marks}total` as const;
     const facts: ExportFact[] = [
         ["workspace", workspace.workspaceName],
         ["date", { kind: "day", day: date }],
@@ -649,7 +656,7 @@ export function plantsForecastExport(
     }
     if (allComplete)
         facts.push([
-            provisional ? "all_plants_provisional_total" : "all_plants_total",
+            totalFact,
             measuredCell(combinedMwh, units.scale, totalDecimals),
         ]);
 
@@ -667,11 +674,7 @@ export function plantsForecastExport(
                 "number",
                 (row) => row.cells[index]!,
             ]),
-            [
-                provisional ? "all_plants_provisional_mwh" : "all_plants_mwh",
-                "number",
-                (row) => summedCell(row.cells),
-            ],
+            [totalColumn, "number", (row) => summedCell(row.cells)],
         ],
         rows,
         units,

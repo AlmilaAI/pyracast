@@ -140,7 +140,7 @@ for (const screen of [
         const requests = countApiRequests(page);
         if ("inbox" in screen) {
             await page.goto("/app/");
-            await page.getByRole("button", { name: "Inbox" }).click();
+            await page.getByRole("button", { name: "Change requests" }).click();
         } else if ("section" in screen) {
             await openPlant(page, screen.section);
             if (screen.name === "plant settings")

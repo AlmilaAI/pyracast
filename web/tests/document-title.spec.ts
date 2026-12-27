@@ -102,7 +102,7 @@ for (const mode of installedModes)
 
 for (const [address, title] of [
     ["/app/w/1/members/", `Members · ${workspace}`],
-    ["/app/w/1/inbox/", "Inbox"],
+    ["/app/w/1/inbox/", "Change requests"],
     ["/app/w/1/trash/", "Deleted plants"],
     ["/app/account/", "Account"],
     ["/app/invitation/#token=invite-secret", "Invitation"],
