@@ -674,7 +674,7 @@ def _publish(
     """Recheck the visible issues while lease.current still holds the plant lock."""
     current = newest_shown_issues([job.plant_id], [r.target_date for r in rows])
     ids = [p.get("id") for r in current.values() for p in (r.inputs["target_runs"] or {}).values()]
-    withdrawn = _withdrawn(ids, now) if plan else set()
+    withdrawn = _withdrawn(ids, now)
     reason = ""
     for row in rows.copy():
         prior = current.get((job.plant_id, row.target_date))
@@ -693,7 +693,6 @@ def _publish(
                 calculated=row.inputs,
                 withdrawn=withdrawn,
                 morning=None if plan else job.slot_at,
-                checked=plan.checked.get(row.target_date) if plan else None,
             )
             if change.reason:
                 rows.remove(row)
@@ -1297,7 +1296,6 @@ def _compute_refresh(
             raise ComputationError
         plan.missing.update(prepared.missing_points)
         for row in rows:
-            plan.checked[row.target_date] = prepared.checked_centres(row.target_date)
             row.inputs["meter_state"] = plan.days[row.target_date].meter
         accepted.extend(rows)
     return RefreshResult(accepted, tuple(sorted(weather_ids)))

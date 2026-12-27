@@ -157,15 +157,6 @@ class Prepared:
         """The runs that it reads, known without their values."""
         return pins_of((self._source(source, day) for source in sources_of(version)), day)
 
-    def checked_centres(self, day: date) -> dict[str, datetime]:
-        return {
-            source.name.lower(): run.starts_at
-            for (target, source), reading in self._sources.items()
-            if target == day
-            for run in reading.runs
-            if run.day == day
-        }
-
     def _source(self, source: Source, day: date) -> SourceReading:
         if (day, source) not in self._sources:
             first = min((run.day for run in self.inputs.history), default=day)

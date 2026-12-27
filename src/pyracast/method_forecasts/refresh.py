@@ -61,6 +61,20 @@ class Change:
     meter: dict[str, int]
 
 
+def _corrected(inputs: dict[str, Any]) -> bool:
+    return bool((inputs.get("calculation") or {}).get("corrected", True))
+
+
+def _knows_less(
+    shown: dict[str, Any], calculated: dict[str, Any], lost: set[str], gained: set[str]
+) -> bool:
+    """Whether the forecast in place is expected to be closer. The learnt correction is worth
+    several times what a day's newer runs bring, and a source more than a newer run of another."""
+    if _corrected(shown) and not _corrected(calculated):
+        return True
+    return bool(lost) and len(gained) <= len(lost)
+
+
 def newer_for_day(
     day: date,
     tomorrow: date,
@@ -72,7 +86,6 @@ def newer_for_day(
     revisions: tuple[int, ...] = (),
     calculated: dict[str, Any] | None = None,
     morning: datetime | None = None,
-    checked: dict[str, datetime] | None = None,
     withdrawn: set[int] | None = None,
     bid_known: bool = False,
 ) -> Change:
@@ -96,9 +109,16 @@ def newer_for_day(
             reason = "older_weather"
         if calculated.get("meter_sha256") == shown.inputs.get("meter_sha256"):
             different.clear()
-    # A withheld correction can have read a newer run. It never becomes a pin of the base.
-    advanced = any(k in old and at > old[k].start for k, at in (checked or {}).items())
-    if not (morning or changed or different or advanced or reason):
+        # Each morning keeps its state under other days, so only one of the same day tells this.
+        history_corrected = shown.reference.date() == tomorrow - DAY and different & prior.keys()
+        # Whether yesterday's forecast of what was then the day after tomorrow is the closer one
+        # was never shown, and a morning without a new one of tomorrow is an alarm.
+        new_day_ahead = morning is not None and day >= tomorrow
+        if not (reason or withdrawn or history_corrected or new_day_ahead) and _knows_less(
+            shown.inputs, calculated, old.keys() - weather.keys(), changed
+        ):
+            reason = "knows_less"
+    if not (morning or changed or different or reason):
         reason = "not_newer"
     runs = {source: run.id for source, run in weather.items()}
     state = canonical_json((day, runs, meter, revisions))
@@ -121,7 +141,6 @@ class RefreshPlan:
     days: dict[date, Change] = field(default_factory=dict)
     tried: dict[str, str] = field(default_factory=dict)
     active: bool = False
-    checked: dict[date, dict[str, datetime]] = field(default_factory=dict)
     missing: set[date] = field(default_factory=set)
 
     @property

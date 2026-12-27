@@ -67,6 +67,8 @@ MARKET_READINGS_KEPT_CURRENT = 7 * DAY
 def newest_shown_issues(
     plant_ids: Collection[int], days: Collection[date], morning: datetime | None = None
 ) -> dict[tuple[int, date], Shown]:
+    """With a morning only of the plants that it gave a forecast. It can have left a day to the
+    closer one of the day before."""
     live = MethodIssue.objects.customer_visible().filter(
         issue_at_current_location(),
         issue_at_current_basis(),
@@ -76,9 +78,7 @@ def newest_shown_issues(
     )
     rows = live.filter(plant_id__in=plant_ids, target_date__in=days)
     if morning:
-        opened = live.filter(
-            reference_at=morning, plant_id=OuterRef("plant_id"), target_date=OuterRef("target_date")
-        )
+        opened = live.filter(reference_at=morning, plant_id=OuterRef("plant_id"))
         rows = rows.filter(db.Exists(opened))
     # The history pins can contain thousands of runs. Only targets take part in this comparison.
     pins = JSONObject(
@@ -87,6 +87,7 @@ def newest_shown_issues(
         daylight="inputs__daylight",
         meter_state="inputs__meter_state",
         meter_sha256="inputs__meter_sha256",
+        calculation="inputs__calculation",
     )
     latest = rows.order_by(
         "plant_id", "target_date", "-reference_at", "-slot_at", "-issued_at", "-pk"
