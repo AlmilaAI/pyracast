@@ -630,6 +630,10 @@ PY
 "${compose[@]}" exec -T api pyracast dispatch
 "${compose[@]}" stop -t 30 dispatcher
 "${compose[@]}" stop -t 30 worker background notifications
+for service in dispatcher worker background notifications; do
+  docker inspect --format "$service exit={{.State.ExitCode}} finished={{.State.FinishedAt}}" "$("${compose[@]}" ps -aq "$service")"
+done
+for service in worker background notifications; do echo "== $service"; "${compose[@]}" logs --no-log-prefix --tail 60 "$service"; done
 # Each drained and exited by itself; a container stopped by SIGKILL exits with 137.
 for service in dispatcher worker background notifications; do
   [[ $(docker inspect --format '{{.State.ExitCode}}' "$("${compose[@]}" ps -aq "$service")") == 0 ]]
