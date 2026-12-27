@@ -65,7 +65,7 @@ const followUp = {
     leaves_at: "15:25",
     files_plan: true,
     all_day_reaches: false,
-    late_for_today: false,
+    misses_open_hours: false,
 } as const;
 
 test.use({ timezoneId: "America/New_York" });

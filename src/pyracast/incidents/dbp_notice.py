@@ -131,7 +131,11 @@ def _evaluate_outage(
     results: list[_Evaluation] = []
     for day in sorted(day for day in marks if first_day <= day <= (end_day or day)):
         regime = in_force(regimes, day)
-        if regime and regime.licence_kind != LicenceKind.LICENSED:
+        if (
+            regime
+            and regime.licence_kind != LicenceKind.LICENSED
+            and regime.seller != SellerKind.AGGREGATOR
+        ):
             continue
         day_start, day_end = local_day_bounds(day, zone)
         anchor = max(day_start, outage.starts_at)

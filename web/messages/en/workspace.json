@@ -1043,7 +1043,7 @@
         "inTodaysEmail": "Today's email ({time}) will carry the change.",
         "tellWhoFilesThePlan": "Do not count on an email about this today; tell the person who files the plan.",
         "tellWhoUsesTheForecast": "Do not count on an email about this today; tell whoever uses the forecast.",
-        "lateForToday": "For today's hours, tell the person who files the plan right away.",
+        "missesOpenHours": "For today's hours, tell the person who files the plan right away.",
         "followTheDay": "Turn on updates until 20:00"
     },
     "ForecastMailStop": {

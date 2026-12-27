@@ -21,23 +21,22 @@ A plant in YEKDEM or YEKA keeps the day of its row [DUY] 69, [AGG] 2, 5, 8, 9, [
 | 13:30 / 14:00 | Prices: first / final | [EP] |
 | 14:30 | Plan and capacity of a plant without system access, to the regional dispatch centre | [DUY] 69 |
 | **15:30** | Production plan (KGÜP) and available capacity (EAK) due on TPYS | [DUY] 69, 69/A |
-| **17:00** | Bilateral notices, confirmed by both sides, or void. Have Monday's confirmed on Friday | [2016] [EP] |
+| **17:00** | Bilateral notices, confirmed by both sides, or void. One EPİAŞ page says "last working day": have Monday's confirmed on Friday | [2016] [EP] |
 | **18:00** | Intraday market opens for D | [DUY] 66/B |
 | **H − 60 min** | Intraday gate: the sold position is final | [2018] [EP] |
 | **H − 30 min** | Last KGÜP update, with or without a trade; earlier frozen by an instruction or a place on the constraint list | [DUY] 69(1), 71(3) |
-| Next month, 11th / 15th | Preliminary / final settlement | [DUY] 132/A |
+| Next month, 11th / 15th | Preliminary / final settlement, the final on the next working day | [DUY] 132/A |
 
-The regulation still prints 11:30, 16:00 and two hours for offers, bilateral notices and the gate; EPİAŞ notices moved them. From 1 January 2027, when TEİAŞ's own systems delay its reserve purchase, EPİAŞ may move offers to as late as 14:15 and final prices to 15:45; 15:30 stays [DUY] 50(2).
+The regulation still prints 11:30, 16:00 and two hours for offers, bilateral notices and the gate; EPİAŞ notices moved them. From 1 January 2027, when TEİAŞ's own systems keep its reserve purchase from ending by 10:30, EPİAŞ moves offers to as late as 14:15 and final prices to 15:45; 15:30 stays [DUY] 50(2).
 
 Trade and money are hourly. Only the balancing market turns to 15 minutes, not before 1 January 2028 [DEC5].
 
 ## When capacity is lost
-1. A plant behind an aggregator tells it at once, whatever the size; from there the aggregator files [TR] 7(6).
+1. At once: a plant behind an aggregator tells it, and does so for every size, because the aggregator counts its portfolio and files from there [TR] 7(6). A plant on transmission tells TEİAŞ of a forced loss [GRID] 56; a balancing unit (solar by choice) phones the operator, then enters it on TPYS [DUY] 71/A.
 2. From 1 January 2027: notice on EPİAŞ's inside-information platform (DBP, web form) **within one hour**, nights and holidays too: MW, start, expected end, cause, then every change. Due from 30 MW at one plant or 50 MW over a portfolio; below that only if it is inside information. Until it is out, no trade on the news; the text prints no exemption for buying back the lost output [DBP] [TR] 7, 8.
-3. Then buy back intraday, for hours whose gate is open: this alone lowers the imbalance.
-4. Lower the KGÜP, for hours more than 30 minutes ahead: this alone lowers the deviation.
-5. Balancing units (solar by choice) also phone the operator and enter it on TPYS [DUY] 71/A.
-6. Tomorrow's offers, EAK and KGÜP carry the loss too.
+3. Then, if less will come than was sold, buy back intraday, for hours whose gate is open: this alone lowers the imbalance.
+4. Lower the KGÜP, traded or not, for hours more than 30 minutes ahead: this alone lowers the deviation.
+5. Tomorrow's offers, EAK and KGÜP carry the loss too.
 
 ## Other filings
 | What | Who | When | Source |
@@ -62,7 +61,7 @@ No duty to send forecasts or weather was found for solar.
 The 2027 publication list [LIST] names output per plant for D, and KGÜP and EAK without "per plant". No published interface files anything on TPYS or DBP; TPYS sign-in has an SMS step.
 
 ## What an error costs
-Per hour, on net injection A. B = final plan corrected for operator instructions. PTF: day-ahead price; SMF: system marginal price.
+Per hour, on net injection A (unlicensed: output alone). B = final plan corrected for operator instructions and reserves. PTF: day-ahead price; SMF: system marginal price.
 
 **Deviation (KÜPST)**, output against the **plan** = max(0, |A − B| − m × B) × max(750 TL, PTF, SMF) × n [DEV] [DUY] 110
 
@@ -70,10 +69,10 @@ Per hour, on net injection A. B = final plan corrected for operator instructions
 |---|---|---|
 | Licensed solar | 0.08 | 0.05; 0.08 with 30 or more fault entries in the month |
 | Solar committed to storage | 0.05 | 0.10 |
-| Unlicensed, transmission | 0.20 | 0.02 |
+| Unlicensed, transmission; zero-export sites and the other cases of [LÜY] 5(1)(ç)-(e) pay none | 0.20 | 0.02 |
 | Unlicensed, distribution, pooled | 0.25 | 0.01 |
 
-A balance group does not reduce it. The public pages take these figures from `content/rules/TR/rules.json` (also read by `web/content-tools/market-register.ts`): change both.
+A balance group does not reduce it; plants an aggregator pools for the balancing market are counted together, with a weighted band [DUY] 110(6). The public pages take these figures from `content/rules/TR/rules.json` (also read by `web/content-tools/market-register.ts`): change both.
 
 **Imbalance**, output against what was **sold**:
 
@@ -82,9 +81,9 @@ A balance group does not reduce it. The public pages take these figures from `co
 | Short pays | max(V, PTF, SMF) × (1+k); at the price cap, cap × 1.05 × (1+k) | max(PTF, SMF) × (1+k) |
 | Surplus earns | min(PTF, SMF) × (1−l); below V it pays B₀ × (1+l) | min(PTF, SMF) × (1−l) |
 
-The 2027 text is in force as printed; whether EPDK repairs it at the last moment is unknown. V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. System short: k 0.06, l 0.03; long: k 0.03, l 0.06; new values need three months' notice. Price limits 0 to 4,500 TL/MWh [CAP]. In a balance group a member's imbalance is netted up to 4.9 % of its market volume from 2027, 5 % before [GRP]; aggregators cannot join one.
+The 2027 text drops the 100 TL floor and the price-cap step; whether EPDK puts them back before 1 January is unknown. V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. System short: k 0.06, l 0.03; long: k 0.03, l 0.06; new values need three months' notice. Price limits 0 to 4,500 TL/MWh [CAP]. In a balance group a member's imbalance is netted up to 4.9 % of its market volume from 2027, 5 % before [GRP]; aggregators cannot join one.
 
-**YEKDEM and YEKA**: in hours with a reduction instruction, or a long system and PTF or SMF below V, output above the plan loses its support when PTF is below the YEK price plus any domestic-part price. A plan not filed counts as zero [YEK] 23(6). Never say that an update saves support: the definition points to the 15:30 plan.
+**YEKDEM and YEKA**: in hours with a reduction instruction, or a long system and PTF or SMF below V, output above the plan, corrected for instructions and reserves, loses its support when PTF is below the YEK price plus any domestic-part price. A plan not filed counts as zero [YEK] 23(6). Never say that an update saves support: the definition points to the 15:30 plan.
 
 ## Sources
 RG = resmigazete.gov.tr/eskiler/; M = mevzuat.gov.tr consolidated text, by number.

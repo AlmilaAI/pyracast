@@ -25,7 +25,7 @@ NOBODY_WRITES = {
     "leaves_at": None,
     "files_plan": True,
     "all_day_reaches": False,
-    "late_for_today": False,
+    "misses_open_hours": False,
 }
 
 
@@ -71,12 +71,12 @@ def begin(m: Morning, **choices: Any) -> None:
     m.publish(SLOT - 20 * MINUTE)
 
 
-def update_by(clock: str, *, late_for_today: bool = False) -> dict[str, Any]:
+def update_by(clock: str, *, misses_open_hours: bool = False) -> dict[str, Any]:
     return {
         **NOBODY_WRITES,
         "email": "update",
         "leaves_at": clock,
-        "late_for_today": late_for_today,
+        "misses_open_hours": misses_open_hours,
     }
 
 
@@ -228,17 +228,19 @@ def test_a_switched_off_email_leaves_the_telling_to_the_person(morning: Morning)
 
 
 @pytest.mark.parametrize(
-    ("outage", "late_for_today"),
+    ("outage", "misses_open_hours"),
     [
         (TOMORROWS_STOP, False),
         # The 09:00 email leaves until 10:35 to trade: the hour from 11:00 is the first in time.
         (stop(at("11:00"), at("16:00")), False),
         (stop(at("10:00"), at("16:00")), True),
         (stop(at("02:00"), None), True),
+        # Over before the first hour whose plan can still be corrected.
+        (stop(at("02:00"), at("10:00")), False),
     ],
 )
 def test_before_the_daily_email_the_change_travels_with_it(
-    morning: Morning, outage: dict[str, Any], late_for_today: bool
+    morning: Morning, outage: dict[str, Any], misses_open_hours: bool
 ) -> None:
     begin(morning)
 
@@ -248,7 +250,7 @@ def test_before_the_daily_email_the_change_travels_with_it(
         **NOBODY_WRITES,
         "email": "regular",
         "leaves_at": "09:00",
-        "late_for_today": late_for_today,
+        "misses_open_hours": misses_open_hours,
     }
 
 
@@ -308,8 +310,8 @@ def test_a_plant_without_a_plan_is_not_offered_updates_throughout_the_day(
         # Hours that can no longer be traded once an update could leave reach no email.
         ("plan", at("11:00"), at("13:00"), TELL),
         ("day", at("11:00"), at("13:00"), TELL),
-        ("day", at("11:00"), at("14:00"), update_by("12:25", late_for_today=True)),
-        ("plan", at("11:00"), None, update_by("12:25", late_for_today=True)),
+        ("day", at("11:00"), at("14:00"), update_by("12:25", misses_open_hours=True)),
+        ("plan", at("11:00"), None, update_by("12:25", misses_open_hours=True)),
         # After sunset there is nothing to forecast.
         ("day", at("19:00"), at("23:00"), None),
         # Neither hours that are over nor days without a filed forecast concern anybody today.

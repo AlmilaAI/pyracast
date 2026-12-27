@@ -19,7 +19,11 @@ from pyracast.notifications.send_window import (
     takes_changes,
     update_due_at,
 )
-from pyracast.notifications.update_assessment import first_tradable_hour, last_email
+from pyracast.notifications.update_assessment import (
+    first_tradable_hour,
+    last_email,
+    whole_hour_from,
+)
 from pyracast.plants.models import Plant
 from pyracast.plants.plan_source import MARKET_ZONE, GateWindow, MarketGate, gate_window
 from pyracast.regions.delivery import delivery_is_on
@@ -28,6 +32,8 @@ DAY = timedelta(days=1)
 # A changed record is first calculated anew. Later than this before a window's last start the email
 # may not make it, and a promise that fails costs the plant more than a telephone call.
 TIME_TO_MAIL = timedelta(minutes=5)
+# A plan can be corrected until half an hour before its hour: docs/MARKET.md.
+PLAN_LEAD = timedelta(minutes=30)
 
 
 class NextEmail(models.TextChoices):
@@ -46,8 +52,8 @@ class ChangeFollowUp:
     files_plan: bool
     # Updates throughout the day would still bring the change today.
     all_day_reaches: bool = False
-    # Some of today's changed hours can no longer be traded once the email is there.
-    late_for_today: bool = False
+    # Some changed hours can still be corrected now, but not once the email is there.
+    misses_open_hours: bool = False
 
 
 def change_follow_up(
@@ -71,7 +77,7 @@ def change_follow_up(
             NextEmail.REGULAR,
             slot.time(),
             files_plan,
-            late_for_today=files_plan and _late_for_today(change, slot),
+            misses_open_hours=files_plan and _misses_open_hours(change, now, slot),
         )
     if zone != MARKET_ZONE or change.figures is None:
         return nothing
@@ -81,7 +87,8 @@ def change_follow_up(
             NextEmail.UPDATE,
             window.cutoff_at.astimezone(MARKET_ZONE).time(),
             files_plan,
-            late_for_today=files_plan and _late_for_today(change, update_due_at(window, now)),
+            misses_open_hours=files_plan
+            and _misses_open_hours(change, now, update_due_at(window, now)),
         )
     all_day = _update_window(schedule, ForecastUpdates.DAY, figures_until, now)
     return ChangeFollowUp(
@@ -100,10 +107,12 @@ def _waits_for_the_first_forecast(plant: Plant, now: datetime) -> bool:
     return holds_first_email(day_without_figures(plant.pk, tomorrow, now), plant.pk, now)
 
 
-def _late_for_today(change: ChangeAhead, leaves_at: datetime) -> bool:
-    return change.figures is not None and change.figures[0] < first_tradable_hour(
-        leaves_at + TIME_TO_MAIL
-    )
+def _misses_open_hours(change: ChangeAhead, now: datetime, leaves_at: datetime) -> bool:
+    if change.figures is None:
+        return False
+    first, last = change.figures
+    still_open = max(first, whole_hour_from(now + PLAN_LEAD))
+    return still_open < min(last, first_tradable_hour(leaves_at + TIME_TO_MAIL))
 
 
 def _update_window(

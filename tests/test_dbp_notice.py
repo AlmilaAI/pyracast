@@ -423,13 +423,16 @@ def test_licence_missing_shows_possible_while_unlicensed_and_foreign_stay_silent
 def test_an_aggregator_hears_of_a_loss_of_any_size(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(timezone, "now", lambda: DAY_2027)
 
-    def notice(label: str, seller: str, effect: str) -> dict[str, Any] | None:
+    def notice(
+        label: str, seller: str, effect: str, licence_kind: str = LicenceKind.LICENSED
+    ) -> dict[str, Any] | None:
         plant = _make_plant(
             label,
             dc_mw=24.0,
             export_limit_mw=20.0,
             inverter_capacity_mw=20.0,
             station_count=4,
+            licence_kind=licence_kind,
             licence_power_mwe=20.0,
             seller=seller,
         )
@@ -450,6 +453,11 @@ def test_an_aggregator_hears_of_a_loss_of_any_size(monkeypatch: pytest.MonkeyPat
     assert (part["available_mw"], part["unavailable_mw"]) == (15.0, 5.0)
     assert unknown is not None
     assert (unknown["filer"], unknown["unavailable_mw"]) == ("aggregator", None)
+    unlicensed = notice(
+        "dbp_agg_unlic", SellerKind.AGGREGATOR, "stations_out", LicenceKind.UNLICENSED
+    )
+    assert unlicensed is not None
+    assert (unlicensed["filer"], unlicensed["unavailable_mw"]) == ("aggregator", 5.0)
     assert notice("dbp_self_part", SellerKind.SELF, "stations_out") is None
 
 

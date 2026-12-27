@@ -289,7 +289,10 @@ def _today_key(
 
 
 def first_tradable_hour(at: datetime) -> datetime:
-    moment = at + TRADE_LEAD
+    return whole_hour_from(at + TRADE_LEAD)
+
+
+def whole_hour_from(moment: datetime) -> datetime:
     whole = moment.replace(minute=0, second=0, microsecond=0)
     return whole if whole == moment else whole + timedelta(hours=1)
 

@@ -1043,7 +1043,7 @@
         "inTodaysEmail": "Değişiklik bugünkü e-postada olacak ({time}).",
         "tellWhoFilesThePlan": "Bugün bunun için e-posta beklemeyin; planı giren kişiye siz haber verin.",
         "tellWhoUsesTheForecast": "Bugün bunun için e-posta beklemeyin; tahmini kullanan kişiye siz haber verin.",
-        "lateForToday": "Bugünün saatleri için planı giren kişiye hemen siz haber verin.",
+        "missesOpenHours": "Bugünün saatleri için planı giren kişiye hemen siz haber verin.",
         "followTheDay": "20:00'ye kadar tekrar gönderimi aç"
     },
     "ForecastMailStop": {

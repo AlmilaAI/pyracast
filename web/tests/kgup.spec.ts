@@ -147,9 +147,10 @@ test("the advice says who acts and what is left to do", () => {
     );
     expect(
         adviceOf(
-            read("15:29:59", {
+            read("09:00:00", {
                 plant: "transmission",
-                pick: { day: "2026-12-28", hour: 13 },
+                pick: { hour: 13 },
+                example: { day: newYear, at: -600 },
             }),
         ),
     ).toContain("kendiniz");
@@ -356,7 +357,7 @@ test("in the last hours of light the page turns to tomorrow, whose sale opens at
     );
     await expect(instrument(page)).toContainText("henüz açılmadı");
     await page.getByLabel("Santralim").selectOption("transmission");
-    await expect(instrument(page)).toContainText("kendiniz güncellersiniz");
+    await expect(instrument(page)).toContainText("TEİAŞ'a sorun");
 });
 
 test("the long day of June keeps every hour in reach at 320 px", async ({

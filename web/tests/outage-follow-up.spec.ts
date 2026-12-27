@@ -23,7 +23,7 @@ const nobodyWrites: FollowUp = {
     leaves_at: null,
     files_plan: true,
     all_day_reaches: false,
-    late_for_today: false,
+    misses_open_hours: false,
 };
 
 async function openOutages(
@@ -141,7 +141,7 @@ for (const { name, language, update, followUp, lines, link } of [
             ...nobodyWrites,
             email: "regular",
             leaves_at: "09:00",
-            late_for_today: true,
+            misses_open_hours: true,
         },
         lines: [
             "Yarının tahmini bu kesinti yüzünden 0 MWh. Tahmini göster",

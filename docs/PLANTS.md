@@ -7,15 +7,15 @@ It decides whether the plant stops at a price of zero, and what a forecast is wo
 
 | Way of selling | One more MWh earns | Stops at price zero |
 |---|---|---|
-| Market, also after support ends | Day-ahead price (PTF) | Yes, in hours it did not sell |
-| YEKDEM, chosen by 30 November for a whole year, ten years in all | One fixed price: it sells at PTF and pays 0.98 × PTF back [YEK] 4, 5, 18, 23, [7667] | No |
-| YEKA tender | Bid price until an amount of energy; tenders since 2024 first give PTF with a floor for 60 months [YEKA] | No |
+| Market, also after support ends | Day-ahead price (PTF) if sold; unsold, the imbalance price | Yes, in hours it did not sell |
+| YEKDEM, chosen by 30 November for a whole year, ten years in all | The fixed YEK price + 2 % of PTF: it sells at PTF, pays 0.98 × PTF back and gets the YEK price [YEK] 4, 5, 18, 23, [7667] | No |
+| YEKA tender | Bid price until an amount of energy; tenders since 2024 give PTF with a floor for 60 months, then the bid price for 20 years [YEKA] | No |
 | Private contract | By contract; hourly amounts are notified | If tied to PTF |
 | Through an aggregator | As its own scheme; how they share it is private | As its scheme |
 | Unlicensed, first ten years | Saved purchase, then a set price for the surplus, up to a yearly limit; a zero-export site earns nothing for exports [LÜY] 5, 23, 26 | No |
 | Unlicensed, after ten years | 90 % of the YEK price, never above PTF [11415] | No reason either way |
 
-- A plant paid a fixed price that stands at a price of zero has an instruction or a fault, not a price stop. Where support is on no public record, ask the office: "Piyasa fiyatı sıfırken santrali durdurursanız gelir kaybeder misiniz?"
+- When a plant paid a fixed price stands at a price of zero, look for an instruction or a fault first: stopping for the price would cost it money. Where support is on no public record, ask the office: "Piyasa fiyatı sıfırken santrali durdurursanız gelir kaybeder misiniz?"
 - Show the cost of an error as the plant's own only where the plant carries it. Promise an unlicensed owner neither market savings nor that an error is free.
 
 ## Who uses the forecast, by when (?)

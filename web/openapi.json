@@ -9101,7 +9101,7 @@
                     "all_day_reaches": {
                         "type": "boolean"
                     },
-                    "late_for_today": {
+                    "misses_open_hours": {
                         "type": "boolean"
                     }
                 },
@@ -9109,8 +9109,8 @@
                     "all_day_reaches",
                     "email",
                     "files_plan",
-                    "late_for_today",
-                    "leaves_at"
+                    "leaves_at",
+                    "misses_open_hours"
                 ]
             },
             "ChangeRequestKindEnum": {
