@@ -11,7 +11,6 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-import pyracast
 from pyracast import slow_statements
 from pyracast.forecast_method.contract import Member
 from pyracast.incidents.models import StopDecision, StopVerdict
@@ -73,7 +72,7 @@ def _modules_run() -> Iterator[set[Path]]:
         yield paths
     finally:
         sys.setprofile(before)
-        product = Path(pyracast.__file__).parent
+        product = Path(slow_statements.__file__).parent
         paths.update(Path(name) for name in names if Path(name).is_relative_to(product))
 
 

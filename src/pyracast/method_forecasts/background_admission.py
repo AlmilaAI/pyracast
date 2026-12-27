@@ -1,4 +1,5 @@
 from collections.abc import Callable, Sequence
+from contextlib import suppress
 from datetime import datetime
 from enum import StrEnum
 from typing import Any
@@ -233,12 +234,9 @@ def free_places(
         active[kind] = active[kind].exclude(pk=identifier)
     places = _places(resource, now)
     if (past := active.pop(BackgroundKind.KEPT_PAST, None)) is not None:
-        try:
-            with kept_past.storage():
-                if past.exists():
-                    return 0
-        except DatabaseError:
-            pass
+        with suppress(DatabaseError), kept_past.storage():
+            if past.exists():
+                return 0
     probes = [rows.order_by().values(hit=Value(1))[:places] for rows in active.values()]
     return places - min(places, len(probes[0].union(*probes[1:], all=True)))
 
