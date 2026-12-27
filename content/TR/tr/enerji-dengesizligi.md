@@ -66,6 +66,8 @@ Enerji dengesizliği, bir saatteki net üretiminiz ile net satışınız arasın
 
 **Eksik üretimi** piyasa takas fiyatı (PTF) ile sistem marjinal fiyatının (SMF) yüksek olanından geri alır, üstüne sistem yönüne göre ek bedel ödersiniz. **Fazla üretime** EPİAŞ düşük olanı kesintiyle öder. Hesap, satışı PTF'den yaptığınızı varsayar.
 
+2027 için iki resmî metin uç fiyatlarda ayrışıyor: [iki yılın farkı](#ne-degisiyor).
+
 2026'nın son iki ayında iki fiyat da {rule:imbalance.lowPriceThreshold@2026-12-31} altındaysa eksiğin hesabı bu eşikten başlar. Yüksek fiyat {rule:market.priceCeiling@2026-12-31} tavanına ulaşırsa önce {rule:imbalance.ceilingStep@2026-12-31} artar, ek bedel sonra eklenir. Fiyatlardan biri bile eşiğin altındaysa fazlaya borç yazılır: {rule:imbalance.lowPriceBase@2026-12-31} ve kesinti oranı. Aynı fatura dönemindeki dengesizlik alacaklarınız bu borcu karşılayabilir.
 
 {% source doc="consolidatedDuy" article="madde 109, 110/1–2 ve 111/1–2" /%}
@@ -109,11 +111,11 @@ Satışı gün içi piyasasında (GİP) teslimden {rule:plan.intradayGateBeforeD
 | Kural               | 2026                                          | 2027                                   |
 | ------------------- | --------------------------------------------- | -------------------------------------- |
 | Genel DSG sınırı    | {rule:imbalance.groupLimit@2026-12-31}        | {rule:imbalance.groupLimit@2027-01-01} |
-| Eksik üretim tabanı | {rule:imbalance.lowPriceThreshold@2026-12-31} | Metinde yok                            |
-| Ucuz saatte fazlaya | Borç                                          | Metinde yok                            |
-| Tavanda ek artış    | {rule:imbalance.ceilingStep@2026-12-31}       | Metinde yok                            |
+| Eksik üretim tabanı | {rule:imbalance.lowPriceThreshold@2026-12-31} | İki metin ayrışıyor                    |
+| Ucuz saatte fazlaya | Borç                                          | İki metin ayrışıyor                    |
+| Tavanda ek artış    | {rule:imbalance.ceilingStep@2026-12-31}       | İki metin ayrışıyor                    |
 
-DSG sınırı kesinleşti (RG 33451). Diğer satırlar kesinleşmedi; yayımlanan 2027 metnine göredir (RG 32789). EPDK'nın sonraki kararı eşiği hâlâ andığı için uç fiyatlarda sonuç değişebilir. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
+DSG sınırı kesinleşti (RG 33451). Diğer üç kural 2027 için yayımlanan metinde yok (RG 32789). EPDK'nın kendi derlediği yönetmelikte ise duruyor. 27 Aralık 2026'ya kadar çelişkiyi gideren bir metin çıkmadı. Fark yalnız uç fiyatlarda oluşur; hesaplayıcı o saatlerde iki sonucu da gösterir. Ocak'ta böyle bir saatiniz varsa uygulanan formülü uzlaştırma bildiriminizde görürsünüz. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
 
 {% source doc="groupLimit2026Decision" article="13869 sayılı karar" /%}
 {% source doc="groupLimit2027Decision" article="15046 sayılı karar" /%}
