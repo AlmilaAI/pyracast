@@ -27,6 +27,7 @@ import { useCase } from "./case";
 import { csv, linkFields, scenarios, type View } from "./model";
 import { Scene } from "./scene";
 import { lineOf, priceNote, summaryOf } from "./texts";
+import shared from "../stage.module.css";
 import styles from "./page.module.css";
 
 export type StageProps = {
@@ -47,12 +48,12 @@ export function Stage(props: StageProps) {
     return (
         <form
             aria-label={copy.form}
-            className={styles.stage}
+            className={shared.stage}
             data-stage=""
             onSubmit={(event) => event.preventDefault()}
         >
             <Ask />
-            <div className={styles.picture}>
+            <div className={shared.picture}>
                 <Scene
                     key={opened}
                     view={view}
@@ -65,7 +66,7 @@ export function Stage(props: StageProps) {
                     <span data-look="free">Tolerans</span>
                     <span data-look="charged">Ücretli fark</span>
                 </p>
-                <div className={styles.cases}>
+                <div className={shared.cases}>
                     <span aria-hidden="true">Bulut</span>
                     <CaseChips
                         label="Bulut"
@@ -86,7 +87,7 @@ export function Stage(props: StageProps) {
                         />
                     )}
                 </div>
-                <p className={styles.line}>{lineOf(view)}</p>
+                <p className={shared.line}>{lineOf(view)}</p>
             </div>
             <div className={styles.more}>
                 <Settings {...props} />
@@ -122,8 +123,8 @@ function Ask() {
     const day = money(view.total);
     const amount = view.priced ? money(view.charge.amount) : "—";
     return (
-        <div className={styles.ask}>
-            <p className={styles.sentence}>
+        <div className={shared.ask}>
+            <p className={shared.sentence}>
                 <select
                     aria-label={whole ? "Saat" : "Satır"}
                     className={kit.inlineSelect}
@@ -156,7 +157,7 @@ function Ask() {
                 />{" "}
                 MWh ürettiniz.
             </p>
-            <div className={styles.result} data-stale={view.stale} id="tutar">
+            <div className={shared.result} data-stale={view.stale} id="tutar">
                 <span>
                     KÜPST{" "}
                     <small>
@@ -206,7 +207,7 @@ function Settings({ start, end, source, period }: StageProps) {
         <details className={`${kit.fold} ${kit.controls}`}>
             <summary>Fiyatı, santrali ve tarihi değiştir</summary>
             <fieldset
-                className={styles.settings}
+                className={shared.settings}
                 disabled={!useClientEnabled()}
             >
                 <Labelled
@@ -232,7 +233,7 @@ function Settings({ start, end, source, period }: StageProps) {
                     )}
                 </Labelled>
                 <div
-                    className={styles.prices}
+                    className={shared.prices}
                     onBlur={() => act({ type: "settle" })}
                 >
                     <NumberField
@@ -279,7 +280,7 @@ function Settings({ start, end, source, period }: StageProps) {
                     )}
                 </Labelled>
                 {kind === "licensed" && threshold && (
-                    <label className={styles.check}>
+                    <label className={shared.check}>
                         <input
                             type="checkbox"
                             checked={faults}
@@ -336,7 +337,7 @@ function OwnDay() {
         <details className={`${kit.fold} ${kit.controls}`}>
             <summary>24 saatinizi yapıştırın</summary>
             <fieldset
-                className={styles.settings}
+                className={shared.settings}
                 disabled={!useClientEnabled()}
             >
                 <Labelled
