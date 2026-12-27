@@ -86,15 +86,18 @@ def test_a_statement_that_fails_is_logged_with_its_sqlstate(
     assert line.endswith("plan=-")
 
 
-def test_quoted_text_in_a_composed_statement_stays_out_of_the_log(
+def test_a_composed_statement_is_logged_without_its_literals(
     lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     thresholds(monkeypatch, 0, 0)
     with connection.cursor() as cursor:
-        cursor.execute(sql.SQL("SELECT {}").format(sql.Literal(f"O'{PERSONAL}")))
+        cursor.execute(
+            sql.SQL("SELECT {} AS {}").format(sql.Literal(PERSONAL), sql.Identifier("address"))
+        )
+        assert cursor.fetchone() == (PERSONAL,)
 
     (line,) = logged(lines)
-    assert "statement=SELECT '?' plan=cost=" in line
+    assert 'statement=SELECT ? AS "address" plan=cost=' in line
     assert PERSONAL not in line
 
 
@@ -104,11 +107,12 @@ def test_a_second_statement_in_one_text_is_never_run_again(
     thresholds(monkeypatch, 0, 0)
     with connection.cursor() as cursor:
         cursor.execute("CREATE TEMPORARY SEQUENCE slow_probe")
-        cursor.execute("SELECT 1; SELECT nextval('slow_probe')")
+        # The apostrophes pair up around the semicolon: only the raw text may be asked.
+        cursor.execute("""SELECT 1 AS "o'"; SELECT nextval('slow_probe')""")
         cursor.execute("SELECT currval('slow_probe')")
         assert cursor.fetchone() == (1,)
 
-    assert next(line for line in logged(lines) if "SELECT 1;" in line).endswith("plan=-")
+    assert next(line for line in logged(lines) if "; SELECT" in line).endswith("plan=-")
 
 
 def test_a_long_statement_keeps_its_start_and_its_end(
@@ -146,8 +150,8 @@ def test_a_connection_opened_inside_a_wrapper_block_keeps_the_blocks_wrapper_las
         return execute(*query)
 
     connection.close()
-    connection.execute_wrappers.remove(slow_statements.timed)
+    connection.execute_wrappers.remove(slow_statements.log_when_slow)
     with connection.execute_wrapper(passing), connection.cursor() as cursor:
         cursor.execute("SELECT 1")
 
-    assert connection.execute_wrappers == [slow_statements.timed]
+    assert connection.execute_wrappers == [slow_statements.log_when_slow]
