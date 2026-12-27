@@ -910,3 +910,28 @@ def test_a_stop_of_the_new_address_by_its_earlier_reader_does_not_silence_its_ne
 
     assert next_round(system) == {NEW, OUTSIDE}
     assert schedule(system).stopped_recipients == []
+
+
+def test_a_stop_stays_for_the_member_who_keeps_the_old_spelling() -> None:
+    system, person = company()
+    confirm_change = pending_address_change(person, NEW)
+    member(system, "SHARED@example.com")
+    save(system, [OUTSIDE], include_workspace_members=True)
+    stop_by_link(queued(system, 0), OLD)
+
+    confirm_change()
+
+    assert next_round(system) == {ADMIN, OUTSIDE}
+    assert sorted(schedule(system).stopped_recipients) == [NEW, OLD]
+
+
+def test_a_member_who_already_receives_at_the_new_address_is_not_stopped() -> None:
+    system, person = company()
+    member(system, "PERSONAL@example.com")
+    save(system, [OUTSIDE], include_workspace_members=True)
+    stop_by_link(queued(system, 0), OLD)
+
+    pending_address_change(person, NEW)()
+
+    assert next_round(system) == {ADMIN, NEW, OUTSIDE}
+    assert schedule(system).stopped_recipients == []
