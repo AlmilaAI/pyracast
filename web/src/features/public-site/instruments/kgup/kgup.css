@@ -81,10 +81,6 @@
     .kgup-toolbar {
         margin-block: var(--space-4);
     }
-    .kgup-daily {
-        color: var(--article-link);
-        font-weight: 600;
-    }
     .kgup-presets {
         margin-top: var(--space-3);
     }
@@ -221,6 +217,11 @@
     }
     .kgup-legend .kgup-past::before {
         background: var(--ink);
+        opacity: 0.14;
+    }
+    .kgup-tracks i.kgup-bilateral {
+        background: var(--teal-708);
+        opacity: 0.55;
     }
     .kgup-plot {
         display: grid;
@@ -258,6 +259,7 @@
         background: var(--cream-39);
     }
     .kgup-tracks > div[data-selected] {
+        cursor: pointer;
         height: var(--row);
         position: relative;
         border-bottom: 1px solid var(--rule);
@@ -289,9 +291,14 @@
         position: absolute;
         inset: 0 auto 0 0;
     }
+    .kgup-shade,
+    .kgup-tick,
+    .kgup-lock,
+    .kgup-handle {
+        pointer-events: none;
+    }
     .kgup-shade {
-        background: var(--ink);
-        opacity: 0.76;
+        background: color-mix(in srgb, var(--ink) 14%, transparent);
         border-right: 3px solid var(--amber);
     }
     .kgup-tick {
@@ -318,8 +325,19 @@
         text-align: center;
     }
     .kgup-days {
-        padding-top: var(--space-8);
+        position: relative;
+        padding-block: var(--space-8) var(--space-5);
         color: var(--muted);
+    }
+    .kgup-days b {
+        position: absolute;
+        bottom: 0;
+        transform: translateX(-50%);
+        font-weight: 600;
+    }
+    .kgup-instrument .kgup-time {
+        top: auto;
+        height: 84px;
     }
     .kgup-options {
         margin-block: var(--space-2);
@@ -448,9 +466,6 @@
         }
         .kgup-board {
             padding: var(--space-3);
-        }
-        .kgup-daily {
-            font-size: 0.82rem;
         }
         .kgup-presets > div {
             width: 100%;

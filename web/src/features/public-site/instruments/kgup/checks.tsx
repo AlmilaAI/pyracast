@@ -79,8 +79,9 @@ export function Fault({
                 ) : (
                     <>
                         {amount >= threshold
-                            ? threshold + " MW eşiğine ulaşıldı."
-                            : "Eşiğin altında. YEK-G dâhil, olay dâhilî bilgiyse açıklayın."}{" "}
+                            ? threshold + " MW ve üzeri: açıklayın."
+                            : threshold +
+                              " MW altında: yalnız dâhilî bilgiyse açıklayın. YEK-G tesisinde güç eşiği aranmaz."}{" "}
                         <strong>
                             Son saat {due >= dayMinutes ? "ertesi gün " : ""}
                             {clock(due)}
@@ -125,8 +126,8 @@ export function Late({
         <div>
             <h3>Farkı geç görmek ne tutar?</h3>
             <p>
-                Aralık 2026 örneği · Lisanslı, grup dışı GES. Sistem açıkta. PTF{" "}
-                {energyPrice(sample.dayAheadPrice)}, SMF{" "}
+                10 Aralık 2026, 12:00 gerçek fiyatları · Lisanslı, grup dışı
+                GES. Sistem açıkta. PTF {energyPrice(sample.dayAheadPrice)}, SMF{" "}
                 {energyPrice(sample.systemMarginalPrice)}.
             </p>
             <div className="kgup-inputs">
@@ -182,6 +183,7 @@ export function Late({
                             onChange={setElapsed}
                         />
                     </div>
+                    <small>Teslime kalan süre</small>
                     <div className="kgup-scale">
                         <span>{sale * 2} dk</span>
                         <span>{sale} · Satış</span>

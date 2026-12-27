@@ -83,20 +83,26 @@
     font-weight: 650;
 }
 .legend {
-    position: absolute;
-    inset: auto var(--space-2) var(--space-2);
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
-    gap: var(--space-2);
-}
-.legend span {
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-2);
     color: var(--ink);
     background: var(--paper);
-    border-radius: 5px;
-    padding: var(--space-1) var(--space-2);
+    font-size: 0.8rem;
 }
-.legend b {
-    display: block;
+.legend [data-key]::before {
+    content: "";
+    display: inline-block;
+    width: 14px;
+    height: 10px;
+    margin-inline-end: var(--space-1);
+    background: var(--forest);
+}
+.legend [data-key="cost"]::before {
+    background: var(--green-286);
+    border-top: 2px dashed var(--accent);
 }
 .cases,
 .fields,
@@ -108,6 +114,9 @@
 .fields {
     font-size: 0.83rem;
     margin-bottom: var(--space-3);
+}
+.instrument label {
+    font-size: 0.83rem;
 }
 .fields > *,
 .settings label:has(select) {
@@ -138,8 +147,15 @@
     min-height: 36px;
     align-content: center;
 }
-.settings span {
-    margin-left: auto;
+.settings p {
+    margin: 0;
+    flex: 1 1 14rem;
+}
+.more {
+    margin-block: var(--space-3);
+}
+.instrument form[data-stale="true"] :is(.top, .sky, .steps) {
+    filter: grayscale(1);
 }
 .notice {
     padding: var(--space-3);
@@ -173,6 +189,12 @@
 .matrix > div > div {
     display: contents;
 }
+.matrix button b {
+    display: block;
+}
+.matrix button small {
+    font-size: 0.75rem;
+}
 .matrix span {
     text-align: left;
 }
@@ -189,11 +211,41 @@
 .timeline div + div {
     background: var(--teal-753);
 }
-.timeline i {
+.timeline i,
+.range i {
     position: absolute;
     inset-block: calc(-1 * var(--space-2));
     width: 3px;
     background: var(--amber);
+}
+.timeline i::after,
+.range i::after {
+    content: "‹ ›";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    translate: -50% -50%;
+    width: 30px;
+    line-height: 26px;
+    border: 2px solid var(--forest);
+    border-radius: 50%;
+    background: var(--amber);
+    color: var(--forest);
+    font-style: normal;
+    font-weight: 700;
+    text-align: center;
+    white-space: nowrap;
+}
+.range span {
+    position: absolute;
+    left: var(--space-2);
+    top: var(--space-1);
+    color: var(--white);
+    font-size: 0.75rem;
+}
+.range span + span {
+    top: auto;
+    bottom: var(--space-1);
 }
 .options {
     margin-block: var(--space-4);
@@ -206,6 +258,9 @@
 .options [data-open="false"] {
     border-color: var(--rule);
     color: var(--muted);
+}
+.options small {
+    display: block;
 }
 .options span {
     display: flex;
@@ -221,6 +276,9 @@
 }
 .archive,
 .archive :is(h3, p, details summary, a) {
+    color: var(--white);
+}
+.instrument .archive details > summary {
     color: var(--white);
 }
 .archive b {
@@ -298,13 +356,11 @@
 }
 @container (min-width: 62rem) {
     .fields {
-        grid-template-columns:
-            1.28fr repeat(4, minmax(0, 1fr))
-            1.37fr 1.45fr 1.24fr;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
     }
 }
 @media (scripting: none) {
-    .instrument :is(.settings, .fields, .archive, .matrix) {
+    .instrument :is(.settings, .fields, .archive, .matrix, .more) {
         display: none;
     }
 }
@@ -312,11 +368,12 @@
 .steps {
     margin-block: var(--space-3);
 }
-.steps summary {
+.steps summary,
+.more summary {
+    width: 100%;
     cursor: pointer;
     padding-block: var(--space-3);
     font-weight: 650;
-    border-block: 1px solid var(--rule);
 }
 @container (max-width:37.99rem) {
     .top {

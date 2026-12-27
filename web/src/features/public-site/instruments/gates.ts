@@ -88,6 +88,8 @@ export function planState(
     return { open: true, step: "update", close } as const;
 }
 
+export const midCountry = 35;
+
 export function firstOpen(
     hours: readonly number[],
     state: (hour: number) => { open: boolean },
@@ -95,8 +97,9 @@ export function firstOpen(
     return hours.find((hour) => state(hour).open);
 }
 
-// Approximate daylight somewhere in Türkiye, from Iğdır to Gökçeada.
-export function sunHours(day: string) {
+// Approximate daylight somewhere in Türkiye, from Iğdır to Gökçeada. With a
+// longitude as `east`, mornings start only once the sun is up that far west.
+export function sunHours(day: string, east = 44.5) {
     const date = new Date(`${day}T00:00:00Z`);
     const start = Date.UTC(date.getUTCFullYear(), 0, 0);
     const ordinal = (date.getTime() - start) / 86_400_000;
@@ -116,7 +119,7 @@ export function sunHours(day: string) {
         Math.PI;
     const solarNoon = (longitude: number) =>
         15 - longitude / 15 - equation / 60;
-    const rise = solarNoon(44.5) - half;
+    const rise = solarNoon(east) - half;
     const set = solarNoon(26) + half;
     return deliveryHours.filter(
         (hour) => hour + 1 > rise + 0.25 && hour < set - 0.25,

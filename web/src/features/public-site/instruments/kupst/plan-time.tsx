@@ -7,6 +7,7 @@ import {
     firstOpen,
     gatesOf,
     hourSpan,
+    midCountry,
     planState,
     sunHours,
 } from "../gates";
@@ -17,7 +18,9 @@ function nextHour(book: MarketRuleBook, now: Date) {
         const gates = gatesOf(book, day);
         if (!gates) break;
         const at = deliveryMinute(now, day);
-        const hour = firstOpen(sunHours(day), (h) => planState(gates, at, h));
+        const hour = firstOpen(sunHours(day, midCountry), (h) =>
+            planState(gates, at, h),
+        );
         if (hour !== undefined)
             return (offset ? "yarın " : "bugün ") + hourSpan(hour);
     }

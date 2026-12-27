@@ -14,7 +14,7 @@
     gap: var(--space-8);
 }
 .page form :is(a, summary),
-.tail a {
+.page .tail a {
     color: var(--article-link);
     text-decoration: underline;
     text-underline-offset: 3px;
@@ -258,8 +258,7 @@
 .total,
 .controls,
 .depth,
-.bill,
-.map label {
+.bill {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -295,6 +294,10 @@
 }
 .controls {
     margin-block: var(--space-4);
+    justify-content: start;
+}
+.page [data-stale="true"] {
+    filter: grayscale(1);
 }
 .controls > div {
     gap: 0;
@@ -356,31 +359,6 @@
 .page td a {
     font-size: 0.8rem;
 }
-.plot {
-    position: relative;
-    height: 205px;
-    background: var(--teal-65);
-    margin: var(--space-5) var(--space-2) var(--space-2-5);
-}
-.plot svg {
-    position: absolute;
-    width: 100%;
-    height: 100%;
-    overflow: visible;
-}
-.plot svg:first-child {
-    overflow: hidden;
-}
-.map .scale {
-    font-size: 0.79rem;
-    margin-bottom: var(--space-3);
-}
-.map input[type="range"]:not(.plot input) {
-    width: 100%;
-}
-.page .map p {
-    font-size: 0.85rem;
-}
 .paste textarea {
     font-weight: 400;
     resize: vertical;
@@ -409,6 +387,8 @@
 }
 .tail {
     margin-top: var(--space-6);
+    padding-top: var(--space-6);
+    border-top: 1px solid var(--rule);
     display: grid;
     gap: var(--space-2-5);
 }
@@ -430,9 +410,6 @@
         justify-content: center;
         gap: var(--space-7);
         font-size: 0.86rem;
-    }
-    .plot {
-        height: 250px;
     }
 }
 @container (min-width: 67rem) {
@@ -493,26 +470,6 @@
         font-size: 0.75rem;
     }
 }
-@media (scripting: none) {
-    .toolbar,
-    .interactive,
-    .fields,
-    .paste,
-    .page .controls,
-    .dragHint,
-    .map label {
-        display: none;
-    }
-    .fixed {
-        display: inline;
-    }
-    .top {
-        display: block;
-    }
-    .answer {
-        text-align: start;
-    }
-}
 .toolbar {
     display: flex;
     flex-wrap: wrap;
@@ -562,8 +519,27 @@
         font-size: 0.82rem;
     }
 }
+
 @media (scripting: none) {
+    .toolbar,
+    .interactive,
+    .fields,
+    .paste,
+    .page .controls,
+    .dragHint {
+        display: none;
+    }
+    .fixed {
+        display: inline;
+    }
+    .top {
+        display: block;
+    }
+    .answer {
+        text-align: start;
+    }
     .page .hours > * {
         cursor: default;
+        text-align: center;
     }
 }

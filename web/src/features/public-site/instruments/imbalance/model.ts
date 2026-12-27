@@ -59,6 +59,23 @@ export function yearView(day: string) {
           };
 }
 
+export const sells = (plant: PlantKind) => !plant.startsWith("unlicensed");
+
+// In surplus SMF is never above PTF, in deficit never below it, in balance equal.
+export function onSide(direction: SystemDirection, ptf: string, smf: string) {
+    const dayAhead = readNumber(ptf);
+    const marginal = readNumber(smf);
+    if ("problem" in dayAhead || "problem" in marginal) return smf;
+    const gap = marginal.value - dayAhead.value;
+    const fits =
+        direction === "deficit"
+            ? gap >= 0
+            : direction === "surplus"
+              ? gap <= 0
+              : gap === 0;
+    return fits ? smf : ptf;
+}
+
 export function prices(day: string, hour = 12) {
     const { dayAheadPrice, systemMarginalPrice, direction } = marketHours(
         day,
@@ -288,11 +305,15 @@ export function breakdown(
                   },
               ]
             : [];
+    const seller = sells(fields.plant);
     const summary = [
         formatDay("tr", fields.day, "long") + " · " + hourSpan(fields.hour),
-        `Satış ${energy(s.soldMwh)}, üretim ${energy(s.producedMwh)}, plan ${energy(hour.planMwh)}`,
+        (seller ? `Satış ${energy(s.soldMwh)}, ` : "") +
+            `üretim ${energy(s.producedMwh)}, plan ${energy(hour.planMwh)}`,
         `PTF ${energyPrice(s.dayAheadPrice)}, SMF ${energyPrice(s.systemMarginalPrice)}, ${tr.directions[s.direction]}`,
-        ...[...rows, ...planRows].map((row) => row.step + "  " + row.value),
+        ...[...(seller ? rows : []), ...planRows].map(
+            (row) => row.step + "  " + row.value,
+        ),
     ].join("\n");
     return { outside, summary, rows, planRows };
 }

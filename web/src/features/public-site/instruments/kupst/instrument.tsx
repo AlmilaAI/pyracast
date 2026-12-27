@@ -28,9 +28,10 @@ function comparison(book: MarketRuleBook) {
     );
     return (
         <>
-            Dengesizlik ayrı faturadır. 10 Aralık 2026, 12:00–13:00: aynı{" "}
-            {energy(cost.deviationMwh)} için KÜPST {decimal(cost.amount)} TL,
-            dengesizlik {decimal(loss.netLoss)} TL.
+            Dengesizlik KÜPST'den ayrıdır. Lisanslı GES, 10 Aralık 2026,
+            12:00–13:00, {energy(cost.deviationMwh)} eksik: KÜPST{" "}
+            {decimal(cost.amount)} TL, dengesizliğin net kaybı{" "}
+            {decimal(loss.netLoss)} TL.
         </>
     );
 }

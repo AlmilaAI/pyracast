@@ -231,6 +231,7 @@ function Histogram({ rows, selected }: { rows: Charge[]; selected: number }) {
 }
 
 export function Scene({
+    stale,
     rows,
     cloud,
     first,
@@ -239,6 +240,7 @@ export function Scene({
     move,
     select,
 }: {
+    stale: boolean;
     rows: Charge[];
     cloud?: Cloud;
     first: number;
@@ -255,7 +257,7 @@ export function Scene({
     const dense = rows.length > 10;
     const Cell = useClientEnabled() ? "button" : "div";
     return (
-        <div className={styles.scene} id="sahne">
+        <div className={styles.scene} id="sahne" data-stale={stale}>
             <div className={styles.sky} data-sheet={!cloud}>
                 <div aria-hidden="true">
                     {cloud && <Sky cloud={cloud} position={position} />}

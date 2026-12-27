@@ -2,7 +2,6 @@ import { useState } from "react";
 import { energy } from "@/lib/content/figures";
 import { imbalanceOfHour } from "@/lib/imbalance";
 import { kupstOfHour } from "@/lib/kupst";
-import { ClockDigits } from "../clock-digits";
 import { DragRange } from "../drag-range";
 import { linearScale } from "../drawing";
 import {
@@ -40,20 +39,34 @@ export function Correction({
     );
     const adjusted =
         ku && kupstOfHour({ ...result.hour, planMwh: s.producedMwh }, ku);
+    const trade =
+        s.kind === "balanced"
+            ? null
+            : `+ ${energy(s.absImbalanceMwh)} GİP ${s.kind === "positive" ? "satışı" : "alışı"}, fiyatı hariç`;
     const options = [
         { label: "Değişiklik yok", im: s, ku: charge, open: true },
-        { label: "Yalnız GİP", im: balanced, ku: charge, open: sale.open },
+        {
+            label: "Yalnız GİP",
+            im: balanced,
+            ku: charge,
+            open: sale.open,
+            trade,
+        },
         { label: "Yalnız KGÜP", im: s, ku: adjusted, open: plan.open },
         {
             label: "Her ikisi",
             im: balanced,
             ku: adjusted,
             open: sale.open && plan.open,
+            trade,
         },
     ];
     return (
         <section>
-            <h3>{hourSpan(hour)} için neyi düzeltebilirsiniz?</h3>
+            <h3>
+                Üretimin {energy(s.producedMwh)} olacağını önceden bilseydiniz
+            </h3>
+            <p>{hourSpan(hour)} teslimatı</p>
             <div className={css.timeline}>
                 <div
                     style={{ width: position(end - gates.intradayGate) + "%" }}
@@ -74,16 +87,18 @@ export function Correction({
                 />
             </div>
             <div className={css.settings}>
-                <ClockDigits value={clock(at)} />
+                <span>
+                    Saat <b>{clock(at)}</b> olsaydı
+                </span>
                 <span>
                     {sale.open
-                        ? `GİP için ${timeLeft(before - gates.intradayGate)} kaldı.`
-                        : "GİP kapandı."}{" "}
+                        ? `GİP için ${timeLeft(before - gates.intradayGate)} kalırdı.`
+                        : "GİP kapanmış olurdu."}{" "}
                     {plan.open
-                        ? `KGÜP için ${timeLeft(before - gates.planGate)} kaldı.`
+                        ? `KGÜP için ${timeLeft(before - gates.planGate)} kalırdı.`
                         : plan.step === "frozen"
-                          ? "KGÜP kilitli."
-                          : "KGÜP kapandı."}
+                          ? "KGÜP kilitli olurdu."
+                          : "KGÜP kapanmış olurdu."}
                 </span>
                 <label>
                     <input
@@ -106,6 +121,7 @@ export function Correction({
                                 <span>
                                     KÜPST <b>{o.ku ? tl(o.ku.amount) : "—"}</b>
                                 </span>
+                                {o.trade && <small>{o.trade}</small>}
                             </>
                         ) : (
                             <span>Kapalı</span>
@@ -114,10 +130,8 @@ export function Correction({
                 ))}
             </div>
             <p>
-                GİP işlemi {energy(s.absImbalanceMwh)}{" "}
-                {s.kind === "positive" ? "satış" : "alış"}, yeni plan{" "}
-                {energy(s.producedMwh)}. İşlem bedeli hariçtir. SMF işlem
-                sırasında henüz belli olmaz.
+                Yeni plan {energy(s.producedMwh)}. SMF işlem sırasında henüz
+                belli olmaz.
             </p>
         </section>
     );

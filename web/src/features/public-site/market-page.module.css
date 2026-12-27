@@ -372,6 +372,9 @@
     .rates tbody td[data-align] {
         text-align: left;
     }
+    .rates tbody td:only-of-type {
+        grid-column: 1 / -1;
+    }
     .rates td span {
         display: block;
         color: var(--muted);

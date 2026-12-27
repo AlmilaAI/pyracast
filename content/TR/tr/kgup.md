@@ -72,7 +72,7 @@ EAK (emre amade kapasite), arıza, bakım ve hava koşullarını hesaba kattığ
 
 ## DGP'de plan ne zaman kilitlenir? {% #dgp %}
 
-DGP (Dengeleme Güç Piyasası), TEİAŞ'ın üretimle tüketimi gerçek zamanda dengelediği piyasadır. Teslime {rule:plan.frozenBeforeDelivery} kalana kadar iki durum planı hemen kesinleştirir. TEİAŞ, DGP teklifinize talimat verir veya biriminizi kısıt listesine alır.
+DGP (Dengeleme Güç Piyasası), TEİAŞ'ın üretimle tüketimi gerçek zamanda dengelediği piyasadır. TEİAŞ, DGP teklifinize talimat verirse veya biriminizi kısıt listesine alırsa plan, teslime {rule:plan.frozenBeforeDelivery} kalmasını beklemeden kesinleşir.
 
 ## YAL ne demek? {% #yal %}
 

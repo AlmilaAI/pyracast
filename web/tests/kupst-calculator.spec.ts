@@ -23,7 +23,9 @@ test("moving the cloud charges both sides until the two clouds meet", async ({
     await expect(total(page)).toHaveText(/^45,00\sTL$/);
     await expect(form).toContainText(/73,14\sTL/);
     await expect(form).toContainText(/36,61\sTL/);
-    await expect(form).toContainText(/KÜPST 192 TL, dengesizlik 1.884 TL/);
+    await expect(form).toContainText(
+        /KÜPST 192 TL, dengesizliğin net kaybı 1.884 TL/,
+    );
     await expect(field(page, "PTF (TL/MWh)")).toHaveValue("610,11");
     await form.getByRole("button", { name: "Gecikti" }).click();
     const forecast = form.getByRole("button", { name: /^Saat 10\s*,/ });
@@ -36,30 +38,54 @@ test("moving the cloud charges both sides until the two clouds meet", async ({
     await expect(field(page, "Net üretim (MWh)")).toHaveValue("4,7");
     for (let i = 0; i < 35; i++) await slider.press("ArrowLeft");
     await expect(slider).toHaveValue("10.5");
-    await expect(form).toContainText(/gerçek fiyatları0,00\sTL/);
+    await expect(form).toContainText(/15 Kasım 2026 fiyatları0,00\sTL/);
     await form.getByRole("button", { name: "Gelmedi" }).click();
-    await expect(field(page, "Beklenen üretim (MWh)")).toHaveValue("8");
+    await expect(field(page, "Plan (beklenen üretim, MWh)")).toHaveValue("8");
     await expect(field(page, "Net üretim (MWh)")).toHaveValue("10");
-    await form.getByLabel(/Kestiği üretim/).press("Home");
+    await form.getByLabel(/kestiği üretim/).press("Home");
     await expect(total(page)).toHaveText(/^0,00\sTL$/);
     await form.getByRole("button", { name: "Beklenmedik" }).click();
     await form.getByLabel("Santral türü").selectOption("storage");
     await expect(total(page)).toHaveText(/^112,50\sTL$/);
-    await form.getByRole("button", { name: "0 TL öğle" }).click();
+    await form.getByRole("button", { name: "Fiyat 0 TL olsa" }).click();
     await expect(form).toContainText(/olmasaydı 0,00\sTL/);
     await form
         .getByRole("button", { name: "Fazla (+2 MWh)", exact: true })
         .click();
     await expect(total(page)).toHaveText(/^112,50\sTL$/);
-    await form.getByLabel("Haritada üretim").press("ArrowRight");
-    await expect(field(page, "Net üretim (MWh)")).toHaveValue("12,1");
-    await form.getByLabel(/PTF ile SMF/).press("End");
-    await expect(total(page)).toHaveText(/^480,00\sTL$/);
-    await field(page, "SMF (TL/MWh)").fill("3125");
-    await form.getByLabel(/PTF ile SMF/).press("Home");
-    await expect(field(page, "SMF (TL/MWh)")).toHaveValue("0");
+    // A preset starts from the opening cloud, not from the one left behind.
+    await form.getByRole("button", { name: "Örnek güne dön" }).click();
+    await form.getByLabel("Santral türü").selectOption("licensed");
+    await form.getByRole("button", { name: "Gecikti" }).click();
+    await form.getByRole("button", { name: "Fiyat 0 TL olsa" }).click();
+    await expect(form).toContainText(/gün toplamı73,14\sTL/);
     await form.getByRole("button", { name: "Örnek güne dön" }).click();
     await expect(slider).toHaveValue("13");
+});
+
+test("unlicensed plants get their note and no imbalance aside", async ({
+    page,
+}) => {
+    await page.goto(guide.path);
+    const form = calculatorForm(page);
+    await expect(
+        form
+            .getByRole("combobox", { name: "Saat", exact: true })
+            .locator("option"),
+    ).toHaveCount(10);
+    const kind = form.getByLabel("Santral türü");
+    const aside = form.getByRole("link", { name: /Satış plana/ });
+    await kind.selectOption("storage");
+    await expect(aside).toBeVisible();
+    await expect(form).not.toContainText("Dengesizlik KÜPST'den ayrıdır");
+    for (const unlicensed of [
+        "unlicensedTransmission",
+        "unlicensedDistribution",
+    ]) {
+        await kind.selectOption(unlicensed);
+        await expect(aside).toHaveCount(0);
+    }
+    await expect(form.getByText(/Tek santral için/).first()).toBeVisible();
 });
 
 test("the contents menu closes on blur and reaches sections by keyboard", async ({
@@ -156,7 +182,7 @@ test("the calculator shows every step of an hour and sends nothing", async ({
     const requests: string[] = [];
     page.on("request", (request) => requests.push(request.url()));
     await calculatorForm(page)
-        .getByLabel("Tarih", { exact: true })
+        .getByLabel("Hangi günün kuralları")
         .fill("2027-01-01");
     await expect(total(page)).toHaveText(/^45,00\sTL$/);
     await field(page, "PTF (TL/MWh)").fill("2.500,00");
@@ -197,9 +223,15 @@ test("the calculator refuses unclear numbers and calculates a pasted day", async
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(calculator.path);
     const price = field(page, "PTF (TL/MWh)");
+    const stale = page.locator('#hesapla [data-stale="true"]').first();
+    const height = () =>
+        page.evaluate(() => document.documentElement.scrollHeight);
+    const before = await height();
     await price.fill("2.500");
     await expect(price).toHaveAccessibleDescription(/Nokta binlik mi/);
-    await expect(total(page)).toHaveCount(0);
+    await expect(stale).toBeVisible();
+    await expect(total(page)).toHaveText(/^45,00\sTL$/);
+    expect(await height()).toBeGreaterThan(before - 20);
     await price.fill("0");
     const actual = field(page, "Net üretim (MWh)");
     await actual.fill("9,19");
@@ -212,12 +244,12 @@ test("the calculator refuses unclear numbers and calculates a pasted day", async
     await price.fill("2500");
     await expect(total(page)).toHaveText(/^150,00\sTL$/);
 
-    const day = calculatorForm(page).getByLabel("Tarih", { exact: true });
+    const day = calculatorForm(page).getByLabel("Hangi günün kuralları");
     await day.fill("2026-10-31");
     await expect(day).toHaveAccessibleDescription(
         /1 Kasım 2026 – 31 Aralık 2027 arasında bir gün seçin/,
     );
-    await expect(total(page)).toHaveCount(0);
+    await expect(stale).toBeVisible();
     await day.fill("2027-01-01");
 
     const sheet = calculatorForm(page).getByLabel("Saatlik veriler");
@@ -283,7 +315,7 @@ test("the calculator accepts spreadsheet labels and explains invalid readings", 
     page,
 }) => {
     await page.goto(calculator.path);
-    const plan = field(page, "Beklenen üretim (MWh)");
+    const plan = field(page, "Plan (beklenen üretim, MWh)");
     const price = field(page, "PTF (TL/MWh)");
     await expect(plan).toBeEditable();
     await plan.fill("-1");
@@ -322,7 +354,9 @@ test("the calculator accepts spreadsheet labels and explains invalid readings", 
     await expect(sheet).toHaveAccessibleDescription(
         /en fazla yirmi dört satır/,
     );
-    await expect(total(page)).toHaveCount(0);
+    await expect(
+        page.locator('#hesapla [data-stale="true"]').first(),
+    ).toBeVisible();
 });
 
 test.describe("a phone with reduced motion", () => {
@@ -362,15 +396,15 @@ test.describe("a phone with reduced motion", () => {
         await expect(total(page)).not.toHaveText(/^45,00\sTL$/);
         await calculatorForm(page)
             .getByRole("combobox", { name: "Saat", exact: true })
-            .selectOption("0");
+            .selectOption("8");
         await expect(
-            calculatorForm(page).getByRole("button", { name: /Saat 00/ }),
+            calculatorForm(page).getByRole("button", { name: /Saat 08/ }),
         ).toHaveAttribute("aria-pressed", "true");
         await calculatorForm(page)
             .getByRole("combobox", { name: "Saat", exact: true })
-            .selectOption("1");
+            .selectOption("9");
         await expect(
-            calculatorForm(page).getByRole("button", { name: /Saat 01/ }),
+            calculatorForm(page).getByRole("button", { name: /Saat 09/ }),
         ).toHaveAttribute("aria-pressed", "true");
     });
 });
@@ -387,11 +421,11 @@ test("the next sunny hour changes at the Istanbul gate and rolls over at night",
     await expect(line).toContainText("bugün 14:00–15:00");
     await page.clock.setFixedTime(new Date("2026-12-31T18:00:00Z"));
     await page.clock.fastForward(60000);
-    await expect(line).toContainText("yarın 07:00–08:00");
+    await expect(line).toContainText("yarın 08:00–09:00");
     await page.clock.setFixedTime(new Date("2010-01-01T12:00:00Z"));
     await page.clock.fastForward(60000);
     await expect(line).toHaveCount(0);
-    const date = calculatorForm(page).getByLabel("Tarih", { exact: true });
+    const date = calculatorForm(page).getByLabel("Hangi günün kuralları");
     await date.fill("2026-12-31");
     await page.getByRole("button", { name: "2027'ye bak" }).click();
     await expect(date).toHaveValue("2027-01-01");

@@ -1,11 +1,10 @@
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { linearScale } from "../drawing";
 import { DragRange } from "../drag-range";
 import { clock, deliveryHours, hourSpan } from "../gates";
 import { dayMinutes, showsSales, type Plant, type Reading } from "./schedule";
 
-const position = linearScale([-dayMinutes, dayMinutes - 1], [0, 100]);
-const left = (minute: number) => position(minute) + "%";
+const noon = -dayMinutes / 2;
 
 export function Timeline({
     reading,
@@ -21,6 +20,11 @@ export function Timeline({
     onTime: (minute: number) => void;
 }) {
     const { at, gates, hour, sunny, plan } = reading;
+    const [whole, setWhole] = useState(false);
+    if (at < noon && !whole) setWhole(true);
+    const from = whole || at < noon ? -dayMinutes : noon;
+    const position = linearScale([from, dayMinutes - 1], [0, 100]);
+    const left = (minute: number) => position(minute) + "%";
     const sales = showsSales(plant);
     const hours = night ? deliveryHours : sunny;
     return (
@@ -75,6 +79,8 @@ export function Timeline({
                                     key={h}
                                     data-selected={hour === h}
                                     data-past={at >= start - gates.planGate}
+                                    role="presentation"
+                                    onClick={() => onHour(h)}
                                 >
                                     {sales && (
                                         <>
@@ -82,6 +88,18 @@ export function Timeline({
                                                 style={{
                                                     left: 0,
                                                     width: left(gates.offers),
+                                                }}
+                                            />
+                                            <i
+                                                className="kgup-bilateral"
+                                                style={{
+                                                    left: left(gates.offers),
+                                                    right:
+                                                        100 -
+                                                        position(
+                                                            gates.bilateral,
+                                                        ) +
+                                                        "%",
                                                 }}
                                             />
                                             <i
@@ -155,7 +173,7 @@ export function Timeline({
                             style={{
                                 left:
                                     "clamp(25px, " +
-                                    left(at) +
+                                    left(Math.max(from, at)) +
                                     ", 100% - 25px)",
                             }}
                         >
@@ -164,11 +182,13 @@ export function Timeline({
                     </div>
                     <div className="kgup-days">
                         <span>Önceki gün</span>
+                        <b style={{ left: left(0) }}>00:00</b>
                         <span>Teslim günü</span>
                     </div>
                     <DragRange
+                        className="kgup-time"
                         label="Türkiye saati"
-                        min={-dayMinutes}
+                        min={from}
                         max={dayMinutes - 1}
                         value={at}
                         valueText={

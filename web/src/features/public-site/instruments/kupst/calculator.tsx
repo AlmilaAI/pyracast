@@ -25,7 +25,8 @@ import {
 import { CaseActions, useCaseFragment } from "../case-actions";
 import { caseFragment } from "../case-fragment";
 import { CaseChips } from "../case-chips";
-import { deliveryHours, hourSpan } from "../gates";
+import { useSwipeSafe } from "../drag-range";
+import { hourSpan } from "../gates";
 import type { MarketHour } from "../market-days";
 import {
     example,
@@ -42,7 +43,7 @@ import {
 } from "./model";
 import { Scene } from "./scene";
 import { Sheet } from "./sheet";
-import { Steps, CostMap } from "./steps";
+import { Steps } from "./steps";
 import styles from "./page.module.css";
 
 type Props = {
@@ -55,7 +56,7 @@ type Props = {
     children: ReactNode;
 };
 const cases = [
-    { id: "zero", label: "0 TL öğle" },
+    { id: "zero", label: "Fiyat 0 TL olsa" },
     { id: "plus", label: "Fazla (+2 MWh)" },
 ] as const;
 const inputs: HourField[] = [
@@ -134,11 +135,25 @@ function Workspace({
         : changed
               .map((row) => ("hour" in row ? row.hour : undefined))
               .filter((row) => row !== undefined);
-    const bill =
+    const current =
         rows && rules && (sheet || rows.length === changed.length)
-            ? result(rows, rules)
+            ? { bill: result(rows, rules), rules, picked }
             : null;
-    const charge = bill?.charges[picked];
+    // The last valid drawing stays on screen, dimmed, while a value is typed.
+    const [kept, setKept] = useState(current);
+    const shown = current ?? kept;
+    const bill = shown?.bill;
+    const charge = shown?.bill.charges[shown.picked];
+    const stale = !current && !!shown;
+    const keep = () => {
+        if (current) setKept(current);
+    };
+    const depth = useSwipeSafe((value) => choose({ ...cloud, depth: value }));
+    const hourChoices = sample
+        ? prices.map((price) => price.hour)
+        : [...prices.map((price) => price.hour), selected].sort(
+              (a, b) => a - b,
+          );
     const name = copy.kinds[kind].name;
     const label =
         sheet && own ? hourName(index, own.length) : hourSpan(selected);
@@ -146,7 +161,7 @@ function Workspace({
 
     const market = sheet || edit ? undefined : prices[selected - first];
     const imbalance =
-        charge && !partial
+        charge && !partial && !kind.startsWith("unlicensed")
             ? caseFragment({
                   day,
                   hour: sheet ? index : selected,
@@ -164,6 +179,7 @@ function Workspace({
             : null;
 
     function choose(next: Cloud) {
+        keep();
         setCloud(next);
         setSelected(Math.round(next.centre));
         setEdits({});
@@ -171,6 +187,7 @@ function Workspace({
         setDayInput({ sheet: "", index: 0 });
     }
     function modify(values: HourText) {
+        keep();
         setSelected(selected);
         setEdits({ ...edits, [selected]: values });
         setPreset("");
@@ -185,6 +202,7 @@ function Workspace({
         }
     }
     function upload(value: string) {
+        keep();
         const parsed = readDay(value, kind);
         setDayInput({
             sheet: value,
@@ -221,6 +239,7 @@ function Workspace({
                     )}
                     {bill && (
                         <Scene
+                            stale={stale}
                             rows={bill.charges}
                             unit={partial ? "Satır" : "Saat"}
                             first={
@@ -244,6 +263,7 @@ function Workspace({
                     )}
                     {!sheet && (
                         <div className={styles.controls}>
+                            <span aria-hidden="true">Bulut</span>
                             <CaseChips
                                 label="Bulut"
                                 cases={scenarios}
@@ -259,19 +279,13 @@ function Workspace({
                             />
                             {!adjusted && (
                                 <label className={styles.depth}>
-                                    Kestiği üretim{" "}
+                                    Bulutun kestiği üretim{" "}
                                     <input
                                         type="range"
                                         min="0"
                                         max="100"
                                         value={cloud.depth}
-                                        onChange={(e) =>
-                                            choose({
-                                                ...cloud,
-                                                depth: e.currentTarget
-                                                    .valueAsNumber,
-                                            })
-                                        }
+                                        {...depth}
                                     />
                                     <strong>
                                         {percent(cloud.depth / 100)}
@@ -289,7 +303,7 @@ function Workspace({
                         </div>
                     )}
                     {bill && (
-                        <div className={styles.total}>
+                        <div className={styles.total} data-stale={stale}>
                             <span>
                                 {sheet
                                     ? partial
@@ -297,9 +311,9 @@ function Workspace({
                                         : "Günlük toplam"
                                     : adjusted
                                       ? sample
-                                          ? "Düzenlenen örneğin toplamı"
+                                          ? "Düzenlenen örneğin gün toplamı"
                                           : "Seçilen saat"
-                                      : "Örnek santral, 15 Kasım 2026'nın gerçek fiyatları"}
+                                      : "Günün KÜPST toplamı · örnek santral, 15 Kasım 2026 fiyatları"}
                             </span>
                             <strong>{money(bill.total)}</strong>
                         </div>
@@ -320,14 +334,14 @@ function Workspace({
                                               {hourName(i, own.length)}
                                           </option>
                                       ))
-                                    : deliveryHours.map((h) => (
+                                    : hourChoices.map((h) => (
                                           <option key={h} value={h}>
                                               {hourSpan(h)}
                                           </option>
                                       ))}
                             </select>
                         </label>
-                        <div className={styles.answer}>
+                        <div className={styles.answer} data-stale={stale}>
                             KÜPST <span className={styles.fixed}>{label}</span>
                             {charge ? (
                                 <output aria-label={name + " KÜPST"}>
@@ -338,14 +352,15 @@ function Workspace({
                             )}
                         </div>
                     </div>
-                    {charge && rules && (
-                        <div className={styles.floor}>
-                            Taban fiyat olmasaydı{" "}
-                            <strong>
-                                {money(withoutFloor(charge, rules))}
-                            </strong>
-                        </div>
-                    )}
+                    {charge &&
+                        withoutFloor(charge, shown.rules) !== charge.amount && (
+                            <div className={styles.floor} data-stale={stale}>
+                                Taban fiyat olmasaydı{" "}
+                                <strong>
+                                    {money(withoutFloor(charge, shown.rules))}
+                                </strong>
+                            </div>
+                        )}
                     {!sheet && (
                         <div className={styles.fields}>
                             {inputs.map((field) => {
@@ -382,6 +397,8 @@ function Workspace({
                             selected={preset}
                             label="Örnek saat"
                             onSelect={(id) => {
+                                keep();
+                                setCloud(initialCloud);
                                 setSelected(13);
                                 const row = example(prices, initialCloud)[
                                     13 - first
@@ -406,7 +423,10 @@ function Workspace({
                     )}
                     <PlantSettings
                         settings={settings}
-                        setSettings={setSettings}
+                        setSettings={(next) => {
+                            keep();
+                            setSettings(next);
+                        }}
                         book={book}
                         start={start}
                         end={end}
@@ -414,7 +434,7 @@ function Workspace({
                     />
                     {imbalance && (
                         <p className={styles.compare}>
-                            {comparison}{" "}
+                            {kind === "licensed" && <>{comparison} </>}
                             <a
                                 href={
                                     "/tr/rehber/enerji-dengesizligi/" +
@@ -430,11 +450,15 @@ function Workspace({
                     )}
                 </div>
             </div>
-            {charge && rules && (
-                <div className={styles.explain}>
+            {charge && (
+                <div
+                    className={styles.explain}
+                    data-stale={stale}
+                    inert={stale}
+                >
                     <div>
                         <h3>{label} için hesap adımları</h3>
-                        <Steps c={charge} rules={rules} />
+                        <Steps c={charge} rules={shown.rules} />
                         {!partial && (
                             <CaseActions
                                 fields={linkFields(
@@ -443,19 +467,10 @@ function Workspace({
                                     charge,
                                 )}
                                 title="KÜPST"
-                                summary={`${name} · ${formatDay("tr", day)} · ${label}\nPlan ${energy(charge.planMwh)}, üretim ${energy(charge.producedMwh)}\nPTF ${energyPrice(charge.dayAheadPrice)}, SMF ${energyPrice(charge.systemMarginalPrice)}\nTolerans ${percent(rules.tolerance.value)}, aşım ${energy(charge.beyondToleranceMwh)}\n${energyPrice(charge.price)} × ${energy(charge.beyondToleranceMwh)} × ${percent(rules.coefficient.value)} = ${money(charge.amount)}`}
+                                summary={`${name} · ${formatDay("tr", day)} · ${label}\nPlan ${energy(charge.planMwh)}, üretim ${energy(charge.producedMwh)}\nPTF ${energyPrice(charge.dayAheadPrice)}, SMF ${energyPrice(charge.systemMarginalPrice)}\nTolerans ${percent(shown.rules.tolerance.value)}, aşım ${energy(charge.beyondToleranceMwh)}\n${energyPrice(charge.price)} × ${energy(charge.beyondToleranceMwh)} × ${percent(shown.rules.coefficient.value)} = ${money(charge.amount)}`}
                             />
                         )}
                     </div>
-                    {!sheet && (
-                        <CostMap
-                            c={charge}
-                            rules={rules}
-                            change={(values) =>
-                                modify(fields({ ...charge, ...values }))
-                            }
-                        />
-                    )}
                 </div>
             )}
             <div className={styles.paste} id="gunluk-hesap">
@@ -464,16 +479,14 @@ function Workspace({
                     <p>
                         Excel’den dört sütun yapıştırın. Plan ve{" "}
                         {measuring ? "net " : ""}üretim MWh, PTF ve SMF TL/MWh
-                        olmalı. İlk saat 00:00.
+                        olmalı. İlk saat 00:00. Örnek satır: 10 · 8 · 610,11 ·
+                        1,28
                     </p>
                     <Labelled label={copy.paste} problem={error}>
                         {(control) => (
                             <textarea
                                 {...control}
                                 rows={5}
-                                placeholder={
-                                    "Plan\tÜretim\tPTF\tSMF\n10\t8\t610,11\t1,28"
-                                }
                                 value={sheet}
                                 onChange={(e) => upload(e.target.value)}
                             />
@@ -485,12 +498,12 @@ function Workspace({
                         </button>
                     )}
                 </div>
-                {bill && rules && own && (
+                {current && own && (
                     <Sheet
                         day={day}
-                        rows={bill.charges}
-                        total={bill.total}
-                        rules={rules}
+                        rows={current.bill.charges}
+                        total={current.bill.total}
+                        rules={current.rules}
                     />
                 )}
             </div>
@@ -549,6 +562,7 @@ function PlantSettings({
                     var
                 </label>
             )}
+            {kind !== "licensed" && <p>{copy.kinds[kind].note}</p>}
             <details>
                 <summary>Hangi santral türünü seçmeliyim?</summary>
                 {plantKinds.map((key) => (
@@ -560,7 +574,7 @@ function PlantSettings({
             </details>
             <div className={styles.date}>
                 <Labelled
-                    label="Tarih"
+                    label="Hangi günün kuralları"
                     problem={
                         !valid
                             ? `${formatDay("tr", start)} – ${formatDay("tr", end)} arasında bir gün seçin.`

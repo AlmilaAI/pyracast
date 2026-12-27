@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { decimal, energy, percent } from "@/lib/content/figures";
+import { energy, percent } from "@/lib/content/figures";
 import { formatDay } from "@/lib/format/time";
 import {
     imbalanceRules,
@@ -24,9 +24,12 @@ import { History } from "./history";
 import {
     yearView,
     breakdown,
+    onSide,
+    perUnit,
     prices,
     readFields,
     restore,
+    sells,
     tl,
     type Fields,
     type Result,
@@ -38,13 +41,10 @@ type Props = { rules: MarketRuleBook; day: string };
 const first = prices("2026-12-10");
 const ceiling = prices("2026-12-10", 8);
 const cases = [
-    { label: "10 Aralık · açık", data: first },
-    { label: "13 Aralık · fazla", data: prices("2026-12-13") },
-    { label: "20 Aralık · sıfır", data: prices("2026-12-20") },
-    {
-        label: decimal(Number(ceiling.dayAheadPrice)) + " TL tavan",
-        data: ceiling,
-    },
+    { label: "Sistem açığı · 10 Aralık", data: first },
+    { label: "Sistem fazlası · 13 Aralık", data: prices("2026-12-13") },
+    { label: "Fiyat sıfır · 20 Aralık", data: prices("2026-12-20") },
+    { label: "Tavan fiyat · 10 Aralık 08:00", data: ceiling },
 ];
 
 export function Calculator(props: Props) {
@@ -75,8 +75,17 @@ function Workspace({
         ),
     );
     const { result, problems } = readFields(fields, rules);
-    const gates = gatesOf(rules, fields.day);
-    const update = (patch: Partial<Fields>) => set({ ...fields, ...patch });
+    const current = result && { result, fields };
+    // The last valid result stays on screen, dimmed, while a value is typed.
+    const [kept, setKept] = useState(current);
+    const shown = current ?? kept;
+    const stale = !current;
+    const gates = shown && gatesOf(rules, shown.fields.day);
+    const [compare, setCompare] = useState(false);
+    const update = (patch: Partial<Fields>) => {
+        if (current) setKept(current);
+        set({ ...fields, ...patch });
+    };
     const faultRule = ruleOn(rules, "kupst.manyFaults", fields.day);
     const selected = cases.findIndex(({ data }) =>
         Object.entries(data).every(
@@ -88,17 +97,24 @@ function Workspace({
         document.getElementById("hesapla")!.scrollIntoView();
     };
     const { label, compareWith, provisional } = yearView(fields.day);
-    const details = result && breakdown(fields, result);
+    const details = shown && breakdown(shown.fields, shown.result);
     const plant = plants.kinds[fields.plant];
+    const seller = sells(fields.plant);
+    const other =
+        compare && shown
+            ? readFields({ ...shown.fields, day: compareWith }, rules).result
+            : undefined;
     return (
         <div className={css.instrument}>
             <form
                 aria-label="Kendi saatinizin dengesizlik tutarını hesaplayın"
+                data-stale={stale}
                 onSubmit={(e) => e.preventDefault()}
             >
-                {result && details ? (
+                {shown && details ? (
                     <ResultView
-                        result={result}
+                        result={shown.result}
+                        seller={sells(shown.fields.plant)}
                         name={details.outside}
                         move={(v) =>
                             update({ producedMwh: formatInputNumber(v) })
@@ -127,7 +143,6 @@ function Workspace({
                         [
                             "producedMwh",
                             "soldMwh",
-                            "plan",
                             "dayAheadPrice",
                             "systemMarginalPrice",
                         ] as const
@@ -135,33 +150,31 @@ function Workspace({
                         <NumberField
                             key={key}
                             label={
-                                key === "plan" ? "KGÜP (MWh)" : tr.fields[key]
+                                key === "soldMwh" && !seller
+                                    ? "Plan (MWh)"
+                                    : tr.fields[key]
                             }
-                            value={
-                                key === "plan" && fields.linked
-                                    ? fields.soldMwh
-                                    : fields[key]
-                            }
+                            value={fields[key]}
                             problem={problems[key]}
-                            onChange={(v) =>
-                                update(
-                                    key === "plan"
-                                        ? { plan: v, linked: 0 }
-                                        : { [key]: v },
-                                )
-                            }
+                            onChange={(v) => update({ [key]: v })}
                         />
                     ))}
                     <label>
                         Sistem yönü
                         <select
                             value={fields.direction}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                                const direction = e.target
+                                    .value as SystemDirection;
                                 update({
-                                    direction: e.target
-                                        .value as SystemDirection,
-                                })
-                            }
+                                    direction,
+                                    systemMarginalPrice: onSide(
+                                        direction,
+                                        fields.dayAheadPrice,
+                                        fields.systemMarginalPrice,
+                                    ),
+                                });
+                            }}
                         >
                             {systemDirections.map((d) => (
                                 <option key={d} value={d}>
@@ -170,128 +183,181 @@ function Workspace({
                             ))}
                         </select>
                     </label>
-                    <Labelled label="Tarih" problem={problems.day}>
-                        {(control) => (
-                            <input
-                                {...control}
-                                type="date"
-                                value={fields.day}
-                                onChange={(e) =>
-                                    update({ day: e.target.value })
-                                }
-                            />
-                        )}
-                    </Labelled>
-                    <label>
-                        Saat
-                        <select
-                            value={fields.hour}
-                            onChange={(e) =>
-                                update({ hour: Number(e.target.value) })
-                            }
-                        >
-                            {deliveryHours.map((h) => (
-                                <option key={h} value={h}>
-                                    {hourSpan(h)}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
                 </div>
-                <div className={css.settings}>
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={!!fields.linked}
-                            onChange={(e) =>
-                                update({
-                                    linked: Number(e.target.checked),
-                                    plan: fields.soldMwh,
-                                })
-                            }
-                        />{" "}
-                        KGÜP satışla aynı
-                    </label>
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={!!fields.group}
-                            onChange={(e) =>
-                                update({ group: Number(e.target.checked) })
-                            }
-                        />{" "}
-                        {tr.groupToggle}
-                    </label>
-                    <span>{formatDay("tr", fields.day, "long")}</span>
-                    <button
-                        type="button"
-                        onClick={() =>
-                            update({
-                                day: compareWith,
-                            })
-                        }
-                    >
-                        {label}
-                    </button>
-                </div>
-                {provisional && result && (
-                    <p className={css.notice}>
-                        2027 için yayımlanan formülde taban, ucuz saat borcu ve
-                        tavan artışı yok.{" "}
-                        <a href="#ne-degisiyor">Uç fiyatlarda uygulama açık.</a>
+                {fields.plant !== "licensed" && <p>{plant.note}</p>}
+                {!seller && (
+                    <p>
+                        Lisanssız GES piyasada satış yapamaz. Dengesizlik,
+                        piyasada satışı yapan tedarik şirketine veya toplayıcıya
+                        yazılır.
                     </p>
                 )}
                 <div className={css.settings}>
-                    <label>
-                        KÜPST için santral türü
-                        <select
-                            value={fields.plant}
-                            onChange={(e) =>
-                                update({
-                                    plant: e.target.value as PlantKind,
-                                    faults: 0,
-                                })
-                            }
-                        >
-                            {plantKinds.map((kind) => (
-                                <option key={kind} value={kind}>
-                                    {plants.kinds[kind].name}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
-                    {fields.plant === "licensed" && faultRule && (
-                        <label>
-                            <input
-                                type="checkbox"
-                                checked={!!fields.faults}
-                                onChange={(e) =>
-                                    update({ faults: Number(e.target.checked) })
-                                }
-                            />{" "}
-                            Bu ay birimde en az {faultRule.value} arıza kaydı
-                        </label>
+                    <button
+                        type="button"
+                        aria-pressed={compare}
+                        onClick={() => setCompare(!compare)}
+                    >
+                        {label}
+                    </button>
+                    {other && (
+                        <p role="status">
+                            Aynı fiyatlar {compareWith.slice(0, 4)} formülüyle:{" "}
+                            {sells(shown!.fields.plant) && (
+                                <>
+                                    dengesizlik{" "}
+                                    <b>{tl(other.settlement.netLoss)}</b>,{" "}
+                                </>
+                            )}
+                            KÜPST{" "}
+                            <b>
+                                {other.charge ? tl(other.charge.amount) : "—"}
+                            </b>
+                        </p>
                     )}
                 </div>
-                {fields.plant !== "licensed" && <p>{plant.note}</p>}
-                {fields.plant.startsWith("unlicensed") && (
-                    <p>Dengesizlik piyasada satış yapan taraf içindir.</p>
+                {(provisional || (other && !provisional)) && (
+                    <p className={css.notice}>
+                        2027 için yayımlanan formülde taban, ucuz saat borcu ve
+                        tavan artışı yok.{" "}
+                        <a href="#ne-degisiyor">
+                            Uç fiyatlarda uygulama kesinleşmedi.
+                        </a>
+                    </p>
                 )}
-                {result && details && (
-                    <>
+                <details className={css.more}>
+                    <summary>Diğer ayarlar</summary>
+                    <div className={css.fields}>
+                        <Labelled label="Tarih" problem={problems.day}>
+                            {(control) => (
+                                <input
+                                    {...control}
+                                    type="date"
+                                    value={fields.day}
+                                    onChange={(e) =>
+                                        update({ day: e.target.value })
+                                    }
+                                />
+                            )}
+                        </Labelled>
+                        <label>
+                            Saat
+                            <select
+                                value={fields.hour}
+                                onChange={(e) =>
+                                    update({ hour: Number(e.target.value) })
+                                }
+                            >
+                                {deliveryHours.map((h) => (
+                                    <option key={h} value={h}>
+                                        {hourSpan(h)}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                        {seller && (
+                            <NumberField
+                                label="KGÜP (MWh)"
+                                value={
+                                    fields.linked ? fields.soldMwh : fields.plan
+                                }
+                                problem={problems.plan}
+                                onChange={(plan) => update({ plan, linked: 0 })}
+                            />
+                        )}
+                        <label>
+                            KÜPST için santral türü
+                            <select
+                                value={fields.plant}
+                                onChange={(e) => {
+                                    const kind = e.target.value as PlantKind;
+                                    update({
+                                        plant: kind,
+                                        faults: 0,
+                                        ...(sells(kind)
+                                            ? {}
+                                            : {
+                                                  linked: 1,
+                                                  group: 0,
+                                                  plan: fields.soldMwh,
+                                              }),
+                                    });
+                                }}
+                            >
+                                {plantKinds.map((kind) => (
+                                    <option key={kind} value={kind}>
+                                        {plants.kinds[kind].name}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                    </div>
+                    <div className={css.settings}>
+                        {seller && (
+                            <>
+                                <label>
+                                    <input
+                                        type="checkbox"
+                                        checked={!!fields.linked}
+                                        onChange={(e) =>
+                                            update({
+                                                linked: Number(
+                                                    e.target.checked,
+                                                ),
+                                                plan: fields.soldMwh,
+                                            })
+                                        }
+                                    />{" "}
+                                    KGÜP satışla aynı
+                                </label>
+                                <label>
+                                    <input
+                                        type="checkbox"
+                                        checked={!!fields.group}
+                                        onChange={(e) =>
+                                            update({
+                                                group: Number(e.target.checked),
+                                            })
+                                        }
+                                    />{" "}
+                                    {tr.groupToggle}
+                                </label>
+                            </>
+                        )}
+                        {fields.plant === "licensed" && faultRule && (
+                            <label>
+                                <input
+                                    type="checkbox"
+                                    checked={!!fields.faults}
+                                    onChange={(e) =>
+                                        update({
+                                            faults: Number(e.target.checked),
+                                        })
+                                    }
+                                />{" "}
+                                Bu ay birimde en az {faultRule.value} arıza
+                                kaydı
+                            </label>
+                        )}
+                    </div>
+                </details>
+                {shown && details && (
+                    <div inert={stale}>
                         <details className={css.steps}>
                             <summary>Hesap adımları</summary>
                             <div className={css.tables}>
-                                <div>
-                                    <h3>Dengesizlik</h3>
-                                    <StepRows
-                                        label="Dengesizlik hesabı"
-                                        rows={details.rows}
-                                    />
-                                </div>
+                                {sells(shown.fields.plant) && (
+                                    <div>
+                                        <h3>Dengesizlik</h3>
+                                        <StepRows
+                                            label="Dengesizlik hesabı"
+                                            rows={details.rows}
+                                        />
+                                    </div>
+                                )}
                                 <div>
                                     <h3>KÜPST</h3>
-                                    {result.charge ? (
+                                    {shown.result.charge ? (
                                         <StepRows
                                             label="KÜPST hesabı"
                                             rows={details.planRows}
@@ -304,40 +370,42 @@ function Workspace({
                                     )}
                                 </div>
                             </div>
-                            <p>
-                                Satış fiyatı PTF kabul edildi.{" "}
-                                {fields.group === 1 &&
-                                    "Grup içindeki payınız sözleşmenize bağlıdır."}
-                            </p>
+                            {sells(shown.fields.plant) && (
+                                <p>
+                                    Satış fiyatı PTF kabul edildi.{" "}
+                                    {shown.fields.group === 1 &&
+                                        "Grup içindeki payınız sözleşmenize bağlıdır."}
+                                </p>
+                            )}
                         </details>
                         <CaseActions
                             title="Enerji dengesizliği ve KÜPST"
-                            fields={fields}
+                            fields={shown.fields}
                             summary={
-                                plant.name +
+                                plants.kinds[shown.fields.plant].name +
                                 "\n" +
                                 details.summary +
                                 (provisional
-                                    ? "\n2027 yayımlanan metin, uç fiyatlarda uygulama açık."
+                                    ? "\n2027 yayımlanan metin, uç fiyatlarda uygulama kesinleşmedi."
                                     : "")
                             }
                         />
-                    </>
+                    </div>
                 )}
             </form>
-            {result && (
+            {shown && sells(shown.fields.plant) && (
                 <>
                     <Matrix
                         rules={rules}
-                        result={result}
-                        day={fields.day}
+                        result={shown.result}
+                        day={shown.fields.day}
                         jump={jump}
                     />
-                    {gates && result.hour.producedMwh >= 0 && (
+                    {gates && shown.result.hour.producedMwh >= 0 && (
                         <Correction
-                            hour={fields.hour}
+                            hour={shown.fields.hour}
                             gates={gates}
-                            result={result}
+                            result={shown.result}
                         />
                     )}
                 </>
@@ -352,10 +420,12 @@ function Workspace({
 
 function ResultView({
     result,
+    seller,
     name,
     move,
 }: {
     result: Result;
+    seller: boolean;
     name: string;
     move: (n: number) => void;
 }) {
@@ -363,18 +433,29 @@ function ResultView({
     return (
         <>
             <div className={css.top}>
-                <p>
-                    {energy(s.soldMwh)} sattınız, {energy(s.producedMwh)}{" "}
-                    ürettiniz.{" "}
-                    {s.kind === "balanced"
-                        ? "Satışla üretim eşit."
-                        : energy(s.absImbalanceMwh) +
-                          (s.kind === "negative" ? " eksik." : " fazla.")}
-                </p>
-                <div>
-                    {name}
-                    <output aria-label={name}>{tl(s.netLoss)}</output>
-                </div>
+                {seller ? (
+                    <>
+                        <p>
+                            {energy(s.soldMwh)} sattınız,{" "}
+                            {energy(s.producedMwh)} ürettiniz.{" "}
+                            {s.kind === "balanced"
+                                ? "Satışla üretim eşit."
+                                : energy(s.absImbalanceMwh) +
+                                  (s.kind === "negative"
+                                      ? " eksik."
+                                      : " fazla.")}
+                        </p>
+                        <div>
+                            {name}
+                            <output aria-label={name}>{tl(s.netLoss)}</output>
+                        </div>
+                    </>
+                ) : (
+                    <p>
+                        Planınız {energy(result.hour.planMwh)}, üretiminiz{" "}
+                        {energy(s.producedMwh)}.
+                    </p>
+                )}
                 <div>
                     KÜPST
                     <output aria-label="KÜPST">
@@ -382,7 +463,7 @@ function ResultView({
                     </output>
                 </div>
             </div>
-            <Mountain result={result} move={move} />
+            <Mountain result={result} seller={seller} move={move} />
         </>
     );
 }
@@ -418,6 +499,27 @@ function Matrix({
                                     delta < 0
                                         ? "+" + percent(factors.k.value)
                                         : "−" + percent(factors.l.value);
+                                const { dayAheadPrice, systemMarginalPrice } =
+                                    result.hour;
+                                const marginal = onSide(
+                                    direction,
+                                    formatInputNumber(dayAheadPrice),
+                                    formatInputNumber(systemMarginalPrice),
+                                );
+                                const cost = perUnit(
+                                    {
+                                        ...result.hour,
+                                        direction,
+                                        systemMarginalPrice:
+                                            marginal ===
+                                            formatInputNumber(
+                                                systemMarginalPrice,
+                                            )
+                                                ? systemMarginalPrice
+                                                : dayAheadPrice,
+                                    },
+                                    factors,
+                                );
                                 return (
                                     <button
                                         key={direction}
@@ -429,14 +531,25 @@ function Matrix({
                                                 delta
                                         }
                                         onClick={() =>
-                                            jump({ direction, producedMwh })
+                                            jump({
+                                                direction,
+                                                producedMwh,
+                                                systemMarginalPrice: marginal,
+                                            })
                                         }
                                     >
                                         <span className="sr-only">
                                             {tr.directions[direction]},{" "}
                                             {label}{" "}
                                         </span>
-                                        {rate}
+                                        <b>
+                                            {tl(
+                                                delta < 0
+                                                    ? cost.short
+                                                    : cost.long,
+                                            )}
+                                        </b>
+                                        <small>{rate}</small>
                                     </button>
                                 );
                             })}
@@ -445,7 +558,8 @@ function Matrix({
                 })}
             </div>
             <p>
-                Oranlar normal fiyatlı saatler içindir.{" "}
+                Bu saatin fiyatlarıyla 1 MWh'in kaybı. Oranlar normal fiyatlı
+                saatler içindir.{" "}
                 <a href="#nasil-hesaplanir">Taban ve tavan kuralları</a>
             </p>
         </section>
