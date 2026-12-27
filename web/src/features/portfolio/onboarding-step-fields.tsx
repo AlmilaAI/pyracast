@@ -349,3 +349,22 @@ export function EquipmentFields({
         />
     );
 }
+
+export function PlantNameField({
+    value,
+    onChange,
+}: {
+    value: string;
+    onChange: (name: string) => void;
+}) {
+    const config = useTranslations("PlantConfiguration");
+    return (
+        <Field
+            name="name"
+            label={config("plantName")}
+            maxLength={200}
+            value={value}
+            onChange={(event) => onChange(event.currentTarget.value)}
+        />
+    );
+}

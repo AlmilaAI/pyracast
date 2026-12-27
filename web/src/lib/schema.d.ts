@@ -3022,6 +3022,11 @@ export interface components {
             | "east_west"
             | "several_directions"
             | "not_sure";
+        PanelDirectionOutput: {
+            direction: components["schemas"]["PanelDirectionEnum"];
+            /** Format: double */
+            azimuth: number;
+        };
         PerformanceDay: {
             /** Format: date */
             date: string;
@@ -4094,6 +4099,7 @@ export interface components {
             timezone: string;
             measurement_basis: components["schemas"]["MeasurementBasisEnum"];
             measurement_basis_source: components["schemas"]["ValueSourceEnum"];
+            directions: components["schemas"]["PanelDirectionOutput"][];
             arrays: components["schemas"]["CapacityArrayOutput"][];
             /** Format: double */
             inverter_capacity_mw: number | null;
@@ -4103,6 +4109,8 @@ export interface components {
                       | components["schemas"]["NullEnum"]
                   )
                 | null;
+            /** Format: double */
+            assumed_inverter_capacity_mw: number | null;
             /** Format: double */
             export_limit_mw: number | null;
             seller: components["schemas"]["SellerKindEnum"];

@@ -196,6 +196,7 @@ class BuiltRegistration:
     inverter_capacity_mw: float | None
     inverter_capacity_source: str | None
     export_limit_mw: float | None
+    assumed_inverter_capacity_mw: float | None = None
     row_provenance: Mapping[str, str] = field(default_factory=dict)
     storage_present: bool = False
     other_generation_present: bool = False
@@ -518,6 +519,7 @@ def build_registration(
 
     arrays = apply_array_overrides(base_arrays, answers.array_overrides)
     connection_power_mw: float | None = None
+    assumed_inverter_mw: float | None = None
 
     cleaned_eic = answers.eic.strip()
     cleaned_eic_registered_name = answers.eic_registered_name.strip()
@@ -574,8 +576,9 @@ def build_registration(
             consumer_at_point = True
             measurement_basis = MeasurementBasis.AC_GENERATION
             connection_power_mw = permitted_mw
-            if inverter_capacity_mw is None and permitted_mw is not None:
-                inverter_capacity_mw = permitted_mw
+            assumed_inverter_mw = permitted_mw
+            if inverter_capacity_mw is None and assumed_inverter_mw is not None:
+                inverter_capacity_mw = assumed_inverter_mw
                 inverter_capacity_source = ValueSource.ASSUMED
                 row_provenance["inverter_capacity_mw"] = "assumed"
             if answers.zero_export_device == ZeroExportDevice.YES:
@@ -634,6 +637,7 @@ def build_registration(
         inverter_capacity_mw=inverter_capacity_mw,
         inverter_capacity_source=inverter_capacity_source,
         export_limit_mw=export_limit_mw,
+        assumed_inverter_capacity_mw=assumed_inverter_mw,
         row_provenance=row_provenance,
         storage_present=storage_present,
         other_generation_present=other_generation_present,

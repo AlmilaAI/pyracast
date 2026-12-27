@@ -15,7 +15,8 @@ console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/pyrac
   unlicensed or fact-less plants use five screens (`where` → `mount` → `licence` → `size` → `review`; a
   stored site starts on `mount`). `src/pyracast/plants/registration_rules.py` derives defaults and validates
   optional `scheme`/`scheme_ends_on`; `POST /api/tenants/<id>/sites/preview/` previews them (`array_overrides`
-  apply only to roof and fixed-ground arrays; tracker assumptions change via support).
+  apply only to roof and fixed-ground arrays; tracker assumptions change via support). The preview answers
+  what it assumed, compass azimuths included, so the screen keeps no copy of those rules.
 - Review takes inverter AC optionally (assumed from agreement power on own-site plants, never capping
   forecasts; unknown elsewhere). Zero-export plants are refused. Readiness reasons come from
   `src/pyracast/method_forecasts/readiness.py`.

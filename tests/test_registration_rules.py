@@ -50,6 +50,52 @@ def _preview_payload(**overrides: Any) -> dict[str, Any]:
     return base
 
 
+def test_preview_directions_match_fixed_ground_azimuths_in_selection_order() -> None:
+    tenant, _, client = _workspace_admin()
+    url = f"/api/tenants/{tenant.pk}/sites/preview/"
+
+    def preview(direction: str) -> dict[str, Any]:
+        response = client.post(
+            url, _preview_payload(direction=direction), content_type="application/json"
+        )
+        assert response.status_code == 200, response.content
+        return dict(response.json())
+
+    directions = preview("south")["directions"]
+    assert [item["direction"] for item in directions] == [
+        "south",
+        "south_east",
+        "south_west",
+        "east",
+        "west",
+        "north_east",
+        "north_west",
+        "north",
+    ]
+    for item in directions:
+        assert preview(item["direction"])["arrays"][0]["azimuth"] == item["azimuth"]
+
+
+def test_preview_answers_the_assumed_inverter_power_beside_a_declared_one() -> None:
+    tenant, _, client = _workspace_admin()
+    url = f"/api/tenants/{tenant.pk}/sites/preview/"
+    own_site = _preview_payload(
+        licence_choice="unlicensed_own_site",
+        zero_export_device="no",
+        seller=None,
+        permitted_power_mw=4.0,
+        inverter_capacity_mw=4.5,
+    )
+
+    response = client.post(url, own_site, content_type="application/json")
+    assert response.status_code == 200, response.content
+    assert response.json()["inverter_capacity_mw"] == 4.5
+    assert response.json()["assumed_inverter_capacity_mw"] == 4.0
+
+    response = client.post(url, _preview_payload(), content_type="application/json")
+    assert response.json()["assumed_inverter_capacity_mw"] is None
+
+
 def test_mount_card_rules_and_overrides() -> None:
     tenant, _, client = _workspace_admin()
     preview_url = f"/api/tenants/{tenant.pk}/sites/preview/"
