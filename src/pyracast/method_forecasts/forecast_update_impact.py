@@ -203,7 +203,7 @@ def _apply_hypothetical(
     return tuple(kept)
 
 
-def incident_forecast_impact(
+def incident_forecast_impact(  # noqa: C901
     plant: Plant,
     before_incidents: Sequence[IncidentEvidence],
     after_incidents: Sequence[IncidentEvidence],

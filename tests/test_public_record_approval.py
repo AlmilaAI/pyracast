@@ -302,7 +302,16 @@ def test_differs_in_each_fact_shows_only_the_diff_and_preserves_firms_figures(
 
     if not reconcile:
         # Unverified code still requires documentary evidence before approval.
-        assert 'value="approve" class="btn btn--primary" disabled' in html
+        assert 'name="checked_document-reference"' in html
+        fields = form_fields(resp.content, "approve") | {
+            "action": "approve",
+            "checked_document-kind": "epdk_licence",
+            "checked_document-reference": "EÜ/1-1/1",
+        }
+        assert client.post(url, fields).status_code == 302
+        region.refresh_from_db()
+        assert region.status == RegionStatus.APPROVED
+        assert plant.regime_evidence.get().reference == "EÜ/1-1/1"
         return
 
     # Approving preserves the firm's own submitted values and audits the diff.
@@ -505,8 +514,9 @@ def test_second_workspace_with_same_code_warns_operator_keeps_both_and_hides_fir
         assert "Alpha Enerji" not in json.dumps(mail.context)
 
 
+@pytest.mark.parametrize("document", [{}, {"checked_document-reference": " "}])
 def test_record_renewed_between_page_and_press_refuses_and_re_renders_updated_record(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, document: dict[str, str]
 ) -> None:
     system = make_system(label="renewed")
     region, plant = _register_short_way(system, _hamal_payload())
@@ -529,7 +539,7 @@ def test_record_renewed_between_page_and_press_refuses_and_re_renders_updated_re
     )
 
     refused = client.post(
-        url, {**stale_fields, "action": "approve"}, headers={"Accept-Language": "en"}
+        url, {**stale_fields, **document, "action": "approve"}, headers={"Accept-Language": "en"}
     )
     assert refused.status_code == 400
     refused_html = unescape(refused.content.decode())

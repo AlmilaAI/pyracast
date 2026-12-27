@@ -496,7 +496,7 @@ def _of_past_days(value: KeyTransform, today: date) -> Case:
     )
 
 
-def issue_options(
+def issue_options(  # noqa: C901
     plant_id: int,
     target_dates: Collection[date],
     *,

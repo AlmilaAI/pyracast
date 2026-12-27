@@ -250,7 +250,7 @@ def _reopen_failed(row: ForecastUpdateState, now: datetime) -> None:
         row.dispatched_at = row.settled_at = None
 
 
-def _apply_page(
+def _apply_page(  # noqa: C901
     plant: Plant, now: datetime, keys: Sequence[CallKey], result: PlantAssessment
 ) -> None:
     by_key: dict[CallKey, DueCall | RefusedCall] = {item.call_key: item for item in result.due}

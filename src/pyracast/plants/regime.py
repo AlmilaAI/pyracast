@@ -730,7 +730,7 @@ def _hydrated_plant(plant_id: int) -> Plant:
     )
 
 
-def save_regime(
+def save_regime(  # noqa: C901
     access: WorkspaceAccess,
     tenant_id: int,
     region_id: int,

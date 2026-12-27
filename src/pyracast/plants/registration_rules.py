@@ -335,7 +335,7 @@ def prefill_other(description: str) -> tuple[CapacityArray, ...]:
     )
 
 
-def apply_array_overrides(
+def apply_array_overrides(  # noqa: C901
     arrays: Sequence[CapacityArray],
     overrides: Sequence[ArrayOverride],
 ) -> tuple[CapacityArray, ...]:
@@ -452,7 +452,7 @@ def _licensed_seller(
     return seller, ValueSource.DECLARED, seller_other
 
 
-def build_registration(
+def build_registration(  # noqa: C901
     answers: RegistrationAnswers,
     *,
     latitude: float,

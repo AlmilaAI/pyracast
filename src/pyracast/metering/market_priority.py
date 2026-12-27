@@ -27,6 +27,7 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasJobStatus,
     EpiasSourceKind,
+    MarketAccount,
     MarketPrice,
     MarketPriceFeed,
     MeterRequirement,
@@ -149,12 +150,17 @@ def mark_market_served(kind: str, pk: int, tier: int, now: datetime) -> None:
     )
 
 
+def history_paused(now: datetime) -> bool:
+    return MarketAccount.objects.filter(pk=1, history_paused_until__gt=now).exists()
+
+
 def history_allowed(now: datetime, extra_live_due: ExtraLiveDue | None = None) -> bool:
     duration = ACTORS[METER].longest_run
     return (
         not update_windows(now, duration)
         and not method_work_due(now, now + duration)
         and (extra_live_due is None or not extra_live_due(now, now + duration))
+        and not history_paused(now)
     )
 
 

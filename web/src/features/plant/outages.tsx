@@ -46,6 +46,7 @@ import {
     classifyReturnChange,
     isAskedAbout,
     openLossPlacement,
+    returnActionKey,
     type ReturnOutcome,
     type Proposal,
 } from "./outage/loss-placement";
@@ -377,9 +378,7 @@ export function Outages({
             hasCard: true,
         });
         const cardWorkflow = carded?.outage.id === outage.id ? carded : null;
-        const resolveLabel = isPartial(outage.effect)
-            ? losses("backInService")
-            : t("resolveOutage");
+        const resolveLabel = losses(returnActionKey(outage.effect));
         const active = outage.status === "active";
         return (
             <OutageCard

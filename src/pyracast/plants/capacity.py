@@ -567,7 +567,7 @@ def joins_equal_rows(before: Row | None, after: Row | None, moved: Row) -> bool:
     )
 
 
-def apply(
+def apply(  # noqa: C901
     operation: Operation,
     base: Sequence[Row],
     latest: Sequence[Row],

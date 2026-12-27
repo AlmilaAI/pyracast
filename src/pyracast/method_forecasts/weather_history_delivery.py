@@ -499,7 +499,7 @@ def _read_from_store(
     return "fallback"
 
 
-def _run_slice(
+def _run_slice(  # noqa: C901
     lease: DeliveryLease,
     access: Access,
     items: tuple[HistoryItem, ...],

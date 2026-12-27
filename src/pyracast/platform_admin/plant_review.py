@@ -20,6 +20,7 @@ from django.utils.translation import gettext_lazy
 from django.views.decorators.http import require_http_methods, require_POST
 
 from pyracast.accounts.authorization import Platform, lock_platform_operator
+from pyracast.accounts.event_mail import reachable_administrators
 from pyracast.accounts.support import has_live_support_visit
 from pyracast.db import read_snapshot
 from pyracast.epias import TIMEZONE
@@ -72,7 +73,7 @@ from pyracast.plant_reset import last_reset, reset_plant, reset_refusal
 from pyracast.plants.approval import (
     DECLARATION_CHANGED,
     PUBLIC_RECORD_CHANGED,
-    REGIME_EVIDENCE_REQUIRED,
+    CheckedDocument,
     ReviewDecision,
     ReviewedMarketCode,
     ReviewSnapshot,
@@ -100,6 +101,7 @@ from pyracast.plants.models import (
     Plant,
     PlantRegimeEvidence,
     PlantSubmission,
+    RegimeEvidenceKind,
     SchemeKind,
     SellerKind,
     ValueSource,
@@ -115,6 +117,7 @@ from pyracast.plants.regime import (
 from pyracast.plants.registration_rules import MountCard, PanelDirection, SiteEquipmentChoice
 from pyracast.platform_admin.forms import (
     ApprovalForm,
+    CheckedDocumentForm,
     DeliveryEndForm,
     EpiasConnectionForm,
     EpiasContradictionResolutionForm,
@@ -174,6 +177,7 @@ SETUP_REFUSED = gettext_lazy(
 )
 RELOAD_PLANT = "reload_plant"
 DECLARATION_CHANGED_CODE = "declaration_changed"
+CHECKED_DOCUMENT = "checked_document"
 CONNECTION_ACTIONS = (
     "epias_connect",
     "epias_resolve_contradiction",
@@ -198,6 +202,7 @@ class PlantPage:
     plants: QuerySet[Plant]
     plant: Plant | None
     action_form: ApprovalForm
+    checked_document_form: CheckedDocumentForm
     epias_form: EpiasConnectionForm
     epias_version_form: EpiasVersionForm
     epias_propose_form: EpiasProposeForm
@@ -296,6 +301,12 @@ def _page(request: HttpRequest, region_id: int, action: str | None) -> PlantPage
         action_form=ApprovalForm(
             data if use_review_form else None,
             initial={"expected_revision": region.revision, "expected_status": region.status},
+        ),
+        checked_document_form=CheckedDocumentForm(
+            data
+            if action == "approve" and data and f"{CHECKED_DOCUMENT}-reference" in data
+            else None,
+            prefix=CHECKED_DOCUMENT,
         ),
         epias_form=(
             EpiasContradictionResolutionForm
@@ -592,6 +603,9 @@ def _applied(form: forms.Form, operation: Callable[[], Notice]) -> Notice | None
 
 def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
     form = page.action_form
+    document_form = page.checked_document_form
+    if document_form.is_bound and not document_form.is_valid():
+        return None
     for name in ("expected_status", "declaration"):
         form.fields[name].required = True
 
@@ -623,6 +637,9 @@ def approve(request: HttpRequest, page: PlantPage) -> Notice | None:
                     other_workspaces=other_count,
                     epias_card_state=epias_state,
                     pending_replacement=pending_replacement,
+                    checked_document=CheckedDocument(**document_form.cleaned_data)
+                    if document_form.is_bound
+                    else None,
                     on_approved=open_feeds_for_approval,
                     on_before_approve=lambda rows: verify_extension_preview(
                         form.cleaned_data["weather_preview_token"],
@@ -837,10 +854,10 @@ def save_forecast_details(request: HttpRequest, page: PlantPage) -> Notice | Non
 
 def save_regime_evidence(request: HttpRequest, page: PlantPage) -> Notice | None:
     form = page.regime_evidence_form
-    if page.plant is None:
-        unknown(request, page)
-        return None
     if not form.is_valid():
+        return None
+    if page.plant is None or page.region.status != RegionStatus.APPROVED:
+        form.add_error(None, SETUP_REFUSED)
         return None
     record_regime_evidence(
         _actor(request),
@@ -1024,6 +1041,53 @@ def _reset(page: PlantPage) -> dict[str, Any] | None:
     return {"records": plant_records(target)}
 
 
+def _regime_panel(
+    plant: Plant | None,
+    revision: int,
+    rows: tuple[RegimeRow, ...],
+    current: RegimeRow | None,
+    today: date,
+) -> dict[str, Any]:
+    return {
+        "regime_rows": [
+            _console_regime_row(row, current, today, revision) for row in reversed(rows)
+        ],
+        "regime_evidences": PlantRegimeEvidence.objects.filter(plant=plant)
+        .select_related("checked_by")
+        .order_by("-checked_at", "-pk"),
+    }
+
+
+def _approval_card(
+    page: PlantPage, regime: RegimeRow | None, *, evidence_missing: bool
+) -> dict[str, Any]:
+    form = page.checked_document_form
+    unlicensed = regime is not None and regime.licence_kind == LicenceKind.UNLICENSED
+    form.initial["kind"] = (
+        RegimeEvidenceKind.CALL_LETTER_OR_CONNECTION
+        if unlicensed
+        else RegimeEvidenceKind.EPDK_LICENCE
+    )
+    membership = reachable_administrators(page.region.tenant_id).first()
+    return {
+        "administrator": membership.user if membership is not None else None,
+        "checked_document_form": form if evidence_missing or form.errors else None,
+    }
+
+
+def _tell_changed_details(form: ApprovalForm, declaration: str, public_record: str) -> None:
+    """For a press refused before the details were compared: the page shown again carries the
+    current ones, so it says when they are not those the operator pressed on."""
+    pressed = form.cleaned_data
+    if pressed["declaration"] != declaration:
+        message = DECLARATION_CHANGED
+    elif pressed["public_record"] != public_record:
+        message = PUBLIC_RECORD_CHANGED
+    else:
+        return
+    form.add_error(None, ValidationError(message, code=DECLARATION_CHANGED_CODE))
+
+
 def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> TemplateResponse:
     primary_plant = page.plant
     # One read feeds what the page shows, the plant name its headings carry and the hash its
@@ -1109,10 +1173,11 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         if approvable and has_declaration
         else None
     )
-    page.action_form.show_declaration(
-        fingerprint_of(shown, market_code=market_code, review_round=review_round),
-        public_record=public_record.fingerprint if public_record is not None else "",
-    )
+    shown_declaration = fingerprint_of(shown, market_code=market_code, review_round=review_round)
+    shown_public_record = public_record.fingerprint if public_record is not None else ""
+    if page.checked_document_form.errors and page.action_form.is_valid():
+        _tell_changed_details(page.action_form, shown_declaration, shown_public_record)
+    page.action_form.show_declaration(shown_declaration, public_record=shown_public_record)
     evidence_missing = approvable and regime_evidence_missing(
         [shown_plant.pk for shown_plant, _record in shown],
         verified_market_code=market_code is not None,
@@ -1129,29 +1194,13 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     for location in review["location_changes"]:
         change = RegionLocationChangeRequest.objects.get(pk=location["id"])
         location["weather"] = move_estimate(shown, change, now)
-    loaded_regime = next((plant_regime(shown_plant) for shown_plant, _record in shown), None)
-    regime_view_rows: list[dict[str, Any]] = []
-    if loaded_regime is not None:
-        regime_rev, r_rows = loaded_regime
-        current_regime = in_force(r_rows, today)
-        regime_view_rows = [
-            _console_regime_row(r_row, current_regime, today, regime_rev)
-            for r_row in reversed(r_rows)
-        ]
-    regime_evidences = (
-        list(
-            PlantRegimeEvidence.objects.filter(plant=primary_plant)
-            .select_related("checked_by")
-            .order_by("-checked_at", "-pk")
-        )
-        if primary_plant is not None
-        else []
-    )
+    regime = next((plant_regime(shown_plant) for shown_plant, _record in shown), None)
+    regime_revision, regime_rows = regime if regime is not None else (0, ())
+    current_regime = in_force(regime_rows, today)
     approval_descriptions = " ".join(
         identifier
         for enabled, identifier in (
             (bool(layout_refusal_reason), "layout-forecast-hint"),
-            (evidence_missing, "approve-hint"),
             (quote is not None, "weather-approval-estimate"),
         )
         if enabled
@@ -1261,11 +1310,13 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "restoring_code": is_bin_reservation(production.connection),
             "production": production,
             "plant": primary_plant,
-            "can_approve": not evidence_missing,
             "approves_here": approves_here,
-            "approval_refusal": REGIME_EVIDENCE_REQUIRED if evidence_missing else "",
-            "regime_rows": regime_view_rows,
-            "regime_evidences": regime_evidences,
+            **_regime_panel(primary_plant, regime_revision, regime_rows, current_regime, today),
+            **(
+                _approval_card(page, current_regime, evidence_missing=evidence_missing)
+                if approves_here
+                else {}
+            ),
             "regime_evidence_form": page.regime_evidence_form,
             "grid_level_form": page.grid_level_form,
             "delivery": _delivery(page, now)
@@ -1343,6 +1394,9 @@ def plant(request: HttpRequest, region_id: int, *, site: PlatformAdminSite) -> H
                 action_form=submitted.action_form
                 if submitted.action_form.is_bound
                 else page.action_form,
+                checked_document_form=submitted.checked_document_form
+                if submitted.checked_document_form.is_bound
+                else page.checked_document_form,
                 epias_form=submitted.epias_form
                 if submitted.epias_form.is_bound
                 else page.epias_form,

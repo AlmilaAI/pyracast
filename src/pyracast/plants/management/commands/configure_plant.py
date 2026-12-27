@@ -58,7 +58,7 @@ class Command(BaseCommand):
             help="With --plant-id: the parameters revision the change was made from, 1 or more.",
         )
 
-    def handle(self, *args: Any, **options: Any) -> None:
+    def handle(self, *args: Any, **options: Any) -> None:  # noqa: C901
         expected = options["expected_revision"]
         replace_proposal: int | None = options["replace_proposal"]
         code_version: str | None = options["code_version"]

@@ -5,7 +5,7 @@ import { plantsForecastExport, type PlantHours } from "@/lib/exports";
 import { disambiguatedLabel } from "@/lib/identity";
 import { siteName } from "./portfolio-search";
 import type { TomorrowReads } from "./tomorrow";
-import { tomorrowReadState } from "./tomorrow-state";
+import { hasPreviousForecast } from "./tomorrow-state";
 
 export type RunningSite = Site & { plant: Plant };
 
@@ -56,10 +56,7 @@ export function tomorrowSheet(
                 const hasFigures = typeof hours !== "string";
                 const isProvisional =
                     hasFigures && read?.data?.provisional_record_days != null;
-                const isPrevious =
-                    read !== undefined &&
-                    hasFigures &&
-                    tomorrowReadState(read, stalled) === "superseded";
+                const isPrevious = hasPreviousForecast(read, stalled);
                 return {
                     name: [
                         name,

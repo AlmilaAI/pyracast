@@ -9,6 +9,22 @@ metered production, detect outages and mail a daily forecast. Customers read sav
 under `web/`; operators use the Django console. Customers see only the method of
 [FORECAST_METHOD.md](FORECAST_METHOD.md).
 
+## Names
+
+New code calls these things as below, never by a second word; stored names stay. Trade words:
+[PLANTS.md](PLANTS.md#words).
+
+| On screen | In code |
+| --- | --- |
+| santral (plant) | `Plant`, on a `Region` that holds place and approval |
+| çalışma alanı (workspace) | `Tenant` |
+| kesinti (outage) | `PlantIncident` |
+| olası kesinti (possible outage) | `OutageCandidate` |
+| gerçekleşen üretim (actual production) | `EpiasSnapshot` from the meter, `ProductionObservation` from a file or edit |
+| tahmin (forecast) | `MethodIssue` for one day, recalculated as `MethodIssueVersion` |
+| tahmin e-postası (forecast email) | `ReminderSchedule`; each sending a `NotificationDelivery` |
+| KGÜP (production plan) | `OfficialScheduleSnapshot`, read from EPİAŞ |
+
 ## Processes and modules
 
 - PostgreSQL holds all durable state. A RabbitMQ message holds nothing its row lacks, so any process

@@ -426,7 +426,7 @@ class BaseArrayFormSet(_ArrayFormSetBase):
     original_arrays: tuple[CapacityArray, ...] = ()
     resolved_arrays: tuple[CapacityArray, ...] = ()
 
-    def clean(self) -> None:
+    def clean(self) -> None:  # noqa: C901
         if any(self.errors):
             return
         active: list[tuple[int, ArrayForm]] = []

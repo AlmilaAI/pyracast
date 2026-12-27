@@ -751,6 +751,7 @@
   ["metering_epiassnapshot", "readings", "11", "jsonb", "0", "true", "", "", "", "", "", "x", ""],
   ["metering_epiassnapshot", "source_kind", "4", "character varying(30)", "0", "true", "", "", "", "pg_catalog.default", "", "x", ""],
   ["metering_epiassnapshot", "target_date", "3", "date", "0", "true", "", "", "", "", "", "p", ""],
+  ["metering_marketaccount", "history_paused_until", "10", "timestamp with time zone", "0", "false", "", "", "", "", "", "p", ""],
   ["metering_marketaccount", "id", "1", "bigint", "0", "true", "", "d", "", "", "", "p", ""],
   ["metering_marketaccount", "kind", "2", "character varying(32)", "0", "true", "", "", "", "pg_catalog.default", "", "x", ""],
   ["metering_marketaccount", "last_call", "8", "character varying(20)", "0", "true", "", "", "", "pg_catalog.default", "", "x", ""],

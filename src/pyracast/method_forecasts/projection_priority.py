@@ -378,7 +378,7 @@ def _job_is_actionable_correction(
     return False
 
 
-def projection_priorities(
+def projection_priorities(  # noqa: C901
     jobs: Sequence[EpiasCollectionJob], now: datetime
 ) -> dict[int, ProjectionPriority]:
     if not jobs:

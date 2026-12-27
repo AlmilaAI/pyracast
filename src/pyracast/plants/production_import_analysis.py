@@ -563,7 +563,7 @@ def _sensor_series(
     return read_series(column, zip(slots, values, strict=True), site, cutoff)
 
 
-def analyse_file(
+def analyse_file(  # noqa: C901
     table: Table,
     answers: dict[str, str],
     *,

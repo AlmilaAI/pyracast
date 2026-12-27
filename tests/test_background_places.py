@@ -241,9 +241,10 @@ def test_past_readings_follow_each_other_between_cycles_until_none_is_left(
     assert sent() == [first]
     assert sent() == []
     ends(first)
-    MarketAccount.objects.update(provider_pause_until=now + SECOND)
-    assert sent() == []
-    MarketAccount.objects.update(provider_pause_until=None)
+    for pause in ("provider_pause_until", "history_paused_until"):
+        MarketAccount.objects.update(**{pause: now + SECOND})
+        assert sent() == []
+        MarketAccount.objects.update(**{pause: None})
     last = MeterRequirement.objects.filter(pk=third)
     last.update(background=False)
     assert sent() == []
