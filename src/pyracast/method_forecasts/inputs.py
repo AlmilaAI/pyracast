@@ -22,7 +22,7 @@ from pyracast.hosted_weather.points import (
     rounded_point,
 )
 from pyracast.hosted_weather.selection import admissible_runs, at_point, summaries, summary
-from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
+from pyracast.incidents.capacity_in_service import facts_on_timeline, partial_outages
 from pyracast.incidents.capacity_timeline import CapacityPeriod, capacity_timeline
 from pyracast.incidents.evidence import (
     IncidentEvidence,
@@ -492,17 +492,30 @@ def _left_out(
     )
 
 
+@dataclass(frozen=True)
+class _PlantInService:
+    plant: PlantFacts
+    periods: tuple[CapacityPeriod, ...]
+    rows: tuple[Row, ...]
+    capacity_until: date | None
+
+
 def _plant_in_service(
     site: WeatherSite, outages: Iterable[IncidentEvidence], capacity_until: date = date.max
-) -> PlantFacts:
+) -> _PlantInService:
     if site.measurement_basis is None:
         raise ValueError("Forecast method requires a measurement basis.")
-    rows = begun_by(capacity_rows(site.capacity), capacity_until)
-    facts = dated_facts_in_service(
-        rows, partial_outages(outages), site.plant.timezone, site.measurement_basis
+    rows = capacity_rows(site.capacity)
+    installed = begun_by(rows, capacity_until)
+    timeline = capacity_timeline(installed, partial_outages(outages), site.plant.timezone)
+    plant = replace(
+        site.plant,
+        facts_by_date=facts_on_timeline(timeline, site.measurement_basis),
+        layouts_by_date=dated_layouts(installed),
     )
-    layouts = dated_layouts(rows)
-    return replace(site.plant, facts_by_date=facts, layouts_by_date=layouts)
+    return _PlantInService(
+        plant, timeline.periods, rows, capacity_until if installed != rows else None
+    )
 
 
 def history_refusal(
@@ -598,10 +611,10 @@ def prepare(
         else pinned_incidents(site.facts.plant_id, meter_incident_revision_ids)
     )
     meter_revision_ids = sorted(row.revision_id for row in meter_outages_rows)
-    held_rows = capacity_rows(site.capacity)
-    last_capacity_day = max(days) if capacity_until is None else capacity_until
-    installed = begun_by(held_rows, last_capacity_day)
-    plant = _plant_in_service(site, outages, last_capacity_day)
+    service = _plant_in_service(
+        site, outages, max(days) if capacity_until is None else capacity_until
+    )
+    plant = service.plant
     if snapshot_ids is None and meter_evidence_id_cutoff is None:
         configurations, meter_evidence_id_cutoff = meter_configuration_snapshot(
             site.facts.plant, window.cutoff
@@ -679,12 +692,12 @@ def prepare(
         "stood_hours": _encoded(left_out.stood),
         "incident_revision_ids": revision_ids,
         "facts_sha256": facts_digest(inputs.plant.facts_by_date),
-        "layout_sha256": layout_digest(canonical_layout_rows(held_rows)),
+        "layout_sha256": layout_digest(canonical_layout_rows(service.rows)),
         "measurement_selection_policy": measurement_selection_policy,
         "provider_outcomes": errors,
     }
-    if installed != held_rows:
-        manifest["capacity_until"] = last_capacity_day.isoformat()
+    if service.capacity_until is not None:
+        manifest["capacity_until"] = service.capacity_until.isoformat()
     if left_out.false_zeros:
         manifest["false_zeros"] = [
             {"asked": _encoded((zeros.asked,))[0], "left_out": _encoded(zeros.left_out)}
@@ -712,7 +725,7 @@ def prepare(
         elevations,
         dropped,
         tuple(learnt),
-        capacity_timeline(installed, partial_outages(outages), site.plant.timezone).periods,
+        service.periods,
         centre_runs,
         recorded,
         frozenset(evidence.outage_hours | _starts(rows) - _starts(learnt)),
