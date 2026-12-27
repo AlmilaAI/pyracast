@@ -265,12 +265,16 @@ def _last_mail_line(row: LastMailDay, now: datetime) -> WaitingLine | None:
     return WaitingLine(Task.TELL, since, text, plant=row.plant)
 
 
-def _last_mail_lines(now: datetime) -> list[WaitingLine]:
-    rows = (
+def _last_days() -> list[LastMailDay]:
+    """The last mail days that stand."""
+    return list(
         LastMailDay.objects.filter(active_region("plant__region__"), closed_as="")
         .select_related("plant__region__tenant")
         .order_by("day", "pk")
     )
+
+
+def _last_mail_lines(rows: Sequence[LastMailDay], now: datetime) -> list[WaitingLine]:
     lines = [_last_mail_line(row, now) for row in rows]
     return [line for line in lines if line is not None]
 
@@ -375,16 +379,19 @@ def _offer_lines(offers: Sequence[Offer], now: datetime) -> list[WaitingLine]:
 
 
 def _all_lines(
-    offers: Sequence[Offer], stopped: Sequence[Plant], now: datetime
+    offers: Sequence[Offer],
+    stopped: Sequence[Plant],
+    last_days: Sequence[LastMailDay],
+    now: datetime,
 ) -> list[WaitingLine]:
     restore, holidays = _restore_line(now), _holiday_line(istanbul_day(now))
-    ending = [*_last_mail_lines(now), *(_stopped_line(plant, now) for plant in stopped)]
+    ending = [*_last_mail_lines(last_days, now), *(_stopped_line(plant, now) for plant in stopped)]
     lines = [restore, *ending, *_offer_lines(offers, now), holidays]
     return [line for line in lines if line is not None]
 
 
 def waiting_lines(now: datetime) -> list[WaitingLine]:
-    return _all_lines(_offers(), _stopped_plants(), now)
+    return _all_lines(_offers(), _stopped_plants(), _last_days(), now)
 
 
 def _signed(plant: Plant) -> Callable[[Offer], bool]:
@@ -425,12 +432,33 @@ class Waiting:
     without_an_offer: list[Plant]
     # Their forecasts are off or end tonight.
     stopped: list[Plant]
+    # Of those without an offer, where only we can take the next step: no offer is open and no
+    # last mail day is set.
+    unanswered: list[Plant]
+
+
+def _unanswered(
+    plants: Sequence[Plant],
+    offers: Sequence[Offer],
+    last_days: Sequence[LastMailDay],
+    today: date,
+) -> list[Plant]:
+    named = {row.plant_id for row in last_days}
+    open_ones = [offer for offer in offers if offer.state in UNSETTLED and offer.binds(today)]
+    return [
+        plant
+        for plant in plants
+        if plant.pk not in named and not any(map(_signed(plant), open_ones))
+    ]
 
 
 def waiting(now: datetime) -> Waiting:
-    offers, stopped = _offers(), _stopped_plants()
+    offers, stopped, last_days = _offers(), _stopped_plants(), _last_days()
+    today = istanbul_day(now)
+    without = _without_an_offer(offers, today)
     return Waiting(
-        _all_lines(offers, stopped, now),
-        _without_an_offer(offers, istanbul_day(now)),
+        _all_lines(offers, stopped, last_days, now),
+        without,
         stopped,
+        _unanswered(without, offers, last_days, today),
     )

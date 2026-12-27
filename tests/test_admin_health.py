@@ -117,19 +117,17 @@ def test_each_health_reason_has_its_count_guidance_and_filtered_destination(
     [
         (
             "en",
-            "Market response changed",
-            "EPİAŞ answered in a form or with values this plant cannot use, so its values "
-            "were not updated. Run the market response check on the host and check the "
-            "plant's capacity.",
+            "EPİAŞ data could not be read",
+            "EPİAŞ answered with values that could not be used, so these days are missing. "
+            "Check the plant's capacity.",
             "Review production collection",
         ),
         (
             "tr",
-            "Piyasa yan\u0131t\u0131 değişti",
-            "EPİAŞ bu santralin kullanamad\u0131ğ\u0131 bir biçimde ya da değerlerle "
-            "yan\u0131t verdi; santralin değerleri güncellenmedi. Sunucuda "
-            "piyasa yan\u0131t\u0131 denetimini "
-            "çal\u0131şt\u0131r\u0131n ve santralin kapasitesini kontrol edin.",
+            "EPİAŞ verisi okunamad\u0131",
+            "EPİAŞ kullan\u0131lamayan değerlerle yan\u0131t verdi; "
+            "bu günler eksik. Santralin gücünü "
+            "kontrol edin.",
             "EPİAŞ kay\u0131tlar\u0131n\u0131 aç",
         ),
     ],
@@ -168,9 +166,7 @@ def test_dispatcher_reason_names_affected_phases_and_links_to_their_status() -> 
     assert len(summary.checks) == 1
     check = summary.checks[0]
     assert (check.key, check.count, check.category) == ("dispatch", 2, "action")
-    assert check.help == (
-        "Check the dispatcher process and its last successful run: Notifications, Metering."
-    )
+    assert check.help == "Scheduled work has stopped running: Notifications, Metering."
     assert check.action_url == f"{reverse('admin:workspace_operations')}#dispatch-title"
 
 
@@ -289,18 +285,16 @@ def test_summary_orders_action_then_delay_then_review_in_presentation_order() ->
         (
             "en",
             "Message queues without a worker",
-            "Work waits in these queues and nothing picks it up: method, outages. "
-            "Look at this service on the server: worker.",
+            "Forecast or email work is waiting and nothing picks it up.",
         ),
         (
             "tr",
             "\u0130\u015f\u00e7isi olmayan mesaj kuyruklar\u0131",
-            "\u015eu kuyruklarda i\u015f bekliyor ama alan yok: method, outages. "
-            "Sunucuda \u015fu servise bak\u0131n: worker.",
+            "Tahmin veya e-posta işleri bekliyor, alan yok.",
         ),
     ],
 )
-def test_queues_holding_messages_without_a_consumer_are_named_with_their_review(
+def test_queues_holding_messages_without_a_consumer_raise_one_row(
     language: str, label: str, help_text: str
 ) -> None:
     report = replace(
@@ -324,3 +318,15 @@ def test_queues_holding_messages_without_a_consumer_are_named_with_their_review(
     assert (check.label, check.help) == (label, help_text)
     assert check.action_url == f"{reverse('admin:workspace_operations')}#queues-title"
     assert summary.tone == "attention"
+
+
+def test_a_customers_refused_epias_answer_is_not_told_as_our_own_plants_fault() -> None:
+    report = replace(
+        healthy_report(market_response_changed=1),
+        silent_counts={"open_market_incidents": 1},
+    )
+    with override("en"):
+        [shown] = summarize_health(report).checks
+    assert (shown.key, shown.category) == ("open_market_incidents", "action")
+    assert "nobody outside Pyracast" not in shown.help
+    assert shown.action_url.endswith("?issue=market_response_changed")

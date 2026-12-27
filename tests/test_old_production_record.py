@@ -500,7 +500,8 @@ def test_the_console_names_the_last_record_of_a_mailed_plant_and_raises_no_alarm
     page = console.get(url)
     text = page.content.decode()
     last = date_format(TODAY - 30 * DAY, "j M Y")
-    assert f"{line} {last}. Ask the plant for a new file." in text
+    assert f"{line} {last}." in text
+    assert "ask for a new production file" in text
     assert reverse("admin:workspace_plant", args=(plant.region_id,)) in text
     alarms = page.context["health"].alarms
 

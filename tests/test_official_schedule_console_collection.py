@@ -102,7 +102,7 @@ def test_the_console_counts_and_offers_retry_only_from_the_delivery_day(
     evening_overview = client.get(overview_url).content.decode()
     assert f"Received 0 of 7 days since {first}." in evening_plan
     assert "Plans not received" not in evening_plan
-    assert "Plant schedule (KGÜP)" not in evening_overview
+    assert f"{plan_url}#missed-title" not in evening_overview
     assert retry_missed_official_schedules(operator, plant.pk, now=EVENING) == 0
     assert jobs.values().get() == before
 
@@ -112,12 +112,11 @@ def test_the_console_counts_and_offers_retry_only_from_the_delivery_day(
     assert f"Received 0 of 8 days since {first}." in midnight_plan
     if status == EpiasJobStatus.FAILED:
         assert f"Could not collect the plan: {label}" in midnight_plan
-        assert "Plant schedule (KGÜP)" in midnight_overview
         assert f'href="{plan_url}#missed-title">Try 1 day again' in midnight_overview
         assert "Try 1 day again" in midnight_plan
     else:
         assert "Plans not received" not in midnight_plan
-        assert "Plant schedule (KGÜP)" not in midnight_overview
+        assert f"{plan_url}#missed-title" not in midnight_overview
 
 
 def test_a_held_delivery_day_needs_mapping_review_instead_of_retry(
@@ -826,7 +825,7 @@ def test_withheld_days_settle_without_alarms_show_received_and_allow_recheck(
     member.force_login(system.member)
     assert member.get(url).status_code == 302
     client, _ = verified_admin()
-    assert "Plant schedule (KGÜP)" not in client.get(reverse("admin:index")).content.decode()
+    assert f"{url}#" not in client.get(reverse("admin:index")).content.decode()
     day = TODAY.isoformat()
     for language, notice, label in (
         ("en", "1 saved day has no usable total", "Saved days without a usable total"),

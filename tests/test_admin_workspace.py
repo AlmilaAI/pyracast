@@ -815,13 +815,9 @@ def test_the_console_shows_an_action_of_a_later_version_by_its_own_name(
     earlier = models.TextChoices("AuditAction", "REGION_RESUBMITTED")
     monkeypatch.setattr("pyracast.platform_admin.read_models.AuditAction", earlier)
 
-    for url in (
-        reverse("admin:index"),
-        reverse("admin:workspace_plant", args=(system.region.pk,)),
-    ):
-        page = client.get(url)
-        assert page.status_code == 200
-        assert "region_created" in page.content.decode()
+    page = client.get(reverse("admin:workspace_plant", args=(system.region.pk,)))
+    assert page.status_code == 200
+    assert "region_created" in page.content.decode()
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])

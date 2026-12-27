@@ -222,7 +222,7 @@ def test_the_overview_begins_with_what_waits(
     overview = reverse("admin:index")
     offer = accepted(firm, ends_on=date(2027, 2, 28))
     listed = text(console.get(overview, headers=TURKISH))
-    assert listed.index("Bugün elinizi bekleyenler") < listed.index("Hizmet sağlığı")  # noqa: RUF001 -- Turkish copy.
+    assert listed.index("Sizi bekleyenler") < listed.index("Sorunlar")
     assert "Veritabanı 24 Aralık 2026 06:05 anına döndü." in listed  # noqa: RUF001 -- Turkish copy.
     assert f'href="{reverse("admin:workspace_emails")}">Veritabanı' in listed  # noqa: RUF001 -- Turkish copy.
     assert f'href="{url("offer_answer", offer)}">Kabul edildi: teyidi gönderin' in listed
@@ -244,5 +244,5 @@ def test_the_overview_lists_plants_that_get_our_forecast_without_an_offer(
     address = "filer@plan.example"
     ReminderRecipient.objects.create(schedule=schedule, address=address, key=address)
     listed = text(console.get(reverse("admin:index"), headers=TURKISH))
-    assert "Tahminimizi alan, geçerli teklifi olmayan santraller" in listed
-    assert f'href="{reverse("admin:workspace_plant", args=(region.pk,))}">Örnek GES</a>' in listed
+    offer_page = reverse("admin:workspace_plant_last_mail", args=(region.pk,))
+    assert f'href="{offer_page}">Örnek GES: deneme verin ya da sona erdirin</a>' in listed

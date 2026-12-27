@@ -34,6 +34,7 @@ from pyracast.metering.collection_models import (
     MeterIncident,
     MeterPeriod,
     MeterRequirement,
+    MeterSubscription,
 )
 from pyracast.metering.market_calendar import completed_months
 from pyracast.metering.market_controls import CONTROL_REASON_MAX_LENGTH, RECHECK_WAIT
@@ -65,6 +66,17 @@ def _overdue_months() -> QuerySet[MeterPeriod]:
         )
         .distinct()
         .order_by("period_start")
+    )
+
+
+def _subscribed(path: str) -> Prefetch[str, QuerySet[MeterSubscription], str]:
+    """The active plants of a feed, whose names head it."""
+    return Prefetch(
+        f"{path}metersubscription_set",
+        queryset=MeterSubscription.objects.filter(active=True)
+        .select_related("plant")
+        .order_by("plant__name", "pk"),
+        to_attr="subscribed",
     )
 
 
@@ -103,7 +115,8 @@ def _context(operator_id: int) -> dict[str, Any]:
     )
     incidents = (
         open_meter_incidents()
-        .select_related("collection", "period", "causal_transmission")
+        .select_related("collection", "period")
+        .prefetch_related(_subscribed("collection__"))
         .annotate(
             busy=Exists(busy),
             message=Case(
@@ -144,7 +157,8 @@ def _context(operator_id: int) -> dict[str, Any]:
     )
     return {
         "feeds": feeds.prefetch_related(
-            Prefetch("meterperiod_set", queryset=_overdue_months(), to_attr="overdue_months")
+            Prefetch("meterperiod_set", queryset=_overdue_months(), to_attr="overdue_months"),
+            _subscribed(""),
         ),
         "incidents": incidents,
         "reason_limit": CONTROL_REASON_MAX_LENGTH,

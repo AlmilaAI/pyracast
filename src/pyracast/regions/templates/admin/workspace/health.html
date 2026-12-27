@@ -10,8 +10,9 @@
             <strong>{{ check.label }}</strong>
             {% if health_summary.tone != "review" and check.category == "review" %}<span class="badge badge--review">{% translate "For review" %}</span>{% endif %}
           </span>
-          <span class="health-check-count">{{ check.count }}</span>
+          {% if not check.plants %}<span class="health-check-count">{{ check.count }}</span>{% endif %}
         </div>
+        {% if check.plants %}<p class="health-check-plants">{% for plant in check.plants %}<a class="text-link" href="{{ plant.url }}">{{ plant.name }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}{% if check.more_plants %} {% blocktranslate count count=check.more_plants %}and {{ count }} more plant{% plural %}and {{ count }} more plants{% endblocktranslate %}{% endif %}</p>{% endif %}
         {% if check.category == "review" and check.recent %}<p class="row-meta">{% translate "Scheduled in the last 24 hours" %}</p>{% endif %}
         <p class="row-meta">{{ check.help }}</p>
         <a class="text-link" href="{{ check.action_url }}">{{ check.action_label }}<span class="visually-hidden"> · {{ check.label }}</span></a>

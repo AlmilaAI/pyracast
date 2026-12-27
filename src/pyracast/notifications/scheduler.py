@@ -47,7 +47,7 @@ def enqueue_due(now: datetime) -> list[int]:
     if now.tzinfo is None:
         raise ValidationError("An aware timestamp is required.")
     cutoff = restored_cutoff()
-    schedules = list(_running_schedules(now).exclude(pk__in=_deferrals.active(now)))
+    schedules = list(running_schedules(now).exclude(pk__in=_deferrals.active(now)))
     batches = isolate(
         schedules,
         partial(_enqueue_schedule, now=now, cutoff=cutoff),
@@ -63,7 +63,7 @@ def enqueue_due(now: datetime) -> list[int]:
     ]
 
 
-def _running_schedules(now: datetime) -> QuerySet[ReminderSchedule]:
+def running_schedules(now: datetime) -> QuerySet[ReminderSchedule]:
     return (
         ReminderSchedule.objects.filter(
             active_region("region__"),
@@ -102,7 +102,7 @@ def regions_missing_regular_mail(now: datetime) -> list[int]:
     recent = NotificationDelivery.objects.filter(
         schedule_id=OuterRef("pk"), gate="", scheduled_for__gte=now - timedelta(days=2)
     )
-    schedules = _running_schedules(now).annotate(
+    schedules = running_schedules(now).annotate(
         planned=ArraySubquery(recent.values("scheduled_for"))
     )
     return [

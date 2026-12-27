@@ -16,7 +16,12 @@ from django.utils import timezone
 
 from pyracast.accounts.authorization import WorkspaceAccess, authorize
 from pyracast.epias import TIMEZONE
-from pyracast.metering.collection_models import RESPONSE_FAULTS, MeterRequirement, MeterSubscription
+from pyracast.metering.collection_models import (
+    RESPONSE_FAULTS,
+    MeterIncident,
+    MeterRequirement,
+    MeterSubscription,
+)
 from pyracast.metering.market_calendar import (
     GIVEN_DAY_HOURS,
     SILENT_METER_DAYS,
@@ -135,7 +140,8 @@ def connection_reading_days(connection: EpiasConnection, now: datetime) -> set[d
     return days
 
 
-def regions_with_changed_market_responses(since: datetime) -> QuerySet[EpiasCollectionJob, int]:
+def _unread_meter_jobs(since: datetime) -> QuerySet[EpiasCollectionJob]:
+    """A plant's own meter readings that got an answer nobody could use, not read since."""
     period_end = Coalesce("period_end_day", "target_date")
     later_success = EpiasCollectionJob.objects.annotate(period_end=period_end).filter(
         status=EpiasJobStatus.SUCCEEDED,
@@ -145,7 +151,7 @@ def regions_with_changed_market_responses(since: datetime) -> QuerySet[EpiasColl
         period_end=OuterRef("period_end"),
         attempt_ended_at__gt=OuterRef("attempt_ended_at"),
     )
-    meters = (
+    return (
         eligible_meter_jobs()
         .annotate(period_end=period_end)
         .filter(
@@ -154,15 +160,42 @@ def regions_with_changed_market_responses(since: datetime) -> QuerySet[EpiasColl
             attempt_ended_at__gte=since,
         )
         .exclude(Exists(later_success))
-        .values_list("plant__region_id", flat=True)
     )
-    affected = MeterSubscription.objects.filter(
+
+
+def _response_fault_plants() -> QuerySet[MeterSubscription]:
+    """The plants of shared feeds whose open incident is an unusable answer."""
+    return MeterSubscription.objects.filter(
         active=True,
         connection__enabled=True,
         collection__meterincident__resolved_at__isnull=True,
         collection__meterincident__fault_kind__in=RESPONSE_FAULTS,
-    ).values_list("plant__region_id", flat=True)
-    return meters.union(affected)
+    )
+
+
+def regions_with_changed_market_responses(since: datetime) -> QuerySet[EpiasCollectionJob, int]:
+    meters = _unread_meter_jobs(since).values_list("plant__region_id", flat=True)
+    return meters.union(_response_fault_plants().values_list("plant__region_id", flat=True))
+
+
+def unread_market_days(plant_id: int, since: datetime) -> list[tuple[date, date]]:
+    """The periods whose answer could not be used, of the plant's own readings since `since`
+    and of its shared feeds' open incidents."""
+    own = _unread_meter_jobs(since).filter(plant_id=plant_id)
+    # One filter call, so that every condition holds for the same subscription and incident.
+    shared = MeterIncident.objects.filter(
+        resolved_at=None,
+        fault_kind__in=RESPONSE_FAULTS,
+        period__isnull=False,
+        collection__metersubscription__plant_id=plant_id,
+        collection__metersubscription__active=True,
+        collection__metersubscription__connection__enabled=True,
+    )
+    days = {
+        (first, last or first) for first, last in own.values_list("target_date", "period_end_day")
+    }
+    days.update(shared.values_list("period__period_start", "period__period_end"))
+    return sorted(days)
 
 
 def _first_awaited_day(now: datetime) -> date:

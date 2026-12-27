@@ -171,7 +171,6 @@ def test_a_queue_the_broker_has_not_declared_is_named_while_the_other_queues_sho
     content = page.content.decode()
     checks = page.context["health_summary"].checks
     assert [(check.key, check.count) for check in checks] == [("missing_queues", 1)]
-    assert "outages" in checks[0].help
     assert text(language, "Missing message queues") in content
     assert text(language, "Not declared") in content
     assert [
@@ -526,7 +525,7 @@ def test_the_health_panel_names_the_steps_waiting_and_the_plant_list_links_each_
 
     (item,) = [
         check
-        for check in client.get("/admin/").context["health_summary"].checks
+        for check in client.get("/admin/operations/").context["health_summary"].checks
         if check.key == "steps_waiting_for_platform_admin"
     ]
     page = client.get(listed_url)

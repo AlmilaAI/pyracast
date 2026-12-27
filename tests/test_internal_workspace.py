@@ -217,7 +217,6 @@ def test_internal_totals_and_alarms_stay_apart_from_the_ordinary_ones(
     a = weather.plant()
     weather.plant("Other")
     designate(weather.admin, a.region.tenant_id)
-    assert overview_context()["internal_counts"]["approved"] == 1
     pending_slot(a, REFERENCE)
     health = delivery_health(REFERENCE + timedelta(hours=1))
     assert health.counts["overdue_method_jobs"] == 0
@@ -245,7 +244,6 @@ def test_internal_location_changes_are_counted_apart_from_the_ordinary_queue(
     assert [change["name"] for change in overview["location_change_plants"]] == [
         ordinary.region.name
     ]
-    assert ("Location changes", 1) in overview["internal_totals"]
 
 
 def test_internal_workspace_designation_and_turns_leave_ordinary_workspace_and_replay_unchanged(
