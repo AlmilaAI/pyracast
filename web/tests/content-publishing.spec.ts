@@ -296,7 +296,7 @@ test("a second article serves live with list, feed, sitemap, noindex guard and r
                 .find((b) =>
                     b.includes("https://pyracast.app/tr/rehber/</loc>"),
                 ),
-        ).toContain("<lastmod>2026-12-26</lastmod>");
+        ).toContain("<lastmod>2026-12-27</lastmod>");
 
         const missing = await fetch(`${origin}/tr/rehber/yok-boyle-yazi/`);
         expect(missing.status).toBe(404);
@@ -352,6 +352,15 @@ test("expired rule renders marked notice, and a newer review reaches the guide, 
     writeFileSync(
         path.join(v1, "TR", "tr", "sure-dolmus.md"),
         `---\ntitle: "Eski oran {rule:demo.expiredRate}"\ndescription: "Süresi dolmuş kural testi {rule:demo.expiredRate}."\nmarket: TR\nlanguage: tr\npublished: "2026-11-01"\nupdated: "2026-11-01"\nchecked: "2026-11-01"\nsources:\n  - deviationDecision\nexamples:\n  hour: {kind: kupst, plant: storage, plan: 10, actual: 8, ptf: 600, smf: 400}\n---\n\nBu kural {rule:demo.expiredRate} olarak uygulanıyordu.\n\n## Örnek bölüm {% #ornek role="exercise" %}\n\nBu bölümde hesaplayıcı olmadan başlık görünmelidir.\n\n{% chart name="plan.window" /%}\n\n{% chart name="kupst.hour" /%}\n\n{% source rule="demo.expiredRate" /%}\n`,
+    );
+    // Its dated example could not be published with a rule that ends before it.
+    const dated = path.join(v1, "TR", "tr", "enerji-dengesizligi.md");
+    writeFileSync(
+        dated,
+        readFileSync(dated, "utf8").replace(
+            /^.*\{example:.*$/m,
+            "Enerji dengesizliği saat saat hesaplanır.",
+        ),
     );
     const built = writeContentBundle(v1, "2026-11-15");
     expect(built.bundle).not.toBeNull();
@@ -506,5 +515,39 @@ sources: [consolidatedDuy]
             );
         }
         expect(await html("/sitemap.xml")).toContain("/tr/rehber/kgup/");
+    });
+});
+
+test("an old calculator article leaves no empty box without scripts", async ({
+    browser,
+}) => {
+    const root = makeTempReleaseRoot({
+        "kupst-nedir": `---
+title: "KÜPST hesaplama"
+description: "Güneş santralinin teslim saati için uygulanacak piyasa adımları."
+market: TR
+language: tr
+published: "2026-12-26"
+updated: "2026-12-26"
+checked: "2026-12-26"
+sources: [consolidatedDuy]
+---
+
+Üretim planını bildirin.
+
+## Saatinizi hesaplayın {% #hesapla role="exercise" %}
+
+{% calc kind="kupst" title="Saatinizi hesaplayın" plant="licensed" plan=10 actual=8 ptf=600 smf=400 /%}
+`,
+    });
+    await withLiveServer(root, async (origin) => {
+        const context = await browser.newContext({ javaScriptEnabled: false });
+        const page = await context.newPage();
+        await page.goto(origin + "/tr/hesapla/kupst/");
+        await expect(page.locator("#gunluk-hesap")).toHaveCSS(
+            "display",
+            "none",
+        );
+        await context.close();
     });
 });

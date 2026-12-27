@@ -181,7 +181,7 @@ test("every rule has a version that has not ended, and its versions follow each 
                 ...(also ?? []).map((entry) => entry.source),
             ]) {
                 expect(cited.url, id).toMatch(
-                    /^https:\/\/www\.(?:resmigazete\.gov\.tr\/eskiler|epias\.com\.tr)\//,
+                    /^https:\/\/www\.(?:resmigazete\.gov\.tr\/eskiler|mevzuat\.gov\.tr\/File|epias\.com\.tr)\//,
                 );
                 expect(cited.readOn <= today, id).toBe(true);
             }

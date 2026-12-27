@@ -1,5 +1,6 @@
 import { findImpact } from "./find-impact";
 import { parseRuleData } from "./rules-schema";
+import { collectQuarantineNotices } from "./quality";
 import assert from "node:assert/strict";
 import {
     cpSync,
@@ -730,4 +731,48 @@ await test("the rule register rejects a clock outside the local day or between m
             value,
         );
     }
+});
+
+await test("the calculator, chart and note tags of published guides still compile", () => {
+    const compiled = compileArticle(
+        "TR/tr/kupst-nedir.md",
+        "kupst-nedir",
+        `---
+title: "KÜPST hesaplama"
+description: "Güneş santralinin teslim saati için uygulanacak piyasa adımları."
+market: TR
+language: tr
+published: "2026-12-25"
+updated: "2026-12-25"
+checked: "2026-12-25"
+sources: [consolidatedDuy]
+---
+
+{% calc kind="kupst" title="Saatinizi hesaplayın" plant="licensed" plan=10 actual=8 ptf=600 smf=400 /%}
+
+{% chart name="imbalance.hour" /%}
+
+{% note text="Oranlar değişmiyor." /%}
+`,
+        ruleData,
+        checkDay,
+    );
+    assert.deepEqual(compiled.issues, []);
+    assert.ok(compiled.article);
+    assert.deepEqual(
+        compiled.article.answer.map(({ tag }) => tag),
+        ["calc", "chart", "note"],
+    );
+    const reviewed = structuredClone(ruleData);
+    reviewed.rules["kupst.priceFloor"]![0].underReview = {
+        since: checkDay,
+        gazetteUrl: "https://example.test/yayin",
+    };
+    const [notice] = collectQuarantineNotices({
+        schemaVersion: 2,
+        version: "test",
+        articles: [compiled.article],
+        ruleData: reviewed,
+    });
+    assert.match(notice?.suggestion ?? "", /\/tr\/hesapla\/kupst\//);
 });
