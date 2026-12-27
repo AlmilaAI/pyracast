@@ -56,8 +56,8 @@ review plants and workspaces, change settings and read records.
   (revision-checked and logged). Internal work uses spare capacity and appears apart from ordinary alarms.
 - Forecast emails on an ordinary workspace's page turns on the daily email of ticked plants
   (`src/pyracast/platform_admin/firm_mail.py`), each saved as on its settings page.
-- Approval speaks of weather only when it would refuse or delay it; location review shows initial calls
-  and extra earlier weather at the requested point. An internal plant buys none. Settings retries [earlier history](weather-extensions.md).
+- Location review shows a move's weather calls; an internal plant buys none.
+  Settings retries [earlier history](weather-extensions.md).
 - Workspace, account, incident and point actions write admin history. Settings
   takes verified terms, opening balances or exposure estimates and resolves incidents with dated
   evidence; stale forms never clear new refusals. Plant changes leave [audit events](audit-trail.md).
