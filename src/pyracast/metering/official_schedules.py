@@ -35,6 +35,7 @@ from pyracast.epias import (
     EpiasClient,
     EpiasError,
     EpiasScheduleUnit,
+    NotListedError,
     OfficialKgupDay,
     kgup_day_bounds,
 )
@@ -422,13 +423,6 @@ def _trusted_meter_revisions() -> QuerySet[EpiasConnectionRevision]:
     )
 
 
-class UnitsNotListedError(EpiasError):
-    """The day's organization lists name other units, but none of the plant's."""
-
-    def __init__(self) -> None:
-        super().__init__("epias_schedule_discovery_unmatched", retryable=False)
-
-
 def _pms_identity(
     provider: EpiasClient | OfficialPublications,
     plant_eic: str,
@@ -479,7 +473,7 @@ def _discover_units(
             matches[key] = (organization_id, unit)
     if matches.keys() != identities:
         if any_listed and not matches:
-            raise UnitsNotListedError
+            raise NotListedError
         raise EpiasError("epias_schedule_discovery_unmatched", retryable=False)
     return {
         OfficialScheduleUnitInput(organization_id, identifier, eic): unit

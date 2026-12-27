@@ -94,6 +94,15 @@ class EpiasError(Exception):
         self.pages: tuple[EpiasPageEvidence, ...] = ()
 
 
+class NotListedError(EpiasError):
+    """The market's list for the day is filled but names neither the plant nor its units."""
+
+    def __init__(self, *, call: EpiasCall | None = None) -> None:
+        super().__init__(
+            "epias_schedule_discovery_unmatched", retryable=False, call=call, received=bool(call)
+        )
+
+
 RESPONSE_CHANGED_CODES = frozenset(
     {
         "epias_response_changed",
@@ -325,6 +334,8 @@ class EpiasPmsPlant:
 
 def matching_pms_plant(plants: tuple[EpiasPmsPlant, ...], plant_eic: str) -> int:
     matches = [plant.id for plant in plants if plant.eic == plant_eic]
+    if plants and not matches:
+        raise NotListedError(call=EpiasCall.PLANT_LIST)
     if not matches:
         raise EpiasError(
             "epias_schedule_discovery_unmatched",
