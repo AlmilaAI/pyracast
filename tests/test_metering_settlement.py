@@ -169,6 +169,7 @@ def test_a_throttled_settlement_page_pauses_the_account_before_another_request(
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
         client = EpiasClient(transport, username=USERNAME, password=PASSWORD)
+        client._whole_months = throttled_page == 1
         monkeypatch.setattr("pyracast.metering.acquisition.get_epias_client", lambda: client)
         assert not run_admitted_epias_job(job.pk, now=NOW)
         deadline = NOW + timedelta(seconds=75)

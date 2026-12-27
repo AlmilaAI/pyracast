@@ -1648,7 +1648,8 @@ def test_the_installer_runs_in_a_transient_unit_that_the_job_only_follows() -> N
         "'$WEB_IMAGE' '$GATEWAY_IMAGE' '$POSTGRES_IMAGE' '$RABBITMQ_IMAGE'\""
     ) in transfer
     assert (
-        "if [ -d '$stage' ]; then sudo python3 '$stage/bundle/deploy/release_unit.py' follow "
+        "if [ -f '$stage/bundle/deploy/release_unit.py' ]; "
+        "then sudo python3 '$stage/bundle/deploy/release_unit.py' follow "
         "'$stage'; else echo 'The release stage is gone.'; exit 75; fi"
     ) in transfer
     assert re.search(r"while \(\( status == 255 && attempt < \d+ \)\)", transfer)
@@ -1678,11 +1679,7 @@ if arguments[:3] == ["secrets", "versions", "access"]:
     Path(arguments[-1].removeprefix("--out-file=")).write_text("{}", encoding="utf-8")
     raise SystemExit(0)
 command = next((a.removeprefix("--command=") for a in arguments if a.startswith("--command=")), "")
-if arguments[:2] == ["compute", "scp"]:
-    kind = "scp"
-elif "install -d" in command:
-    kind = "stage"
-elif "release_unit.py' start" in command:
+if "release_unit.py' start" in command:
     kind = "start"
 elif "release_unit.py' follow" in command:
     kind = "follow"
@@ -1692,9 +1689,26 @@ script = json.loads((state / "script.json").read_text(encoding="utf-8"))
 answers = script.setdefault(kind, [])
 answer = answers.pop(0) if answers else 0
 (state / "script.json").write_text(json.dumps(script), encoding="utf-8")
+host = state / "host"
+if kind == "start":
+    sent = sys.stdin.buffer.read()
+    if answer in ("host", "damaged", "cut"):
+        host.mkdir()
+        command = command.replace("/run/", f"{host}/")
+        sent = sent if answer == "host" else sent[: int(os.environ["FAKE_RECEIVED"])]
+        ran = subprocess.run(["bash", "-c", command], input=sent, check=False)
+        raise SystemExit(255 if answer == "cut" else ran.returncode)
 if answer == "gone":
     raise SystemExit(subprocess.run(["bash", "-c", command], check=False).returncode)
 raise SystemExit(answer)
+"""
+
+HOST_UNIT = """
+import sys
+from pathlib import Path
+
+stage = Path(next(argument for argument in sys.argv[1:] if "pyracast-release-" in argument))
+print("The host starts", stage.name, "with", sorted(path.name for path in stage.iterdir()))
 """
 
 
@@ -1731,15 +1745,23 @@ class Transfer:
         ]
 
 
-def run_transfer(tmp_path: Path, answers: dict[str, list[object]], automatic: str) -> Transfer:
+def run_transfer(
+    tmp_path: Path, answers: dict[str, list[object]], automatic: str, received: int = 0
+) -> Transfer:
     fakes = tmp_path / "bin"
     fakes.mkdir()
     gcloud = fakes / "gcloud"
     gcloud.write_text(f"#!{sys.executable}\n{FAKE_GCLOUD}", encoding="utf-8")
     (fakes / "git").write_text(
-        '#!/bin/sh\nfor a in "$@"; do case $a in --output=*) : >"${a#--output=}";; esac; done\n',
+        '#!/bin/sh\nfor a in "$@"; do case $a in --output=*) '
+        f"cp '{tmp_path}/bundle.tar.gz' \"${{a#--output=}}\";; esac; done\n",
         encoding="utf-8",
     )
+    (fakes / "sudo").write_text('#!/bin/sh\nexec "$@"\n', encoding="utf-8")
+    unit = tmp_path / "release_unit.py"
+    unit.write_text(HOST_UNIT, encoding="utf-8")
+    with tarfile.open(tmp_path / "bundle.tar.gz", "w:gz") as bundle:
+        bundle.add(unit, "deploy/release_unit.py")
     (fakes / "sleep").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     for fake in fakes.iterdir():
         fake.chmod(0o755)
@@ -1759,6 +1781,7 @@ def run_transfer(tmp_path: Path, answers: dict[str, list[object]], automatic: st
         "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}",
         "TMPDIR": str(tmp_path / "tmp"),
         "FAKE_STATE": str(state),
+        "FAKE_RECEIVED": str(received),
         "RELEASE_SHA": RELEASED_SHA,
         "GITHUB_OUTPUT": str(state / "output"),
         "GITHUB_STEP_SUMMARY": str(state / "summary"),
@@ -1871,16 +1894,47 @@ def test_a_lost_stage_after_a_lost_connection_tries_the_release_once_more(
     assert transfer.cleaned_stages() == [f"{RUN_STAGE}-1", f"{RUN_STAGE}-2"]
 
 
-@pytest.mark.parametrize("failed", ["stage", "scp"])
-@pytest.mark.parametrize("status", [1, release_record.OVERTAKEN, release_unit.RETRY_RELEASE])
-def test_a_failed_transfer_starts_no_release_and_fails_the_job(
-    tmp_path: Path, failed: str, status: int
+def test_one_connection_carries_both_files_and_starts_the_release(tmp_path: Path) -> None:
+    transfer = run_transfer(tmp_path, {"start": ["host"]}, "true")
+
+    assert transfer.result.returncode == 0
+    assert (
+        f"The host starts {Path(RUN_STAGE).name}-1 with "
+        "['bundle', 'migration.json', 'release.tar.gz']"
+    ) in transfer.result.stdout
+    assert [call[:2] for call in transfer.calls] == [
+        ["secrets", "versions"],
+        ["compute", "ssh"],
+        ["compute", "ssh"],
+    ]
+
+
+# Bytes of the stream: none, up to the end of migration.json, into the bundle.
+CUT_STREAMS = pytest.mark.parametrize("received", [0, 1024, 1600])
+
+
+@CUT_STREAMS
+def test_an_upload_the_host_cannot_unpack_starts_nothing_and_fails_the_job(
+    tmp_path: Path, received: int
 ) -> None:
-    transfer = run_transfer(tmp_path, {failed: [status]}, "true")
+    transfer = run_transfer(tmp_path, {"start": ["damaged"]}, "true", received)
 
     assert transfer.result.returncode == 1
-    assert transfer.started_stages() == []
-    assert transfer.cleaned_stages() == [f"{RUN_STAGE}-1"]
+    assert "The host starts" not in transfer.result.stdout
+    assert transfer.started_stages() == transfer.cleaned_stages() == [f"{RUN_STAGE}-1"]
+
+
+@CUT_STREAMS
+def test_an_upload_cut_by_a_lost_connection_starts_nothing_and_is_tried_once_more(
+    tmp_path: Path, received: int
+) -> None:
+    transfer = run_transfer(tmp_path, {"start": ["cut", 0], "follow": ["gone"]}, "true", received)
+
+    assert transfer.result.returncode == 0
+    assert "The host starts" not in transfer.result.stdout
+    assert "The release stage is gone." in transfer.result.stdout
+    assert transfer.started_stages() == [f"{RUN_STAGE}-1", f"{RUN_STAGE}-2"]
+    assert transfer.cleaned_stages() == [f"{RUN_STAGE}-1", f"{RUN_STAGE}-2"]
 
 
 def test_only_the_first_attempt_of_an_automatic_release_installs_as_automatic() -> None:

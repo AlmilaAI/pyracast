@@ -109,7 +109,7 @@ class FixtureMeter:
         return self.fetch(plant, day)
 
     def fetch_settlement(
-        self, plant: EpiasPlant, day: date, end: date, *, deadline: float
+        self, plant: EpiasPlant, day: date, end: date, *, deadline: float, whole: bool = False
     ) -> EpiasDay:
         from pyracast.epias import SendEvent, _before
 

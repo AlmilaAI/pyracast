@@ -275,7 +275,7 @@ def configure_official_schedule(
     units: Sequence[OfficialScheduleUnitInput],
     measurement_basis: MeasurementBasis | None = None,
     client: EpiasClient | None = None,
-    deadline: float | None = None,
+    seconds: float | None = None,
 ) -> OfficialScheduleMapping:
     require_platform_admin(actor)
     plant = schedule_plants().select_related("region").get(pk=plant_id)
@@ -304,6 +304,7 @@ def configure_official_schedule(
             "console",
             may_be_empty=UNIT_LISTS,
         )
+        deadline = None if seconds is None else monotonic() + seconds
         confirmed = _verify_units(provider, units, starts_on, deadline)
         _verify_manual_plant_catalogue(provider, checked_code, units, starts_on, deadline)
     ordered = tuple(sorted(units))

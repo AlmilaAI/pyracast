@@ -267,7 +267,7 @@ class _FailingMeter:
         raise self.error
 
     def fetch_settlement(
-        self, plant: EpiasPlant, day: date, end: date, *, deadline: float
+        self, plant: EpiasPlant, day: date, end: date, *, deadline: float, whole: bool = False
     ) -> EpiasDay:
         _before(deadline, send=SendEvent(EpiasCall.SETTLEMENT_INJECTION, 1))
         raise self.error
