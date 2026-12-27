@@ -21,7 +21,7 @@ class MarketPriceFeed(models.Model):
     available_at = models.DateTimeField()
     # Empty while the last read failed.
     answered_at = models.DateTimeField(null=True)
-    # First day of the previous month re-read once settlement made it final.
+    # First day of the newest month read after its final settlement; only system marginal has one.
     settled_month = models.DateField(null=True)
     created_at = models.DateTimeField(default=timezone.now)
 

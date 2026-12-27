@@ -83,9 +83,9 @@
 
 ## Market prices
 - Day-ahead (`interim-mcp` is never read) and paired SMF/direction share 09:00–20:00 collection
-  (`src/pyracast/metering/market_prices.py`); corrections add rows. Missing day-ahead leads; daily
-  SMF/direction stores complete days only, follows held plans, and re-reads last month once from
-  the 16th.
+  (`src/pyracast/metering/market_prices.py`); corrections add rows. Missing day-ahead leads;
+  SMF/direction stores complete days, follows held plans and re-reads each held month once,
+  from the 16th of the next.
 
 ## Checks
 - Platform admins run read-only checks that yield to due work.

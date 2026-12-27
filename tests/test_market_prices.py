@@ -1148,7 +1148,7 @@ def test_smf_re_reads_the_whole_previous_month_once_on_or_after_the_16th(
     while market.visit(moment):
         moment += timedelta(minutes=1)
     smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
-    assert smf_feed.settled_month is None
+    assert smf_feed.settled_month == date(2026, 9, 1)
     assert (date(2026, 10, 1), date(2026, 10, 31)) not in market.marginal_asked
 
     # On the 16th, settlement revisions arrive for October and are read once.
@@ -1229,13 +1229,72 @@ def test_an_incomplete_settlement_re_read_does_not_mark_the_month_done(
         moment += timedelta(minutes=1)
 
     smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
-    assert smf_feed.settled_month is None
+    assert smf_feed.settled_month == date(2026, 9, 1)
     assert market.visit(moment + timedelta(minutes=30)) is None
 
     market.direction_edit = lambda rows: None
     assert market.visit(moment + timedelta(minutes=61)) is True
     smf_feed.refresh_from_db()
     assert smf_feed.settled_month == date(2026, 10, 1)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_month_left_unsettled_at_the_month_end_is_read_again_and_alarms_until_then(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = connected(monkeypatch)
+    monkeypatch.setattr(period_store, "store", None)
+    monkeypatch.setattr(official_schedules, "get_epias_client", JobProvider)
+    _plan_snapshot(system, plant, date(2026, 10, 1))
+    corrected = date(2026, 10, 20)
+    market = Market(published_through=date(2027, 1, 1))
+
+    def run_day(day: date) -> None:
+        market.balancing_through = day - timedelta(days=1)
+        moment = at("14:02", day)
+        while market.visit(moment) is not None:
+            moment += timedelta(minutes=1)
+
+    def without_the_corrected_day(rows: list[dict[str, object]]) -> None:
+        rows[:] = [row for row in rows if not str(row["date"]).startswith("2026-10-20T23")]
+
+    run_day(date(2026, 11, 15))
+    market.marginal_prices[corrected, 4] = 3111.5
+    market.direction_edit = without_the_corrected_day
+    run_day(date(2026, 11, 16))
+    assert missing_prices(at("15:00", date(2026, 11, 16))) == 0
+    run_day(date(2026, 11, 17))
+    assert smf_values(corrected)[4] == Decimal("2804.25")
+    assert missing_prices(at("15:00", date(2026, 11, 17))) == 1
+
+    market.direction_edit = lambda rows: None
+    run_day(date(2026, 12, 1))
+    assert smf_values(corrected)[4] == Decimal("3111.5")
+    assert missing_prices(at("15:00", date(2026, 12, 1))) == 0
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_day_ahead_due_after_the_smf_answer_takes_the_turn_before_the_direction() -> None:
+    market = Market(published_through=TOMORROW, balancing_through=YESTERDAY)
+    before_final = at("14:01")
+    watch_market_prices(before_final)
+    day_ahead = MarketPriceFeed.objects.get(series=PriceSeries.DAY_AHEAD)
+    MarketPriceFeed.objects.filter(pk=day_ahead.pk).update(available_at=at("14:02"))
+
+    def day_ahead_falls_due(_rows: list[dict[str, object]]) -> None:
+        MarketPriceFeed.objects.filter(pk=day_ahead.pk).update(available_at=before_final)
+
+    market.marginal_edit = day_ahead_falls_due
+    assert market.visit(before_final) is False
+    assert market.direction_asked == []
+    assert not MarketPrice.objects.filter(series=PriceSeries.SYSTEM_MARGINAL).exists()
+
+    market.marginal_edit = lambda rows: None
+    assert market.visit(at("14:02")) is True
+    assert len(values(TOMORROW)) == 24
+    market.visit_all(at("14:07"))
+    assert len(direction_values(YESTERDAY)) == 24
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1252,5 +1311,5 @@ def test_the_16th_does_not_re_read_an_unheld_previous_month() -> None:
 
     assert market.marginal_asked == [(date(2026, 11, 14), date(2026, 11, 15))]
     smf_feed = MarketPriceFeed.objects.get(series=PriceSeries.SYSTEM_MARGINAL)
-    assert smf_feed.settled_month is None
+    assert smf_feed.settled_month == date(2026, 10, 1)
     assert missing_prices(at("15:00", nov_16)) == 0

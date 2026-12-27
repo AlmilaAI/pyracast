@@ -54,6 +54,10 @@ def completed_months(today: date, count: int) -> tuple[tuple[date, date], ...]:
     return tuple(_completed_month(today, offset) for offset in range(1, count + 1))
 
 
+def newest_settled_month(today: date) -> date:
+    return _completed_month(today, 1 if today.day >= BALANCING_SETTLEMENT_DAY else 2)[0]
+
+
 def newest_priced_day(now: datetime, final_from: time = PRICES_FINAL) -> date:
     local = now.astimezone(TIMEZONE)
     return local.date() + timedelta(days=local.time() >= final_from)

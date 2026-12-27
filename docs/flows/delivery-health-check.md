@@ -63,6 +63,6 @@ One report in `src/pyracast/orchestration/delivery_health.py` feeds the watchdog
   before the night ends, behind all reads of yesterday; the others go on the next night.
   Answers of days before yesterday wait for these reads and the morning's forecasts: `overdue_metering`
   counts them when the account stands still, or both are done and nobody takes them.
-- `missing_market_prices` alarms from 15:00 when reads fail or stop: for day-ahead prices when only
-  tomorrow is missing, from the first read after 15:45; for system marginal price for yesterday from
-  15:00 (earlier in the day, the day before yesterday).
+- `missing_market_prices` alarms from 15:00 when reads fail or stop: when only tomorrow's day-ahead prices
+  are missing, from the first read after 15:45; for yesterday's system marginal price from 15:00, and for
+  last month's not read again since its settlement from the 17th.
