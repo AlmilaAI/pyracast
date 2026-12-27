@@ -13,7 +13,6 @@ import tomllib
 from collections import Counter, deque
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
-from textwrap import dedent
 from typing import Any
 
 import pytest
@@ -96,7 +95,7 @@ def assert_step_dependencies(job: dict[str, Any], expected: dict[str, tuple[str,
 def test_one_ci_result_job_judges_every_job_of_its_own_run() -> None:
     jobs = ci_jobs()
     result = jobs["ci_result"]
-    checkout, wait, retry, check, tested, record = result["steps"]
+    checkout, wait, retry, check = result["steps"]
 
     assert result["name"] == release_authorization.REQUIRED_CI_JOB
     assert set(result["needs"]) == RELEASE_TESTED_JOBS | {PROOF_JOB, "sonar"}
@@ -111,24 +110,6 @@ def test_one_ci_result_job_judges_every_job_of_its_own_run() -> None:
         "PULL_REQUEST_DRAFT": DRAFT_FLAG,
         "SONAR_ENABLED": "${{ vars.SONAR_ENABLED }}",
     }
-    # Both run only after the verdict passed: no `if` of theirs outlives a failed step.
-    assert tested["if"] == "github.event_name == 'pull_request'"
-    assert record["if"] == f"steps.{tested['id']}.outputs.tree != ''"
-    assert tested["run"] == dedent(
-        """\
-        git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree.txt"
-        echo "tree=$(cat "$RUNNER_TEMP/tested-tree.txt")" >> "$GITHUB_OUTPUT"
-        """
-    )
-    assert record["with"] == {
-        "name": f"{release_authorization.TREE_MARKER_PREFIX}${{{{ steps.tested.outputs.tree }}}}",
-        "path": "${{ runner.temp }}/tested-tree.txt",
-        "if-no-files-found": "error",
-        "overwrite": True,
-        "retention-days": 1,
-    }
-    assert record["with"]["retention-days"] * 24 > release_authorization.PULL_REQUEST_PROOF_HOURS
-    assert "continue-on-error" not in record
 
 
 def test_the_ci_result_runs_on_every_outcome() -> None:
@@ -167,10 +148,10 @@ def ci_result_rule_problems(job: dict[str, Any]) -> list[str]:
     if job.get("if") != RESULT_CONDITION:
         problems.append("result job skipped on some outcomes")
     steps: list[dict[str, Any]] = job.get("steps", [])
-    if len(steps) != 6:
+    if len(steps) != 4:
         problems.append("result job has unexpected checkout or verdict steps")
         return problems
-    first, wait, retry, check = steps[:4]
+    first, wait, retry, check = steps
     if not str(first.get("uses", "")).startswith("actions/checkout@") or first.get("with") != {
         "persist-credentials": False
     }:
@@ -623,7 +604,7 @@ def test_each_suite_closes_its_own_coverage() -> None:
     jobs = ci_jobs()
     assert "--combine-shards" in commands(jobs["python_coverage"])
     assert "npm run test:coverage-combine" in commands(jobs["web_coverage"])
-    assert set(jobs["sonar"]["needs"]) == {PROOF_JOB, "web_coverage"}
+    assert needed_jobs(jobs["sonar"]) == ["web_coverage"]
     assert jobs["audit"]["runs-on"] == "ubuntu-slim"
     assert {
         name: jobs[name]["timeout-minutes"]
@@ -1052,14 +1033,11 @@ def test_the_deployment_record_names_the_released_commit_and_how_its_deployment_
 def test_each_job_runs_only_after_the_decision_before_it() -> None:
     jobs = release_jobs()
 
-    assert list(jobs) == ["authorize", "deploy", "cleanup"]
+    assert list(jobs) == ["authorize", "deploy"]
     assert jobs["deploy"]["needs"] == "authorize"
     assert jobs["deploy"]["if"] == (
         "needs.authorize.outputs.authorized == 'true' && needs.authorize.outputs.release != 'false'"
     )
-    assert jobs["cleanup"]["needs"] == ["authorize", "deploy"]
-    assert jobs["cleanup"]["if"] == "needs.deploy.outputs.installed == 'true'"
-    assert jobs["deploy"]["outputs"] == {"installed": "${{ steps.transfer.outputs.installed }}"}
     for name in (
         "Find the commit of the newest production deployment when it succeeded",
         "Classify the changes since the deployed commit",
@@ -1067,32 +1045,11 @@ def test_each_job_runs_only_after_the_decision_before_it() -> None:
         assert step(jobs["authorize"], name)["if"] == "steps.decision.outputs.authorized == 'true'"
 
 
-def test_the_cleanup_removes_every_image_build_of_the_authorizing_run_up_to_the_released_one() -> (
-    None
-):
-    cleanup = release_jobs()["cleanup"]
-    (remove,) = cleanup["steps"]
-    script = " ".join(remove["with"]["script"].split())
+def test_the_images_of_a_run_outlive_every_landing_that_may_reuse_it() -> None:
+    retained = job_step(ci_jobs()["images"], "retain")["with"]["retention-days"]
 
-    assert cleanup["permissions"] == {"actions": "write"}
-    assert remove["env"] == {
-        "RELEASE_SHA": "${{ needs.authorize.outputs.sha }}",
-        "CI_RUN_ID": "${{ needs.authorize.outputs.ci_run_id }}",
-        "CI_RUN_ATTEMPT": "${{ needs.authorize.outputs.ci_run_attempt }}",
-    }
-    assert "outputs.artifact_id" not in str(cleanup)
-    assert "context.payload" not in script
-    assert (
-        "github.paginate(github.rest.actions.listWorkflowRunArtifacts, "
-        "{ ...context.repo, run_id: Number(runId), per_page: 100, })"
-    ) in script
-    assert "new RegExp(`^release-images-${sha}-([1-9][0-9]*)$`)" in script
-    assert "Number(match[1]) <= Number(released) && !artifact.expired" in script
-    assert "first.attempt - second.attempt || first.id - second.id" in script
-    assert script.endswith(
-        "for (const { id } of builds) { await github.rest.actions.deleteArtifact"
-        "({ ...context.repo, artifact_id: id }); }"
-    )
+    assert retained * 24 > release_authorization.PULL_REQUEST_PROOF_HOURS
+    assert "deleteArtifact" not in release_text()
 
 
 SCAN = "Scan every image; block every high or critical vulnerability"
@@ -1146,7 +1103,7 @@ def test_the_release_deploys_what_ci_scanned_and_verifies_it_before_any_cloud_cr
     deploy = release_jobs()["deploy"]
 
     assert "scan-images.sh" not in release_text()
-    assert "image_checks" in ci_result.PROVEN_JOBS & ci_result.QUEUE_JOBS
+    assert "image_checks" in ci_result.PROVEN_JOBS
     assert (
         first_download(deploy)
         < step_index(deploy, "deploy/ci_images.py verify")
@@ -1176,15 +1133,8 @@ def test_a_contained_release_skips_every_later_step_of_the_deploy_job_and_ends_g
     names = [candidate.get("name") for candidate in steps]
     before, transfer = names.index(DECIDE_BEFORE_DOWNLOAD), names.index(TRANSFER)
     recorded = names.index(RECORD_END)
-    explained = (
-        "failure() && steps.download.outcome == 'failure' && "
-        "steps.before.outputs.deployments == 'unknown'"
-    )
 
-    assert {candidate["if"] for candidate in steps[before + 1 : transfer + 1]} == {
-        NEEDED,
-        explained,
-    }
+    assert {candidate["if"] for candidate in steps[before + 1 : transfer + 1]} == {NEEDED}
     assert [candidate["if"] for candidate in steps[transfer + 1 : recorded]] == [
         ATTEMPTED,
         INSTALLED,
@@ -1231,31 +1181,12 @@ def test_a_release_that_took_its_turn_never_gives_way_to_one_that_begins_to_wait
     assert len(decisions) == 1
 
 
-def test_a_failed_download_after_an_unreadable_deployment_lookup_says_so_and_fails() -> None:
-    deploy = release_jobs()["deploy"]
-    download = deploy["steps"][first_download(deploy)]
-    explain = step(deploy, "Explain a failed download while the deployments are unknown")
-
-    assert download["id"] == "download"
-    assert "continue-on-error" not in download
-    assert explain["if"] == (
-        "failure() && steps.download.outcome == 'failure' && "
-        "steps.before.outputs.deployments == 'unknown'"
-    )
-    assert "could not be read" in explain["run"]
-    assert deploy["steps"].index(explain) == deploy["steps"].index(download) + 1
-
-
 def test_an_operator_dispatch_looks_up_no_release_and_fails_at_a_failed_download() -> None:
     deploy = release_jobs()["deploy"]
 
     assert deploy["env"]["RELEASE_LOOKUP"] == f"${{{{ {AUTOMATIC} }}}}"
     assert step(deploy, FIND_BEFORE_DOWNLOAD)["if"] == AUTOMATIC
     assert "continue-on-error" not in deploy["steps"][first_download(deploy)]
-    assert (
-        "steps.before.outputs.deployments == 'unknown'"
-        in step(deploy, "Explain a failed download while the deployments are unknown")["if"]
-    )
 
 
 IMAGE_CHECKS = {
@@ -1286,7 +1217,7 @@ def test_each_image_check_runs_once_on_the_five_images_the_run_bound() -> None:
     }
     assert load["run"].splitlines() == [
         "uv run --no-project --python 3.15.2 python deploy/ci_images.py verify "
-        '"$RUNNER_TEMP/release-images" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$IMAGES_ATTEMPT"',
+        '"$RUNNER_TEMP/release-images" "$TESTED_TREE" "$GITHUB_RUN_ID" "$IMAGES_ATTEMPT"',
         'bash deploy/oci-images.sh load "$RUNNER_TEMP/release-images"',
         *SUPPORT_IMAGE_IDENTITIES,
         *HANDED_TO_SMOKE,
@@ -1349,7 +1280,7 @@ def test_ci_builds_each_release_image_once_into_the_archive_the_release_reads() 
     )
     assert build["provenance"] == "mode=max"
     assert build["sbom"].startswith("generator=docker/buildkit-syft-scanner:stable-1@sha256:")
-    assert build["labels"] == "org.opencontainers.image.revision=${{ github.sha }}"
+    assert build["labels"] == "org.opencontainers.image.revision=${{ env.TESTED_TREE }}"
     assert handed["with"] == {
         "name": "production-image-${{ matrix.image }}",
         "path": "${{ runner.temp }}/image/",
@@ -1438,7 +1369,7 @@ def test_one_job_binds_the_five_archives_to_its_run_and_retains_them_for_the_rel
         '> "$RUNNER_TEMP/release-images/$image.digest"',
         "done",
         "uv run --no-project --python 3.15.2 python deploy/ci_images.py prepare "
-        '"$RUNNER_TEMP/release-images" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"',
+        '"$RUNNER_TEMP/release-images" "$TESTED_TREE" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"',
         'echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"',
     ]
     assert images["outputs"] == {
@@ -1446,7 +1377,7 @@ def test_one_job_binds_the_five_archives_to_its_run_and_retains_them_for_the_rel
         "attempt": "${{ steps.bind.outputs.attempt }}",
     }
     assert retain["with"] == {
-        "name": "release-images-${{ github.sha }}-${{ github.run_attempt }}",
+        "name": "release-images-${{ env.TESTED_TREE }}-${{ github.run_attempt }}",
         "path": "${{ runner.temp }}/release-images/",
         "compression-level": 0,
         "if-no-files-found": "error",
@@ -2485,10 +2416,9 @@ def test_every_slim_job_fits_the_slim_runner_and_its_python() -> None:
 
 SHIPPED_BUILD_SUITE = "Run the mocked browser suite against the production web build"
 SHIPPED_BUILD_SHARD_COMMAND = "npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }}"
-SHIPPED_WEB_CONDITION = (
-    "${{ !cancelled() && (github.event_name == 'merge_group' || "
-    "(needs.merge_proof.outputs.proven != 'true' && github.ref == 'refs/heads/main' && "
-    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) }}"
+UNPROVEN = (
+    "${{ !cancelled() && !github.event.pull_request.draft && "
+    "needs.merge_proof.outputs.proven != 'true' }}"
 )
 PASS_ON_RETRY = {"PLAYWRIGHT_ACCEPT_PASS_ON_RETRY": "1"}
 BUILD_SELECTORS = ("NEXT_DIST_DIR", "PLAYWRIGHT_COVERAGE")
@@ -2551,7 +2481,7 @@ def shipped_build_suite_problems(document: dict[str, Any]) -> list[str]:
         problems.append("another suite environment")
     if "continue-on-error" in suite or "continue-on-error" in job:
         problems.append("failure ignored")
-    if job.get("if") != SHIPPED_WEB_CONDITION:
+    if job.get("if") != UNPROVEN:
         problems.append("job condition")
     if not builds or builds[0] > index:
         problems.append("suite before the ordinary build")
@@ -2572,7 +2502,7 @@ def shipped_build_suite_problems(document: dict[str, Any]) -> list[str]:
     return problems
 
 
-def test_the_mocked_browser_suite_runs_against_the_shipped_web_build_in_releasable_runs() -> None:
+def test_the_mocked_browser_suite_runs_against_the_shipped_web_build_in_every_full_run() -> None:
     document = workflow("ci.yml")
     traces = job_step(shipped_job(document), "traces")
     config = (ROOT / "web" / "playwright.config.ts").read_text(encoding="utf-8")
@@ -3016,22 +2946,10 @@ DEPENDENT_CONDITIONS = AFTER_IMAGES | {
 
 
 PROOF_EVENTS = "${{ github.event_name == 'merge_group' || github.event_name == 'push' }}"
-UNPROVEN = (
-    "${{ !cancelled() && !github.event.pull_request.draft && "
-    "needs.merge_proof.outputs.proven != 'true' }}"
-)
-IMAGE_BUILD_CONDITION = (
-    "${{ !cancelled() && !github.event.pull_request.draft && "
-    "(github.event_name == 'merge_group' || needs.merge_proof.outputs.proven != 'true') }}"
-)
-PROOF_CONDITIONS = dict.fromkeys(PROVEN_JOB_IDS, UNPROVEN) | {
-    "image_build": IMAGE_BUILD_CONDITION,
-    "shipped_web": SHIPPED_WEB_CONDITION,
-}
+PROOF_CONDITIONS = dict.fromkeys(PROVEN_JOB_IDS, UNPROVEN)
 SONAR_CONDITION = (
     "vars.SONAR_ENABLED == 'true' && !cancelled() && "
     "(needs.web_coverage.result == 'success' || "
-    "(github.event_name != 'push' && needs.merge_proof.outputs.proven == 'true') || "
     "(github.event_name == 'pull_request' && needs.web_coverage.outputs.web-coverage != '')) && "
     "github.actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || "
     "github.event.pull_request.head.repo.full_name == github.repository)"
@@ -3063,7 +2981,7 @@ def test_sonar_labels_coverage_measured_while_tests_failed(
     assert labelling["env"] == {
         "WEB_FAILED_TESTS": "${{ needs.web_coverage.outputs.failed-tests }}"
     }
-    assert labelling["if"] == "needs.merge_proof.outputs.proven != 'true'"
+    assert "if" not in labelling
     assert labelling["shell"] == "python"
     assert "${{" not in labelling["run"]
     summary = tmp_path / "summary.md"
@@ -3087,7 +3005,7 @@ COLLECT_PROOF = "Collect the merge queue run that tested this commit"
 PROOF_COLLECTOR = ".github/scripts/merge_proof_facts.cjs"
 RUN_FACTS = ".github/scripts/run_facts.cjs"
 PROOF_READS = {"contents": "read", "actions": "read", "pull-requests": "read"}
-PROOF_OUTPUTS = ("proven", "run", "web-coverage")
+PROOF_OUTPUTS = ("proven", "run")
 
 
 def proof_rule_problems(document: dict[str, Any]) -> list[str]:
@@ -3144,7 +3062,7 @@ def test_a_push_skips_every_job_its_merge_queue_run_passed_on_the_same_commit() 
     assert proof_rule_problems(document) == []
     assert PROVEN_JOB_IDS | PROVEN_DEPENDENTS.keys() == ci_result.PROVEN_JOBS
     assert RELEASE_TESTED_JOBS == ci_result.PROVEN_JOBS
-    assert set(needed_jobs(jobs["sonar"])) == {PROOF_JOB, "web_coverage"}
+    assert needed_jobs(jobs["sonar"]) == ["web_coverage"]
 
 
 def test_a_run_records_the_pull_request_run_it_reuses_after_its_decision() -> None:
@@ -3160,25 +3078,64 @@ def test_a_run_records_the_pull_request_run_it_reuses_after_its_decision() -> No
     assert record["with"]["retention-days"] * 24 >= release_authorization.PROOF_HOURS
 
 
-def test_a_group_skips_only_what_its_pull_request_run_passed() -> None:
-    document = workflow("ci.yml")
-    jobs = document["jobs"]
-    added = {"image_build", "images", "image_checks", "shipped_web"}
-    reused = ci_result.reused_jobs("merge_group")
+EVENT_CONDITION = re.compile(
+    r"github\.(event_name|ref|base_ref|head_ref|event\.(?!pull_request\.draft))"
+)
 
-    assert reused == RELEASE_TESTED_JOBS - added
-    assert ci_result.reused_jobs("push") == reused | added
-    # Release reads every part of a job the proof skipped under one name.
-    names = {
-        str(jobs[identifier]["name"]).replace(
-            "(part ${{ matrix.part }})", release_authorization.SKIPPED_PART
-        )
-        for identifier in reused
-    }
-    assert names == release_authorization.REUSED_JOBS
-    assert jobs["shipped_web"]["name"] == release_authorization.SHIPPED_WEB_SKIPPED
-    for identifier in ("image_build", "shipped_web"):
-        assert "(github.event_name == 'merge_group' ||" in jobs[identifier]["if"], identifier
+
+def event_conditions(document: dict[str, Any]) -> list[str]:
+    return [
+        f"{identifier}: {owner.get('name')}"
+        for identifier in sorted(ci_result.PROVEN_JOBS)
+        for owner in (document["jobs"][identifier], *document["jobs"][identifier]["steps"])
+        if EVENT_CONDITION.search(str(owner.get("if", "")))
+    ]
+
+
+def test_a_full_run_of_the_queue_does_what_a_pull_request_run_does() -> None:
+    document = workflow("ci.yml")
+    assert event_conditions(document) == []
+
+    document["jobs"]["shipped_web"]["if"] = "${{ github.event_name == 'merge_group' }}"
+    document["jobs"]["image_checks"]["steps"][-1]["if"] = "github.ref == 'refs/heads/main'"
+    assert event_conditions(document) == [
+        f"image_checks: {BROKER_ROUND_TRIP}",
+        "shipped_web: Shipped web tests (part ${{ matrix.part }})",
+    ]
+
+
+NAME_TREE = [
+    "tree=$(git rev-parse --verify 'HEAD^{tree}')",
+    'echo "TESTED_TREE=$tree" >> "$GITHUB_ENV"',
+]
+
+
+def test_images_are_named_by_the_tree_of_the_checkout_that_builds_and_checks_them() -> None:
+    for identifier in ("image_build", "images", "image_checks"):
+        checkout, name_tree = ci_jobs()[identifier]["steps"][:2]
+
+        assert checkout["uses"].startswith("actions/checkout@")
+        assert "ref" not in checkout["with"]
+        assert name_tree["run"].splitlines() == NAME_TREE
+
+    verify = step(
+        release_jobs()["deploy"],
+        "Verify source, run and immutable archive contents before cloud authentication",
+    )
+    assert verify["run"].splitlines() == [
+        'tree=$(git rev-parse --verify "$RELEASE_SHA^{tree}")',
+        "uv run --no-project --python 3.15.2 python deploy/ci_images.py verify "
+        '"$RUNNER_TEMP/release-images" "$tree" "$CI_RUN_ID" "$CI_RUN_ATTEMPT"',
+    ]
+
+
+def test_no_workflow_looks_for_an_artifact_by_name_across_the_repository() -> None:
+    sources = [*WORKFLOWS.glob("*.yml"), *(ROOT / ".github/scripts").glob("*.cjs")]
+
+    for path in sources:
+        source = path.read_text(encoding="utf-8")
+        assert "listArtifactsForRepo" not in source, path.name
+        assert not re.search(r"actions/artifacts\b", source), path.name
 
 
 PROOF_BROKEN_SHAPES: list[tuple[str, Callable[[dict[str, Any]], object], str]] = [
@@ -3780,7 +3737,7 @@ def ci_dependency_problems(jobs: dict[str, dict[str, Any]]) -> set[str]:
         "merge_proof": set(),
         **{key: {PROOF_JOB} for key in PROVEN_JOB_IDS},
         **{job: {producer} for job, producer in PROVEN_DEPENDENTS.items()},
-        "sonar": {PROOF_JOB, "web_coverage"},
+        "sonar": {"web_coverage"},
         "ci_result": RELEASE_TESTED_JOBS | {PROOF_JOB, "sonar"},
     }
     return {

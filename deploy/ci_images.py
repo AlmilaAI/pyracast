@@ -133,7 +133,7 @@ def _check_attestations(
         raise ValueError("Missing provenance or SBOM attestation")
 
 
-def inspect_archive(path: Path, sha: str | None, expected_digest: str) -> dict[str, str]:
+def inspect_archive(path: Path, tree: str | None, expected_digest: str) -> dict[str, str]:
     with path.open("rb") as archive_stream:
         archive_sha256 = hashlib.file_digest(archive_stream, "sha256").hexdigest()
     with tarfile.open(path, "r:") as archive:
@@ -164,7 +164,7 @@ def inspect_archive(path: Path, sha: str | None, expected_digest: str) -> dict[s
         config_descriptor = _object(image["config"])
         config = _json(archive, _blob(archive, config_descriptor))
         labels = _object(_object(config.get("config")).get("Labels"))
-        if sha is not None and labels.get("org.opencontainers.image.revision") != sha:
+        if tree is not None and labels.get("org.opencontainers.image.revision") != tree:
             raise ValueError("Runtime revision mismatch")
         if config.get("os") != "linux" or config.get("architecture") != "amd64":
             raise ValueError("Runtime configuration platform mismatch")
@@ -176,30 +176,36 @@ def inspect_archive(path: Path, sha: str | None, expected_digest: str) -> dict[s
     }
 
 
-def record(directory: Path, sha: str, run_id: int, run_attempt: int) -> dict[str, object]:
-    if not re.fullmatch(r"[0-9a-f]{40}", sha) or run_id < 1 or run_attempt < 1:
+def record(directory: Path, tree: str, run_id: int, run_attempt: int) -> dict[str, object]:
+    if not re.fullmatch(r"[0-9a-f]{40}", tree) or run_id < 1 or run_attempt < 1:
         raise ValueError("Invalid CI identity")
-    # Production's support images carry the commit that built them: their digest alone names them.
+    # Production's support images carry the tree that built them: their digest alone names them.
     images = {
         name: inspect_archive(
             directory / f"{name}.oci.tar",
-            None if name in SUPPORT_IMAGES else sha,
+            None if name in SUPPORT_IMAGES else tree,
             (directory / f"{name}.digest").read_text().strip(),
         )
         for name in IMAGES
     }
-    return {"format": 1, "sha": sha, "run_id": run_id, "run_attempt": run_attempt, "images": images}
+    return {
+        "format": 2,
+        "tree": tree,
+        "run_id": run_id,
+        "run_attempt": run_attempt,
+        "images": images,
+    }
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("prepare", "verify"))
     parser.add_argument("directory", type=Path)
-    parser.add_argument("sha")
+    parser.add_argument("tree")
     parser.add_argument("run_id", type=int)
     parser.add_argument("run_attempt", type=int)
     args = parser.parse_args()
-    actual = record(args.directory, args.sha, args.run_id, args.run_attempt)
+    actual = record(args.directory, args.tree, args.run_id, args.run_attempt)
     manifest = args.directory / "images.json"
     if args.command == "prepare":
         manifest.write_text(json.dumps(actual, indent=2, sort_keys=True) + "\n", encoding="utf-8")
