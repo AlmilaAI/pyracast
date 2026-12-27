@@ -96,10 +96,18 @@ test("automatic forecast and comparison reads omit source and time parameters", 
     expect(
         new Set(forecastReads.map((query) => query.get("resolution_minutes"))),
     ).toEqual(new Set([null]));
+    expect(
+        urls
+            .filter((url) => url.pathname.endsWith("/performance/"))
+            .map((url) => url.search),
+    ).toEqual(["?start_date=2026-11-09&end_date=2026-11-09"]);
+    const beforeComparison = urls.length;
     await page.goto(comparisonPath);
     await expect(page.getByRole("table").first()).toBeVisible();
     expect(
-        urls.find((url) => url.pathname.endsWith("/performance/"))?.search,
+        urls
+            .slice(beforeComparison)
+            .find((url) => url.pathname.endsWith("/performance/"))?.search,
     ).toBe("");
     const range = page.waitForRequest(
         (request) =>
