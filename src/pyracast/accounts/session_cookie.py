@@ -11,6 +11,8 @@ from django.core.exceptions import ImproperlyConfigured, ObjectNotUpdated
 from django.db import DatabaseError
 from django.http import HttpRequest, HttpResponse
 
+from pyracast.accounts.session_lock import release_session
+
 
 class SessionStore(db.SessionStore):
     # Whether the key the request carried named a stored session when it was read.
@@ -47,6 +49,14 @@ def persist(request: HttpRequest) -> None:
         if isinstance(failure, DatabaseError) and not isinstance(failure, ObjectNotUpdated):
             raise failure from failure.__cause__
         raise SessionInterrupted("Another session of the account ended this one.") from None
+
+
+def finish_with_session(request: HttpRequest) -> None:
+    # Stores what the middleware changed, such as the activity stamp, and lets the session's other
+    # requests run. The rest of the request must not change the session.
+    persist(request)
+    request.session.modified = False
+    release_session()
 
 
 def _ended(cookie: cookies.Morsel[str]) -> bool:

@@ -67,7 +67,8 @@ New code calls these things as below, never by a second word; stored names stay.
   ([gate](flows/platform-console.md)). A change to the sign-in itself needs a separate, newer confirmation
   (windows in `src/pyracast/settings.py`).
 - Requests of one session run one at a time under a PostgreSQL advisory lock, which needs a direct
-  connection per request: connection pooling is refused.
+  connection per request: connection pooling is refused. A read that takes seconds stores the session and
+  releases the lock once access is checked (`finish_with_session`).
 - Sign-in rate limits live in a PostgreSQL cache on an autocommit connection, so a rollback cannot reset
   them; API throttles count per process in memory and are no security control.
 - Stored secrets are encrypted under keys derived from the application key (`src/pyracast/encryption.py`):
