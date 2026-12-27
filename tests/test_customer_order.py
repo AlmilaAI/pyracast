@@ -299,7 +299,7 @@ def test_waiting_morning_work_is_not_announced_again_while_its_messages_wait(
     broker.close()
 
 
-def test_past_plans_wait_for_readings_and_a_customers_plans_lead_silent_ones(
+def test_a_customers_past_plan_leads_and_does_not_wait_for_a_silent_plants_readings(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     silent_system, silent_plant = make_plant(monkeypatch, label="silent")
@@ -338,10 +338,17 @@ def test_past_plans_wait_for_readings_and_a_customers_plans_lead_silent_ones(
         available_at=NOW,
     )
 
+    # Nobody sees the plant of this reading: only the silent plant's plan waits for it.
+    ahead = leading(NOW)
+    assert ahead
+    assert (ahead.kind, ahead.work_id) == (PLAN, customer_plan.pk)
+    customers = OfficialScheduleJob.objects.filter(pk=customer_plan.pk)
+    customers.update(available_at=NOW + MINUTE)
     assert leading(NOW) is None
     reading_first = leading(NOW, background_meter_id=reading.pk)
     assert reading_first
     assert reading_first.work_id == reading.pk
+    customers.update(available_at=NOW)
     MeterRequirement.objects.filter(pk=reading.pk).update(available_at=NOW + MINUTE)
     plan = leading(NOW)
     assert plan
