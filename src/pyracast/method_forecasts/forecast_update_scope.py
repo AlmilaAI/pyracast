@@ -8,8 +8,21 @@ from datetime import UTC, date, datetime, timedelta
 from typing import cast
 from zoneinfo import ZoneInfo
 
-from django.db.models import BooleanField, Case, F, OuterRef, Q, QuerySet, Subquery, Value, When
+from django.db.models import (
+    BooleanField,
+    Case,
+    F,
+    Max,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
 
+from pyracast.epias import TIMEZONE as EPIAS_TIMEZONE
+from pyracast.forecast_method.levels import METER_LAG_DAYS
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
 from pyracast.incidents.capacity_timeline import CapacityTimeline, capacity_timeline
 from pyracast.incidents.evidence import (
@@ -22,6 +35,7 @@ from pyracast.incidents.evidence import (
 from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentRevision
 from pyracast.json_transforms import KT
 from pyracast.local_time import local_day_bounds
+from pyracast.metering.models import EpiasSnapshot
 from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import (
     Row,
@@ -38,6 +52,7 @@ from pyracast.plants.models import (
     ForecastUpdateState,
     ForecastUpdateStatus,
     IssueVersionReason,
+    MeasurementBasis,
     MethodIssue,
     MethodIssueOrigin,
     MethodIssueRefusal,
@@ -45,8 +60,10 @@ from pyracast.plants.models import (
     MethodIssueVersion,
     Plant,
     PlantCapacity,
+    ProductionObservation,
     plant_is_update_eligible,
 )
+from pyracast.provider_readings import decode_provider_hour
 from pyracast.stored_data import DamagedStoredDataError
 
 from .assemble import canonical_json, slot_day
@@ -465,6 +482,18 @@ def _overlaps(row: IncidentEvidence, start: datetime, end: datetime) -> bool:
     return row.starts_at < end and (row.ends_at is None or row.ends_at > start)
 
 
+def _parsed_meter_cutoff(reference_at: datetime, inputs: Mapping[str, object]) -> datetime:
+    raw_known = inputs.get("meter_known_by")
+    if isinstance(raw_known, str):
+        try:
+            known = datetime.fromisoformat(raw_known)
+            if known.utcoffset() is not None:
+                return known
+        except ValueError:
+            pass
+    return reference_at
+
+
 def recorded_meter_window_end(
     reference_at: datetime,
     inputs: Mapping[str, object],
@@ -472,10 +501,88 @@ def recorded_meter_window_end(
     zone: str,
 ) -> datetime:
     max_meter_end, _ = local_day_bounds(min(target_days), zone)
+    lag_meter_end, _ = local_day_bounds(max(target_days) - timedelta(days=METER_LAG_DAYS - 1), zone)
     slot_start, slot_end = local_day_bounds(slot_day(reference_at, zone), zone)
     raw_known = inputs.get("meter_known_by")
     window_end = slot_start if isinstance(raw_known, str) else slot_end
-    return min(max_meter_end, window_end)
+    cutoff = _parsed_meter_cutoff(reference_at, inputs)
+    return min(max_meter_end, lag_meter_end, window_end, cutoff)
+
+
+def _latest_slot_day_meter_end(
+    plant_id: int,
+    measurement_basis: str,
+    slot_start: datetime,
+    bound: datetime,
+    cutoff: datetime,
+    snapshot_ids: Sequence[int] | None,
+) -> datetime | None:
+    """Latest end of any reading on the slot day that the call could have read before `cutoff`."""
+    latest: datetime | None = ProductionObservation.objects.filter(
+        plant_id=plant_id,
+        measurement_basis=measurement_basis,
+        is_reverted=False,
+        created_at__lte=cutoff,
+        ends_at__gt=slot_start,
+        ends_at__lte=bound,
+    ).aggregate(latest=Max("ends_at"))["latest"]
+    if measurement_basis == MeasurementBasis.NET_EXPORT and snapshot_ids:
+        first_market_day = slot_start.astimezone(EPIAS_TIMEZONE).date()
+        for target_date, readings in EpiasSnapshot.objects.filter(
+            pk__in=snapshot_ids,
+            target_date__gte=first_market_day,
+            available_at__lte=cutoff,
+            collected_at__lte=cutoff,
+        ).values_list("target_date", "readings"):
+            for value in readings:
+                hour = decode_provider_hour(value, target_date, EPIAS_TIMEZONE)
+                if hour is None:
+                    continue
+                if (
+                    hour.end > slot_start
+                    and hour.end <= bound
+                    and hour.end <= cutoff
+                    and (latest is None or hour.end > latest)
+                ):
+                    latest = hour.end
+    return latest
+
+
+def effective_meter_window_end(
+    plant_id: int,
+    measurement_basis: str,
+    reference_at: datetime,
+    inputs: Mapping[str, object],
+    target_days: tuple[date, ...],
+    zone: str,
+    *,
+    snapshot_ids: Sequence[int] | None = None,
+    slot_day_cache: dict[tuple[datetime, datetime, datetime, tuple[int, ...]], datetime]
+    | None = None,
+) -> datetime:
+    """Tightest immutable bound on meter hours that this call can actually read and learn from.
+
+    Every forecast model masks meter days past ``D - METER_LAG_DAYS``, and the meter reader never
+    loads intervals ending after the call's cutoff. When a morning ahead call still spans part of
+    its own slot day (for ``D + 2``), check whether any pinned reading exists on that day before
+    the cutoff; if none does, stops starting on the slot day cannot change any figure.
+    """
+    bound = recorded_meter_window_end(reference_at, inputs, target_days, zone)
+    slot_start, _ = local_day_bounds(slot_day(reference_at, zone), zone)
+    if bound <= slot_start:
+        return bound
+    cutoff = _parsed_meter_cutoff(reference_at, inputs)
+    pins = tuple(sorted(snapshot_ids)) if snapshot_ids else ()
+    cache_key = (slot_start, bound, cutoff, pins)
+    if slot_day_cache is not None and cache_key in slot_day_cache:
+        return slot_day_cache[cache_key]
+    latest = _latest_slot_day_meter_end(
+        plant_id, measurement_basis, slot_start, bound, cutoff, pins
+    )
+    resolved = slot_start if latest is None else min(bound, latest)
+    if slot_day_cache is not None:
+        slot_day_cache[cache_key] = resolved
+    return resolved
 
 
 def day_fingerprint(
@@ -1060,14 +1167,23 @@ def _evaluate_call(
     revision_cache: dict[int, IncidentEvidence],
     revisions_by_incident: Mapping[int, Sequence[IncidentRevision]],
     revisions_by_pk: Mapping[int, IncidentRevision],
+    slot_day_cache: dict[tuple[datetime, datetime, datetime, tuple[int, ...]], datetime],
 ) -> tuple[DueCall | None, RefusedCall | None, str | None]:
     rep = call_issues[0]
     try:
         validated_calls = _validate_call_evidence(call_issues)
         target_days = _recorded_target_days(call_issues)
         rep_call = validated_calls[0]
-        max_meter_end, _ = local_day_bounds(min(target_days), zone)
-        effective_meter_end = min(max_meter_end, rep_call.window.end)
+        effective_meter_end = effective_meter_window_end(
+            plant.pk,
+            measurement_basis,
+            rep.reference_at,
+            rep.inputs,
+            target_days,
+            zone,
+            snapshot_ids=rep_call.snapshot_ids,
+            slot_day_cache=slot_day_cache,
+        )
     except _MALFORMED_EVIDENCE_ERRORS as exc:
         logger.warning(
             "forecast_update_malformed_evidence plant_id=%s call_scope=%s slot_at=%s error_type=%s",
@@ -1519,6 +1635,7 @@ def assess_plant_calls(  # noqa: C901
     revision_cache: dict[int, IncidentEvidence] = {
         row.revision_id: row for row in current_incidents
     }
+    slot_day_cache: dict[tuple[datetime, datetime, datetime, tuple[int, ...]], datetime] = {}
 
     unassessable: set[CallKey] = set()
     due: list[DueCall] = []
@@ -1550,6 +1667,7 @@ def assess_plant_calls(  # noqa: C901
                 revision_cache=revision_cache,
                 revisions_by_incident=all_revisions,
                 revisions_by_pk=revisions_by_pk,
+                slot_day_cache=slot_day_cache,
             )
         except ValueError, OverflowError:
             unassessable.add(key)
