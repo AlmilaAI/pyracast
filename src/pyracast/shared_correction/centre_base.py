@@ -11,6 +11,7 @@ import numpy as np
 
 from pyracast.forecast_method import chain
 from pyracast.forecast_method.contract import (
+    BoolArray,
     ChainMatrices,
     FloatArray,
     HourlyWeather,
@@ -87,12 +88,14 @@ class _Recent:
         )
 
     @cached_property
-    def _sun(self) -> chain.HourSky:
-        """The dear part of the chain, the same for every member; the light in it is none."""
+    def _arrays(self) -> chain.ArrayPower:
         temperature, wind = self._air
         dark = np.zeros(len(temperature))
         weather = HourlyWeather(self.world.starts, dark, dark, dark, temperature, wind)
-        return chain.hour_sky(self.record.site, weather, self.record.sun_path.over(self._hours))
+        sky = chain.hour_sky(self.record.site, weather, self.record.sun_path.over(self._hours))
+        return chain.ArrayPower.under(
+            layouts_in_service(self.world, self.record.layouts), sky, weather
+        )
 
     def placed(self, days: TimeArray, values: FloatArray) -> FloatArray:
         """Values of whole UTC days at the hours of `world`, NaN on the other days."""
@@ -103,38 +106,40 @@ class _Recent:
         out[at[inside]] = values[inside]
         return out
 
-    def power(self, days: TimeArray, light: HourLight, sky: HourSky) -> ChainMatrices:
+    def _power_and_missing(
+        self, days: TimeArray, light: HourLight, sky: HourSky
+    ) -> tuple[FloatArray, BoolArray]:
         dni, dhi = sky.beam_and_diffuse(light)
-        temperature, wind = self._air
         weather = HourlyWeather(
             self.world.starts,
             self.placed(days, light.total),
             self.placed(days, dni),
             self.placed(days, dhi),
-            temperature,
-            wind,
+            *self._air,
         )
-        sun = self._sun
+        missing = np.isnan(weather.ghi + weather.dni + weather.dhi + weather.temperature_c)
+        sun = self._arrays.sky
         shaped = chain.disaggregate_radiation(
             weather, sun.clear, np.cos(np.radians(sun.position.zenith))
         )
-        missing = np.isnan(weather.ghi + weather.dni + weather.dhi + weather.temperature_c)
-        return chain._joined(
-            [
-                chain._layout_power(layout, replace(sun, shaped=shaped), weather, missing)
-                for layout in layouts_in_service(self.world, self.record.layouts)
-            ]
-        )
+        return self._arrays.at(shaped, missing), missing
+
+    def power(self, days: TimeArray, light: HourLight, sky: HourSky) -> ChainMatrices:
+        power, missing = self._power_and_missing(days, light, sky)
+        return ChainMatrices(power, self._arrays.clear(missing))
 
     def power_by_share(
         self, days: TimeArray, sky: HourSky, direct_share: FloatArray
     ) -> tuple[FloatArray, FloatArray]:
         """Power at each of `_SHARES` of the clear sky, and the power of the clear sky."""
         steps = [
-            self.power(days, light_of_share(np.full(len(sky.clear), share), sky, direct_share), sky)
+            self._power_and_missing(
+                days, light_of_share(np.full(len(sky.clear), share), sky, direct_share), sky
+            )
             for share in _SHARES
         ]
-        return np.stack([step.power_mw for step in steps]), steps[0].clear_mw
+        _, missing = steps[0]
+        return np.stack([power for power, _ in steps]), self._arrays.clear(missing)
 
     def on_record(self, values: FloatArray) -> FloatArray:
         """At every hour of the record, NaN before the first run."""

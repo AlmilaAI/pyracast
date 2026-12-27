@@ -1,6 +1,6 @@
 """The stored runs of the weather centres at a plant, as the forecast of one day reads them."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import cached_property
@@ -9,15 +9,18 @@ from typing import Any
 
 import numpy as np
 
-from pyracast.forecast_method.contract import FloatArray, Site
-from pyracast.hosted_weather.points import rounded_point
+from pyracast.forecast_method.contract import Site
 from pyracast.openmeteo.series import Point
+from pyracast.regions.models import Region, approved_at_current_revision
 from pyracast.shared_correction.centre_light import DAY_HOURS, CentreWeather, MetOfficeLight
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from pyracast.stored_data import decoding
 from pyracast.weather_centres.models import CentreRun
-from pyracast.weather_centres.reads import MET_OFFICE_RING, light_at, runs_by_day, values_at_point
+from pyracast.weather_centres.reads import Place, RunValues, place_in_run, runs_by_day
 from pyracast.weather_centres.runs import Source
+
+from . import kept_light
+from .kept_light import Light
 
 _AT_ONCE = 20
 _SOURCES = (Source.ENSEMBLE, Source.MET_OFFICE, Source.CLOUD_LAYERS)
@@ -71,53 +74,87 @@ def pins_of(readings: Iterable[SourceReading], day: date) -> dict[str, object]:
     }
 
 
-def _met_office_light(run: CentreRun, site: Site) -> MetOfficeLight:
-    total, direct = light_at(run, site.latitude, site.longitude, ring=MET_OFFICE_RING)
-    return MetOfficeLight(total, direct, run.layout["light_is"] == "at_the_stamp")
-
-
-def _at_the_point(run: CentreRun, site: Site, hours_end: str) -> FloatArray | None:
-    """By hour of the day, the last axis of the values, whose hours end as the layout names."""
-    point = rounded_point(site.latitude, site.longitude)  # as the weather points are kept
-    values = values_at_point(run, point.latitude, point.longitude)
+def _at_the_plant(row: RunValues, place: Place) -> Light | None:
+    values = row.at(place)
     if values is None:
         return None
+    run = row.run
+    values.setflags(write=False)
+    if run.source == Source.ENSEMBLE:
+        return values
+    if run.source == Source.MET_OFFICE:
+        total, direct = values
+        return MetOfficeLight(total, direct, run.layout["light_is"] == "at_the_stamp")
+    # A cloud layer hour takes the instant it ends at.
+    hours_end = "instants_utc" if run.source == Source.CLOUD_LAYERS else "hours_end_utc"
     ends = np.array(run.layout[hours_end])
     hours = np.full((*values.shape[:-1], DAY_HOURS), np.nan)
     inside = (ends >= 1) & (ends <= DAY_HOURS)
     hours[..., ends[inside] - 1] = values[..., inside]
+    hours.setflags(write=False)
     return hours
-
-
-def _at_the_plant(run: CentreRun, site: Site) -> FloatArray | MetOfficeLight | None:
-    """None for a point that came after the reading."""
-    match Source(run.source):
-        case Source.ENSEMBLE:
-            return light_at(run, site.latitude, site.longitude)
-        case Source.MET_OFFICE:
-            return _met_office_light(run, site)
-        case Source.CLOUD_LAYERS:  # An hour takes the instant it ends at.
-            return _at_the_point(run, site, "instants_utc")
-    return _at_the_point(run, site, "hours_end_utc")
 
 
 @dataclass(frozen=True)
 class SourceReading:
-    """The runs of one source, without their values until the plant's are asked for."""
+    """The runs of one source, without their values until the plant's are asked for. Those of a
+    recorded issue are always read as they are stored."""
 
     runs: list[CentreRun]
     site: Site
 
     @cached_property
-    def by_day(self) -> Mapping[date, Any]:
-        """What each day's run says at the plant."""
-        by_day = {}
+    def _point(self) -> Point:
+        return Point(self.site.latitude, self.site.longitude)
+
+    def _stored(self, runs: list[CentreRun]) -> Iterator[tuple[RunValues, Place, Light]]:
         # With their values the runs of a year are a hundred megabytes.
-        held = CentreRun.objects.filter(pk__in=[run.pk for run in self.runs])
+        held = CentreRun.objects.filter(pk__in=[run.pk for run in runs])
         for run in held.iterator(chunk_size=_AT_ONCE):
             with decoding("centre_run", run.pk):
-                if (said := _at_the_plant(run, self.site)) is not None:
-                    by_day[run.day] = said
+                row = RunValues(run)
+                place = place_in_run(run, self._point)
+                light = _at_the_plant(row, place)
+            if light is not None:
+                yield row, place, light
+
+    @cached_property
+    def by_day(self) -> Mapping[date, Any]:
+        return {row.run.day: light for row, _, light in self._stored(self.runs)}
+
+
+class _ChosenReading(SourceReading):
+    """Of runs that the calculation chose itself: each is unpacked once in the process, for every
+    plant."""
+
+    @cached_property
+    def by_day(self) -> Mapping[date, Any]:
+        by_day: dict[date, Light] = {}
+        missing = []
+        for run in self.runs:
+            with decoding("centre_run", run.pk):
+                light = kept_light.get(run, place_in_run(run, self._point))
+            if light is None:
+                missing.append(run)
+            else:
+                by_day[run.day] = light
+        if not missing:
+            return by_day
+
+        regions = Region.objects.active().filter(approved_at_current_revision())
+        plants = regions.values_list("latitude", "longitude")
+        for row, asked, light in self._stored(missing):
+            by_day[row.run.day] = light
+            places = {asked: light}
+            for lat, lon in plants:
+                try:
+                    place = place_in_run(row.run, Point(lat, lon))
+                    if place not in places and (other := _at_the_plant(row, place)) is not None:
+                        places[place] = other
+                except LookupError, TypeError, ValueError, ArithmeticError:
+                    # A missing or damaged neighbour must not withhold this plant's forecast.
+                    continue
+            kept_light.keep(row.run, places)
         return by_day
 
 
@@ -151,7 +188,8 @@ def read_source(
             missing=missing,
         )
         runs = list(held.values())
-    return SourceReading(runs, site)
+    reading = _ChosenReading if recorded is None else SourceReading
+    return reading(runs, site)
 
 
 def centre_weather(readings: Mapping[Source, SourceReading]) -> CentreWeather:

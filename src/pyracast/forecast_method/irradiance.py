@@ -33,7 +33,7 @@ class Components:
     dhi: FloatArray
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Plane:
     tilt: FloatArray
     azimuth: FloatArray
@@ -41,6 +41,12 @@ class Plane:
     projection: FloatArray
     zenith: FloatArray
     airmass: FloatArray
+    zenith_rad: FloatArray
+    zenith_term: FloatArray
+    horizontal: FloatArray
+    cos_tilt: FloatArray
+    sin_tilt: FloatArray
+    beam_iam: FloatArray
 
 
 def relative_airmass(zenith: FloatArray) -> FloatArray:
@@ -128,31 +134,44 @@ def plane_angles(
 ) -> Plane:
     zenith_rad = np.radians(zenith)
     tilt_rad = np.radians(tilt)
+    cos_tilt, sin_tilt = np.cos(tilt_rad), np.sin(tilt_rad)
+    cos_zenith = np.cos(zenith_rad)
     projection = np.clip(
-        np.cos(tilt_rad) * np.cos(zenith_rad)
-        + np.sin(tilt_rad) * np.sin(zenith_rad) * np.cos(np.radians(sun_azimuth - azimuth)),
+        cos_tilt * cos_zenith
+        + sin_tilt * np.sin(zenith_rad) * np.cos(np.radians(sun_azimuth - azimuth)),
         -1,
         1,
     )
     aoi = np.degrees(np.arccos(projection))
-    return Plane(tilt, azimuth, aoi, projection, zenith, relative_airmass(zenith))
+    return Plane(
+        tilt,
+        azimuth,
+        aoi,
+        projection,
+        zenith,
+        relative_airmass(zenith),
+        zenith_rad=zenith_rad,
+        zenith_term=1.041 * zenith_rad**3,
+        horizontal=np.maximum(cos_zenith, np.cos(np.radians(85))),
+        cos_tilt=cos_tilt,
+        sin_tilt=sin_tilt,
+        beam_iam=_physical_iam(aoi, GLASS_REFRACTIVE_INDEX),
+    )
 
 
 def _perez(plane: Plane, light: Components, extra: FloatArray) -> FloatArray:
-    zenith_rad, tilt_rad = np.radians(plane.zenith), np.radians(plane.tilt)
     brightness = light.dhi * plane.airmass / extra
-    zenith_term = 1.041 * zenith_rad**3
+    zenith_term = plane.zenith_term
     with np.errstate(divide="ignore", invalid="ignore"):
         clearness = ((light.dhi + light.dni) / light.dhi + zenith_term) / (1 + zenith_term)
     bins = np.where(np.isnan(clearness), 0, np.digitize(clearness, _PEREZ_BINS)) - 1
     f1a, f1b, f1c, f2a, f2b, f2c = np.moveaxis(_PEREZ_ALLSITES_1990[bins], -1, 0)
-    f1: FloatArray = np.maximum(f1a + f1b * brightness + f1c * zenith_rad, 0)
-    f2: FloatArray = f2a + f2b * brightness + f2c * zenith_rad
+    f1: FloatArray = np.maximum(f1a + f1b * brightness + f1c * plane.zenith_rad, 0)
+    f2: FloatArray = f2a + f2b * brightness + f2c * plane.zenith_rad
     projected = np.maximum(plane.projection, 0)
-    horizontal = np.maximum(np.cos(zenith_rad), np.cos(np.radians(85)))
-    isotropic = 0.5 * (1 - f1) * (1 + np.cos(tilt_rad))
-    circumsolar = f1 * projected / horizontal
-    horizon = f2 * np.sin(tilt_rad)
+    isotropic = 0.5 * (1 - f1) * (1 + plane.cos_tilt)
+    circumsolar = f1 * projected / plane.horizontal
+    horizon = f2 * plane.sin_tilt
     sky: FloatArray = np.fmax(light.dhi * (isotropic + circumsolar + horizon), 0)
     return sky
 
@@ -180,9 +199,8 @@ def _physical_iam(aoi: FloatArray, index: float) -> FloatArray:
 def effective_irradiance(plane: Plane, light: Components, extra: FloatArray) -> FloatArray:
     direct = np.fmax(light.dni * plane.projection, 0)
     sky = _perez(plane, light, extra)
-    ground = light.ghi * ALBEDO * (1 - np.cos(np.radians(plane.tilt))) * 0.5
+    ground = light.ghi * ALBEDO * (1 - plane.cos_tilt) * 0.5
     return np.maximum(
-        direct * _physical_iam(plane.aoi, GLASS_REFRACTIVE_INDEX)
-        + (sky + np.where(np.isnan(ground), 0.0, ground)) * DIFFUSE_IAM,
+        direct * plane.beam_iam + (sky + np.where(np.isnan(ground), 0.0, ground)) * DIFFUSE_IAM,
         0,
     )
