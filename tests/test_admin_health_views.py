@@ -76,6 +76,8 @@ def test_historical_health_reasons_are_visible_and_link_to_the_matching_records(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     system, plant, _ = connected(monkeypatch, mounting_type="tracking")
+    # Approved before the last morning forecasts, so it has had its turn.
+    Region.objects.filter(pk=system.region.pk).update(approved_at=NOW - timedelta(days=30))
     for phase in DispatcherPhase.values:
         record_dispatch_phase(phase, NOW)
     EpiasCollectionJob.objects.update(status="succeeded")
@@ -197,10 +199,10 @@ def test_the_page_behind_every_plant_alarm_opens_and_says_why_a_plant_is_listed(
 @pytest.mark.parametrize(
     ("language", "issue", "reason"),
     [
-        ("en", "overdue_forecast_updates", "has waited past its target time"),
-        ("tr", "overdue_forecast_updates", "tahmin güncellemesi hedef süreyi aşt\u0131"),
-        ("en", "failed_forecast_updates", "The update is tried again every hour"),
-        ("tr", "failed_forecast_updates", "Güncelleme her saat yeniden denenir"),
+        ("en", "overdue_forecast_updates", "change is late"),
+        ("tr", "overdue_forecast_updates", "tahmin güncellemesi gecikti"),
+        ("en", "failed_forecast_updates", "It is tried again every hour"),
+        ("tr", "failed_forecast_updates", "Her saat yeniden deneniyor"),
     ],
 )
 def test_a_late_or_failed_forecast_update_is_explained_at_its_plant(
@@ -245,31 +247,28 @@ def method_job_of(plant: Plant, key: str) -> None:
             "overdue_method_jobs",
             "en",
             "Delayed morning updates",
-            "The morning forecast has not started. Look at the dispatcher and worker services "
-            "on the server.",
+            "The morning forecast has not started.",
             "The morning update is waiting past its time.",
         ),
         (
             "overdue_method_jobs",
             "tr",
             "Geciken sabah g\u00fcncellemeleri",
-            "Sabah tahmini ba\u015flamad\u0131. "
-            "Sunucuda dispatcher ve worker servislerine bak\u0131n.",
+            "Sabah tahmini ba\u015flamad\u0131.",
             "Sabah g\u00fcncellemesi zaman\u0131 ge\u00e7ti\u011fi h\u00e2lde bekliyor.",
         ),
         (
             "interrupted_method_jobs",
             "en",
             "Interrupted morning updates",
-            "Check the dispatcher and worker; the dispatcher recovers expired leases.",
+            "It is tried again by itself.",
             "The morning update was interrupted.",
         ),
         (
             "interrupted_method_jobs",
             "tr",
             "Kesintiye u\u011frayan sabah g\u00fcncellemeleri",
-            "Zamanlay\u0131c\u0131 ve i\u015fleyici servislerini kontrol edin; kesintiye "
-            "u\u011frayan i\u015fler otomatik kurtar\u0131l\u0131r.",
+            "Kendiliğinden yeniden deneniyor.",
             "Sabah g\u00fcncellemesi kesintiye u\u011frad\u0131.",
         ),
         (
@@ -445,7 +444,6 @@ def test_a_weather_stop_links_only_affected_points_to_settings(
     assert "Weather access refused or collection stopped" in overview.content.decode()
     assert "Settings shows which source brought the last weather" in overview.content.decode()
     assert issue in overview.content.decode()
-    assert "Plant schedule (KGÜP)" in overview.content.decode()
     assert "Confirm basis" in overview.content.decode()
     plan_url = reverse("admin:workspace_official_schedules", args=(plan.plant.region_id,))
     assert f'href="{plan_url}#basis-title"' in overview.content.decode()
@@ -866,14 +864,14 @@ def test_workspace_people_never_reach_the_console_lists_of_waiting_steps(
             "en",
             "Background work held after a restore",
             "Nothing the restored database held open is sent and no scheduled work runs until "
-            "the operator lifts the hold on the server.",
+            "the hold is lifted.",
         ),
         (
             "tr",
             "Geri yüklemeden sonra arka plan işleri bekletiliyor",
-            "Geri yüklenen veritaban\u0131nda bekleyen hiçbir şey gönderilmiyor; "
-            "operatör bekletmeyi sunucuda kald\u0131rana kadar zamanlanm\u0131ş işler "
-            "çal\u0131şm\u0131yor.",
+            "Bekletme kald\u0131r\u0131lana kadar yedekten dönen "
+            "veritaban\u0131n\u0131n aç\u0131k tuttuğu hiçbir şey "
+            "gönderilmez ve zamanlanm\u0131ş iş çal\u0131şmaz.",
         ),
     ],
 )
@@ -1158,19 +1156,17 @@ def test_incident_check_with_expired_proof_offers_confirmation(
     [
         (
             "en",
-            "Market response changed",
-            "EPİAŞ answered in a form or with values this plant cannot use, so its values "
-            "were not updated. Run the market response check on the host and check the "
-            "plant's capacity.",
+            "EPİAŞ data could not be read",
+            "EPİAŞ answered with values that could not be used, so these days are missing. "
+            "Check the plant's capacity.",
             "Waiting for production readings",
         ),
         (
             "tr",
-            "Piyasa yan\u0131t\u0131 değişti",
-            "EPİAŞ bu santralin kullanamad\u0131ğ\u0131 bir biçimde ya da değerlerle "
-            "yan\u0131t verdi; santralin değerleri güncellenmedi. Sunucuda "
-            "piyasa yan\u0131t\u0131 denetimini "
-            "çal\u0131şt\u0131r\u0131n ve santralin kapasitesini kontrol edin.",
+            "EPİAŞ verisi okunamad\u0131",
+            "EPİAŞ kullan\u0131lamayan değerlerle yan\u0131t verdi; "
+            "bu günler eksik. Santralin gücünü "
+            "kontrol edin.",
             "Üretim verisi bekleniyor",
         ),
     ],

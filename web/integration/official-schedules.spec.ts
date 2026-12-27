@@ -30,7 +30,7 @@ test("a platform operator fetches plant schedule history after manual or automat
         await page.goto("/admin/");
         await page.getByRole("button", { name: "Türkçe" }).click();
         const panel = page.getByRole("region", {
-            name: "Santral planı (KGÜP)",
+            name: "Sizi bekleyenler",
         });
         const plant = {
             name: "Basis solar plant",

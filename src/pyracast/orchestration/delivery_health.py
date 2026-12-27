@@ -175,6 +175,8 @@ class Window:
     now: datetime
     lag: timedelta
     plan_steps: Mapping[int, ScheduleSteps] | None = None
+    # A caller that lists the waiting steps itself passes them in.
+    steps: Mapping[int, tuple[waiting.WaitingStep, ...]] | None = None
 
     @property
     def cutoff(self) -> datetime:
@@ -287,7 +289,10 @@ def _regular_mail_not_planned(window: Window) -> Q:
 
 
 def _steps_waiting(window: Window) -> Q:
-    return _regions(waiting.waiting_steps(window.now, plan_steps=window.plan_steps).keys())
+    steps = window.steps
+    if steps is None:
+        steps = waiting.waiting_steps(window.now, plan_steps=window.plan_steps)
+    return _regions(steps.keys())
 
 
 def _not_forecast_yet(window: Window) -> Q:
@@ -1066,9 +1071,10 @@ def delivery_health(
     lag: timedelta = DISPATCH_LAG,
     *,
     broker: BrokerState | None = None,
-    plan_steps: Mapping[int, ScheduleSteps] | None = None,
+    window: Window | None = None,
 ) -> HealthReport:
-    window = Window(now, lag, plan_steps)
+    """A caller that goes on reading about the listed plants passes its `window`."""
+    window = window or Window(now, lag)
     counts, internal, silent = _counts(window)
     return HealthReport(
         checked_at=now,

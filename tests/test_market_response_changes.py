@@ -404,7 +404,9 @@ def test_a_restore_hold_leaves_an_unresolved_public_incident_intact(
     with override("en"):
         shown = [item.key for item in summarize_health(held).checks]
     assert shown[0] == "restore_hold"
-    assert "market_response_changed" in shown
+    # One row for the fault, the incident's.
+    assert "open_market_incidents" in shown
+    assert "market_response_changed" not in shown
     aged = delivery_health(NEXT_NIGHT + timedelta(days=1, seconds=1), LAG)
     assert (aged.counts["market_response_changed"], aged.alarms.get("restore_hold")) == (1, 1)
 
