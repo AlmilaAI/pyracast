@@ -129,6 +129,8 @@ ROUTE_POLICIES: Mapping[str, Mapping[str, Policy]] = {
         "POST": Policy(Access.PERSONAL, Throttle.PRODUCTION_IMPORT)
     },
     PLANT + "days/": {"GET": Policy(Access.MEMBER, Throttle.DAYS)},
+    PLANT + "error-cost/": {"GET": Policy(Access.MEMBER, Throttle.FORECAST)},
+    PLANT + "error-cost/export/": {"GET": Policy(Access.MEMBER, Throttle.FORECAST)},
     PLANT + "export/": {"GET": Policy(Access.MEMBER, Throttle.PLANT_EXPORT)},
     PLANT + "forecast-interval/": {"PUT": ADMIN},
     PLANT + "forecast/": {

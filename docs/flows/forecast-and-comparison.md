@@ -44,8 +44,8 @@
 
 ## Comparison
 - `production_comparison` (`src/pyracast/plants/performance.py`) builds one full-precision result for screens and
-  workbooks (`src/pyracast/plants/comparison_workbook.py`); a row's difference is that of its shown figures. Every role sees
-  only interval energy errors (`MWh`/`kWh`, never daily errors or costs).
+  workbooks (`src/pyracast/plants/comparison_workbook.py`); a row's difference is that of its shown figures. Comparison
+  shows every role only interval energy errors (`MWh`/`kWh`, never daily errors or costs).
 - Intervals in full stops or unknown-effect outages (`outage=true`) and hours with a reading marked curtailed
   (`curtailed=true`, the whole hour even for one quarter) stay visible
   without differences and leave scored sums and the closest forecast's choice; so do

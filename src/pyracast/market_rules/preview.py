@@ -4,14 +4,12 @@ from decimal import Decimal
 
 from pyracast.epias import TIMEZONE
 from pyracast.error_cost import (
-    DeviationTerms,
     Direction,
     HourPrices,
-    ImbalanceTerms,
-    PriceSteps,
-    deviation_amount,
-    imbalance_amount,
+    deviation_cost,
+    imbalance_cost,
 )
+from pyracast.market_rules.rates import resolve_deviation_terms, resolve_imbalance_terms
 from pyracast.market_rules.register import Entry
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries, SystemDirection
 
@@ -53,42 +51,17 @@ def month_prices(month: date, until: date) -> list[HourPrices]:
 
 
 def example(rates: dict[str, Entry], prices: HourPrices, group: str) -> tuple[Decimal, Decimal]:
-    def number(code: str) -> Decimal:
-        value = rates[code].values[code]
-        if not isinstance(value, Decimal):
-            raise ValueError(code)
-        return value
-
     if "balancing.quarterHour" in rates:
         raise ValueError("Quarter hours")
     if group == "kupst":
-        terms = DeviationTerms(
-            number("kupst.tolerance.licensed"),
-            number("kupst.coefficient.licensed"),
-            number("kupst.priceFloor"),
-        )
-        cost = -deviation_amount(Decimal(8), Decimal(10), prices, terms)
+        cost = deviation_cost(Decimal(8), Decimal(10), prices, resolve_deviation_terms(rates))
         return cost, cost
-    formula = rates["imbalance.formula"].values["imbalance.formula"]
-    steps = None
-    if formula == "stepped":
-        steps = PriceSteps(
-            number("imbalance.lowPriceThreshold"),
-            number("imbalance.lowPriceBase"),
-            number("market.priceCeiling"),
-            1 + number("imbalance.ceilingStep"),
-        )
-    elif formula != "plain":
-        raise ValueError("Unknown formula")
-    direction = "deficit" if prices.direction == "short" else prices.direction
-    terms_imbalance = ImbalanceTerms(
-        number(f"imbalance.k.{direction}"), number(f"imbalance.l.{direction}"), steps
+    _, terms_by_direction, _ = resolve_imbalance_terms(rates, direction=prices.direction)
+    terms_imbalance = terms_by_direction[prices.direction]
+    return (
+        imbalance_cost(Decimal(8), Decimal(10), prices, terms_imbalance),
+        imbalance_cost(Decimal(12), Decimal(10), prices, terms_imbalance),
     )
-
-    def cost_for(q: Decimal) -> Decimal:
-        return q * prices.day_ahead - imbalance_amount(q, prices, terms_imbalance)
-
-    return cost_for(Decimal(-2)), cost_for(Decimal(2))
 
 
 def preview(

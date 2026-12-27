@@ -1460,3 +1460,125 @@ class PlantDaysOutput(serializers.Serializer[Any]):
     display_units = DisplayUnitsOutput()
     forecast = ForecastDayOutput(many=True)
     production = SavedProductionDayOutput(many=True)
+
+
+class ErrorCostQuery(InputSerializer):
+    month = serializers.CharField(required=False)
+
+
+class ErrorCostPairOutput(serializers.Serializer[Any]):
+    imbalance_tl = serializers.CharField()
+    kupst_tl = serializers.CharField()
+
+
+class BillingSegmentOutput(serializers.Serializer[Any]):
+    seller = serializers.ChoiceField(choices=("self", "aggregator", "other"))
+    seller_other = serializers.CharField(allow_null=True)
+    from_day = serializers.DateField()
+    to_day = serializers.DateField()
+
+
+class FaultSurchargeSegmentOutput(serializers.Serializer[Any]):
+    threshold = serializers.IntegerField()
+    increase_percent = serializers.IntegerField()
+    from_day = serializers.DateField()
+    to_day = serializers.DateField()
+
+
+class MonthRateNoteOutput(serializers.Serializer[Any]):
+    code = serializers.CharField()
+    title = serializers.CharField()
+    unit = serializers.CharField()
+    value = serializers.CharField()
+    from_day = serializers.DateField()
+    to_day = serializers.DateField()
+    decision_first_day = serializers.DateField()
+    decision_title = serializers.CharField()
+    article = serializers.CharField()
+    gazette_url = serializers.URLField()
+    is_final = serializers.BooleanField()
+
+
+class HourErrorCostOutput(serializers.Serializer[Any]):
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    group = serializers.ChoiceField(choices=("compared", "outage", "no_forecast", "not_calculated"))
+    reason = serializers.ChoiceField(
+        choices=(
+            "quarter_hour",
+            "rate_missing",
+            "curtailed",
+            "grid_outage",
+            "missing_output",
+            "missing_plan",
+            "missing_price",
+        ),
+        allow_null=True,
+    )
+    actual_energy_mwh = serializers.FloatField(allow_null=True)
+    planned_energy_mwh = serializers.FloatField(allow_null=True)
+    forecast_energy_mwh = serializers.FloatField(allow_null=True)
+    ptf = serializers.CharField(allow_null=True)
+    smf = serializers.CharField(allow_null=True)
+    direction = serializers.ChoiceField(choices=("short", "surplus", "balanced"), allow_null=True)
+    plan_imbalance_tl = serializers.CharField(allow_null=True)
+    plan_kupst_tl = serializers.CharField(allow_null=True)
+    forecast_imbalance_tl = serializers.CharField(allow_null=True)
+    forecast_kupst_tl = serializers.CharField(allow_null=True)
+    provisional_production = serializers.BooleanField()
+
+
+class DayErrorCostOutput(serializers.Serializer[Any]):
+    date = serializers.DateField()
+    compared_hours = serializers.IntegerField()
+    outage_hours = serializers.IntegerField()
+    no_forecast_hours = serializers.IntegerField()
+    not_calculated_hours = serializers.IntegerField()
+    not_calculated_by_reason = serializers.DictField(child=serializers.IntegerField())
+    compared_plan = ErrorCostPairOutput(allow_null=True)
+    compared_forecast = ErrorCostPairOutput(allow_null=True)
+    compared_difference = ErrorCostPairOutput(allow_null=True)
+    outage_plan = ErrorCostPairOutput(allow_null=True)
+    no_forecast_plan = ErrorCostPairOutput(allow_null=True)
+    forecast_slot_at = serializers.DateTimeField(allow_null=True)
+    forecast_calculated_afterwards = serializers.BooleanField()
+    provisional_production = serializers.BooleanField()
+    hours = HourErrorCostOutput(many=True)
+
+
+class ErrorCostOutput(serializers.Serializer[Any]):
+    tenant_id = serializers.IntegerField()
+    workspace_name = serializers.CharField()
+    region_id = serializers.IntegerField()
+    plant_id = serializers.IntegerField()
+    timezone = serializers.CharField()
+    month = serializers.CharField()
+    start_date = serializers.DateField()
+    end_date = serializers.DateField()
+    month_end = serializers.DateField()
+    is_partial_month = serializers.BooleanField()
+    evaluated_at = serializers.DateTimeField()
+    display_units = DisplayUnitsOutput()
+    quarter_hour_unsupported = serializers.BooleanField()
+    rates_missing_all = serializers.BooleanField()
+    plan_mode = serializers.ChoiceField(choices=("paired", "no_plan", "unpublished_2027"))
+    production_basis = serializers.ChoiceField(choices=("settled", "provisional", "none"))
+    compared_hours = serializers.IntegerField()
+    compared_days = serializers.IntegerField()
+    calculated_afterwards_days = serializers.IntegerField()
+    compared_plan = ErrorCostPairOutput(allow_null=True)
+    compared_forecast = ErrorCostPairOutput(allow_null=True)
+    compared_difference = ErrorCostPairOutput(allow_null=True)
+    outage_hours = serializers.IntegerField()
+    outage_plan = ErrorCostPairOutput(allow_null=True)
+    no_forecast_hours = serializers.IntegerField()
+    no_forecast_plan = ErrorCostPairOutput(allow_null=True)
+    not_calculated_hours = serializers.IntegerField()
+    not_calculated_by_reason = serializers.DictField(child=serializers.IntegerField())
+    billing_segments = BillingSegmentOutput(many=True)
+    has_fixed_support = serializers.BooleanField()
+    imbalance_not_final_year = serializers.IntegerField(allow_null=True)
+    any_rate_not_final = serializers.BooleanField()
+    fault_surcharge_segments = FaultSurchargeSegmentOutput(many=True)
+    rates_used = MonthRateNoteOutput(many=True)
+    days = DayErrorCostOutput(many=True)

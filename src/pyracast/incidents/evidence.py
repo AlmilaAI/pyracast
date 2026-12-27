@@ -319,6 +319,22 @@ def select_incidents_from_revisions(
     return tuple(selected)
 
 
+def select_pinned_incidents_from_revisions(
+    revisions_by_id: Mapping[int, IncidentRevision],
+    revision_ids: Sequence[int],
+    start: datetime,
+    end: datetime,
+) -> tuple[IncidentEvidence, ...]:
+    """Pinned revisions active in [start, end), evaluated on each revision's own snapshot."""
+    _require_aware_range(start, end, start)
+    return tuple(
+        _evidence(revision)
+        for revision_id in dict.fromkeys(revision_ids)
+        if (revision := revisions_by_id.get(revision_id)) is not None
+        and _active_within(revision, start, end)
+    )
+
+
 def select_incidents(
     plant_id: int, start: datetime, end: datetime, known_at: datetime
 ) -> tuple[IncidentEvidence, ...]:
