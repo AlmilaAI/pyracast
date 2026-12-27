@@ -392,8 +392,9 @@ def test_a_later_standstill_does_not_take_the_end_back_however_the_readings_arri
 
 def test_readings_that_show_the_standstill_rest_the_question(site: Site) -> None:
     row = site.stop(site.at(MONDAY, 10))
-    assert site.question(row) == "still_so"
+    assert site.question(row) is None
     site.clock(site.at(TUESDAY, 9))
+    assert site.question(row) == "still_so"
     site.measure(MONDAY, day_hours(10, 16, IDLE_MWH))
     site.check()
     assert site.question(row) is None
@@ -497,6 +498,8 @@ def test_production_that_never_paused_since_the_start_ends_nothing(site: Site) -
         site.measure(day, day_hours(5, 20, PRODUCING_MWH))
     row = site.stop(site.at(MONDAY, 10), recorded_at=site.at(WEDNESDAY, 7))
     assert_open(row)
+    assert site.question(row) is None
+    site.clock(site.at(WEDNESDAY + timedelta(days=1), 9))
     assert site.question(row) == "still_so"
 
 
@@ -968,9 +971,10 @@ def test_a_plan_opened_because_the_plant_still_stands_ends_with_later_production
     site.measure(MONDAY, day_hours(10, 12, PRODUCING_MWH) | day_hours(12, 16, IDLE_MWH))
     assert not site.edit(row, ends_at=None).planned
     assert_open(row)
-    assert site.question(row) == "still_so"
+    assert site.question(row) is None
 
     site.clock(site.at(WEDNESDAY, 9))
+    assert site.question(row) == "still_so"
     site.measure(TUESDAY, day_hours(9, 12, IDLE_MWH) | day_hours(12, 16, PRODUCING_MWH))
     row.refresh_from_db()
     assert (row.ends_at, row.ended_from_production) == (site.at(TUESDAY, 12), True)
