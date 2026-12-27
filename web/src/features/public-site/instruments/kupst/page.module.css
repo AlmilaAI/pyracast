@@ -376,6 +376,11 @@ button.column {
     grid-area: 1 / 1;
     font-size: min(0.8rem, 4vw);
 }
+.scale b {
+    align-self: start;
+    margin-top: calc(var(--bill) - var(--space-5));
+    line-height: 1;
+}
 .scale span {
     border-top: 1px dotted var(--forest);
     font-size: min(0.72rem, 3.6vw);

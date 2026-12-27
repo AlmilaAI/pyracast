@@ -253,6 +253,9 @@
     inset-inline: calc(-1 * var(--space-4-8));
     width: calc(100% + 2 * var(--space-4-8));
 }
+.rail .railRange:focus-visible {
+    opacity: 0;
+}
 .railRange::-webkit-slider-thumb {
     width: calc(2 * var(--space-4-8));
     height: 44px;

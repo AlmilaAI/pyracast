@@ -24,7 +24,7 @@ function Ghost({ centre, seen }: { centre: number; seen: boolean }) {
             viewBox="-62 -6 124 60"
         >
             <path d={outline} />
-            <text y="38" textAnchor="middle">
+            <text y="31" textAnchor="middle">
                 Planda
             </text>
         </svg>
