@@ -3122,11 +3122,12 @@ def test_images_are_named_by_the_tree_of_the_checkout_that_builds_and_checks_the
         release_jobs()["deploy"],
         "Verify source, run and immutable archive contents before cloud authentication",
     )
-    assert verify["run"].splitlines() == [
-        'tree=$(git rev-parse --verify "$RELEASE_SHA^{tree}")',
+    name_tree, check = verify["run"].splitlines()
+    assert name_tree == 'tree=$(git rev-parse --verify "$RELEASE_SHA^{tree}")'
+    assert check == (
         "uv run --no-project --python 3.15.2 python deploy/ci_images.py verify "
-        '"$RUNNER_TEMP/release-images" "$tree" "$CI_RUN_ID" "$CI_RUN_ATTEMPT"',
-    ]
+        '"$RUNNER_TEMP/release-images" "$tree" "$CI_RUN_ID" "$CI_RUN_ATTEMPT"'
+    )
 
 
 def test_no_workflow_looks_for_an_artifact_by_name_across_the_repository() -> None:
