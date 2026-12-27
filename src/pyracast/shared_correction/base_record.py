@@ -31,7 +31,7 @@ from pyracast.forecast_method.open_blend import (
 )
 
 from .hourly_inputs import weather_inputs
-from .repaired_base import RepairedBase
+from .repaired_base import RepairedBase, SharedBase
 
 
 @dataclass(frozen=True)
@@ -67,13 +67,18 @@ class BaseRecord:
     and layout of that day and the readings up to two days before it."""
 
     def __init__(
-        self, inputs: MethodInput, inverter_ac: Sequence[InverterAcInService] = ()
+        self,
+        inputs: MethodInput,
+        inverter_ac: Sequence[InverterAcInService] = (),
+        *,
+        shared: SharedBase | None = None,
     ) -> None:
         self.inputs = inputs
         self.target_days = inputs.target_days
         self.site = inputs.plant.site
         self.layouts = inputs.plant.layouts_by_date
         self.inverter_ac = inverter_ac
+        self._shared = shared
 
     @cached_property
     def _valid(self) -> tuple[MethodInput, dict[date, datetime]]:
@@ -150,7 +155,9 @@ class BaseRecord:
 
     @cached_property
     def base(self) -> RepairedBase:
-        return RepairedBase(self.world, self.chains, whole_cap_mw=self._whole_world.cap_mw)
+        return RepairedBase(
+            self.world, self.chains, whole_cap_mw=self._whole_world.cap_mw, shared=self._shared
+        )
 
     def utc_hours(self, day: int) -> npt.NDArray[np.intp]:
         starts = self.world.starts[self.world.day_index == day]

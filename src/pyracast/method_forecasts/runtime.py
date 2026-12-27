@@ -81,6 +81,7 @@ from .fetching import (
     aligned_checks,
 )
 from .inputs import (
+    SharedWork,
     WeatherSite,
     history_refusal,
     latest_site_facts,
@@ -93,7 +94,7 @@ from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_opportunities import OpportunityBusy, ensure_sealed_opportunity
 from .morning_schedule import morning_opportunity_open, opportunity
 from .refresh import DAY, RefreshPlan, newer_for_day, recorded, refresh_paused
-from .refresh_reads import meter_states, newest_shown_issues, refresh_plans
+from .refresh_reads import Meter, meter_states, newest_shown_issues, refresh_plans
 from .slots import WAITING, due_slot_jobs
 
 logger = logging.getLogger(__name__)
@@ -732,29 +733,38 @@ def _compute_start(elapsed: Callable[[], float]) -> float:
     return started
 
 
+def _meter(lease: Lease, site: WeatherSite) -> Meter:
+    pk = lease.job.plant_id
+    return meter_states(
+        {pk: history_start(lease.facts.history_from, lease.capacity)},
+        lease.job.slot_at.date(),
+        lease.job.slot_at,
+        {pk: site.measurement_basis},
+    )[pk]
+
+
 def _compute(
     lease: Lease,
     check: MorningCheck,
     attempt: CheckAttempt,
     days: tuple[date, ...],
     elapsed: Callable[[], float],
+    *,
+    shared: SharedWork,
 ) -> list[MethodIssue]:
     if not days:
         return []
     _compute_start(elapsed)
-    pk = lease.job.plant_id
-    meter = meter_states(
-        {pk: history_start(lease.facts.history_from, lease.capacity)},
-        lease.job.slot_at.date(),
-        lease.job.slot_at,
-        {pk: check.site.measurement_basis},
-    )[pk]
+    # Before the readings: one stored in between is then new to the state, never hidden by it.
+    meter = _meter(lease, check.site)
+    shared.follow_meter(meter.values)
     prepared = prepare(
         check.site,
         check.as_of,
         check.outcomes,
         weather_ids=list(attempt.weather_ids),
         target_days=days,
+        shared=shared,
     )
     started = _compute_start(elapsed)
     rows = issue.compute_rows(
@@ -1043,11 +1053,13 @@ def _deliver_check(
     attempt = override or replay or _attempt(prepared.view)
     label = attempt.label(job.slot_at)
     errors = attempt.outcomes
+    shared = SharedWork()
     try:
         catch_up = job.phase == SlotPhase.CATCH_UP
         needed = progress.needed(site, label, catch_up, days)
         if replay is None:
             as_of = attempt.snapshot_at
+            shared.follow_meter(_meter(lease, site).values)
             attempt = replace(
                 attempt,
                 runs=tuple(run for run in attempt.runs if run.member in needed.get(run.day, set())),
@@ -1059,6 +1071,7 @@ def _deliver_check(
                     issue.HISTORY_THRESHOLDS,
                     as_of=as_of,
                     weather_ids=list(attempt.weather_ids),
+                    shared=shared,
                 )
             ) is not None:
                 attempt = replace(attempt, runs=())
@@ -1098,7 +1111,7 @@ def _deliver_check(
             catch_up=catch_up,
             days=days,
         )
-        _check(lease, check, attempt, check.ready(needed), elapsed)
+        _check(lease, check, attempt, check.ready(needed), elapsed, shared=shared)
     except LeaseLostError:
         return
     except (ComputeBudgetError, ComputationError, ValueError) as error:
@@ -1128,13 +1141,17 @@ def _check(
     attempt: CheckAttempt,
     ready: set[date],
     elapsed: Callable[[], float],
+    *,
+    shared: SharedWork,
 ) -> None:
     site = check.site
     today = slot_day(site.slot, site.plant.timezone)
     ahead = tuple(day for day in horizons(site.slot, site.plant.timezone) if day in ready)
-    earlier = _compute(lease, check, attempt, ahead, elapsed)
+    earlier = _compute(lease, check, attempt, ahead, elapsed, shared=shared)
     _store(lease, earlier, attempt)
-    rows = _compute(lease, check, attempt, (today,) if today in ready else (), elapsed)
+    rows = _compute(
+        lease, check, attempt, (today,) if today in ready else (), elapsed, shared=shared
+    )
     check.progress.add([*earlier, *rows])
     _finish(lease, check, rows, meter_day_complete(site), attempt)
 

@@ -176,7 +176,7 @@ function readTexts(
 const rulesAt = (book: MarketRuleBook, day: string) =>
     imbalanceRules(book, "balanced", day);
 
-export function settle(
+function settle(
     book: MarketRuleBook,
     day: string,
     { kind, faults }: Plant,
@@ -448,6 +448,19 @@ export function viewOf(book: MarketRuleBook, state: State) {
 // The same hour under the formula in force on another day.
 export const lossOn = (book: MarketRuleBook, day: string, view: View) =>
     settle(book, day, view.plant, view.read).settlement.netLoss;
+
+// Two official texts of DUY art. 110 differ for 2027: one keeps the price steps of 2026, the other prints none.
+export function lossWithStepsOf2026(book: MarketRuleBook, { day, read }: View) {
+    const rulesOf = (on: string) => imbalanceRules(book, read.direction, on)!;
+    const { lowPriceThreshold, lowPriceBase, ceilingStep } =
+        rulesOf("2026-12-31");
+    return imbalanceOfHour(read, {
+        ...rulesOf(day),
+        lowPriceThreshold,
+        lowPriceBase,
+        ceilingStep,
+    }).netLoss;
+}
 
 const flag = /^[01]$/;
 
