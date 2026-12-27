@@ -3282,11 +3282,11 @@ msgstr "Sayaç verileri"
 msgid "Missed schedule"
 msgstr "Planlanan zaman kaçırıldı"
 
-msgid "Missing market prices"
-msgstr "Eksik piyasa fiyatları"
-
 msgid "Missing forecasts"
 msgstr "Eksik tahminler"
+
+msgid "Missing market prices"
+msgstr "Eksik piyasa fiyatları"
 
 msgid "Missing message queues"
 msgstr "Eksik mesaj kuyrukları"
