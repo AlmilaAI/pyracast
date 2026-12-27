@@ -26,7 +26,6 @@ export function gatesOf(rules: MarketRuleBook, day: string) {
     const offers = value("offers");
     const results = value("results");
     const plan = value("plan");
-    const bilateral = value("bilateral");
     const intradayOpen = value("intradayOpen");
     const intradayGate = value("intradayGate", "minutes");
     const updateAfter = value("updateAfter", "minutes");
@@ -34,7 +33,6 @@ export function gatesOf(rules: MarketRuleBook, day: string) {
         offers === undefined ||
         results === undefined ||
         plan === undefined ||
-        bilateral === undefined ||
         intradayOpen === undefined ||
         intradayGate === undefined ||
         updateAfter === undefined
@@ -44,7 +42,6 @@ export function gatesOf(rules: MarketRuleBook, day: string) {
         offers: offers - dayMinutes,
         results: results - dayMinutes,
         plan: plan - dayMinutes,
-        bilateral: bilateral - dayMinutes,
         intradayOpen: intradayOpen - dayMinutes,
         intradayGate,
         planGate: intradayGate - updateAfter,
@@ -57,13 +54,6 @@ export function saleState(gates: Gates, at: number, hour: number) {
     const close = hour * 60 - gates.intradayGate;
     if (at < gates.offers)
         return { open: true, step: "offer", close: gates.offers } as const;
-    if (at < gates.bilateral)
-        return {
-            open: false,
-            step: "bilateral",
-            opens: gates.intradayOpen,
-            close: gates.bilateral,
-        } as const;
     if (at < gates.intradayOpen)
         return {
             open: false,

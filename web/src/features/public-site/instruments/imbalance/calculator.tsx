@@ -24,6 +24,7 @@ import { History } from "./history";
 import {
     yearView,
     breakdown,
+    directionOf,
     onSide,
     perUnit,
     prices,
@@ -128,7 +129,7 @@ function Workspace({
                         Örnek hesap · {formatDay("tr", fields.day, "long")} ·{" "}
                         {hourSpan(fields.hour)} · PTF {fields.dayAheadPrice}{" "}
                         TL/MWh · SMF {fields.systemMarginalPrice} TL/MWh ·{" "}
-                        {tr.directions[fields.direction]} · {plant.name}
+                        {tr.directions[directionOf(fields)]} · {plant.name}
                     </p>
                 </noscript>
                 <CaseChips
@@ -150,9 +151,13 @@ function Workspace({
                         <NumberField
                             key={key}
                             label={
-                                key === "soldMwh" && !seller
-                                    ? "Plan (MWh)"
-                                    : tr.fields[key]
+                                seller
+                                    ? tr.fields[key]
+                                    : key === "soldMwh"
+                                      ? "Plan (MWh)"
+                                      : key === "producedMwh"
+                                        ? "Üretim (MWh)"
+                                        : tr.fields[key]
                             }
                             value={fields[key]}
                             problem={problems[key]}
@@ -162,7 +167,7 @@ function Workspace({
                     <label>
                         Sistem yönü
                         <select
-                            value={fields.direction}
+                            value={directionOf(fields)}
                             onChange={(e) => {
                                 const direction = e.target
                                     .value as SystemDirection;
@@ -189,7 +194,7 @@ function Workspace({
                     <p>
                         Lisanssız GES piyasada satış yapamaz. Dengesizlik,
                         piyasada satışı yapan tedarik şirketine veya toplayıcıya
-                        yazılır.
+                        yazılır. Çekişi üretimden düşmeyin.
                     </p>
                 )}
                 <div className={css.settings}>
@@ -364,8 +369,9 @@ function Workspace({
                                         />
                                     ) : (
                                         <p>
-                                            Santral türüne göre KÜPST hesabı 1
-                                            Kasım 2026'da başlar.
+                                            Bu hesaplayıcı 1 Kasım 2026 ve
+                                            sonrasındaki KÜPST kurallarını
+                                            kapsar.
                                         </p>
                                     )}
                                 </div>
@@ -380,7 +386,10 @@ function Workspace({
                         </details>
                         <CaseActions
                             title="Enerji dengesizliği ve KÜPST"
-                            fields={shown.fields}
+                            fields={{
+                                ...shown.fields,
+                                direction: shown.result.hour.direction,
+                            }}
                             summary={
                                 plants.kinds[shown.fields.plant].name +
                                 "\n" +
@@ -463,6 +472,14 @@ function ResultView({
                     </output>
                 </div>
             </div>
+            {seller && (
+                <p>
+                    Dengeleme talimatı ve frekans hizmeti olmayan saatler
+                    içindir.
+                    {result.hour.inGroup &&
+                        " Grup hesabı, şebekeden çekişi olmayan santral içindir."}
+                </p>
+            )}
             <Mountain result={result} seller={seller} move={move} />
         </>
     );

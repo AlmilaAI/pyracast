@@ -257,6 +257,71 @@ test("matching production cancels both bills and a group can cover a small diffe
     ).toHaveText("9.843,90 TL");
 });
 
+const readerCase = (change: Record<string, string>) =>
+    "#case=" +
+    new URLSearchParams({
+        day: "2026-12-10",
+        hour: "12",
+        plant: "licensed",
+        faults: "0",
+        direction: "deficit",
+        group: "0",
+        linked: "1",
+        plan: "10",
+        soldMwh: "10",
+        producedMwh: "8",
+        dayAheadPrice: "2450",
+        systemMarginalPrice: "3200",
+        ...change,
+    });
+
+test("the two prices decide the system direction, also against a shared link", async ({
+    page,
+}) => {
+    await page.goto(
+        imbalanceGuide.path + readerCase({ direction: "balanced" }),
+        { waitUntil: "networkidle" },
+    );
+    await expect(
+        page.getByRole("status", { name: "Net dengesizlik kaybı" }),
+    ).toHaveText(/^1\.884\sTL$/);
+    await expect(page.getByLabel("Sistem yönü")).toHaveValue("deficit");
+    await page.getByLabel("SMF (TL/MWh)").fill("900");
+    await expect(page.getByLabel("Sistem yönü")).toHaveValue("surplus");
+});
+
+test("an unlicensed plant is asked for its production alone", async ({
+    page,
+}) => {
+    await page.goto(
+        imbalanceGuide.path + readerCase({ plant: "unlicensedTransmission" }),
+    );
+    const produced = page.getByLabel("Üretim (MWh)", { exact: true });
+    await expect(produced).toHaveValue("8");
+    await expect(page.getByLabel("Net üretim (MWh)")).toHaveCount(0);
+    await expect(
+        page.getByRole("status", { name: "KÜPST", exact: true }),
+    ).toHaveText("0 TL");
+    await produced.fill("-1");
+    await expect(produced).toHaveAccessibleDescription(/sıfırdan küçük/);
+});
+
+test("the result says which hours it does not cover", async ({ page }) => {
+    await page.goto(imbalanceGuide.path + readerCase({ producedMwh: "20" }));
+    const scope = page.getByText(
+        /Dengeleme talimatı ve frekans hizmeti olmayan saatler içindir/,
+    );
+    await expect(scope).toBeVisible();
+    await expect(scope).not.toContainText("çekişi");
+    await page.goto("about:blank");
+    await page.goto(
+        imbalanceGuide.path + readerCase({ producedMwh: "9", group: "1" }),
+    );
+    await expect(scope).toContainText(
+        "Grup hesabı, şebekeden çekişi olmayan santral içindir.",
+    );
+});
+
 test("the comparison follows the delivery day at the new year", () => {
     expect(yearView("2026-12-31").initialDay).toBe("2026-12-10");
     expect(yearView("2027-01-01").initialDay).toBe("2027-01-01");
@@ -341,7 +406,7 @@ test("the sun and plan controls recalculate both bills independently", async ({
     await expect(cost).toHaveText("—");
     await page.getByText("Hesap adımları").click();
     await expect(
-        page.getByText(/Santral türüne göre KÜPST hesabı/),
+        page.getByText(/1 Kasım 2026 ve sonrasındaki KÜPST/),
     ).toBeVisible();
     await plan.fill("-1");
     await expect(plan).toHaveAccessibleDescription(/pozitif/);
