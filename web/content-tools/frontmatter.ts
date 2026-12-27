@@ -107,6 +107,7 @@ export function parseFrontmatter(
     file: string,
     slug: string,
     ruleData: RuleData,
+    day: string,
     checkProse: (
         text: string,
         line: number,
@@ -166,6 +167,16 @@ export function parseFrontmatter(
     }
 
     const fm = parsed.data;
+    for (const field of ["published", "updated", "checked"] as const) {
+        if (fm[field] > day) {
+            issues.push({
+                file,
+                line: lineOf([field]),
+                code: "future-date",
+                message: `${field}: ${fm[field]} is after ${day}; use a date on or before ${day}`,
+            });
+        }
+    }
     for (const sourceId of fm.sources) {
         if (!Object.hasOwn(ruleData.sources, sourceId)) {
             issues.push({

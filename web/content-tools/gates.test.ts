@@ -16,7 +16,7 @@ import { buildContentBundle } from "./package";
 import { collectAdvice } from "./quality";
 import { checkRenderedPages } from "./rendered-check";
 
-const day = "2026-12-26";
+const day = "2026-12-27";
 const repoContent = path.resolve(import.meta.dirname, "../../content");
 const guide = "TR/tr/kupst-nedir.md";
 const markdown = readFileSync(path.join(repoContent, guide), "utf8");

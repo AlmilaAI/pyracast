@@ -36,7 +36,6 @@
 .bar details[open] summary::after {
     content: "−";
 }
-.bar > span,
 .contents {
     display: none;
 }
@@ -104,22 +103,13 @@
 .lead figure {
     margin-bottom: 0;
 }
-.page .date,
-.bar > span {
+.date {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--space-3);
     font-size: 0.82rem;
+    line-height: 1.45;
     color: var(--muted);
-}
-.page .date {
-    margin-bottom: var(--space-6);
-}
-@container (width < 34rem) {
-    .date {
-        display: grid;
-        line-height: 1.45;
-    }
-    .date > [aria-hidden="true"] {
-        display: none;
-    }
 }
 .reading {
     display: grid;
@@ -230,11 +220,7 @@
     .bar {
         position: relative;
     }
-    .bar > span {
-        display: inline;
-    }
-    .bar details,
-    .date {
+    .bar details {
         display: none;
     }
     .lead {
@@ -343,9 +329,6 @@
 }
 .page:has([data-stage]) .reading article > section > h2 {
     margin-bottom: var(--space-4);
-}
-.page:has([data-stage]) .date {
-    margin-bottom: var(--space-2);
 }
 /* Three narrow columns of figures stay a table on a phone instead of a card per
    row; a table with article links needs the card. */

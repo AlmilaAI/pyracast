@@ -219,7 +219,7 @@ test("every guide shows its structured-data date once beside the register compar
         return nodes.find((node) => node["@type"] === "Article")!;
     };
 
-    for (const width of [1280, 390]) {
+    for (const width of [1280, 540, 390]) {
         await page.setViewportSize({ width, height: 844 });
         for (const item of allGuides) {
             await page.goto(item.path);
@@ -230,12 +230,14 @@ test("every guide shows its structured-data date once beside the register compar
                 page.locator('meta[property="article:modified_time"]'),
             ).toHaveAttribute("content", schema.dateModified!);
 
-            const visibleTimes = page.locator("main time:visible");
-            await expect(visibleTimes, `${item.path} at ${width}`).toHaveCount(
+            const times = page.locator("main time");
+            await expect(times, `${item.path} at ${width}`).toHaveCount(2);
+            const headerTimes = page.locator("main header time");
+            await expect(headerTimes, `${item.path} at ${width}`).toHaveCount(
                 2,
             );
 
-            const textDate = visibleTimes.nth(0);
+            const textDate = headerTimes.nth(0);
             const expectedLabel =
                 item.updated > item.published ? "Güncellendi" : "Yayımlandı";
             await expect(textDate, `${item.path} at ${width}`).toHaveAttribute(
@@ -252,7 +254,7 @@ test("every guide shows its structured-data date once beside the register compar
                 `${expectedLabel}: ${formatDay("tr", schema.dateModified!)}`,
             );
 
-            const comparisonDate = visibleTimes.nth(1);
+            const comparisonDate = headerTimes.nth(1);
             await expect(
                 comparisonDate,
                 `${item.path} at ${width}`,
@@ -261,6 +263,19 @@ test("every guide shows its structured-data date once beside the register compar
                 comparisonDate.locator(".."),
                 `${item.path} at ${width}`,
             ).toHaveText(readOnLabel);
+
+            const firstBox = (await textDate.boundingBox())!;
+            const secondBox = (await comparisonDate.boundingBox())!;
+            expect(
+                secondBox.y + secondBox.height,
+                `above fold ${item.path} at ${width}`,
+            ).toBeLessThan(844);
+            if (width >= 540) {
+                expect(
+                    Math.abs(firstBox.y - secondBox.y),
+                    `one line ${item.path} at ${width}`,
+                ).toBeLessThan(4);
+            }
 
             expect(
                 await page.evaluate(

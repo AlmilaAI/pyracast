@@ -141,7 +141,6 @@ export function GuidePage({
                             ← Tüm rehberler
                         </a>
                         <GuideDropdown label="İçindekiler" items={tocItems} />
-                        <span>{dates}</span>
                     </nav>
                     <QuarantineBanner reviews={reviews} />
                     <div className={styles.lead}>
@@ -155,6 +154,7 @@ export function GuidePage({
                                     </>
                                 )}
                             </h1>
+                            <div className={styles.date}>{dates}</div>
                             <GuideBlocks {...blockProps} blocks={answer} />
                         </header>
                         {exercise && (
@@ -184,7 +184,6 @@ export function GuidePage({
                             </section>
                         )}
                     </div>
-                    <p className={styles.date}>{dates}</p>
                     <div className={styles.reading}>
                         <nav
                             aria-label="İçindekiler"

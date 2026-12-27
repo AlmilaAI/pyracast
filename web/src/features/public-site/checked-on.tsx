@@ -26,7 +26,6 @@ export function GuideDates({
                 {label}:{" "}
                 <time dateTime={updated}>{formatDay("tr", updated)}</time>
             </span>
-            <span aria-hidden="true"> · </span>
             <span>
                 Metinlerle son karşılaştırma:{" "}
                 <time dateTime={readOn}>{formatDay("tr", readOn)}</time>
