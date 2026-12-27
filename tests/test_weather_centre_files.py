@@ -51,10 +51,13 @@ from tests.support.weather_centres import (
     CLOUD_RUN,
     EARLIER_CLOCK_RUN,
     ENSEMBLE_RUN,
+    ICON,
+    ICON_POINTS,
     MET_OFFICE_RUN,
     CentreStores,
 )
 
+ICON_RUN = Run(Source.ICON, datetime.fromisoformat(ICON["runs"][0]["run"]).replace(tzinfo=UTC))
 UNREADABLE = "invalid_provider_schema"
 FAILED = "provider_request_failed"
 LAST_MET_OFFICE = "PT0029H00M-radiation_flux_in_shortwave_direct_downward_at_surface.nc"
@@ -517,6 +520,21 @@ def test_road_that_ends_in_the_middle_of_a_file_is_no_damaged_file(stores: Centr
     stores.most_requests = 3
 
     assert _failure(MET_OFFICE_RUN) == FAILED
+
+
+@pytest.mark.parametrize(
+    ("run", "points"), [(CLOUD_RUN, CLOUD_POINTS), (ICON_RUN, ICON_POINTS)], ids=["clouds", "icon"]
+)
+def test_more_points_in_the_same_places_send_no_more_requests(
+    stores: CentreStores, run: Run, points: Sequence[tuple[float, float]]
+) -> None:
+    alone = _read(run, points=points).values.tolist()
+    asked = len(stores.requests)
+
+    together = _read(run, points=[*points] * 5).values.tolist()
+
+    assert together == alone * 5
+    assert len(stores.requests) == 2 * asked
 
 
 @pytest.mark.parametrize(
