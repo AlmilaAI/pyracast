@@ -14,7 +14,7 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery, ReminderSchedule
 from pyracast.notifications.operations import configure_reminders, get_reminder_schedule
 from pyracast.notifications.scheduler import enqueue_due
-from pyracast.regions.models import Region
+from pyracast.regions.models import Region, RegionStatus
 from tests.support.domain import NOW, make_system
 from tests.support.notifications import candidates, member_bound, member_set, schedule_addresses
 
@@ -127,7 +127,14 @@ def test_schedule_survives_configurer_departure_and_other_workspaces_are_isolate
     actor = User.objects.create_user(username="other-admin", email="other@example.com")
     Membership.objects.create(user=actor, tenant=other, role=WorkspaceRole.ADMIN)
     region = Region.objects.create(
-        tenant=other, name="Other site", latitude=41, longitude=30, timezone="UTC"
+        tenant=other,
+        name="Other site",
+        latitude=41,
+        longitude=30,
+        timezone="UTC",
+        status=RegionStatus.APPROVED,
+        approved_revision=1,
+        approved_at=NOW,
     )
     other_schedule = configure_reminders(
         Member(actor),
@@ -163,7 +170,7 @@ def test_schedule_survives_configurer_departure_and_other_workspaces_are_isolate
 
 
 def test_reminder_language_is_explicit_and_a_paused_schedule_may_keep_no_recipient() -> None:
-    system = make_system()
+    system = make_system(approved=True)
     system.member.email = "saved@example.com"
     system.member.save(update_fields=["email"])
     with pytest.raises(ValidationError, match="language"):

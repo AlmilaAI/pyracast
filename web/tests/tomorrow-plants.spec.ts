@@ -3,7 +3,7 @@ import type { components } from "../src/lib/schema";
 import { errorBody } from "./support/errors";
 import { publishedForecast } from "./support/forecast-series";
 import { expect, test, type Page } from "./support/test";
-import { downloadedRows } from "./support/workbook";
+import { downloadedPairs, downloadedRows } from "./support/workbook";
 import {
     answer,
     mockApi,
@@ -232,14 +232,14 @@ test("eight plants are read one after the other, and a gap keeps its column in t
             ...[
                 "Ada",
                 "Bağ",
-                "Çam",
+                "Çam · previous forecast",
                 "Dere",
                 "Ekin",
                 "Fidan",
                 "Göl",
                 "Hisar",
             ].map((name) => `${name} (MWh)`),
-            "Total (MWh)",
+            "Total · includes a previous forecast (MWh)",
         ],
         [
             "2026-11-11",
@@ -273,6 +273,12 @@ test("eight plants are read one after the other, and a gap keeps its column in t
 
     await page.getByRole("searchbox", { name: "Search plants" }).fill("Göl");
     await expect(page.locator(".plant-row")).toHaveCount(1);
+    const filteredHeader = (await downloadedRows(await saved()))[0];
+    expect(filteredHeader).toContain("Çam · previous forecast (MWh)");
+    expect(filteredHeader?.at(-1)).toBe(
+        "Total · includes a previous forecast (MWh)",
+    );
+    expect(filteredHeader).toHaveLength(12);
     await page.getByRole("searchbox", { name: "Search plants" }).fill("");
     expect(reads).toHaveLength(8);
 
@@ -287,8 +293,25 @@ test("eight plants are read one after the other, and a gap keeps its column in t
     await expect(line(page, "Çam")).toHaveText("Tomorrow 4.50 MWh · 15:00");
     expect(reads.slice(8)).toEqual([13, 18]);
     await expect(page.locator(".plant-row")).toHaveCount(7);
-    const rows = await downloadedRows(await saved());
+    const second = await saved();
+    const rows = await downloadedRows(second);
     expect(rows.map((row) => row.at(-1))).toEqual(["Total (MWh)", 7.12, 15.25]);
+    expect(await downloadedPairs(second, "About")).toHaveProperty(
+        "All plants total (MWh)",
+    );
+
+    replies.set(18, 503);
+    await page.clock.fastForward(11 * BEAT_MS);
+    await expect(line(page, "Fidan")).toContainText("Could not refresh.");
+    const afterFailedReread = await saved();
+    const failedRows = await downloadedRows(afterFailedReread);
+    expect(failedRows[0]).toContain("Fidan · previous forecast (MWh)");
+    expect(failedRows[0]?.at(-1)).toBe(
+        "Total · includes a previous forecast (MWh)",
+    );
+    expect(await downloadedPairs(afterFailedReread, "About")).toHaveProperty(
+        "All plants total · includes a previous forecast (MWh)",
+    );
 });
 
 test("the rate limit holds the other plants back until the list is next read", async ({
@@ -477,13 +500,13 @@ test("an old, a failed, an incomplete and a provisional forecast say so in the w
             "Date",
             "Start",
             "End",
-            "Failed (MWh)",
+            "Failed · previous forecast (MWh)",
             "Gap (MWh)",
             "Old (MWh)",
             "Stopped (MWh)",
             "Unknown (MWh)",
             "Young · provisional forecast (MWh)",
-            "Total · provisional forecast (MWh)",
+            "Total · includes provisional and previous forecasts (MWh)",
         ],
         [
             "2026-11-11",
@@ -518,19 +541,23 @@ test("a change on a plant's page has the figures of the other plants read again"
     const replies = new Map<number, Reply>([
         [11, forecast([1])],
         [12, forecast([2])],
+        [13, forecast([3])],
     ]);
     const { listed, reads } = await serve(
         page,
-        [site(11, "East"), site(12, "West")],
+        [site(11, "East"), site(12, "West"), site(13, "North")],
         replies,
     );
+    const held = Promise.withResolvers<Forecast>();
     await page.route("**/api/tenants/1/regions/11/", (route) => {
         listed.sites = listed.sites.filter(({ id }) => id !== 11);
         replies.set(12, forecast([4]));
+        replies.set(13, held.promise);
         return route.fulfill({ status: 204 });
     });
     await page.goto("/app/w/1/");
-    await expect(line(page, "West")).toHaveText("Tomorrow 2.00 MWh · 09:15");
+    await expect(line(page, "North")).toHaveText("Tomorrow 3.00 MWh · 09:15");
+    await expect(page.getByRole("button", { name: FILE })).toBeEnabled();
     await page.locator(".plant-row", { hasText: "East" }).click();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page
@@ -544,7 +571,17 @@ test("a change on a plant's page has the figures of the other plants read again"
         .getByRole("button", { name: "Delete" })
         .click();
     await expect(line(page, "West")).toHaveText("Tomorrow 4.00 MWh · 09:15");
+    await expect(page.getByRole("button", { name: FILE })).toBeDisabled();
+    await expect(
+        page.getByText(
+            "Updating the forecast; Excel opens once the new figure is ready.",
+        ),
+    ).toHaveCount(0);
+    held.resolve(forecast([5]));
+    await expect(line(page, "North")).toHaveText("Tomorrow 5.00 MWh · 09:15");
+    await expect(page.getByRole("button", { name: FILE })).toBeEnabled();
     expect(reads.filter((id) => id === 12)).toHaveLength(2);
+    expect(reads.filter((id) => id === 13)).toHaveLength(2);
 });
 
 test("without any forecast there is no file to offer", async ({ page }) => {
@@ -561,7 +598,7 @@ test("without any forecast there is no file to offer", async ({ page }) => {
     await expect(page.getByRole("button", { name: FILE })).toHaveCount(0);
 });
 
-test("all-plants tomorrow Excel is not offered while a plant is updating and not yet late", async ({
+test("all-plants tomorrow Excel stays disabled while a plant updates and marks a late or offline one", async ({
     page,
 }) => {
     const replies = new Map<number, Reply>([
@@ -582,9 +619,16 @@ test("all-plants tomorrow Excel is not offered while a plant is updating and not
     await serve(page, [site(11, "East"), site(12, "West")], replies);
     await page.goto("/app/w/1/");
     await expect(line(page, "West")).toContainText("Updating");
-    await expect(page.getByRole("button", { name: FILE })).toHaveCount(0);
+    const button = page.getByRole("button", { name: FILE });
+    const notice = page.getByText(
+        "Updating the forecast; Excel opens once the new figure is ready.",
+        { exact: true },
+    );
+    await expect(button).toBeVisible();
+    await expect(button).toBeDisabled();
+    await expect(notice).toBeVisible();
 
-    // Once the update is marked late, the workbook is offered again.
+    // Once the update is marked late, the workbook opens and marks the superseded column.
     replies.set(
         12,
         forecast([2], {
@@ -598,5 +642,54 @@ test("all-plants tomorrow Excel is not offered while a plant is updating and not
         }),
     );
     await page.clock.fastForward(BEAT_MS);
-    await expect(page.getByRole("button", { name: FILE })).toBeVisible();
+    await expect(button).toBeEnabled();
+    await expect(notice).toHaveCount(0);
+    const lateDownload = page.waitForEvent("download");
+    await button.click();
+    const lateFile = await lateDownload;
+    expect((await downloadedRows(lateFile))[0]).toEqual([
+        "Date",
+        "Start",
+        "End",
+        "East (MWh)",
+        "West · previous forecast (MWh)",
+        "Total · includes a previous forecast (MWh)",
+    ]);
+    expect(await downloadedPairs(lateFile, "About")).toHaveProperty(
+        "All plants total · includes a previous forecast (MWh)",
+    );
+
+    // Going offline while an update is running stops waiting and marks the superseded column instead.
+    replies.set(
+        12,
+        forecast([2], {
+            forecast_update: {
+                state: "updating",
+                updated_at: null,
+                as_issued_available: false,
+                showing_as_issued: false,
+                late: false,
+            },
+        }),
+    );
+    await page.clock.fastForward(BEAT_MS);
+    await expect(button).toBeDisabled();
+    await expect(notice).toBeVisible();
+    await page.context().setOffline(true);
+    await expect(button).toBeEnabled();
+    await expect(notice).toHaveCount(0);
+    const offlineDownload = page.waitForEvent("download");
+    await button.click();
+    const offlineFile = await offlineDownload;
+    expect((await downloadedRows(offlineFile))[0]).toEqual([
+        "Date",
+        "Start",
+        "End",
+        "East (MWh)",
+        "West · previous forecast (MWh)",
+        "Total · includes a previous forecast (MWh)",
+    ]);
+    await page.context().setOffline(false);
+    await expect(button).toBeDisabled();
+    await expect(notice).toBeVisible();
 });

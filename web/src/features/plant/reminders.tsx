@@ -282,6 +282,19 @@ function ReminderSettings({ scope, region, focusFallback }: ReminderProps) {
                 });
         },
     };
+    // Nothing to set yet: a save here could only keep the email off past the approval.
+    if (answer?.awaits_first_approval)
+        return (
+            <section className="panel" aria-labelledby={headingId}>
+                <h2 id={headingId} className="sr-only">
+                    {t("emailReminders")}
+                </h2>
+                <p>
+                    {t("startsWithApproval")}
+                    {manage && ` ${t("changeAfterApproval")}`}
+                </p>
+            </section>
+        );
     return (
         <div
             className={styles.panel}

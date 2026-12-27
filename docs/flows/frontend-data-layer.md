@@ -21,4 +21,5 @@ How screens read and write: `web/src/lib/api`, `web/src/lib/idempotency.ts`, `we
   is being updated or is minutes old (`web/src/lib/api/reads-in-turn.ts`).
 - The file of all plants leaves the sum empty in an hour where one plant has no figure: a sum without it would be
   filed as the whole. Its first and last hours follow the rule of the [forecast email](forecast-email.md#contents),
-  over all plants.
+  over all plants. A figure known to be superseded is waited for or, when nothing newer is coming, its column
+  and the total say "previous forecast": the file goes into a plan.

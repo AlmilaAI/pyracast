@@ -2388,6 +2388,7 @@
               "support-parity-viewer@example.test"
             ]
           },
+          "awaits_first_approval": false,
           "deliveries": [
             {
               "collected_at": null,
@@ -2464,6 +2465,7 @@
               "support-parity-viewer@example.test"
             ]
           },
+          "awaits_first_approval": true,
           "deliveries": [],
           "enabled": true,
           "files_plan": true,
@@ -4987,6 +4989,7 @@
         200,
         {
           "addresses": null,
+          "awaits_first_approval": false,
           "deliveries": [
             {
               "collected_at": null,
@@ -5028,6 +5031,7 @@
         200,
         {
           "addresses": null,
+          "awaits_first_approval": true,
           "deliveries": [],
           "enabled": true,
           "files_plan": true,
