@@ -458,7 +458,8 @@ def _joined(months: Iterable[tuple[date, date]]) -> list[tuple[date, date]]:
 def covered_by_settlement(now: datetime) -> Q:
     """Readings of real-time days that every plant on the feed holds in a complete settled month.
 
-    Settlement outranks real-time output hour by hour, so no forecast or screen waits for them."""
+    Settlement outranks real-time output hour by hour, so no forecast, past day or screen waits for
+    them."""
     floor = prior_day(now.astimezone(TIMEZONE).date(), 2 * HORIZON_DAYS)
     months: defaultdict[tuple[int, int], set[tuple[date, date]]] = defaultdict(set)
     for connection, meter_period, first, last in MeterSubscription.objects.filter(

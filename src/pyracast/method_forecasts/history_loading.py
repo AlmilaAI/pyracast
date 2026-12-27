@@ -10,7 +10,8 @@ from django.db.models import Count, Min, Q, QuerySet
 
 from pyracast.hosted_weather.models import HostedRun, WeatherFeedStatus
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.metering.collection_models import CollectionState
+from pyracast.metering.collection_models import CollectionState, MeterRequirement
+from pyracast.metering.market_priority import covered_by_settlement
 from pyracast.metering.models import EpiasCollectionJob, EpiasJobStatus
 from pyracast.method_forecasts.models import RequestStatus, RetrospectiveUnit, UnitOutcome
 from pyracast.method_forecasts.retrospective import (
@@ -149,7 +150,9 @@ def _production(now: datetime, points: _Points) -> _Step:
     jobs = EpiasCollectionJob.objects.filter(
         active_plant("plant__"), plant__in=points, background=True
     ).exclude(subscription__collection__status=CollectionState.BLOCKED_DIRECTORY)
-    waiting = jobs.filter(status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING))
+    waiting = jobs.filter(status__in=(EpiasJobStatus.PENDING, EpiasJobStatus.RUNNING)).exclude(
+        requirement__in=MeterRequirement.objects.filter(covered_by_settlement(now))
+    )
     found = waiting.aggregate(left=Count("pk"), began=Min("created_at"))
     # A night's ordinary reads are done within the hour.
     if not found["left"] or now - found["began"] < timedelta(hours=1):

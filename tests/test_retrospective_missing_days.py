@@ -21,7 +21,13 @@ from pyracast.hosted_weather.models import (
     WithdrawalReplacementState,
 )
 from pyracast.local_time import local_day_bounds
-from pyracast.metering.models import EpiasCollectionJob, MeterCollection, MeterRequirement
+from pyracast.metering.collection_models import Coverage
+from pyracast.metering.models import (
+    EpiasCollectionJob,
+    MeterCollection,
+    MeterPeriod,
+    MeterRequirement,
+)
 from pyracast.metering.requirements import seed_collection
 from pyracast.method_forecasts.models import RetrospectiveRequest, RetrospectiveUnit
 from pyracast.method_forecasts.retrospective import day_ahead_slot, start_retrospective
@@ -44,7 +50,7 @@ from pyracast.weather_centres.runs import cloud_run
 from tests.support.centre_weather import keep, keep_point_history_gaps
 from tests.support.incidents import incident
 from tests.support.job_states import fail_meter_requirements, seed_completed_meter_history
-from tests.support.meter_periods import Meter
+from tests.support.meter_periods import Meter, collected
 from tests.support.metering import (
     PROVIDER_PLANT,
     connect,
@@ -221,6 +227,49 @@ def test_a_market_plant_waits_for_its_readings_and_counts_them(site: Morning) ->
     # The delivered days run from 3 September and one of them stood still, so sixty days with
     # readings lie before 3 November.
     assert planned_days(site) == [LAST - offset * STEP for offset in range(29)]
+
+
+def test_past_days_are_shown_once_the_months_are_settled_and_the_weather_is_in(
+    site: Morning,
+) -> None:
+    connect(site.plant, site.system.admin, Meter(settlement=77))
+    months = EpiasCollectionJob.objects.filter(source_kind="settlement_injection")
+    *earlier, newest = months.order_by("target_date")
+    collected(earlier, site.now)
+    weather_arrives(site)
+    # Real-time days of the newest month are still the only word on them.
+    plans_nothing(site)
+
+    collected([newest], site.now)
+    covered = EpiasCollectionJob.objects.filter(source_kind="realtime_generation")
+    assert set(covered.values_list("status", flat=True)) == {"pending"}
+    days = planned_days(site)
+    assert days[:3] == QUALIFYING
+    unit = RetrospectiveUnit.objects.get(target_date=QUALIFYING[1])
+    deliver_retrospective_unit(unit.pk)
+    issue = MethodIssue.objects.get(plant=site.plant, target_date=QUALIFYING[1])
+    assert issue.origin == MethodIssueOrigin.RETROSPECTIVE
+    compared = plant_production_comparison(
+        Operator(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        start_date=QUALIFYING[1],
+        end_date=QUALIFYING[1],
+        official_plan_read=OFFICIAL_PLAN_READ,
+    )
+    assert any(hour.forecast_energy_mwh is not None for hour in compared.days[0].hours)
+
+
+def test_a_settled_month_covers_nothing_for_a_plant_that_lost_it(site: Morning) -> None:
+    connect(site.plant, site.system.admin, Meter(settlement=77))
+    months = EpiasCollectionJob.objects.filter(source_kind="settlement_injection")
+    collected(months, site.now)
+    weather_arrives(site)
+    MeterPeriod.objects.filter(
+        period_start=date(2026, 11, 1), collection__source_kind="settlement_injection"
+    ).update(coverage_state=Coverage.WITHDRAWN)
+    plans_nothing(site)
 
 
 def test_a_market_reading_that_never_comes_stops_holding_the_days_back(site: Morning) -> None:
