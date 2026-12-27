@@ -21,7 +21,11 @@ def test_fold_tr_and_register_load_and_expiry() -> None:
     assert "iletim" in w.fold_tr("İletim")
     assert "dahili" in w.fold_tr("Dâhilî")
 
-    real = w.load_register()
+    def fetch(url: str) -> tuple[bytes, dict[str, str]]:
+        assert url == "https://pyracast.app/market-rules.json"
+        return (w.ROOT / "src/pyracast/market_rules/migrations/TR.json").read_bytes(), {}
+
+    real = w.load_register(fetch=fetch)
     assert len(real) >= 16
     assert real["kupst.priceFloor"][0]["validUntil"] == "2026-12-31"
     quarter_hour = {"balancing.quarterHour": real["balancing.quarterHour"]}

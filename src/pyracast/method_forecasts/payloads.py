@@ -28,18 +28,13 @@ from pyracast.plants.quarter_forecast import quarter_payload
 from pyracast.shared_correction.base_record import InverterAcInService, cap_in_service
 from pyracast.solar import Daylight, daylight_energy_windows, daylight_window
 
-from .computed_day import ComputedDay
-from .gate import HOUR
+from .computed_day import ComputedDay, hourly_power
 
 logger = logging.getLogger(__name__)
 
 
 def _json(value: object) -> object:
     return json.loads(json.dumps(value, cls=DjangoJSONEncoder, allow_nan=False))
-
-
-def hourly_power(day: DayForecast) -> tuple[PowerInterval, ...]:
-    return tuple(PowerInterval(hour.start, hour.start + HOUR, hour.power_mw) for hour in day.hours)
 
 
 def power_payload(

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { spawnSync } from "node:child_process";
 import {
     defineConfig,
@@ -6,6 +7,11 @@ import {
 } from "@playwright/test";
 import { partIdentity } from "./testing/merge-coverage";
 import { coverageRun, serverOrigin, webServer } from "./tests/support/server";
+
+process.env.PYRACAST_MARKET_RULES_DIR ??= path.resolve(
+    __dirname,
+    "../src/pyracast/market_rules/migrations",
+);
 
 // bundle.json is never committed; compile it once in the coordinator process before workers load specs.
 if (!process.env.PYRACAST_CONTENT_DIR && !process.env.TEST_WORKER_INDEX) {

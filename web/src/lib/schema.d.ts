@@ -1607,16 +1607,29 @@ export interface components {
             /** Format: date-time */
             ends_at: string;
         };
-        DbpNoticeOutput: {
-            certainty: components["schemas"]["CertaintyEnum"];
-            filer: components["schemas"]["FilerEnum"];
-            facility: string;
-            eic: string | null;
-            uevcb: string | null;
+        DbpCapacityRowOutput: {
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string | null;
+            starts_by_day: boolean;
+            ends_by_day: boolean;
             /** Format: double */
             available_mw: number | null;
             /** Format: double */
             unavailable_mw: number | null;
+        };
+        DbpNoticeOutput: {
+            certainty: components["schemas"]["CertaintyEnum"];
+            filer: components["schemas"]["FilerEnum"];
+            planned: boolean;
+            overlaps: boolean;
+            facility: string;
+            eic: string | null;
+            uevcb: string | null;
+            rows: components["schemas"]["DbpCapacityRowOutput"][];
+            /** Format: date */
+            return_on: string | null;
         };
         /**
          * @description * `MWp` - MWp

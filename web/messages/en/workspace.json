@@ -1082,9 +1082,11 @@
         "confirm": "Yes, stop them"
     },
     "DbpNotice": {
-        "requiredPlant": "About {mw} MW is out in this outage. Losses of 30 MW or more are entered on the Inside Information Platform (DBP) within 1 hour once known or confirmed, and updated there on any change or end. Pyracast does not file this.",
-        "possiblePlant": "If this is a licensed plant losing 30 MW or more, enter it on the Inside Information Platform (DBP) within 1 hour once known or confirmed, and update it there on any change or end. Pyracast does not file this.",
+        "requiredPlant": "About {mw} MW is out in this outage. Losses of 30 MW or more are entered on the Inside Information Platform (DBP) without delay, within 1 hour of arising at the latest, and updated there without delay on any change or end. Pyracast does not file this.",
+        "requiredOverlap": "With overlapping outages, up to {mw} MW is out. The fields give the plant's whole loss; do not enter the same hours again from the other outage's card. Losses of 30 MW or more are entered on the Inside Information Platform (DBP) without delay, within 1 hour of arising at the latest, and updated there without delay on any change or end. Pyracast does not file this.",
+        "possiblePlant": "If this is a licensed plant losing 30 MW or more, enter it on the Inside Information Platform (DBP) without delay, within 1 hour of arising at the latest, and update it there without delay on any change or end. Pyracast does not file this.",
         "aggregatorLoss": "About {mw} MW is out in this outage. Tell your aggregator immediately; they file the plan and, where needed, the DBP notice. Tell them again on any change or end. Pyracast does not do this for you.",
+        "aggregatorOverlap": "With overlapping outages, up to {mw} MW is out. Tell your aggregator immediately; they file the plan and, where needed, the DBP notice. Tell them again on any change or end. Pyracast does not do this for you.",
         "aggregator": "Tell your aggregator about the outage immediately; they file the plan and, where needed, the DBP notice. Tell them again on any change or end. Pyracast does not do this for you.",
         "toggleFields": "DBP fields",
         "copyFields": "Copy fields",
@@ -1106,7 +1108,7 @@
         "fields": {
             "facility": "Power Plant / Facility",
             "eic": "Power Plant / Facility EIC Code",
-            "uevcb": "UGSM",
+            "uevcb": "UGSM EIC code",
             "plannedUnplanned": "Planned / Unplanned",
             "faultMaintenance": "Fault / Maintenance",
             "eventStatus": "Event Status",

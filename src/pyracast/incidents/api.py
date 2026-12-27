@@ -16,7 +16,12 @@ from pyracast.accounts.attribution import shown_actor
 from pyracast.accounts.authorization import Authority, WorkspaceAccess, access_of, authorize
 from pyracast.api import errors
 from pyracast.api.serializers import FiniteFloat, InputSerializer
-from pyracast.change_requests.queries import OwnPendingOutage, outage_proposal, own_pending_outages
+from pyracast.change_requests.queries import (
+    OwnPendingOutage,
+    outage_proposal,
+    outages_proposed_at,
+    own_pending_outages,
+)
 from pyracast.change_requests.zero_price_hours import zero_price_hours
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents import operations
@@ -279,14 +284,25 @@ class IncidentOutput(serializers.ModelSerializer[PlantIncident]):
         read_only_fields = tuple(f for f in fields if f not in RECEIPT_FIELDS)
 
 
+class DbpCapacityRowOutput(serializers.Serializer[dict[str, Any]]):
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField(allow_null=True)
+    starts_by_day = serializers.BooleanField()
+    ends_by_day = serializers.BooleanField()
+    available_mw = serializers.FloatField(allow_null=True)
+    unavailable_mw = serializers.FloatField(allow_null=True)
+
+
 class DbpNoticeOutput(serializers.Serializer[dict[str, Any]]):
     certainty = serializers.ChoiceField(choices=("required", "possible"))
     filer = serializers.ChoiceField(choices=("plant", "aggregator"))
+    planned = serializers.BooleanField()
+    overlaps = serializers.BooleanField()
     facility = serializers.CharField()
     eic = serializers.CharField(allow_null=True)
     uevcb = serializers.CharField(allow_null=True)
-    available_mw = serializers.FloatField(allow_null=True)
-    unavailable_mw = serializers.FloatField(allow_null=True)
+    rows = DbpCapacityRowOutput(many=True)
+    return_on = serializers.DateField(allow_null=True)
 
 
 @extend_schema_field(DbpNoticeOutput(allow_null=True))
@@ -472,7 +488,7 @@ def _safe_dbp_notices(
     plant: Plant, rows: Sequence[PlantIncident], now: datetime
 ) -> dict[int, DbpNotice]:
     try:
-        return dbp_notices_for_list(plant, rows, now=now)
+        return dbp_notices_for_list(plant, rows, now=now, proposed_at=outages_proposed_at)
     except Exception:
         logger.exception("dbp_notice_failed plant_id=%s", plant.pk)
         return {}

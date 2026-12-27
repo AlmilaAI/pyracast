@@ -28,14 +28,11 @@ from tests.support.morning import morning as morning
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-def test_the_same_held_inputs_make_the_same_forecasts_at_either_time(morning: Morning) -> None:
+def _held_weather(morning: Morning) -> WeatherSite:
     morning.hold_previous()
     for member in Member:
         hold_run(member, gate_run(member, REFERENCE), REFERENCE)
-    morning_version(morning)
-    configuration = morning.plant.current_configuration
-    assert configuration is not None
-    site = WeatherSite(
+    return WeatherSite(
         plant_facts(morning.system.region, morning.facts),
         morning.facts,
         capacity_of(morning.facts.plant),
@@ -43,6 +40,13 @@ def test_the_same_held_inputs_make_the_same_forecasts_at_either_time(morning: Mo
         Mode.PAID,
         "net_export",
     )
+
+
+def test_the_same_held_inputs_make_the_same_forecasts_at_either_time(morning: Morning) -> None:
+    site = _held_weather(morning)
+    morning_version(morning)
+    configuration = morning.plant.current_configuration
+    assert configuration is not None
     as_of = REFERENCE
     yesterday = as_of.replace(hour=9, minute=0) - DAY
     with morning.monkeypatch.context() as clock:
@@ -79,3 +83,24 @@ def test_the_same_held_inputs_make_the_same_forecasts_at_either_time(morning: Mo
     assert [forecast_payloads(row) for row in rows] == [forecast_payloads(row) for row in old]
     assert forecast_payloads(rows[0]) == forecast_payloads(single[0])
     assert saved.target_runs[TOMORROW.isoformat()] == alone.target_runs[TOMORROW.isoformat()]
+
+
+def test_a_morning_without_readings_keeps_the_weather_and_refuses_each_day(
+    morning: Morning,
+) -> None:
+    site = _held_weather(morning)
+    configuration = morning.plant.current_configuration
+    assert configuration is not None
+    prepared = prepare(site, REFERENCE, {}, target_days=(TOMORROW, AFTER))
+    rows = compute_rows(site, configuration, prepared, lambda: 0)
+    assert [row.target_date for row in rows] == [TOMORROW, AFTER]
+    for row in rows:
+        assert row.status == "short_meter_history"
+        assert row.payloads is None
+        assert row.inputs["target_runs"] == prepared.target_runs[row.target_date.isoformat()]
+        assert set(prepared.target_runs[row.target_date.isoformat()]) == set(Member)
+        assert row.inputs["calculation"] == {"corrected": False}
+        assert row.diagnostics["history_progress"] == {
+            "stage": "short_meter_history",
+            "member_meter_counts": [[0, 0] for _ in Member],
+        }

@@ -408,6 +408,15 @@ cat >/mock-bin/sync <<'SH'
 printf 'sync %s\n' "$*" >>/calls
 exec /usr/bin/sync "$@"
 SH
+cat >/mock-bin/install <<'SH'
+#!/bin/bash
+# The container may not give a directory to another user.
+if [[ $1 == -d && $2 == -o && $3 == 65532 ]]; then
+  printf 'install %s\n' "$*" >>/calls
+  exec /usr/bin/install -d "${@:6}"
+fi
+exec /usr/bin/install "$@"
+SH
 chmod 755 /mock-bin/*
 export PATH=/mock-bin:$PATH
 revision=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -1022,7 +1031,7 @@ PY
       sed '1,/^sync -f \/var\/lib\/pyracast\/release-blocked$/d' /calls >/after-marker
       if grep -Ew 'postgres|rabbitmq|gateway|migrate|bootstrap_database.py|opening-broker|record|serving' /after-marker; then exit 1; fi
       [[ "$(grep -c ' --kind prerelease ' /calls)" == 1 ]]
-      [[ "$(grep -c ' run --rm ' /calls)" == 1 ]]
+      [[ "$(grep -c ' run --rm ' /calls)" == 2 ]]
       awk '
         /bootstrap_database\.py converge / { converged=NR }
         / migrate python -c .*check_release/ { if (!converged) exit 1; checked=NR }
@@ -1033,7 +1042,8 @@ PY
         / stop -t 660 background$/ { if (!notice) exit 1; background=NR }
         / stop -t 660 worker$/ { if (!background) exit 1; jobs=NR }
         / stop -t 660 dispatcher notifications$/ { if (!jobs) exit 1; mail=NR }
-        / up -d --no-deps --wait --wait-timeout 180 api web$/ { if (!mail) exit 1; site=NR }
+        / run --rm --no-deps dispatcher pyracast publish_market_rules$/ { if (!mail) exit 1; rates=NR }
+        / up -d --no-deps --wait --wait-timeout 180 api web$/ { if (!rates) exit 1; site=NR }
         /^curl / { if (!site) exit 1; ready=NR }
         / up -d --no-deps --wait --wait-timeout 180 worker notifications$/ { if (!ready) exit 1; workers=NR }
         /^sync -f \/opt\/pyracast$/ { if (!workers) exit 1; promoted=NR }
@@ -1867,7 +1877,8 @@ PY
           / up -d rabbitmq$/ { if (!postgres) exit 1; broker=NR }
           / run --rm --no-deps migrate$/ { if (!broker) exit 1; migration=NR }
           / migrate pyracast migrate --check$/ { if (!migration) exit 1; checked=NR }
-          /^curl / { if (!reconverged) exit 1; ready=NR }
+          / run --rm --no-deps dispatcher pyracast publish_market_rules$/ { if (!reconverged) exit 1; rates=NR }
+          /^curl / { if (!rates) exit 1; ready=NR }
           / up -d --no-deps --wait --wait-timeout 180 background$/ { if (!ready) exit 1; background=NR }
           /^systemctl enable --now / { if (!background) exit 1; installed=NR }
           /^systemctl start pyracast.service$/ { if (!installed || !finished) exit 1 }

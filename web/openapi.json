@@ -9588,25 +9588,23 @@
                 },
                 "required": ["ends_at", "starts_at"]
             },
-            "DbpNoticeOutput": {
+            "DbpCapacityRowOutput": {
                 "type": "object",
                 "properties": {
-                    "certainty": {
-                        "$ref": "#/components/schemas/CertaintyEnum"
-                    },
-                    "filer": {
-                        "$ref": "#/components/schemas/FilerEnum"
-                    },
-                    "facility": {
-                        "type": "string"
-                    },
-                    "eic": {
+                    "starts_at": {
                         "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time",
                         "nullable": true
                     },
-                    "uevcb": {
-                        "type": "string",
-                        "nullable": true
+                    "starts_by_day": {
+                        "type": "boolean"
+                    },
+                    "ends_by_day": {
+                        "type": "boolean"
                     },
                     "available_mw": {
                         "type": "number",
@@ -9621,12 +9619,61 @@
                 },
                 "required": [
                     "available_mw",
+                    "ends_at",
+                    "ends_by_day",
+                    "starts_at",
+                    "starts_by_day",
+                    "unavailable_mw"
+                ]
+            },
+            "DbpNoticeOutput": {
+                "type": "object",
+                "properties": {
+                    "certainty": {
+                        "$ref": "#/components/schemas/CertaintyEnum"
+                    },
+                    "filer": {
+                        "$ref": "#/components/schemas/FilerEnum"
+                    },
+                    "planned": {
+                        "type": "boolean"
+                    },
+                    "overlaps": {
+                        "type": "boolean"
+                    },
+                    "facility": {
+                        "type": "string"
+                    },
+                    "eic": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "uevcb": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "rows": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/DbpCapacityRowOutput"
+                        }
+                    },
+                    "return_on": {
+                        "type": "string",
+                        "format": "date",
+                        "nullable": true
+                    }
+                },
+                "required": [
                     "certainty",
                     "eic",
                     "facility",
                     "filer",
-                    "uevcb",
-                    "unavailable_mw"
+                    "overlaps",
+                    "planned",
+                    "return_on",
+                    "rows",
+                    "uevcb"
                 ]
             },
             "DcPowerUnitEnum": {

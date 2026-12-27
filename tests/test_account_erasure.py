@@ -179,6 +179,7 @@ KEPT = {
     "outreach.MailRefusal.recorded_by": HISTORY,
     "outreach.MailRefusal.withdrawn_by": HISTORY,
     "outreach.SenderDetails.updated_by": HISTORY,
+    "market_rules.MarketDecision.recorded_by": HISTORY,
     "metering.EicVerification.operator": "the worker rechecks operator authority before connecting",
     "metering.PlantCodeProposal.proposed_by": HISTORY,
     "metering.PlantCodeProposal.accepted_by": HISTORY,

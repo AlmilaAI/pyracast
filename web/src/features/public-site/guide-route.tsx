@@ -1,3 +1,8 @@
+import { canPriceImbalance } from "@/lib/imbalance";
+import { canPriceKupst } from "@/lib/kupst";
+import { kupstPath } from "@/lib/content/paths";
+import { marketSample } from "./instruments/market-days";
+import { sampleDay } from "./instruments/kupst/model";
 import type { Metadata } from "next";
 import type { ComponentType, ReactNode } from "react";
 import { notFound } from "next/navigation";
@@ -87,16 +92,30 @@ export function GuideRoute({
     const { article, ruleData, day } = guideAt(path);
     if (!article) notFound();
     const props = { day, ruleData };
+    const { rules } = ruleData;
+    const available =
+        !Frame ||
+        (path === kupstPath
+            ? canPriceKupst(rules, sampleDay)
+            : marketSample.dates.every((date) =>
+                  canPriceImbalance(rules, date),
+              ));
     const page = (
         <GuidePage
             article={article}
             {...props}
-            instrument={Instrument && <Instrument {...props} />}
+            instrument={
+                available ? (
+                    Instrument && <Instrument {...props} />
+                ) : (
+                    <p role="status">Bu dönemin oranı henüz açıklanmadı.</p>
+                )
+            }
             partOf={(section) => {
                 const Part = parts?.[section];
-                return Part && <Part {...props} />;
+                return available && Part && <Part {...props} />;
             }}
         />
     );
-    return Frame ? <Frame {...props}>{page}</Frame> : page;
+    return Frame && available ? <Frame {...props}>{page}</Frame> : page;
 }

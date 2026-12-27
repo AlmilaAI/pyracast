@@ -1,6 +1,6 @@
 # Writing and publishing guides
 
-Guides are Markdoc files under `content/TR/tr/<slug>.md`, backed by dated legal rules in `content/rules/TR/rules.json` and optional pictures in `content/media/`. Adding a guide needs no code changes. The authoring commands use `web/content-tools/`.
+Guides are Markdoc files under `content/TR/tr/<slug>.md`, backed by [console rates](../docs/flows/publishing.md#market-rates), guide rules in `content/rules/TR/rules.json` and optional pictures in `content/media/`. Adding a guide needs no code changes. The authoring commands use `web/content-tools/`.
 
 ## Commands
 
@@ -42,4 +42,4 @@ Optional positional arguments: `[contentDir] [YYYY-MM-DD]` (defaults to `content
   - Instrument slots use `{% kupst-instrument /%}`, `{% imbalance-instrument /%}` or `{% kgup-instrument /%}` in their guide. Deploy the renderer before publishing a new block.
   - `{% chart name="kupst.hour"|"kupst.floor"|"plan.window"|"imbalance.hour" /%}` — computed drawings only; use `content/media/` for other illustrations.
 - **Placeholders**: `{rule:id}`, `{rule:id@YYYY-MM-DD}`, `{from:id}`, `{before:id}`, `{example:key}`, `{obs:key}`.
-- **Rules & quarantine**: Any rule id added to `content/rules/TR/rules.json` (`TL/MWh`, `TL`, `ratio`, `count`, `minutes`, `clockMinutes`, `hours`, `days`, `MWh`, `MW`, `kWh`, `kW`) works immediately. Adding `underReview: { since, gazetteUrl }` on a rule version shows a quarantine banner on affected guides, calculators, the Atom feed and `check:content`. Bare legal rates, legal `TL/MWh` limits, minute limits and fault counts fail validation with the suggested `{rule:id}`. Internal links, section anchors and images are checked by the compiler; lychee checks external `https://` URLs with `--online`.
+- **Rules & quarantine**: Any guide rule outside the console added to `content/rules/TR/rules.json` (`TL/MWh`, `TL`, `ratio`, `count`, `minutes`, `clockMinutes`, `hours`, `days`, `MWh`, `MW`, `kWh`, `kW`) works immediately. Adding `underReview: { since, gazetteUrl }` on a rule version shows a quarantine banner on affected guides, calculators, the Atom feed and `check:content`. Bare legal rates, legal `TL/MWh` limits, minute limits and fault counts fail validation with the suggested `{rule:id}`. Internal links, section anchors and images are checked by the compiler; lychee checks external `https://` URLs with `--online`.

@@ -454,10 +454,16 @@ const cases: readonly Case[] = [
 ];
 
 test("imbalance arithmetic matches DUY art. 110 and 111 across regimes and boundary dates", () => {
+    const plain = structuredClone(marketRules);
+    plain["imbalance.formula"]!.at(-1)!.formula = "plain";
     for (const c of cases) {
         const hour: ImbalanceHour = { ...defaultImbalanceHour, ...c.hour };
         const day = c.day ?? "2026-12-26";
-        const rules = imbalanceRules(marketRules, hour.direction, day);
+        const rules = imbalanceRules(
+            c.name.startsWith("January 2027") ? plain : marketRules,
+            hour.direction,
+            day,
+        );
         expect(rules, c.name).toBeDefined();
         const result = imbalanceOfHour(hour, rules!);
         expect(
@@ -483,17 +489,20 @@ test("imbalance arithmetic matches DUY art. 110 and 111 across regimes and bound
     }
 });
 
-test("extending the three optional formula rules in rules.json restores floor, surplus debt and ceiling uplift in 2027 without code changes", () => {
+test("provisional 2027 keeps all steps and fails closed if one is missing", () => {
     const extended = structuredClone(marketRules);
     for (const id of [
         "imbalance.lowPriceThreshold",
         "imbalance.lowPriceBase",
         "imbalance.ceilingStep",
-    ] as const) {
-        const last = extended[id]!.at(-1)!;
-        delete last.validUntil;
+        "imbalance.formula",
+    ]) {
+        const missing = { ...extended };
+        delete missing[id];
+        expect(
+            imbalanceRules(missing, "deficit", "2027-01-01"),
+        ).toBeUndefined();
     }
-
     const zeroRules = imbalanceRules(extended, "surplus", "2027-01-01")!;
     const zeroResult = imbalanceOfHour(
         {
@@ -542,7 +551,7 @@ test("extending the three optional formula rules in rules.json restores floor, s
 });
 
 test("days outside the rule dates have no imbalance calculation", () => {
-    for (const day of ["2026-04-03", "2028-01-01", "2026-02-30", ""])
+    for (const day of ["2025-04-04", "2028-01-01", "2026-02-30", ""])
         expect(
             imbalanceRules(marketRules, "deficit", day),
             day,

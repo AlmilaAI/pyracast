@@ -1,5 +1,7 @@
 import datetime
+import json
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,6 +16,9 @@ from pyracast.hosted_weather.models import (
     WeatherService,
     WeatherTerms,
 )
+from pyracast.market_rules.models import MarketDecision, MarketRuleValue
+from pyracast.market_rules.publication import public_decision
+from pyracast.market_rules.register import Entry
 from pyracast.metering.directory_models import DirectoryHead
 from pyracast.metering.models import MarketAccount
 from pyracast.schema_catalog import SNAPSHOT, differences, read_catalog, recorded, serialized
@@ -28,6 +33,8 @@ SEED_MODELS: tuple[type[models.Model], ...] = (
     WeatherTerms,
     MarketAccount,
     DirectoryHead,
+    MarketDecision,
+    MarketRuleValue,
 )
 FINAL_SEED_TABLES = frozenset(model._meta.db_table for model in SEED_MODELS)
 DJANGO_METADATA_TABLES = frozenset({"django_migrations", "django_content_type", "auth_permission"})
@@ -218,6 +225,14 @@ def test_fresh_build_on_secondary_alias_matches_catalog_and_seeds_without_touchi
             ("settlement", None),
         ]
         assert heads[0].updated_at == heads[1].updated_at
+
+        register = json.loads(Path("src/pyracast/market_rules/migrations/TR.json").read_text())
+        assert [
+            public_decision(
+                Entry(row, {v.code: v.choice or v.number for v in row.rates.order_by("pk")})
+            )
+            for row in MarketDecision.objects.using(alias).order_by("pk")
+        ] == register["decisions"]
 
         with db.cursor() as cursor:
             for table in db.introspection.table_names():

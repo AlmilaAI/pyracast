@@ -35,6 +35,8 @@ export type Citation = {
 };
 
 export type MarketRule = {
+    formula?: "plain" | "stepped";
+    isFinal?: boolean;
     market: MarketCode;
     value: number;
     unit: RuleUnit;
@@ -104,6 +106,7 @@ export const kupstCalculatorRuleIds = [
 ] as const;
 
 export const imbalanceRequiredRuleIds = [
+    "imbalance.formula",
     "imbalance.k.deficit",
     "imbalance.k.surplus",
     "imbalance.k.balanced",

@@ -23,6 +23,7 @@ from pyracast.background.failures import (
     run_steps,
 )
 from pyracast.incidents.stop_decisions import settle_unseen_stop_questions
+from pyracast.market_rules.publication import publish as publish_market_rules
 from pyracast.metering.directory_reconcile import (
     reconcile_market_directory,
     reconcile_pending_proposals,
@@ -151,6 +152,7 @@ def _retention() -> PhaseOutcome:
 def _schedule_market(now: datetime, sweep_turn: int | None = None) -> None:
     failed = 0
     for schedule in (
+        publish_market_rules,
         partial(reconcile_pending_meter_publications, now),
         partial(reconcile_completed_meter_jobs, now),
         partial(enqueue_due_epias_jobs, now=now, turn=sweep_turn),

@@ -205,7 +205,7 @@ test("the figures of extreme prices follow the rules of the chosen day", async (
     await expect(price(page)).toContainText("Artırılmış tavan");
     await expect(price(page)).toContainText(/4\.725\sTL/);
     await expect(page.locator("#ne-degisiyor")).toContainText(
-        /2026 kurallarıyla 1\.017\sTL, 2027 için yayımlanan kurallarla 540\sTL/,
+        "Dengesizlik hesabı kesinleşmedi.",
     );
 
     await form(page).getByLabel("Tarih").fill("2027-01-02");
@@ -217,10 +217,8 @@ test("the figures of extreme prices follow the rules of the chosen day", async (
     await expect(loss(page)).toHaveText("—");
     await smf.fill("4500");
     await direction.selectOption("deficit");
-    await expect(loss(page)).toHaveText(lira("540"));
-    await expect(form(page)).toContainText(
-        /Resmî Gazete formülüyle dengesizlik 540\sTL, EPDK'nın derlediği metinle 1\.017\sTL/,
-    );
+    await expect(loss(page)).toHaveText(lira("1.017"));
+    await expect(form(page)).toContainText("Dengesizlik hesabı kesinleşmedi.");
     await ptf.fill("2450");
     await smf.fill("3200");
     await expect(loss(page)).not.toHaveText(lira("540"));
@@ -313,12 +311,11 @@ test("the plant and its plan change the KÜPST and a plant that cannot sell sees
     await expect(sun(page)).toHaveAttribute("max", "33.8");
     await kind.selectOption("licensed");
     await form(page).getByLabel("Tarih").fill("2026-10-31");
+    // The day arrives with its prices; figures typed before that are replaced.
+    await expect(cost(page)).toHaveText("—");
     await field(page, "PTF (TL/MWh)").fill("2450");
     await field(page, "SMF (TL/MWh)").fill("3200");
-    await expect(cost(page)).toHaveText("—");
-    await expect(form(page)).toContainText(
-        "1 Kasım 2026 ve sonrasındaki KÜPST",
-    );
+    await expect(cost(page)).not.toHaveText("—");
 });
 
 test("unclear numbers and foreign dates are explained and the last figures stay", async ({
@@ -341,7 +338,7 @@ test("unclear numbers and foreign dates are explained and the last figures stay"
     const date = form(page).getByLabel("Tarih");
     await date.fill("2028-01-01");
     await expect(date).toHaveAccessibleDescription(
-        /4 Nisan 2026 – 31 Aralık 2027 arasında bir gün seçin/,
+        /5 Nisan 2025 – 31 Aralık 2027 arasında bir gün seçin/,
     );
     await expect(loss(page)).toHaveText(lira("1.884"));
 });
