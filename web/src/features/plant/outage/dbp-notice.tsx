@@ -42,60 +42,80 @@ export function DbpNoticeNote({ outage }: { outage: OutageRow }) {
     const mwCell = (mw: number | null) =>
         mw === null ? missing : t("mwValue", { mw: recorded(mw) });
     const isAgg = notice.filer === "aggregator";
+    const known = notice.rows.flatMap((row) => row.unavailable_mw ?? []);
     const lossMw =
-        isAgg || notice.certainty === "required" ? notice.unavailable_mw : null;
+        (isAgg || notice.certainty === "required") && known.length
+            ? Math.max(...known)
+            : null;
+    const lossLead = isAgg
+        ? notice.overlaps
+            ? "aggregatorOverlap"
+            : "aggregatorLoss"
+        : notice.overlaps
+          ? "requiredOverlap"
+          : "requiredPlant";
     const lead =
         lossMw !== null
-            ? t(isAgg ? "aggregatorLoss" : "requiredPlant", {
-                  mw: recorded(lossMw),
-              })
+            ? t(lossLead, { mw: recorded(lossMw) })
             : t(isAgg ? "aggregator" : "possiblePlant");
 
-    const partial =
-        outage.effect === "stations_out" ||
-        outage.effect === "reduced_capacity";
-    const planned =
-        outage.planned ||
-        Date.parse(outage.starts_at) > Date.parse(outage.created_at);
     const faultKind =
         outage.kind === "maintenance"
             ? "maintenance"
             : FAULT_KINDS.has(outage.kind)
               ? "fault"
               : "other";
-    const startMs = Date.parse(outage.starts_at);
-    const fmtBound = (ms: number) =>
-        partial
+    const startValue = (iso: string, byDay: boolean) => {
+        const ms = Date.parse(iso);
+        return byDay
             ? t("enterHourOnDbp", { date: fmtIst(ms, true) })
             : fmtIst(ms, false);
-    const endValue = outage.ends_at
-        ? fmtBound(Date.parse(outage.ends_at) - (partial ? 1 : 0))
-        : outage.expected_return_on
-          ? t("enterReturnHourOnDbp", {
-                date: outage.expected_return_on.split("-").reverse().join("/"),
-            })
-          : t("enterEndHourOnDbp");
+    };
+    // A day's edge is the midnight that closes it: the date is the last day out.
+    const endValue = (iso: string | null, byDay: boolean) => {
+        if (iso === null) {
+            return notice.return_on
+                ? t("enterReturnHourOnDbp", {
+                      date: notice.return_on.split("-").reverse().join("/"),
+                  })
+                : t("enterEndHourOnDbp");
+        }
+        return startValue(
+            byDay ? new Date(Date.parse(iso) - 1).toISOString() : iso,
+            byDay,
+        );
+    };
     const desc = [outage.title.trim(), outage.notes.trim()]
         .filter(Boolean)
         .join(" — ");
-    const rows = [
-        ["facility", notice.facility],
-        ["eic", notice.eic ?? missing],
-        ["uevcb", notice.uevcb ?? missing],
-        ["plannedUnplanned", t(planned ? "planned" : "unplanned")],
-        ["faultMaintenance", t(faultKind)],
-        ["eventStatus", t("active")],
-        ["startDate", fmtBound(startMs)],
-        ["endDate", endValue],
-        ["availableCapacity", mwCell(notice.available_mw)],
-        ["unavailableCapacity", mwCell(notice.unavailable_mw)],
-        ["description", desc || missing],
-    ] as const;
+    // The form's order: the event, one block for each capacity row, the description.
+    const blocks: (readonly (readonly [string, string])[])[] = [
+        [
+            ["facility", notice.facility],
+            ["eic", notice.eic ?? missing],
+            ["uevcb", notice.uevcb ?? missing],
+            ["plannedUnplanned", t(notice.planned ? "planned" : "unplanned")],
+            ["faultMaintenance", t(faultKind)],
+            ["eventStatus", t("active")],
+        ],
+        ...notice.rows.map(
+            (row) =>
+                [
+                    ["startDate", startValue(row.starts_at, row.starts_by_day)],
+                    ["endDate", endValue(row.ends_at, row.ends_by_day)],
+                    ["availableCapacity", mwCell(row.available_mw)],
+                    ["unavailableCapacity", mwCell(row.unavailable_mw)],
+                ] as const,
+        ),
+        [["description", desc || missing]],
+    ];
 
     const handleCopy = () => {
-        const text = rows
-            .map(([k, v]) => `${t(`fields.${k}`)}: ${v}`)
-            .join("\n");
+        const text = blocks
+            .map((block) =>
+                block.map(([k, v]) => `${t(`fields.${k}`)}: ${v}`).join("\n"),
+            )
+            .join("\n\n");
         navigator.clipboard.writeText(text).then(
             () => setCopied("copied"),
             () => setCopied("failed"),
@@ -114,14 +134,23 @@ export function DbpNoticeNote({ outage }: { outage: OutageRow }) {
                 </summary>
                 <div className={styles.body}>
                     <dl className={styles.fields}>
-                        {rows.map(([key, value]) => (
-                            <div key={key} className={styles.row}>
-                                <dt className={styles.label}>
-                                    {t(`fields.${key}`)}
-                                </dt>
-                                <dd className={styles.value}>{value}</dd>
-                            </div>
-                        ))}
+                        {blocks.flatMap((block, index) =>
+                            block.map(([key, value], place) => (
+                                <div
+                                    key={`${index}-${key}`}
+                                    className={
+                                        index && !place
+                                            ? `${styles.row} ${styles.block}`
+                                            : styles.row
+                                    }
+                                >
+                                    <dt className={styles.label}>
+                                        {t(`fields.${key}`)}
+                                    </dt>
+                                    <dd className={styles.value}>{value}</dd>
+                                </div>
+                            )),
+                        )}
                     </dl>
                     <button
                         type="button"

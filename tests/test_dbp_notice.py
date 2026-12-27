@@ -1,15 +1,27 @@
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
+from django.contrib.auth.models import User
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
+from pyracast.accounts.models import Membership
+from pyracast.change_requests.operations import approve_request, submit_incident
+from pyracast.change_requests.queries import outages_proposed_at, request_detail
 from pyracast.incidents import api as incidents_api
-from pyracast.incidents.dbp_notice import DBP_EFFECTIVE_FROM, DBP_PLANT_THRESHOLD_MW
+from pyracast.incidents.dbp_notice import (
+    DBP_EFFECTIVE_FROM,
+    DBP_PLANT_THRESHOLD_MW,
+    dbp_notices_for_list,
+)
+from pyracast.incidents.models import PlantIncident
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasConnection, OfficialScheduleMapping, OfficialScheduleUnit
 from pyracast.plants.capacity import (
@@ -199,6 +211,175 @@ def _list_by_id(fixture: PlantFixture) -> dict[int, dict[str, Any]]:
     return {row["id"]: row for row in response.json()["results"]}
 
 
+def _rows(rows: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+    def at(value: str | None) -> datetime | None:
+        return None if value is None else datetime.fromisoformat(value)
+
+    return [
+        (
+            at(row["starts_at"]),
+            at(row["ends_at"]),
+            row["starts_by_day"],
+            row["ends_by_day"],
+            row["available_mw"],
+            row["unavailable_mw"],
+        )
+        for row in rows
+    ]
+
+
+def _peak(notice: dict[str, Any]) -> float | None:
+    known = [row["unavailable_mw"] for row in notice["rows"] if row["unavailable_mw"] is not None]
+    return max(known, default=None)
+
+
+def _notice(fixture: PlantFixture, outage: dict[str, Any]) -> dict[str, Any]:
+    return cast(dict[str, Any], _list_by_id(fixture)[outage["id"]]["dbp_notice"])
+
+
+def _day(day: int, hour: int = 0) -> datetime:
+    return datetime(2027, 1, day, hour, tzinfo=IST)
+
+
+def _six_stations(label: str) -> PlantFixture:
+    return _make_plant(
+        label,
+        dc_mw=72.0,
+        export_limit_mw=60.0,
+        inverter_capacity_mw=60.0,
+        station_count=6,
+        licence_power_mwe=60.0,
+    )
+
+
+def test_a_running_fault_with_a_stated_end_is_unplanned_and_a_job_ahead_is_planned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: DAY_2027)
+    f = _make_plant("dbp_planned")
+    fault = _create_outage(f, starts_at=_day(5, 7), ends_at=_day(5, 20))
+    job = _create_outage(f, kind="maintenance", starts_at=_day(6, 10), ends_at=_day(6, 13))
+
+    # The record counts the fault as a plan for the meter; the platform does not.
+    assert PlantIncident.objects.get(pk=fault["id"]).planned is True
+    assert _notice(f, fault)["planned"] is False
+    assert _notice(f, job)["planned"] is True
+
+
+def test_a_plan_proposed_ahead_stays_planned_when_approved_after_it_began(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = DAY_2027
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    f = _make_plant("dbp_late_approval")
+    proposer = User.objects.create_user(username="dbp_proposer")
+    Membership.objects.create(user=proposer, tenant=f.system.tenant)
+    tenant, admin = f.system.tenant.pk, Member(f.system.member)
+    request = submit_incident(
+        Member(proposer),
+        tenant,
+        f.system.region.pk,
+        f.plant.pk,
+        action="create",
+        idempotency_key=uuid4(),
+        values={
+            "kind": "maintenance",
+            "title": "Service",
+            "notes": "",
+            "starts_at": _day(6, 10),
+            "ends_at": _day(6, 13),
+            "effect": "plant_stopped",
+            "stations_out": [],
+            "available_dc_mw": None,
+        },
+    )
+    now = _day(6, 11)
+    detail = request_detail(admin, tenant, request.pk)
+    approve_request(admin, tenant, request.pk, review_fingerprint=detail["review_fingerprint"])
+
+    record = PlantIncident.objects.get(plant=f.plant)
+    assert record.created_at > record.starts_at
+    assert _list_by_id(f)[record.pk]["dbp_notice"]["planned"] is True
+
+
+def test_overlapping_losses_are_told_by_time_to_each_of_their_records(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: DAY_2027)
+    f = _six_stations("dbp_by_time")
+    stations = _create_outage(
+        f, effect="stations_out", starts_at=_day(6), ends_at=_day(9), stations_out=[1, 2, 3]
+    )
+    stop = _create_outage(f, kind="maintenance", starts_at=_day(7, 10), ends_at=_day(7, 13))
+
+    notice = _notice(f, stations)
+    assert notice["overlaps"] is True
+    assert _rows(notice["rows"]) == [
+        (_day(6), _day(7, 10), True, False, 30.0, 30.0),
+        (_day(7, 10), _day(7, 13), False, False, 0.0, 60.0),
+        (_day(7, 13), _day(9), False, True, 30.0, 30.0),
+    ]
+    stopped = _notice(f, stop)
+    assert stopped["overlaps"] is True
+    assert _rows(stopped["rows"]) == [(_day(7, 10), _day(7, 13), False, False, 0.0, 60.0)]
+
+    # A page that lists one of them still counts the other.
+    listed = PlantIncident.objects.filter(pk=stations["id"])
+    notices = dbp_notices_for_list(
+        f.plant, list(listed), now=DAY_2027, proposed_at=outages_proposed_at
+    )
+    alone = notices[stations["id"]]
+    assert [row.unavailable_mw for row in alone.rows] == [30.0, 60.0, 30.0]
+
+
+def test_an_expected_day_of_return_closes_what_is_told_until_it_has_passed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = DAY_2027
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    f = _six_stations("dbp_return_day")
+    loss = _create_outage(
+        f,
+        effect="stations_out",
+        starts_at=_day(5),
+        stations_out=[1, 2, 3],
+        expected_return_on="2027-01-07",
+    )
+    _create_outage(f, kind="maintenance", starts_at=_day(9, 10), ends_at=_day(9, 13))
+
+    notice = _notice(f, loss)
+    assert (notice["return_on"], notice["overlaps"]) == ("2027-01-07", False)
+    assert _rows(notice["rows"]) == [(_day(5), None, True, False, 30.0, 30.0)]
+
+    now = _day(8, 9)
+    notice = _notice(f, loss)
+    assert (notice["return_on"], notice["overlaps"]) == (None, True)
+    assert [row[4:] for row in _rows(notice["rows"])] == [(30.0, 30.0), (0.0, 60.0), (30.0, 30.0)]
+
+
+def test_the_notices_ask_the_database_no_more_for_more_outages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: DAY_2027)
+    f = _six_stations("dbp_queries")
+
+    def asked() -> int:
+        rows = PlantIncident.objects.filter(plant=f.plant).select_related("declared_configuration")
+        listed, plant = list(rows), Plant.objects.select_related("region").get(pk=f.plant.pk)
+        with CaptureQueriesContext(connection) as queries:
+            notices = dbp_notices_for_list(
+                plant, listed, now=DAY_2027, proposed_at=outages_proposed_at
+            )
+        assert len(notices) == len(listed)
+        return len(queries)
+
+    _create_outage(f, starts_at=_day(6, 10), ends_at=_day(6, 11))
+    one = asked()
+    for hour in range(12, 17):
+        _create_outage(f, starts_at=_day(6, hour), ends_at=_day(6, hour + 1))
+    assert asked() == one
+
+
 def test_writes_omit_dbp_notice_and_list_shows_it_for_open_licensed_outage(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -224,14 +405,17 @@ def test_writes_omit_dbp_notice_and_list_shows_it_for_open_licensed_outage(
     assert "dbp_notice" not in created
 
     row = _list_by_id(f)[created["id"]]
-    assert row["dbp_notice"] == {
+    notice = dict(row["dbp_notice"])
+    assert _rows(notice.pop("rows")) == [(START_2027, None, False, False, 0.0, 40.0)]
+    assert notice == {
         "certainty": "required",
         "filer": "plant",
+        "planned": False,
+        "overlaps": False,
         "facility": "ORNEK GES",
         "eic": "40W000005013701Q",
         "uevcb": "40W000005013702O",
-        "available_mw": 0.0,
-        "unavailable_mw": 40.0,
+        "return_on": None,
     }
 
     # Update, resolve, cancel answers stay untouched (no dbp_notice on write answers).
@@ -300,8 +484,7 @@ def test_capacity_raised_later_mid_outage_triggers_notice(
     outage = _create_outage(f, starts_at=START_2027)
     notice = _list_by_id(f)[outage["id"]]["dbp_notice"]
     assert notice["certainty"] == "required"
-    assert notice["unavailable_mw"] == 40.0
-    assert notice["available_mw"] == 0.0
+    assert [row[4:] for row in _rows(notice["rows"])] == [(0.0, 25.0), (0.0, 40.0)]
 
 
 def test_two_open_outages_of_20_and_10_mw_combine_to_30_mw(
@@ -330,8 +513,16 @@ def test_two_open_outages_of_20_and_10_mw_combine_to_30_mw(
     rows = _list_by_id(f)
     for outage_id in (first["id"], second["id"]):
         assert rows[outage_id]["dbp_notice"]["certainty"] == "required"
-        assert rows[outage_id]["dbp_notice"]["unavailable_mw"] == 30.0
-        assert rows[outage_id]["dbp_notice"]["available_mw"] == 30.0
+        assert rows[outage_id]["dbp_notice"]["overlaps"] is True
+    # Stations 1-2 on day 5, 1-3 on day 6, 2-3 from day 7: each card tells the plant's loss.
+    assert [row[4:] for row in _rows(rows[first["id"]]["dbp_notice"]["rows"])] == [
+        (40.0, 20.0),
+        (30.0, 30.0),
+    ]
+    assert [row[4:] for row in _rows(rows[second["id"]]["dbp_notice"]["rows"])] == [
+        (30.0, 30.0),
+        (40.0, 20.0),
+    ]
 
     # Reduced panel capacity: 60 MWp DC / 45 MW AC with 20 MWp left -> 30 MW lost.
     f_dc = _make_plant(
@@ -344,7 +535,7 @@ def test_two_open_outages_of_20_and_10_mw_combine_to_30_mw(
     reduced = _create_outage(
         f_dc, kind="panels", effect="reduced_capacity", starts_at=day5, available_dc_mw=20.0
     )
-    assert _list_by_id(f_dc)[reduced["id"]]["dbp_notice"]["unavailable_mw"] == 30.0
+    assert _peak(_list_by_id(f_dc)[reduced["id"]]["dbp_notice"]) == 30.0
 
 
 def test_december_31_start_crossing_into_2027_and_pre_2027_silence(
@@ -386,7 +577,7 @@ def test_licence_missing_shows_possible_while_unlicensed_and_foreign_stay_silent
     o_nolic = _create_outage(f_nolic)
     notice = _list_by_id(f_nolic)[o_nolic["id"]]["dbp_notice"]
     assert notice["certainty"] == "possible"
-    assert notice["unavailable_mw"] == 40.0
+    assert _peak(notice) == 40.0
 
     # Unlicensed plant -> silent; foreign plant -> silent.
     f_unlic = _make_plant(
@@ -450,14 +641,14 @@ def test_an_aggregator_hears_of_a_loss_of_any_size(monkeypatch: pytest.MonkeyPat
 
     assert part is not None
     assert (part["certainty"], part["filer"]) == ("possible", "aggregator")
-    assert (part["available_mw"], part["unavailable_mw"]) == (15.0, 5.0)
+    assert [row[4:] for row in _rows(part["rows"])] == [(15.0, 5.0)]
     assert unknown is not None
-    assert (unknown["filer"], unknown["unavailable_mw"]) == ("aggregator", None)
+    assert (unknown["filer"], _peak(unknown)) == ("aggregator", None)
     unlicensed = notice(
         "dbp_agg_unlic", SellerKind.AGGREGATOR, "stations_out", LicenceKind.UNLICENSED
     )
     assert unlicensed is not None
-    assert (unlicensed["filer"], unlicensed["unavailable_mw"]) == ("aggregator", 5.0)
+    assert (unlicensed["filer"], _peak(unlicensed)) == ("aggregator", 5.0)
     assert notice("dbp_self_part", SellerKind.SELF, "stations_out") is None
 
 
@@ -482,7 +673,7 @@ def test_60mw_limit_with_two_50mw_stations_loses_10mw_not_30mw(
 
     # Full stop on the same 60 MW plant loses all 60 MW -> notice appears.
     full_out = _create_outage(f, effect="plant_stopped", starts_at=START_2027)
-    assert _list_by_id(f)[full_out["id"]]["dbp_notice"]["unavailable_mw"] == 60.0
+    assert _peak(_list_by_id(f)[full_out["id"]]["dbp_notice"]) == 60.0
 
     # Export-only AC (no inverter_capacity_mw) uses share_out and current_configuration.eic.
     f_exp = _make_plant(
@@ -505,7 +696,7 @@ def test_60mw_limit_with_two_50mw_stations_loses_10mw_not_30mw(
     )
     exp_out = _create_outage(f_exp, effect="stations_out", starts_at=day5, stations_out=[1])
     exp_notice = _list_by_id(f_exp)[exp_out["id"]]["dbp_notice"]
-    assert exp_notice["unavailable_mw"] == 30.0
+    assert _peak(exp_notice) == 30.0
     assert exp_notice["eic"] == "40W000009999999X"
     assert exp_notice["facility"] == "Plant dbp_exponly"
 
@@ -567,14 +758,17 @@ def test_unknown_effect_and_uncertain_power_never_look_below_threshold(
     # Unknown effect: >= 30 MW plant shows possible; 20 MW plant stays silent.
     f_big = _make_plant("dbp_unk_big", dc_mw=50.0, export_limit_mw=40.0, inverter_capacity_mw=40.0)
     o_big = _create_outage(f_big, effect="unknown")
-    assert _list_by_id(f_big)[o_big["id"]]["dbp_notice"] == {
+    notice = dict(_list_by_id(f_big)[o_big["id"]]["dbp_notice"])
+    assert _rows(notice.pop("rows")) == [(START_2027, None, False, False, None, None)]
+    assert notice == {
         "certainty": "possible",
         "filer": "plant",
+        "planned": False,
+        "overlaps": False,
         "facility": "Plant dbp_unk_big",
         "eic": None,
         "uevcb": None,
-        "available_mw": None,
-        "unavailable_mw": None,
+        "return_on": None,
     }
     f_small = _make_plant(
         "dbp_unk_small",

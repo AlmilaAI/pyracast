@@ -1,10 +1,13 @@
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from math import isfinite
 from typing import Literal, TypeGuard
 
+from django.db.models import Q
+
 from pyracast.incidents.capacity_timeline import CapacityInService
+from pyracast.incidents.capacity_timeline import in_force as covers
 from pyracast.incidents.models import PARTIAL_EFFECTS, IncidentKind, OutageEffect, PlantIncident
 from pyracast.incidents.operations import partial_outage
 from pyracast.local_time import local_day_bounds
@@ -21,23 +24,63 @@ from pyracast.plants.regime import RegimeRow, plant_regime
 # 2026, no. 33168; amended 23 May 2026, no. 33262), the duty starts on 1 January 2027, changes
 # update without delay (Article 7(1)), and aggregators file for their plants (Article 7(6)), which
 # tell them at once. An aggregator counts 50 MW over its portfolio, so a plant's loss of any size
-# concerns it.
+# concerns it. The platform's form (EPİAŞ user guide, April 2026, p. 5) takes a start, an end and
+# the unavailable capacity per row, with as many rows as the capacity changes.
 DBP_EFFECTIVE_FROM = date(2027, 1, 1)
 DBP_PLANT_THRESHOLD_MW = 30.0
 
+type ProposedAt = Callable[[Sequence[int]], Mapping[int, datetime]]
 type Filer = Literal["plant", "aggregator"]
 type Certainty = Literal["required", "possible"]
+
+
+@dataclass(frozen=True, slots=True)
+class DbpCapacityRow:
+    """One capacity row of the platform's form: the plant's whole loss from start to end."""
+
+    starts_at: datetime
+    ends_at: datetime | None
+    # A part of the plant is recorded in whole days, so the hour of such an edge is not known.
+    starts_by_day: bool
+    ends_by_day: bool
+    available_mw: float | None
+    unavailable_mw: float | None
 
 
 @dataclass(frozen=True, slots=True)
 class DbpNotice:
     certainty: Certainty
     filer: Filer
+    planned: bool
+    # Other records run during this one, so its rows carry their loss too.
+    overlaps: bool
     facility: str
     eic: str | None
     uevcb: str | None
-    available_mw: float | None
-    unavailable_mw: float | None
+    rows: tuple[DbpCapacityRow, ...]
+    # The expected day of return, while it has not passed; the form asks for an hour as well.
+    return_on: date | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Stretch:
+    """A part of an outage in which the same records and the same plant facts hold."""
+
+    starts_at: datetime
+    ends_at: datetime | None
+    day: date
+    regime: RegimeRow | None
+    limit_mw: float | None
+    lost_mw: float
+    has_unknown: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Concern:
+    certainty: Certainty
+    filer: Filer
+    day: date
+    lost_mw: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,8 +88,9 @@ class _Evaluation:
     certainty: Certainty
     filer: Filer
     day: date
-    available_mw: float | None = None
-    unavailable_mw: float | None = None
+    rows: tuple[DbpCapacityRow, ...]
+    overlaps: bool
+    return_on: date | None
 
 
 def _is_positive(value: float | None) -> TypeGuard[float]:
@@ -88,66 +132,162 @@ def _power_out_mw(
     return max(0.0, limit_before - max(0.0, min(limit_before, *limits))), has_unknown
 
 
-def _evaluate_moment(
-    day: date, regime: RegimeRow | None, capacity: Row | None, active: Sequence[PlantIncident]
-) -> _Evaluation | None:
+def _change_points(
+    start: datetime,
+    end: datetime | None,
+    records: Sequence[PlantIncident],
+    days: Iterable[date],
+) -> list[datetime]:
+    zone = MARKET_ZONE.key
+    edges = {edge for item in records for edge in (item.starts_at, item.ends_at) if edge}
+    edges.update(local_day_bounds(day, zone)[0] for day in (*days, DBP_EFFECTIVE_FROM))
+    inner = (edge for edge in edges if start < edge and (end is None or edge < end))
+    return [start, *sorted(inner)]
+
+
+def _stretch(
+    starts_at: datetime,
+    ends_at: datetime | None,
+    records: Sequence[PlantIncident],
+    capacities: Sequence[Row],
+    regimes: Sequence[RegimeRow],
+) -> _Stretch:
+    day = local_day(starts_at, MARKET_ZONE.key)
+    regime, capacity = in_force(regimes, day), in_force(capacities, day)
+    limit = None if capacity is None else _grid_limit_mw(capacity, regime)
+    lost_mw, has_unknown = 0.0, False
+    if capacity is not None and limit is not None:
+        active = [item for item in records if covers((item.starts_at, item.ends_at), starts_at)]
+        power_out, has_unknown = _power_out_mw(day, capacity, limit, active)
+        lost_mw = round(min(limit, power_out), 2)
+    return _Stretch(starts_at, ends_at, day, regime, limit, lost_mw, has_unknown)
+
+
+def _concern(stretch: _Stretch) -> _Concern | None:
+    regime, limit, lost_mw = stretch.regime, stretch.limit_mw, stretch.lost_mw
     filer: Filer = "aggregator" if regime and regime.seller == SellerKind.AGGREGATOR else "plant"
-    if capacity is None or (limit := _grid_limit_mw(capacity, regime)) is None:
-        return _Evaluation("possible", filer, day)
-    lost_mw, has_unknown = _power_out_mw(day, capacity, limit, active)
-    threshold = DBP_PLANT_THRESHOLD_MW - 1e-6
-    concerns_filer = lost_mw >= threshold or (filer == "aggregator" and lost_mw > 0)
-    if concerns_filer:
-        unavailable = round(min(limit, lost_mw), 2)
-        available = round(max(0.0, limit - unavailable), 2)
-        certainty: Certainty = "required" if regime and lost_mw >= threshold else "possible"
-        return _Evaluation(certainty, filer, day, available, unavailable)
-    could_concern_filer = has_unknown and (filer == "aggregator" or limit >= threshold)
-    return _Evaluation("possible", filer, day) if could_concern_filer else None
+    if regime and regime.licence_kind != LicenceKind.LICENSED and filer == "plant":
+        return None
+    if limit is None:
+        return _Concern("possible", filer, stretch.day)
+    over_threshold = lost_mw >= DBP_PLANT_THRESHOLD_MW
+    if over_threshold or (filer == "aggregator" and lost_mw > 0):
+        certainty: Certainty = "required" if regime and over_threshold else "possible"
+        return _Concern(certainty, filer, stretch.day, lost_mw)
+    could_concern_filer = stretch.has_unknown and (
+        filer == "aggregator" or limit >= DBP_PLANT_THRESHOLD_MW
+    )
+    return _Concern("possible", filer, stretch.day) if could_concern_filer else None
+
+
+def _capacity_rows(
+    stretches: Sequence[_Stretch], records: Sequence[PlantIncident]
+) -> tuple[DbpCapacityRow, ...]:
+    hours_known = {
+        edge
+        for item in records
+        if item.effect not in PARTIAL_EFFECTS
+        for edge in (item.starts_at, item.ends_at)
+    }
+    rows: list[DbpCapacityRow] = []
+    for stretch in stretches:
+        limit, unavailable, available = stretch.limit_mw, None, None
+        if limit is not None and stretch.lost_mw > 0:
+            unavailable, available = stretch.lost_mw, round(limit - stretch.lost_mw, 2)
+        elif limit is not None and not stretch.has_unknown:
+            continue
+        row = DbpCapacityRow(
+            starts_at=stretch.starts_at,
+            ends_at=stretch.ends_at,
+            starts_by_day=stretch.starts_at not in hours_known,
+            ends_by_day=stretch.ends_at is not None and stretch.ends_at not in hours_known,
+            available_mw=available,
+            unavailable_mw=unavailable,
+        )
+        last = rows[-1] if rows else None
+        if (
+            last
+            and last.ends_at == row.starts_at
+            and (last.available_mw, last.unavailable_mw) == (available, unavailable)
+        ):
+            rows[-1] = replace(last, ends_at=row.ends_at, ends_by_day=row.ends_by_day)
+        else:
+            rows.append(row)
+    return tuple(rows)
+
+
+def _expected_return(outage: PlantIncident, today: date) -> date | None:
+    expected = outage.expected_return_on
+    return expected if not outage.ends_at and expected and expected >= today else None
+
+
+def _overlaps(
+    outage: PlantIncident, records: Sequence[PlantIncident], until: datetime | None
+) -> bool:
+    return any(
+        item.pk != outage.pk
+        and item.effect != OutageEffect.UNKNOWN
+        and (until is None or item.starts_at < until)
+        and (item.ends_at is None or item.ends_at > outage.starts_at)
+        for item in records
+    )
 
 
 def _evaluate_outage(
     outage: PlantIncident,
-    open_outages: Sequence[PlantIncident],
+    records: Sequence[PlantIncident],
     today: date,
     capacities: Sequence[Row],
     regimes: Sequence[RegimeRow],
 ) -> _Evaluation | None:
-    def covers(item: PlantIncident, moment: datetime) -> bool:
-        return item.starts_at <= moment and (item.ends_at is None or item.ends_at > moment)
-
     zone = MARKET_ZONE.key
-    start_day = local_day(outage.starts_at, zone)
-    end = outage.ends_at
-    end_day = local_day(end - timedelta(microseconds=1), zone) if end else None
-    horizon = end_day or max(start_day, today, outage.expected_return_on or start_day)
+    start, end = outage.starts_at, outage.ends_at
+    start_day = local_day(start, zone)
+    horizon = (
+        local_day(end - timedelta(microseconds=1), zone)
+        if end
+        else max(start_day, today, outage.expected_return_on or start_day)
+    )
     if horizon < DBP_EFFECTIVE_FROM:
         return None
-    first_day = max(start_day, DBP_EFFECTIVE_FROM)
-    marks = {first_day, today}
-    marks.update(row.first_day for row in capacities)
-    marks.update(row.first_day for row in regimes)
-    marks.update(local_day(item.starts_at, zone) for item in open_outages)
-    results: list[_Evaluation] = []
-    for day in sorted(day for day in marks if first_day <= day <= (end_day or day)):
-        regime = in_force(regimes, day)
-        if (
-            regime
-            and regime.licence_kind != LicenceKind.LICENSED
-            and regime.seller != SellerKind.AGGREGATOR
-        ):
-            continue
-        day_start, day_end = local_day_bounds(day, zone)
-        anchor = max(day_start, outage.starts_at)
-        moments = {anchor}
-        for item in open_outages:
-            if anchor < item.starts_at < day_end and covers(outage, item.starts_at):
-                moments.add(item.starts_at)
-        for moment in sorted(moments):
-            active = [item for item in open_outages if covers(item, moment)]
-            if result := _evaluate_moment(day, regime, in_force(capacities, day), active):
-                results.append(result)
-    return max(results, key=lambda row: (row.certainty, row.unavailable_mw or -1.0), default=None)
+    return_on = _expected_return(outage, today)
+    # An expected day of return closes what is told of this outage, not the outage itself.
+    last_edge = end or (local_day_bounds(return_on, zone)[0] if return_on else None)
+    days = [row.first_day for row in capacities] + [row.first_day for row in regimes]
+    points = _change_points(start, last_edge, records, days)
+    stretches = [
+        _stretch(since, until, records, capacities, regimes)
+        for since, until in zip(points, [*points[1:], end], strict=True)
+    ]
+    duty_from = local_day_bounds(DBP_EFFECTIVE_FROM, zone)[0]
+    concerns = [
+        concern
+        for stretch in stretches
+        if stretch.starts_at >= duty_from and (concern := _concern(stretch))
+    ]
+    if not concerns:
+        return None
+    gravest = max(concerns, key=lambda item: (item.certainty == "required", item.lost_mw or -1.0))
+    return _Evaluation(
+        gravest.certainty,
+        gravest.filer,
+        gravest.day,
+        _capacity_rows(stretches, records),
+        _overlaps(outage, records, last_edge),
+        return_on,
+    )
+
+
+def _records_beside(plant: Plant, listed: Sequence[PlantIncident]) -> list[PlantIncident]:
+    """Every record of the plant that runs during a listed one, on whatever page it stands."""
+    since = min(item.starts_at for item in listed)
+    return list(
+        PlantIncident.objects.filter(
+            Q(ends_at__isnull=True) | Q(ends_at__gt=since),
+            plant=plant,
+            cancelled_at__isnull=True,
+        ).exclude(kind=IncidentKind.PRICE)
+    )
 
 
 def _uevcb_on(mappings: Iterable[OfficialScheduleMapping], day: date) -> str | None:
@@ -161,8 +301,9 @@ def _uevcb_on(mappings: Iterable[OfficialScheduleMapping], day: date) -> str | N
 
 
 def dbp_notices_for_list(
-    plant: Plant, incidents: Sequence[PlantIncident], *, now: datetime
+    plant: Plant, incidents: Sequence[PlantIncident], *, now: datetime, proposed_at: ProposedAt
 ) -> dict[int, DbpNotice]:
+    """A record an approval made was entered when `proposed_at` says it was proposed."""
     open_outages = [
         item
         for item in incidents
@@ -178,13 +319,15 @@ def dbp_notices_for_list(
     except PlantCapacity.DoesNotExist:
         capacities = ()
     today = local_day(now, MARKET_ZONE.key)
+    records = _records_beside(plant, open_outages)
     evaluated = {
         item: result
         for item in open_outages
-        if (result := _evaluate_outage(item, open_outages, today, capacities, regimes))
+        if (result := _evaluate_outage(item, records, today, capacities, regimes))
     }
     if not evaluated:
         return {}
+    proposed = proposed_at([item.pk for item in evaluated])
     connection = EpiasConnection.objects.filter(plant_id=plant.pk).first()
     if connection and not (connection.enabled or is_operator_hold(connection)):
         connection = None
@@ -197,11 +340,13 @@ def dbp_notices_for_list(
         outage.pk: DbpNotice(
             certainty=result.certainty,
             filer=result.filer,
+            planned=outage.starts_at > proposed.get(outage.pk, outage.created_at),
+            overlaps=result.overlaps,
             facility=facility,
             eic=plant_eic or getattr(outage.declared_configuration, "eic", "") or None,
             uevcb=_uevcb_on(prefetched, result.day),
-            available_mw=result.available_mw,
-            unavailable_mw=result.unavailable_mw,
+            rows=result.rows,
+            return_on=result.return_on,
         )
         for outage, result in evaluated.items()
     }

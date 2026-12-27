@@ -12,7 +12,8 @@ found: [full-stops.md](full-stops.md).
   intervals. Forecasts and mails count it at once. Once an hour passes, the plan leaves it when the plant averaged
   above 2 % of that day's AC capacity (`standing.py`); such an hour is scored against the forecast without the plan.
   Readings never move its end; ended early or approved late it stays a plan, without its end it becomes an open
-  outage.
+  outage. The platform notice (`incidents/dbp_notice.py`) does not read this flag: its “Planlı” means entered
+  before it began.
 - An open full outage of today or yesterday is reported with whether it lasts through tomorrow: “No” ends it at
   midnight, “Yes” leaves tomorrow at zero.
 - A job on some stations may be stated ahead too, with its last day, within the same 14 days. A loss that began

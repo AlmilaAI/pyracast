@@ -18,6 +18,25 @@ type Schemas = components["schemas"];
 const SAVE_TIME = "2027-01-05T07:20:00Z"; // 10:20 Istanbul
 const START_TIME = "2027-01-05T07:15:00Z"; // 10:15 Istanbul
 
+function lossRow(
+    start: string,
+    end: string | null,
+    {
+        available,
+        out,
+        byDay = false,
+    }: { available: number | null; out: number | null; byDay?: boolean },
+) {
+    return {
+        starts_at: start,
+        ends_at: end,
+        starts_by_day: byDay,
+        ends_by_day: byDay && end !== null,
+        available_mw: available,
+        unavailable_mw: out,
+    };
+}
+
 async function setupOutages(
     page: Page,
     {
@@ -111,8 +130,10 @@ test("Turkish card shows quiet DBP note after save, unfolds fields in DBP order 
             facility: "ORNEK GES",
             eic: "40W000005013701Q",
             uevcb: "40W000005013702O",
-            available_mw: 0,
-            unavailable_mw: 40,
+            planned: false,
+            overlaps: false,
+            rows: [lossRow(START_TIME, null, { available: 0, out: 40 })],
+            return_on: "2027-01-07",
         },
     };
 
@@ -222,8 +243,16 @@ test("English aggregator and possible cards show plain wording and omit midnight
             facility: "STEPPE GES",
             eic: null,
             uevcb: null,
-            available_mw: 15,
-            unavailable_mw: 30,
+            planned: true,
+            overlaps: false,
+            rows: [
+                lossRow("2027-01-05T21:00:00Z", "2027-01-06T21:00:00Z", {
+                    available: 15,
+                    out: 30,
+                    byDay: true,
+                }),
+            ],
+            return_on: null,
         },
     };
     const possibleRow: Schemas["IncidentListOutput"] = {
@@ -241,8 +270,10 @@ test("English aggregator and possible cards show plain wording and omit midnight
             facility: "STEPPE GES",
             eic: null,
             uevcb: null,
-            available_mw: null,
-            unavailable_mw: null,
+            planned: false,
+            overlaps: false,
+            rows: [lossRow(START_TIME, null, { available: null, out: null })],
+            return_on: null,
         },
     };
 
@@ -271,4 +302,80 @@ test("English aggregator and possible cards show plain wording and omit midnight
     await expect(
         cards.nth(1).getByRole("link", { name: "Open DBP announcement" }),
     ).toBeVisible();
+});
+
+test("a running fault is copied as unplanned with its loss row by row", async ({
+    page,
+}) => {
+    const row: Schemas["IncidentListOutput"] = {
+        ...activeOutage,
+        id: 90,
+        revision: 1,
+        kind: "inverter",
+        effect: "plant_stopped",
+        title: "Trafo arızası",
+        planned: true,
+        starts_at: "2027-01-05T04:00:00Z",
+        ends_at: "2027-01-05T17:00:00Z",
+        created_at: SAVE_TIME,
+        updated_at: SAVE_TIME,
+        pending_request_id: null,
+        pending_return_request_id: null,
+        open_loss_question: null,
+        open_loss_next_ask_on: null,
+        open_loss_answer_id: null,
+        open_loss_recorded_by: null,
+        open_loss_confirmed_on: null,
+        dbp_notice: {
+            certainty: "required",
+            filer: "plant",
+            facility: "ORNEK GES",
+            eic: null,
+            uevcb: null,
+            planned: false,
+            overlaps: true,
+            rows: [
+                lossRow("2027-01-05T04:00:00Z", "2027-01-05T09:00:00Z", {
+                    available: 10,
+                    out: 30,
+                }),
+                lossRow("2027-01-05T09:00:00Z", "2027-01-05T17:00:00Z", {
+                    available: 0,
+                    out: 40,
+                }),
+            ],
+            return_on: null,
+        },
+    };
+    await setupOutages(page, { rows: [row] });
+    await page.goto(`${plantPath}/outages/`);
+
+    const note = page.locator('[data-dbp-notice="card"]');
+    await expect(note).toContainText(
+        "Çakışan kesintilerle birlikte en fazla 40 MW devre dışı.",
+    );
+    await note.locator("summary").click();
+    await expect(note.locator("dd")).toHaveText([
+        "ORNEK GES",
+        "DBP'de girin",
+        "DBP'de girin",
+        "Plansız",
+        "Arıza",
+        "Aktif",
+        "05/01/2027 07:00:00",
+        "05/01/2027 12:00:00",
+        "10 MW",
+        "30 MW",
+        "05/01/2027 12:00:00",
+        "05/01/2027 20:00:00",
+        "0 MW",
+        "40 MW",
+        "Trafo arızası",
+    ]);
+    expect(
+        await page.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+        ),
+    ).toBeLessThanOrEqual(0);
+    expect(await accessibilityViolations(page)).toEqual([]);
 });
