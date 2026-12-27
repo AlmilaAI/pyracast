@@ -1513,6 +1513,8 @@ def test_multi_unit_collection_yields_the_account_between_units_for_higher_prior
     ).exists()
     assert not OfficialScheduleSnapshot.objects.exists()
     assert not OfficialIncident.objects.exists()
+    job.refresh_from_db()
+    assert (job.status, job.attempts) == ("pending", 0)
     assert reserve(NOW) == (PLAN, urgent.pk)
 
 
