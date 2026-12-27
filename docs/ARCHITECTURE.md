@@ -107,6 +107,12 @@ plant lock cannot hold up a shared purchase. See [meter collection](flows/epias-
   purged row needs a step in `src/pyracast/trash.py`.
 - On a large table, build each concurrent index in its own non-atomic migration and expand, backfill, switch,
   then contract. Recovery is a forward repair ([DEPLOYMENT.md](DEPLOYMENT.md#operations-and-recovery)).
+- Slowness is read from three places. `slow_statement` lines of an application container give each statement
+  of a second or more without its values, its `backend` and, from five seconds, the outline of its plan.
+  `still waiting for` lines of `postgres` name the `backend` holding the lock. `pg_stat_statements` sums time
+  and temporary files; the application role reads its own statements' text. The server's error, lock wait
+  and temporary file lines carry no statement text, which holds values; a broken constraint or a deadlock
+  report can still name values.
 
 ## API contract
 

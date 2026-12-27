@@ -38,6 +38,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
         "migration_history",
         "schema_catalog",
         "schema_objects",
+        "slow_statements",
         "stored_data",
     ),
     ("epias", "mail", "maintenance", "openmeteo", "outbound"),

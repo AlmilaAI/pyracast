@@ -56,7 +56,13 @@ class SettlementClient(FixtureClient):
         return (SETTLEMENT,)
 
     def fetch_settlement(
-        self, plant: EpiasPlant, start: date, end: date, *, deadline: float | None = None
+        self,
+        plant: EpiasPlant,
+        start: date,
+        end: date,
+        *,
+        deadline: float | None = None,
+        whole: bool = False,
     ) -> EpiasDay:
         assert not connection.in_atomic_block
         assert plant.id == SETTLEMENT.id

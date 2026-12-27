@@ -51,12 +51,13 @@ def meter_rows(
 
 def pages(rows: list[dict[str, object]], *, total_key: str = "total") -> Answer:
     def answer(request: httpx.Request) -> httpx.Response:
-        number = json.loads(request.content)["page"]["number"]
+        page = json.loads(request.content)["page"]
+        number, size = page["number"], page["size"]
         return httpx.Response(
             200,
             json={
-                "items": rows[(number - 1) * 100 : number * 100],
-                "page": {"number": number, "size": 100, total_key: len(rows)},
+                "items": rows[(number - 1) * size : number * size],
+                "page": {"number": number, "size": size, total_key: len(rows)},
             },
         )
 

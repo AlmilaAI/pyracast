@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import re
 import time
 from abc import abstractmethod
@@ -11,6 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from hashlib import sha256
+from http import HTTPStatus
 from math import isfinite
 from threading import Lock
 from typing import Literal, NoReturn, Protocol
@@ -21,6 +23,7 @@ import httpx
 from pyracast import provider_retry
 from pyracast.outbound import TIMEOUT, UnboundedResponseError, read_bounded
 
+logger = logging.getLogger(__name__)
 MAX_MARKET_ID = 2**63 - 1
 AUTH_URL = "https://giris.epias.com.tr/cas/v1/tickets"
 # A plant list holds up to 100,000 plants.
@@ -33,6 +36,14 @@ SCHEDULE_ORG_BATCH = 500
 MAX_SCHEDULE_ORGANIZATIONS = 10_000
 TIMEZONE = ZoneInfo("Europe/Istanbul")
 FIRST_KGUP_ENDPOINT = "dpp-first-version"
+# A month has at most 744 hours.
+WHOLE_PERIOD_ROWS = 1000
+SIZE_REFUSALS = (
+    HTTPStatus.BAD_REQUEST,
+    HTTPStatus.CONTENT_TOO_LARGE,
+    HTTPStatus.UNPROCESSABLE_CONTENT,
+    HTTPStatus.INTERNAL_SERVER_ERROR,
+)
 SourceKind = Literal["realtime_generation", "settlement_injection"]
 Transport = Literal["timeout", "network", "too_large", "slow_body"]
 CREDENTIALS_MISSING = "epias_credentials_missing"
@@ -95,6 +106,12 @@ RESPONSE_CHANGED_CODES = frozenset(
         "ambiguous_epias_schedule_identity",
     }
 )
+
+
+def barred_status(status: int) -> bool:
+    """The service itself answers data with 200 and a wrong request with 400: another success, a
+    redirect or a 403 comes from what stands before it."""
+    return status == 403 or status < 400
 
 
 def response_changed(error: Exception) -> bool:
@@ -352,6 +369,7 @@ class SendEvent:
 class RequestGuard:
     check: Callable[[], None]
     on_send: Callable[[SendEvent], None] | None
+    on_refusal: Callable[[EpiasError], None] | None = None
 
 
 _request_guard: ContextVar[RequestGuard | None] = ContextVar("epias_request_guard", default=None)
@@ -359,10 +377,23 @@ _request_guard: ContextVar[RequestGuard | None] = ContextVar("epias_request_guar
 
 @contextmanager
 def guard_requests(
-    check: Callable[[], None], on_send: Callable[[SendEvent], None] | None = None
+    check: Callable[[], None],
+    on_send: Callable[[SendEvent], None] | None = None,
+    on_refusal: Callable[[EpiasError], None] | None = None,
 ) -> Iterator[None]:
-    with _request_guard.set(RequestGuard(check, on_send)):
+    with _request_guard.set(RequestGuard(check, on_send, on_refusal)):
         yield
+
+
+@contextmanager
+def _refusals_reported() -> Iterator[None]:
+    try:
+        yield
+    except EpiasError as error:
+        guard = _request_guard.get()
+        if guard and guard.on_refusal:
+            guard.on_refusal(error)
+        raise
 
 
 def _before(deadline: float | None, *, send: SendEvent | None = None) -> None:
@@ -665,6 +696,30 @@ def _wire_decimal(value: Decimal) -> float | str:
     return numeric if Decimal(str(numeric)) == value else str(value)
 
 
+def _meter_page(
+    payload: dict[str, object],
+    number: int,
+    size: int,
+    seen: int,
+    total: int | None,
+    expected_hours: int,
+) -> tuple[list[object], int]:
+    items = payload.get("items")
+    page = _object(payload.get("page"))
+    if _integer(page.get("number")) != number or _integer(page.get("size")) != size:
+        raise EpiasError("invalid_epias_pagination")
+    current_total = (
+        0
+        if number == 1 and "total" in page and page["total"] is None and items == []
+        else _integer(page.get("total"))
+    )
+    if current_total > expected_hours or (total is not None and current_total != total):
+        raise EpiasError("invalid_epias_pagination")
+    if not isinstance(items, list) or len(items) != min(size, current_total - seen):
+        raise EpiasError("invalid_epias_pagination")
+    return items, current_total
+
+
 def _meter_rows(
     pages: Iterable[list[object]],
     plant: EpiasPlant,
@@ -709,6 +764,7 @@ class EpiasClient:
         self._username = username
         self._password = password
         self._page_size = page_size
+        self._whole_months = True
         self._ticket = ""
         self._ticket_expires = 0.0
         self._ticket_lock = Lock()
@@ -771,15 +827,12 @@ class EpiasClient:
         raise EpiasError(
             "epias_request_failed",
             retryable=provider_retry.retryable_status(response.status_code)
-            or response.status_code == 401,
+            or response.status_code == 401
+            or barred_status(response.status_code),
             http_status=response.status_code,
             call=call,
-            retry_after_seconds=(
-                provider_retry.retry_after_within_a_day(
-                    response.headers.get("Retry-After"), "market"
-                )
-                if response.status_code in (429, 503)
-                else None
+            retry_after_seconds=provider_retry.retry_after_within_a_day(
+                response.headers.get("Retry-After"), "market"
             ),
         )
 
@@ -808,6 +861,7 @@ class EpiasClient:
             self._ticket_expires = time.monotonic() + 7140
             return ticket
 
+    @_refusals_reported()
     def _data(
         self,
         endpoint: str,
@@ -1093,11 +1147,26 @@ class EpiasClient:
         return self._fetch_period(plant, day, day, "realtime_generation", deadline)
 
     def fetch_settlement(
-        self, plant: EpiasPlant, start_day: date, end_day: date, *, deadline: float | None = None
+        self,
+        plant: EpiasPlant,
+        start_day: date,
+        end_day: date,
+        *,
+        deadline: float | None = None,
+        whole: bool = False,
     ) -> EpiasDay:
+        """`whole` asks for the period in one page. An answer that does not hold up fails the call,
+        for the caller to ask again in pages, and this client asks in pages from then on."""
         if end_day < start_day or (end_day - start_day).days > 30:
             raise EpiasError("invalid_epias_period")
-        return self._fetch_period(plant, start_day, end_day, "settlement_injection", deadline)
+        return self._fetch_period(
+            plant,
+            start_day,
+            end_day,
+            "settlement_injection",
+            deadline,
+            whole=whole and self._whole_months,
+        )
 
     def _fetch_period(
         self,
@@ -1106,6 +1175,8 @@ class EpiasClient:
         end_day: date,
         source_kind: SourceKind,
         deadline: float | None,
+        *,
+        whole: bool = False,
     ) -> EpiasDay:
         if _integer(plant.id) == 0:
             raise EpiasError("invalid_epias_plant")
@@ -1119,7 +1190,8 @@ class EpiasClient:
             "powerplantId" if settlement else "powerPlantId": plant.id,
         }
         evidence: list[EpiasPageEvidence] = []
-        pages = self._meter_pages(
+        read = self._whole_period if whole else self._meter_pages
+        pages = read(
             endpoint, query, EpiasCall(source_kind), _hours_between(start, stop), deadline, evidence
         )
         try:
@@ -1141,6 +1213,43 @@ class EpiasClient:
             pages=tuple(evidence),
         )
 
+    def _whole_period(
+        self,
+        endpoint: str,
+        query: dict[str, object],
+        call: EpiasCall,
+        expected_hours: int,
+        deadline: float | None,
+        evidence: list[EpiasPageEvidence],
+    ) -> Iterator[list[object]]:
+        try:
+            payload = self._data(
+                endpoint,
+                {**query, "page": {"number": 1, "size": WHOLE_PERIOD_ROWS}},
+                deadline,
+                call=call,
+                evidence=evidence,
+            )
+            with _answer(call):
+                items, total = _meter_page(payload, 1, WHOLE_PERIOD_ROWS, 0, None, expected_hours)
+                # A source that caps its pages without saying so ends on a round count of rows.
+                if 0 < total < expected_hours and total % 100 == 0:
+                    raise EpiasError("invalid_epias_pagination")
+        except EpiasError as error:
+            limited = error.http_status == HTTPStatus.TOO_MANY_REQUESTS
+            if not (error.received or limited or error.http_status in SIZE_REFUSALS):
+                raise
+            self._whole_months = False
+            logger.warning(
+                "epias_whole_period_refused code=%s status=%s", error.args[0], error.http_status
+            )
+            if limited:
+                raise
+            raise EpiasError(
+                "epias_request_failed", http_status=error.http_status, call=call
+            ) from None
+        yield items
+
     def _meter_pages(
         self,
         endpoint: str,
@@ -1161,26 +1270,10 @@ class EpiasClient:
                 call=call,
                 evidence=evidence,
             )
-            items = payload.get("items")
             with _answer(call):
-                page = _object(payload.get("page"))
-                if (
-                    _integer(page.get("number")) != number
-                    or _integer(page.get("size")) != self._page_size
-                ):
-                    raise EpiasError("invalid_epias_pagination")
-                current_total = (
-                    0
-                    if number == 1 and "total" in page and page["total"] is None and items == []
-                    else _integer(page.get("total"))
+                items, total = _meter_page(
+                    payload, number, self._page_size, seen, total, expected_hours
                 )
-                if current_total > expected_hours or (total is not None and current_total != total):
-                    raise EpiasError("invalid_epias_pagination")
-                if not isinstance(items, list) or len(items) != min(
-                    self._page_size, current_total - seen
-                ):
-                    raise EpiasError("invalid_epias_pagination")
-            total = current_total
             yield items
             seen += len(items)
             if seen == total:

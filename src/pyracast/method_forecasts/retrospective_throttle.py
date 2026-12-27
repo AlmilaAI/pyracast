@@ -125,11 +125,7 @@ def _market_probes(now: datetime, lookahead: datetime) -> tuple[QuerySet[Any, An
     """What only waits for the market account's single permit."""
     meter_condition = holding(EpiasJobStatus.RUNNING, now)
     if period_store.store is not None:
-        meter_condition = (
-            meter_condition
-            | Q(pk__in=due_requirements(now).values("pk"))
-            | Q(pk__in=due_requirements(lookahead).values("pk"))
-        )
+        meter_condition = meter_condition | Q(pk__in=due_requirements(now).values("pk"))
     plans = OfficialScheduleJob.objects.filter(mapping__plant__region__tenant__is_internal=False)
     discoveries = ScheduleDiscoveryJob.objects.filter(
         connection_revision__connection__plant__region__tenant__is_internal=False
