@@ -11,7 +11,11 @@ from zoneinfo import ZoneInfo
 from django.db.models import BooleanField, Case, F, OuterRef, Q, QuerySet, Subquery, Value, When
 
 from pyracast.incidents.capacity_in_service import dated_facts_in_service, partial_outages
-from pyracast.incidents.capacity_timeline import CapacityTimeline, capacity_timeline
+from pyracast.incidents.capacity_timeline import (
+    CapacityInService,
+    CapacityTimeline,
+    capacity_timeline,
+)
 from pyracast.incidents.evidence import (
     IncidentEvidence,
     false_zeros,
@@ -31,6 +35,7 @@ from pyracast.plants.capacity import (
 )
 from pyracast.plants.incident_policy import excludes_meter_hours
 from pyracast.plants.issued_forecasts import issue_at_current_location
+from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import (
     ForecastUpdateCallScope,
     ForecastUpdateLane,
@@ -320,20 +325,26 @@ def effective_facts_series(
     )
     timeline = capacity_timeline(rows, outages, zone)
     return tuple(
-        (day, (*(value_on_day(facts, day) or ()), _inverter_ac_on(timeline, day)))
+        (day, (*(value_on_day(facts, day) or ()), _parts_on(timeline, day, measurement_basis)))
         for day in timeline.change_days()
     )
 
 
-def _inverter_ac_on(timeline: CapacityTimeline, day: date) -> EffectiveValue:
-    """What the day starts with and each change within it: a station can stop at any hour."""
+def _parts_on(timeline: CapacityTimeline, day: date, measurement_basis: str) -> EffectiveValue:
+    """What the losses leave when the day starts and after each change within it; None while the
+    plant is whole. Stations take their part of the limit along, so the panels do not tell all."""
+
+    def left(capacity: CapacityInService) -> EffectiveValue | None:
+        part = capacity.part_in_service(method_cap_mw(capacity.row, measurement_basis))
+        return None if part is None else (part.panel_share, part.limit_mw)
+
     start, end = local_day_bounds(day, timeline.zone)
     changes = [
-        (period.starts_at.astimezone(UTC).isoformat(), period.capacity.inverter_ac_mw)
+        (period.starts_at.astimezone(UTC).isoformat(), left(period.capacity))
         for period in timeline.periods
         if start < period.starts_at < end
     ]
-    return (timeline.at(start).capacity.inverter_ac_mw, *changes)
+    return (left(timeline.at(start).capacity), *changes)
 
 
 def call_facts(
@@ -649,7 +660,7 @@ def power_in_service(
     zone: str,
     measurement_basis: str,
 ) -> tuple[object, ...]:
-    """What the plant can produce with on the day: its layout, its power and its inverters."""
+    """What the plant can produce with on the day: its layout, its power and what losses leave."""
     rows = capacity_rows(capacity)
     facts = call_facts(rows, incidents, zone, measurement_basis, day, day)
     return value_on_day(effective_layouts_series(rows), day), value_on_day(facts, day)
