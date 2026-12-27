@@ -41,7 +41,7 @@ export function noticesOf(view: View, book: MarketRuleBook) {
         !deviation &&
             "Bu hesaplayıcı 1 Kasım 2026 ve sonrasındaki KÜPST kurallarını kapsar.",
         loss !== kept &&
-            `2027 formülü kesinleşmedi: yayımlanan metinle dengesizlik ${amountOf(loss)}, 2026 formülü sürerse ${amountOf(kept)}.`,
+            `2027 için iki resmî metin ayrışıyor (27 Aralık 2026): Resmî Gazete formülüyle dengesizlik ${amountOf(loss)}, EPDK'nın derlediği metinle ${amountOf(kept)}.`,
     ].filter((notice) => notice !== false);
 }
 

@@ -18,12 +18,12 @@ export function Years() {
             Yukarıdaki saat{" "}
             {before === after ? (
                 <>
-                    iki formülde de <strong>{lira(before)}</strong>.
+                    iki yılda da <strong>{lira(before)}</strong>.
                 </>
             ) : (
                 <>
-                    2026 formülüyle <strong>{lira(before)}</strong>, 2027 için
-                    yayımlanan formülle <strong>{lira(after)}</strong>.
+                    2026 kurallarıyla <strong>{lira(before)}</strong>, 2027 için
+                    yayımlanan kurallarla <strong>{lira(after)}</strong>.
                 </>
             )}
         </p>

@@ -9,7 +9,7 @@ It decides whether the plant stops at a price of zero, and what a forecast is wo
 |---|---|---|
 | Market, also after support ends | Day-ahead price (PTF) if sold; unsold, the imbalance price | Yes, in hours it did not sell |
 | YEKDEM, chosen by 30 November for a whole year; EPDK's yearly list names each plant's last calendar year | The fixed YEK price + 2 % of PTF: it sells at PTF, pays 0.98 × PTF back and gets the YEK price, except above the plan in some hours: [MARKET.md](MARKET.md) [YEK] 4, 5, 18, 23, [7667] | No |
-| YEKA tender | GES-4: bid price for the first 23 GWh per MW, no floor; tenders since 2024 give PTF with a floor for 60 months, then the bid price for 20 years [YEKA] | No |
+| YEKA tender | GES-4: bid price, indexed quarterly, for 23 GWh per MW, no floor in market hours; tenders since 2024 give PTF with a floor for 60 months, then the bid price for 20 years [YEKA] | No |
 | Private contract | By contract; hourly amounts are notified | If tied to PTF |
 | Through an aggregator | As its own scheme; how they share it is private | As its scheme |
 | Unlicensed, first ten years | Saved purchase, then a set price for the surplus, up to a yearly limit; a zero-export site earns nothing for exports [LÜY] 5, 23, 26 | No |
