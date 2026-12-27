@@ -274,6 +274,7 @@ def issue_forecast_days(plant: Plant, days: ForecastDays, actor: User) -> None:
                 **prepared.manifest,
                 "target_runs": prepared.target_runs[day.isoformat()],
             },
+            diagnostics={"method": {"record_days": 30}},
         )
 
 
