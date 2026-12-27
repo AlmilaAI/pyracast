@@ -1080,7 +1080,9 @@ def test_host_paths_agree_between_scripts_units_and_helpers() -> None:
     assert f"['/usr/bin/flock', '{lock}', " in harness
     assert "/run/lock" not in installer + harness + template
     assert f"mv -T {blocked}.next {blocked}" in installer
-    assert application["ConditionPathExists"] == f"!{blocked}"
+    assert f"/usr/bin/test ! -e {blocked}\n" in template
+    assert "flock --timeout 330 /var/lib/pyracast/start.lock true\n" in installer
+    assert int(application["TimeoutStartSec"]) < 330
     for name in (
         "pyracast-backup.service",
         "pyracast-rehearsal.service",
@@ -1465,7 +1467,8 @@ def test_gateway_serves_the_maintenance_notice_only_while_the_application_is_unr
     assert routes()["http"]["services"]["maintenance"]["loadBalancer"]["servers"] == [
         {"url": f"http://maintenance:{maintenance.PORT}"}
     ]
-    assert services["gateway"]["depends_on"] == {"maintenance": {"condition": "service_healthy"}}
+    # A notice page that is slow to turn healthy must not keep the whole site closed.
+    assert services["gateway"]["depends_on"] == {"maintenance": {"condition": "service_started"}}
     assert services["maintenance"]["image"] == services["api"]["image"]
     assert "from pyracast.maintenance import main" in services["maintenance"]["command"][-1]
     assert "env_file" not in services["maintenance"]
@@ -1648,7 +1651,9 @@ def test_a_resume_starts_the_previous_release_as_pyracast_service_starts_it() ->
     assert (
         render == "python3 /opt/pyracast/current/deploy/runtime_secrets.py /etc/pyracast/host.json"
     )
-    assert unit["ExecStart"].endswith("up --detach --wait --wait-timeout 180")
+    assert unit["ExecStart"].endswith(
+        "docker compose --env-file deploy/release.env -f deploy/compose.yaml up --detach'"
+    )
     assert resume.index(render) < resume.index(start) < resume.index("rm -f")
 
 
@@ -1678,7 +1683,8 @@ def test_only_the_attempt_that_creates_the_marker_records_when_the_block_began()
 
     assert "touch" not in body
     assert created < recorded < replaced < body.index("  fi\n")
-    assert body.endswith("  sync -f /var/lib/pyracast/release-blocked && sync -f /var/lib/pyracast")
+    durable = body.index("sync -f /var/lib/pyracast/release-blocked && sync -f /var/lib/pyracast ")
+    assert body.index("  fi\n") < durable < body.index("/var/lib/pyracast/start.lock true")
 
 
 def test_pruning_runs_after_promotion_and_never_fails_the_release() -> None:

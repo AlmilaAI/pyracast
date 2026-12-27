@@ -107,7 +107,7 @@ services:
       start_period: 60s
       start_interval: 5s
     depends_on:
-      maintenance: {condition: service_healthy}
+      maintenance: {condition: service_started}
 
   maintenance:
     image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the verified digest}
@@ -193,7 +193,7 @@ services:
       start_interval: 5s
     depends_on:
       postgres: {condition: service_healthy}
-      rabbitmq: {condition: service_healthy}
+      rabbitmq: {condition: service_started}
 
   # One thread for each place in method_forecasts/background_admission.py and one for weather_centres.
   background:
@@ -206,7 +206,7 @@ services:
     healthcheck: *busy-thread-check
     depends_on:
       postgres: {condition: service_healthy}
-      rabbitmq: {condition: service_healthy}
+      rabbitmq: {condition: service_started}
 
   notifications:
     <<: *process
@@ -218,7 +218,7 @@ services:
     healthcheck: *busy-thread-check
     depends_on:
       postgres: {condition: service_healthy}
-      rabbitmq: {condition: service_healthy}
+      rabbitmq: {condition: service_started}
 
   dispatcher:
     <<: *process
@@ -237,7 +237,7 @@ services:
       start_interval: 5s
     depends_on:
       postgres: {condition: service_healthy}
-      rabbitmq: {condition: service_healthy}
+      rabbitmq: {condition: service_started}
 
   migrate:
     <<: *process

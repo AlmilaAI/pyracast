@@ -927,10 +927,30 @@ observed=$("${probe_origin_pull[@]}" --attempts 3 --interval 1 2>&1) || refused=
 refused_handshake "${edge[@]}"
 "${compose[@]}" up -d --no-deps --wait --wait-timeout 120 gateway
 ready
+# After a reboot no program is in memory, its file pages count against the container that reads them,
+# and all start at once from a slow disk.
+if [[ ${CI:-} == true ]]; then
+  "${compose[@]}" stop -t 30
+  sync
+  sudo sh -c 'echo 3 >/proc/sys/vm/drop_caches'
+  disk=$(realpath -e "/sys/dev/block/$(findmnt -rno MAJ:MIN -T /var/lib/docker)")
+  if [[ -e $disk/partition ]]; then disk=${disk%/*}; fi
+  printf 'services: {gateway: {blkio_config: {device_read_bps: [{path: /dev/%s, rate: 8mb}]}}}\n' "${disk##*/}" \
+    > "$temporary/slow-disk.yaml"
+  "${compose[@]}" -f "$temporary/slow-disk.yaml" up -d --wait --wait-timeout 180
+  ready
+  for container in $("${compose[@]}" ps -q); do
+    group=/sys/fs/cgroup$(cut -d: -f3 "/proc/$(docker inspect --format '{{.State.Pid}}' "$container")/cgroup")
+    if [[ $(sed -n 's/^max //p' "$group/memory.events") != 0 ]]; then
+      echo "$(docker inspect --format '{{.Name}}' "$container") starts against its memory limit; raise mem_limit." >&2
+      exit 1
+    fi
+  done
+fi
 fi
 case $part in
   service)
-    echo 'Production containers, TLS routing, exact gateway headers, body, rate and in-flight limits, static assets, Turkish catalogs, session and sign-in API, workspace app shell, database roles and access rules, a queued job taken by the worker, the broker URL refusal, a restored backup, graceful idle shutdown with a clean exit, requests held while api and web are replaced, and Authenticated Origin Pulls with an accepted and a rejected authority passed.' ;;
+    echo 'Production containers, TLS routing, exact gateway headers, body, rate and in-flight limits, static assets, Turkish catalogs, session and sign-in API, workspace app shell, database roles and access rules, a queued job taken by the worker, the broker URL refusal, a restored backup, graceful idle shutdown with a clean exit, requests held while api and web are replaced, Authenticated Origin Pulls with an accepted and a rejected authority, and a cold start from a slow disk passed.' ;;
   recovery)
     echo 'Database roles, a queued job taken by the worker, the maintenance notice, and database reset, first migration and restore passed.' ;;
 esac

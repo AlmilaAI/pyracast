@@ -224,6 +224,11 @@ class Host:
         return self.lock.with_name("one-off.lock")
 
     @property
+    def start_lock(self) -> Path:
+        # A start of pyracast.service holds it from its look for the marker until its end.
+        return self.marker.with_name("start.lock")
+
+    @property
     def release_run(self) -> Path:
         return self.marker.with_name("release-run")
 
@@ -1232,7 +1237,11 @@ def prepare(host: Host) -> None:
         host.state.mkdir(mode=0o700, parents=True, exist_ok=True)
         step(f"Blocking automatic starts with {host.marker}")
         identity = uuid.uuid4().hex
-        write_synced(host.marker, identity)
+        with exclusive_lock(
+            host.start_lock,
+            "pyracast.service is starting the site; wait a minute and run the same command again.",
+        ):
+            write_synced(host.marker, identity)
         stop_application(host)
         step("Dumping database pyracast")
         name, archive = dump_database(host)
