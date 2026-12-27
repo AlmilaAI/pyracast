@@ -21,6 +21,7 @@ from pyracast.background.deadlines import (
 )
 from pyracast.background.failures import BACK_OFF
 from pyracast.epias import (
+    CallAllowance,
     EpiasCredentialsError,
     EpiasError,
     SendEvent,
@@ -111,6 +112,21 @@ def record_refusal(clock: Clock, error: EpiasError) -> None:
     account.update(provider_pause_until=Greatest(F("provider_pause_until"), Value(pause)))
     logger.warning(
         "market_account_paused call=%s status=%s until=%s", *refused_call(error), pause.isoformat()
+    )
+
+
+def pause_history(clock: Clock, allowance: CallAllowance) -> None:
+    """Leaves the last calls of the source's window to live work; the pause ends by itself."""
+    # The source rounds the seconds down.
+    pause = clock.now() + timedelta(seconds=allowance.resets_in_seconds + 1)
+    MarketAccount.objects.filter(pk=1).update(
+        history_paused_until=Greatest(F("history_paused_until"), Value(pause))
+    )
+    logger.info(
+        "market_history_paused remaining=%s limit=%s until=%s",
+        allowance.remaining,
+        allowance.limit,
+        pause.isoformat(),
     )
 
 
@@ -506,7 +522,9 @@ def request_scope(
         if clock.elapsed() >= LAST_REQUEST_START.total_seconds():
             raise EpiasError("epias_deadline_exceeded")
 
-    with guard_requests(check, on_send, partial(record_refusal, clock)):
+    with guard_requests(
+        check, on_send, partial(record_refusal, clock), partial(pause_history, clock)
+    ):
         check()
         yield
 
