@@ -126,7 +126,11 @@ def _market_probes(now: datetime, lookahead: datetime) -> tuple[QuerySet[Any, An
     meter_condition = holding(EpiasJobStatus.RUNNING, now)
     if period_store.store is not None:
         meter_condition = meter_condition | Q(pk__in=due_requirements(now).values("pk"))
-    plans = OfficialScheduleJob.objects.filter(mapping__plant__region__tenant__is_internal=False)
+    # A past plan serves only the comparison: collecting one holds back no other work.
+    live = Q(retry_until__gt=now) | Q(recheck_requested_at__isnull=False)
+    plans = OfficialScheduleJob.objects.filter(
+        live, mapping__plant__region__tenant__is_internal=False
+    )
     discoveries = ScheduleDiscoveryJob.objects.filter(
         connection_revision__connection__plant__region__tenant__is_internal=False
     )
@@ -157,11 +161,7 @@ def _market_probes(now: datetime, lookahead: datetime) -> tuple[QuerySet[Any, An
             )
         ),
         _probe(actionable_discovery_jobs(now).filter(not_paused)),
-        _probe(
-            actionable_official_collection_jobs(now).filter(
-                Q(retry_until__gt=now) | Q(recheck_requested_at__isnull=False), not_paused
-            )
-        ),
+        _probe(actionable_official_collection_jobs(now).filter(live, not_paused)),
     )
 
 

@@ -204,7 +204,7 @@ def _publish(
     if req.status != RequirementState.COMPLETE:
         account_repair(req, now)
         if period.collection.status == CollectionState.ACTIVE:
-            publication_check(req, now)
+            publication_check(req, now, data.readings)
     if period.coverage_state != Coverage.CONFLICT:
         transaction.on_commit(partial(reconcile_collection_projections, req.pk, now))
 

@@ -31,7 +31,12 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.metering.collection_models import OPEN, CollectionState, MeterRequirement
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.market_priority import METER, ExtraLiveDue, meter_feed_rank
+from pyracast.metering.market_priority import (
+    METER,
+    ExtraLiveDue,
+    covered_by_settlement,
+    meter_feed_rank,
+)
 from pyracast.plants.models import (
     ForecastUpdateLane,
     ForecastUpdateState,
@@ -174,6 +179,7 @@ def _production_candidates(now: datetime) -> Iterator[Candidate]:
     rows = (
         due_background_epias_jobs(now)
         .order_by(
+            Case(When(covered_by_settlement(now), then=1), default=0),
             meter_feed_rank("period__collection"),
             F("period__collection__last_served_at").asc(nulls_first=True),
             "period__collection_id",

@@ -1,6 +1,7 @@
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any
 
 from django.db.models import Case, Exists, F, Q, QuerySet, Value, When
@@ -11,8 +12,15 @@ from pyracast.background.deadlines import ACTORS, DISPATCH_RESERVATION
 from pyracast.background.lease import claimable
 from pyracast.epias import TIMEZONE, kgup_day_bounds
 from pyracast.metering import period_store
+from pyracast.metering.collection_models import Coverage
 from pyracast.metering.directory_models import DirectoryRefresh, DirectoryRefreshStatus
-from pyracast.metering.market_calendar import PLAN_DEADLINE, PRICE_HOURS, newest_priced_day
+from pyracast.metering.market_calendar import (
+    HORIZON_DAYS,
+    PLAN_DEADLINE,
+    PRICE_HOURS,
+    newest_priced_day,
+    prior_day,
+)
 from pyracast.metering.meter_periods import settlement_connections
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -431,8 +439,59 @@ def candidate_for(kind: str, work_id: int, now: datetime) -> Candidate:
     return Candidate(kind, work_id, 3, now)
 
 
-def _past_readings_wait(now: datetime) -> bool:
-    return due_requirements(now).filter(background=True).exists()
+def _joined(months: Iterable[tuple[date, date]]) -> list[tuple[date, date]]:
+    spans: list[tuple[date, date]] = []
+    for first, last in sorted(months):
+        if spans and first == spans[-1][1] + timedelta(days=1):
+            spans[-1] = (spans[-1][0], last)
+        else:
+            spans.append((first, last))
+    return spans
+
+
+def covered_by_settlement(now: datetime) -> Q:
+    """Readings of real-time days that every plant on the feed holds in a complete settled month.
+
+    Settlement outranks real-time output hour by hour, so no forecast or screen waits for them."""
+    floor = prior_day(now.astimezone(TIMEZONE).date(), 2 * HORIZON_DAYS)
+    months: defaultdict[tuple[int, int], set[tuple[date, date]]] = defaultdict(set)
+    for connection, meter_period, first, last in MeterSubscription.objects.filter(
+        active=True,
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        collection__meterperiod__coverage_state=Coverage.COMPLETE,
+        collection__meterperiod__period_end__gte=floor,
+    ).values_list(
+        "connection_id",
+        "meter_period_start",
+        "collection__meterperiod__period_start",
+        "collection__meterperiod__period_end",
+    ):
+        months[connection, meter_period].add((first, last))
+    held: dict[int, set[tuple[date, date]]] = {}
+    for feed, connection, meter_period in MeterSubscription.objects.filter(
+        active=True, source_kind=EpiasSourceKind.REALTIME_GENERATION
+    ).values_list("collection_id", "connection_id", "meter_period_start"):
+        own = months.get((connection, meter_period), set())
+        held[feed] = held.get(feed, own) & own
+    feeds: defaultdict[frozenset[tuple[date, date]], list[int]] = defaultdict(list)
+    for feed, shared in held.items():
+        feeds[frozenset(shared)].append(feed)
+    # Matches nothing and, unlike an empty list, still stands in a CASE of the ORDER BY.
+    covered = Q(period=None)
+    for common, ids in feeds.items():
+        # Joined, as one term for each month makes this filter several times as slow.
+        for span in _joined(common):
+            covered |= Q(period__collection_id__in=ids, period__period_start__range=span)
+    return covered
+
+
+def _needed_readings_wait(now: datetime, rank: int) -> bool:
+    """Whether a past reading is due that a plant of this rank or a better one still needs."""
+    waiting = due_requirements(now).filter(~covered_by_settlement(now), background=True)
+    if rank < CustomerRank.SILENT:
+        ranked = waiting.alias(rank=meter_feed_rank("period__collection"))
+        waiting = ranked.filter(rank__lte=rank)
+    return waiting.exists()
 
 
 def _first_past_plan(
@@ -451,8 +510,12 @@ def past_plan_turn(
     plans: QuerySet[OfficialScheduleJob], now: datetime, internal: bool
 ) -> Candidate | None:
     """The past plan to collect next, live work apart."""
-    # A forecast learns from past readings; past plans only serve the comparison.
-    return None if _past_readings_wait(now) else _first_past_plan(plans, now, internal)
+    turn = _first_past_plan(plans, now, internal)
+    # A forecast learns from past readings; past plans only serve the comparison. An internal
+    # workspace's wait for everybody's.
+    if turn is None or _needed_readings_wait(now, CustomerRank.SILENT if internal else turn.rank):
+        return None
+    return turn
 
 
 def _leading_band(
@@ -506,15 +569,14 @@ def _leading_band(
         )
         if directory:
             return Candidate(DIRECTORY, directory.pk, 3, directory.available_at)
-    readings_wait = allowed and _past_readings_wait(now)
-    if allowed and not readings_wait and (history := _first_past_plan(plans, now, internal)):
+    if allowed and (history := past_plan_turn(plans, now, internal)):
         return history
     if allowed and not internal and (request := public.order_by("available_at", "pk").first()):
         return Candidate(PUBLICATION, request.pk, 4, request.available_at)
     if allowed and not internal:
         if reading := _first_meter(meters, 5, "available_at"):
             return reading
-        if price and not readings_wait:
+        if price and not due_requirements(now).filter(background=True).exists():
             return price
     return discovery
 
