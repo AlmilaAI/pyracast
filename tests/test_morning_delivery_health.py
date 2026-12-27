@@ -106,6 +106,8 @@ def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
         worker.cycle(at - DAY)
     assert len(mail.outbox) == 1
     mail.outbox.clear()
+    # The seeded day starts too late for its email, which stays listed for a week.
+    NotificationDelivery.objects.filter(status="skipped").delete()
     if weather_run == "late_run":
         morning.transport(late_icon_gate(morning))
 

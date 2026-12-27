@@ -505,7 +505,8 @@ def test_a_restored_hourly_backup_records_the_slots_since_it_was_taken(
     assert outcome(slot(plant, local("09:00", day=1))) == ("skipped", "restored")
     assert mail.outbox == []
     assert "notification_slot_skipped" not in caplog.text
-    assert health_count("missed_notifications", now.at) == 0
+    # Only New York's slot of the day before the backup was missed; a restored one is not.
+    assert health_count("missed_notifications", now.at) == 1
 
 
 def test_an_earlier_cutoff_sends_the_later_slots_once_and_late(

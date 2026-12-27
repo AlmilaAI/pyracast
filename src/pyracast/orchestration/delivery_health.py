@@ -516,7 +516,8 @@ CHECKS: tuple[Check, ...] = (
         "forecast_version_broken",
         "plants",
         lambda window: _regions(regions_with_broken_version(window.now)),
-        told=Told.BOTH_ENDS,
+        # It clears once the version works anywhere, which does not repair the plants it failed at.
+        told=Told.BEGINNING,
     ),
     Check("regular_mail_not_planned", "plants", _regular_mail_not_planned, told=Told.BOTH_ENDS),
     Check(
@@ -524,6 +525,7 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda window: Q(pk__in=regions_with_stops_unjudged(window.now)),
         customers_only=True,
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "meter_days_missing",
@@ -642,6 +644,7 @@ CHECKS: tuple[Check, ...] = (
         "official_schedules",
         lambda _: Q(status="open") & (Q(resource__isnull=True) | Q(resource__state="active")),
         customers_only=True,
+        told=Told.BOTH_ENDS,
     ),
     Check(
         "stopped_official_schedule_incidents",
@@ -654,6 +657,7 @@ CHECKS: tuple[Check, ...] = (
         "plants",
         lambda _: Q(pk__in=regions_with_capacity_refused_official_schedules()),
         customers_only=True,
+        told=Told.BOTH_ENDS,
     ),
     Check(waiting.CHECK_KEY, "sites", _steps_waiting, customers_only=True, told=Told.BEGINNING),
     Check(

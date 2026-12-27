@@ -5,8 +5,10 @@
   when a report that could read the check no longer sees it: a failed report ends nothing, a broker that does
   not answer leaves the queue faults open, a restore hold `regular_mail_not_planned`. An email that went wrong
   is an event: one row for each email, told once.
-- `Check.told` says what is mailed: both ends, the beginning only, or nothing. Only what the operator must act
-  on now, or what may cost a customer an email or a forecast, is mailed; the rest stands in the console.
+- `Check.told` says what is mailed: both ends, the beginning only, or nothing. Mailed is what the operator must
+  act on now or what may cost a customer an email or a forecast; beyond that only a customer's plant that stays
+  affected for more than a day with no other mailed fault telling it. The rest stands in the console. A forecast
+  version that failed plant after plant is mailed without an end, since it clears once the version works anywhere.
 - A beginning is mailed after 20 minutes, longer than any heal, release or catch-up needs, or at the third
   appearance within a day; an event at once. Further plants of the same fault are gathered for an hour and told
   even when theirs is over by then. An end is mailed once no plant of that fault has had it for 20 minutes.
