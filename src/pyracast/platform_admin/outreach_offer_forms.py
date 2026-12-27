@@ -26,11 +26,11 @@ from pyracast.outreach.offer_operations import (
     OfferTerms,
     plants_of,
 )
-from pyracast.outreach.offer_pdf import refuse_undrawable
 from pyracast.outreach.people import Firm
 from pyracast.outreach.wording import readable, refuse_figures_and_verdicts
 from pyracast.plants.models import Plant
 from pyracast.platform_admin.outreach_forms import LineField, SendForm, refusal_choices
+lazy from pyracast.outreach.offer_pdf import refuse_undrawable
 
 if TYPE_CHECKING:
     PlantChoice = forms.ModelChoiceField[Plant]
