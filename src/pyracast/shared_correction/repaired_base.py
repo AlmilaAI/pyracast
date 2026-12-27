@@ -1,9 +1,12 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Buffer, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
 from functools import cached_property
+from hashlib import sha256
+from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from pyracast.forecast_method.analog import (
     MIN_LOW_SUN_HOURS,
@@ -171,6 +174,104 @@ def _second_best(counted: BoolArray) -> int:
     return int(np.sort(counted.sum(axis=1))[-MIN_MEMBERS])
 
 
+def _feed(update: Callable[[Buffer], None], array: npt.NDArray[Any]) -> None:
+    contiguous = np.ascontiguousarray(array)
+    update(f"{contiguous.dtype.str}:{contiguous.shape}:".encode())
+    update(memoryview(contiguous.view(np.uint8)))
+
+
+def _freeze_arrays(*arrays: npt.NDArray[Any]) -> None:
+    for array in arrays:
+        array.flags.writeable = False
+
+
+def _fit_key(world: World, power: FloatArray) -> bytes:
+    finite = np.flatnonzero(np.isfinite(world.meter_mwh))
+    end = 0 if not len(finite) else int(finite[-1]) + 1
+    first_day = world.days[0].toordinal() if world.days else -1
+    digest = sha256(f"{first_day}:{end}:".encode())
+    for array in (power, world.day_index, world.cap_mw, world.daylight, world.meter_mwh):
+        _feed(digest.update, array[:end])
+    return digest.digest()
+
+
+def _fit_on_days(known: LevelFits, day_count: int) -> LevelFits:
+    extra = day_count - len(known.loss)
+    if extra == 0:
+        return known
+    if extra < 0:
+        return LevelFits(
+            known.grid, known.loss[:day_count], known.hours[:day_count], known.counted[:day_count]
+        )
+    return LevelFits(
+        known.grid,
+        np.pad(known.loss, ((0, extra), (0, 0))),
+        np.pad(known.hours, (0, extra)),
+        np.pad(known.counted, (0, extra)),
+    )
+
+
+class SharedBase:
+    """Level fits and past-day base forecasts shared within one job when their inputs match."""
+
+    def __init__(self) -> None:
+        self._fits: dict[bytes, LevelFits] = {}
+        self._days: dict[bytes, BaseDay | None] = {}
+
+    def level_fits(self, world: World, power: FloatArray) -> LevelFits:
+        key = _fit_key(world, power)
+        if key not in self._fits:
+            known = LevelFits.of(world, power)
+            _freeze_arrays(known.grid, known.loss, known.hours, known.counted)
+            self._fits[key] = known
+        return _fit_on_days(self._fits[key], len(world.days))
+
+    def day_result(self, key: bytes, compute: Callable[[], BaseDay | None]) -> BaseDay | None:
+        if key not in self._days:
+            day = compute()
+            if day is not None:
+                _freeze_arrays(day.power_mw, day.blend_mw, day.compared, day.low_sun)
+            self._days[key] = day
+        return self._days[key]
+
+
+class _DayDigests:
+    """Incremental SHA-256 prefix over every input that `RepairedBase.on(day)` can read."""
+
+    def __init__(self, base: RepairedBase) -> None:
+        world = base._world
+        present = tuple(model for model in base._models if model in base._chains)
+        self._base = base
+        self._bounds = np.searchsorted(world.day_index, np.arange(len(world.days) + 1))
+        self._arrays: tuple[npt.NDArray[Any], ...] = (
+            world.starts,
+            world.daylight,
+            world.mid_elevation,
+            world.dc_mw,
+            world.cap_mw,
+            world.meter_mwh,
+            base._whole_cap_mw,
+            *(
+                array
+                for model in present
+                for array in (base._chains[model].power_mw, base._chains[model].clear_mw)
+            ),
+        )
+        self._digest = sha256(repr(tuple(str(m) for m in present)).encode())
+        self._digests: list[bytes] = []
+
+    def at(self, day: int) -> bytes:
+        days = self._base._world.days
+        for index in range(len(self._digests), day + 1):
+            hours = slice(int(self._bounds[index]), int(self._bounds[index + 1]))
+            in_hand = tuple(str(m) for m in self._base._in_hand(index))
+            self._digest.update(repr((days[index].toordinal(), in_hand)).encode())
+            for array in self._arrays:
+                _feed(self._digest.update, array[hours])
+            self._digests.append(self._digest.digest())
+        return self._digests[day]
+
+
 class RepairedBase:
     """The mean of the similar-hours step on the whole record and of the same step, levels
     included, as if the plant had only its last 30 counted days."""
@@ -181,12 +282,15 @@ class RepairedBase:
         chains: Chains,
         whole_cap_mw: FloatArray,
         fitted: Mapping[Member, LevelFits] | None = None,
+        *,
+        shared: SharedBase | None = None,
     ) -> None:
         self._world = world
         self._chains = chains
         self._models = (*Member, *(model for model in chains if model not in Member))
         self._whole_cap_mw = whole_cap_mw
         self._fitted = fitted or {}
+        self._shared = shared
         self._counted = {
             member: _eligible_day_counts(world, matrices.power_mw, world.meter_mwh)[2]
             for member, matrices in chains.items()
@@ -195,14 +299,17 @@ class RepairedBase:
 
     @cached_property
     def _fits(self) -> Mapping[Member, LevelFits]:
+        fit = LevelFits.of if self._shared is None else self._shared.level_fits
         return {
-            member: self._fitted.get(member) or LevelFits.of(self._world, matrices.power_mw)
+            member: self._fitted.get(member) or fit(self._world, matrices.power_mw)
             for member, matrices in self._chains.items()
         }
 
     def with_models(self, world: World, chains: Chains) -> RepairedBase:
         """The same record with further weather models; `world` says which are in hand on a day."""
-        return RepairedBase(world, {**self._chains, **chains}, self._whole_cap_mw, self._fits)
+        return RepairedBase(
+            world, {**self._chains, **chains}, self._whole_cap_mw, self._fits, shared=self._shared
+        )
 
     @cached_property
     def _levels(self) -> Mapping[Member, FloatArray]:
@@ -257,8 +364,17 @@ class RepairedBase:
                 power[self._world.day_index == day] = base.power_mw
         return power
 
+    @cached_property
+    def _digests(self) -> _DayDigests:
+        return _DayDigests(self)
+
     def on(self, day: int) -> BaseDay | None:
         """None where fewer than two weather models are in hand and have a level."""
+        if self._shared is None or type(self) is not RepairedBase:
+            return self._on(day)
+        return self._shared.day_result(self._digests.at(day), lambda: self._on(day))
+
+    def _on(self, day: int) -> BaseDay | None:
         members = self.levelled(day)
         if len(members) < MIN_MEMBERS:
             return None
