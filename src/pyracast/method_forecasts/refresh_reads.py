@@ -75,6 +75,11 @@ def newest_shown_issues(
             reference_at=morning, plant_id=OuterRef("plant_id"), target_date=OuterRef("target_date")
         )
         rows = rows.filter(db.Exists(opened))
+    latest_ids = (
+        rows.order_by("plant_id", "target_date", "-reference_at", "-slot_at", "-issued_at", "-pk")
+        .distinct("plant_id", "target_date")
+        .values("pk")
+    )
     # The history pins can contain thousands of runs. Only targets take part in this comparison.
     pins = JSONObject(
         target_runs="inputs__target_runs",
@@ -83,10 +88,11 @@ def newest_shown_issues(
         meter_state="inputs__meter_state",
         meter_sha256="inputs__meter_sha256",
     )
-    latest = rows.order_by(
-        "plant_id", "target_date", "-reference_at", "-slot_at", "-issued_at", "-pk"
-    ).distinct("plant_id", "target_date")
-    values = latest.values_list("plant_id", "target_date", "reference_at", pins)
+    values = (
+        MethodIssue.objects.filter(pk__in=latest_ids)
+        .order_by("plant_id", "target_date")
+        .values_list("plant_id", "target_date", "reference_at", pins)
+    )
     return {(pk, day): Shown(at, inputs) for pk, day, at, inputs in values}
 
 
@@ -345,7 +351,14 @@ def due_refreshes(
 def round_rank(morning: datetime, now: datetime) -> db.Case:
     bid: set[int] = set()
     first: set[int] = set()
-    if now < bid_finish_end(morning):
+    tomorrow = morning.date() + DAY
+    # Only the bid's run makes a plan a bid's; the plans read every meter history.
+    if (
+        now < bid_finish_end(morning)
+        and CentreRun.objects.filter(
+            source=Source.WEATHERNEXT, starts_at=bid_run(tomorrow).starts_at, day=tomorrow
+        ).exists()
+    ):
         pending = jobs(morning).filter(status__in=OPEN_STATUSES)
         zones = dict(pending.values_list("plant_id", "plant__region__timezone"))
         bid = {
@@ -353,7 +366,6 @@ def round_rank(morning: datetime, now: datetime) -> db.Case:
             for pk, p in refresh_plans(morning, now, zones.keys()).items()
             if any(c.bid for c in p.pending.values())
         }
-    tomorrow = morning.date() + DAY
     if bid and now < gate_window(MarketGate.SALE, tomorrow).deadline:
         latest = PlantRegime.objects.filter(plant_id=OuterRef("plant_id")).order_by("-revision")
         rows = (
