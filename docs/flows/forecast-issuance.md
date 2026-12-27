@@ -20,8 +20,9 @@ Each morning plants receive [forecasts](../FORECAST_METHOD.md#weather-to-power-c
   Half-hourly catch-ups from 09:25 through 11:55 use current capacity unless an outage edit
   requires morning capacity. Missed checks collapse. Moves end the job and keep its issues.
 - Morning checks share one reference. Each minute `newer_for_day` compares shown runs and
-  usable production against stored inputs. The page reports the latest used arrival and last
-  production day. Each refresh gets its own reference.
+  usable production against stored inputs. What a person enters or withdraws counts at any age,
+  a market reading for seven days; an older one joins the next weather run or morning. The page
+  reports the latest used arrival and last production day. Each refresh gets its own reference.
 - Gather arrivals for 90 seconds of quiet, at most three minutes. Skip gathering at the last safe
   pre-bid start. Refreshes pause 08:30–09:20 and 12:10–12:25 and expire at midnight. Outages go
   first, then pre-bid until 15:10, then ordinary refreshes. Plan filers lead pre-bid until sale closes.
