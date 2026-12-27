@@ -16,7 +16,7 @@ from pyracast.db import limited_savepoint, limited_transaction
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
 from pyracast.incidents.open_losses import (
     ContradictionEvidence,
-    open_contradictions_for_plant,
+    open_contradictions_in,
     open_loss_prompts_known_at,
 )
 from pyracast.json_transforms import KT
@@ -590,26 +590,14 @@ def _read_last_mail(delivery: NotificationDelivery) -> LastMailRead:
     return LastMailRead(line)
 
 
-def _read_contradictions(delivery: NotificationDelivery, now: datetime) -> ContradictionRead:
-    plant_id = (
-        Plant.objects.filter(region_id=delivery.schedule.region_id)
-        .values_list("pk", flat=True)
-        .first()
-    )
-    if plant_id is None:
-        return ContradictionRead()
-    return ContradictionRead(open_contradictions_for_plant(plant_id, now))
-
-
 def limited_contradictions(
     delivery: NotificationDelivery, now: datetime, known: ContradictionRead | None
 ) -> ContradictionRead:
-    """Read meter contradictions in a short transaction of their own before the delivery locks;
-    on failure or lock wait the daily email leaves on time without them."""
-    if known is not None and not known.read:
+    """Read once, before the locks; a failed read costs the email only these lines."""
+    if known is not None:
         return known
     return limited_read(
-        lambda: _read_contradictions(delivery, now),
+        lambda: ContradictionRead(open_contradictions_in(delivery.schedule.region_id, now)),
         ContradictionRead(read=False),
         limit=CONTRADICTION_LIMIT,
         logger=logger,

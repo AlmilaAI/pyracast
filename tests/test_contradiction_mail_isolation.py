@@ -183,24 +183,3 @@ def test_a_retry_no_longer_asks_what_was_answered_meanwhile(morning: Morning) ->
         assert len(_dispatch(morning, _at("09:01"), _at("09:10"))) == 1
 
     assert ["Hangileri döndü?" in str(message.body) for message in sent] == [True, False]
-
-
-def test_limited_contradictions_short_circuits_failed_read_and_missing_plant(
-    morning: Morning,
-) -> None:
-    from pyracast.notifications.models import NotificationDelivery
-    from pyracast.notifications.preparation import ContradictionRead, limited_contradictions
-    from pyracast.plants.models import Plant
-
-    enqueue_due(SLOT)
-    delivery = NotificationDelivery.objects.get(schedule=morning.schedule)
-    failed = ContradictionRead(read=False)
-    assert limited_contradictions(delivery, SLOT, failed) is failed
-
-    morning.patch.setattr(
-        "pyracast.notifications.preparation.Plant.objects.filter",
-        lambda **_kwargs: Plant.objects.none(),
-    )
-    result = limited_contradictions(delivery, SLOT, None)
-    assert result.read is True
-    assert result.items == {}

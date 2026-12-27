@@ -197,16 +197,6 @@ class PartialLossContradiction(models.Model):
     )
 
     class Meta:
-        indexes = (
-            models.Index(
-                fields=("plant", "detected_at"),
-                name="partialloss_contr_plant_idx",
-            ),
-            models.Index(
-                fields=("incident", "detected_at"),
-                name="partialloss_contradiction_idx",
-            ),
-        )
         constraints = (
             models.UniqueConstraint(
                 fields=("incident",),

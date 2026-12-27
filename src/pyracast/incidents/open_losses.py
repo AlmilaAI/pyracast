@@ -324,13 +324,13 @@ def open_contradictions_by_incident(
     }
 
 
-def open_contradictions_for_plant(
-    plant_id: int, known_at: datetime
+def open_contradictions_in(
+    region_id: int, known_at: datetime
 ) -> dict[int, tuple[int, ContradictionEvidence]]:
-    """Open meter contradictions on `plant_id` known at `known_at`, read in one table lookup."""
+    """Open meter contradictions of the region's plant known at `known_at`, in one lookup."""
     rows = PartialLossContradiction.objects.filter(
         Q(resolved_at__isnull=True) | Q(resolved_at__gt=known_at),
-        plant_id=plant_id,
+        plant__region_id=region_id,
         detected_at__lte=known_at,
     ).order_by("incident_id", "detected_at", "pk")
     return {row.incident_id: _contradiction_entry(row) for row in rows}
