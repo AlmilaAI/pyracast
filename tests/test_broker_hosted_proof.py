@@ -49,9 +49,7 @@ def test_hosted_proof(settings: LazySettings, caplog: pytest.LogCaptureFixture) 
 
     def running() -> bool:
         try:
-            docker(
-                "exec", "--user", "rabbitmq", container, "rabbitmq-diagnostics", "check_running"
-            )
+            docker("exec", "--user", "rabbitmq", container, "rabbitmq-diagnostics", "check_running")
         except subprocess.CalledProcessError:
             return False
         return True
@@ -63,9 +61,7 @@ def test_hosted_proof(settings: LazySettings, caplog: pytest.LogCaptureFixture) 
         return docker("logs", container).count("missed heartbeats")
 
     def left() -> int:
-        rows = ctl(
-            "list_queues", "messages_ready", "messages_unacknowledged", "--no-table-headers"
-        )
+        rows = ctl("list_queues", "messages_ready", "messages_unacknowledged", "--no-table-headers")
         return sum(int(value) for value in rows.split())
 
     try:
