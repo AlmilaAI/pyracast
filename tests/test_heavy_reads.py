@@ -78,9 +78,9 @@ def test_the_session_serves_and_stores_other_requests_during_a_heavy_read(
     url = f"{base}{plant['id']}/{path}"
 
     with held_in(monkeypatch, step, lambda: browser.get(url, query)) as reading:
+        assert client.session["last_activity_at"] > idle_since
         assert same_browser(client).get("/api/tenants/").status_code == 200
         meanwhile = client.session
-        assert meanwhile["last_activity_at"] > idle_since
         meanwhile["written_meanwhile"] = True
         meanwhile.save()
 
@@ -105,6 +105,19 @@ def test_a_heavy_read_cannot_bring_back_a_session_that_signed_out_meanwhile(
     assert settings.SESSION_COOKIE_NAME not in reading.result().cookies
     assert not Session.objects.filter(session_key=session.session_key).exists()
     assert same_browser(client).get(url).status_code == 401
+
+
+def test_a_heavy_read_brings_the_session_key_it_renewed(settings: Any) -> None:
+    client, base, plant = setup_plant()
+    browser = same_browser(client)
+    signed_in_with = browser.cookies[settings.SESSION_COOKIE_NAME].value
+    # Django renews the session of a sign-in made under the previous application key.
+    settings.SECRET_KEY_FALLBACKS = [settings.SECRET_KEY]
+    settings.SECRET_KEY = "a-new-application-key-for-this-test"  # noqa: S105
+
+    assert browser.get(f"{base}{plant['id']}/days/").status_code == 200
+    assert browser.cookies[settings.SESSION_COOKIE_NAME].value != signed_in_with
+    assert browser.get("/api/tenants/").status_code == 200
 
 
 def test_a_person_removed_during_a_heavy_read_gets_neither_its_answer_nor_a_new_one(

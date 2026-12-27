@@ -1119,39 +1119,6 @@ def test_one_days_read_at_a_time_and_the_next_after_it_ended_or_failed(
     assert after.status_code == 200
 
 
-def status_in(client: Client, path: str) -> int:
-    try:
-        return client.get(path).status_code
-    finally:
-        connection.close()
-
-
-def test_a_second_read_of_the_same_session_waits_for_it_and_is_refused_as_busy(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    system, plant = make_plant(monkeypatch)
-    path = plant_path(system, plant)
-    first_tab = client_for(system.member)
-    second_tab = Client()
-    second_tab.cookies = first_tab.cookies
-    entered, release = held_read(monkeypatch, None)
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        first = executor.submit(status_in, first_tab, path)
-        try:
-            started = entered.wait(30)
-            assert started
-            meanwhile = second_tab.get(path)
-        finally:
-            release.set()
-        status = first.result(timeout=60)
-        assert status == 200
-    assert meanwhile.status_code == 429
-    assert meanwhile.json()["code"] == "session_busy"
-    assert meanwhile["Retry-After"] == "1"
-    after = second_tab.get(path)
-    assert after.status_code == 200
-
-
 def test_the_days_scope_admits_120_reads_an_hour() -> None:
     rates = cast(dict[str, str], settings.REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"])
     assert rates["days"] == "120/hour"

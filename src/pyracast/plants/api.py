@@ -133,7 +133,8 @@ class ScopedView[ModelT: Model](GenericAPIView[ModelT]):
         )
 
     def heavy_read_scope(self) -> tuple[WorkspaceAccess, int, int, int]:
-        """The scope of a read that takes seconds, beside which the person's other requests run."""
+        """The scope of a read that takes seconds; ends the request's use of the session, so that
+        the person's other requests run beside it."""
         scope = self.scope()
         finish_with_session(self.request._request)
         return scope

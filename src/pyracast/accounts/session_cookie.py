@@ -51,11 +51,18 @@ def persist(request: HttpRequest) -> None:
         raise SessionInterrupted("Another session of the account ended this one.") from None
 
 
+def persist_early(request: HttpRequest) -> None:
+    # Leaves nothing for the answer to save; a renewed key it still has to bring to the browser.
+    persist(request)
+    request.session.modified = request.session.session_key != request.COOKIES.get(
+        settings.SESSION_COOKIE_NAME
+    )
+
+
 def finish_with_session(request: HttpRequest) -> None:
     # Stores what the middleware changed, such as the activity stamp, and lets the session's other
     # requests run. The rest of the request must not change the session.
-    persist(request)
-    request.session.modified = False
+    persist_early(request)
     release_session()
 
 
