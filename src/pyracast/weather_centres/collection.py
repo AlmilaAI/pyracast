@@ -489,8 +489,11 @@ def _held(run: Run) -> bool:
 def _points(run: Run | None = None) -> Points:
     if run is not None and run.source not in (*POINT_SOURCES, Source.ICON):
         return []
-    feeds = WeatherFeed.objects.filter(mode=Mode.PAID, status=WeatherFeedStatus.ACTIVE).order_by(
-        "latitude", "longitude"
+    # A point whose past is being loaded is only busy; it needs the newest runs like the others.
+    feeds = (
+        WeatherFeed.objects.filter(mode=Mode.PAID)
+        .exclude(status=WeatherFeedStatus.STOPPED)
+        .order_by("latitude", "longitude")
     )
     return [
         (float(latitude), float(longitude))

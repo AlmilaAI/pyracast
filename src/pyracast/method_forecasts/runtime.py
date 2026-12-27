@@ -95,7 +95,14 @@ from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_opportunities import OpportunityBusy, ensure_sealed_opportunity
 from .morning_schedule import morning_opportunity_open, opportunity
 from .refresh import DAY, RefreshPlan, newer_for_day, recorded, refresh_paused
-from .refresh_reads import Meter, meter_states, newest_shown_issues, refresh_open, refresh_plans
+from .refresh_reads import (
+    Meter,
+    meter_states,
+    newest_shown_issues,
+    refresh_open,
+    refresh_plans,
+    withdrawn_runs,
+)
 from .slots import WAITING, due_slot_jobs
 
 logger = logging.getLogger(__name__)
@@ -421,11 +428,6 @@ def _await_weather(job: MethodSlotJob, now: datetime) -> None:
         _end(job, SlotStatus.STALE, now, "waiting_for_weather")
 
 
-def _withdrawn(ids: list[int] | tuple[int, ...], now: datetime) -> set[int]:
-    rows = HostedRunWithdrawal.objects.filter(run_id__in=ids, withdrawn_at__lte=now)
-    return set(rows.values_list("run_id", flat=True))
-
-
 class WeatherChangedError(Exception):
     def __init__(self, facts: PlantMethodFacts | None) -> None:
         self.facts = facts
@@ -571,7 +573,7 @@ def _claim(scope: Scope, prepared: Preparation | None = None) -> Lease | Repeek 
                 _end(job, SlotStatus.FAILED, now, "attempts_exhausted")
                 return None
             return _take_lease(scope, job, facts, capacity, configuration, now, job.slot_at)
-        if job.check_retry and _withdrawn(job.check_retry["weather_ids"], now):
+        if job.check_retry and withdrawn_runs(job.check_retry["weather_ids"], now):
             job.check_retry = None
             job.save(update_fields=("check_retry",))
         check = _peek_check(job, now)
@@ -674,7 +676,7 @@ def _publish(
     """Recheck the visible issues while lease.current still holds the plant lock."""
     current = newest_shown_issues([job.plant_id], [r.target_date for r in rows])
     ids = [p.get("id") for r in current.values() for p in (r.inputs["target_runs"] or {}).values()]
-    withdrawn = _withdrawn(ids, now) if plan else set()
+    withdrawn = withdrawn_runs(ids, now) if plan else set()
     reason = ""
     for row in rows.copy():
         prior = current.get((job.plant_id, row.target_date))
@@ -694,10 +696,9 @@ def _publish(
                 prior,
                 recorded(row.inputs),
                 row.inputs["meter_state"],
-                calculated=row.inputs,
+                calculated={**row.inputs, "capacity_id": row.capacity_id},
                 withdrawn=withdrawn,
                 morning=None if plan else job.slot_at,
-                checked=plan.checked.get(row.target_date) if plan else None,
             )
             if change.reason:
                 rows.remove(row)
@@ -984,7 +985,7 @@ def _attempt(row: MorningOpportunity | None) -> CheckAttempt:
 
 
 def _without_withdrawn(attempt: CheckAttempt, site: WeatherSite, now: datetime) -> CheckAttempt:
-    removed = _withdrawn(attempt.weather_ids, now)
+    removed = withdrawn_runs(attempt.weather_ids, now)
     if not removed:
         return attempt
     kept = tuple(pk for pk in attempt.weather_ids if pk not in removed)
@@ -1287,7 +1288,6 @@ def _compute_refresh(
             raise ComputationError
         row.inputs["meter_state"] = plan.days[day].meter
     plan.missing.update(prepared.missing_points)
-    plan.checked[day] = prepared.checked_centres(day)
     return RefreshResult(rows, tuple(cast(list[int], prepared.manifest["weather_ids"])))
 
 

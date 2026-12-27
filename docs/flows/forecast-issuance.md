@@ -29,12 +29,12 @@ Morning [forecasts](../FORECAST_METHOD.md#weather-to-power-chain) cover today an
 - From midnight only today renews, nearest open [gate](../MARKET.md#clock) first, without email.
   Until morning keep the evening's training days and weather gates. Stop at the last daylight
   hour's plan deadline.
-- Under the plant lock, open one refresh and recheck before publishing. Weather must advance or
-  usable production change. Missing sources alone neither trigger nor block. Older shared runs
-  block refreshes unless withdrawn. Yesterday never blocks a morning. A retry yields to a result
-  from this morning or later if every shared run regresses. A shared advance counts even with
-  correction withheld. Pin only used runs. Today may use yesterday's 18 UTC or pre-bid WeatherNext.
-  Scan and calculation apply identical meter withdrawals. Terminal jobs remember refused and
+- Recheck under the plant lock before publishing. New weather or changed production triggers
+  renewal. A replacement for a withdrawn run counts even at the same start time.
+- A renewal with older weather or a missing source or correction waits unless production,
+  capacity or outages changed. A withdrawal excuses only its source. A morning retry yields
+  to a newer issue if every shared run regresses.
+- Today may use yesterday's 18 UTC or pre-bid WeatherNext. Terminal jobs remember refused and
   exhausted inputs including outage and capacity revisions in `check_retry.outcomes`.
 - `of_the_morning` (`src/pyracast/plants/present_version.py`) scores each day, clears the
   missing-tomorrow alarm and sets correction weather (`morning_reference`); pages, downloads,

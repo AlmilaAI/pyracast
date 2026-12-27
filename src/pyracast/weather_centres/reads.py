@@ -1,7 +1,7 @@
 """What the forecast reads of the stored runs."""
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import cached_property
@@ -24,9 +24,6 @@ from .values import MISSING_LIGHT, Values, unpacked
 logger = logging.getLogger(__name__)
 # One ten-kilometre cell can miss clouds over the plant.
 MET_OFFICE_RING = 2
-# The forecast can do without any one of them, so nothing else says that one fell silent. A source
-# that is no longer asked for has to leave the list.
-_LIGHT = (Source.ENSEMBLE, Source.MET_OFFICE, Source.WEATHERNEXT)
 _SILENT_AFTER = timedelta(days=3)
 # A forecast waits for the stored run no longer than this; the other roads come next.
 _QUERY_LIMIT = timedelta(seconds=2)
@@ -105,11 +102,11 @@ def _first_parts_with_values() -> QuerySet[CentreRun]:
     return kept.filter(~Exists(earlier_part))
 
 
-def newest_light_runs() -> QuerySet[CentreRun]:
-    """The last run of each source of light that came in time; none of a source without one."""
+def newest_runs_in_time(sources: Collection[Source]) -> QuerySet[CentreRun]:
+    """The last run of each source that came in time; none of a source without one."""
     kept = _first_parts_with_values().filter(CAME_IN_TIME)
     later = kept.filter(source=OuterRef("source"), starts_at__gt=OuterRef("starts_at"))
-    return kept.filter(~Exists(later), source__in=_LIGHT)
+    return kept.filter(~Exists(later), source__in=sources)
 
 
 def silent_condition(now: datetime) -> Q:
