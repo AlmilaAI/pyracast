@@ -4,6 +4,7 @@ from typing import Any
 
 from pyracast.epias import (
     SCHEDULE_ORG_BATCH,
+    TIMEZONE,
     EpiasCall,
     EpiasClient,
     EpiasCredentialsError,
@@ -22,6 +23,7 @@ from pyracast.metering.official_acquisition import IDENTITY, Acquisition, Scope
 from pyracast.metering.official_evidence import Evidence, UnitIdentity, unit_evidence
 from pyracast.metering.official_publication_models import OfficialEdition, OfficialResource
 from pyracast.metering.official_subscriptions import streams
+from pyracast.metering.plan_months import PlanMonths
 
 UNIT_LISTS = frozenset({EpiasCall.UNITS_BY_PLANT, EpiasCall.UNITS_BY_ORG})
 
@@ -33,6 +35,7 @@ class OfficialPublications:
     purpose: str = "catalogue"
     # Unit lists whose emptiness answers this caller's question instead of being a fault.
     may_be_empty: frozenset[EpiasCall] = frozenset()
+    months: PlanMonths | None = None
 
     def _catalogue(self, scope: Scope, deadline: float | None) -> list[Any]:
         provider = self.provider
@@ -173,9 +176,14 @@ class OfficialPublications:
         resource = streams().get(uevcb_eic=identity.uevcb_eic)
 
         def read() -> Evidence | None:
-            answer = self.provider.first_kgup(
-                identity.organization_id, identity.uevcb_id, day, deadline=deadline
-            )
+            answer = None
+            if self.months is not None:
+                today = self.acquisition.clock.now().astimezone(TIMEZONE).date()
+                answer = self.months.day(self.provider, resource, identity, day, today, deadline)
+            if answer is None:
+                answer = self.provider.first_kgup(
+                    identity.organization_id, identity.uevcb_id, day, deadline=deadline
+                )
             return unit_evidence(answer, identity, day)
 
         result = self.acquisition.acquire(Scope.plan(resource, day), self.purpose, read, identity)
