@@ -2,6 +2,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
+from http import HTTPStatus
 from typing import Any
 
 from pyracast.epias import EpiasClient, EpiasError, OfficialKgupDay
@@ -12,9 +13,17 @@ logger = logging.getLogger(__name__)
 type PlanDays = dict[date, OfficialKgupDay]
 
 
+# A 500 also rests the whole account, so it stays a failure of the day.
+RANGE_REFUSALS = (
+    HTTPStatus.BAD_REQUEST,
+    HTTPStatus.CONTENT_TOO_LARGE,
+    HTTPStatus.UNPROCESSABLE_CONTENT,
+)
+
+
 def _month_unusable(error: EpiasError) -> bool:
     """The month's answer is of no use, but the source still answers: its days are asked alone."""
-    return error.received or error.http_status in (400, 413, 422) or error.transport == "too_large"
+    return error.received or error.http_status in RANGE_REFUSALS or error.transport == "too_large"
 
 
 @dataclass(slots=True)
