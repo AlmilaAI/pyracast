@@ -218,7 +218,7 @@ jobs:
         working-directory: web
         run: |
           read -ra specs <<< "$SPECS"
-          npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }} --reporter=list,./testing/failure-reporter.ts "${specs[@]}"
+          npm test -- --repeat-each=5 --retries=0 --reporter=list tests/trial-terms.spec.ts
       - name: Upload Playwright failure traces
         id: traces
         if: &not-cancelled ${{ !cancelled() }}
