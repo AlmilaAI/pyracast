@@ -1098,10 +1098,7 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
         review["plant_summary"],
         plant_name=next((shown_plant.name for shown_plant, _record in shown), page.region.name),
     )
-    approved = (
-        page.region.status == RegionStatus.APPROVED
-        and page.region.approved_revision == page.region.revision
-    )
+    approved = page.region.is_approved
     configuration = primary_plant.current_configuration if primary_plant is not None else None
     stale_review = page.action_form.has_error(NON_FIELD_ERRORS, RELOAD_PLANT)
     stale_facts = page.facts_form is not None and page.facts_form.has_error(

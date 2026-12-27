@@ -23,8 +23,7 @@ def awaits_first_approval(region: Region) -> bool:
 def region_can_notify(region: Region, revision: int, now: datetime) -> bool:
     return (
         region.deleted_at is None
-        and region.status == RegionStatus.APPROVED
-        and region.approved_revision == region.revision
+        and region.is_approved
         and region.approved_revision == revision
         and delivery_is_on(region, now)
     )
