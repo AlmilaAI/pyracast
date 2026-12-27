@@ -4,7 +4,7 @@ from contextlib import AbstractContextManager
 from datetime import date, datetime
 from typing import Any, cast
 
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema, extend_schema_field
 from rest_framework import serializers
@@ -32,6 +32,7 @@ from pyracast.incidents.models import (
 from pyracast.incidents.open_losses import (
     OpenLossQuestionKind,
     OpenLossQuestionState,
+    ongoing_or_asked,
     open_loss_states_for_incidents,
 )
 from pyracast.local_time import local_day_bounds
@@ -512,13 +513,19 @@ class IncidentsView(ScopedView[PlantIncident]):
             .select_related("created_by", "declared_configuration")
             .order_by("-starts_at", "-id")
         )
+        listed: QuerySet[PlantIncident] | list[PlantIncident] = rows
+        open_loss_states = None
         if query.validated_data["scope"] == "open_loss":
-            rows = rows.filter(
-                cancelled_at__isnull=True, ends_at__isnull=True, effect__in=OPEN_LOSS_EFFECTS
-            )
-        page = cast(list[PlantIncident], self.paginate_queryset(rows))
+            listed, open_loss_states = ongoing_or_asked(plant, rows, now)
+        page = cast(list[PlantIncident], self.paginate_queryset(listed))
         response = self.get_paginated_response(
-            outage_rows(authority, plant, page, dbp_notices=_safe_dbp_notices(plant, page, now))
+            outage_rows(
+                authority,
+                plant,
+                page,
+                open_loss_states=open_loss_states,
+                dbp_notices=_safe_dbp_notices(plant, page, now),
+            )
         )
         response.data.update(outage_proposal(authority, plant))
         if query.validated_data.get("page", 1) == 1:

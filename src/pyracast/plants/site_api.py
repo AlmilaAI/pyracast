@@ -20,7 +20,10 @@ from pyracast.accounts.authorization import (
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import LocationInput, RegionInput
 from pyracast.background.failures import limited_read
-from pyracast.incidents.open_losses import plants_with_open_question
+from pyracast.incidents.open_losses import (
+    plants_with_open_question,
+    plants_with_pending_candidate,
+)
 from pyracast.metering.plant_codes import plant_code_state, propose_code, workspace_code_state
 from pyracast.method_forecasts.production_record import READ_LIMIT
 from pyracast.method_forecasts.readiness import (
@@ -146,13 +149,20 @@ class SiteOutput(serializers.Serializer[Site]):
 type SitesWithReasons = tuple[list[Site], dict[int, tuple[ForecastReason, ...]], frozenset[int]]
 
 
-def _with_forecast_reasons(regions: Sequence[Region], now: datetime) -> SitesWithReasons:
+def _with_forecast_reasons(
+    regions: Sequence[Region],
+    now: datetime,
+    administrator: bool,
+) -> SitesWithReasons:
     records = sites(regions, with_readiness(Plant.objects.all(), now))
     loaded = [s.plant for s in records if s.plant]
     return (
         records,
         plants_notices(loaded, now=now),
-        plants_with_open_question(loaded, now),
+        # A member can propose a found outage but cannot answer a question about a recorded one.
+        plants_with_open_question(loaded, now)
+        if administrator
+        else plants_with_pending_candidate(loaded),
     )
 
 
@@ -176,8 +186,9 @@ class SitesView(GenericAPIView[Region]):
         page = cast(list[Region], self.paginate_queryset(self.get_queryset()))
         now = timezone.now()
         reminders = reminder_summaries(tenant_id, [region.pk for region in page], now)
+        administrator = is_workspace_administrator(request._request)
         records, reasons, open_questions = limited_read(
-            lambda: _with_forecast_reasons(page, now),
+            lambda: _with_forecast_reasons(page, now, administrator),
             None,
             limit=READ_LIMIT,
             logger=logger,
@@ -191,7 +202,7 @@ class SitesView(GenericAPIView[Region]):
                 "reminders": reminders,
                 "forecast_reasons": reasons,
                 "open_questions": open_questions,
-                "include_regime_warnings": is_workspace_administrator(request._request),
+                "include_regime_warnings": administrator,
             },
         )
         return self.get_paginated_response(rows.data)

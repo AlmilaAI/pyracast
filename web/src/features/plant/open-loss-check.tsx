@@ -659,7 +659,10 @@ export function OpenLossCheck({
             : undefined;
     const inCardConflict =
         updated?.fromAnswer &&
-        shown.some((row) => row.id === updated.rowId) &&
+        shown.some(
+            (row) =>
+                row.id === updated.rowId && row.open_loss_question !== null,
+        ) &&
         (surface === "forecast" || !!slots?.[updated.rowId])
             ? updated.rowId
             : null;
@@ -693,25 +696,35 @@ export function OpenLossCheck({
         if (!upper && !active) return null;
         const errorId = `${heading}-${row.id}-error`;
         const rowError = failure?.rowId === row.id ? failure : null;
+        const due = upper?.kind === "loss" ? upper.question : null;
+        const answerable = direct ? due : null;
+        // An ended record counts as back, so no sentence may say it is still out.
+        const standsAlone = !inline && due === "ran_over";
         const first = toPlantInput(row.starts_at, timezone).slice(0, 10);
         const day = format.day(first).replaceAll(" ", "\u00a0");
         const state =
-            upper && !inline && lossState(row, day, t, format, units, timezone);
+            upper &&
+            !inline &&
+            !standsAlone &&
+            lossState(row, day, t, format, units, timezone);
         const question =
-            upper?.kind === "question" &&
-            direct &&
-            t(askedQuestion(row, upper.question));
+            answerable &&
+            (standsAlone && row.effect === "stations_out"
+                ? t("countedBackStationsQuestion", {
+                      numbers: row.stations_out.join(", "),
+                      count: row.stations_out.length,
+                  })
+                : t(askedQuestion(row, answerable)));
         const text = [state, question].filter(Boolean).join(" ");
         const canReturn = returnOpen(row);
-        const showAnswer = upper?.kind === "question" && direct;
         const showReturn =
-            upper?.kind === "question" &&
+            upper?.kind === "loss" &&
             !upper.returnHeld &&
             canReturn &&
             (direct || (propose && !limit));
         if (
             !active &&
-            upper?.kind === "question" &&
+            upper?.kind === "loss" &&
             !text &&
             !showReturn &&
             !upper.link
@@ -724,7 +737,7 @@ export function OpenLossCheck({
                         id={`${heading}-${row.id}`}
                         className={
                             // The sentence below names the stations.
-                            state && row.effect === "stations_out"
+                            text && row.effect === "stations_out"
                                 ? "sr-only"
                                 : undefined
                         }
@@ -763,9 +776,9 @@ export function OpenLossCheck({
                         {t("recordChanged")}
                     </p>
                 )}
-                {(showAnswer || showReturn) && (
+                {(answerable || showReturn) && (
                     <div className="button-group">
-                        {showAnswer && (
+                        {answerable && (
                             <button
                                 className="button secondary"
                                 type="button"
@@ -773,9 +786,9 @@ export function OpenLossCheck({
                                 aria-describedby={
                                     rowError ? errorId : undefined
                                 }
-                                onClick={() => void verify(row, upper.question)}
+                                onClick={() => void verify(row, answerable)}
                             >
-                                {t(stillLabel(row, upper.question))}
+                                {t(stillLabel(row, answerable))}
                             </button>
                         )}
                         {showReturn && (

@@ -1460,7 +1460,7 @@ test("a newer edit keeps the pending return beside its loss", () => {
     });
     expect(forRole(false)).toEqual({
         upper: {
-            kind: "question",
+            kind: "loss",
             question: "still_so",
             returnHeld: false,
             link: null,
@@ -1498,6 +1498,43 @@ test("a newer edit keeps the pending return beside its loss", () => {
             showResolveAction: true,
             link: { requestId: 10, purpose: "single" },
         },
+    });
+    expect(
+        openLossPlacement(resting, {
+            propose: false,
+            hasCard: false,
+        }),
+    ).toEqual({
+        upper: {
+            kind: "loss",
+            question: null,
+            returnHeld: false,
+            link: null,
+        },
+        card: { showResolveAction: false, link: null },
+    });
+    expect(
+        openLossPlacement(resting, {
+            propose: true,
+            hasCard: false,
+        }),
+    ).toEqual({
+        upper: {
+            kind: "loss",
+            question: null,
+            returnHeld: true,
+            link: { requestId: 10, purpose: "single" },
+        },
+        card: { showResolveAction: false, link: null },
+    });
+    expect(
+        openLossPlacement(
+            { ...resting, status: "planned" },
+            { propose: false, hasCard: false },
+        ),
+    ).toEqual({
+        upper: null,
+        card: { showResolveAction: false, link: null },
     });
     const restingPendingReturn = outage(4, {
         ...row,
@@ -1664,7 +1701,7 @@ test("expected return day changes appear in stale diffs and expected_return plac
         }),
     ).toEqual({
         upper: {
-            kind: "question",
+            kind: "loss",
             question: "expected_return",
             returnHeld: false,
             link: null,

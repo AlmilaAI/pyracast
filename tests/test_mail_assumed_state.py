@@ -219,7 +219,7 @@ def test_the_question_about_every_loss_replaces_the_line_in_the_body_alone(
 def test_the_line_stays_while_one_of_two_like_losses_is_not_asked_about(morning: Morning) -> None:
     resting = _state_loss(morning, date(2026, 11, 8), stations=(4,))
     asked = _state_loss(morning, date(2026, 11, 8), stations=(17,))
-    _answer(morning, resting, PUBLISHED - 11 * HOUR)
+    _answer(morning, resting, PUBLISHED - HOUR)
     _publish(morning, resting, asked)
 
     morning.sent()
@@ -252,7 +252,7 @@ def test_no_line_says_what_is_in_service_on_a_day_no_hour_runs(
 ) -> None:
     morning.configure(SLOT - DAY, language=language)
     loss = _state_loss(morning, date(2026, 11, 8), stations=(4, 17))
-    _answer(morning, loss, PUBLISHED - 11 * HOUR)
+    _answer(morning, loss, PUBLISHED - HOUR)
     morning.outage(PUBLISHED - 11 * HOUR, since=since, until=until)
     _publish(morning, loss)
 
@@ -325,7 +325,7 @@ def test_the_question_whether_a_job_ran_over_does_not_replace_the_line(morning: 
     yesterday = TODAY - DAY
     job = _state_loss(morning, yesterday, stations=(17,), at=PUBLISHED - 2 * DAY, until=yesterday)
     resting = _state_loss(morning, yesterday, stations=(4,))
-    _answer(morning, resting, PUBLISHED - 11 * HOUR)
+    _answer(morning, resting, PUBLISHED - HOUR)
     _publish(morning, resting, job)
 
     morning.sent()
@@ -371,7 +371,7 @@ def test_the_mail_counts_a_station_back_on_the_day_its_last_record_ends(
 
 def test_a_question_about_a_full_stop_does_not_replace_the_line(morning: Morning) -> None:
     loss = _state_loss(morning, date(2026, 11, 8), stations=(4, 17))
-    _answer(morning, loss, PUBLISHED - 11 * HOUR)
+    _answer(morning, loss, PUBLISHED - HOUR)
     dusk = local_day_bounds(TODAY - DAY, "Europe/Istanbul")[0] + 17 * HOUR
     asked_stop(Plant.objects.get(pk=morning.facts.plant_id), dusk - 3 * HOUR, dusk)
     _publish(morning, loss)
@@ -468,7 +468,7 @@ def test_an_unreadable_state_costs_the_mail_only_the_line(
     morning: Morning, caplog: pytest.LogCaptureFixture, update: bool, answer: str
 ) -> None:
     loss = _state_loss(morning, date(2026, 11, 8), stations=(4, 17))
-    _answer(morning, loss, PUBLISHED - 11 * HOUR)
+    _answer(morning, loss, PUBLISHED - HOUR)
     row, at, published = _due_mail(morning, loss, update=update)
     morning.at(at)
     caplog.clear()
@@ -498,7 +498,7 @@ def test_an_unreadable_state_costs_the_mail_only_the_line(
 
 def test_an_update_carries_the_line(morning: Morning) -> None:
     loss = _state_loss(morning, date(2026, 11, 8), stations=(4, 17))
-    _answer(morning, loss, PUBLISHED - 11 * HOUR)
+    _answer(morning, loss, PUBLISHED - HOUR)
     row, at, _ = _due_mail(morning, loss, update=True)
     assert process_notification(row.pk, at)
     assert len(mail.outbox) == 2

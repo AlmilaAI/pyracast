@@ -136,7 +136,7 @@ def record_answered_partial_loss(
 ) -> tuple[PlantIncident, OpenLossAnswer]:
     started_on = plant_today(plant, answered_at) - timedelta(days=1)
     with monkeypatch.context() as clock:
-        clock.setattr(timezone, "now", lambda: answered_at)
+        clock.setattr(timezone, "now", lambda: answered_at - timedelta(days=1))
         incident = create_incident(
             Member(actor),
             tenant_id,
@@ -152,6 +152,7 @@ def record_answered_partial_loss(
             stations_out=[],
             available_dc_mw=available_dc_mw,
         )
+        clock.setattr(timezone, "now", lambda: answered_at)
         recorded = record_open_loss_answer(
             Member(actor),
             tenant_id,

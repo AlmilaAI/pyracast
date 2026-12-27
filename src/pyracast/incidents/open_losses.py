@@ -1,13 +1,13 @@
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from functools import cache
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.db import models
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 
 from pyracast.incidents.capacity_timeline import in_force
 from pyracast.incidents.evidence import (
@@ -286,13 +286,16 @@ def _question_state(
     latest = effective_latest_answer(
         suffix_answers, current_revision_id=suffix[0].pk, expected_return_on=expected_return_on
     )
-    return evaluate_open_loss_question(
+    state = evaluate_open_loss_question(
         expected_return_on=expected_return_on,
         expected_return_stated_on=_return_day_stated_on(suffix, expected_return_on, zone),
         latest_answer_on=None if latest is None else latest.answered_on,
         latest_answer_id=None if latest is None else latest.pk,
         today=today,
     )
+    if state.kind is not None and suffix[-1].created_at.astimezone(zone).date() == today:
+        return replace(state, kind=None, next_ask_on=today + timedelta(days=1))
+    return state
 
 
 def _load_suffix_answers(
@@ -403,21 +406,44 @@ def open_loss_states_for_incidents(
     return _open_loss_states({plant.pk: ZoneInfo(plant.region.timezone)}, rows, now)
 
 
-def plants_with_open_question(plants: Sequence[Plant], now: datetime) -> frozenset[int]:
-    """Plant ids that have a pending outage candidate or an unanswered open-loss question."""
+def ongoing_or_asked(
+    plant: Plant, rows: QuerySet[PlantIncident], now: datetime
+) -> tuple[list[PlantIncident], dict[int, OpenLossQuestionState]]:
+    """The open losses, and those ended at midnight that are asked about, with their questions."""
+    zone = ZoneInfo(plant.region.timezone)
+    midnight = local_day_bounds(now.astimezone(zone).date(), zone.key)[0]
+    losses = list(
+        rows.filter(
+            Q(ends_at__isnull=True) | Q(ends_at=midnight),
+            cancelled_at__isnull=True,
+            effect__in=OPEN_LOSS_EFFECTS,
+        )
+    )
+    states = _open_loss_states({plant.pk: zone}, losses, now)
+    return [row for row in losses if row.ends_at is None or row.pk in states], states
+
+
+def plants_with_pending_candidate(plants: Sequence[Plant]) -> frozenset[int]:
+    """Plant ids with a found outage that waits for a decision."""
     if not plants:
         return frozenset()
-    zones = {plant.pk: ZoneInfo(plant.region.timezone) for plant in plants}
-    flagged = set(
+    return frozenset(
         OutageCandidate.objects.filter(
-            plant_id__in=zones,
+            plant_id__in=[plant.pk for plant in plants],
             retired_at__isnull=True,
             review_status=OutageReviewStatus.PENDING,
         )
         .filter(~Q(kind=OutageCandidateKind.FULL_STOP) | on_seen_evidence("observed_through"))
         .values_list("plant_id", flat=True)
     )
-    remaining = {pk: zone for pk, zone in zones.items() if pk not in flagged}
+
+
+def plants_with_open_question(plants: Sequence[Plant], now: datetime) -> frozenset[int]:
+    """Plant ids that have a pending outage candidate or an unanswered open-loss question."""
+    flagged = set(plants_with_pending_candidate(plants))
+    remaining = {
+        plant.pk: ZoneInfo(plant.region.timezone) for plant in plants if plant.pk not in flagged
+    }
     if not remaining:
         return frozenset(flagged)
     midnights = {
@@ -580,8 +606,6 @@ def _recorded_loss_prompts(
         ends_at,
     ) in active:
         suffix = suffix_by_incident[incident_id]
-        if ends_at is None and suffix[-1].created_at.astimezone(zone).date() == today:
-            continue
         state = _question_state(
             suffix,
             answers_by_incident[incident_id],

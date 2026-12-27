@@ -357,12 +357,17 @@ def test_no_station_is_back_while_the_plant_stands_since_the_night(
     assert asked_on_the_page(plant_day, monkeypatch, morning) == ({ended.pk} if counted else set())
 
 
-def test_more_ended_jobs_take_no_more_queries(plant_day: SeriesReads) -> None:
+def test_more_ended_jobs_take_no_more_queries(
+    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
     morning = ELEVEN + 2 * DAY
 
     def queries() -> int:
+        monkeypatch.setattr(timezone, "now", lambda: morning)
         with CaptureQueriesContext(connection) as captured:
             assert counted_back(plant_day, morning)
+            assert plant_day.read("outages", scope="open_loss")["results"]
+        monkeypatch.setattr(timezone, "now", lambda: ELEVEN)
         return len(captured)
 
     job(plant_day, TOMORROW, TOMORROW, 1)
@@ -486,3 +491,37 @@ def test_a_job_over_a_clock_change_covers_the_whole_day(
     monkeypatch.setattr(timezone, "now", lambda: end + 9 * HOUR)
     [listed] = plant_day.read("outages")["results"]
     assert (listed["id"], listed["open_loss_question"]) == (row.pk, "ran_over")
+
+
+def test_forecast_lists_the_ended_records_that_the_mail_asks_about(
+    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: ELEVEN - DAY)
+    station_job = job(plant_day, TODAY, TODAY, 3)
+
+    monkeypatch.setattr(timezone, "now", lambda: ELEVEN)
+    reported_stop = out(
+        plant_day,
+        TODAY,
+        kind="grid",
+        effect="plant_stopped",
+        starts_at=ELEVEN - 2 * HOUR,
+        ends_at=midnight(TOMORROW),
+    )
+    person_ended = out(plant_day, TODAY - DAY, 7, ends_at=midnight(TOMORROW))
+
+    morning = ELEVEN + DAY
+    monkeypatch.setattr(timezone, "now", lambda: morning)
+    scoped = plant_day.read("outages", scope="open_loss")["results"]
+    listed_all = plant_day.read("outages")["results"]
+    mailed = open_loss_prompts_known_at(plant_day.plant.pk, morning, ZONE)
+
+    assert {(row["id"], row["open_loss_question"]) for row in scoped} == {
+        (station_job.pk, "ran_over"),
+        (reported_stop.pk, "ran_over"),
+    }
+    assert person_ended.pk not in {row["id"] for row in scoped}
+    assert {row["id"] for row in listed_all} == {station_job.pk, reported_stop.pk, person_ended.pk}
+    assert sorted(row["open_loss_question"] for row in scoped) == sorted(
+        prompt.question for prompt in mailed
+    )
