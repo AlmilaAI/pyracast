@@ -4,13 +4,12 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 `deploy/install-release.sh`. Landing itself:
 [developer-quality-gate.md](developer-quality-gate.md#landing-a-pull-request).
 
-- The merge queue run makes and scans the images of the exact commit that becomes `main`, without any image
-  cache. Release verifies those archives before any cloud credential exists and deploys them by digest
-  ([dependency-and-code-scanning.md](dependency-and-code-scanning.md)).
+- The run that tested the landing tree, the pull request's or, when `main` had moved, the queue's, makes and
+  scans the images without any cache and names them by that git tree. Release checks them before any cloud
+  credential exists and deploys them by digest.
 - `gateway`, `postgres` and `rabbitmq` are the images production runs: a release that installed leaves them
-  for 14 days as `support-image-<name>-<git tree of its folder>`, and CI takes them from the newest of the last
-  20 successful Release runs on `main` that has them (`.github/scripts/support_image.cjs`). A changed folder, or
-  none left, is built; the job log says which.
+  for 14 days, named by the git tree of their folder, and CI takes them from the last 20 successful Release
+  runs on `main` (`.github/scripts/support_image.cjs`). A changed folder, or none left, is built.
 - Release deploys a commit of `main` that passed `CI result`, with its own images and migrations, also after
   `main` moved on. Production never goes back: a commit ends green when a deployed one, or a newer one waiting
   as `deploy` begins, contains it. A deployed commit goes out again only by a dispatch. `admit` compares again
@@ -19,10 +18,10 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 - GitHub runs the newest `release.yml`, so a commit from before its change leaves its release to a newer one.
   So does a commit whose waiting `main` run a newer landing replaced.
 - `deploy/release_authorization.py` reads CI jobs by display name: renaming a job it names breaks releases.
-- A push of `main` skips what the newest merge queue run of that exact commit passed, if that run ended before
-  `main` reached it, within 24 hours and at its first attempt, and still has its images, also after a change to
-  the pipeline itself; otherwise it runs in full and releases its own images. CI, Release and Sonar main judge
-  this one proof (`prove_landing`).
+- A push of `main` skips what the newest merge queue run of that commit passed or reused, if it ended before
+  `main` reached it, within 24 hours and at its first attempt, and the images still exist. CI, Release and
+  Sonar main judge this one proof (`prove_landing`), never an artifact found by name: forks can leave those.
+- Images last a day. When Release finds none, dispatch CI on `main`; Release follows with that run's images.
 - `admit` is the installer's one gate under the release lock. While `/var/lib/pyracast/release-blocked`
   exists, CI's first Release try exits 3 without changes (a claimed restore exits 2 first). Only an operator's
   dispatch or re-run installs over it, or a second try over what its first began.
@@ -32,7 +31,7 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 - An automatic release keeps the serving `postgres`, `rabbitmq` or `gateway` image while its folder under
   `deploy/` is unchanged; a dispatch or re-run installs its own. A release is light when these containers can
   run on (healthy, same Compose hash) and no migration, unit or runtime password changes: it replaces `api`
-  and `web` while the gateway holds requests up to 8 s. The log names the path and, if full, why.
+  and `web` while the gateway holds requests up to 8 s.
 - The gateway mounts its files from `/opt/pyracast/gateway-files/<content hash>`, never pruned: Compose
   compares mounted paths, not contents.
 - Commits that each touch only unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) do not release; a

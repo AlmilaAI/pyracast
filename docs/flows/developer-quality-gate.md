@@ -20,8 +20,6 @@
 - Web check commands run `scripts/check_web.py` outside the project environment; after editing its header,
   relock with `uv lock --no-config --script scripts/check_web.py`. `PLAYWRIGHT_WEB_PORT=<port> npm --prefix web test`
   moves the mocked web server off port 3100 for parallel checkouts.
-- Only a run that can be released tests the production web build with the mocked browser suite
-  (`Shipped web tests`).
 - Workers copy one migrated database, reach the server past Docker's published port and plan nested
   loops in the written order only: no test proves a query plan.
 - A transactional teardown empties every table but keeps Django's original content types and
@@ -44,14 +42,15 @@
 - One coordinator lands ready PRs whose `CI result` passed via GraphQL `enqueuePullRequest` with
   `expectedHeadOid` set to the reviewed head, without updating the branch first. The queue tests each entry
   stacked on earlier ones.
-- A queue group reuses its pull request's run on the same tree, green at its first attempt and at most 12
-  hours old: it only builds and checks the release images, tests the shipped web and runs Sonar. A push of
-  `main` reuses the queue run ([release-pipeline.md](release-pipeline.md)). Every ready pull request run, a
-  manual dispatch, an untested tree (`main` moved, or several pull requests grouped) and any doubtful proof
-  run in full; the first job logs why. A pipeline change is judged by its own jobs, so only review guards the
-  gate.
+- Every full run is the same, also in a ready pull request: it makes the release images, tests the shipped
+  web and passes Sonar. A queue group on the tree of its pull request's run then runs nothing again if that
+  run belongs to this repository, is the newest of the head, passed every job with Sonar at its first attempt,
+  is at most 12 hours old and still has its images; a push of `main` reuses the same proof
+  ([release-pipeline.md](release-pipeline.md)). A manual dispatch, an untested tree (`main` moved, or several
+  pull requests grouped), a pull request from a fork or Dependabot and any doubtful proof run in full; the
+  first job logs why. A pipeline change is judged by its own jobs, so only review guards the gate.
 - A failed or cancelled queue run drops that entry and rebuilds those behind it. Re-enqueue only after its
-  PR run passes and Sonar re-scans its head (the queue scan replaced the PR's).
+  PR run passes and Sonar re-scans its head (a full queue run replaced the PR's scan).
 - CI runs `main` once at a time: a landing waits for the run in progress and replaces the waiting one. A
   replaced or grouped commit deploys with the newer one. Rerun only the run of the newest commit: an older
   one would replace it while it waits. Enqueue a PR needing an earlier one deployed only after that release

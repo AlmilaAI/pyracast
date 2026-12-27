@@ -15,8 +15,6 @@ REPORTS = (
 )
 GUARD = "Require the artifacts the producing jobs uploaded"
 NEEDS_OUTPUT = re.compile(r"\$\{\{ needs\.(?P<job>[\w-]+)\.outputs\.(?P<key>[\w-]+) \}\}")
-# A merge queue group that reuses its pull request run reads that run's reports instead.
-REUSED_REPORT = re.compile(r"needs\.merge_proof\.outputs\.web-coverage \|\| ")
 ENV = re.compile(r"\$\{\{ env\.(?P<name>\w+) \}\}")
 UPLOADED_ID = re.compile(r"steps\.(?P<step>[\w-]+)\.outputs\.artifact-id")
 SHA = "a" * 40
@@ -49,7 +47,7 @@ def artifact_references(job: dict[str, Any], download: dict[str, Any]) -> list[s
     match = ENV.fullmatch(str(download["with"].get("artifact-ids", "")))
     if match is None:
         return []
-    return REUSED_REPORT.sub("", str(job.get("env", {}).get(match["name"], ""))).split(",")
+    return str(job.get("env", {}).get(match["name"], "")).split(",")
 
 
 def upload_behind(producer: dict[str, Any], key: str) -> dict[str, Any]:
@@ -114,8 +112,6 @@ def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
             assert (source, identifier) == ("ci.yml", "image_build")
             legs = ci_jobs()[identifier]["strategy"]["matrix"]["include"]
             assert {(identifier, leg["image"]) for leg in legs} <= read
-        elif name.startswith("ci-tree-"):
-            assert (source, identifier) == ("ci.yml", "ci_result")
         elif name.startswith(release_authorization.REUSED_RUN_PREFIX):
             assert (source, identifier) == ("ci.yml", "merge_proof")
         elif name.startswith(("python-part-", "web-part-")):
@@ -168,9 +164,7 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
                 "digest-mismatch",
             }, identifier
             assert options["github-token"] == "${{ github.token }}"
-            assert options["run-id"] == (
-                "${{ env.COVERAGE_RUN }}" if identifier == "sonar" else "${{ github.run_id }}"
-            )
+            assert options["run-id"] == "${{ github.run_id }}"
             assert options["digest-mismatch"] == "error"
             variable = ENV.fullmatch(options["artifact-ids"])
             assert variable, identifier
@@ -190,19 +184,6 @@ def test_every_ci_download_reads_the_artifact_ids_its_producers_uploaded() -> No
             assert f"[[ ${variable['name']} =~ ^[0-9]+{more}$ ]]" in guard["run"].splitlines()
             assert job["steps"].index(guard) < job["steps"].index(download)
         assert job.get("permissions") == {"contents": "read", "actions": "read"}, identifier
-
-
-def test_sonar_reads_the_web_report_and_its_run_from_the_same_source() -> None:
-    sonar = ci_jobs()["sonar"]
-
-    assert sonar["env"] == {
-        "COVERAGE_RUN": "${{ needs.merge_proof.outputs.run || github.run_id }}",
-        "WEB_COVERAGE_ARTIFACT": (
-            "${{ needs.merge_proof.outputs.web-coverage || "
-            "needs.web_coverage.outputs.web-coverage }}"
-        ),
-    }
-    assert "[[ $COVERAGE_RUN =~ ^[0-9]+$ ]]" in step(sonar, GUARD)["run"].splitlines()
 
 
 def test_sonar_stages_the_archive_of_the_report_its_producer_uploaded() -> None:
@@ -299,13 +280,13 @@ def test_the_release_reads_the_attempt_from_the_image_artifact_name_ci_uploads()
     (upload,) = [candidate for candidate in uploads() if candidate[1] == "images"]
     name = (
         upload[2]["with"]["name"]
-        .replace("${{ github.sha }}", SHA)
+        .replace("${{ env.TESTED_TREE }}", SHA)
         .replace("${{ github.run_attempt }}", "3")
     )
     match = release_authorization.IMAGE_ARTIFACT.fullmatch(name)
 
     assert match
-    assert (match["sha"], match["attempt"]) == (SHA, "3")
+    assert (match["tree"], match["attempt"]) == (SHA, "3")
 
 
 def test_the_release_downloads_and_verifies_the_images_its_authorization_selected() -> None:

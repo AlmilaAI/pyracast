@@ -451,7 +451,7 @@ def test_oci_archive_rejects_another_revision_and_build_output(tmp_path: Path) -
         ci_images.inspect_archive(path, SHA, "sha256:" + "0" * 64)
 
 
-@pytest.mark.parametrize("mutation", ["sha", "run_id", "run_attempt", "archive", "digest"])
+@pytest.mark.parametrize("mutation", ["tree", "run_id", "run_attempt", "archive", "digest"])
 def test_cli_rechecks_trusted_identity_and_archive_bytes(tmp_path: Path, mutation: str) -> None:
     path, digest, _ = _archive(tmp_path)
     content = path.read_bytes()
@@ -470,7 +470,7 @@ def test_cli_rechecks_trusted_identity_and_archive_bytes(tmp_path: Path, mutatio
     else:
         manifest = tmp_path / "images.json"
         values = json.loads(manifest.read_text())
-        values[mutation] = "2" * 40 if mutation == "sha" else 99
+        values[mutation] = "2" * 40 if mutation == "tree" else 99
         manifest.write_text(json.dumps(values))
     result = subprocess.run(command, check=False, capture_output=True, text=True)  # noqa: S603
     assert result.returncode != 0
@@ -526,14 +526,14 @@ def test_oci_documents_are_read_only_from_bounded_regular_files() -> None:
         ci_images._check_entries(cast(tarfile.TarFile, Archive(blob)))
 
 
-def test_the_ci_image_record_needs_a_full_commit_and_positive_run_identity(tmp_path: Path) -> None:
-    for sha, run_id, run_attempt in [("1" * 39, 1, 1), (SHA, 0, 1), (SHA, 1, 0)]:
+def test_the_ci_image_record_needs_a_full_tree_and_positive_run_identity(tmp_path: Path) -> None:
+    for tree, run_id, run_attempt in [("1" * 39, 1, 1), (SHA, 0, 1), (SHA, 1, 0)]:
         with pytest.raises(ValueError, match="Invalid CI identity"):
-            ci_images.record(tmp_path, sha, run_id, run_attempt)
+            ci_images.record(tmp_path, tree, run_id, run_attempt)
 
 
 @pytest.mark.parametrize("name", ci_images.IMAGES)
-def test_only_a_support_image_may_come_from_an_earlier_commit(tmp_path: Path, name: str) -> None:
+def test_only_a_support_image_may_come_from_an_earlier_tree(tmp_path: Path, name: str) -> None:
     source = tmp_path / "source"
     source.mkdir()
     for image in ci_images.IMAGES:
@@ -542,7 +542,7 @@ def test_only_a_support_image_may_come_from_an_earlier_commit(tmp_path: Path, na
         (tmp_path / f"{image}.digest").write_text(digest + "\n")
 
     if name in ci_images.SUPPORT_IMAGES:
-        assert ci_images.record(tmp_path, SHA, 42, 3)["sha"] == SHA
+        assert ci_images.record(tmp_path, SHA, 42, 3)["tree"] == SHA
     else:
         with pytest.raises(ValueError, match="Runtime revision mismatch"):
             ci_images.record(tmp_path, SHA, 42, 3)
@@ -564,7 +564,7 @@ def test_verify_accepts_only_the_record_that_prepare_wrote(
     command("verify")
     manifest = tmp_path / "images.json"
     record = json.loads(manifest.read_text(encoding="utf-8"))
-    assert (record["sha"], record["run_id"], record["run_attempt"]) == (SHA, 42, 3)
+    assert (record["tree"], record["run_id"], record["run_attempt"]) == (SHA, 42, 3)
     manifest.write_text(json.dumps({**record, "run_attempt": 4}), encoding="utf-8")
     with pytest.raises(ValueError, match="CI image record mismatch"):
         command("verify")

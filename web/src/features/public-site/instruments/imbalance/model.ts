@@ -20,6 +20,7 @@ import {
 } from "@/lib/kupst";
 import { isIsoDay, type MarketRuleBook } from "@/lib/market-rules";
 import { formatDay, shiftDay } from "@/lib/format/time";
+import { countsConsumption } from "@/features/public-site/kupst-input";
 import {
     readImbalanceHour,
     type ImbalanceText,
@@ -76,6 +77,22 @@ export function onSide(direction: SystemDirection, ptf: string, smf: string) {
     return fits ? smf : ptf;
 }
 
+// The prices settle the direction; only equal prices leave it open.
+export function directionOf({
+    direction,
+    dayAheadPrice,
+    systemMarginalPrice,
+}: Pick<
+    Fields,
+    "direction" | "dayAheadPrice" | "systemMarginalPrice"
+>): SystemDirection {
+    const dayAhead = readNumber(dayAheadPrice);
+    const marginal = readNumber(systemMarginalPrice);
+    if ("problem" in dayAhead || "problem" in marginal) return direction;
+    const gap = marginal.value - dayAhead.value;
+    return gap > 0 ? "deficit" : gap < 0 ? "surplus" : direction;
+}
+
 export function prices(day: string, hour = 12) {
     const { dayAheadPrice, systemMarginalPrice, direction } = marketHours(
         day,
@@ -92,7 +109,8 @@ export function prices(day: string, hour = 12) {
 }
 
 export function readFields(fields: Fields, rules: MarketRuleBook) {
-    const { day, direction, plant, linked, group, faults } = fields;
+    const { day, plant, linked, group, faults } = fields;
+    const direction = directionOf(fields);
     const im = isIsoDay(day) && imbalanceRules(rules, direction, day);
     const problems: Partial<Record<keyof Fields, string>> = {};
     if (!im) {
@@ -118,7 +136,19 @@ export function readFields(fields: Fields, rules: MarketRuleBook) {
     if (!linked && ("problem" in plan || plan.value < 0))
         problems.plan =
             "Sıfır veya pozitif bir plan girin. Ondalık için virgül kullanın.";
-    if ("problem" in plan || plan.value < 0 || "problems" in input)
+    // Decision 14907, article 1(3): an unlicensed plant has no net production.
+    if (
+        !countsConsumption(plant) &&
+        "values" in input &&
+        input.values.producedMwh < 0
+    )
+        problems.producedMwh = "Üretim sıfırdan küçük olamaz.";
+    if (
+        problems.producedMwh ||
+        "problem" in plan ||
+        plan.value < 0 ||
+        "problems" in input
+    )
         return { problems };
     const ku = kupstRules(rules, plant, !!faults, day);
     const hour = {
