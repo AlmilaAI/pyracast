@@ -11,6 +11,7 @@ from pyracast.orchestration.delivery_health import DISPATCH_LAG, delivery_health
 
 class Command(BaseCommand):
     help = "Report dispatcher and delivery health as JSON; fail for missing or degraded work."
+    requires_system_checks = ()
 
     def add_arguments(self, parser: Any) -> None:
         parser.add_argument(
