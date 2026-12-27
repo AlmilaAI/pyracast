@@ -36,7 +36,7 @@ from pyracast.plants.models import (
     PlantSubmission,
 )
 from pyracast.plants.observations import manual_observation_scope, observation_heads
-from pyracast.regions.models import Region, RegionStatus
+from pyracast.regions.models import Region
 from pyracast.update_clock import qualified_zone
 
 from .inputs import latest_site_facts
@@ -91,8 +91,7 @@ def method_served_at_approved_location(plant: Plant, region: Region) -> bool:
     configuration = plant.current_configuration
     return bool(
         configuration
-        and region.status == RegionStatus.APPROVED
-        and region.approved_revision == region.revision
+        and region.is_approved
         and configuration.region_revision == region.revision
         and method_serves_plant(plant)
     )

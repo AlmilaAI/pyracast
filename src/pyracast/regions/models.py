@@ -161,6 +161,11 @@ class Region(models.Model):
     def __str__(self) -> str:
         return self.name
 
+    @property
+    def is_approved(self) -> bool:
+        """`approved_at_current_revision` of a loaded location."""
+        return self.status == RegionStatus.APPROVED and self.approved_revision == self.revision
+
 
 def approved_workspace_ids() -> models.QuerySet[Region, int]:
     """Workspaces with an active plant approved at its current revision."""

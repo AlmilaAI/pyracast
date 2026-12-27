@@ -29,7 +29,6 @@ from pyracast.plants.intervals import (
 )
 from pyracast.regions.models import (
     NAME_MAX_LENGTH,
-    RegionStatus,
     active_region,
     approved_at_current_revision,
 )
@@ -158,8 +157,7 @@ def plant_is_update_eligible(plant: Plant) -> bool:
     region = plant.region
     return (
         region.deleted_at is None
-        and region.status == RegionStatus.APPROVED
-        and region.revision == region.approved_revision
+        and region.is_approved
         and plant.current_configuration_id is not None
     )
 
