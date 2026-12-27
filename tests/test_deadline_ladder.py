@@ -315,7 +315,7 @@ def test_the_broker_connection_carries_the_ladder_bounds(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
     constructor = MagicMock()
-    monkeypatch.setattr(broker_module, "RabbitmqBroker", constructor)
+    monkeypatch.setattr(broker_module, "DeclareClosingBroker", constructor)
     settings.PYRACAST_RABBITMQ_URL = "amqp://example.invalid/"
 
     broker_module.make_broker()
