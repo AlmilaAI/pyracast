@@ -398,6 +398,47 @@ def test_backup_refuses_a_bucket_name_cloud_storage_would_not_accept(
         backup.main([str(host_configuration(tmp_path, bucket))])
 
 
+BOOT = "this-boot"
+
+
+def pointer(uptime: float, boot: str = BOOT) -> str:
+    return json.dumps({"mark": {"boot_id": boot, "uptime_seconds": uptime}})
+
+
+@pytest.mark.parametrize(
+    ("uptime", "recorded", "dumps"),
+    [
+        (90_000, pointer(90_000 - 3_599), False),
+        (90_000, pointer(90_000 - 3_600), True),
+        # Ten minutes after a reboot the old backup is not ten minutes old.
+        (600, pointer(500, boot="an-earlier-boot"), True),
+        (600, "{", True),
+        (600, "[]", True),
+        (600, None, True),
+    ],
+    ids=["young", "old", "earlier-boot", "torn", "not-a-pointer", "none"],
+)
+def test_a_dump_is_left_out_only_while_this_boot_knows_of_a_recent_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, uptime: int, recorded: str | None, dumps: bool
+) -> None:
+    last = tmp_path / "last-backup.json"
+    if recorded is not None:
+        last.write_text(recorded)
+    taken: list[str] = []
+    monkeypatch.setattr(host, "LAST_BACKUP", last)
+    monkeypatch.setattr(host, "boot_clock", lambda: (BOOT, float(uptime)))
+
+    def dump(*_args: object, **_kwargs: object) -> str:
+        taken.append("dump")
+        return "postgres/hourly.dump"
+
+    monkeypatch.setattr(backup, "create_backup", dump)
+    config = str(host_configuration(tmp_path, "private-backups"))
+
+    assert backup.main([config, "--kind", "prerelease", "--unless-verified-within", "3600"]) == 0
+    assert bool(taken) is dumps
+
+
 class Process:
     def __init__(self, waits: list[int | None]) -> None:
         self.waits = waits

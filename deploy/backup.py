@@ -323,6 +323,15 @@ def store_backup(release: Path, bucket: str, kind: str, directory: Path) -> tupl
     return name, archive
 
 
+def verified_age() -> float | None:
+    """Seconds since the last verified backup; None where this boot cannot tell."""
+    try:
+        pointer = json.loads(host.LAST_BACKUP.read_text())
+    except (OSError, ValueError):
+        return None
+    return host.known_age(pointer.get("mark")) if isinstance(pointer, dict) else None
+
+
 def copy_daily(bucket: str, name: str) -> str | None:
     target = DAILY_PREFIX + datetime.datetime.now(datetime.UTC).strftime("%Y/%m/%d") + ".dump"
     path = f"{bucket}/o/{quote(name, safe='')}/rewriteTo/b/{bucket}/o/{quote(target, safe='')}"
@@ -414,7 +423,13 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--release-dir", type=Path, default=host.CURRENT_RELEASE)
     parser.add_argument("--kind", choices=("hourly", "prerelease"), default="hourly")
     parser.add_argument("--lock-fd", type=int)
+    parser.add_argument("--unless-verified-within", type=int, metavar="SECONDS")
     options = parser.parse_args(arguments)
+    if options.unless_verified_within is not None:
+        age = verified_age()
+        if age is not None and age < options.unless_verified_within:
+            print(f"The last verified backup is {age // 60:.0f} minutes old; no dump now.")
+            return 0
     config = json.loads(options.host_config.read_text())
     bucket = config["backup_bucket"]
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]", bucket):

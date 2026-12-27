@@ -10,6 +10,7 @@ import os
 import re
 import runpy
 import shutil
+import socket
 import subprocess
 import sys
 import textwrap
@@ -45,7 +46,7 @@ from deploy import (
     runtime_secrets,
     watchdog,
 )
-from pyracast import maintenance
+from pyracast import cli, maintenance
 from pyracast.accounts.audit import SecurityEvent, record_security_event
 from pyracast.accounts.audit import logger as security_logger
 from pyracast.accounts.authentication import login_identity
@@ -1259,33 +1260,24 @@ def test_a_light_release_starts_every_application_service_and_no_support_service
     )
     # What the dispatcher publishes must never wait for a previous release that serves again.
     assert body.index("worker notifications\n") < body.index("promote\n")
-    assert body.index("promote\n") < body.index("dispatcher background\n")
+    assert body.index("promote\n") < body.index("dispatcher background")
 
 
-def test_only_a_light_release_dumps_before_its_images_are_here_and_waits_for_the_dump() -> None:
+def test_only_a_light_release_may_leave_out_its_dump() -> None:
     script = preflight()
-    ahead = (
-        "  converge_roles\n  discard_dumps\n  dump_database &\n  dump_job=$!\nfi\n"
-        '"${compose[@]}" --profile release pull --quiet\n'
-    )
+    skipping = "  discard_dumps\n  dump_database --unless-verified-within 3600\n"
 
-    assert script.index("\nreason=$(full_release_reason)\nif [[ -z $reason ]]; then\n") < (
-        script.index(ahead)
-    )
-    waited = script.index('\n  wait "$dump_job" || {\n')
-    again = "\nif [[ -z $reason ]]; then reason=$(full_release_reason); fi"
-    assert waited < script.index(again)
-    assert script.endswith(again)
+    assert installer().count("--unless-verified-within") == 1
+    assert script.index("\nif [[ -z $reason ]]; then\n") < script.index(skipping)
+    # A migration or a new runtime secret is known before the dump is left out.
+    assert script.index("reason='a migration is due'") < script.index(skipping)
+    assert script.index('bootstrap_database.py" runtime-current') < script.index(skipping)
+    assert script.endswith("\n  reason=$(full_release_reason)\nfi")
     assert "dump_database" not in function_body(installer(), "release_lightly")
     full = full_release()
     assert full.index("stop -t 100 api\n") < full.index("\ndump_database\n")
-
-
-def test_a_failure_waits_for_the_dump_beside_the_preflight_before_it_acts() -> None:
-    cleanup = function_body(installer(), "cleanup")
-    wait = 'if [[ -n $dump_job ]]; then wait "$dump_job" || true; fi\n'
-
-    assert cleanup.index(wait) < cleanup.index("discard_dumps") < cleanup.index("stop_application")
+    # An hourly backup, at most five minutes late, keeps the newest one well inside the alarm.
+    assert host.BACKUP_MAX_AGE_SECONDS > 3600 + 300
 
 
 def test_reset_tool_stops_the_application_in_the_installers_drain_order() -> None:
@@ -1331,11 +1323,10 @@ def test_a_release_keeps_no_pre_release_dump_the_held_session_does_not_name() ->
 
     assert script.count(discard) == 1
     assert function_body(script, "discard_dumps").endswith(f"  {discard}")
-    assert "\n  discard_dumps\n  dump_database &\n" in script
+    assert "\n  discard_dumps\n  dump_database --unless-verified-within 3600\n" in script
     assert "\n  discard_dumps\n  release_in_full\n" in script
     assert (
-        "    if (( promoted == 0 && recorded == 0 )) "
-        "&& [[ $maintenance_started == 1 || -n $dump_job ]]; then\n"
+        "    if (( promoted == 0 && recorded == 0 && maintenance_started == 1 )); then\n"
         "      discard_dumps >&2 \\\n"
         "        || echo 'WARNING: pre-release files in /var/lib/pyracast/reset were not "
         "removed; see the line above.' >&2\n"
@@ -1596,12 +1587,12 @@ def test_preflight_changes_nothing_the_serving_release_reads() -> None:
     assert "switch_runtime" not in body
     assert "switch-runtime" not in body
     assert "/opt/pyracast/current/deploy/runtime_secrets.py" not in body
-    assert "\n  converge_roles\n" in body
+    assert "\nconverge_roles\n" in body
 
 
 def test_staged_secrets_that_cannot_read_the_stored_secrets_refuse_before_maintenance() -> None:
     body = preflight()
-    check = '"${compose[@]}" run --rm --no-deps migrate pyracast check_release || {'
+    check = "\npreflight || {\n"
 
     assert check in body
     refusal = body[body.index(check) : body.index("\n}\n", body.index(check))]
@@ -1700,11 +1691,34 @@ def test_pruning_runs_after_promotion_and_never_fails_the_release() -> None:
     assert release_state.CURRENT == host.CURRENT_RELEASE
 
 
-def test_preflight_proves_the_metadata_guard_and_the_stored_secrets_before_maintenance() -> None:
-    body = preflight()
+@pytest.mark.parametrize("reached", [True, False])
+def test_preflight_refuses_a_reachable_metadata_server_before_it_checks_the_release(
+    monkeypatch: pytest.MonkeyPatch, reached: bool
+) -> None:
+    """No CI job runs the installer against a real image, so its program runs here."""
+    command = function_body(installer(), "preflight")
+    assert "run --rm --no-deps migrate python -c '" in command
+    program = command.split(" python -c '", 1)[1].removesuffix("'")
+    probe = SimpleNamespace(
+        settimeout=lambda _seconds: None, connect_ex=lambda _address: 0 if reached else 111
+    )
+    asked: list[list[str]] = []
+    monkeypatch.setattr(socket, "socket", lambda: probe)
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_args: [])
+    monkeypatch.setattr(cli, "main", lambda: asked.append(sys.argv[1:]))
+    monkeypatch.setattr(sys, "argv", ["-c"])
 
-    assert "169.254.169.254" in body
-    assert "run --rm --no-deps migrate pyracast check_release" in body
+    if reached:
+        with pytest.raises(SystemExit, match="Containers reach the metadata server"):
+            exec(program, {})  # noqa: S102 -- The installer's own program.
+    else:
+        exec(program, {})  # noqa: S102
+
+    assert asked == ([] if reached else [["check_release"]])
+
+
+def test_preflight_runs_on_the_network_every_service_has() -> None:
+    assert "\npreflight || {\n" in preflight()
     for service in compose_services().values():
         assert "network_mode" not in service
         assert "dns" not in service
@@ -1715,9 +1729,9 @@ def test_every_release_converges_database_provisioning_before_and_after_migrate(
     converge = 'python3 "$release/deploy/bootstrap_database.py" converge "$release" "$secrets"'
     assert function_body(installer(), "converge_roles").endswith(f"  {converge}")
     decided = preflight().split("\nreason=$(full_release_reason)\n")[1]
-    light, _, full_start = decided.partition("--profile release pull --quiet\n")
-    assert light.index("[[ -z $reason ]]") < light.index("\n  converge_roles\n")
-    assert full_start.index("[[ -n $reason ]]") < full_start.index("\n  converge_roles\n")
+    converged = decided.index("\nconverge_roles\n")
+    # Before a dump, whose locks a waiting statement would pile up behind.
+    assert converged < decided.index("\npreflight || {") < decided.index("dump_database")
     assert full.index('"${compose[@]}" run --rm --no-deps migrate\n') < full.index(
         "\nconverge_roles\n"
     )
@@ -2103,7 +2117,7 @@ def test_the_prerelease_backup_proves_it_runs_under_the_installers_lock() -> Non
     assert f"exec 9>>{host.RELEASE_LOCK.as_posix()}\n" in script
     assert (
         'python3 "$release/deploy/backup.py" /etc/pyracast/host.json --release-dir "$release" '
-        "--lock-fd 9 --kind prerelease\n"
+        '--lock-fd 9 --kind prerelease "$@"\n'
     ) in script
 
 

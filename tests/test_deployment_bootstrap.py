@@ -500,7 +500,9 @@ def test_the_runtime_password_switch_sets_the_secret_once_and_keeps_nothing_else
     target = release(tmp_path / "release")
     before = sorted(tmp_path.rglob("*"))
 
+    assert not bootstrap_database.runtime_current(target, tmp_path / "secrets")
     assert bootstrap_database.switch_runtime(target, tmp_path / "secrets")
+    assert bootstrap_database.runtime_current(target, tmp_path / "secrets")
     switched = role_verifier(runtime_role)
     assert bootstrap_database.scram_matches(switched, "app-secret")
     assert not bootstrap_database.switch_runtime(target, tmp_path / "secrets")

@@ -92,7 +92,6 @@ switched=0
 recorded=0
 promoted=0
 gated=0
-dump_job=
 
 # A new PostgreSQL major starts on its own empty data directory, so the site would serve without its data.
 require_running_postgres_major() {
@@ -176,9 +175,7 @@ cleanup() {
   # overtaken: both come before this trap, so the same status of a later command is a failure.
   if (( result == 75 || result == 4 )); then result=1; fi
   if (( result != 0 )); then
-    # A dump beside the preflight ends by itself: ended by force it raises the backup alarm.
-    if [[ -n $dump_job ]]; then wait "$dump_job" || true; fi
-    if (( promoted == 0 && recorded == 0 )) && [[ $maintenance_started == 1 || -n $dump_job ]]; then
+    if (( promoted == 0 && recorded == 0 && maintenance_started == 1 )); then
       discard_dumps >&2 \
         || echo 'WARNING: pre-release files in /var/lib/pyracast/reset were not removed; see the line above.' >&2
     fi
@@ -250,6 +247,12 @@ wait_for_database() {
     sleep 5
   done
 }
+# What only a container of this release can answer, asked in one: the host firewall keeps containers
+# from the VM's metadata credentials, and check_release passes the settings, the migration plan and the
+# stored secrets (exit 3: a migration is due) and warns when mail does not open.
+preflight() {
+  "${compose[@]}" run --rm --no-deps migrate python -c 'import socket, sys; probe = socket.socket(); probe.settimeout(3); reached = probe.connect_ex(("169.254.169.254", 80)) == 0; sys.exit("Containers reach the metadata server; restore the host network guard.") if reached else socket.getaddrinfo("oauth2.googleapis.com", 443); from pyracast.cli import main; sys.argv = ["pyracast", "check_release"]; main()'
+}
 # The first thing, of those known before its images are here, that keeps this release from being a light
 # one; empty when nothing does. Compose labels a container with the hash of its rendered service. The
 # hash covers secrets: never print it.
@@ -275,7 +278,7 @@ discard_dumps() {
 }
 dump_database() {
   rm -f "$release/prerelease-backup.json"
-  python3 "$release/deploy/backup.py" /etc/pyracast/host.json --release-dir "$release" --lock-fd 9 --kind prerelease
+  python3 "$release/deploy/backup.py" /etc/pyracast/host.json --release-dir "$release" --lock-fd 9 --kind prerelease "$@"
   sync -f "$release"
 }
 # Once per maintenance, before the database changes, the reset helper's session names the object
@@ -285,12 +288,6 @@ record_recovery() {
   python3 "$release/deploy/release_record.py" /etc/pyracast/host.json record "$release/prerelease-backup.json" "${release##*/}"
   recorded=1
 }
-# A mail failure must not undo a healthy release; the warning reaches the release log.
-warn_if_mail_fails() {
-  if ! "${compose[@]}" exec -T api pyracast check_mail; then
-    echo "WARNING: the mail probe failed; run pyracast check_mail and fix mail before customers need it." >&2
-  fi
-}
 promote() {
   ln -sfn "$release" /opt/pyracast/current.next
   mv -Tf /opt/pyracast/current.next /opt/pyracast/current
@@ -298,8 +295,7 @@ promote() {
   promoted=1
 }
 # Schema, database, broker and gateway stay as they run, so the previous release can serve again
-# until this one is current, and the site closes only while api and web are replaced. The dump that ran
-# beside the preflight is complete.
+# until this one is current, and the site closes only while api and web are replaced.
 release_lightly() {
   rm -f "$secrets/migration.env"
   resumable=1
@@ -315,7 +311,6 @@ release_lightly() {
   promote
   # Only the dispatcher publishes work: it starts last, so a previous release that returns meets none of this one's.
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 dispatcher background
-  warn_if_mail_fails
 }
 release_in_full() {
   begin_maintenance
@@ -359,7 +354,6 @@ release_in_full() {
   "${compose[@]}" up -d --wait --wait-timeout 180 --scale background=0
   ready
   if (( gated == 0 )); then edge_answers; fi
-  warn_if_mail_fails
   promote
   "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 background
 }
@@ -417,17 +411,7 @@ printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "https
 unset token
 "${compose[@]}" --profile release config --quiet
 reason=$(full_release_reason)
-if [[ -z $reason ]]; then
-  # The dump needs none of this release's images, so it runs beside the pull and the checks. The roles
-  # converge before it: a statement waiting for the dump's locks would hold up the serving site.
-  converge_roles
-  discard_dumps
-  dump_database &
-  dump_job=$!
-fi
 "${compose[@]}" --profile release pull --quiet
-# The host firewall must keep containers away from the VM's metadata credentials.
-"${compose[@]}" run --rm --no-deps api python -c 'import socket, sys; probe = socket.socket(); probe.settimeout(3); reached = probe.connect_ex(("169.254.169.254", 80)) == 0; sys.exit("Containers reach the metadata server; restore the host network guard.") if reached else socket.getaddrinfo("oauth2.googleapis.com", 443)'
 systemctl enable pyracast.service
 systemctl reset-failed pyracast.service
 if [[ ! -L /opt/pyracast/current ]]; then
@@ -437,43 +421,38 @@ elif (( blocked_before == 1 )); then
   # A clean stop of pyracast.service stops PostgreSQL by hand; unless-stopped keeps it down after a reboot.
   "${compose[@]}" up -d --no-recreate --wait --wait-timeout 180 postgres
 fi
-if [[ -n $reason ]]; then
-  require_running_postgres_major
-  converge_roles
-  wait_for_database
-fi
+if [[ -n $reason ]]; then require_running_postgres_major; fi
+# Before a dump: a statement waiting for the dump's locks would hold up the serving site.
+converge_roles
+if [[ -n $reason ]]; then wait_for_database; fi
 migration_due=0
-"${compose[@]}" run --rm --no-deps migrate pyracast check_release || {
+preflight || {
   status=$?
   if (( status != 3 )); then
-    echo "Release $revision refused before maintenance: check_release exited $status; see the lines above. The serving release and its secrets are unchanged. If stored secrets are unreadable, correct the runtime secret version in /etc/pyracast/host.json before pyracast.service restarts." >&2
+    echo "Release $revision refused before maintenance: the preflight exited $status; see the lines above. The serving release and its secrets are unchanged. If stored secrets are unreadable, correct the runtime secret version in /etc/pyracast/host.json before pyracast.service restarts." >&2
     exit "$status"
   fi
   migration_due=1
 }
-password_changes=0
-if [[ -z $reason ]] && ! probe_database api; then
-  password_changes=1
+if [[ -z $reason ]] \
+  && ! python3 "$release/deploy/bootstrap_database.py" runtime-current "$release" "$secrets"; then
   reason='the staged runtime secret does not open the database'
 fi
 if [[ -z $reason && $migration_due == 1 ]]; then reason='a migration is due'; fi
-if [[ -n $dump_job ]]; then
-  wait "$dump_job" || {
-    status=$?
-    # host.json already names the new password: only the full release, or its way back, gives it to the
-    # database, and until then the service would not start again.
-    if (( password_changes == 0 )); then exit "$status"; fi
-  }
+if [[ -z $reason ]]; then
+  # A light release changes no schema, so a backup verified within the hour is its restore point.
+  discard_dumps
+  dump_database --unless-verified-within 3600
+  # A support container may have stopped meanwhile, and a light release would not start it.
+  reason=$(full_release_reason)
 fi
-# A support container may have stopped meanwhile, and a light release would not start it.
-if [[ -z $reason ]]; then reason=$(full_release_reason); fi
 
 if [[ -z $reason ]]; then
   echo 'Light release: only the application containers are replaced.'
   release_lightly
 else
   echo "Full release: $reason."
-  # It dumps again once nothing writes any more.
+  # A light release that turned full may have dumped; this one dumps once nothing writes any more.
   discard_dumps
   release_in_full
 fi
