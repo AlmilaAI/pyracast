@@ -29,6 +29,8 @@ PRICE_ALARM = time(15)
 # From 2027 the market may publish up to 1 h 45 min late (docs/MARKET.md).
 PRICE_SLIP_END = time(15, 45)
 PLAN_DEADLINE = time(15, 30)
+# Final settlement runs on the 15th (docs/MARKET.md), so the previous month re-reads from the 16th.
+BALANCING_SETTLEMENT_DAY = 16
 
 
 def prior_day(today: date, offset: int) -> date:
@@ -52,9 +54,18 @@ def completed_months(today: date, count: int) -> tuple[tuple[date, date], ...]:
     return tuple(_completed_month(today, offset) for offset in range(1, count + 1))
 
 
+def newest_settled_month(today: date) -> date:
+    return _completed_month(today, 1 if today.day >= BALANCING_SETTLEMENT_DAY else 2)[0]
+
+
 def newest_priced_day(now: datetime, final_from: time = PRICES_FINAL) -> date:
     local = now.astimezone(TIMEZONE)
     return local.date() + timedelta(days=local.time() >= final_from)
+
+
+def newest_balancing_day(now: datetime, from_time: time = PRICE_HOURS[0]) -> date:
+    local = now.astimezone(TIMEZONE)
+    return local.date() - timedelta(days=1 if local.time() >= from_time else 2)
 
 
 def istanbul_nightly_window(now: datetime) -> tuple[datetime, datetime] | None:
