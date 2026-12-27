@@ -20,7 +20,12 @@ from pyracast.shared_correction.centre_version import (
     centre_net,
 )
 from pyracast.shared_correction.last_days import DAYS, LastDays
-from pyracast.shared_correction.version import BaseDiagnostics, base_forecast, plant_inputs
+from pyracast.shared_correction.version import (
+    BaseDiagnostics,
+    base_forecast,
+    day_inputs,
+    own_misses,
+)
 from tests.support.centre_weather import centre_weather, cloud_of, weathernext_light
 from tests.support.last_days import CENTRE_CASES, DECEMBER_CASES, TOMORROW, CentreCase
 from tests.support.shared_correction import (
@@ -64,9 +69,9 @@ def told_of_the_last_days(case: CentreCase, record: BaseRecord) -> dict[str, Flo
     base = CentreBase(record, case.centre, centre_net(SERVED_FIT).direct_share, index).base
     past_mw = base.past_mw(index)
     base_mw = powers(base_forecast(record, case.day, base))
-    own = plant_inputs(
-        record, record.weather_inputs, index, base_mw, past_mw, record.base.clear_mw(index)
-    )
+    weather = record.weather_inputs
+    misses = own_misses(record, index, weather["noon"], past_mw)
+    own = day_inputs(record, weather, index, base_mw, misses, record.base.clear_mw(index))
     hours = record.utc_hours(index)
     return LastDays.before(record, index, past_mw).inputs(hours, own["base"], own["clear"])
 

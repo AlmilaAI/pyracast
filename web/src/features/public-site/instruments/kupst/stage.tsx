@@ -3,7 +3,12 @@
 import { useRef, useState } from "react";
 import { decimal, money } from "@/lib/content/figures";
 import { formatDay } from "@/lib/format/time";
-import { kupstOfHour, plantKinds, type PlantKind } from "@/lib/kupst";
+import {
+    canPriceKupst,
+    kupstOfHour,
+    plantKinds,
+    type PlantKind,
+} from "@/lib/kupst";
 import { ruleOn, type Citation } from "@/lib/market-rules";
 import {
     Labelled,
@@ -17,6 +22,7 @@ import {
     type HourField,
 } from "@/features/public-site/kupst-input";
 import { CaseChips } from "../case-chips";
+import { dayProblem, type DayRange } from "../day-range";
 import { hourSpan } from "../gates";
 import { InlineNumber } from "../inline-number";
 import kit from "../instrument.module.css";
@@ -31,8 +37,7 @@ import shared from "../stage.module.css";
 import styles from "./page.module.css";
 
 export type StageProps = {
-    start: string;
-    end: string;
+    days: DayRange;
     source: Pick<Citation["source"], "title" | "url">;
     period: string;
 };
@@ -53,6 +58,9 @@ export function Stage(props: StageProps) {
             onSubmit={(event) => event.preventDefault()}
         >
             <Ask />
+            {Object.values(view.rules).some(
+                (rate) => rate.isFinal === false,
+            ) && <p role="status">Sapma bedeli kesinleşmedi.</p>}
             <div className={shared.picture}>
                 <Scene
                     key={opened}
@@ -186,23 +194,24 @@ function Ask() {
     );
 }
 
-function Settings({ start, end, source, period }: StageProps) {
+function Settings({ days, source, period }: StageProps) {
     const { book, view, act } = useCase();
     const { kind, faults } = view.plant;
     const threshold = ruleOn(book, "kupst.manyFaults", view.day);
     const [typed, setTyped] = useState<string>();
     const wanted = useRef("");
+    const problemOf = (day: string) =>
+        dayProblem(day, days, (priced) => canPriceKupst(book, priced));
     async function choose(day: string) {
         wanted.current = day;
         setTyped(day);
-        if (day < start || day > end) return;
+        if (problemOf(day)) return;
         const prices = await pricesOf(day);
         if (wanted.current !== day) return;
         act({ type: "day", day, prices });
         setTyped(undefined);
     }
     const day = typed ?? view.day;
-    const outside = day < start || day > end;
     return (
         <details className={`${kit.fold} ${kit.controls}`}>
             <summary>Fiyatı, santrali ve tarihi değiştir</summary>
@@ -213,19 +222,15 @@ function Settings({ start, end, source, period }: StageProps) {
                 <Labelled
                     label="Tarih"
                     hint={formatDay("tr", view.day)}
-                    problem={
-                        outside
-                            ? `${formatDay("tr", start)} – ${formatDay("tr", end)} arasında bir gün seçin.`
-                            : undefined
-                    }
+                    problem={problemOf(day)}
                 >
                     {(control) => (
                         <input
                             {...control}
                             type="date"
                             value={day}
-                            min={start}
-                            max={end}
+                            min={days.start}
+                            max={days.end}
                             onChange={(event) =>
                                 void choose(event.target.value)
                             }

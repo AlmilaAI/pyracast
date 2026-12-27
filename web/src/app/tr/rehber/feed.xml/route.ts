@@ -1,11 +1,12 @@
 import { buildAtomFeed } from "@/lib/content/feed";
+import { marketFile } from "@/lib/content/market-file";
 import { tryReadBundle } from "@/lib/content/store";
 import { plantDay } from "@/lib/format/time";
 
 export const dynamic = "force-dynamic";
 
 export function GET() {
-    const bundle = tryReadBundle();
+    const bundle = marketFile() && tryReadBundle();
     if (!bundle) {
         return new Response("Content unavailable", {
             status: 503,

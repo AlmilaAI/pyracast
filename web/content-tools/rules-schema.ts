@@ -1,10 +1,10 @@
+import { isRate } from "@/lib/content/market-file";
 import { z } from "zod";
 import { shiftDay } from "@/lib/format/time";
 import { groupModes, systemDirections } from "@/lib/imbalance";
 import { plantKinds } from "@/lib/kupst";
 import {
     isIsoDay,
-    kupstCalculatorRuleIds,
     ruleUnits,
     type MarketRule,
     type MarketRuleBook,
@@ -140,11 +140,8 @@ const rawRuleDataSchema = z
     .superRefine((data, ctx) => {
         const fail = (path: PropertyKey[], message: string) =>
             ctx.addIssue({ code: "custom", path, message });
-        for (const id of kupstCalculatorRuleIds) {
-            if (!Object.hasOwn(data.rules, id))
-                fail(["rules", id], `Missing required calculator rule "${id}"`);
-        }
         for (const [id, versions] of Object.entries(data.rules)) {
+            if (isRate(id)) fail(["rules", id], "Set this rate in the console");
             versions.forEach((v, i) => {
                 if (!Object.hasOwn(data.sources, v.source))
                     fail(

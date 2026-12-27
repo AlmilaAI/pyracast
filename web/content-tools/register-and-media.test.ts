@@ -31,24 +31,27 @@ await test("the watcher reads the published rule register and names unknown cita
     );
     const data = JSON.parse(readFileSync(repoFile, "utf8"));
     writeFileSync(file, JSON.stringify(data));
-    assert.deepEqual(loadMarketRegister(dir), loadRuleDataFrom(content).rules);
+    assert.deepEqual(
+        loadMarketRegister(dir),
+        loadRuleDataFrom(content, {}).rules,
+    );
     const subdir = path.join(dir, "web");
     mkdirSync(subdir);
     assert.deepEqual(loadMarketRegister(subdir), loadMarketRegister(dir));
-    const floor = data.rules["kupst.priceFloor"][0];
+    const floor = data.rules["plan.firstNotice"][0];
     const primary = floor.source;
     floor.source = "missingPrimary";
     writeFileSync(file, JSON.stringify(data));
     assert.throws(
         () => loadMarketRegister(dir),
-        /kupst.priceFloor references unknown source missingPrimary/,
+        /plan.firstNotice references unknown source missingPrimary/,
     );
     floor.source = primary;
     floor.also = [{ source: "missingCitation", article: "madde 1" }];
     writeFileSync(file, JSON.stringify(data));
     assert.throws(
         () => loadMarketRegister(dir),
-        /kupst.priceFloor citation references unknown source missingCitation/,
+        /plan.firstNotice citation references unknown source missingCitation/,
     );
 });
 

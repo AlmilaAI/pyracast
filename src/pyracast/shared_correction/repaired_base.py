@@ -54,7 +54,7 @@ class BaseDay:
 @dataclass(frozen=True)
 class _LevelledRecord:
     world: World
-    blend: Blend
+    spread_mw: FloatArray
     power_mw: FloatArray
     clear_mw: FloatArray
     capped_mw: FloatArray
@@ -82,7 +82,7 @@ def _levelled_record(
     )
     return _LevelledRecord(
         world,
-        blend,
+        blend.spread_mw,
         power,
         clear,
         _clip_mean(blend.power_mw, world.cap_mw),
@@ -109,49 +109,121 @@ def _usual_miss_of_similar_hours(
     return usual
 
 
-def _repaired_step(
-    record: _LevelledRecord,
-    day: int,
-    compared_from_mw: float,
-    levels: Mapping[Member, float],
-) -> BaseDay:
-    world, blend = record.world, record.blend
-    target = world.day_index == day
-    read = np.isfinite(world.meter_mwh) & (world.day_index <= day - METER_LAG_DAYS)
-    usable = (
-        world.daylight
-        & np.isfinite(record.power_mw)
-        & np.isfinite(record.clear_mw)
-        & (record.clear_mw >= compared_from_mw)
+@dataclass(frozen=True)
+class SimilarHours:
+    record: _LevelledRecord
+    levels: Mapping[Member, float]
+
+
+@dataclass(frozen=True)
+class BasePast:
+    whole: SimilarHours
+    recent: SimilarHours | None
+
+
+def _similar_hours(
+    record: _LevelledRecord, day: int, levels: Mapping[Member, float]
+) -> SimilarHours:
+    # The target's whole cap decides which past hours qualify, including the daily
+    # totals in their features. Keep the hours before that decision.
+    world = record.world
+    stop = max(0, day - METER_LAG_DAYS + 1)
+    end = int(world.day_index.searchsorted(stop))
+
+    def past[T: np.generic](values: npt.NDArray[T]) -> npt.NDArray[T]:
+        earlier = values[:end].copy()
+        earlier.flags.writeable = False
+        return earlier
+
+    known = World(
+        world.days[:stop],
+        past(world.starts),
+        past(world.day_index),
+        past(world.daylight),
+        past(world.mid_elevation),
+        past(world.dc_mw),
+        past(world.cap_mw),
+        past(world.meter_mwh),
+        {},
     )
+    return SimilarHours(
+        _LevelledRecord(
+            known,
+            past(record.spread_mw),
+            past(record.power_mw),
+            past(record.clear_mw),
+            past(record.capped_mw),
+            past(record.miss),
+            past(record.below_cap),
+        ),
+        levels,
+    )
+
+
+def _day_blend(world: World, chains: Chains, levels: Mapping[Member, float]) -> Blend:
+    return blend_members(
+        chains,
+        {member: np.array([level]) for member, level in levels.items()},
+        world.day_index,
+        world.cap_mw,
+    )
+
+
+def _usable(world: World, power: FloatArray, clear: FloatArray, boundary: float) -> BoolArray:
+    return world.daylight & np.isfinite(power) & np.isfinite(clear) & (clear >= boundary)
+
+
+def _repaired_step(
+    past: SimilarHours, target: World, chains: Chains, compared_from_mw: float
+) -> BaseDay:
+    record, levels = past.record, dict(past.levels)
+    world = record.world
+    read = np.isfinite(world.meter_mwh)
+    usable = _usable(world, record.power_mw, record.clear_mw, compared_from_mw)
     history = usable & read
     similar_hours = int(np.count_nonzero(history))
-    blend_mw = np.where(world.daylight, blend.hard_mw, 0.0)[target]
-    uncapped = np.where(world.daylight[target, None], blend.power_mw[target], 0.0)
+    blend = _day_blend(target, chains, levels)
+    blend_mw = np.where(target.daylight, blend.hard_mw, 0.0)
+    uncapped = np.where(target.daylight[:, None], blend.power_mw, 0.0)
     if similar_hours < MIN_SIMILAR_HOURS:
         nowhere = np.zeros(len(blend_mw), np.bool_)
         return BaseDay(blend_mw, blend_mw, uncapped, nowhere, nowhere, similar_hours, levels, None)
 
-    features = _features(world, usable, record.power_mw, record.clear_mw, blend.spread_mw)
+    features = _features(world, usable, record.power_mw, record.clear_mw, record.spread_mw)
+    power, clear = blend.power_mw.mean(axis=1), blend.clear_mw.mean(axis=1)
+    here = _usable(target, power, clear, compared_from_mw)
     usual = _usual_miss_of_similar_hours(
         features[history[usable]],
         record.miss[history],
         record.below_cap[history],
-        features[target[usable]],
+        _features(target, here, power, clear, blend.spread_mw),
         _clear_sky_ceiling(world, history, record.clear_mw, world.meter_mwh),
     )
-    low_sun = world.daylight & ~usable & np.isfinite(record.capped_mw)
-    residual = (world.meter_mwh - record.capped_mw)[low_sun & read]
+    low = world.daylight & ~usable & np.isfinite(record.capped_mw)
+    residual = (world.meter_mwh - record.capped_mw)[low & read]
     shift = np.quantile(residual, 0.5) if len(residual) >= MIN_LOW_SUN_HOURS else 0.0
-    shifted = np.clip(record.capped_mw[target] + shift, 0.0, world.cap_mw[target])
-    power = np.where(low_sun[target], shifted, blend_mw)
-    here = usable & target
-    corrected = _corrected_substeps(blend.power_mw[here], blend.clear_mw[here], usual)
-    power[usable[target]] = _clip_mean(corrected, world.cap_mw[here])
-    uncapped[low_sun[target]] = shifted[low_sun[target], None]
-    uncapped[usable[target]] = corrected
-    return BaseDay(
-        power, blend_mw, uncapped, usable[target], low_sun[target], similar_hours, levels, None
+    capped = _clip_mean(blend.power_mw, target.cap_mw)
+    low_sun = target.daylight & ~here & np.isfinite(capped)
+    shifted = np.clip(capped + shift, 0.0, target.cap_mw)
+    corrected = np.where(low_sun, shifted, blend_mw)
+    uncapped[low_sun] = shifted[low_sun, None]
+    uncapped[here] = _corrected_substeps(blend.power_mw[here], blend.clear_mw[here], usual)
+    corrected[here] = _clip_mean(uncapped[here], target.cap_mw[here])
+    return BaseDay(corrected, blend_mw, uncapped, here, low_sun, similar_hours, levels, None)
+
+
+def _apply_base(past: BasePast, target: World, chains: Chains, whole_cap_mw: float) -> BaseDay:
+    boundary = reference_boundary_mw(whole_cap_mw)
+    whole = _repaired_step(past.whole, target, chains, boundary)
+    if past.recent is None:
+        return whole
+    recent = _repaired_step(past.recent, target, chains, boundary)
+    mean = (whole.power_mw + recent.power_mw) / 2
+    return replace(
+        whole,
+        power_mw=np.where(np.isfinite(mean), mean, whole.power_mw),
+        uncapped_mw=np.hstack([whole.uncapped_mw, recent.uncapped_mw]),
+        recent_from=past.recent.record.world.days[0],
     )
 
 
@@ -272,7 +344,7 @@ class _DayDigests:
         days = self._base._world.days
         for index in range(len(self._digests), day + 1):
             hours = slice(int(self._bounds[index]), int(self._bounds[index + 1]))
-            in_hand = tuple(str(m) for m in self._base._in_hand(index))
+            in_hand = tuple(str(m) for m in self._base.in_hand(index))
             self._digest.update(repr((days[index].toordinal(), in_hand)).encode())
             for array in self._arrays:
                 _feed(self._digest.update, array[hours])
@@ -315,8 +387,9 @@ class RepairedBase:
 
     def with_models(self, world: World, chains: Chains) -> RepairedBase:
         """The same record with further weather models; `world` says which are in hand on a day."""
+        fitted = self._fits if len(world.days) > METER_LAG_DAYS else None
         return RepairedBase(
-            world, {**self._chains, **chains}, self._whole_cap_mw, self._fits, shared=self._shared
+            world, {**self._chains, **chains}, self._whole_cap_mw, fitted, shared=self._shared
         )
 
     @cached_property
@@ -325,11 +398,11 @@ class RepairedBase:
         last = len(self._world.days) - 1
         return {member: fits.levels(0, last) for member, fits in self._fits.items()}
 
-    def _in_hand(self, day: int) -> tuple[Member, ...]:
+    def in_hand(self, day: int) -> tuple[Member, ...]:
         return tuple(m for m in self._models if (m, self._world.days[day]) in self._world.runs)
 
     def levelled(self, day: int) -> tuple[Member, ...]:
-        return tuple(m for m in self._in_hand(day) if np.isfinite(self._levels[m][day]))
+        return tuple(self.levels_for(day, self.in_hand(day)))
 
     def _record(self, members: tuple[Member, ...]) -> _LevelledRecord:
         if members not in self._records:
@@ -344,7 +417,10 @@ class RepairedBase:
     def counted_days(self, day: int) -> int:
         """Days of usable record two days before `day`, for the second-best weather model in
         hand."""
-        return _second_best(self._counted_by_model(day, self._in_hand(day)))
+        return self.counted_for(day, self.in_hand(day))
+
+    def counted_for(self, day: int, members: tuple[Member, ...]) -> int:
+        return _second_best(self._counted_by_model(day, (m for m in members if m in self._counted)))
 
     def record_days(self, day: int) -> int:
         """As `counted_days`, over every weather model with a history: a model that is late on
@@ -383,43 +459,44 @@ class RepairedBase:
         return self._shared.day_result(self._digests.at(day), lambda: self._on(day))
 
     def _on(self, day: int) -> BaseDay | None:
-        members = self.levelled(day)
-        if len(members) < MIN_MEMBERS:
+        past = self.prepare(day, self.in_hand(day))
+        if past is None:
             return None
-        whole_cap = float(self._whole_cap_mw[self._world.day_index == day][0])
-        compared_from = reference_boundary_mw(whole_cap)
-        levels = {member: float(self._levels[member][day]) for member in members}
-        whole = _repaired_step(self._record(members), day, compared_from, levels)
-        recent = self._recent(day, compared_from)
-        if recent is None:
-            return whole
-        # An hour the recent run cannot give keeps the figure of the whole record.
-        mean = (whole.power_mw + recent.power_mw) / 2
-        return replace(
-            whole,
-            power_mw=np.where(np.isfinite(mean), mean, whole.power_mw),
-            uncapped_mw=np.hstack([whole.uncapped_mw, recent.uncapped_mw]),
-            recent_from=recent.recent_from,
-        )
+        return self.apply(past, day)
 
-    def _recent(self, day: int, compared_from_mw: float) -> BaseDay | None:
-        counted = np.flatnonzero(
-            self._counted_by_model(day, self._in_hand(day)).sum(axis=0) >= MIN_MEMBERS
-        )
+    def clear_at_levels(self, day: int, levels: Mapping[Member, float]) -> FloatArray:
+        target, chains = _span(self._world, self._chains, day, day)
+        return _day_blend(target, chains, levels).clear_mw.mean(axis=1)
+
+    def apply(self, past: BasePast, day: int) -> BaseDay:
+        target, chains = _span(self._world, self._chains, day, day)
+        whole_cap = float(self._whole_cap_mw[self._world.day_index == day][0])
+        return _apply_base(past, target, chains, whole_cap)
+
+    def levels_for(self, day: int, members: tuple[Member, ...]) -> dict[Member, float]:
+        return {m: float(level[day]) for m in members if (level := self.level(m, day)) is not None}
+
+    def prepare(self, day: int, members: tuple[Member, ...]) -> BasePast | None:
+        levels = self.levels_for(day, members)
+        if len(levels) < MIN_MEMBERS:
+            return None
+        whole = _similar_hours(self._record(tuple(levels)), day, levels)
+        return BasePast(whole, self._recent(day, members))
+
+    def _recent(self, day: int, members: tuple[Member, ...]) -> SimilarHours | None:
+        available = tuple(member for member in members if member in self._fits)
+        counted = np.flatnonzero(self._counted_by_model(day, available).sum(axis=0) >= MIN_MEMBERS)
         if len(counted) <= RECENT_DAYS:
             return None
         first = int(counted[-RECENT_DAYS])
-        world, chains = _span(self._world, self._chains, first, day)
+        world, chains = _span(self._world, self._chains, first, day - METER_LAG_DAYS)
         last = day - first
-        fitted = {member: self._fits[member].levels(first, day) for member in self._in_hand(day)}
+        fitted = {member: self._fits[member].levels(first, day) for member in available}
         levels = {member: level for member, level in fitted.items() if np.isfinite(level[last])}
         if len(levels) < MIN_MEMBERS:
             return None
         today = {member: float(level[last]) for member, level in levels.items()}
-        recent = _repaired_step(
-            _levelled_record(world, chains, levels), last, compared_from_mw, today
-        )
-        return replace(recent, recent_from=world.days[0])
+        return _similar_hours(_levelled_record(world, chains, levels), last, today)
 
 
 class YearBase(RepairedBase):
@@ -443,5 +520,5 @@ class YearBase(RepairedBase):
                 level[self._day] = np.nanmedian(newest[year])
         return levels
 
-    def _recent(self, day: int, compared_from_mw: float) -> BaseDay | None:
+    def _recent(self, day: int, members: tuple[Member, ...]) -> SimilarHours | None:
         return None

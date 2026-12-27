@@ -56,7 +56,8 @@ some of it. So each hour with a recorded partial loss takes from the whole plant
 `min(R, W × L / B)`, with B the mean of `min(u, cap)` and L the mean of `min(f × u, R)`
 
 - u are the hour's steps of the base before the cap, on both records; f is the share of the panels in service,
-  R the cap or, with stations out, at most the inverter AC in service.
+  R the cap; with stations out at most the inverter AC in service, or their share off the cap where no
+  inverter power is on record.
 - Where the cap cuts nothing, the base is under 1 % of the cap or an hour has none, it is `min(R, f × W)`.
 - An hour without a loss keeps its figure bit for bit. Full outages are laid over the result.
 - The issue keeps the whole plant's day and the losses it counted (`stages["whole_plant"]`), from which

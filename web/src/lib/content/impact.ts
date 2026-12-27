@@ -176,11 +176,14 @@ export function articleReviews(
 }
 
 export function kupstCalculatorReviews(ruleData: RuleData): ActiveRuleReview[] {
-    return activeReviewsForRules(ruleData, kupstCalculatorRuleIds);
+    return activeReviewsForRules(ruleData, instrumentRules["kupst-instrument"]);
 }
 
 export function imbalanceCalculatorReviews(
     ruleData: RuleData,
 ): ActiveRuleReview[] {
-    return activeReviewsForRules(ruleData, imbalanceCalculatorRuleIds);
+    return activeReviewsForRules(
+        ruleData,
+        instrumentRules["imbalance-instrument"],
+    );
 }

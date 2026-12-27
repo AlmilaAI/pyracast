@@ -24,6 +24,7 @@ from pyracast.plants.issued_forecasts import (
     call_update_status,
 )
 from pyracast.plants.method_outlook import (
+    OtherFigureReader,
     display_changed,
     issued_overlays,
     method_outlook,
@@ -32,8 +33,6 @@ from pyracast.plants.method_outlook import (
 )
 from pyracast.plants.models import (
     ForecastUpdateStatus,
-    MethodIssue,
-    MethodIssueVersion,
     Plant,
     PlantConfiguration,
     plant_is_update_eligible,
@@ -83,17 +82,6 @@ class OutlookReadingsReader(Protocol):
     def __call__(
         self, plant: Plant, now: datetime, target_date: date, shown: Chosen | None, *, coming: bool
     ) -> OutlookReadings: ...
-
-
-class OtherFigureReader(Protocol):
-    def __call__(
-        self,
-        issue: MethodIssue,
-        version: MethodIssueVersion | None,
-        shown: Mapping[str, Any],
-        stops: Overlays,
-        now: datetime,
-    ) -> dict[str, Any] | None: ...
 
 
 def _stops_from_now_on(plant: Plant, target_date: date, now: datetime) -> Overlays:

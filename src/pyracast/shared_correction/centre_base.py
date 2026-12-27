@@ -171,12 +171,19 @@ class CentreBase:
     stands in for the American model on the days it is held."""
 
     def __init__(
-        self, record: BaseRecord, centre: CentreWeather, direct_share: FloatArray, day: int
+        self,
+        record: BaseRecord,
+        centre: CentreWeather,
+        direct_share: FloatArray,
+        day: int,
+        *,
+        day_levels: Mapping[Member, float] | None = None,
     ) -> None:
         self._record = record
         self._centre = centre
         self._direct_share = direct_share
         self._day = day
+        self._day_levels = day_levels
 
     @property
     def _held_days(self) -> dict[date, object]:
@@ -209,7 +216,11 @@ class CentreBase:
     def _mean_power(self, days: TimeArray, shares: FloatArray) -> ChainMatrices | None:
         """The mean power of the runs in `shares`, each at the level of ECMWF's single run and cut
         at the cap as the plant would be, and back at level one; None without that level."""
-        level = self._record.base.level(Member.IFS025, self._day)
+        if self._day_levels is None:
+            level = self._record.base.level(Member.IFS025, self._day)
+        else:
+            value = self._day_levels.get(Member.IFS025)
+            level = None if value is None else np.array([value])
         if level is None:
             return None
         recent = self._recent
@@ -303,10 +314,11 @@ class CentreBase:
             return np.full(len(self._record.world.starts), np.nan)
         return self._recent.on_record(self._recent.placed(*self._weathernext_share))
 
-    @property
-    def rests_on_a_run(self) -> bool:
+    def rests_on_a_run(self, levelled: tuple[Member, ...] | None) -> bool:
         """Of the ensemble or the Met Office."""
         held = self._record.world.days[self._day]
         if held not in self._centre.ensemble and held not in self._centre.met_office:
             return False
-        return bool({ENSEMBLE, MET_OFFICE} & set(self.base.levelled(self._day)))
+        if levelled is None:
+            levelled = self.base.levelled(self._day)
+        return bool({ENSEMBLE, MET_OFFICE} & set(levelled))

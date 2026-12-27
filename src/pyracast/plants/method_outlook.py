@@ -2,7 +2,7 @@ from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from django.db.models import F, OuterRef, Subquery
 from django.db.models.functions import Coalesce
@@ -69,6 +69,17 @@ class IssueFigureSource:
     capacity_row: Row | None = None
     version_id: int | None = None
     weather_arrived_at: datetime | None = None
+
+
+class OtherFigureReader(Protocol):
+    def __call__(
+        self,
+        issue: MethodIssue,
+        version: MethodIssueVersion | None,
+        shown: Mapping[str, Any],
+        stops: Sequence[IncidentEvidence],
+        now: datetime,
+    ) -> dict[str, Any] | None: ...
 
 
 def issue_figure_source(

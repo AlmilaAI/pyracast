@@ -52,6 +52,7 @@ ENVELOPE = {
     "result",
     "selection",
     "issue",
+    "other_figure",
     "outage_scenario",
     "retrospective",
 }

@@ -73,7 +73,7 @@ Per hour. A = injection less offtake since 1 November 2026; before, and for unli
 | Unlicensed, transmission; [LÜY] 5(1)(ç)-(e) sites there pay none | 0.20 | 0.02 |
 | Unlicensed, distribution, pooled | 0.25 | 0.01 |
 
-The distribution pool and the exemption hold since 1 November 2026, the rest since 1 January 2026. A balance group does not reduce the charge. The public pages take these figures from `content/rules/TR/rules.json` (also read by `web/content-tools/market-register.ts`): change both.
+Distribution pooling and exemptions began 1 November 2026, other rows 1 January. Group membership gives no discount. Record rates, first day and article in [Piyasa oranları](flows/publishing.md#market-rates).
 
 **Imbalance**, output against what was **sold**:
 
@@ -82,7 +82,7 @@ The distribution pool and the exemption hold since 1 November 2026, the rest sin
 | Short pays | max(V, PTF, SMF) × (1+k); at the price cap, cap × 1.05 × (1+k) | max(PTF, SMF) × (1+k) |
 | Surplus earns | min(PTF, SMF) × (1−l); below V it pays B₀ × (1+l) | min(PTF, SMF) × (1−l) |
 
-The gazette's 2027 text has no V, B₀ or price-cap step; EPDK's own consolidation keeps them. Show both results where they differ, until the gazette or a January settlement tells. V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. System short: k 0.06, l 0.03; long: k 0.03, l 0.06. Price limits 0 to 4,500 TL/MWh since 4 April 2026, 3,400 before [CAP].
+For 2027 use EPDK’s consolidated stepped formula provisionally. Mark it “kesinleşmedi” until confirmed. The printed alternative and 2025 use the plain formula. Hourly calculations stop at quarter-hour settlement. V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. System short: k 0.06, l 0.03; long: k 0.03, l 0.06. Price limits 0 to 4,500 TL/MWh since 4 April 2026, 3,400 before [CAP].
 
 In a balance group a member's imbalance enters up to 5 % of its hour's volume, 4.9 % from 2027 [GRP]; volume is the larger of output and sale when nothing is bought or drawn. Only opposite errors of the hour cancel; the rest is priced alone and billed to the group's responsible party [DUY] 111(3)-(5). Aggregators cannot join one.
 
