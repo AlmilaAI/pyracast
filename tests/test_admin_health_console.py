@@ -82,8 +82,11 @@ def dispatched(**fields: Any) -> None:
 
 
 class Channel:
+    def __init__(self, dead: int = 3) -> None:
+        self.dead = dead
+
     def queue_declare(self, queue: str, passive: bool = False) -> SimpleNamespace:
-        counts = {"epias": (7, 1), "epias.XQ": (3, 0)}.get(queue, (0, 0))
+        counts = {"epias": (7, 1), "epias.XQ": (self.dead, 0)}.get(queue, (0, 0))
         return SimpleNamespace(
             method=SimpleNamespace(message_count=counts[0], consumer_count=counts[1])
         )
@@ -136,7 +139,7 @@ def test_the_workers_panel_shows_phases_and_queues(
     ]
     for phase in ("Plant preparation", "Background work", "Outage detection"):
         assert f">{text(language, phase)}</th>" in content
-    assert page.context["health_summary"].checks == ()
+    assert [check.key for check in page.context["health_summary"].checks] == ["dead_letters"]
 
     broker(monkeypatch, reachable=False)
     page = client.get("/admin/operations/")
@@ -468,6 +471,7 @@ def test_a_healthy_panel_says_when_it_was_checked(
 ) -> None:
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     broker(monkeypatch, reachable=True)
+    monkeypatch.setattr(Broker, "channel", Channel(dead=0))
     make_system(approved=True)
     dispatched()
     client = console(language)

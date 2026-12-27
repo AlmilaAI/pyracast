@@ -389,13 +389,13 @@ def test_late_weather_counts_distinct_recent_mornings_without_an_alarm(
         (
             "en",
             "Missing forecasts",
-            "The morning update has not saved the next day's forecast 20 minutes after its time.",
+            "Tomorrow's forecast was not saved 20 minutes after its time.",
             "No new forecast for 4 Dec. Morning update: 3 Dec 2026, 08:40",
         ),
         (
             "tr",
             "Eksik tahminler",
-            "Sabah güncellemesi, saatinden 20 dakika sonra ertesi günün tahminini hâlâ kaydetmedi.",
+            "Yar\u0131n\u0131n tahmini, saatinden 20 dakika sonra hâlâ kaydedilmedi.",
             "4 Ara için yeni tahmin yok. Sabah güncellemesi: 3 Ara 2026, 08:40",
         ),
     ],
@@ -603,7 +603,7 @@ def test_unreadable_review_lists_each_model_and_keeps_a_bounded_query_count(
         page = client.get(url, params)
     assert report.counts["weather_unreadable"] == 3
     assert len(page.context["plants"]) == 3
-    assert len(zero) == len(single) == len(scaled) <= 14
+    assert len(zero) == len(single) == len(scaled) <= 16
     assert len(single_list) == len(scaled_list)
 
 

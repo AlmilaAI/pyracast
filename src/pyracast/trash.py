@@ -88,6 +88,7 @@ from pyracast.notifications.models import (
 )
 from pyracast.notifications.outbox import cancel_plant_notices, notice_cancellation
 from pyracast.notifications.transmitting import try_lock_delivery_sender
+from pyracast.orchestration.models import HealthFault
 from pyracast.outreach.models import Comparison, LastMailDay, Offer
 from pyracast.plants.events import DisconnectCause
 from pyracast.plants.models import (
@@ -543,6 +544,7 @@ def _settle_transmissions(region: Region, budget: _Budget) -> None:
 
 def _delete_forecast_mail(region: Region, budget: _Budget) -> None:
     _settle_transmissions(region, budget)
+    _delete(HealthFault.objects.filter(delivery__schedule__region=region), budget)
     _delete(DeliveryRecipient.objects.filter(delivery__schedule__region=region), budget)
     _delete_leaves_first(
         NotificationDelivery.objects.filter(schedule__region=region), "predecessor", budget
@@ -583,6 +585,7 @@ def empty_plant(plant: Plant, now: datetime) -> None:
 
 def _purge_region(region: Region, plants: list[Plant], budget: _Budget) -> None:
     """Delete children before parents, so every committed prefix of the purge is consistent."""
+    _delete(HealthFault.objects.filter(region=region), budget)
     _delete_forecast_mail(region, budget)
     _detach(
         OutboundMail.objects.filter(

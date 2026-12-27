@@ -36,6 +36,7 @@ One page per area: the rules a change there must keep. Rules that span areas are
 | | How does mail leave the system? | [email-transport](email-transport.md) |
 | | What holds for an offer sent to a company? | [company-offers](company-offers.md) |
 | | When is delivery healthy? | [delivery-health-check](delivery-health-check.md) |
+| | When is the operator mailed of a fault and of its end? | [fault-mails](fault-mails.md) |
 | | What watches the host? | [host-supervision-and-alerting](host-supervision-and-alerting.md) |
 | | What does the edge guarantee? | [edge-gateway-and-tls](edge-gateway-and-tls.md) |
 | | How does a commit reach production? | [release-pipeline](release-pipeline.md) |

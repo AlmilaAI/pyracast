@@ -205,10 +205,12 @@ def test_a_refusal_stops_every_request_and_loses_no_piece(
 
     assert (refused.status, refused.attempts) == ("pending", tries)
     assert timedelta(0) <= pause() - AT - minutes * MINUTE < MINUTE / 2
+    assert MarketAccount.objects.get().last_call_status
     source.answer = published
     assert source.ask(waiting, pause() - timedelta(seconds=1)).attempts == 0
     assert len(source.sizes) == 1
     assert source.ask(waiting, pause()).status == "completed"
+    assert not MarketAccount.objects.get().last_call_status
     assert source.ask(refused, AT + HOUR).status == "completed"
 
 

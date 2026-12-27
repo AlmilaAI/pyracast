@@ -52,7 +52,6 @@ COUNTERS = (
     "interrupted_method_jobs",
     "failed_method_jobs",
     "overdue_notifications",
-    "interrupted_notifications",
     "failed_notifications",
     "missed_notifications",
     "unavailable_forecasts",
@@ -77,7 +76,8 @@ COUNTERS = (
 
 def printed_report(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, object], bool]:
     monkeypatch.setattr(
-        "pyracast.orchestration.management.commands.check_delivery_health.timezone.now", lambda: NOW
+        "pyracast.platform_admin.management.commands.check_delivery_health.timezone.now",
+        lambda: NOW,
     )
     answering_broker(monkeypatch)
     with process_streams() as (output, _):
