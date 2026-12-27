@@ -1287,6 +1287,7 @@ def test_deployment_steps_run_after_their_own_prerequisites() -> None:
         "boot": "/source/test-boot.sh",
         "systemd": "systemd-analyze verify deploy/systemd/*.service deploy/systemd/*.timer",
         "content_unit": "bash deploy/test-content-sync.sh",
+        "start_unit": "bash deploy/test-start-unit.sh",
         "terraform_fmt": "terraform fmt -check -recursive",
         "terraform_init": "terraform init -backend=false -input=false -lockfile=readonly",
         "terraform_validate": "terraform validate",
