@@ -19,6 +19,7 @@ Optional positional arguments: `[contentDir] [YYYY-MM-DD]` (defaults to `content
 | Field | Required | Notes |
 | --- | --- | --- |
 | `title`, `description` | Yes | Placeholders allowed; resolved in page, SEO, OG, JSON-LD, Atom feed and index. |
+| `heading`, `headingAccent` | No | On-page heading and optional italic ending. |
 | `market`, `language` | Yes | `"TR"` and `"tr"`. |
 | `published`, `updated`, `checked` | Yes | Real `YYYY-MM-DD` dates (`updated >= published`). |
 | `sources` | Yes | Non-empty list of source keys from `content/rules/TR/rules.json`. |
@@ -38,6 +39,7 @@ Optional positional arguments: `[contentDir] [YYYY-MM-DD]` (defaults to `content
   - `{% source rule="rule.id" /%}` or `{% source doc="sourceKey" article="madde 1" /%}` — inside a `##` section.
   - `{% calc kind="kupst" title="..." plant="licensed"|"storage"|"unlicensedTransmission"|"unlicensedDistribution" plan=10 actual=8 ptf=600 smf=400 folded=false /%}`
   - `{% calc kind="imbalance" title="..." sold=10 actual=8 ptf=2450 smf=3200 direction="deficit"|"surplus"|"balanced" group="none"|"member" folded=false /%}`
+  - Instrument slots use `{% kupst-instrument /%}`, `{% imbalance-instrument /%}` or `{% kgup-instrument /%}` in their guide. Deploy the renderer before publishing a new block.
   - `{% chart name="kupst.hour"|"kupst.floor"|"plan.window"|"imbalance.hour" /%}` — computed drawings only; use `content/media/` for other illustrations.
 - **Placeholders**: `{rule:id}`, `{rule:id@YYYY-MM-DD}`, `{from:id}`, `{before:id}`, `{example:key}`, `{obs:key}`.
-- **Rules & quarantine**: Any rule id added to `content/rules/TR/rules.json` (`TL/MWh`, `TL`, `ratio`, `count`, `minutes`, `hours`, `days`, `MWh`, `MW`, `kWh`, `kW`) works immediately. Adding `underReview: { since, gazetteUrl }` on a rule version shows a quarantine banner on affected guides, calculators, the Atom feed and `check:content`. Bare legal rates, legal `TL/MWh` limits, minute limits and fault counts fail validation with the suggested `{rule:id}`. Internal links, section anchors and images are checked by the compiler; lychee checks external `https://` URLs with `--online`.
+- **Rules & quarantine**: Any rule id added to `content/rules/TR/rules.json` (`TL/MWh`, `TL`, `ratio`, `count`, `minutes`, `clockMinutes`, `hours`, `days`, `MWh`, `MW`, `kWh`, `kW`) works immediately. Adding `underReview: { since, gazetteUrl }` on a rule version shows a quarantine banner on affected guides, calculators, the Atom feed and `check:content`. Bare legal rates, legal `TL/MWh` limits, minute limits and fault counts fail validation with the suggested `{rule:id}`. Internal links, section anchors and images are checked by the compiler; lychee checks external `https://` URLs with `--online`.
