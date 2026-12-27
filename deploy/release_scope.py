@@ -34,6 +34,7 @@ ALLOWLIST = (
     "web/.gitignore",
     "web/.prettierignore",
 )
+OPERATOR_EVENT = "workflow_dispatch"
 SHA = re.compile(r"[0-9a-f]{40}")
 
 
@@ -73,8 +74,8 @@ def _changed_paths(root: Path, base: str, head: str) -> list[str]:
 
 
 def decide(event: str, deployed_sha: str, head_sha: str, root: Path) -> Decision:
-    if event != "workflow_run":
-        return Decision(True, f"Event {event!r} always releases.")
+    if event == OPERATOR_EVENT:
+        return Decision(True, "An operator's dispatch always releases.")
     if not SHA.fullmatch(deployed_sha):
         return Decision(True, "No usable deployed commit was found.")
     if not SHA.fullmatch(head_sha):

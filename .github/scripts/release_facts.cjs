@@ -1,3 +1,6 @@
+const { landedFacts } = require('./merge_proof_facts.cjs');
+const { runFacts } = require('./run_facts.cjs');
+
 const RECENT = 10;
 
 const productionDeployments = async ({ github, context }) => {
@@ -17,25 +20,29 @@ const productionDeployments = async ({ github, context }) => {
   return records;
 };
 
-const unfinishedReleases = async ({ github, context }) => {
+const dispatchedRun = async ({ github, context }, workflow, sha) => {
   const { data } = await github.rest.actions.listWorkflowRuns({
-    ...context.repo, workflow_id: 'release.yml', branch: 'main', per_page: 100,
+    ...context.repo, workflow_id: workflow.id, branch: 'main', event: 'workflow_dispatch', status: 'success',
+    head_sha: sha, per_page: 1,
   });
-  const releases = [];
-  for (const run of data.workflow_runs) {
-    if (run.status === 'completed' || run.id === context.runId) continue;
-    const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
-      ...context.repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100,
-    });
-    releases.push({
-      name: run.display_title,
-      jobs: jobs.map(({ name, status, conclusion, steps }) => ({
-        name, status, conclusion,
-        steps: (steps ?? []).map(step => ({ name: step.name, conclusion: step.conclusion })),
-      })),
-    });
-  }
-  return releases;
+  const [run] = data.workflow_runs;
+  return run ? runFacts(github, context.repo, run) : null;
 };
 
-module.exports = { productionDeployments, unfinishedReleases };
+module.exports = async ({ github, context, core }, sha) => {
+  const { data: workflow } = await github.rest.actions.getWorkflow({ ...context.repo, workflow_id: 'ci.yml' });
+  const facts = {
+    event: context.eventName, release_sha: sha,
+    repository: `${context.repo.owner}/${context.repo.repo}`, workflow_id: workflow.id,
+    dispatched: await dispatchedRun({ github, context }, workflow, sha),
+    proof: await landedFacts({ github, context: { repo: context.repo, sha } }),
+    deployments: null,
+  };
+  // Unreadable deployments leave the decision to the host, which refuses an older commit.
+  try {
+    facts.deployments = await productionDeployments({ github, context });
+  } catch (error) {
+    core.warning(`Production deployments unavailable: ${error.message}`);
+  }
+  return facts;
+};

@@ -45,19 +45,18 @@
 - Every full run is the same, also in a ready pull request: it makes the release images, tests the shipped
   web and passes Sonar. A queue group on the tree of its pull request's run then runs nothing again if that
   run belongs to this repository, is the newest of the head, passed every job with Sonar at its first attempt,
-  is at most 12 hours old and still has its images; a push of `main` reuses the same proof
+  is at most 12 hours old and still has its images; Release accepts the same proof
   ([release-pipeline.md](release-pipeline.md)). A manual dispatch, an untested tree (`main` moved, or several
   pull requests grouped), a pull request from a fork or Dependabot and any doubtful proof run in full; the
   first job logs why. A pipeline change is judged by its own jobs, so only review guards the gate.
 - A failed or cancelled queue run drops that entry and rebuilds those behind it. Re-enqueue only after its
   PR run passes and Sonar re-scans its head (a full queue run replaced the PR's scan).
-- CI runs `main` once at a time: a landing waits for the run in progress and replaces the waiting one. A
-  replaced or grouped commit deploys with the newer one. Rerun only the run of the newest commit: an older
-  one would replace it while it waits. Enqueue a PR needing an earlier one deployed only after that release
-  ends.
+- CI does not run on `main`; each landing starts its release, which takes the newest commit when its turn
+  comes, so a grouped or waiting commit deploys with the newer one. Enqueue a PR needing an earlier one
+  deployed only after that release ends.
 - After a failed release, stop enqueueing; entries already queued still land, and while production is blocked
   their automatic releases install nothing. Land only what its recovery in
   [DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance) calls for: a release that starts
   on a blocked host and fails never restarts the previous one.
 - Without the merge queue, turn strict checks on and squash an up-to-date branch whose `CI result` passed;
-  every push of `main` then runs in full.
+  Release then refuses each landing until a CI dispatch on `main` passed: dispatch Release after it.

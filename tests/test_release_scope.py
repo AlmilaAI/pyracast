@@ -16,7 +16,7 @@ from tests.support.isolated_git import git
 from tests.support.workflows import WORKFLOWS, workflow_files
 
 ROOT = Path(__file__).resolve().parents[1]
-RUN = "workflow_run"
+RUN = "push"
 GLOB_CHARACTERS = "*?["
 
 
@@ -482,6 +482,7 @@ WORKFLOW_FILES = frozenset(
         "codeql.yml",
         "content.yml",
         "dependency-audit.yml",
+        "dependency-caches.yml",
         "draft.yml",
         "image-rescan.yml",
         "market-rules-watch.yml",
@@ -509,6 +510,7 @@ JOBS_THAT_NEED_EVERY_PATH = frozenset(
         "content.yml validate",
         "content.yml publish",
         "dependency-audit.yml audit",
+        "dependency-caches.yml fill",
         "draft.yml changed_tests",
         "draft.yml static",
         "draft.yml python_part",
@@ -835,14 +837,18 @@ def test_the_release_input_guard_ignores_names_and_comments(line: str) -> None:
     assert _named_entries(line) == []
 
 
-@pytest.mark.parametrize("event", ["workflow_dispatch", "push", ""])
-def test_manual_dispatch_always_releases(repository: Path, event: str) -> None:
+@pytest.mark.parametrize(
+    ("event", "releases"), [("workflow_dispatch", True), ("push", False), ("schedule", False)]
+)
+def test_only_an_operator_releases_a_commit_that_ships_nothing(
+    repository: Path, event: str, releases: bool
+) -> None:
     deployed = _commit(repository, "src/app.py")
     head = _commit(repository, "docs/a.md")
 
     decision = release_scope.decide(event, deployed, head, repository)
 
-    assert decision.release is True
+    assert decision.release is releases
 
 
 @pytest.mark.parametrize(
@@ -878,4 +884,4 @@ def test_main_writes_the_decision_without_a_step_summary(
     release_scope.main(["classify", "workflow_dispatch", "", ""])
 
     assert (tmp_path / "output").read_text(encoding="utf-8") == "release=true\n"
-    assert capsys.readouterr().out == "Event 'workflow_dispatch' always releases.\n"
+    assert capsys.readouterr().out == "An operator's dispatch always releases.\n"

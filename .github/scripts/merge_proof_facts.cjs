@@ -19,7 +19,7 @@ const queuedPullRequest = async (github, repository, workflow, group) => {
   return pullRequestFacts(pull, tested);
 };
 
-module.exports = async ({ github, context }) => {
+const queueFacts = async ({ github, context }) => {
   try {
     const repository = context.repo;
     const { data: workflow } = await github.rest.actions.getWorkflow({
@@ -28,12 +28,8 @@ module.exports = async ({ github, context }) => {
     const proof = {
       sha: context.sha, repository: `${repository.owner}/${repository.repo}`,
       workflow_id: workflow.id, sonar_enabled: process.env.SONAR_ENABLED === 'true',
-      landings: [], runs: [],
+      runs: [],
     };
-    proof.landings = (await github.paginate(github.rest.actions.listWorkflowRuns, {
-      ...repository, workflow_id: workflow.id, event: 'push', branch: 'main', head_sha: context.sha,
-      per_page: 100,
-    })).map(run => ({ id: run.id, created_at: run.created_at }));
     const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
       ...repository, workflow_id: workflow.id, event: 'merge_group', head_sha: context.sha, per_page: 100,
     });
@@ -49,3 +45,18 @@ module.exports = async ({ github, context }) => {
     return { error: error.message };
   }
 };
+
+const PAUSE_SECONDS = 10;
+const PAUSES = 6;
+
+// The queue lands a commit seconds before GitHub ends the run that tested it.
+const landedFacts = async ({ github, context }) => {
+  for (let pause = 0; ; pause += 1) {
+    const proof = await queueFacts({ github, context });
+    const ended = proof.runs?.every(({ run }) => run.status === 'completed');
+    if (ended || pause === PAUSES) return proof;
+    await new Promise(resolve => { setTimeout(resolve, PAUSE_SECONDS * 1000); });
+  }
+};
+
+module.exports = { queueFacts, landedFacts };
