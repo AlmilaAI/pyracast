@@ -1,1 +1,5 @@
-export { default } from "./instruments/imbalance/instrument";
+export {
+    default,
+    ImbalanceFrame,
+    imbalanceParts,
+} from "./instruments/imbalance/instrument";

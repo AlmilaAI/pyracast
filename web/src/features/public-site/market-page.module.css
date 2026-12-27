@@ -1,11 +1,3 @@
-.closing a {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    color: var(--article-link);
-    text-decoration: underline !important;
-    text-underline-offset: 3px;
-}
 .sources {
     font-size: 0.8rem;
 }
@@ -206,10 +198,6 @@
 }
 .hour[open] > .hourName > span::before {
     content: "▾ ";
-}
-.closing {
-    max-width: 38rem;
-    margin-top: var(--space-10);
 }
 .embedded {
     display: grid;

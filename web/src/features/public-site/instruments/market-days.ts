@@ -1,7 +1,7 @@
 import type { SystemDirection } from "@/lib/imbalance";
 import sample from "./market-days.json";
 
-// A client import downloads all 510 hours; only the imbalance page may.
+// A client import downloads all 510 hours: browser code takes them from load-prices.
 
 const directions: Readonly<Record<number, SystemDirection>> = {
     1: "deficit",

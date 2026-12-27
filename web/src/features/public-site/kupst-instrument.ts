@@ -1,1 +1,5 @@
-export { default } from "./instruments/kupst/instrument";
+export {
+    default,
+    KupstFrame,
+    kupstParts,
+} from "./instruments/kupst/instrument";
