@@ -11,7 +11,11 @@ import pytest
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.hosted_weather.models import WeatherFeed, WeatherPointSpend
 from pyracast.metering.models import MeterCollection, MeterPeriod, MeterRequirement
-from pyracast.method_forecasts import background_admission, retrospective_throttle
+from pyracast.method_forecasts import (
+    background_admission,
+    retrospective_throttle,
+    weather_history_reservations,
+)
 from pyracast.method_forecasts import weather_history_delivery as delivery
 from pyracast.method_forecasts.background_admission import Resource, free_places
 from pyracast.method_forecasts.models import MethodSlotJob, RetrospectiveUnit
@@ -120,10 +124,8 @@ def test_a_point_whose_worker_died_goes_on_after_the_lease_without_losing_a_requ
 
 def test_a_point_that_sends_nothing_holds_no_other_point_back(weather: WeatherScenario) -> None:
     shorten_history(weather, weather.clock.now.date() - timedelta(days=5))
-    stuck, other = [
-        weather.feeds(weather.plant(str(i), longitude=35 + i)).get() for i in range(2)
-    ]
-    arm = delivery.arm_history
+    stuck, other = [weather.feeds(weather.plant(str(i), longitude=35 + i)).get() for i in range(2)]
+    arm = weather_history_reservations.arm_history
 
     def refused(feed_id: int, *args: Any) -> None:
         if feed_id == stuck.pk:
