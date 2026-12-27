@@ -8,6 +8,7 @@ from allauth.account.models import EmailAddress
 from django.db import connections
 from django.test import Client
 
+from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import OutboundMail, OutboundMailKind
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.notifications.models import ReminderSchedule
@@ -20,7 +21,14 @@ from pyracast.plants.models import (
     RegimeOrigin,
     SellerKind,
 )
-from pyracast.plants.regime import InitialRegime, declare_initial_regime
+from pyracast.plants.regime import (
+    AddRegime,
+    InitialRegime,
+    RegimeRow,
+    declare_initial_regime,
+    plant_regime,
+    save_regime,
+)
 from pyracast.regions.models import AuditAction, AuditEvent, Region, RegionStatus
 from tests.support.admin_setup import form_fields, setup_url, submitted_plant
 from tests.support.api import verified_admin
@@ -243,3 +251,30 @@ def test_the_card_says_when_the_approval_mail_would_reach_nobody() -> None:
 
     assert "The approval email would reach nobody." in page
     assert "mailto:" not in page
+
+
+def test_the_card_follows_the_licence_in_force_and_not_a_later_one() -> None:
+    system = waiting()
+    plant = Plant.objects.get(region=system.region)
+    regime = plant_regime(plant)
+    assert regime is not None
+    save_regime(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        plant.pk,
+        regime[0],
+        AddRegime(
+            RegimeRow(
+                entry=0,
+                first_day=plant_today() + timedelta(days=30),
+                licence_kind=LicenceKind.LICENSED,
+                seller=SellerKind.SELF,
+            )
+        ),
+    )
+    client, _ = verified_admin()
+
+    page = client.get(setup_url(system)).content.decode()
+
+    assert '<option value="call_letter_or_connection" selected>' in page
