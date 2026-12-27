@@ -993,6 +993,29 @@ def test_a_corrected_smf_or_direction_adds_a_publication_and_keeps_the_old_one()
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("plant_connected")
+def test_prices_stored_under_smf_without_a_direction_are_read_again() -> None:
+    # What a release without the series leaves behind: day-ahead prices under the SMF feed.
+    MarketPrice.objects.bulk_create(
+        MarketPrice(
+            series=PriceSeries.SYSTEM_MARGINAL,
+            starts_at=datetime.combine(day, time(hour), TIMEZONE),
+            publication=1,
+            price=1,
+            first_seen_at=at("09:00"),
+        )
+        for day in (TODAY - timedelta(days=2), YESTERDAY)
+        for hour in range(24)
+    )
+    market = Market(published_through=TODAY, balancing_through=YESTERDAY)
+
+    assert market.visit_all(at("09:11")) == [True, True]
+
+    assert smf_values(YESTERDAY) == [Decimal("2800.25") + hour for hour in range(24)]
+    assert len(direction_values(YESTERDAY)) == 24
+
+
+@pytest.mark.django_db(transaction=True)
 def test_day_ahead_is_claimed_before_smf_and_smf_daily_ranks_below_directory_and_above_past_plans(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
