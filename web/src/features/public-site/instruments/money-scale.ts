@@ -1,0 +1,13 @@
+const steps = [1, 2, 3, 6];
+
+// Ready cases share the scale `ready`, so their bars compare. A larger amount
+// takes the next step of 1, 2, 3 or 6 times a power of ten.
+export function scaleTop(highest: number, ready: number): number {
+    if (highest <= ready) return ready;
+    const decade = 10 ** Math.floor(Math.log10(highest));
+    return decade * (steps.find((step) => step * decade >= highest) ?? 10);
+}
+
+export function share(amount: number, top: number): number {
+    return Math.min(1, Math.max(0, amount / top));
+}
