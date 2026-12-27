@@ -218,12 +218,11 @@ def _month_to_settle(feed: MarketPriceFeed, now: datetime) -> date | None:
     if feed.settled_month is None:
         return None
     settled_through = kgup_day_bounds(calendar_month(feed.settled_month)[1])[1]
+    # Called once the newest days are held, so a later price always exists.
     oldest = MarketPrice.objects.filter(
         series=feed.series, starts_at__gte=settled_through
-    ).aggregate(hour=Min("starts_at"))["hour"]
-    if oldest is None:
-        return None
-    month: date = oldest.astimezone(TIMEZONE).date().replace(day=1)
+    ).earliest("starts_at")
+    month = oldest.starts_at.astimezone(TIMEZONE).date().replace(day=1)
     return month if month <= newest_settled_month(now.astimezone(TIMEZONE).date()) else None
 
 
