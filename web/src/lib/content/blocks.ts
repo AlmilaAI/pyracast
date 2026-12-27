@@ -9,7 +9,7 @@ import type {
 } from "@/lib/market-rules";
 
 export const MIN_SCHEMA_VERSION = 1 as const;
-export const SCHEMA_VERSION = 1 as const;
+export const SCHEMA_VERSION = 2 as const;
 
 // Computed drawings only; static illustrations use pictures in content/media/.
 export const chartNames = [
