@@ -1948,3 +1948,99 @@ def test_a_refresh_waiting_at_the_last_daylight_gate_cannot_replace_today(
     monkeypatch.setattr(timezone, "now", lambda: last)
     assert deliver_method_issue(job.pk)
     assert _day_issues(plant, TODAY) == [shown]
+
+
+def test_a_scan_from_the_previous_morning_stops_before_reading_plants() -> None:
+    with CaptureQueriesContext(connection) as queries:
+        assert not refresh_plans(REFERENCE, REFERENCE + DAY)
+    assert not queries.captured_queries
+
+
+def test_a_known_night_gate_precedes_missing_and_damaged_daylight(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, caplog: pytest.LogCaptureFixture
+) -> None:
+    _, plant = _setup_morning(monkeypatch, settings)
+    (morning,) = _day_issues(plant, TOMORROW)
+    east = _more_mornings(morning, 2)
+    now = datetime.combine(TOMORROW, time(1, 25), UTC)
+    _dawn(now - 2 * MINUTE)
+    scheduler._schedule_refreshes(now)
+    damaged = (
+        MethodIssue.objects.filter(target_date=TOMORROW)
+        .exclude(plant_id__in=(plant.pk, east.pk))
+        .get()
+    )
+    stored_again(morning, inputs={k: v for k, v in morning.inputs.items() if k != "daylight"})
+    stored_again(damaged, inputs=damaged.inputs | {"daylight": ["bad hour"]})
+
+    first, *others = scheduler.pending_method_job_ids(now)
+    assert first == _refresh_jobs(east)[0].pk
+    assert set(others) == {_refresh_jobs(plant)[0].pk, _refresh_jobs(damaged.plant)[0].pk}
+    assert (
+        f"forecast_read_fault plant {damaged.plant_id} day={TOMORROW} step=refresh" in caplog.text
+    )
+    assert "bad hour" not in caplog.text
+
+
+def test_midnight_during_calculation_closes_the_second_day_before_publication(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    _, plant = _setup_morning(monkeypatch, settings)
+    midnight = local_day_bounds(TOMORROW, plant.region.timezone)[0]
+    _keep_at(cloud_run(AFTER), at=midnight - 3 * MINUTE)
+    assert _dispatch_method(midnight - MINUTE, monkeypatch) == 1
+    (job,) = _refresh_jobs(plant)
+    lease = _claim_night(job.pk, midnight - MINUTE)
+    monkeypatch.setattr(timezone, "now", lambda: midnight)
+    method_runtime._deliver_refresh(lease, lambda: 0.0)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == (SlotStatus.NO_NEW_RUN, "gate_closed")
+    assert [row.reference_at for row in _day_issues(plant, AFTER)] == [REFERENCE]
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_an_expired_worker_cannot_finish_a_refresh_or_duplicate_a_committed_day(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, published: bool
+) -> None:
+    _, plant = _setup_morning(monkeypatch, settings)
+    now = datetime.combine(TOMORROW, time(1, 25), UTC)
+    _dawn(now - 2 * MINUTE)
+    assert _dispatch_method(now, monkeypatch) == 1
+    (job,) = _refresh_jobs(plant)
+    boundary = "_publish" if published else "_compute_refresh"
+    step = getattr(method_runtime, boundary)
+
+    def expire(*args: object, **kwargs: object) -> object:
+        result = step(*args, **kwargs)
+        transaction.on_commit(lambda: monkeypatch.setattr(timezone, "now", lambda: now + LEASE))
+        return result
+
+    with patch.object(method_runtime, boundary, side_effect=expire):
+        assert deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert job.status == SlotStatus.RUNNING
+    assert len(_day_issues(plant, TOMORROW)) == (2 if published else 1)
+    assert deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert job.status == (SlotStatus.NO_NEW_RUN if published else SlotStatus.SUCCEEDED)
+    _, renewed = _day_issues(plant, TOMORROW)
+    assert renewed.slot_at == (now if published else now + LEASE)
+
+
+def test_damaged_refresh_plan_retries_without_exposing_stored_values(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, caplog: pytest.LogCaptureFixture
+) -> None:
+    _, plant = _setup_morning(monkeypatch, settings)
+    _keep_at(bid_run(TOMORROW), at=BID_TIME)
+    assert _dispatch_method(BID_TIME + 2 * MINUTE, monkeypatch) == 1
+    (job,) = _refresh_jobs(plant)
+    with patch.object(method_runtime, "refresh_plans", side_effect=ValueError("private value")):
+        assert deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == (SlotStatus.RETRY, "method_error")
+    assert f"refresh_method_inputs_failed plant_id={plant.pk} error_type=ValueError" in caplog.text
+    assert "private value" not in caplog.text
+    assert len(_day_issues(plant, TOMORROW)) == 1
+    monkeypatch.setattr(timezone, "now", lambda: job.available_at)
+    assert deliver_method_issue(job.pk)
+    assert len(_day_issues(plant, TOMORROW)) == 2
