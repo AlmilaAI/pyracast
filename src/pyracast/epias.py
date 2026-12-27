@@ -36,6 +36,7 @@ SCHEDULE_ORG_BATCH = 500
 MAX_SCHEDULE_ORGANIZATIONS = 10_000
 TIMEZONE = ZoneInfo("Europe/Istanbul")
 FIRST_KGUP_ENDPOINT = "dpp-first-version"
+ALLOWANCE_LOG_SECONDS = 10 * 60
 # A month has at most 744 hours.
 WHOLE_PERIOD_ROWS = 1000
 SIZE_REFUSALS = (
@@ -776,6 +777,7 @@ class EpiasClient:
         self._ticket = ""
         self._ticket_expires = 0.0
         self._ticket_lock = Lock()
+        self._allowance_logged: dict[EpiasCall | None, float] = {}
         self._sign_in_pause = 0
         self._sign_in_after = 0.0
         self._observer = observer
@@ -803,6 +805,7 @@ class EpiasClient:
                 follow_redirects=False,
                 auth=None,
             ) as response:
+                self._log_allowance(call, response, refused=response.status_code != expected_status)
                 if response.status_code != expected_status:
                     self._refuse(url, response, call)
                 return read_bounded(response, started, limit=MAX_RESPONSE_BYTES)
@@ -819,6 +822,27 @@ class EpiasClient:
                 call=call,
                 transport="timeout" if isinstance(error, httpx.TimeoutException) else "network",
             ) from None
+
+    def _log_allowance(
+        self, call: EpiasCall | None, response: httpx.Response, *, refused: bool
+    ) -> None:
+        """The documentation names no limit for data; only an answer's headers can state one."""
+        now = time.monotonic()
+        logged = self._allowance_logged.get(call)
+        if not refused and logged is not None and now - logged < ALLOWANCE_LOG_SECONDS:
+            return
+        self._allowance_logged[call] = now
+        stated = " ".join(
+            f"{name}={value}"
+            for name, value in response.headers.items()
+            if "ratelimit" in name or name == "retry-after"
+        )
+        logger.info(
+            "market_allowance call=%s status=%s stated=%s",
+            call,
+            response.status_code,
+            stated[:300] or "-",
+        )
 
     def _refuse(self, url: str, response: httpx.Response, call: EpiasCall | None) -> NoReturn:
         if response.status_code in (401, 403):
