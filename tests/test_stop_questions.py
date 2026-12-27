@@ -215,6 +215,19 @@ def test_the_question_of_an_ended_stop_closes_only_while_nobody_outside_sees_the
     assert site.questions() == [card]
 
 
+def test_a_plant_that_a_judgement_holds_keeps_its_question_until_the_next_cycle(
+    site: StandingPlant,
+) -> None:
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    only_pyracast_looks(site.system)
+
+    with row_locked_elsewhere(Plant, site.plant.pk):
+        settle_unseen_stop_questions(timezone.now())
+
+    assert len(site.questions()) == 1
+
+
 def test_the_question_of_a_standing_plant_that_nobody_outside_sees_stays(
     site: StandingPlant,
 ) -> None:
@@ -838,6 +851,27 @@ def test_a_file_over_many_months_asks_about_its_five_largest_older_stops(
     site.measure(older[0], range(9, 11))
     site.judge()
     assert len(site.questions()) == asked
+
+
+def test_questions_closed_because_nobody_sees_the_plant_keep_their_place_among_the_five(
+    site: StandingPlant,
+) -> None:
+    now = site.at(TUESDAY, 12)
+    site.clock(now)
+    older = [date(2026, 8, 3) + 7 * index * DAY for index in range(7)]
+    for day in older:
+        site.measure(day, range(9, 12))
+    site.judge()
+    only_pyracast_looks(site.system)
+    settle_unseen_stop_questions(now)
+    assert site.questions() == []
+
+    site.measure(older[0], range(9, 11))
+    site.judge()
+    settle_unseen_stop_questions(now)
+
+    assert site.verdicts().count("asked") == 5
+    assert site.questions() == []
 
 
 def test_todays_readings_wait_until_the_day_is_over(site: StandingPlant) -> None:

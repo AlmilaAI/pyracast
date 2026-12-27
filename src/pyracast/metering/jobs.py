@@ -808,22 +808,20 @@ def _retry_exhausted_jobs(now: datetime) -> None:
     )
 
 
-def _answered_elsewhere(withdrawn_editions: Collection[int]) -> Q:
-    """Jobs still waiting for a publication whose period another job has since read whole, under a
-    newer requirement. Projection would queue again a job whose own requirement is still open.
+def _read_whole_since(withdrawn_editions: Collection[int]) -> Q:
+    """Jobs still waiting for a publication whose period a later check has since read whole.
+    Projection would queue again a job whose own requirement is still open.
     """
-    read_whole = EpiasCollectionJob.objects.alias(
-        last_day=Coalesce("period_end_day", "target_date")
-    ).filter(
+    later_success = EpiasCollectionJob.objects.filter(
         status=EpiasJobStatus.SUCCEEDED,
         connection_id=OuterRef("connection_id"),
+        connection_revision=OuterRef("connection_revision"),
         configuration_id=OuterRef("configuration_id"),
-        source_kind=OuterRef("source_kind"),
-        target_date=OuterRef("target_date"),
-        last_day=Coalesce(OuterRef("period_end_day"), OuterRef("target_date")),
+        requirement__period_id=OuterRef("requirement__period_id"),
+        requirement__generation__gt=OuterRef("requirement__generation"),
     )
     return Q(
-        Exists(read_whole),
+        Exists(later_success),
         _newer_admitted_requirement(withdrawn_editions),
         status=EpiasJobStatus.AWAITING_PUBLICATION,
     ) & ~Q(requirement__status__in=OPEN)
@@ -849,7 +847,7 @@ def _supersede_stale_jobs(now: datetime) -> None:
         active_meter_request=None,
         dispatched_at=None,
     )
-    EpiasCollectionJob.objects.filter(_answered_elsewhere(withdrawn)).update(
+    EpiasCollectionJob.objects.filter(_read_whole_since(withdrawn)).update(
         status=EpiasJobStatus.SUPERSEDED
     )
     EpiasCollectionJob.objects.filter(

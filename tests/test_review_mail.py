@@ -880,6 +880,25 @@ def test_approvals_that_share_a_message_share_its_outcome(
     assert list(OutboundMail.objects.values_list("status", "attempts")) == [("sent", 2)] * 2
 
 
+def test_a_retry_that_waits_its_turn_is_not_drawn_into_a_newer_approval(
+    recorder: type[Recorder],
+) -> None:
+    system = plant_system()
+    approve_each(system, [system.region])
+    OutboundMail.objects.update(
+        status="retry", attempts=3, available_at=timezone.now() + timedelta(hours=2)
+    )
+    approve_each(system, [approvable_plant(system, system.tenant, "Konya field", 38)])
+
+    assert deliver_mail(after_the_quiet()) == 1
+
+    assert [message.subject for message in recorder.sent] == ["Konya field is approved"]
+    assert list(OutboundMail.objects.order_by("pk").values_list("status", "attempts")) == [
+        ("retry", 3),
+        ("sent", 1),
+    ]
+
+
 def test_an_approval_mail_another_worker_has_claimed_still_travels_in_the_one_message(
     recorder: type[Recorder],
 ) -> None:

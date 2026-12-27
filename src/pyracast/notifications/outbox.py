@@ -376,9 +376,10 @@ def _ended(mail: OutboundMail, now: datetime) -> bool:
     return False
 
 
-def _approvals_beside(mail_id: int) -> QuerySet[OutboundMail]:
-    """The other unsent approval mails of the person whom the mail tells of one. A row another
-    worker has claimed counts until that worker authorizes it, which takes the account first."""
+def _approvals_beside(mail_id: int, now: datetime) -> QuerySet[OutboundMail]:
+    """The other unsent approval mails of the person whom the mail tells of one: held ones, due
+    retries, and rows another worker has claimed and not yet authorized, which takes the account
+    first."""
     first = OutboundMail.objects.filter(
         pk=mail_id,
         kind=OutboundMailKind.PLANT_APPROVED,
@@ -387,8 +388,10 @@ def _approvals_beside(mail_id: int) -> QuerySet[OutboundMail]:
         language=OuterRef("language"),
     )
     claimed = Q(status=OutboundMailStatus.SENDING, transmit_started_at=None)
+    held = Q(status=OutboundMailStatus.PENDING)
+    due = Q(status=OutboundMailStatus.RETRY, available_at__lte=now)
     return OutboundMail.objects.filter(
-        Exists(first), Q(status__in=WAITING) | claimed, kind=OutboundMailKind.PLANT_APPROVED
+        Exists(first), held | due | claimed, kind=OutboundMailKind.PLANT_APPROVED
     ).exclude(pk=mail_id)
 
 
@@ -403,7 +406,7 @@ def _lock_notice_subjects(tenant_ids: Collection[int], region_ids: Collection[in
     return found
 
 
-def _lock_for_transmission(mail_id: int) -> tuple[OutboundMail | None, list[int]]:
+def _lock_for_transmission(mail_id: int, now: datetime) -> tuple[OutboundMail | None, list[int]]:
     """The mail about to leave, locked after what it names, and the other approval mails whose
     workspaces are locked with it and may leave in the same message."""
     rows = OutboundMail.objects.filter(pk=mail_id)
@@ -421,7 +424,7 @@ def _lock_for_transmission(mail_id: int) -> tuple[OutboundMail | None, list[int]
     beside: list[int] = []
     if kind in PLANT_NOTICE_MAIL and tenant_id is not None and region_id is not None:
         others = list(
-            _approvals_beside(mail_id).values_list("pk", "tenant_id", "audit_event__region_id")
+            _approvals_beside(mail_id, now).values_list("pk", "tenant_id", "audit_event__region_id")
         )
         beside = [pk for pk, _, _ in others]
         # Never wait for an account or workspace while holding a notice that cleanup needs.
@@ -451,7 +454,7 @@ def _join_approvals(
     """The message that also tells the other approvals, and their rows. Each is checked as if it
     left alone; one that a transaction holds keeps its own turn."""
     rows = (
-        _approvals_beside(mail.pk)
+        _approvals_beside(mail.pk, now)
         .filter(pk__in=beside, expires_at__gt=now)
         .select_for_update(skip_locked=True, of=("self",))
         .order_by("pk")
@@ -475,7 +478,7 @@ def _authorize(
     the intent, renders the message in memory, checks them again on a fresh reading, since the
     budget lock and the composition may outlast the lease, and sets the transmit marker to it."""
     with transaction.atomic():
-        mail, beside = _lock_for_transmission(mail_id)
+        mail, beside = _lock_for_transmission(mail_id, clock())
         now = clock()
         if mail is None or not carries(mail, token, OutboundMailStatus.SENDING):
             return False
@@ -499,9 +502,9 @@ def _authorize(
         if isinstance(composed, OutboundMailError):
             _finish(mail, OutboundMailStatus.SKIPPED, composed, now)
             return False
+        composed, joined = _join_approvals(mail, composed, beside, now)
         if _ended(mail, now := clock()):
             return False
-        composed, joined = _join_approvals(mail, composed, beside, now)
         message.subject, message.body, message.to = composed.subject, composed.body, composed.to
         message.from_email, message.extra_headers = composed.from_email, composed.extra_headers
         message.alternatives = composed.alternatives
@@ -527,12 +530,22 @@ def _record(token: uuid.UUID, now: datetime, outcome: OutboundMailStatus, error:
             )
             .order_by("pk")
         )
+        if not mails:
+            return False
+        # Rows of one message are retried at one time, so they leave in one message again.
+        delay = _backoff(max(mails, key=lambda mail: mail.attempts))
         for mail in mails:
-            _settle(mail, now, outcome, error)
-        return bool(mails) and outcome == OutboundMailStatus.SENT
+            _settle(mail, now, outcome, error, delay)
+        return outcome == OutboundMailStatus.SENT
 
 
-def _settle(mail: OutboundMail, now: datetime, outcome: OutboundMailStatus, error: str) -> None:
+def _settle(
+    mail: OutboundMail,
+    now: datetime,
+    outcome: OutboundMailStatus,
+    error: str,
+    delay: timedelta,
+) -> None:
     if (
         outcome == OutboundMailStatus.RETRY
         and mail.status == OutboundMailStatus.UNCERTAIN
@@ -541,7 +554,7 @@ def _settle(mail: OutboundMail, now: datetime, outcome: OutboundMailStatus, erro
         # Its code was erased when it became uncertain, so the intent never reopens.
         _finish(mail, OutboundMailStatus.FAILED, error, now)
     elif outcome == OutboundMailStatus.RETRY:
-        _retry_or_fail(mail, now, error, _backoff(mail))
+        _retry_or_fail(mail, now, error, delay)
     else:
         _finish(mail, outcome, error, now)
 

@@ -357,14 +357,16 @@ def _review(mail: OutboundMail) -> EventMessage | None:
 
 def _approvals(mails: Sequence[OutboundMail]) -> EventMessage:
     """Plants approved one after another; each mail was found to stand by itself."""
-    plants: dict[str, list[str]] = {}
+    workspaces: dict[int, str] = {}
+    plants: dict[int, list[str]] = {}
     sentences: list[StrPromise | str] = []
     steps: list[Step] = []
     for mail in mails:
         plant = cast(Plant, mail.plant)
         region = plant.region
         sentence, asked = _after_approval(region, plant)
-        plants.setdefault(region.tenant.name, []).append(plant.name)
+        workspaces[region.tenant_id] = region.tenant.name
+        plants.setdefault(region.tenant_id, []).append(plant.name)
         sentences.append(sentence)
         steps.extend(replace(step, text=f"{plant.name}: {step.text}") for step in asked)
     if all(sentences):
@@ -379,7 +381,7 @@ def _approvals(mails: Sequence[OutboundMail]) -> EventMessage:
         _("%(count)s plants are approved") % {"count": len(mails)},
         sentence,
         tuple(steps),
-        tuple((workspace, ", ".join(names)) for workspace, names in plants.items()),
+        tuple((workspaces[pk], ", ".join(names)) for pk, names in plants.items()),
     )
 
 
