@@ -199,7 +199,7 @@ test("guide pages style the plant finder and the article links of a calculation"
     await expect(
         page.getByRole("link", { name: "Listede yok mu? Hesap açın" }),
     ).toHaveCSS("text-decoration-line", "underline");
-    await expect(page.locator("table[aria-label] td a").first()).toHaveCSS(
+    await expect(page.locator("#nasil-hesaplanir p a").first()).toHaveCSS(
         "text-decoration-line",
         "underline",
     );

@@ -26,7 +26,7 @@ function follow(input: HTMLInputElement) {
 
 // A touch on a native range jumps before the browser knows whether the finger
 // will scroll, so a touched value counts only after a sideways move or a tap.
-export function useSwipeSafe(onChange: (value: number) => void) {
+function useSwipeSafe(onChange: (value: number) => void) {
     const touch = useRef<{ x: number; moved: boolean; held?: number }>(null);
     return {
         onPointerDown(event: PointerEvent) {

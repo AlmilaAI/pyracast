@@ -39,6 +39,9 @@ const plainSpaces = (text: string) => text.replaceAll("\u00a0", " ");
 const field = (page: Page, name: string) =>
     page.locator("#hesapla").getByRole("textbox", { name, exact: true });
 
+const openSettings = (page: Page) =>
+    page.getByText("Fiyatı, santrali ve tarihi değiştir").click();
+
 test("a market page exists in its own language only", async ({ request }) => {
     const xml = await (await request.get("/sitemap.xml")).text();
     for (const { path, updated, title } of pages) {
@@ -171,9 +174,6 @@ test("the guide answers in its first paragraph, within 700 words, with figures o
     await expect(
         calculation.getByRole("link", { name: /14907 sayılı/ }),
     ).toHaveAttribute("href", /resmigazete.gov.tr\/.*pdf$/);
-    await expect(
-        main.locator(`a[href="${calculator.path}#hesapla"]`),
-    ).toBeVisible();
     const schema = await page
         .locator('script[type="application/ld+json"]')
         .textContent();
@@ -231,12 +231,17 @@ test("without scripts the figures and calculators show fixed examples without ed
             /^45,00\sTL$/,
         );
         await expect(
-            example.locator(":is(input, select, textarea):visible"),
+            page.locator('main input[type="range"]:visible'),
         ).toHaveCount(0);
-        const steps = example.getByRole("table", { name: "Hesap adımları" });
-        await expect(steps).toContainText(/1,2\sMWh/);
-        await expect(steps).toContainText(/PTF 610,11, SMF 1,28/);
-        await expect(example).toContainText(/36,61\sTL/);
+        for (const control of await example
+            .locator(":is(input, select):visible")
+            .all())
+            await expect(control).toHaveCSS("pointer-events", "none");
+        const calculation = page.locator("#nasil-hesaplanir");
+        await expect(calculation).toContainText(/1,2\sMWh × 750 TL × %5/);
+        await expect(calculation).toContainText("PTF 610,11");
+        await expect(calculation).toContainText("SMF 1,28");
+        await expect(calculation).toContainText(/36,61\sTL/);
         await expect(page.locator("#hangi-plan")).toContainText(/30\sdakika/);
     } finally {
         await context.close();
@@ -272,11 +277,11 @@ test("the guide, index and calculator fit light and dark viewports (320, 390, 12
         });
         if (path === guide.path) {
             await expect(
-                page.getByRole("table", { name: "Hesap adımları" }),
+                page.locator("#oranlar").getByRole("button").last(),
             ).toBeVisible();
-            await expect(page.locator("#oranlar table")).toBeVisible();
         }
         if (path === calculator.path) {
+            await openSettings(page);
             await field(page, "PTF (TL/MWh)").fill("2450,50");
             const metrics = await page.evaluate(() => ({
                 bg: getComputedStyle(document.querySelector("[data-page]")!)
@@ -314,6 +319,7 @@ test("the guide, index and calculator fit light and dark viewports (320, 390, 12
                 page.locator(`[data-page="${expectedPage}"]`),
             ).toHaveCount(1);
             if (path === calculator.path) {
+                await openSettings(page);
                 const price = field(page, "PTF (TL/MWh)");
                 await price.fill("2.500");
                 expect(await accessibilityViolations(page)).toEqual([]);

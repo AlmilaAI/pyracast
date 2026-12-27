@@ -1,5 +1,6 @@
 .stage {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-6);
     min-width: 0;
 }
@@ -9,9 +10,9 @@
     text-underline-offset: 3px;
 }
 .stage [data-stale="true"],
-.sum[data-stale="true"],
+.sum[data-stale="true"] :is(strong, output, p + div),
 .plants[data-stale="true"] {
-    opacity: 0.45;
+    opacity: 0.75;
 }
 
 .ask .sentence {
@@ -31,7 +32,7 @@
 }
 .result output {
     display: block;
-    font-size: 2.5rem;
+    font-size: min(2.5rem, 12.5vw);
     font-weight: 700;
     line-height: 1.15;
     letter-spacing: -0.04em;
@@ -44,6 +45,7 @@
 
 .picture {
     min-width: 0;
+    overflow-x: clip;
 }
 .cases {
     display: flex;
@@ -310,7 +312,7 @@ button.column {
     place-items: center;
     height: var(--axis);
     border-top: 2px solid var(--forest);
-    font-size: 0.9rem;
+    font-size: min(0.9rem, 4.5vw);
     font-variant-numeric: tabular-nums;
 }
 .hour b {
@@ -319,6 +321,7 @@ button.column {
     border-radius: 6px;
     line-height: 26px;
     font-weight: 500;
+    white-space: nowrap;
 }
 .column[data-active="true"] .hour b {
     color: var(--white);
@@ -351,7 +354,7 @@ button.column {
     position: absolute;
     left: 50%;
     top: 2px;
-    font-size: 0.75rem;
+    font-size: min(0.75rem, 3.75vw);
     font-weight: 700;
     line-height: 18px;
     font-variant-numeric: tabular-nums;
@@ -372,11 +375,11 @@ button.column {
 }
 .scale > * {
     grid-area: 1 / 1;
-    font-size: 0.8rem;
+    font-size: min(0.8rem, 4vw);
 }
 .scale span {
     border-top: 1px dotted var(--forest);
-    font-size: 0.72rem;
+    font-size: min(0.72rem, 3.6vw);
     line-height: 1.4;
     text-align: right;
 }
@@ -391,6 +394,10 @@ button.column {
 }
 
 .settings {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
     display: grid;
     gap: var(--space-4);
     padding-bottom: var(--space-5);
@@ -402,7 +409,7 @@ button.column {
 }
 .prices {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr));
     gap: var(--space-3);
 }
 .check {
@@ -498,8 +505,8 @@ button.column {
     margin-bottom: var(--space-4);
 }
 .plants button {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex;
+    flex-wrap: wrap;
     gap: 0 var(--space-3);
     align-items: baseline;
     padding: var(--space-2) var(--space-3);
@@ -525,7 +532,8 @@ button.column {
     margin-bottom: var(--space-2);
     color: var(--ink);
 }
-.plants button span {
+.plants button > span {
+    flex: 1 1 8rem;
     font-weight: 600;
 }
 .plants button > strong {
@@ -533,7 +541,7 @@ button.column {
     font-variant-numeric: tabular-nums;
 }
 .plants button > :is(div, small) {
-    grid-column: 1 / -1;
+    flex: 0 0 100%;
 }
 .plants small {
     font-size: 0.9rem;

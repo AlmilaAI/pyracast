@@ -28,7 +28,7 @@ export const scenarios = [
     { id: "absent", label: "Gelmedi" },
     { id: "late", label: "Geç geldi" },
 ] as const;
-export type Cloud = {
+type Cloud = {
     mode: (typeof scenarios)[number]["id"];
     centre: number;
 };
@@ -80,7 +80,7 @@ export type Action =
     | { type: "show"; show: State["show"] }
     | { type: "open"; own: Own; plant: Plant };
 
-export function exampleHours(
+function exampleHours(
     prices: readonly MarketHour[],
     { mode, centre }: Cloud,
 ): Hour[] {
@@ -117,17 +117,18 @@ function textOf(row: Hour): HourText {
 function readOwn(
     text: HourText,
     kind: PlantKind,
-    before: Pick<Own, "read" | "priced">,
+    { read: earlier, priced }: Pick<Own, "read" | "priced">,
 ): Pick<Own, "read" | "priced"> {
     const read = readHour(text, kind);
     if ("hour" in read) return { read: read.hour, priced: true };
-    if (text.dayAheadPrice || text.systemMarginalPrice) return before;
+    if (text.dayAheadPrice || text.systemMarginalPrice)
+        return { read: earlier, priced };
     const energy = readHour(
         { ...text, dayAheadPrice: "0", systemMarginalPrice: "0" },
         kind,
     );
     return {
-        read: "hour" in energy ? energy.hour : before.read,
+        read: "hour" in energy ? energy.hour : earlier,
         priced: false,
     };
 }
@@ -216,8 +217,16 @@ function moved(state: State, action: Action): State {
             };
         case "hour": {
             const { hour } = action;
-            if (state.show === "example")
-                return { ...state, example: { ...example, hour } };
+            if (state.show === "example") {
+                if (hour >= firstHour && hour <= lastHour)
+                    return { ...state, example: { ...example, hour } };
+                const own = { ...currentHour(state), hour };
+                return {
+                    ...state,
+                    show: "own",
+                    own: withPrices(own, state.plant.kind),
+                };
+            }
             if (state.show === "sheet")
                 return { ...state, sheet: { ...state.sheet!, index: hour } };
             const own = { ...state.own!, hour };
@@ -385,11 +394,17 @@ export function viewOf(book: MarketRuleBook, state: State) {
         problems,
         typedPrices: current.typedPrices,
         priced: current.priced && !netDraw,
+        netDraw,
         // The last figures that could be read stay on screen while one is typed.
         stale: current.priced && Object.keys(problems).length > 0,
         label: hourLabel(state, picked),
         total: Number(charges.reduce((sum, c) => sum + c.amount, 0).toFixed(9)),
         whole: state.show !== "sheet" || state.sheet!.hours.length === 24,
+        // The sun is up between these hours on the longest day.
+        hours:
+            state.show === "sheet"
+                ? columns.map(({ id }) => id)
+                : hoursBetween(Math.min(5, picked), Math.max(20, picked)),
         direction:
             market?.direction ??
             bySign(charge.systemMarginalPrice - charge.dayAheadPrice),

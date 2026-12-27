@@ -353,7 +353,7 @@
     .reading article > section > h2 {
         font-size: 1.22rem;
     }
-    .lead form,
+    .lead form:not([data-stage]),
     .reading form {
         padding: var(--space-3);
     }

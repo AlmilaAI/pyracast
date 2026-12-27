@@ -5,7 +5,11 @@ import { decimal, money } from "@/lib/content/figures";
 import { formatDay } from "@/lib/format/time";
 import { kupstOfHour, plantKinds, type PlantKind } from "@/lib/kupst";
 import { ruleOn, type Citation } from "@/lib/market-rules";
-import { Labelled, NumberField } from "@/features/public-site/calculator-parts";
+import {
+    Labelled,
+    NumberField,
+    useClientEnabled,
+} from "@/features/public-site/calculator-parts";
 import copy from "@/features/public-site/kupst-calculator.tr.json";
 import {
     countsConsumption,
@@ -113,7 +117,7 @@ function useField(field: HourField) {
 
 function Ask() {
     const { view, act } = useCase();
-    const { show, columns, picked, label, sheet, whole } = view;
+    const { show, hours, picked, label, sheet, whole } = view;
     const settle = () => act({ type: "settle" });
     const day = money(view.total);
     const amount = view.priced ? money(view.charge.amount) : "—";
@@ -128,7 +132,7 @@ function Ask() {
                         act({ type: "hour", hour: Number(event.target.value) })
                     }
                 >
-                    {columns.map(({ id }) => (
+                    {hours.map((id) => (
                         <option key={id} value={id}>
                             {whole ? hourSpan(id) : `${id + 1}. satır`}
                         </option>
@@ -168,7 +172,7 @@ function Ask() {
                 </output>
                 <p>
                     {show === "example" && <>Günün toplamı {day} · </>}
-                    {show === "sheet" ? (
+                    {show === "sheet" && !view.netDraw ? (
                         <>
                             {label}: {amount}
                         </>
@@ -201,7 +205,10 @@ function Settings({ start, end, source, period }: StageProps) {
     return (
         <details className={`${kit.fold} ${kit.controls}`}>
             <summary>Fiyatı, santrali ve tarihi değiştir</summary>
-            <div className={styles.settings}>
+            <fieldset
+                className={styles.settings}
+                disabled={!useClientEnabled()}
+            >
                 <Labelled
                     label="Tarih"
                     hint={formatDay("tr", view.day)}
@@ -224,7 +231,10 @@ function Settings({ start, end, source, period }: StageProps) {
                         />
                     )}
                 </Labelled>
-                <div className={styles.prices}>
+                <div
+                    className={styles.prices}
+                    onBlur={() => act({ type: "settle" })}
+                >
                     <NumberField
                         label={copy.fields.dayAheadPrice}
                         {...useField("dayAheadPrice")}
@@ -235,7 +245,7 @@ function Settings({ start, end, source, period }: StageProps) {
                     />
                 </div>
                 <p>
-                    {view.priced ? (
+                    {view.priced || view.netDraw ? (
                         <>{period} fiyatları tarihle gelir. </>
                     ) : (
                         <strong>
@@ -288,7 +298,7 @@ function Settings({ start, end, source, period }: StageProps) {
                     </label>
                 )}
                 <p>{copy.kinds[kind].note}</p>
-            </div>
+            </fieldset>
         </details>
     );
 }
@@ -325,7 +335,10 @@ function OwnDay() {
     return (
         <details className={`${kit.fold} ${kit.controls}`}>
             <summary>24 saatinizi yapıştırın</summary>
-            <div className={styles.settings}>
+            <fieldset
+                className={styles.settings}
+                disabled={!useClientEnabled()}
+            >
                 <Labelled
                     label="Plan, üretim, PTF ve SMF sütunları"
                     problem={problem}
@@ -376,7 +389,7 @@ function OwnDay() {
                         </a>
                     </>
                 )}
-            </div>
+            </fieldset>
         </details>
     );
 }

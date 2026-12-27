@@ -24,7 +24,14 @@ export function lineOf(view: View): string {
         : `${miss} Fark tolerans içinde, KÜPST çıkmaz.`;
 }
 
-export function priceNote({ day, show, typedPrices, priced }: View): string {
+export function priceNote({
+    day,
+    show,
+    typedPrices,
+    priced,
+    netDraw,
+}: View): string {
+    if (netDraw) return copy.problems.negativeProduction;
     if (!priced) return "PTF ve SMF'yi girin.";
     if (show === "example")
         return `örnek santral, ${formatDay("tr", day)} fiyatları`;
