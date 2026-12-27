@@ -7,7 +7,12 @@ from django.utils import timezone
 from pyracast.background.failures import BACK_OFF, Deferrals, ItemsFailedError
 from pyracast.epias import TIMEZONE
 from pyracast.metering import requirements, scheduler
-from pyracast.metering.collection_models import EpiasSourceKind, MeterCollection
+from pyracast.metering.collection_models import (
+    EpiasSourceKind,
+    Fault,
+    MeterCollection,
+    MeterIncident,
+)
 from pyracast.metering.directory_models import DirectoryScope
 from pyracast.metering.directory_reconcile import reconcile_market_directory
 from pyracast.metering.models import (
@@ -175,3 +180,27 @@ def test_a_failed_night_decision_defers_only_its_feed(monkeypatch: pytest.Monkey
     assert not nightly.filter(period__collection=first).exists()
     enqueue_due_epias_jobs(now=NEXT_NIGHT + BACK_OFF)
     assert nightly.filter(period__collection=first).exists()
+
+
+def test_a_fault_left_open_on_a_reopened_feed_is_resolved_by_a_newer_edition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT)
+    feed = MeterCollection.objects.create(
+        provider_plant_id=90000,
+        eic="40X0000000000001",
+        source_kind=EpiasSourceKind.SETTLEMENT_INJECTION,
+        opened_at=NOW,
+    )
+    fault = MeterIncident.objects.create(
+        collection=feed,
+        fault_kind=Fault.OMITTED,
+        required_edition=feed.public_scope_key,
+        opened_at=NOW,
+    )
+    hold_directory((("Plant", "Unit", feed.eic.lower()),), DirectoryScope.SETTLEMENT)
+
+    reconcile_market_directory(NEXT_NIGHT)
+
+    fault.refresh_from_db()
+    assert fault.resolved_at == NEXT_NIGHT
