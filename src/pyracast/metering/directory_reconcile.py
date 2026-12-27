@@ -849,6 +849,21 @@ def reconcile_pending_proposals(now: datetime) -> None:
         raise ItemsFailedError(failed)
 
 
+def _feeds_to_reconcile(fresh: Heads) -> Q:
+    """Every feed for which `_reconcile_feed` would write."""
+    faults = open_meter_incidents().filter(
+        collection_id=OuterRef("pk"), period__isnull=True, fault_kind__in=DIRECTORY_FAULTS
+    )
+    needed = Q(status=CollectionState.BLOCKED_DIRECTORY) | Q(Exists(faults))
+    for scope, edition in fresh.items():
+        matches = DirectoryEntry.objects.filter(
+            content_id=edition.content_id, match_eic=OuterRef("eic")
+        )
+        expected = matches.filter(provider_plant_id=OuterRef("provider_plant_id"))
+        needed |= Q(source_kind=SCOPE_KIND[scope]) & (~Exists(expected) | Exists(matches[1:]))
+    return needed
+
+
 def reconcile_market_directory(now: datetime) -> None:
     heads = _current_heads()
     fresh = _fresh(heads, now)
@@ -856,6 +871,7 @@ def reconcile_market_directory(now: datetime) -> None:
     if fresh:
         feed_rows = list(
             MeterCollection.objects.filter(
+                _feeds_to_reconcile(fresh),
                 source_kind__in=[SCOPE_KIND[scope] for scope in fresh],
                 status__in=(CollectionState.ACTIVE, CollectionState.BLOCKED_DIRECTORY),
             )
