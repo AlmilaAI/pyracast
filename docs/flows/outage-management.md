@@ -22,9 +22,9 @@ found: [full-stops.md](full-stops.md).
   outage form asks for what is missing and saves it with the outage or not at all (`with_stated_stations`), from
   that capacity row's first day on; earlier days without station outages do not change. It marks stations an open
   record holds out; only a job, or a period before that record, takes them again.
-- The morning after such a job, or a full outage reported once begun, the mail and Outages ask whether it ran over:
-  “Still out” or “Still stopped” reopens the record and lowers the forecast. Stations another record holds, or a
-  plant that stood since, are not asked about.
+- The morning after such a job, or a full outage reported once begun, mail, Forecast and Outages ask whether it ran
+  over: “Still out” or “Still stopped” reopens the record and lowers the forecast. Stations another record holds,
+  or a plant that stood since, are not asked about.
 - Daily capacity in service loses the panels behind each station out, by its recorded share of the inverter power
   (else equal shares), capped by the lowest panel total; every station out is refused. Capacity edits keep records
   within the row's stations and panels. Training per effect:
@@ -37,8 +37,9 @@ found: [full-stops.md](full-stops.md).
   person reopens it, only later hours count; an end a person was entering meanwhile outweighs it. A measured
   standstill (two such hours at zero or one value below 0.5 % of AC capacity) rests the question below.
 - Every write adds an immutable revision.
-- An open outage is asked about until its return is recorded: a full outage by day and hour, a partial loss by the
-  first whole day in service.
+- An open outage is asked about from the day after it was recorded or changed until its return is recorded: a full
+  outage by day and hour, a partial loss by first whole day in service. With no question due, Forecast still
+  offers the return. The plant list marks these questions for administrators only.
 - When an administrator reports only some stations back (`stations_back`), one transaction gives those an ended
   record from the same start and leaves the rest open, answered. A proposed return covers all.
 - An administrator's “Still so”, “Still out”, “Still stopped” or “Not yet”
@@ -55,5 +56,4 @@ found: [full-stops.md](full-stops.md).
   live forecast days require atomic confirmation
   (`409 outage_update_confirmation_required`, repeated with `confirm_large_update=true`); pending proposals
   show `forecast_update_impact`.
-- An administrator answers the question about a [full stop](full-stops.md) with a new outage, one already
-  recorded or `The plant was running`, which alone can be taken back; a member answers by proposing the outage.
+- A [full stop](full-stops.md) question takes a new outage, one already recorded or `The plant was running`.

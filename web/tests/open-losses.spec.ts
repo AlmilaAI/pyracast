@@ -448,7 +448,18 @@ for (const [language, width, role] of [
             await expect(
                 page.getByRole("status").filter({ hasText: savedText }),
             ).toBeFocused();
-            await expect(region).toHaveCount(0);
+            await expect(still).toHaveCount(0);
+            await expect(
+                region.getByText(
+                    en
+                        ? "Panel capacity in service is recorded as 122 MWp since 7 Dec 2026."
+                        : "7 Aralık 2026 tarihinden beri devredeki panel gücü 122 MWp olarak kayıtlı.",
+                    { exact: true },
+                ),
+            ).toBeVisible();
+            await expect(
+                region.getByRole("button", { name: backLabel, exact: true }),
+            ).toBeVisible();
             expect(data.writes).toHaveLength(1);
             expect(data.writes[0]!.path).toContain("/outages/51/still-open/");
             expect(data.writes[0]!.body).toEqual({
@@ -468,7 +479,10 @@ for (const [language, width, role] of [
             // Stay resting through a Forecast reload and navigation to Outages without resetting the mock.
             await page.reload();
             await expect(page.getByText(line, { exact: true })).toBeVisible();
-            await expect(region).toHaveCount(0);
+            await expect(still).toHaveCount(0);
+            await expect(
+                region.getByRole("button", { name: backLabel, exact: true }),
+            ).toBeVisible();
             await expect(
                 page.getByRole("status").filter({ hasText: savedText }),
             ).toHaveCount(0);
@@ -1182,7 +1196,18 @@ test("a return checks the current revision and respects support editing", async 
                     hasText: "Panel repair: Saved.",
                 }),
             ).toBeFocused();
-            await expect(group(page)).toHaveCount(0);
+            await expect(
+                group(page).getByRole("button", {
+                    name: "Still so",
+                    exact: true,
+                }),
+            ).toHaveCount(0);
+            await expect(
+                group(page).getByRole("button", {
+                    name: "Back in service",
+                    exact: true,
+                }),
+            ).toBeVisible();
             data.resting = false;
             await page.reload();
         }
@@ -2757,7 +2782,15 @@ for (const [language, width, role] of [
             await expect(
                 page.getByRole("status").filter({ hasText: receiptText }),
             ).toBeFocused();
-            await expect(region).toHaveCount(0);
+            await expect(notYet).toHaveCount(0);
+            await expect(back).toBeVisible();
+            await expect(
+                region.getByText(
+                    en
+                        ? /Is it back|expected return/
+                        : /Yeniden devrede mi|dönüş günü/,
+                ),
+            ).toHaveCount(0);
             expect(data.writes).toEqual([
                 {
                     path: "/api/tenants/1/regions/11/plants/21/outages/51/still-open/",
@@ -3435,6 +3468,213 @@ for (const resting of [false, true])
             );
         });
         expect(line).toBe(1);
+    });
+
+test("Forecast keeps a resting loss line and return button for admin and member", async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const stationRow = {
+        ...panel,
+        id: 61,
+        title: "Station 4",
+        effect: "stations_out",
+        available_dc_mw: null,
+        stations_out: [4],
+        open_loss_question: null as
+            "still_so" | "expected_return" | "ran_over" | null,
+        open_loss_next_ask_on: "2026-12-15",
+    };
+
+    // Administrator: resting loss keeps its state line and return button, no Still out button.
+    await site(page, "admin", "en");
+    await page.route("**/plants/21/outages/?scope=open_loss", (route) =>
+        route.fulfill({
+            json: {
+                ...paged([stationRow]),
+                can_propose: false,
+                proposal_unavailable_reason: null,
+            },
+        }),
+    );
+    await page.goto(forecast);
+    const adminRegion = group(page);
+    await expect(
+        adminRegion.getByText("Inverter station 4 out since 7 Dec 2026.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        adminRegion.getByRole("button", {
+            name: "Back in service",
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        adminRegion.getByRole("button", { name: "Still out" }),
+    ).toHaveCount(0);
+    expect(
+        await page.evaluate(
+            () =>
+                document.documentElement.scrollWidth -
+                document.documentElement.clientWidth,
+        ),
+    ).toBe(0);
+
+    // Member (viewer): resting loss keeps its line and return button; pending request replaces button with link.
+    await site(page, "viewer", "en");
+    let pendingId: number | null = null;
+    await page.route("**/plants/21/outages/?scope=open_loss", (route) =>
+        route.fulfill({
+            json: {
+                ...paged([{ ...stationRow, pending_request_id: pendingId }]),
+                can_propose: true,
+                proposal_unavailable_reason: null,
+            },
+        }),
+    );
+    await page.goto(forecast);
+    await expect(
+        group(page).getByText("Inverter station 4 out since 7 Dec 2026.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        group(page).getByRole("button", {
+            name: "Back in service",
+            exact: true,
+        }),
+    ).toBeVisible();
+    pendingId = 88;
+    await page.reload();
+    await expect(
+        group(page).getByText("Inverter station 4 out since 7 Dec 2026.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await expect(
+        group(page).getByRole("button", { name: "Back in service" }),
+    ).toHaveCount(0);
+    await expect(group(page).getByRole("link")).toHaveAttribute(
+        "href",
+        /\/inbox\/\?request=88$/,
+    );
+});
+
+for (const language of ["en", "tr"] as const)
+    test(`Forecast shows ran_over as one self-contained question in ${language}`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await site(page, "admin", language);
+        await page.route("**/plants/21/outages/?scope=open_loss", (route) =>
+            route.fulfill({
+                json: {
+                    ...paged([
+                        {
+                            ...panel,
+                            id: 61,
+                            title: "Station 3",
+                            effect: "stations_out",
+                            available_dc_mw: null,
+                            status: "resolved",
+                            ends_at: "2026-12-13T21:00:00Z",
+                            stations_out: [3],
+                            open_loss_stations_back: [3],
+                            open_loss_question: "ran_over",
+                            open_loss_next_ask_on: null,
+                        },
+                        {
+                            ...panel,
+                            id: 62,
+                            title: "Stations 4, 5, 6",
+                            effect: "stations_out",
+                            available_dc_mw: null,
+                            status: "resolved",
+                            ends_at: "2026-12-13T21:00:00Z",
+                            stations_out: [4, 5, 6],
+                            open_loss_stations_back: [4, 5],
+                            open_loss_question: "ran_over",
+                            open_loss_next_ask_on: null,
+                        },
+                        {
+                            ...panel,
+                            ...stopped,
+                            id: 63,
+                            status: "resolved",
+                            ends_at: "2026-12-13T21:00:00Z",
+                            open_loss_question: "ran_over",
+                            open_loss_next_ask_on: null,
+                        },
+                    ]),
+                    can_propose: false,
+                    proposal_unavailable_reason: null,
+                },
+            }),
+        );
+        await page.goto(forecast);
+        const region = group(
+            page,
+            language === "en" ? question : "Devam eden kesintiler",
+        );
+        await expect(
+            region.getByText(
+                language === "en"
+                    ? "Inverter station 3 counts as in service again from today. Still out?"
+                    : "3 numaralı inverter istasyonu bugünden itibaren yeniden devrede sayılıyor. Hâlâ devre dışı mı?",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(
+            region.getByText(
+                language === "en"
+                    ? "Inverter stations 4, 5 count as in service again from today. Still out?"
+                    : "4, 5 numaralı inverter istasyonları bugünden itibaren yeniden devrede sayılıyor. Hâlâ devre dışı mı?",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(
+            region.getByText(
+                language === "en"
+                    ? "The plant counts as running again from today. Still stopped?"
+                    : "Santral bugünden itibaren yeniden çalışıyor sayılıyor. Hâlâ duruyor mu?",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        await expect(
+            region.getByText(
+                language === "en"
+                    ? /out since|recorded as stopped since/
+                    : /tarihinden beri devre dışı|itibarıyla duruyor/,
+            ),
+        ).toHaveCount(0);
+        await expect(
+            region.getByRole("button", {
+                name: language === "en" ? "Still out" : "Hâlâ devre dışı",
+                exact: true,
+            }),
+        ).toHaveCount(2);
+        await expect(
+            region.getByRole("button", {
+                name: language === "en" ? "Still stopped" : "Hâlâ duruyor",
+                exact: true,
+            }),
+        ).toBeVisible();
+        await expect(
+            region.getByRole("button", {
+                name:
+                    language === "en"
+                        ? /Back in service|Production resumed/
+                        : /Yeniden devrede|Üretim başladı/,
+            }),
+        ).toHaveCount(0);
+        expect(
+            await page.evaluate(
+                () =>
+                    document.documentElement.scrollWidth -
+                    document.documentElement.clientWidth,
+            ),
+        ).toBe(0);
     });
 
 test("a loss with nothing to answer is plain lines above the chart, not a card", async ({

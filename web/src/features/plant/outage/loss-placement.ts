@@ -21,8 +21,8 @@ type Placement = {
     upper:
         | { kind: "waiting_return"; link: ApprovalLink }
         | {
-              kind: "question";
-              question: OpenLossQuestion;
+              kind: "loss";
+              question: OpenLossQuestion | null;
               link: ApprovalLink | null;
               returnHeld: boolean;
           }
@@ -81,7 +81,7 @@ export function openLossPlacement(
         };
     }
 
-    if (row.open_loss_question == null)
+    if (row.open_loss_question == null && hasCard)
         return {
             upper: null,
             card: {
@@ -92,7 +92,7 @@ export function openLossPlacement(
 
     return {
         upper: {
-            kind: "question",
+            kind: "loss",
             question: row.open_loss_question,
             link,
             returnHeld: !!link,

@@ -14,7 +14,9 @@ lock order: [ARCHITECTURE.md](../ARCHITECTURE.md#tenancy-and-authorization).
 - `morning_opportunity_open` protects live work across background selection, market reservations and
   claims. Outside live priority, reconciliation prunes old sealed or superseded checks.
 - Market dispatch runs live work, then outside mornings directory updates, past readings and past
-  plans; local checks continue during cooldowns and full queues. `refresh_market_directory` fetches one list
+  plans; real-time days that every plant on the feed holds in a complete settled month come last,
+  and a past plan waits only for the other readings of its customer rank or better. Local checks
+  continue during cooldowns and full queues. `refresh_market_directory` fetches one list
   per source, keeping its lease if requesters leave.
 - Dispatch publishes pending weather first, then expires claim batches. Unarmed calls refund the
   original month; armed calls keep charges. Point feeds consume each outcome once; quiet passes open
