@@ -258,8 +258,9 @@ def test_a_spent_minute_costs_only_its_own_rest_however_often_it_comes(
         pytest.param(allowance(1, 40, limit="6;w=60"), None, id="small-limit-enough-left"),
         pytest.param(allowance(0, 40, limit="6;w=60"), 41, id="small-limit-spent"),
         pytest.param(allowance(0, 0), 1, id="window-ends-now"),
-        pytest.param(allowance(0, 40_000), None, id="milliseconds"),
+        pytest.param(allowance(0, 61), None, id="longer-than-the-window"),
         pytest.param(allowance(-1, 40), None, id="unreadable"),
+        pytest.param(allowance(0, 40, limit="60"), None, id="no-window"),
         pytest.param({"RateLimit-Remaining": "0"}, None, id="incomplete"),
     ],
 )

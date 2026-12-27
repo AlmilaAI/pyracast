@@ -37,9 +37,9 @@ MAX_SCHEDULE_ORGANIZATIONS = 10_000
 TIMEZONE = ZoneInfo("Europe/Istanbul")
 FIRST_KGUP_ENDPOINT = "dpp-first-version"
 ALLOWANCE_LOG_SECONDS = 10 * 60
-# Of the calls the source allows in one window, those left to work that cannot wait for the next.
+# The last calls of a window belong to live work: ten, or a sixth of a small limit.
 LIVE_CALLS = 10
-LONGEST_WINDOW_SECONDS = 60 * 60
+LIVE_SHARE = 6
 # A month has at most 744 hours.
 WHOLE_PERIOD_ROWS = 1000
 SIZE_REFUSALS = (
@@ -379,20 +379,21 @@ class CallAllowance:
 
     @property
     def nearly_spent(self) -> bool:
-        return self.remaining < max(1, min(LIVE_CALLS, self.limit // 6))
+        return self.remaining < max(1, min(LIVE_CALLS, self.limit // LIVE_SHARE))
 
 
 def stated_allowance(headers: httpx.Headers) -> CallAllowance | None:
     # The source writes the limit with its window in seconds: "60;w=60".
-    limit, remaining, reset = (
-        headers.get(f"ratelimit-{name}", "").partition(";")[0].strip()
-        for name in ("limit", "remaining", "reset")
+    stated = re.fullmatch(
+        r"(\d{1,9});w=(\d{1,9}) (\d{1,9}) (\d{1,9})",
+        " ".join(headers.get(f"ratelimit-{name}", "") for name in ("limit", "remaining", "reset")),
+        re.ASCII,
     )
-    if not all(re.fullmatch(r"[0-9]{1,9}", value) for value in (limit, remaining, reset)):
+    if stated is None:
         return None
-    allowance = CallAllowance(int(limit), int(remaining), int(reset))
-    # Anything longer is a date or another unit, and would hold the account for nothing.
-    return allowance if allowance.resets_in_seconds <= LONGEST_WINDOW_SECONDS else None
+    limit, window, remaining, reset = map(int, stated.groups())
+    # A longer wait than the window is a date or another unit.
+    return CallAllowance(limit, remaining, reset) if reset <= window else None
 
 
 @dataclass(frozen=True)

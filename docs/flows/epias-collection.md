@@ -16,15 +16,12 @@
   held meter's readings; forecasts keep learning from those stored until the code is removed. Only
   that meter retains omitted settlement IDs. Manual reviews check both directories; ambiguous reconnects
   (including holds) need operator choice and confirmation.
-- PostgreSQL locks connections at read committed; knowledge advances per connection.
 
 ## The shared market account
 - One account serializes workspace requests. A refusal or outage pauses all at the answer
   (`refusal_pause` in `src/pyracast/metering/market_admission.py`); revocation keeps pauses.
-- **Allowance:** EPİAŞ documents no limit for data, but each answer states one in its `RateLimit-*`
-  headers: 60 calls in a clock minute, counted by our server's address (read on 27 December 2026).
-  When fewer than ten are left, past readings and plans wait for the next minute and live work goes
-  on (`pause_history`). `market_allowance` log lines show what the source states now.
+- Answers state their allowance (`RateLimit-*`): 60 calls a service in a clock minute, by server
+  address (27 December 2026). Under ten left, history waits for the next (`pause_history`).
 - **Refusals:** a stated absence answers the current request. Refused readings, empty lists and
   answers declaring errors are tried again within the job's window unless the response changed.
   A refused sign-in is tried again after 15 minutes, doubling to two hours.
@@ -42,8 +39,7 @@
   three charged nights without valid replies open an incident; valid incomplete replies leave gaps
   (empty means unpublished, never zero). Ordinary and older rolling checks get
   three tries; yesterday retries half-hourly to 08:55, from 02:00 if only 21:00–24:00 lacks;
-  settlement awaits schedules. A month asks for one page, then
-  smaller ones.
+  settlement awaits schedules.
 - Acquisition commits whole periods and recovers missing stamps/settlements without resending. Identical replies share an
   edition; conflicting revisions/lost hours quarantine while last admitted receipt stays
   projectable. Directory omissions/ambiguities/contradictions pause feeds until newer verified
@@ -78,8 +74,8 @@
   own identity proof and edition. The month counts only while it repeats every held day; days it
   lacks and retries are asked alone.
 - EPİAŞ names no revision, so several
-  units or pages give no KGÜP total: such a plant shows no KGÜP figure, and withheld
-  receipts allow rechecks. Retries reuse committed editions. A stored day takes a newer
+  units or pages give no KGÜP total; withheld
+  receipts allow rechecks. A stored day takes a newer
   shared edition without another request.
 - `retrieved_at` marks provider observation; `ScheduleKnowledge.available_at` gates private
   visibility/screen times; `src/pyracast/metering/official_schedule_knowledge.py` orders per-plant
