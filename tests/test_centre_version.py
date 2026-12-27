@@ -41,10 +41,14 @@ from pyracast.shared_correction.centre_version import (
     CENTRE_VERSIONS,
     OPEN_BLEND_V6,
     OPEN_BLEND_V7,
+    DayMembers,
+    DayWeather,
     WithheldError,
+    apply_day,
     centre_forecast,
     centre_net,
     centre_trees,
+    prepare_day_past,
 )
 from pyracast.shared_correction.correction_file import DamagedCorrectionFileError
 from pyracast.shared_correction.version import base_forecast
@@ -617,3 +621,24 @@ def test_optional_centre_without_a_level_issues_the_original_blend_with_stages(
     assert partial.hours == result.hours
     assert partial.stages is None
     assert partial.stages_error is error
+
+
+def test_only_the_full_record_can_supply_missing_levels() -> None:
+    inputs = invented_plant((TOMORROW,), 20)
+    empty = CentreWeather({}, {}, {})
+    members = DayMembers(tuple(Member), tuple(Member))
+    history = replace(inputs, runs=())
+    weather = DayWeather(inputs.slot_at, inputs.runs, empty, needs_a_run=False)
+    past = prepare_day_past(OPEN_BLEND_V7, BaseRecord(history), empty, TOMORROW, members)
+    full = centre_forecast(OPEN_BLEND_V7, BaseRecord(inputs), empty, TOMORROW, needs_a_run=False)
+    with patch("pyracast.shared_correction.level_fits.LevelFits.of", side_effect=AssertionError):
+        assert apply_day(past, weather, inputs.plant) == full
+    with pytest.raises(WithheldError, match="no_run_of_a_weather_centre"):
+        apply_day(past, replace(weather, needs_a_run=True), inputs.plant)
+    with pytest.raises(ValueError, match="same site and target hours"):
+        apply_day(past, weather, replace(inputs.plant, site=replace(SITE, altitude_m=1.0)))
+    short = prepare_day_past(
+        OPEN_BLEND_V7, BaseRecord(replace(history, meter=())), empty, TOMORROW, members
+    )
+    with pytest.raises(WithheldError, match="full_record_required"):
+        apply_day(short, weather, inputs.plant)
