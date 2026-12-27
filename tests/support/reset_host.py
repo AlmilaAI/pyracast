@@ -139,6 +139,7 @@ class FakeCommands:
         self.hung: str | None = None
         self.lock_held = False
         self.one_off_running = False
+        self.unit_starting = False
         # What `docker ps` lists for api one-offs: the name and the rehearsal label's value.
         self.listed_one_offs = ""
         self.locks = SimpleNamespace(LOCK_EX=2, LOCK_NB=4, flock=self.flock)
@@ -153,7 +154,11 @@ class FakeCommands:
 
     def flock(self, handle: IO[str], _operation: int) -> None:
         path = os.readlink(f"/proc/self/fd/{handle.fileno()}")
-        if self.lock_held or (self.one_off_running and path.endswith("/one-off.lock")):
+        if (
+            self.lock_held
+            or (self.one_off_running and path.endswith("/one-off.lock"))
+            or (self.unit_starting and path.endswith("/start.lock"))
+        ):
             raise BlockingIOError
         self.lock_handle = handle
 

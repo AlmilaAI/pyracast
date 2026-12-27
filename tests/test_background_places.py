@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from django.db import OperationalError
 
 from pyracast.background.deadlines import DISPATCH_RESERVATION, LEASE
 from pyracast.hosted_weather.models import WeatherFeed, WeatherPointSpend
@@ -31,7 +32,11 @@ from pyracast.openmeteo.client import RequestNotSentError
 from pyracast.orchestration import background
 from pyracast.orchestration.background import BackgroundRefill
 from pyracast.orchestration.dispatcher import _background_actors
-from tests.support.concurrency import behind_open_transaction
+from tests.support.concurrency import (
+    behind_open_transaction,
+    row_locked_elsewhere,
+    short_lock_timeout,
+)
 from tests.support.domain import NOW
 from tests.support.meter_acquisition import install_store
 from tests.support.retrospective import DAY as TARGET
@@ -85,7 +90,7 @@ def test_the_history_of_one_point_is_whole_before_the_next_begins(
             weather.deliver(message.args[0])
 
     asked = [float(request.url.params["longitude"]) for _, request in weather.requests]
-    assert len(asked) > len(plants) * SLICE_CALLS
+    assert len(asked) > len(plants) * delivery.SLICE_CALLS
     assert [longitude for longitude, _ in groupby(asked)] == [35, 36, 37]
     assert not WeatherFeed.objects.filter(entry_complete_at=None).exists()
 
@@ -453,3 +458,55 @@ def test_a_refill_that_fails_rests_until_the_next_cycle(
     assert pyracast_logs.text.count("background_refill_failed resource=weather") == 1
     assert weather.messages() == []
     assert published(weather) == waiting
+
+
+def test_a_locked_market_account_leaves_the_reading_to_the_next_cycle_without_an_error(
+    weather: WeatherScenario,
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    install_store(monkeypatch)
+    day = weather.clock.now.date() - timedelta(days=9)
+    feed = MeterCollection.objects.create(
+        eic="40W000000000001A",
+        provider_plant_id=1,
+        source_kind="realtime_generation",
+        opened_at=NOW,
+    )
+    reading = MeterRequirement.objects.create(
+        period=MeterPeriod.objects.create(collection=feed, period_start=day, period_end=day),
+        check_key="initial",
+        reason="initial",
+        background=True,
+        scheduled_for=weather.clock.now,
+        available_at=weather.clock.now,
+    )
+    account, _ = MarketAccount.objects.get_or_create(pk=1)
+
+    with row_locked_elsewhere(MarketAccount, account.pk), short_lock_timeout():
+        weather.phase("background")
+    assert weather.messages("epias") == []
+    assert (
+        f"job_claim_contended kind=background_production job_id={reading.pk} "
+        "error_type=LockNotAvailable"
+    ) in pyracast_logs.text
+
+    weather.phase("background")
+    assert [message.args[0] for message in weather.messages("epias")] == [reading.pk]
+
+
+def test_a_fault_of_the_database_in_dispatch_stays_an_error(
+    weather: WeatherScenario,
+    monkeypatch: pytest.MonkeyPatch,
+    pyracast_logs: pytest.LogCaptureFixture,
+) -> None:
+    silent_points(weather, 1)
+
+    def broken(*_: object, **__: object) -> bool:
+        raise OperationalError
+
+    monkeypatch.setattr(background, "reserve_background_candidate", broken)
+    BackgroundRefill(_background_actors(weather.actors))()
+
+    assert "background_refill_failed resource=weather" in pyracast_logs.text
+    assert weather.messages() == []

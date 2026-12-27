@@ -705,16 +705,16 @@ def test_grid_changes_stay_visible_within_their_model_and_cycle(
     assert client.get(url).status_code == 200
     with CaptureQueriesContext(connection) as initial:
         report = delivery_health(REFERENCE)
-        page = client.get(url)
+        page = client.get(url, {"status": "all"})
     for days in range(2, 6):
         earlier = run_at - timedelta(days=days)
         grid_run(earlier, fetched_at=earlier + timedelta(hours=1))
     with CaptureQueriesContext(connection) as scaled:
         assert delivery_health(REFERENCE).counts == report.counts
-        response = client.get(url)
+        response = client.get(url, {"status": "all"})
 
     changed = kind in ("changed", "height", "evening-move", "expired")
-    assert report.counts["weather_grid_cell_changed"] == int(changed)
+    assert report.counts["weather_grid_cell_changed"] == int(kind == "height")
     assert "weather_grid_cell_changed" not in report.alarms
     assert len(scaled) == len(initial)
     assert page.context["page"] == response.context["page"]
@@ -735,7 +735,12 @@ def grid_reversal(monkeypatch: pytest.MonkeyPatch) -> System:
     first = datetime(2026, 11, 30, tzinfo=UTC)
     for day, latitude in enumerate((39, 39.05, 39)):
         run = first + timedelta(days=day)
-        grid_run(run, fetched_at=run + timedelta(hours=1), cell_latitude=latitude)
+        grid_run(
+            run,
+            fetched_at=run + timedelta(hours=1),
+            cell_latitude=latitude,
+            elevation_m=1050 if latitude != 39 else 1000,
+        )
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
     return system
 
@@ -790,16 +795,15 @@ def test_a_height_only_change_names_the_event_in_turkish(monkeypatch: pytest.Mon
     [
         (
             "en",
-            "Weather grid cell or height changed",
-            "The weather service changed the grid cell or reported height for a weather series. "
+            "Weather grid height changed",
+            "The weather service reported a new height for a weather series. "
             "Open occurrences stay visible until reviewed.",
             "Scheduled in the last 24 hours",
         ),
         (
             "tr",
-            "Hava \u0131zgara hücresi veya rak\u0131m\u0131 değişti",
-            "Hava servisi bir hava serisinin \u0131zgara hücresini "
-            "veya bildirdiği rak\u0131m\u0131 değiştirdi. "
+            "Hava \u0131zgaras\u0131n\u0131n rak\u0131m\u0131 değişti",
+            "Hava servisi bir hava serisi için yeni bir rak\u0131m bildirdi. "
             "Aç\u0131k kay\u0131tlar incelenene kadar görünür kal\u0131r.",
             "Son 24 saat için planlanan",
         ),
@@ -868,7 +872,13 @@ def test_grid_checks_match_weather_stored_at_the_rounded_plant_point(
     previous = datetime(2026, 11, 30, tzinfo=UTC)
     run = previous + timedelta(days=1)
     grid_run(previous, fetched_at=previous + timedelta(hours=1), point=point)
-    grid_run(run, fetched_at=run + timedelta(hours=1), point=point, cell_latitude=39.05)
+    grid_run(
+        run,
+        fetched_at=run + timedelta(hours=1),
+        point=point,
+        cell_latitude=39.05,
+        elevation_m=1050,
+    )
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
     client, _ = verified_admin()
 
@@ -885,13 +895,11 @@ def test_every_version_of_a_weather_run_can_record_a_grid_change(
     previous = datetime(2026, 11, 30, tzinfo=UTC)
     run = previous + timedelta(days=1)
     grid_run(previous, fetched_at=previous + timedelta(hours=1))
-    grid_run(
-        run, fetched_at=run + timedelta(hours=1), cell_latitude=39 if latest_changed else 39.05
-    )
+    grid_run(run, fetched_at=run + timedelta(hours=1), elevation_m=1000 if latest_changed else 1050)
     grid_run(
         run,
         fetched_at=run + timedelta(hours=2),
-        cell_latitude=39.05 if latest_changed else 39,
+        elevation_m=1050 if latest_changed else 1000,
         version=2,
     )
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE)

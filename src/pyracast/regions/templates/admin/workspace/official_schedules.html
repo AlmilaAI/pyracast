@@ -19,7 +19,7 @@
         <h3>{% translate "Market unit" %}</h3>
         <p>{% if collection.status == "stopped" %}{% translate "The market unit could not be verified." %}{% else %}{% translate "The market unit needs review." %}{% endif %}</p>
         <a class="text-link" href="{{ advanced_url }}#catalog-title">{% translate "Review mapping" %}</a>
-      {% elif collection.status == "disconnected" %}
+      {% elif needs_connection %}
         <h3>{% translate "EPİAŞ connection" %}</h3>
         <p>{% translate "No active EPİAŞ connection." %}</p>
         <a class="text-link" href="{% url 'admin:workspace_plant' region.pk %}#epias-title">{% translate "Open EPİAŞ settings" %}</a>

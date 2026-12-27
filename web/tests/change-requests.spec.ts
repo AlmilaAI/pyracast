@@ -806,7 +806,7 @@ test.describe("mobile admin review in UTC", () => {
         });
         await page.goto("/app/");
         const inbox = page.getByRole("button", {
-            name: "Inbox 1",
+            name: "Change requests 1",
             exact: true,
         });
         await expect(inbox).toHaveAccessibleDescription("1 to review");
@@ -863,7 +863,7 @@ test.describe("mobile admin review in UTC", () => {
         ).toBeLessThanOrEqual(320);
         await detail.getByRole("button", { name: "Approve" }).click();
         await expect(
-            page.getByRole("button", { name: "Inbox", exact: true }),
+            page.getByRole("button", { name: "Change requests", exact: true }),
         ).toBeVisible();
         await expect(page.getByText("Approved", { exact: true })).toBeVisible();
         await expect(page.locator(".inbox-card")).toHaveCount(0);
@@ -1325,7 +1325,7 @@ test("Turkish member can withdraw and an opened outcome is marked read at 320px"
     });
     await page.goto("/app/");
     const inbox = page.getByRole("button", {
-        name: "Gelen kutusu 1",
+        name: "Değişiklik talepleri 1",
         exact: true,
     });
     await expect(inbox).toHaveAccessibleDescription("1 okunmamış");
@@ -1369,7 +1369,7 @@ test("Turkish member can withdraw and an opened outcome is marked read at 320px"
         .getByRole("button", { name: "İncele", exact: true })
         .click();
     await expect(
-        page.getByRole("button", { name: "Gelen kutusu", exact: true }),
+        page.getByRole("button", { name: "Değişiklik talepleri", exact: true }),
     ).toBeVisible();
     expect(seen).toBe(1);
 });
@@ -1430,14 +1430,17 @@ test("opening one's own decided request marks it read once", async ({
         return 200;
     });
     await page.goto("/app/");
-    const inbox = page.getByRole("button", { name: "Inbox 1", exact: true });
+    const inbox = page.getByRole("button", {
+        name: "Change requests 1",
+        exact: true,
+    });
     await expect(inbox).toHaveAccessibleDescription("1 unread");
     await inbox.click();
     const card = page.locator(".inbox-card").filter({ hasText: "Rejected" });
     await card.getByRole("button", { name: "Review" }).click();
 
     await expect(
-        page.getByRole("button", { name: "Inbox", exact: true }),
+        page.getByRole("button", { name: "Change requests", exact: true }),
     ).toBeVisible();
     await expect(card.getByText("Meter reading differs")).toBeVisible();
     await expect(card.getByRole("heading", { name: "Review" })).toBeFocused();
@@ -1465,7 +1468,7 @@ test("a failed read receipt keeps the decided request readable", async ({
         card.getByRole("button", { name: "Mark as read", exact: true }),
     ).toBeVisible();
     await expect(
-        page.getByRole("button", { name: "Inbox 1", exact: true }),
+        page.getByRole("button", { name: "Change requests 1", exact: true }),
     ).toHaveAccessibleDescription("1 unread");
     expect(posts).toBe(1);
 });
@@ -1536,7 +1539,9 @@ test("inbox loads bounded pages and requires an explicit rejection reason", asyn
         return route.fulfill({ json: item() });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: "Inbox", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Change requests", exact: true })
+        .click();
     await expect(
         page.getByText("First page plant", { exact: true }),
     ).toBeVisible();
@@ -1706,7 +1711,7 @@ for (const [language, words] of [
 
 const partialWords = {
     en: {
-        inbox: "Inbox",
+        inbox: "Change requests",
         details: "Review",
         notice: "Approving this outage updates the forecasts for the days it covers.",
         immediate:
@@ -1719,7 +1724,7 @@ const partialWords = {
         reducedPanels: "Some panels out",
     },
     tr: {
-        inbox: "Gelen kutusu",
+        inbox: "Değişiklik talepleri",
         details: "İncele",
         notice: "Bu kesintiyi onaylarsanız kapsadığı günlerin tahminleri güncellenir.",
         immediate:
@@ -1868,7 +1873,7 @@ test("workspace and current role changes clear review controls and previous tena
     );
     await page.goto("/app/");
     const inbox = page.getByRole("button", {
-        name: "Inbox 1",
+        name: "Change requests 1",
         exact: true,
     });
     await expect(inbox).toHaveAccessibleDescription("1 to review");
@@ -1944,7 +1949,9 @@ for (const removal of ["decision", "concurrent"] as const) {
             });
         });
         await page.goto("/app/");
-        await page.getByRole("button", { name: "Inbox", exact: true }).click();
+        await page
+            .getByRole("button", { name: "Change requests", exact: true })
+            .click();
         await page.getByRole("button", { name: "Next", exact: true }).click();
         await expect(page.getByText("Page 2", { exact: true })).toBeVisible();
         await expect(page.getByRole("article")).toHaveCount(1);
@@ -2013,7 +2020,7 @@ test("a poll that was already reading cannot bring a decided request back to the
         });
     });
     await page.goto("/app/");
-    await page.getByRole("button", { name: /^Inbox/ }).click();
+    await page.getByRole("button", { name: /^Change requests/ }).click();
     await expect(
         page.getByRole("button", { name: "Approve", exact: true }),
     ).toBeVisible();
@@ -2037,7 +2044,7 @@ for (const { pending, unread, language, role, label, total, description } of [
         unread: 0,
         language: "en",
         role: "admin",
-        label: "Inbox",
+        label: "Change requests",
         total: 2,
         description: "2 to review",
     },
@@ -2046,7 +2053,7 @@ for (const { pending, unread, language, role, label, total, description } of [
         unread: 3,
         language: "en",
         role: "admin",
-        label: "Inbox",
+        label: "Change requests",
         total: 3,
         description: "3 unread",
     },
@@ -2055,7 +2062,7 @@ for (const { pending, unread, language, role, label, total, description } of [
         unread: 2,
         language: "en",
         role: "admin",
-        label: "Inbox",
+        label: "Change requests",
         total: 3,
         description: "2 unread, 1 to review",
     },
@@ -2064,7 +2071,7 @@ for (const { pending, unread, language, role, label, total, description } of [
         unread: 2,
         language: "tr",
         role: "admin",
-        label: "Gelen kutusu",
+        label: "Değişiklik talepleri",
         total: 3,
         description: "2 okunmamış, 1 onay bekleyen",
     },
@@ -2073,7 +2080,7 @@ for (const { pending, unread, language, role, label, total, description } of [
         unread: 1,
         language: "en",
         role: "viewer",
-        label: "Inbox",
+        label: "Change requests",
         total: 1,
         description: "1 unread",
     },
@@ -2082,7 +2089,7 @@ for (const { pending, unread, language, role, label, total, description } of [
         unread: 1,
         language: "tr",
         role: "viewer",
-        label: "Gelen kutusu",
+        label: "Değişiklik talepleri",
         total: 1,
         description: "1 okunmamış",
     },
@@ -2091,7 +2098,7 @@ for (const { pending, unread, language, role, label, total, description } of [
         unread: 0,
         language: "en",
         role: "admin",
-        label: "Inbox",
+        label: "Change requests",
         total: 0,
         description: "",
     },
@@ -2100,7 +2107,7 @@ for (const { pending, unread, language, role, label, total, description } of [
         unread: 0,
         language: "tr",
         role: "viewer",
-        label: "Gelen kutusu",
+        label: "Değişiklik talepleri",
         total: 0,
         description: "",
     },
@@ -2144,6 +2151,9 @@ for (const { pending, unread, language, role, label, total, description } of [
             .toBe(name);
         await expect.soft(inbox).toHaveAccessibleName(name);
         await expect.soft(inbox).toHaveAccessibleDescription(description);
+        expect(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(390);
         if (role === "viewer" ? total === 1 : pending === 1 && unread === 2)
             expect(await accessibilityViolations(page)).toEqual([]);
         await inbox.click();
@@ -2580,7 +2590,9 @@ test("review cards show the period, item count and outage title", async ({
         }),
     );
     await page.goto("/app/");
-    await page.getByRole("button", { name: "Inbox", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Change requests", exact: true })
+        .click();
     const cards = page.locator(".inbox-card");
     await expect(cards.nth(0)).toContainText("2 values");
     await expect(
@@ -3532,7 +3544,7 @@ test("the manual mark as read recovers a failed read receipt", async ({
     await mark.click();
     await expect(mark).toHaveCount(0);
     await expect(
-        page.getByRole("button", { name: "Inbox", exact: true }),
+        page.getByRole("button", { name: "Change requests", exact: true }),
     ).toBeVisible();
     expect(posts).toBe(2);
 });

@@ -49,7 +49,6 @@ from pyracast.metering.official_schedule_runtime import (
 )
 from pyracast.metering.official_schedule_scheduler import (
     DAY,
-    HISTORY_PER_CYCLE,
     enqueue_official_schedule_jobs,
     queue_official_schedule_backfill,
     request_official_schedule_recheck,
@@ -879,8 +878,9 @@ def test_console_checks_market_identity_and_operator_proof_before_queueing(
 
 
 def test_history_seed_batches_are_bounded_and_cover_waiting_mappings(
-    setup: tuple[System, Plant, JobProvider],
+    setup: tuple[System, Plant, JobProvider], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(official_schedule_scheduler, "HISTORY_PER_CYCLE", 24)
     system, plant, _provider = setup
     beginning = TODAY - 60 * DAY
     mappings = [
@@ -893,12 +893,10 @@ def test_history_seed_batches_are_bounded_and_cover_waiting_mappings(
         )
         for step in range(9)
     ]
-    enqueue_official_schedule_jobs(NOW)
-    assert OfficialScheduleJob.objects.count() == HISTORY_PER_CYCLE
-    assert not OfficialScheduleJob.objects.filter(mapping=mappings[-1]).exists()
-    enqueue_official_schedule_jobs(NOW)
-    assert OfficialScheduleJob.objects.filter(mapping=mappings[-1]).count() == 3
-    assert OfficialScheduleJob.objects.filter(mapping=mappings[0]).count() == 6
+    for created in (24, 48, 54):
+        enqueue_official_schedule_jobs(NOW)
+        assert OfficialScheduleJob.objects.count() == created
+    assert all(mapping.collection_jobs.count() == 6 for mapping in mappings)
 
 
 @pytest.mark.parametrize(

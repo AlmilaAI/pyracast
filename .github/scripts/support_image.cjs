@@ -2,7 +2,6 @@ const RELEASES = 20;
 
 // A run of a fork lies in this repository under any name it likes: only a release from main counts.
 const releasedFromMain = (run, repository) => run.path === '.github/workflows/release.yml'
-  && ['workflow_run', 'workflow_dispatch'].includes(run.event)
   && run.head_branch === 'main'
   && run.head_repository?.full_name === `${repository.owner}/${repository.repo}`
   && run.conclusion === 'success';

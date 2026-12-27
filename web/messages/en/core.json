@@ -232,7 +232,7 @@
         "differentSearch": "Try a different name or status.",
         "addDetails": "For most licensed plants, the plant name or EIC code is enough.",
         "members": "Members",
-        "inbox": "Inbox",
+        "inbox": "Change requests",
         "inboxCount": "{count, number}",
         "inboxUnread": "{count, number} unread",
         "inboxPending": "{count, number} to review",
@@ -255,6 +255,7 @@
         "forecastEmail": "Forecast email: {state}",
         "tomorrowTotal": "Tomorrow <strong>{energy}</strong>",
         "tomorrowProvisional": "provisional forecast",
+        "tomorrowPrevious": "previous forecast",
         "tomorrowNone": "No forecast for tomorrow.",
         "tomorrowIncomplete": "Tomorrow's forecast lacks some hours.",
         "tomorrowReading": "Loading tomorrow's forecast…",
@@ -350,7 +351,9 @@
             "eic": "EIC code",
             "workspace": "Workspace",
             "all_plants_mwh": "Total ({unit})",
-            "all_plants_provisional_mwh": "Total · provisional forecast ({unit})"
+            "all_plants_provisional_mwh": "Total · provisional forecast ({unit})",
+            "all_plants_previous_mwh": "Total · includes a previous forecast ({unit})",
+            "all_plants_provisional_previous_mwh": "Total · includes provisional and previous forecasts ({unit})"
         },
         "words": {
             "mixed": "Different statuses",
@@ -384,6 +387,8 @@
             "day_total_with_planned_full_outage": "Daily total with planned full outage ({unit})",
             "all_plants_total": "All plants total ({unit})",
             "all_plants_provisional_total": "All plants total · provisional ({unit})",
+            "all_plants_previous_total": "All plants total · includes a previous forecast ({unit})",
+            "all_plants_provisional_previous_total": "All plants total · includes provisional and previous forecasts ({unit})",
             "note": "Note"
         },
         "files": {

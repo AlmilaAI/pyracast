@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { cadence, useApiList, useRefresh } from "@/lib/api/query";
 import { takeChosenPlant } from "@/lib/chosen-plant";
+import { useOffline } from "@/lib/connection";
 import { useFormat } from "@/lib/format/use-format";
 import { useNavigate } from "@/lib/leave-guard";
 import { sectionUnavailable } from "@/lib/on-demand";
@@ -115,6 +116,8 @@ export function Portfolio() {
     );
     const rows = sites.data?.results ?? [];
     const tomorrow = useTomorrow(tenant.id, rows, sites.updatedAt);
+    // Read here, so the file renders only with its figures: a press after midnight saves their day.
+    const offline = useOffline();
     const offerCreate = canManage && !creating && !savedDraft && !!sites.data;
     const openRef = useRef(true);
     useEffect(() => {
@@ -306,6 +309,7 @@ export function Portfolio() {
                         tenant={tenant}
                         sites={rows}
                         tomorrow={tomorrow}
+                        stalled={offline || Boolean(sites.error)}
                     />
                     <p className="fine" role="status">
                         {narrowed &&

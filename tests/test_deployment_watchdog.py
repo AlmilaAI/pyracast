@@ -113,6 +113,7 @@ class Host:
         self.reboot_required = root / "reboot-required"
         self.free = {"/": 50, "/var/lib/pyracast": 50}
         self.unit = "active"
+        self.retries = 0
         self.snapshots = [HEALTHY]
         self.one_offs: dict[str, str] = {}
         self.delivery: int | BaseException = 0
@@ -161,6 +162,8 @@ class Host:
             return answered(command, self.liveness[command[command.index("-T") + 1]])
         if "transmitting_mail" in command:
             return answered(command, self.transmitting)
+        if command[:3] == ["systemctl", "show", "--property=NRestarts"]:
+            return subprocess.CompletedProcess(command, 0, f"{self.retries}\n", "")
         if command[0] == "systemctl":
             state = self.content_timer if "pyracast-content.timer" in command else self.unit
             code = 0 if state == "active" else 3
@@ -1495,7 +1498,7 @@ def test_a_block_that_ends_while_it_is_checked_is_not_reported(
 
 
 @pytest.mark.parametrize(
-    ("unit", "reported"), [("inactive", True), ("failed", True), ("activating", False)]
+    ("unit", "reported"), [("inactive", True), ("failed", True), ("deactivating", False)]
 )
 def test_inactive_application_unit_is_reported_without_recovery(
     watched: Host, unit: str, reported: bool
@@ -1517,11 +1520,28 @@ def test_inactive_application_unit_is_reported_without_recovery(
     assert watched.heartbeat() == {"state": "unit_failed", "unit_state": unit}
 
 
-@pytest.mark.parametrize("meanwhile", ["release_running", "release_blocked", "unit_started"])
-def test_a_stopped_unit_is_not_reported_while_a_release_holds_or_changes_it(
-    watched: Host, meanwhile: str
+@pytest.mark.parametrize(("retries", "reported"), [(3, False), (4, True), (90, True)])
+def test_a_start_that_keeps_failing_is_reported_until_it_works(
+    watched: Host, retries: int, reported: bool
 ) -> None:
-    watched.unit = "inactive"
+    watched.unit = "activating"
+    watched.retries = retries
+
+    assert watchdog.main() == 0
+    assert watched.details("pyracast_runtime_unhealthy") == (
+        [{"unit_state": "activating", "retries": retries}] if reported else []
+    )
+    assert watched.heals() == []
+    assert watched.heartbeat() == {"state": "unit_failed", "unit_state": "activating"}
+
+
+@pytest.mark.parametrize("unit", ["inactive", "activating"])
+@pytest.mark.parametrize("meanwhile", ["release_running", "release_blocked", "unit_started"])
+def test_a_unit_that_is_down_is_not_reported_while_a_release_holds_or_changes_it(
+    watched: Host, meanwhile: str, unit: str
+) -> None:
+    watched.unit = unit
+    watched.retries = 9
     if meanwhile == "release_running":
         watched.lock_free = False
     elif meanwhile == "release_blocked":
@@ -1531,7 +1551,7 @@ def test_a_stopped_unit_is_not_reported_while_a_release_holds_or_changes_it(
 
     assert watchdog.main() == 0
     assert "pyracast_runtime_unhealthy" not in watched.names()
-    assert watched.heartbeat() == {"state": "unit_failed", "unit_state": "inactive"}
+    assert watched.heartbeat() == {"state": "unit_failed", "unit_state": unit}
 
 
 @pytest.mark.parametrize(("age", "runs"), [(60, False), (watchdog.DELIVERY_INTERVAL_SECONDS, True)])

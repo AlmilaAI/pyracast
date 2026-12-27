@@ -1017,7 +1017,7 @@ test("forecast state follows the displayed figure, date and plant units", async 
     await expect(group(page)).toHaveCount(0);
 });
 
-test("tomorrow's hours come before the questions about past stops and losses", async ({
+test("ongoing loss questions, stop notice and zero-price line stand above the chart", async ({
     page,
 }) => {
     const data = await site(page);
@@ -1057,11 +1057,11 @@ test("tomorrow's hours come before the questions about past stops and losses", a
     const shown = await tops([
         page.getByText("Tomorrow, Tuesday 15 December"),
         page.locator(".day-total"),
+        group(page),
+        stop,
         zeroPrice,
         page.getByRole("img", { name: "Hourly production (MWh)" }),
         page.getByRole("table", { name: "Hourly values" }),
-        stop,
-        group(page),
     ]);
     expect(shown).toEqual(shown.toSorted((a, b) => a - b));
 
@@ -1070,8 +1070,9 @@ test("tomorrow's hours come before the questions about past stops and losses", a
     await expect(group(page)).toBeVisible();
     const missing = await tops([
         page.getByText("No forecast for this day."),
-        stop,
         group(page),
+        stop,
+        zeroPrice,
     ]);
     expect(missing).toEqual(missing.toSorted((a, b) => a - b));
 });
@@ -1093,9 +1094,10 @@ test("the forecast stays visible while the open record loads or is refused", asy
     await expect(group(page)).toBeVisible();
     expect(await stat.boundingBox()).toEqual(position);
     const top = (await group(page).boundingBox())!.y;
-    expect(top).toBeGreaterThan(
+    expect(top).toBeGreaterThan(position!.y);
+    expect(top).toBeLessThan(
         (await page
-            .getByRole("table", { name: "Hourly values" })
+            .getByRole("img", { name: "Hourly production (MWh)" })
             .boundingBox())!.y,
     );
     for (const status of [500, 403]) {
@@ -3434,3 +3436,19 @@ for (const resting of [false, true])
         });
         expect(line).toBe(1);
     });
+
+test("a loss with nothing to answer is plain lines above the chart, not a card", async ({
+    page,
+}) => {
+    const data = await site(page, "viewer");
+    data.pending = true;
+    await page.goto(forecast);
+    const loss = group(page);
+    const left = async (part: Locator) => (await part.boundingBox())!.x;
+    const state = loss.getByText(/^Panel capacity in service is recorded as/);
+    await expect(state).toBeVisible();
+    // A card would indent its text from the heading.
+    expect(await left(state)).toBe(
+        await left(loss.getByRole("heading").first()),
+    );
+});

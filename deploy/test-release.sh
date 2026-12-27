@@ -554,6 +554,20 @@ no_prerelease_files() {
   fi
 }
 
+# Under the path that created the containers: the link's path would change the gateway's mounts and replace it.
+only_waited_for_health() {
+  [[ $(grep -c ' up ' /calls) == 1 ]]
+  grep -q " -f $new_release/deploy/compose.yaml up -d --wait --wait-timeout 180$" /calls
+}
+
+# The live release goes on writing after /rows-after was taken; it loses none of those rows.
+rows_added_only() { cmp -n "$(stat -c %s /rows-after)" /rows-after /database.rows; }
+
+# A maintenance neither stops nor replaces a container before a start under way has ended.
+start_ended_first() {
+  [[ "$(grep -n '^previous start ended$' /calls | cut -d: -f1)" -lt "$(grep -nE ' (stop -t|up) ' /calls | head -n 1 | cut -d: -f1)" ]]
+}
+
 maintenance_ended() {
   no_prerelease_files
   [[ ! -e /var/lib/pyracast/reset/session.json ]]
@@ -704,8 +718,8 @@ forward_after_reboot() {
   RELEASE_AUTOMATIC=1 PYRACAST_RELEASE_RUN=$revision-78-1 PYRACAST_RELEASE_TRY=1 next_run 3
   [[ "$result" == 0 ]]
   grep -Fxq "$already_live" /result
-  absent "$new_release/deploy/compose.yaml up"
-  cmp /rows-after /database.rows
+  only_waited_for_health
+  rows_added_only
 }
 # The serving release beside which a release is light: host.json's secrets, the same support folders,
 # and support containers that carry the hashes of its configuration. Most modes break one condition.
@@ -778,7 +792,7 @@ PY
   rm -f /broker-image /recovering /recovery-stops /recovery-run /var/lib/pyracast/release-recovery.json
   rm -f /var/lib/pyracast/broker-opened.json /var/lib/pyracast/release-run
   rm -f /candidate-ups /database.rows.* /postgres-stopped /installer-pid /promotion-killed /units-failed
-  rm -f /final-start-failed /rows-before /rows-after /held-before /run-before
+  rm -f /final-start-failed /rows-before /rows-after /held-before /run-before /starting
   seeded_rows >/database.rows
   unset PYRACAST_RELEASE_RUN PYRACAST_RELEASE_TRY RELEASE_AUTOMATIC
   # Modes that model a try of the Release job; the others run the installer as by hand.
@@ -909,6 +923,17 @@ PY
   held_files >/held-before
   run_entries >/run-before
   : >/calls
+  # The previous release's start passed its look for a marker and is still under way.
+  case $MODE in
+    light|migration)
+      flock /var/lib/pyracast/start.lock bash -c '
+        touch /starting
+        until [[ -e /var/lib/pyracast/release-blocked ]]; do sleep 0.05; done
+        sleep 0.5
+        echo "previous start ended" >>/calls' &
+      until [[ -e /starting ]]; do sleep 0.05; done
+      ;;
+  esac
   if run_release >/result 2>&1; then
     result=0
   else
@@ -951,6 +976,7 @@ PY
       ;;
     light)
       [[ "$result" == 0 ]]
+      start_ended_first
       grep -Fxq "$LIGHT" /result
       [[ "$(readlink /opt/pyracast/current)" == "$new_release" && ! -e /var/lib/pyracast/release-blocked ]]
       [[ ! -e "$RELEASE_SECRETS/migration.env" && ! -e /migration.json ]]
@@ -1058,7 +1084,7 @@ PY
       PYRACAST_RELEASE_TRY=2 next_run 2
       [[ "$result" == 0 ]]
       grep -Fxq "$already_live" /result
-      absent ' up '
+      only_waited_for_health
       continue
       ;;
     light-retry)
@@ -1195,7 +1221,7 @@ PY
       grep -Fxq 'systemctl start pyracast.service' /calls
       if cmp -s /database.rows /database.rows.fixture-prerelease-1.dump; then exit 1; fi
       rows_kept
-      if [[ $MODE == killed-promoted ]]; then cmp /rows-after /database.rows; fi
+      if [[ $MODE == killed-promoted ]]; then rows_added_only; fi
       no_rewind
       continue
       ;;
@@ -1243,7 +1269,7 @@ PY
       grep -Fxq 'systemctl enable --now pyracast-backup.timer pyracast-content.timer pyracast-rehearsal.timer pyracast-release-recovery.timer pyracast-watchdog.timer' /calls
       [[ "$(grep -n '^systemctl reset-failed pyracast.service$' /calls | cut -d: -f1)" -lt "$(grep -n '^systemctl start pyracast.service$' /calls | cut -d: -f1)" ]]
       grep -q '^curl .*https://example.com:8443/health/ready/' /calls
-      absent ' up '
+      only_waited_for_health
       continue
       ;;
     killed-recovery-cleanup)
@@ -1444,7 +1470,7 @@ PY
         [[ "$result" == 0 ]]
         grep -Fxq "$already_live" /result
         grep -Fxq 'systemctl start pyracast.service' /calls
-        absent ' up '
+        only_waited_for_health
         [[ "$(readlink /opt/pyracast/current)" == "$new_release" ]]
         cmp /live-release.env "$new_release/deploy/release.env"
         [[ ! -e /var/lib/pyracast/release-blocked ]]
@@ -1551,7 +1577,11 @@ PY
           resume-unready) [[ "$result" == 42 ]] ;;
           stop-failed) [[ "$result" == 47 ]] ;;
           switch) [[ "$result" == 59 ]] ;;
-          migration|maintenance-migration|maintenance-replaced|maintenance-prepared|retry-migration|retry-held) [[ "$result" == 43 ]] ;;
+          migration)
+            [[ "$result" == 43 ]]
+            start_ended_first
+            ;;
+          maintenance-migration|maintenance-replaced|maintenance-prepared|retry-migration|retry-held) [[ "$result" == 43 ]] ;;
           health) [[ "$result" == 44 ]] ;;
           tls) [[ "$result" == 60 ]] ;;
           response) [[ "$result" == 1 ]] ;;

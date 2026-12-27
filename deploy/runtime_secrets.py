@@ -24,7 +24,7 @@ from deploy.operations_log import report
 
 # Each release reads its own copy, so writing a new release's secrets never changes a running one.
 SECRETS = Path("/run/pyracast/releases")
-# pyracast.service gives its whole start 300 s and Compose's wait 180 s of them.
+# pyracast.service gives its whole start 300 s; PostgreSQL may take 180 s of them to turn healthy.
 RETRY_SECONDS = 60
 METADATA_TIMEOUT_SECONDS = 10
 SECRET_TIMEOUT_SECONDS = 15

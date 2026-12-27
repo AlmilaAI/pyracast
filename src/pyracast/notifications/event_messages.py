@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import partial
@@ -307,17 +307,17 @@ def missing_forecast_step(plant: Plant, day: date, now: datetime) -> Step | None
     return replace(steps[0], text=text) if only_short else steps[0]
 
 
-def _approved(region: Region, plant: Plant) -> tuple[StrPromise | str, tuple[Step, ...]]:
+SWITCHED_ON = _("The forecast email is switched on for the person who added the plant.")
+
+
+def _after_approval(region: Region, plant: Plant) -> tuple[StrPromise | str, tuple[Step, ...]]:
+    """What the approval of a plant tells, and what its reader has to do, if anything."""
     schedule = ReminderSchedule.objects.filter(region=region, enabled=True).first()
     steps = _forecast_steps(region, plant_forecast_reasons(plant))
     if schedule is None or not effective_recipients(schedule):
         return "", (*steps, _step(region, CHOOSE_RECIPIENTS))
-    return (
-        _("The forecast email is switched on for the person who added the plant.")
-        if schedule.configured_by_id is None and is_first_approval(region)
-        else "",
-        steps or (_open_plant(region, _("There is nothing for you to do.")),),
-    )
+    switched_on = schedule.configured_by_id is None and is_first_approval(region)
+    return (SWITCHED_ON if switched_on else ""), steps
 
 
 def _review(mail: OutboundMail) -> EventMessage | None:
@@ -335,7 +335,8 @@ def _review(mail: OutboundMail) -> EventMessage | None:
         return None
     match status:
         case RegionStatus.APPROVED:
-            sentence, steps = _approved(region, cast(Plant, mail.plant))
+            sentence, steps = _after_approval(region, cast(Plant, mail.plant))
+            steps = steps or (_open_plant(region, _("There is nothing for you to do.")),)
         case RegionStatus.REJECTED:
             sentence, steps = "", (_step(region, CORRECT_DETAILS),)
         case _:
@@ -351,6 +352,36 @@ def _review(mail: OutboundMail) -> EventMessage | None:
             *_plant_details(region),
             *(((str(_("Reason")), reason),) if reason else ()),
         ),
+    )
+
+
+def _approvals(mails: Sequence[OutboundMail]) -> EventMessage:
+    """Plants approved one after another; each mail was found to stand by itself."""
+    workspaces: dict[int, str] = {}
+    plants: dict[int, list[str]] = {}
+    sentences: list[StrPromise | str] = []
+    steps: list[Step] = []
+    for mail in mails:
+        plant = cast(Plant, mail.plant)
+        region = plant.region
+        sentence, asked = _after_approval(region, plant)
+        workspaces[region.tenant_id] = region.tenant.name
+        plants.setdefault(region.tenant_id, []).append(plant.name)
+        sentences.append(sentence)
+        steps.extend(replace(step, text=f"{plant.name}: {step.text}") for step in asked)
+    if all(sentences):
+        sentence = _("The forecast email is switched on for the person who added each plant.")
+    else:
+        sentence = "" if steps else _("There is nothing for you to do.")
+    tenant_id = cast(int, mails[0].tenant_id)
+    if not steps:
+        steps.append(Step("", _("Open workspace"), workspace_url(tenant_id)))
+    return EventMessage(
+        tenant_id,
+        _("%(count)s plants are approved") % {"count": len(mails)},
+        sentence,
+        tuple(steps),
+        tuple((workspaces[pk], ", ".join(names)) for pk, names in plants.items()),
     )
 
 
@@ -594,20 +625,30 @@ def compose_event_mail(mail: OutboundMail) -> EmailMultiAlternatives | OutboundM
             return OutboundMailError.SUBJECT_UNAVAILABLE
         if not _eligible_recipient(message.tenant_id, mail):
             return OutboundMailError.RECIPIENT_UNAVAILABLE
-        context = {
-            "title": message.subject,
-            "sentence": message.sentence,
-            "details": message.details,
-            "steps": message.steps,
-        }
-        email = EmailMultiAlternatives(
-            " ".join(message.subject.split()),
-            render_to_string("notifications/workspace_event.txt", context).strip(),
-            settings.DEFAULT_FROM_EMAIL,
-            [recipient],
-            headers={"X-Pyracast-Mail": mail.kind},
-        )
-        email.attach_alternative(
-            render_to_string("notifications/workspace_event.html", context), "text/html"
-        )
+        return _render(message, recipient, mail.kind)
+
+
+def compose_approvals_mail(mails: Sequence[OutboundMail]) -> EmailMultiAlternatives:
+    """One mail for the approvals of one person; the caller has composed each of them alone."""
+    with translation.override(mails[0].language):
+        return _render(_approvals(mails), mails[0].recipient, mails[0].kind)
+
+
+def _render(message: EventMessage, recipient: str, kind: str) -> EmailMultiAlternatives:
+    context = {
+        "title": message.subject,
+        "sentence": message.sentence,
+        "details": message.details,
+        "steps": message.steps,
+    }
+    email = EmailMultiAlternatives(
+        " ".join(message.subject.split()),
+        render_to_string("notifications/workspace_event.txt", context).strip(),
+        settings.DEFAULT_FROM_EMAIL,
+        [recipient],
+        headers={"X-Pyracast-Mail": kind},
+    )
+    email.attach_alternative(
+        render_to_string("notifications/workspace_event.html", context), "text/html"
+    )
     return email

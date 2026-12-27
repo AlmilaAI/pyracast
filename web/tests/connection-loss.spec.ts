@@ -421,7 +421,9 @@ test("a first inbox read that failed offers Retry, which reads it again", async 
     await signIn(page);
     await failFirstRead(page, "**/change-requests/?*");
     await page.goto("/app/");
-    await page.getByRole("button", { name: "Inbox", exact: true }).click();
+    await page
+        .getByRole("button", { name: "Change requests", exact: true })
+        .click();
     await retryFailedRead(page);
     await expect(page.getByText("No change requests.")).toBeVisible();
 });

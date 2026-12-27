@@ -84,6 +84,7 @@ chmod 700 /run/pyracast
 session=$(mktemp -d /run/pyracast/release.XXXXXX)
 previous=
 if [[ -L /opt/pyracast/current ]]; then previous=$(readlink -f /opt/pyracast/current); fi
+compose=(docker compose --env-file "$release/deploy/release.env" -f "$release/deploy/compose.yaml")
 old=(docker compose --env-file /opt/pyracast/current/deploy/release.env -f /opt/pyracast/current/deploy/compose.yaml)
 maintenance_started=0
 resumable=0
@@ -112,7 +113,9 @@ begin_maintenance() {
       >/var/lib/pyracast/release-blocked.next || return 1
     mv -T /var/lib/pyracast/release-blocked.next /var/lib/pyracast/release-blocked || return 1
   fi
-  sync -f /var/lib/pyracast/release-blocked && sync -f /var/lib/pyracast
+  # A start of the unit that met no marker ends first, within its 300 s; every later one meets the marker.
+  sync -f /var/lib/pyracast/release-blocked && sync -f /var/lib/pyracast \
+    && flock --timeout 330 /var/lib/pyracast/start.lock true
 }
 read_site_address() {
   site_address=$(sed -n 's/^SITE_ADDRESS=//p' "$release/deploy/release.env")
@@ -371,6 +374,8 @@ if [[ $previous == "$release" ]]; then
       failed='the unit install'
     elif ! { systemctl reset-failed pyracast.service && systemctl start pyracast.service; }; then
       failed='the service start'
+    elif ! "${compose[@]}" up -d --wait --wait-timeout 180; then
+      failed='the wait for healthy containers'
     elif ! ready; then
       failed='the readiness probe'
     fi
@@ -410,7 +415,6 @@ DOCKER_CONFIG="$session/docker"
 mkdir "$DOCKER_CONFIG"
 printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "https://$registry"
 unset token
-compose=(docker compose --env-file "$release/deploy/release.env" -f "$release/deploy/compose.yaml")
 "${compose[@]}" --profile release config --quiet
 reason=$(full_release_reason)
 if [[ -z $reason ]]; then

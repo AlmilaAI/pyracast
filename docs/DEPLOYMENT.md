@@ -46,7 +46,9 @@ redirects off (ACME HTTP-01 needs port 80), and the managed transform Remove vis
 Cloudflare appends); add no Worker, proxy or cache rule for sign-in, API or console answers
 ([edge-gateway-and-tls](flows/edge-gateway-and-tls.md)). The startup script runs at every boot; after an apply
 that changes its input, run `sudo google_metadata_script_runner startup` over IAP SSH. An apply that changes
-the machine restarts the VM. Releases never apply Terraform: apply a change under `infra/terraform/` yourself.
+the machine restarts the VM. After a change of machine, memory limit or start order, watch one cold start: a
+road back never walked does not count. Releases never apply Terraform: apply a change under
+`infra/terraform/` yourself.
 
 ### 2. Add secrets
 
@@ -83,9 +85,9 @@ grant. Store a client's id and secret together or neither: one alone stops the a
 In GitHub, create the environment `production` limited to `main`, protect `main` by the
 [landing rule](flows/developer-quality-gate.md#landing-a-pull-request), add the values of
 `terraform -chdir=infra/terraform output -json github_environment_variables` as environment variables, and
-`GCP_DEPLOY_ENABLED=true` as a **repository** variable (the authorization job runs outside the environment).
-Run **Actions → CI → Run workflow → main**: its Release installs, as after every later CI run on
-`main`. The installer runs in the transient unit `pyracast-release-<sha>-<run>-<attempt>-<try>.service`, so a
+`GCP_DEPLOY_ENABLED=true` as a **repository** variable (a job's condition cannot read the environment's).
+Run **Actions → CI → Run workflow → main** and, once it passed, **Actions → Release → Run workflow → main**;
+later landings on `main` install themselves. The installer runs in the transient unit `pyracast-release-<sha>-<run>-<attempt>-<try>.service`, so a
 cancelled job does not stop it: follow it with `journalctl -u`. Verify mail first: the first sign-in mails a code. Run
 `pyracast bootstrap_admin --email ADDRESS`, sign in and add a passkey on the console's Passkeys page
 ([platform-admin-access](flows/platform-admin-access.md)). If it is lost,
@@ -106,12 +108,10 @@ and release the file as a runtime change.
   directed under "A release that fails during maintenance".
 - Releases, hourly backups, watchdog restarts, database resets, release recovery and stopping
   `pyracast.service` share `/var/lib/pyracast/release.lock`.
-- `needrestart` skips Pyracast jobs, which load updated libraries on their next start.
 - The application containers are `dispatcher`, `worker`, `background`, `notifications`, `api` and `web`;
   stop them by hand in that order and leave `postgres`, `rabbitmq`, `gateway` and `maintenance` running.
-- To redeploy `main`, run **Actions → CI → Run workflow → main**, which rebuilds its images. If a landing
-  replaces that run while it waits, follow the newer commit's run. If the Release reports "Superseded" or
-  "Nothing to release", run **Actions → Release → Run workflow → main**. On exit 3,
+- To redeploy `main`, run **Actions → Release → Run workflow → main**. If it finds no run or no images, run
+  **Actions → CI → Run workflow → main** first. On exit 3,
   follow "A release that fails during maintenance"; dispatch only as its branch says.
 - Never use `migrate --fake` or automatic reverse migrations; never delete or prune a data volume.
 - Rollback is a reviewed revert on `main` whose code fits the current schema; an image tag cannot undo a
@@ -165,7 +165,7 @@ initialize a new data directory.
 | `pyracast_watchdog_step_failed` | One watchdog check (`step`) timed out or raised | The run's other lines | Run that check by hand |
 | `pyracast_host_capacity` | A disk or memory is below its floor (`deploy/watchdog.py`) | `df -h / /var/lib/pyracast`, `free -m` | Free or grow the disk; find what holds memory |
 | `pyracast_reboot_required` | The host has needed a reboot for over seven days | `cat /var/run/reboot-required.pkgs`, `uname -r` | `sudo systemctl stop pyracast`, then `sudo reboot` |
-| `pyracast_runtime_unhealthy` | `heal` names why `services` stay unhealthy: `failed`, `cap_reached` (three heals an hour), `not_restarted` (`reason`; `mail_transmitting`: mail in flight too long); or `pyracast.service` is down outside a release or stop | `compose ps`, `compose logs --tail 100 SERVICE`, `systemctl status pyracast.service`; stuck actor: `docker inspect --format '{{json .State.Health.Log}}' CONTAINER`; mail: `pyracast transmitting_mail` | Fix the cause; `systemctl restart pyracast`. `mail_transmitting`: wait while relay logs progress; if stalled or `uncertain` is acceptable, `[ ! -e /var/lib/pyracast/release-blocked ] && systemctl is-active pyracast && flock -n /var/lib/pyracast/release.lock compose restart notifications` |
+| `pyracast_runtime_unhealthy` | `heal` names why `services` stay unhealthy: `failed`, `cap_reached` (three heals an hour), `not_restarted` (`reason`; `mail_transmitting`: mail in flight too long); or `pyracast.service` is down outside a release or stop (`retries`: its start keeps failing) | `compose ps`, `compose logs --tail 100 SERVICE`, `systemctl status pyracast.service`; stuck actor: `docker inspect --format '{{json .State.Health.Log}}' CONTAINER`; mail: `pyracast transmitting_mail` | Fix the cause; `systemctl restart pyracast`. `mail_transmitting`: wait while relay logs progress; if stalled or `uncertain` is acceptable, `[ ! -e /var/lib/pyracast/release-blocked ] && systemctl is-active pyracast && flock -n /var/lib/pyracast/release.lock compose restart notifications` |
 | `pyracast_runtime_restarted` | `services` recovered from `states` after a heal; three such runs within an hour alert, a test line never counts | `docker inspect --format '{{.State.ExitCode}} {{.State.OOMKilled}} {{.State.FinishedAt}}' CONTAINER`; memory: `free -m`; a preceding release | Fix what the exit names; revert a release causing it |
 | `pyracast_delivery_unhealthy` | Checks failed for 20 minutes, named in `checks`; `alarms`, `dispatch_phases`, `broker_unreachable`, `missing_queues` and `unconsumed_queues` say where, `outcome: unreadable` that no report named a cause | The console's operations page, `pyracast check_delivery_health` | Follow the console's advice beside each alarm |
 | `pyracast_steps_waiting_for_platform_admin` | Plants wait for a step only the platform administrator can take | The console's overview and plant list | Follow each plant's link |

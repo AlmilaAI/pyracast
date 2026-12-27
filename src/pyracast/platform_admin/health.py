@@ -260,9 +260,9 @@ PRESENTATION: Mapping[str, Presentation] = {
         recent=False,
     ),
     "weather_grid_cell_changed": Presentation(
-        gettext_lazy("Weather grid cell or height changed"),
+        gettext_lazy("Weather grid height changed"),
         gettext_lazy(
-            "The weather service changed the grid cell or reported height for a weather series. "
+            "The weather service reported a new height for a weather series. "
             "Open occurrences stay visible until reviewed."
         ),
         gettext_lazy("Review grid changes"),

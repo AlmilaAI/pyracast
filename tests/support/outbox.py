@@ -32,3 +32,10 @@ def after_the_lease(now: datetime | None = None) -> datetime:
     from pyracast.notifications.outbox import LEASE_DURATION
 
     return (now or timezone.now()) + LEASE_DURATION + timedelta(seconds=1)
+
+
+def after_the_quiet(now: datetime | None = None) -> datetime:
+    """When an approval mail that waited for further approvals may leave."""
+    from pyracast.accounts.event_mail import APPROVAL_QUIET
+
+    return (now or timezone.now()) + APPROVAL_QUIET
