@@ -171,7 +171,7 @@
     {% else %}
       <p class="empty">{% translate "No documentary evidence recorded yet." %}</p>
     {% endif %}
-    {% if not approves_here %}<details class="disclosure"{% if regime_evidence_form.errors %} open{% endif %}>
+    {% if region.status == "approved" %}<details class="disclosure"{% if regime_evidence_form.errors %} open{% endif %}>
       <summary>{% translate "Record evidence" %}</summary>
       <form method="post" class="form">
         {% csrf_token %}

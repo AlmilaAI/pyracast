@@ -23,7 +23,7 @@ from django.utils.formats import date_format
 from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, Tenant, WorkspaceRole
 from pyracast.method_forecasts.capacity_save import save_capacity
-from pyracast.plants.approval import ReviewDecision, decide_review
+from pyracast.plants.approval import CheckedDocument, ReviewDecision, decide_review
 from pyracast.plants.capacity import Add, Row, Values
 from pyracast.plants.models import (
     Plant,
@@ -2043,18 +2043,13 @@ def test_console_corrects_unlicensed_grid_level_before_and_after_approval() -> N
     assert before_approval.status_code == 302
     assert PlantEvent.objects.filter(plant=plant).count() == events_before + 1
 
-    # Record evidence and approve, then verify grid-level correction still works after approval.
-    rec = admin_client.post(
-        review_url,
-        {
-            "action": "record_regime_evidence",
-            "regime_evidence-kind": "call_letter_or_connection",
-            "regime_evidence-reference": "CL-1",
-            "regime_evidence-note": "",
-        },
+    approve_region(
+        system.admin,
+        system.region.pk,
+        NOW,
+        verified_market_code=False,
+        checked_document=CheckedDocument("call_letter_or_connection", "CL-1"),
     )
-    assert rec.status_code == 302
-    approve_region(system.admin, system.region.pk, NOW, verified_market_code=False)
 
     after_approval = admin_client.post(
         review_url,

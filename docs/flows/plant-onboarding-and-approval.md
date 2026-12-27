@@ -63,4 +63,4 @@ console. Owned by `src/pyracast/regions/`, `src/pyracast/plants/` and `src/pyrac
   pending replacements appear separately. Workspace administrators confirm one unrestricted real-time match
   with at most one settlement result; local evidence, versions, receipts and private IDs pin consent across
   refreshes and live switches. Plant review displays Licence and sales warnings and lets operators correct
-  unlicensed grid levels and, on plants not waiting for approval, record further documentary evidence.
+  unlicensed grid levels and, on approved plants, record further documentary evidence.

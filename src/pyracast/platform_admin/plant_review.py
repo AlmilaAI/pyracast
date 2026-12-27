@@ -854,10 +854,10 @@ def save_forecast_details(request: HttpRequest, page: PlantPage) -> Notice | Non
 
 def save_regime_evidence(request: HttpRequest, page: PlantPage) -> Notice | None:
     form = page.regime_evidence_form
-    if page.plant is None:
-        unknown(request, page)
-        return None
     if not form.is_valid():
+        return None
+    if page.plant is None or page.region.status != RegionStatus.APPROVED:
+        form.add_error(None, SETUP_REFUSED)
         return None
     record_regime_evidence(
         _actor(request),
@@ -1042,10 +1042,12 @@ def _reset(page: PlantPage) -> dict[str, Any] | None:
 
 
 def _regime_panel(
-    plant: Plant | None, regime: tuple[int, tuple[RegimeRow, ...]] | None, today: date
+    plant: Plant | None,
+    revision: int,
+    rows: tuple[RegimeRow, ...],
+    current: RegimeRow | None,
+    today: date,
 ) -> dict[str, Any]:
-    revision, rows = regime if regime is not None else (0, ())
-    current = in_force(rows, today)
     return {
         "regime_rows": [
             _console_regime_row(row, current, today, revision) for row in reversed(rows)
@@ -1057,10 +1059,10 @@ def _regime_panel(
 
 
 def _approval_card(
-    page: PlantPage, *, evidence_missing: bool, regime: tuple[int, tuple[RegimeRow, ...]] | None
+    page: PlantPage, regime: RegimeRow | None, *, evidence_missing: bool
 ) -> dict[str, Any]:
     form = page.checked_document_form
-    unlicensed = regime is not None and regime[1][-1].licence_kind == LicenceKind.UNLICENSED
+    unlicensed = regime is not None and regime.licence_kind == LicenceKind.UNLICENSED
     form.initial["kind"] = (
         RegimeEvidenceKind.CALL_LETTER_OR_CONNECTION
         if unlicensed
@@ -1189,7 +1191,9 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
     for location in review["location_changes"]:
         change = RegionLocationChangeRequest.objects.get(pk=location["id"])
         location["weather"] = move_estimate(shown, change, now)
-    loaded_regime = next((plant_regime(shown_plant) for shown_plant, _record in shown), None)
+    regime = next((plant_regime(shown_plant) for shown_plant, _record in shown), None)
+    regime_revision, regime_rows = regime if regime is not None else (0, ())
+    current_regime = in_force(regime_rows, today)
     approval_descriptions = " ".join(
         identifier
         for enabled, identifier in (
@@ -1304,9 +1308,9 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             "production": production,
             "plant": primary_plant,
             "approves_here": approves_here,
-            **_regime_panel(primary_plant, loaded_regime, today),
+            **_regime_panel(primary_plant, regime_revision, regime_rows, current_regime, today),
             **(
-                _approval_card(page, evidence_missing=evidence_missing, regime=loaded_regime)
+                _approval_card(page, current_regime, evidence_missing=evidence_missing)
                 if approves_here
                 else {}
             ),
