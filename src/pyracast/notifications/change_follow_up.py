@@ -19,15 +19,21 @@ from pyracast.notifications.send_window import (
     takes_changes,
     update_due_at,
 )
-from pyracast.notifications.update_assessment import first_tradable_hour, last_email
+from pyracast.notifications.update_assessment import (
+    first_tradable_hour,
+    last_email,
+    whole_hour_from,
+)
 from pyracast.plants.models import Plant
-from pyracast.plants.plan_source import MARKET_ZONE, MarketGate, gate_window
+from pyracast.plants.plan_source import MARKET_ZONE, GateWindow, MarketGate, gate_window
 from pyracast.regions.delivery import delivery_is_on
 
 DAY = timedelta(days=1)
 # A changed record is first calculated anew. Later than this before a window's last start the email
 # may not make it, and a promise that fails costs the plant more than a telephone call.
 TIME_TO_MAIL = timedelta(minutes=5)
+# A plan can be corrected until half an hour before its hour: docs/MARKET.md.
+PLAN_LEAD = timedelta(minutes=30)
 
 
 class NextEmail(models.TextChoices):
@@ -46,6 +52,8 @@ class ChangeFollowUp:
     files_plan: bool
     # Updates throughout the day would still bring the change today.
     all_day_reaches: bool = False
+    # Some changed hours can still be corrected now, but not once the email is there.
+    misses_open_hours: bool = False
 
 
 def change_follow_up(
@@ -65,12 +73,24 @@ def change_follow_up(
     if now < slot and slot.date() == now.astimezone(zone).date():
         if _waits_for_the_first_forecast(plant, now):
             return nothing
-        return ChangeFollowUp(NextEmail.REGULAR, slot.time(), files_plan)
-    if zone != MARKET_ZONE or change.figures_until is None:
+        return ChangeFollowUp(
+            NextEmail.REGULAR,
+            slot.time(),
+            files_plan,
+            misses_open_hours=files_plan and _misses_open_hours(change, now, slot),
+        )
+    if zone != MARKET_ZONE or change.figures is None:
         return nothing
-    if leaves_at := _last_update_time(schedule, schedule.updates, change.figures_until, now):
-        return ChangeFollowUp(NextEmail.UPDATE, leaves_at, files_plan)
-    all_day = _last_update_time(schedule, ForecastUpdates.DAY, change.figures_until, now)
+    figures_until = change.figures[1]
+    if window := _update_window(schedule, schedule.updates, figures_until, now):
+        return ChangeFollowUp(
+            NextEmail.UPDATE,
+            window.cutoff_at.astimezone(MARKET_ZONE).time(),
+            files_plan,
+            misses_open_hours=files_plan
+            and _misses_open_hours(change, now, update_due_at(window, now)),
+        )
+    all_day = _update_window(schedule, ForecastUpdates.DAY, figures_until, now)
     return ChangeFollowUp(
         NextEmail.NONE, None, files_plan, all_day_reaches=files_plan and all_day is not None
     )
@@ -87,11 +107,19 @@ def _waits_for_the_first_forecast(plant: Plant, now: datetime) -> bool:
     return holds_first_email(day_without_figures(plant.pk, tomorrow, now), plant.pk, now)
 
 
-def _last_update_time(
+def _misses_open_hours(change: ChangeAhead, now: datetime, leaves_at: datetime) -> bool:
+    if change.figures is None:
+        return False
+    first, last = change.figures
+    still_open = max(first, whole_hour_from(now + PLAN_LEAD))
+    return still_open < min(last, first_tradable_hour(leaves_at + TIME_TO_MAIL))
+
+
+def _update_window(
     schedule: ReminderSchedule, updates: str, figures_until: datetime, now: datetime
-) -> time | None:
-    """When the update leaves at the latest: one of tomorrow, or of today's hours that can still be
-    traded once it leaves, which only updates throughout the day carry."""
+) -> GateWindow | None:
+    """The window of the update: one of tomorrow, or of today's hours that can still be traded
+    once it leaves, which only updates throughout the day carry."""
     today = now.astimezone(MARKET_ZONE).date()
     window = next(
         (
@@ -112,4 +140,4 @@ def _last_update_time(
         or figures_until <= first_tradable_hour(update_due_at(window, now) + TIME_TO_MAIL)
     ):
         return None
-    return window.cutoff_at.astimezone(MARKET_ZONE).time()
+    return window

@@ -142,7 +142,18 @@ test("the advice says who acts and what is left to do", () => {
     expect(advice("11:42:00", { plant: "distribution" })).toContain(
         "görevli tedarik",
     );
-    expect(advice("11:42:00", { plant: "transmission" })).toContain("kendiniz");
+    expect(advice("11:42:00", { plant: "transmission" })).toContain(
+        "TEİAŞ'a sorun",
+    );
+    expect(
+        adviceOf(
+            read("09:00:00", {
+                plant: "transmission",
+                pick: { hour: 13 },
+                example: { day: newYear, at: -600 },
+            }),
+        ),
+    ).toContain("kendiniz");
     expect(advice("12:30:00", { plant: "transmission" })).toBe(
         "Bu saatin planı artık düzeltilemez.",
     );
@@ -346,7 +357,7 @@ test("in the last hours of light the page turns to tomorrow, whose sale opens at
     );
     await expect(instrument(page)).toContainText("henüz açılmadı");
     await page.getByLabel("Santralim").selectOption("transmission");
-    await expect(instrument(page)).toContainText("kendiniz güncellersiniz");
+    await expect(instrument(page)).toContainText("TEİAŞ'a sorun");
 });
 
 test("the long day of June keeps every hour in reach at 320 px", async ({

@@ -9100,13 +9100,17 @@
                     },
                     "all_day_reaches": {
                         "type": "boolean"
+                    },
+                    "misses_open_hours": {
+                        "type": "boolean"
                     }
                 },
                 "required": [
                     "all_day_reaches",
                     "email",
                     "files_plan",
-                    "leaves_at"
+                    "leaves_at",
+                    "misses_open_hours"
                 ]
             },
             "ChangeRequestKindEnum": {

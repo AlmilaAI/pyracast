@@ -1,41 +1,54 @@
-# Solar plants on the Turkish power market: notices, clock, cost of error
+# Solar plants on the Turkish power market: who files what, when, and what an error costs
 
-Check the source before building on a rule, and correct the page when a rule changes.
+Read 27 December 2026. Correct the page when a rule changes. D = delivery day, H = start of the delivery hour, Turkish local time, every day of the year. What a plant earns, who uses a forecast and the trade's words: [PLANTS.md](PLANTS.md).
 
-Read 22 December 2026. D = delivery day; Turkish local time. (?) = secondary or old source.
-
-## What is reported
-| What | Who files | When | How | Source |
+## The day of each kind of plant
+| Plant | Sells | Files plan and capacity | Can still correct on D | Carries the error |
 |---|---|---|---|---|
-| Hourly production plan (KGÜP) | Licensed plant, or its aggregator | D-1 15:30; update until 30 min after that hour's intraday gate | TPYS | [DUY] 69 |
-| Available capacity (EAK), MW, with faults, maintenance, climate | As KGÜP | D-1 15:30 | TPYS | [DUY] 69/A |
-| Both, without system access | As KGÜP | D-1 14:30 | Regional dispatch centre | [DUY] 69 |
-| Both, unlicensed on distribution | Incumbent supplier or aggregator, pooled | as above | TPYS | [DUY] 69(11) |
-| Both, unlicensed on transmission | The plant | as above | TPYS | [DUY] 69(10) |
-| Capacity lost to fault or maintenance: MW, start, expected end, cause, every change | Generation licensee; the aggregator for its portfolio, told at once by the plant | Within 1 hour, from 1 Jan 2027; due from 30 MW lost (portfolio 50 MW), below only if inside information | Inside-information platform (DBP), web form | [DBP] [GUIDE] |
-| Capacity change during the day | Balancing units only (solar by choice) | At once | Phone, then TPYS | [DUY] 71/A |
-| Short planned outage | Plants on transmission | 24 h ahead under 8 h; 7 days ahead for 8 to 48 h | In writing to TEİAŞ | [GRID] 53-57 |
-| Maintenance calendar | Generation licensees | Yearly | TEİAŞ or distribution company | [LIC] 30 |
-| YEKDEM application | Licensed plant | 30 November for the next year | EPDK, e-signature | [YEK] |
-| Hourly gross output (YTBS), where TEİAŞ has no meter | Licensed plant | 02:00 D+1 (?) | YTBS form | [YTBS] |
+| Licensed, sells itself | Own desk: day-ahead offers by D-1 12:30, bilateral notices by 17:00, intraday from 18:00 | Itself, D-1 15:30 | Sale until H−60 min, plan until H−30 min | The plant; in a balance group the group nets part of the imbalance |
+| Licensed up to 100 MW, through an aggregator | The aggregator, same hours | The aggregator, same hours | The aggregator, same hours; the plant tells it every fault at once | The aggregator; the plant as their contract says |
+| Unlicensed on distribution, first ten years | Nobody: the surplus is bought at a set price. No aggregator may take it | Incumbent supplier, pooled | Nobody at the plant | Supplier; deviation may be deducted from the owner |
+| Unlicensed on distribution, after ten years | Not by itself; an aggregator may take the surplus | Supplier or aggregator, pooled | Nobody at the plant | As above, or the aggregator |
+| Unlicensed on transmission | As its ten-year row | The owner, D-1 15:30 | Unknown: the text gives updates to licence holders | The owner: deviation beyond its band |
 
-No duty to send forecasts or weather was found for solar. Unlicensed owners on distribution have no standing filing duty; they answer requests [LÜY] 33.
+A plant in YEKDEM or YEKA keeps the day of its row [DUY] 69, [AGG] 2, 5, 8, 9, [LÜY] 24(5). When an aggregator wants a plant's forecast is in no public source: promise no hour.
 
-## Clock of a day
+## Clock
 | Time | Event | Source |
 |---|---|---|
-| D-1 12:30 | Day-ahead offers close | [EP] |
-| 13:30 / 14:00 | Prices: first result / final | [EP] |
-| 14:00-15:30 | KGÜP entry window; EAK from 09:00 (?) | [PRESS] |
-| 15:30 | KGÜP and EAK due | [DUY] |
-| 18:00 | Intraday market opens for D | [EP] |
-| Hour − 60 min | Intraday gate | [EP] |
-| Hour − 30 min | Last KGÜP update; not for hours the operator has frozen (71(3)) | [DUY] |
-| Next month, 11th / 15th | Preliminary / final settlement | [DUY] 132/A |
+| D-1 11:00 / 17:00 | Collateral checks; without it no trade | [EP] |
+| **D-1 12:30** | Day-ahead offers close | [EP] [2016] |
+| 13:30 / 14:00 | Prices: first / final | [EP] |
+| 14:30 | Plan and capacity of a plant without system access, to the regional dispatch centre | [DUY] 69 |
+| **15:30** | Production plan (KGÜP) and available capacity (EAK) due on TPYS | [DUY] 69, 69/A |
+| **17:00** | Bilateral notices, confirmed by both sides, or void. One EPİAŞ page says "last working day": have Monday's confirmed on Friday | [2016] [EP] |
+| **18:00** | Intraday market opens for D | [DUY] 66/B |
+| **H − 60 min** | Intraday gate: the sold position is final | [2018] [EP] |
+| **H − 30 min** | Last KGÜP update, with or without a trade; earlier frozen by an instruction or a place on the constraint list | [DUY] 69(1), 71(3) |
+| Next month, 11th / 15th | Preliminary / final settlement, the final on the next working day | [DUY] 132/A |
 
-From 1 January 2027 day-ahead steps may slip by up to 1 h 45 min [DUY] 50(2). All money stays hourly; 15-minute settlement is for the balancing market only, not before 1 January 2028 [DEC5].
+The regulation still prints 11:30, 16:00 and two hours for offers, bilateral notices and the gate; EPİAŞ notices moved them. From 1 January 2027, when TEİAŞ's own systems keep its reserve purchase from ending by 10:30, EPİAŞ moves offers to as late as 14:15 and final prices to 15:45; 15:30 stays [DUY] 50(2).
 
-## What software can read
+Trade and money are hourly. Only the balancing market turns to 15 minutes, not before 1 January 2028 [DEC5].
+
+## When capacity is lost
+1. At once: a plant behind an aggregator tells it, and does so for every size, because the aggregator counts its portfolio and files from there [TR] 7(6). A plant on transmission tells TEİAŞ of a forced loss [GRID] 56; a balancing unit (solar by choice) phones the operator, then enters it on TPYS [DUY] 71/A.
+2. From 1 January 2027: notice on EPİAŞ's inside-information platform (DBP, web form) **within one hour**, nights and holidays too: MW, start, expected end, cause, then every change. Due from 30 MW at one plant or 50 MW over a portfolio; below that only if it is inside information. Until it is out, no trade on the news; the text prints no exemption for buying back the lost output [DBP] [TR] 7, 8.
+3. Then, if less will come than was sold, buy back intraday, for hours whose gate is open: this alone lowers the imbalance.
+4. Lower the KGÜP, traded or not, for hours more than 30 minutes ahead: this alone lowers the deviation.
+5. Tomorrow's offers, EAK and KGÜP carry the loss too.
+
+## Other filings
+| What | Who | When | Source |
+|---|---|---|---|
+| Short planned outage, in writing to TEİAŞ | Plants on transmission | 24 h ahead under 8 h; 7 days ahead for 8 to 48 h | [GRID] 53-57 |
+| Maintenance calendar | Generation licensees | Yearly | [LIC] 30 |
+| YEKDEM choice | Licensed plant | 30 November for the next year | [YEK] 5 |
+| Hourly gross output (YTBS), where TEİAŞ has no meter | Licensed plant | 02:00 on D+1, by a secondary source | [YTBS] |
+
+No duty to send forecasts or weather was found for solar.
+
+## What software can read and file
 | Data | Route | Delay | Limits |
 |---|---|---|---|
 | First and final KGÜP, EAK, plan after intraday (KUDÜP), per settlement unit | EPİAŞ Transparency REST: `dpp-first-version`, `dpp`, `aic`, `sbfgp` | D-1; KUDÜP D | Own account; ticket lasts 2 h [API] |
@@ -45,45 +58,38 @@ From 1 January 2027 day-ahead steps may slip by up to 1 h 45 min [DUY] 50(2). Al
 | Fault and maintenance notices | `market-message-system` | As filed | Not on the 2027 list |
 | Unlicensed plant's hourly injection and use | Owner asks network operator | 5 working days | No interface found [NET] |
 
-A new publication list applies from 1 January 2027 [LIST]: it names output per plant for day D, and KGÜP and EAK without saying "per plant".
+The 2027 publication list [LIST] names output per plant for D, and KGÜP and EAK without "per plant". No published interface files anything on TPYS or DBP; TPYS sign-in has an SMS step.
 
-## What software can file
-Nothing by a published interface: none was found for TPYS, DBP or YTBS. TPYS sign-in has an SMS step. Whether an outside firm may hold a user: no rule found.
+## What an error costs
+Per hour, on net injection A (unlicensed: output alone). B = final plan corrected for operator instructions and reserves. PTF: day-ahead price; SMF: system marginal price.
 
-## What error costs from 2027
-Per hour, on net injection A. B = KUDÜP corrected for operator instructions.
-
-**Deviation (KÜPST)** = max(0, |A − B| − m × B) × max(750 TL, PTF, SMF) × n [DEV] [DUY] 110. PTF: day-ahead price; SMF: system marginal price.
+**Deviation (KÜPST)**, output against the **plan** = max(0, |A − B| − m × B) × max(750 TL, PTF, SMF) × n [DEV] [DUY] 110
 
 | Plant | m | n |
 |---|---|---|
 | Licensed solar | 0.08 | 0.05; 0.08 with 30 or more fault entries in the month |
-| Unlicensed, transmission | 0.20 | 0.02 |
+| Solar committed to storage | 0.05 | 0.10 |
+| Unlicensed, transmission; zero-export sites and the other cases of [LÜY] 5(1)(ç)-(e) pay none | 0.20 | 0.02 |
 | Unlicensed, distribution, pooled | 0.25 | 0.01 |
 
-A balance group does not reduce it. The public pages take these figures from `content/rules/TR/rules.json` (also read by `web/content-tools/market-register.ts`): change both.
+A balance group does not reduce it; plants an aggregator pools for the balancing market are counted together, with a weighted band [DUY] 110(6). The public pages take these figures from `content/rules/TR/rules.json` (also read by `web/content-tools/market-register.ts`): change both.
 
-**Imbalance**, on the traded position:
+**Imbalance**, output against what was **sold**:
 
-| | Rule since 1 Jan 2026 [IMB] | Text dated 1 Jan 2027 [IMB27] |
+| | 2026 [IMB] | From 1 January 2027 [IMB27] |
 |---|---|---|
 | Short pays | max(V, PTF, SMF) × (1+k); at the price cap, cap × 1.05 × (1+k) | max(PTF, SMF) × (1+k) |
 | Surplus earns | min(PTF, SMF) × (1−l); below V it pays B₀ × (1+l) | min(PTF, SMF) × (1−l) |
 
-Which applies in 2027 is **open**. V = 100, B₀ = 100 TL/MWh. System short: k 0.06, l 0.03; long: k 0.03, l 0.06. Price limits 0 to 4,500 TL/MWh [CAP]. From 2027 a member's imbalance up to 4.9 % of its market volume stays inside its balance group [GRP].
+The 2027 text drops the 100 TL floor and the price-cap step; whether EPDK puts them back before 1 January is unknown. V = 100 (150 until 31 October 2026), B₀ = 100 TL/MWh. System short: k 0.06, l 0.03; long: k 0.03, l 0.06; new values need three months' notice. Price limits 0 to 4,500 TL/MWh [CAP]. In a balance group a member's imbalance is netted up to 4.9 % of its market volume from 2027, 5 % before [GRP]; aggregators cannot join one.
 
-**YEKDEM plants**: with the system long, and a reduction instruction or PTF or SMF below V, output above the plan loses the YEK price when PTF is below it [YEK] 23(6).
+**YEKDEM and YEKA**: in hours with a reduction instruction, or a long system and PTF or SMF below V, output above the plan, corrected for instructions and reserves, loses its support when PTF is below the YEK price plus any domestic-part price. A plan not filed counts as zero [YEK] 23(6). Never say that an update saves support: the definition points to the 15:30 plan.
 
 ## Sources
 RG = resmigazete.gov.tr/eskiler/; M = mevzuat.gov.tr consolidated text, by number.
 - [DUY] M 12985, to 5 Dec 2026. [LÜY] M 31502. [LIC] M 18985. [YEK] M 18907, to 19 Oct 2026. [GRID] M 19722, to 29 Dec 2025
-- [DBP] RG 2026/10/20261020-11.pdf; start date RG 2026/05/20260523-1.htm. [LIST] RG 2026/10/20261020-12.pdf
-- [GUIDE] epias.com.tr, Piyasa Bozucu Davranışlar Rehberi, 15 Oct 2026
-- [DEV] RG 2026/10/20261019-9.pdf, also V. [IMB] RG 2025/12/20251229-1.htm; k, l 20251229-19.pdf. [IMB27] RG 2025/01/20250121-3.htm
-- [CAP] RG 2026/04/20260403-12.pdf. [GRP] RG 2026/12/20261205-12.pdf. [DEC5] RG 2026/12/20261205-10.htm
-- [NET] RG 2026/05/20260505-6.pdf
-- [EP] epias.com.tr, gun-oncesi-piyasasi/surecler, gun-ici-piyasasi/surecler
-- [API] seffaflik.epias.com.tr/electricity-service/technical/tr
-- [YTBS] ytbsbilgi.teias.gov.tr FAQ; hour from EPİAŞ notice, 23 Oct 2018
-- Pages without a date: read 22 Dec 2026
-- [PRESS] enerjigunlugu.net, 21 Feb 2025
+- [AGG] RG 2024/12/20241217-27.htm. [TR] RG 2026/02/20260214-5.htm; start date RG 2026/05/20260523-1.htm. [DBP] RG 2026/10/20261020-11.pdf. [LIST] RG 2026/10/20261020-12.pdf
+- [DEV] RG 2026/10/20261019-9.pdf, also V. [IMB] RG 2025/12/20251229-1.htm; k, l 20251229-19.pdf. [IMB27] RG 2025/01/20250121-3.htm, also the slip
+- [CAP] RG 2026/04/20260403-12.pdf. [GRP] RG 2026/12/20261205-12.pdf. [DEC5] RG 2026/12/20261205-10.htm. [NET] RG 2026/05/20260505-6.pdf
+- [EP] epias.com.tr, gun-oncesi-piyasasi/surecler, gun-ici-piyasasi/surecler, uzlastirma/ikili-anlasmalar. [2016] its notice of 30 Oct 2016, under [DUY] prov. 36. [2018] its notice on 60 minutes from 1 Oct 2018, under [DUY] 66/A(1)(f)
+- [API] seffaflik.epias.com.tr/electricity-service/technical/tr. [YTBS] ytbsbilgi.teias.gov.tr FAQ; hour from EPİAŞ notice, 23 Oct 2018

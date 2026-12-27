@@ -10,7 +10,8 @@ Read the page your change touches; each answers one kind of question.
 | What a provider's number means | [IRRADIANCE.md](IRRADIANCE.md) |
 | How Excel exports are built, formatted and checked | [EXCEL.md](EXCEL.md) |
 | Which tables, columns and constraints exist | the models under `src/pyracast/`; as PostgreSQL holds them, `src/pyracast/schema_catalog.json` |
-| What a solar plant must report, by when, what can be read, and what forecast error costs | [MARKET.md](MARKET.md) |
+| How each kind of plant sells and files, by which hour, what follows a fault, and what a forecast error costs | [MARKET.md](MARKET.md) |
+| What a plant earns from, who there uses a forecast, which facts to ask and how, and the trade's words | [PLANTS.md](PLANTS.md) |
 | What binds a library or service, and where its version is pinned | [STACK.md](STACK.md) |
 | What exactly to run on the production host, and what never | [DEPLOYMENT.md](DEPLOYMENT.md) |
 | How to work, check and land a change | [AGENTS.md](../AGENTS.md) |
@@ -23,7 +24,7 @@ Read the page your change touches; each answers one kind of question.
 - A change that makes a statement here false fixes or deletes it in the same pull request. A new rule goes
   to the page of its area; a new area gets a page and a row in flows/README.md only when no page fits.
 - Never add lists of files, symbols, routes, tables or tests, call walks, copied constants, counts, dates,
-  versions or history. Name the code location as a path instead. MARKET.md alone carries dates and
-  figures, each with its source.
+  versions or history. Name the code location as a path instead. MARKET.md and PLANTS.md alone
+  carry dates and figures, each with its source.
 - `tests/test_documentation.py` and `tests/test_version_pins.py` check links, cited paths and names, index
   rows, cited headings, versions and page size.

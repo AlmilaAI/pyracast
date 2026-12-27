@@ -438,13 +438,16 @@
         "nextTomorrow": "Next email: tomorrow {time}",
         "leavesOnSave": "This time has passed today; today's email leaves when you save.",
         "marketDeadlines": "Bids close at 12:30, the plan at 15:30.",
+        "planDeadline": "The plan closes at 15:30.",
+        "planFiler": "If someone else prepares the bids or the plan, add their address too.",
         "ifForecastChanges": "If the forecast changes",
         "updates": {
             "none": "Do not send again",
             "plan": "Send again until the plan is due (15:30)",
             "untilPlanTime": "Send again until 15:30",
-            "day": "Send again throughout the day (intraday market, until 20:00)"
+            "day": "Send again until 20:00, also for today's remaining hours"
         },
+        "dayChanges": "In the afternoon, mostly your outage and capacity records change the forecast.",
         "noUpdatesAfter": "Nothing is sent again after the time you chose.",
         "update": "Update",
         "recipientLimitExceeded": "Sending is paused: more than {limit, number} recipients. Remove addresses or turn off All members.",
@@ -1042,7 +1045,8 @@
         "inTodaysEmail": "Today's email ({time}) will carry the change.",
         "tellWhoFilesThePlan": "Do not count on an email about this today; tell the person who files the plan.",
         "tellWhoUsesTheForecast": "Do not count on an email about this today; tell whoever uses the forecast.",
-        "followTheDay": "Turn on updates all day"
+        "missesOpenHours": "For today's hours, tell the person who files the plan right away.",
+        "followTheDay": "Turn on updates until 20:00"
     },
     "ForecastMailStop": {
         "preview": "This email was a preview. No emails were stopped.",
@@ -1071,8 +1075,8 @@
     "DbpNotice": {
         "requiredPlant": "About {mw} MW is out in this outage. Losses of 30 MW or more are entered on the Inside Information Platform (DBP) within 1 hour once known or confirmed, and updated there on any change or end. Pyracast does not file this.",
         "possiblePlant": "If this is a licensed plant losing 30 MW or more, enter it on the Inside Information Platform (DBP) within 1 hour once known or confirmed, and update it there on any change or end. Pyracast does not file this.",
-        "requiredAggregator": "About {mw} MW is out in this outage. Notify your aggregator immediately for losses of 30 MW or more; they file on DBP, and notify them again on any change or end. Pyracast does not file this.",
-        "possibleAggregator": "If the loss is 30 MW or more, notify your aggregator immediately; they file on DBP, and notify them again on any change or end. Pyracast does not file this.",
+        "aggregatorLoss": "About {mw} MW is out in this outage. Tell your aggregator immediately; they file the plan and, where needed, the DBP notice. Tell them again on any change or end. Pyracast does not do this for you.",
+        "aggregator": "Tell your aggregator about the outage immediately; they file the plan and, where needed, the DBP notice. Tell them again on any change or end. Pyracast does not do this for you.",
         "toggleFields": "DBP fields",
         "copyFields": "Copy fields",
         "copied": "Copied",

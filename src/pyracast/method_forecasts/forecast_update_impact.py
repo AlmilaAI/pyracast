@@ -47,9 +47,9 @@ class TomorrowForecast(models.TextChoices):
 class ChangeAhead:
     """What records change in the daylight still to come today and tomorrow."""
 
-    # The last moment with another figure; none where only an outage of unknown effect changes,
-    # which is named beside the forecast and leaves its figures.
-    figures_until: datetime | None
+    # The first and last moments with another figure; none where only an outage of unknown effect
+    # changes, which is named beside the forecast and leaves its figures.
+    figures: tuple[datetime, datetime] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,17 +154,19 @@ def _stops_differ(
     )
 
 
-def _last_difference(
+def _difference(
     before: Sequence[tuple[datetime, datetime]], after: Sequence[tuple[datetime, datetime]]
-) -> datetime | None:
+) -> tuple[datetime, datetime] | None:
     def covers(spans: Sequence[tuple[datetime, datetime]], moment: datetime) -> bool:
         return any(start <= moment < end for start, end in spans)
 
     edges = sorted({edge for span in (*before, *after) for edge in span})
-    return max(
-        (end for start, end in pairwise(edges) if covers(before, start) != covers(after, start)),
-        default=None,
-    )
+    changed = [
+        (start, end)
+        for start, end in pairwise(edges)
+        if covers(before, start) != covers(after, start)
+    ]
+    return (changed[0][0], changed[-1][1]) if changed else None
 
 
 def _change_ahead(
@@ -179,11 +181,11 @@ def _change_ahead(
         return None
     start, end = max(light[0][0], now), light[-1][1]
     if in_service_differs:
-        return ChangeAhead(end)
+        return ChangeAhead((start, end))
     if not _stops_differ(before, after, start, end):
         return None
     return ChangeAhead(
-        _last_difference(
+        _difference(
             _overlay_spans_on_day(before, start, end, unknown=False),
             _overlay_spans_on_day(after, start, end, unknown=False),
         )
@@ -268,8 +270,10 @@ def incident_forecast_impact(
                 now,
                 in_service_differs=in_service_differs,
             )
-            if ahead is None or (change is not None and change.figures_until is not None):
-                ahead = change
+            if ahead is None or ahead.figures is None:
+                ahead = change or ahead
+            elif change is not None and change.figures is not None:
+                ahead = ChangeAhead((ahead.figures[0], change.figures[1]))
 
     # Determine which live forecast days require a replay update (version write).
     updating: set[date] = set()
