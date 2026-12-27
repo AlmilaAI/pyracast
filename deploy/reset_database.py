@@ -1050,6 +1050,16 @@ def check_roles(host: Host) -> None:
     )
 
 
+def publish_market_rules(host: Host) -> None:
+    step("Writing the market rates the site reads")
+    publish = ("dispatcher", "pyracast", "publish_market_rules")
+    subprocess.run(
+        [*compose(host), "run", "--rm", "--no-deps", *publish],
+        check=True,
+        timeout=120,
+    )
+
+
 def restore_live(host: Host, archive: Path) -> None:
     step(f"Restoring {archive.name} with owners and privileges")
     with archive.open("rb") as stream:
@@ -1425,6 +1435,7 @@ def restore(host: Host, name: str) -> None:
         provision(host)
         require_equal_counts(record.counts, table_counts(host), "Archived and restored")
         check_roles(host)
+        publish_market_rules(host)
         held = None if claim.quiet_since_dump else hold_background_work(host, name)
         start_release(host)
         end_session(host)

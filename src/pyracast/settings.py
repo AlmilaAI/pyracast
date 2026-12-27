@@ -29,6 +29,7 @@ PYRACAST_CUTOFF_LOCAL = time(int(_cutoff[:2]), int(_cutoff[3:]))
 PYRACAST_EPIAS_USERNAME = os.environ.get("EPIAS_USERNAME", "")
 PYRACAST_EPIAS_PASSWORD = os.environ.get("EPIAS_PASSWORD", "")
 PYRACAST_OPENMETEO_API_KEY = os.environ.get("PYRACAST_OPENMETEO_API_KEY", "").strip()
+PYRACAST_MARKET_RULES_DIR = os.environ.get("PYRACAST_MARKET_RULES_DIR", "")
 PYRACAST_RABBITMQ_URL = os.environ.get("PYRACAST_RABBITMQ_URL", "")
 
 SECRET_KEY = os.environ.get("PYRACAST_SECRET_KEY", "")
@@ -64,6 +65,7 @@ INSTALLED_APPS = [
     "pyracast.notifications",
     "pyracast.outreach",
     "pyracast.metering",
+    "pyracast.market_rules",
     "pyracast.hosted_weather",
     "pyracast.weather_centres",
     "pyracast.method_forecasts",

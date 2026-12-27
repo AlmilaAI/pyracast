@@ -42,6 +42,7 @@ See content/README.md for the guide schema, tags, and placeholders.`);
         else if (!args[i]!.startsWith("--")) positional.push(args[i]!);
     }
 
+    const { guideRules } = await import("@/lib/content/market-file");
     const { defaultContentRoot, resolveReleaseDir } =
         await import("@/lib/content/store");
     const { buildContentBundle, writeContentBundle } =
@@ -52,6 +53,7 @@ See content/README.md for the guide schema, tags, and placeholders.`);
     const dir = path.resolve(opt("--dir") ?? positional[0] ?? repoContentDir);
     const day = positional[1] ?? plantDay("Europe/Istanbul");
     const asJson = args.includes("--json");
+    const rates = args.includes("--live") ? await liveRates() : undefined;
 
     if (args.includes("--impact")) {
         const source = opt("--source");
@@ -63,7 +65,12 @@ See content/README.md for the guide schema, tags, and placeholders.`);
             );
             return 2;
         }
-        const { bundle, issues } = buildContentBundle(dir, day);
+        const { bundle, issues } = buildContentBundle(
+            dir,
+            day,
+            undefined,
+            rates,
+        );
         if (!bundle || issues.length > 0) {
             for (const i of issues)
                 console.error(`${i.file}:${i.line}: [${i.code}] ${i.message}`);
@@ -94,8 +101,9 @@ See content/README.md for the guide schema, tags, and placeholders.`);
                   dir,
                   day,
                   outFile ? path.resolve(outFile) : undefined,
+                  rates,
               )
-            : buildContentBundle(dir, day);
+            : buildContentBundle(dir, day, undefined, rates);
 
     if (write || outFile) {
         if (issues.length > 0 || !bundle) {
@@ -133,7 +141,7 @@ See content/README.md for the guide schema, tags, and placeholders.`);
             if (
                 existsSync(builtPath) &&
                 readFileSync(builtPath, "utf8") !==
-                    `${JSON.stringify(bundle, null, 4)}\n`
+                    `${JSON.stringify({ ...bundle, ruleData: guideRules(bundle.ruleData) }, null, 4)}\n`
             ) {
                 gate.push({
                     severity: "gate",
@@ -189,6 +197,15 @@ See content/README.md for the guide schema, tags, and placeholders.`);
         if (gate.length > 0 || !bundle) return 1;
     }
     return 0;
+}
+
+async function liveRates() {
+    const { marketRates } = await import("@/lib/content/market-file");
+    const response = await fetch("https://pyracast.app/market-rules.json", {
+        signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new Error("Market rates unavailable");
+    return marketRates(await response.json());
 }
 
 if (import.meta.main) process.exitCode = await runCli(process.argv.slice(2));
