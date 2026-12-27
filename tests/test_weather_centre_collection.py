@@ -16,6 +16,7 @@ from pytest_django import DjangoAssertNumQueries
 from pyracast.background.failures import Deferrals
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import NOT_READY
+from pyracast.openmeteo.series import Point
 from pyracast.weather_centres import collection, point_history, reads
 from pyracast.weather_centres.models import CentreRun
 from pyracast.weather_centres.reading import content
@@ -32,7 +33,7 @@ from pyracast.weather_centres.runs import (
     morning_run,
     weathernext_runs,
 )
-from pyracast.weather_centres.values import digest, packed
+from pyracast.weather_centres.values import Values, digest, packed
 from tests.support import weather_centres as recorded
 from tests.support.api import verified_admin
 from tests.support.method_issues import open_point_feed
@@ -590,17 +591,23 @@ def stored(
     return store
 
 
+def _light_at(run: CentreRun, latitude: float, longitude: float) -> Values:
+    light = reads.RunValues(run).at(reads.place_in_run(run, Point(latitude, longitude)))
+    assert light is not None
+    return light
+
+
 def test_forecast_reads_the_light_and_clouds_of_a_place(
     stored: Callable[[Run], CentreRun],
 ) -> None:
     ensemble, met_office = stored(ENSEMBLE_RUN), stored(MET_OFFICE_RUN)
     clouds = stored(recorded.CLOUD_RUN)
 
-    assert reads.light_at(ensemble, 38.81, 29.94).tolist() == [
+    assert _light_at(ensemble, 38.81, 29.94).tolist() == [
         pytest.approx([230.625, 218.5], abs=0.13),
         pytest.approx([376.25, 364.0], abs=0.13),
     ]
-    assert reads.light_at(met_office, 38.374, 43.2182, ring=2)[:, 0].tolist() == pytest.approx(
+    assert _light_at(met_office, 38.374, 43.2182)[:, 0].tolist() == pytest.approx(
         [62.125, 31.4325], abs=1e-4
     )
     held = reads.values_at_point(clouds, 37.19, 36.68)
@@ -609,10 +616,10 @@ def test_forecast_reads_the_light_and_clouds_of_a_place(
     assert reads.values_at_point(clouds, 39.0, 35.0) is None
     for latitude in (content.SOUTH, content.NORTH):
         for longitude in (content.WEST, content.EAST):
-            assert np.isfinite(reads.light_at(met_office, latitude, longitude, ring=2)).all()
-            assert np.isfinite(reads.light_at(ensemble, latitude, longitude)).all()
+            assert np.isfinite(_light_at(met_office, latitude, longitude)).all()
+            assert np.isfinite(_light_at(ensemble, latitude, longitude)).all()
     with pytest.raises(ValueError, match="outside"):
-        reads.light_at(met_office, 43.0, 30.0)
+        _light_at(met_office, 43.0, 30.0)
 
 
 def test_newest_run_of_each_day_is_read_and_gaps_are_left_out() -> None:

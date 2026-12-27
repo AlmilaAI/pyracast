@@ -4,6 +4,7 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from functools import cached_property
 from typing import Any
 
 import numpy as np
@@ -167,14 +168,29 @@ def _nearest(along: Mapping[str, Any], degrees: float, *, ring: int = 0) -> slic
     return slice(index - ring, index + ring + 1)
 
 
+type Cell = tuple[slice, slice]
+type Place = Point | Cell
+
+
+def _cell(run: CentreRun, place: Point, ring: int) -> Cell:
+    return (
+        _nearest(run.layout["latitudes"], place.latitude, ring=ring),
+        _nearest(run.layout["longitudes"], place.longitude, ring=ring),
+    )
+
+
+def place_in_run(run: CentreRun, place: Point) -> Place:
+    """Where the run keeps what it says of the place: around its cell, or at its weather point."""
+    if run.source in (Source.WEATHERNEXT, Source.CLOUD_LAYERS):
+        return rounded_point(place.latitude, place.longitude)
+    return _cell(run, place, MET_OFFICE_RING if run.source == Source.MET_OFFICE else 0)
+
+
 def covers(run: CentreRun, place: Point) -> bool:
     try:
-        if run.source in (Source.WEATHERNEXT, Source.CLOUD_LAYERS):
-            point = rounded_point(place.latitude, place.longitude)
+        point = place_in_run(run, place)
+        if isinstance(point, Point):
             return [point.latitude, point.longitude] in run.layout["points"]
-        ring = MET_OFFICE_RING if run.source == Source.MET_OFFICE else 0
-        _nearest(run.layout["latitudes"], place.latitude, ring=ring)
-        _nearest(run.layout["longitudes"], place.longitude, ring=ring)
     except ValueError:
         return False
     except LookupError, TypeError, ArithmeticError:
@@ -195,14 +211,13 @@ def _readable(run: CentreRun, place: Point) -> bool:
         return False
 
 
-def light_at(run: CentreRun, latitude: float, longitude: float, *, ring: int = 0) -> Values:
+def _light(grid: Values, cell: Cell) -> Values:
     """W/m² at a place, the mean of its cell and the rings of cells around it.
 
     The other axes stay as the run's layout names them: time and member, or field and time.
     """
-    rows = _nearest(run.layout["latitudes"], latitude, ring=ring)
-    columns = _nearest(run.layout["longitudes"], longitude, ring=ring)
-    values = _values(run)[..., rows, columns]
+    rows, columns = cell
+    values = grid[..., rows, columns]
     present = values != MISSING_LIGHT
     count = present.sum(axis=(-2, -1))
     light: Values = np.divide(
@@ -229,11 +244,26 @@ def same_at_every_shared_point(one: CentreRun, other: CentreRun) -> bool:
 
 def values_at_point(run: CentreRun, latitude: float, longitude: float) -> Values | None:
     """Of a run that is kept by weather point; none for one that came after the reading."""
-    points, place = run.layout["points"], [latitude, longitude]
-    if place not in points:
-        return None
-    values: Values = _values(run)[points.index(place)]
-    return values
+    return RunValues(run).at(Point(latitude, longitude))
+
+
+@dataclass
+class RunValues:
+    run: CentreRun
+
+    @cached_property
+    def _all(self) -> Values:
+        return _values(self.run)
+
+    def at(self, place: Place) -> Values | None:
+        if not isinstance(place, Point):
+            return _light(self._all, place)
+        points = self.run.layout["points"]
+        pair = [place.latitude, place.longitude]
+        if pair not in points:
+            return None
+        values: Values = self._all[points.index(pair)]
+        return values
 
 
 def icon_answer(model: Model, point: Point, run: datetime, hours: int) -> dict[str, object]:
