@@ -64,6 +64,8 @@ class OpenLossQuestionState:
     latest_answer_id: int | None
     expected_return_on: date | None = None
     latest_answer_on: date | None = None
+    # Of an ended job, the stations the forecast counts on again; its record may name more.
+    stations_back: tuple[int, ...] = ()
 
 
 def decode_optional_day(value: object) -> date | None:
@@ -82,8 +84,9 @@ def is_open_loss(row: PlantIncident) -> bool:
 
 def _asked_about(
     rows: Sequence[PlantIncident], now: datetime, zones: Mapping[int, ZoneInfo]
-) -> list[PlantIncident]:
-    """Of plants' outages, the open ones and those that gave something back at local midnight."""
+) -> dict[int, tuple[PlantIncident, frozenset[int]]]:
+    """Of plants' outages, the open ones and those that gave something back at local midnight,
+    by id, each with the stations it gave back."""
     midnights = {
         pk: local_day_bounds(now.astimezone(zone).date(), zone.key)[0] for pk, zone in zones.items()
     }
@@ -108,13 +111,20 @@ def _asked_about(
         ):
             since_by_plant.setdefault(item.plant_id, []).append(item)
 
-    def is_back(row: PlantIncident) -> bool:
-        since_midnight = since_by_plant.get(row.plant_id, ())
-        if _stops_plant(row):
-            return _may_still_stand(row.starts_at, row.created_at, since_midnight)
-        return bool(_stations_back(row.stations_out, since_midnight, midnights[row.plant_id], now))
-
-    return [row for row in rows if is_open_loss(row) or (row.pk in ended and is_back(row))]
+    asked: dict[int, tuple[PlantIncident, frozenset[int]]] = {}
+    for row in rows:
+        if is_open_loss(row):
+            asked[row.pk] = row, frozenset()
+        elif row.pk in ended:
+            since_midnight = since_by_plant.get(row.plant_id, ())
+            if _stops_plant(row):
+                if _may_still_stand(row.starts_at, row.created_at, since_midnight):
+                    asked[row.pk] = row, frozenset()
+            elif back := _stations_back(
+                row.stations_out, since_midnight, midnights[row.plant_id], now
+            ):
+                asked[row.pk] = row, back
+    return asked
 
 
 def _may_still_stand(
@@ -375,29 +385,31 @@ def _open_loss_states(
     zones: Mapping[int, ZoneInfo], rows: Sequence[PlantIncident], now: datetime
 ) -> dict[int, OpenLossQuestionState]:
     begun = [row for row in rows if row.starts_at <= now]
-    row_by_incident = {row.pk: row for row in _asked_about(begun, now, zones)}
-    if not row_by_incident:
+    asked = _asked_about(begun, now, zones)
+    if not asked:
         return {}
-    by_incident: dict[int, list[IncidentRevision]] = {pk: [] for pk in row_by_incident}
-    for revision in IncidentRevision.objects.filter(incident_id__in=row_by_incident).order_by(
+    by_incident: dict[int, list[IncidentRevision]] = {pk: [] for pk in asked}
+    for revision in IncidentRevision.objects.filter(incident_id__in=asked).order_by(
         "incident_id", "-revision"
     ):
-        if revision.revision <= row_by_incident[revision.incident_id].revision:
+        if revision.revision <= asked[revision.incident_id][0].revision:
             by_incident[revision.incident_id].append(revision)
     suffix_by_incident, answers_by_incident = _load_suffix_answers(by_incident)
-    states = {
-        incident_id: _question_state(
+    states: dict[int, OpenLossQuestionState] = {}
+    for incident_id, suffix_answers in answers_by_incident.items():
+        row, back = asked[incident_id]
+        state = _question_state(
             suffix_by_incident[incident_id],
             suffix_answers,
-            row_by_incident[incident_id].expected_return_on,
-            effect=row_by_incident[incident_id].effect,
-            ends_at=row_by_incident[incident_id].ends_at,
-            today=now.astimezone(zones[row_by_incident[incident_id].plant_id]).date(),
-            zone=zones[row_by_incident[incident_id].plant_id],
+            row.expected_return_on,
+            effect=row.effect,
+            ends_at=row.ends_at,
+            today=now.astimezone(zones[row.plant_id]).date(),
+            zone=zones[row.plant_id],
         )
-        for incident_id, suffix_answers in answers_by_incident.items()
-    }
-    return {incident_id: state for incident_id, state in states.items() if state is not None}
+        if state is not None:
+            states[incident_id] = replace(state, stations_back=tuple(sorted(back)))
+    return states
 
 
 def open_loss_states_for_incidents(

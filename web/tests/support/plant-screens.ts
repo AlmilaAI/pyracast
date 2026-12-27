@@ -193,6 +193,7 @@ export const activeOutage: Outage = {
     open_loss_answer_id: null,
     open_loss_recorded_by: null,
     open_loss_confirmed_on: null,
+    open_loss_stations_back: [],
 };
 
 export async function serveOutages(page: Page, outages: Outage[]) {

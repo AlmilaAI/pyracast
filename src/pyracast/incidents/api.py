@@ -309,6 +309,7 @@ class IncidentListOutput(IncidentOutput):
     open_loss_answer_id = serializers.SerializerMethodField()
     open_loss_recorded_by = serializers.SerializerMethodField()
     open_loss_confirmed_on = serializers.SerializerMethodField()
+    open_loss_stations_back = serializers.SerializerMethodField()
 
     def _pending(self, obj: PlantIncident) -> OwnPendingOutage:
         pending: dict[int, OwnPendingOutage] = self.context["pending"]
@@ -358,6 +359,11 @@ class IncidentListOutput(IncidentOutput):
             else state.latest_answer_on.isoformat()
         )
 
+    @extend_schema_field(serializers.ListField(child=serializers.IntegerField()))
+    def get_open_loss_stations_back(self, obj: PlantIncident) -> list[int]:
+        state = self._open_loss(obj)
+        return [] if state is None else list(state.stations_back)
+
     class Meta(IncidentOutput.Meta):
         fields = (
             *(f for f in IncidentOutput.Meta.fields if f not in RECEIPT_FIELDS),
@@ -368,6 +374,7 @@ class IncidentListOutput(IncidentOutput):
             "open_loss_answer_id",
             "open_loss_recorded_by",
             "open_loss_confirmed_on",
+            "open_loss_stations_back",
             "dbp_notice",
         )
         read_only_fields = tuple(f for f in fields if f != "dbp_notice")

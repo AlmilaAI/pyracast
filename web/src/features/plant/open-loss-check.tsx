@@ -711,8 +711,8 @@ export function OpenLossCheck({
             answerable &&
             (standsAlone && row.effect === "stations_out"
                 ? t("countedBackStationsQuestion", {
-                      numbers: row.stations_out.join(", "),
-                      count: row.stations_out.length,
+                      numbers: row.open_loss_stations_back.join(", "),
+                      count: row.open_loss_stations_back.length,
                   })
                 : t(askedQuestion(row, answerable)));
         const text = [state, question].filter(Boolean).join(" ");
