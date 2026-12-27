@@ -385,15 +385,22 @@ def due_refreshes(
 def round_rank(morning: datetime, now: datetime) -> db.Case:
     bid: set[int] = set()
     first: set[int] = set()
+    tomorrow = morning.date() + DAY
     if now < bid_finish_end(morning):
         pending = jobs(morning).filter(status__in=OPEN_STATUSES)
         zones = dict(pending.values_list("plant_id", "plant__region__timezone"))
-        bid = {
-            pk
-            for pk, p in refresh_plans(morning, now, zones.keys()).items()
-            if any(c.bid for c in p.pending.values())
-        }
-    tomorrow = morning.date() + DAY
+        # Only the bid's run makes a plan a bid's; the plans read every meter history.
+        if (
+            zones
+            and CentreRun.objects.filter(
+                source=Source.WEATHERNEXT, starts_at=bid_run(tomorrow).starts_at, day=tomorrow
+            ).exists()
+        ):
+            bid = {
+                pk
+                for pk, p in refresh_plans(morning, now, zones.keys()).items()
+                if any(c.bid for c in p.pending.values())
+            }
     if bid and now < gate_window(MarketGate.SALE, tomorrow).deadline:
         latest = PlantRegime.objects.filter(plant_id=OuterRef("plant_id")).order_by("-revision")
         rows = (
