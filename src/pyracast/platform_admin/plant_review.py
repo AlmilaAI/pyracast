@@ -99,6 +99,7 @@ from pyracast.plants.models import (
     MeasurementBasis,
     MountKind,
     Plant,
+    PlantConfiguration,
     PlantRegimeEvidence,
     PlantSubmission,
     RegimeEvidenceKind,
@@ -1055,17 +1056,23 @@ def _regime_panel(
     }
 
 
+def _from_today[R: (Row, RegimeRow)](rows: tuple[R, ...], today: date) -> list[R]:
+    """The row in force and every later one: what an approval puts to use."""
+    current = in_force(rows, today)
+    return [row for row in rows if row is current or row.first_day > today]
+
+
 def _approval_card(
     page: PlantPage,
-    regime: RegimeRow | None,
+    record: PlantSubmission | PlantConfiguration,
     *,
-    capacity_row: Row | None,
-    applying_regime: RegimeRow | None,
-    production_start: date,
+    capacities: list[Row],
+    regimes: list[RegimeRow],
+    today: date,
     evidence_missing: bool,
 ) -> dict[str, Any]:
     form = page.checked_document_form
-    unlicensed = regime is not None and regime.licence_kind == LicenceKind.UNLICENSED
+    unlicensed = bool(regimes) and regimes[0].licence_kind == LicenceKind.UNLICENSED
     form.initial["kind"] = (
         RegimeEvidenceKind.CALL_LETTER_OR_CONNECTION
         if unlicensed
@@ -1076,14 +1083,16 @@ def _approval_card(
         "administrator": membership.user if membership is not None else None,
         "checked_document_form": form if evidence_missing or form.errors else None,
         "nobody_to_mail": nobody_to_mail(page.region),
-        "approval_capacity": capacity_row,
-        "approval_production_start": production_start,
-        "approval_licence": (
-            f"{LicenceKind(applying_regime.licence_kind).label}"
-            f" · {SellerKind(applying_regime.seller).label}"
-            if applying_regime is not None
-            else ""
-        ),
+        "today": today,
+        "approval_record": record,
+        "approval_capacities": capacities,
+        "approval_regimes": [
+            {
+                "first_day": row.first_day,
+                "label": f"{LicenceKind(row.licence_kind).label} · {SellerKind(row.seller).label}",
+            }
+            for row in regimes
+        ],
     }
 
 
@@ -1325,10 +1334,10 @@ def _render(request: HttpRequest, site: PlatformAdminSite, page: PlantPage) -> T
             **(
                 _approval_card(
                     page,
-                    current_regime,
-                    capacity_row=current or (rows[0] if rows else None),
-                    applying_regime=current_regime or (regime_rows[0] if regime_rows else None),
-                    production_start=approvable_record.production_start,
+                    approvable_record,
+                    capacities=_from_today(rows, today),
+                    regimes=_from_today(regime_rows, today),
+                    today=today,
                     evidence_missing=evidence_missing,
                 )
                 if approvable_record is not None

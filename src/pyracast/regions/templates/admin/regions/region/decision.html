@@ -3,13 +3,24 @@
   <div class="panel-head"><h2 id="decision-title">{% translate "Decision" %}</h2></div>
   {% if approves_here %}
     <dl class="facts record-compact">
-      {% if approval_capacity %}
-        <div><dt>{% translate "Panel capacity (MWp)" %}</dt><dd>{{ approval_capacity.dc_capacity_mw|capacity_number }}</dd></div>
-        <div><dt>{% translate "Grid export limit (MW)" %}</dt><dd>{{ approval_capacity.export_limit_mw|capacity_number }}</dd></div>
-        <div><dt>{% translate "Layout" %}</dt><dd>{{ approval_capacity|layout_summary }}</dd></div>
-      {% endif %}
-      <div><dt>{% translate "Production start date" %}</dt><dd>{{ approval_production_start|date:"j F Y" }}</dd></div>
-      <div class="facts-wide"><dt>{% translate "Licence and sales" %}</dt><dd>{% if approval_licence %}{{ approval_licence }}{% else %}{% translate "Not declared yet." %}{% endif %}</dd></div>
+      <div><dt>{% translate "Meter point" %}</dt><dd>{{ approval_record.get_measurement_basis_display }}</dd></div>
+      <div><dt>{% translate "Production start date" %}</dt><dd>{{ approval_record.production_start|date:"j F Y" }}</dd></div>
+    </dl>
+    {% for row in approval_capacities %}
+      <dl class="facts record-compact">
+        {% if row.first_day > today %}<div class="facts-wide"><dt>{% translate "Applies from" %}</dt><dd>{{ row.first_day|date:"j F Y" }}</dd></div>{% endif %}
+        <div><dt>{% translate "Panel capacity (MWp)" %}</dt><dd>{{ row.dc_capacity_mw|capacity_number }}</dd></div>
+        <div><dt>{% translate "Grid export limit (MW)" %}</dt><dd>{{ row.export_limit_mw|capacity_number }}</dd></div>
+        {% if row.inverter_capacity_mw is not None %}<div><dt>{% translate "Inverter capacity (MW AC)" %}</dt><dd>{{ row.inverter_capacity_mw|capacity_number }}</dd></div>{% endif %}
+        <div><dt>{% translate "Layout" %}</dt><dd>{{ row|layout_summary }}</dd></div>
+      </dl>
+    {% endfor %}
+    <dl class="facts record-compact">
+      {% for row in approval_regimes %}
+        <div class="facts-wide"><dt>{% translate "Licence and sales" %}{% if row.first_day > today %} · {% translate "Applies from" %} {{ row.first_day|date:"j F Y" }}{% endif %}</dt><dd>{{ row.label }}</dd></div>
+      {% empty %}
+        <div class="facts-wide"><dt>{% translate "Licence and sales" %}</dt><dd>{% translate "Not declared yet." %}</dd></div>
+      {% endfor %}
     </dl>
     <div class="record-decision-block">
       {% if layout_refusal_reason %}<p class="callout callout--warn" id="layout-forecast-hint">{{ layout_refusal_reason }}</p>{% endif %}

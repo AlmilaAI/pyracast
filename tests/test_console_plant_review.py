@@ -200,8 +200,10 @@ def test_pending_plant_without_public_record_puts_decision_and_facts_before_deta
     assert "Layout" in before_form
     assert "Fixed" in before_form
     assert "Production start date" in before_form
+    assert "Meter point" in before_form
     assert "Licence and sales" in before_form
     assert "Licensed · Aggregator" in before_form
+    assert "Applies from" not in before_form
     assert card.index('value="approve"') < card.index('value="reject"')
     # What no decision needs is folded away under the card.
     folded = html.index("record-details-disclosure")
@@ -249,7 +251,8 @@ def test_pending_plant_with_only_planned_capacity_shows_earliest_planned_row() -
     assert "7.2" in before_form
     assert "6.5" in before_form
     assert "Single-axis tracker" in before_form
-    assert "11.4" not in before_form
+    assert "11.4" in before_form
+    assert before_form.count("Applies from") == 2
     assert "Not declared yet." in before_form
 
 
@@ -277,7 +280,8 @@ def test_pending_plant_with_only_planned_regime_shows_planned_licence_and_sales(
     card = _panel(html, "decision-title")
     before_form = card[: card.index("<form")]
     assert "Unlicensed · Incumbent supplier" in before_form
-    assert "Licensed · Aggregator" not in before_form
+    assert "Licensed · Aggregator" in before_form
+    assert 'value="call_letter_or_connection" selected' in card
 
 
 def test_suspended_pending_approved_and_rejected_decision_placement() -> None:
@@ -353,3 +357,15 @@ def test_region_without_plant_renders_without_error() -> None:
     response = client.get(reverse("admin:workspace_plant", args=(system.region.pk,)))
     assert response.status_code == 200
     assert 'id="decision-title"' not in response.content.decode()
+
+
+def test_a_resubmitted_plant_shows_the_earlier_refusal_before_the_button() -> None:
+    client, operator = verified_admin()
+    system = make_system(approved=False)
+    submitted_plant(system)
+    decide_review(operator, system.region.pk, ReviewDecision.REJECT, reason="Wrong meter point")
+    Region.objects.filter(pk=system.region.pk).update(status="pending")
+
+    html = client.get(reverse("admin:workspace_plant", args=(system.region.pk,))).content.decode()
+
+    assert html.index("Wrong meter point") < html.index('id="decision-title"')

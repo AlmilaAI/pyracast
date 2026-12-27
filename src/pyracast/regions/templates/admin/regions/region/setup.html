@@ -64,6 +64,16 @@
       <a class="btn btn--quiet" href="{{ next_waiting_plant.url }}">{% translate "Open next" %}</a>
     </div>
   {% endif %}
+  {% with decision=review_history.decision %}{% if decision.reason or review_history.resubmitted_at %}
+    <section class="panel" aria-labelledby="review-history-title">
+      <div class="panel-head"><h2 id="review-history-title">{% translate "Last review decision" %}</h2></div>
+      <dl class="facts">
+        {% if decision %}<div><dt>{{ decision.label }}</dt><dd><time datetime="{{ decision.created_at|date:'c' }}">{{ decision.created_at|date:"j M Y, H:i" }}</time></dd></div>{% endif %}
+        {% if decision.reason %}<div class="facts-wide"><dt>{% translate "Reason shown to the customer" %}</dt><dd>{{ decision.reason }}</dd></div>{% endif %}
+        {% if review_history.resubmitted_at %}<div><dt>{% translate "Sent for approval again by the customer" %}</dt><dd><time datetime="{{ review_history.resubmitted_at|date:'c' }}">{{ review_history.resubmitted_at|date:"j M Y, H:i" }}</time></dd></div>{% endif %}
+      </dl>
+    </section>
+  {% endif %}{% endwith %}
   {% if location_changes %}{% include "admin/regions/region/location_changes.html" %}{% endif %}
   {% if approves_here and public_record %}
     {% include "admin/regions/region/public_record_review.html" %}
@@ -78,16 +88,6 @@
   {% elif approves_here %}
     {% include "admin/regions/region/decision.html" %}
   {% endif %}
-  {% with decision=review_history.decision %}{% if decision.reason or review_history.resubmitted_at %}
-    <section class="panel" aria-labelledby="review-history-title">
-      <div class="panel-head"><h2 id="review-history-title">{% translate "Last review decision" %}</h2></div>
-      <dl class="facts">
-        {% if decision %}<div><dt>{{ decision.label }}</dt><dd><time datetime="{{ decision.created_at|date:'c' }}">{{ decision.created_at|date:"j M Y, H:i" }}</time></dd></div>{% endif %}
-        {% if decision.reason %}<div class="facts-wide"><dt>{% translate "Reason shown to the customer" %}</dt><dd>{{ decision.reason }}</dd></div>{% endif %}
-        {% if review_history.resubmitted_at %}<div><dt>{% translate "Sent for approval again by the customer" %}</dt><dd><time datetime="{{ review_history.resubmitted_at|date:'c' }}">{{ review_history.resubmitted_at|date:"j M Y, H:i" }}</time></dd></div>{% endif %}
-      </dl>
-    </section>
-  {% endif %}{% endwith %}
 
   {% if region.status == "approved" %}{% include "admin/regions/region/outcomes.html" %}
   {% endif %}
