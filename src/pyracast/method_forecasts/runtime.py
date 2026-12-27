@@ -81,6 +81,7 @@ from .fetching import (
     aligned_checks,
 )
 from .inputs import (
+    SharedWork,
     WeatherSite,
     history_refusal,
     latest_site_facts,
@@ -738,6 +739,8 @@ def _compute(
     attempt: CheckAttempt,
     days: tuple[date, ...],
     elapsed: Callable[[], float],
+    *,
+    shared: SharedWork | None = None,
 ) -> list[MethodIssue]:
     if not days:
         return []
@@ -755,6 +758,7 @@ def _compute(
         check.outcomes,
         weather_ids=list(attempt.weather_ids),
         target_days=days,
+        shared=shared,
     )
     started = _compute_start(elapsed)
     rows = issue.compute_rows(
@@ -1043,6 +1047,7 @@ def _deliver_check(
     attempt = override or replay or _attempt(prepared.view)
     label = attempt.label(job.slot_at)
     errors = attempt.outcomes
+    shared = SharedWork()
     try:
         catch_up = job.phase == SlotPhase.CATCH_UP
         needed = progress.needed(site, label, catch_up, days)
@@ -1059,6 +1064,7 @@ def _deliver_check(
                     issue.HISTORY_THRESHOLDS,
                     as_of=as_of,
                     weather_ids=list(attempt.weather_ids),
+                    shared=shared,
                 )
             ) is not None:
                 attempt = replace(attempt, runs=())
@@ -1098,7 +1104,7 @@ def _deliver_check(
             catch_up=catch_up,
             days=days,
         )
-        _check(lease, check, attempt, check.ready(needed), elapsed)
+        _check(lease, check, attempt, check.ready(needed), elapsed, shared=shared)
     except LeaseLostError:
         return
     except (ComputeBudgetError, ComputationError, ValueError) as error:
@@ -1128,13 +1134,17 @@ def _check(
     attempt: CheckAttempt,
     ready: set[date],
     elapsed: Callable[[], float],
+    *,
+    shared: SharedWork | None = None,
 ) -> None:
     site = check.site
     today = slot_day(site.slot, site.plant.timezone)
     ahead = tuple(day for day in horizons(site.slot, site.plant.timezone) if day in ready)
-    earlier = _compute(lease, check, attempt, ahead, elapsed)
+    earlier = _compute(lease, check, attempt, ahead, elapsed, shared=shared)
     _store(lease, earlier, attempt)
-    rows = _compute(lease, check, attempt, (today,) if today in ready else (), elapsed)
+    rows = _compute(
+        lease, check, attempt, (today,) if today in ready else (), elapsed, shared=shared
+    )
     check.progress.add([*earlier, *rows])
     _finish(lease, check, rows, meter_day_complete(site), attempt)
 
