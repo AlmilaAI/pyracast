@@ -48,6 +48,8 @@ Trade and money are hourly. Only the balancing market turns to 15 minutes, not b
 
 No duty to send forecasts or weather was found for solar.
 
+Balance itself is a duty: use every means until delivery; EPİAŞ reports systematic breaches to EPDK [DUY] 6(4)-(5). An untrue KGÜP or capacity goes there too [DUY] 69/A(3). So never lean a forecast, sale or plan to the side that looks cheaper.
+
 ## What software can read and file
 | Data | Route | Delay | Limits |
 |---|---|---|---|
