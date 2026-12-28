@@ -27,7 +27,7 @@ A plant in YEKDEM or YEKA keeps the day of its row [DUY] 69, [AGG] 2, 5, 8, 9, [
 | **H − 30 min** | Last KGÜP update, with or without a trade; earlier frozen by an instruction or a place on the constraint list | [DUY] 69(1), 71(3) |
 | Next month, 11th / 15th | Preliminary / final settlement, the final on the next working day | [DUY] 132/A |
 
-The regulation still prints 11:30, 16:00 and two hours for offers, bilateral notices and the gate; EPİAŞ notices moved them. From 1 January 2027, when TEİAŞ's own systems keep its reserve purchase from ending by 10:30, EPİAŞ moves offers to as late as 14:15 and final prices to 15:45; 15:30 stays [DUY] 50(2).
+The regulation still prints 11:30, 16:00 and two hours for offers, notices and gate; EPİAŞ moved them. From 1 January 2027, when TEİAŞ's own systems keep its reserve purchase from ending by 10:30, EPİAŞ moves offers to as late as 14:15 and final prices to 15:45; 15:30 stays [DUY] 50(2).
 
 Trade and money are hourly. Only the balancing market turns to 15 minutes, not before 1 January 2028 [DEC5].
 
@@ -46,9 +46,7 @@ Trade and money are hourly. Only the balancing market turns to 15 minutes, not b
 | YEKDEM choice | Licensed plant | 30 November for the next year | [YEK] 5 |
 | Hourly gross output (YTBS), where TEİAŞ has no meter | Licensed plant | 02:00 on D+1, by a secondary source | [YTBS] |
 
-No duty to send forecasts or weather was found for solar.
-
-Balance itself is a duty: use every means until delivery; EPİAŞ reports systematic breaches to EPDK [DUY] 6(4)-(5). An untrue KGÜP or capacity goes there too [DUY] 69/A(3). So never lean a forecast, sale or plan to the side that looks cheaper.
+No duty to send forecasts or weather was found. Balance is one: systematic breaches [DUY] 6(4)-(5) and untrue KGÜP or capacity [DUY] 69/A(3) go to EPDK. Never lean figures toward the cheaper side.
 
 ## What software can read and file
 | Data | Route | Delay | Limits |
