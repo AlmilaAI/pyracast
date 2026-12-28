@@ -3,11 +3,8 @@
 Plant records (`src/pyracast/plants/`, `src/pyracast/regions/`).
 
 ## Technical details
-- Workspace admins and editing support can record the usual way snow is cleared. An explicit unknown
-  overrides published evidence. Clearing the answer restores any dated site evidence for the connected
-  EIC. Replacing a meter under the same connected EIC preserves the answer. Switching codes or
-  disconnecting starts a separate answer, even when reconnecting the same code.
-  This describes routine practice and has no effect on forecasts, outages or mail.
+- Workspace admins and editing support can record panel washing and what the plant does after snow.
+  A blank answer means unknown. The answers follow the plant and share the Technical details revision.
 - Changes append an immutable configuration revision holding meter point and production start; stale saves fail,
   name-only edits append none, and suspended plants refuse edits.
 - Mounting and inverter AC live on each dated capacity row. While one assumed fixed or tracking array spans all

@@ -32,7 +32,6 @@ from pyracast.api.errors import current_on_conflict
 from pyracast.api.parsers import DecimalJSONParser
 from pyracast.background.failures import limited_read
 from pyracast.change_requests.queries import with_own_pending_requests
-from pyracast.db import read_snapshot
 from pyracast.epias import TIMEZONE
 from pyracast.error_cost import Direction
 from pyracast.incidents.evidence import (
@@ -79,7 +78,7 @@ from pyracast.notifications.forecast_export import (
     forecast_workbook,
 )
 from pyracast.outreach.last_mail import last_mail_line
-from pyracast.plants import operations, snow_clearing
+from pyracast.plants import operations, panel_care
 from pyracast.plants.capacity import CapacityConflictError, local_day
 from pyracast.plants.comparison_workbook import (
     comparison_filename,
@@ -121,6 +120,7 @@ from pyracast.plants.serializers import (
     ErrorCostOutput,
     ErrorCostQuery,
     ObservationImportOutput,
+    PanelCareSerializer,
     PerformanceOutput,
     PerformanceQuery,
     PlantConflict,
@@ -140,8 +140,6 @@ from pyracast.plants.serializers import (
     ProductionHistoryOutput,
     ProductionQuery,
     ReturnHoursEnvelopeOutput,
-    SnowClearingInput,
-    SnowClearingOutput,
 )
 from pyracast.plants.site_api import propose_registration_eic
 from pyracast.regions.models import Region
@@ -376,20 +374,18 @@ class PlantView(ScopedView[Plant]):
         return Response(PlantOutput(plant).data)
 
 
-class SnowClearingView(ScopedView[Plant]):
-    @extend_schema(responses=SnowClearingOutput)
+class PanelCareView(ScopedView[Plant]):
+    @extend_schema(responses=PanelCareSerializer)
     def get(self, request: Request, **_kwargs: Any) -> Response:
-        with read_snapshot():
-            details = snow_clearing.clearing_details(self.plant())
-        return Response(SnowClearingOutput(details).data)
+        return Response(PanelCareSerializer.of(self.plant()))
 
-    @extend_schema(request=SnowClearingInput, responses=SnowClearingOutput)
+    @extend_schema(request=PanelCareSerializer, responses=PanelCareSerializer)
     def put(self, request: Request, **_kwargs: Any) -> Response:
         scope = self.scope()
-        data = SnowClearingInput(data=request.data)
+        data = PanelCareSerializer(data=request.data)
         data.is_valid(raise_exception=True)
-        details = snow_clearing.set_snow_clearing(*scope, **data.validated_data)
-        return Response(SnowClearingOutput(details).data)
+        plant = panel_care.save(*scope, **data.validated_data)
+        return Response(PanelCareSerializer.of(plant))
 
 
 class PlantForecastIntervalView(ScopedView[Plant]):

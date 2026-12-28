@@ -360,17 +360,18 @@
         "settings": "Settings",
         "plantSettings": "Plant settings",
         "technicalDetails": "Technical details",
-        "snow": {
-            "method": "Usual snow clearing",
-            "title": "How is snow usually cleared from the panels?",
-            "unanswered": "No answer",
+        "panelCare": {
+            "title": "Panel care",
+            "washing": "How are the panels usually washed?",
+            "snow": "What happens after snow?",
+            "blank": "Unknown",
+            "tractor": "Tractor",
+            "rain": "Rain only",
             "machine": "Machine or robot",
-            "crew": "Crew",
-            "both": "Crew and machine",
-            "natural_only": "Natural melting or sliding only",
-            "unknown": "Unknown",
-            "fromSource": "Use published method ({practice})",
-            "source": "Source ({date})"
+            "melt": "Natural melting or sliding only",
+            "tracker": "Trackers turned steep",
+            "robot": "Robot",
+            "crew": "Crew"
         },
         "forecastInterval": "Forecast period",
         "forecastIntervalHourly": "Hourly",

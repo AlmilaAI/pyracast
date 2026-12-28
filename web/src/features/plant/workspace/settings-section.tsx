@@ -40,7 +40,7 @@ import { ProductionAbovePower } from "../production-above-power";
 import { onDemandSection } from "../on-demand-section";
 import { RegionSettings } from "../region-settings";
 import { Reminders } from "../reminders";
-import { SnowClearing } from "./snow-clearing";
+import { PanelCare } from "./panel-care";
 import { CapacityList } from "./capacity-list";
 import { stationsHoldAc } from "./capacity-rows";
 import { ParameterConflict } from "./parameter-conflict";
@@ -154,7 +154,11 @@ export function SettingsSection({
                             />
                         )}
                         {canManage && (
-                            <SnowClearing scope={scope} editable={editable} />
+                            <PanelCare
+                                scope={scope}
+                                editable={editable}
+                                onChanged={onChanged}
+                            />
                         )}
                         {editable && (
                             <PlantCode

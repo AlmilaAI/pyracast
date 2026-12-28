@@ -133,15 +133,14 @@ def listed(client: Client, record: Model) -> bool:
     return bool(page.context["cl"].queryset.filter(pk=record.pk).exists())
 
 
-def test_plant_record_keeps_snow_clearing_private(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_plant_record_keeps_panel_care_private(monkeypatch: pytest.MonkeyPatch) -> None:
     _, plant = make_plant(monkeypatch)
-    Plant.objects.filter(pk=plant.pk).update(
-        snow_clearing="machine", snow_clearing_run=0, snow_clearing_revision=1
-    )
+    Plant.objects.filter(pk=plant.pk).update(panel_washing="robot", snow_clearing="machine")
     client, _ = verified_admin()
     response = client.get(reverse("admin:plants_plant_change", args=(plant.pk,)))
     assert response.status_code == 200
     assert b"field-name" in response.content
+    assert b"field-panel_washing" not in response.content
     assert b"field-snow_clearing" not in response.content
 
 
@@ -434,12 +433,12 @@ def test_the_console_lists_the_changes_of_a_visit_oldest_first(
 
 
 VISIT_ACTIVITY = (
-    ("GET", "regions/plants/snow-clearing", "Snow clearing method", "Kar temizleme yöntemi"),
+    ("GET", "regions/plants/panel-care", "Panel care", "Panel bak\u0131m\u0131"),
     (
         "PUT",
-        "regions/plants/snow-clearing",
-        "Snow clearing method saved",
-        "Kar temizleme yöntemi kaydedildi",
+        "regions/plants/panel-care",
+        "Panel care saved",
+        "Panel bak\u0131m\u0131 kaydedildi",
     ),
     ("GET", "tenants", "Workspaces", "Çal\u0131şma alanlar\u0131"),
     ("GET", "sites", "Plants", "Santraller"),

@@ -174,10 +174,9 @@ PLANT_EVENT_DETAILS: Mapping[str, DetailShape] = {
         "kind": TEXT,
         "reference": TEXT,
     },
-    PlantEventAction.SNOW_CLEARING_CHANGED: {
-        "previous": OPTIONAL_TEXT,
-        "declaration": OPTIONAL_TEXT,
-        "run": INTEGER,
+    PlantEventAction.PANEL_CARE_CHANGED: {
+        "panel_washing": OPTIONAL_TEXT,
+        "snow_clearing": OPTIONAL_TEXT,
         "revision": INTEGER,
     },
     PlantEventAction.FORECAST_INTERVAL_CHANGED: {
@@ -210,7 +209,7 @@ CONSOLE_PLANT_EVENT_DETAILS: Mapping[str, frozenset[str]] = {
     PlantEventAction.PLANT_CODE_REMOVED: frozenset(PLANT_CODE_REMOVED),
     PlantEventAction.REGIME_CHANGED: frozenset({"revision", "operation", "origin", "row_count"}),
     PlantEventAction.REGIME_EVIDENCE_RECORDED: frozenset({"evidence_id", "kind", "reference"}),
-    PlantEventAction.SNOW_CLEARING_CHANGED: frozenset({"revision"}),
+    PlantEventAction.PANEL_CARE_CHANGED: frozenset({"revision"}),
     PlantEventAction.FORECAST_INTERVAL_CHANGED: frozenset(
         {"previous_minutes", "forecast_interval_minutes"}
     ),

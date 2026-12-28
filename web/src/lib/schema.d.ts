@@ -804,6 +804,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/panel-care/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_regions_plants_panel_care_retrieve"];
+        put: operations["tenants_regions_plants_panel_care_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/performance/": {
         parameters: {
             query?: never;
@@ -1022,22 +1038,6 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["tenants_regions_plants_regime_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/snow-clearing/": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["tenants_regions_plants_snow_clearing_retrieve"];
-        put: operations["tenants_regions_plants_snow_clearing_update"];
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3352,6 +3352,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["TrashedRegionOutput"][];
         };
+        PanelCare: {
+            parameters_revision: number;
+            panel_washing:
+                | (
+                      | components["schemas"]["PanelWashingEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            snow_clearing:
+                | (
+                      | components["schemas"]["SnowClearingEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+        };
         /**
          * @description * `south` - South
          *     * `south_east` - South-east
@@ -3383,6 +3398,14 @@ export interface components {
             /** Format: double */
             azimuth: number;
         };
+        /**
+         * @description * `robot` - Robot
+         *     * `tractor` - Tractor
+         *     * `crew` - Crew
+         *     * `rain` - Rain only
+         * @enum {string}
+         */
+        PanelWashingEnum: "robot" | "tractor" | "crew" | "rain";
         PerformanceDay: {
             /** Format: date */
             date: string;
@@ -3615,7 +3638,7 @@ export interface components {
          *     * `production_changed` - Production changed
          *     * `outage_history_rechecked` - Outage history rechecked
          *     * `regime_changed` - Licence and sales changed
-         *     * `snow_clearing_changed` - Snow clearing changed
+         *     * `panel_care_changed` - Panel care changed
          *     * `forecast_interval_changed` - Forecast interval changed
          * @enum {string}
          */
@@ -3629,7 +3652,7 @@ export interface components {
             | "production_changed"
             | "outage_history_rechecked"
             | "regime_changed"
-            | "snow_clearing_changed"
+            | "panel_care_changed"
             | "forecast_interval_changed";
         PlantForecastIntervalInput: {
             forecast_interval_minutes: components["schemas"]["ForecastIntervalMinutesEnum"];
@@ -5093,40 +5116,11 @@ export interface components {
         /**
          * @description * `machine` - Machine or robot
          *     * `crew` - Crew
-         *     * `both` - Crew and machine
-         *     * `natural_only` - Natural melting or sliding only
-         *     * `unknown` - Unknown
+         *     * `melt` - Natural melting or sliding only
+         *     * `tracker` - Trackers turned steep
          * @enum {string}
          */
-        SnowClearingEnum:
-            "machine" | "crew" | "both" | "natural_only" | "unknown";
-        SnowClearingEvidenceOutput: {
-            practice: components["schemas"]["SnowClearingEnum"];
-            /** Format: uri */
-            source: string;
-            /** Format: date */
-            as_of: string;
-        };
-        SnowClearingInput: {
-            version: string;
-            declaration:
-                | (
-                      | components["schemas"]["SnowClearingEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-        };
-        SnowClearingOutput: {
-            version: string;
-            declaration:
-                | (
-                      | components["schemas"]["SnowClearingEnum"]
-                      | components["schemas"]["NullEnum"]
-                  )
-                | null;
-            evidence:
-                components["schemas"]["SnowClearingEvidenceOutput"] | null;
-        };
+        SnowClearingEnum: "machine" | "crew" | "melt" | "tracker";
         /**
          * @description * `earlier_entered` - earlier_entered
          *     * `meter` - meter
@@ -9484,6 +9478,146 @@ export interface operations {
             };
         };
     };
+    tenants_regions_plants_panel_care_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanelCare"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_panel_care_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PanelCare"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PanelCare"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Use the content type specified for this request. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     tenants_regions_plants_performance_retrieve: {
         parameters: {
             query?: {
@@ -10666,146 +10800,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlantConflict"];
-                };
-            };
-            /** @description Use the content type specified for this request. */
-            415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description API failure. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    tenants_regions_plants_snow_clearing_retrieve: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                plant_id: number;
-                region_id: number;
-                tenant_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SnowClearingOutput"];
-                };
-            };
-            /** @description Sign-in is required. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Access was refused. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description The addressed item or page does not exist. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description API failure. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
-    tenants_regions_plants_snow_clearing_update: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                plant_id: number;
-                region_id: number;
-                tenant_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SnowClearingInput"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SnowClearingOutput"];
-                };
-            };
-            /** @description The request input was refused. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Sign-in is required. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description Access was refused. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-            /** @description The addressed item or page does not exist. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Use the content type specified for this request. */

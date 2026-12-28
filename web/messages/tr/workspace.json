@@ -360,17 +360,18 @@
         "settings": "Ayarlar",
         "plantSettings": "Santral ayarları",
         "technicalDetails": "Teknik bilgiler",
-        "snow": {
-            "method": "Kar temizleme yöntemi",
-            "title": "Panellerdeki kar genellikle nasıl temizlenir?",
-            "unanswered": "Yanıt yok",
+        "panelCare": {
+            "title": "Panel bakımı",
+            "washing": "Paneller genellikle nasıl yıkanır?",
+            "snow": "Kar yağdıktan sonra ne yapılır?",
+            "blank": "Bilinmiyor",
+            "tractor": "Traktör",
+            "rain": "Yalnızca yağmur",
             "machine": "Makine veya robotla",
-            "crew": "Ekiple",
-            "both": "Ekip ve makineyle",
-            "natural_only": "Kendiliğinden erir veya kayar",
-            "unknown": "Bilinmiyor",
-            "fromSource": "Yayımlanan yöntemi kullan ({practice})",
-            "source": "Kaynak ({date})"
+            "melt": "Kendiliğinden erir veya kayar",
+            "tracker": "Takip sistemi dik konuma alınır",
+            "robot": "Robot",
+            "crew": "Ekip"
         },
         "forecastInterval": "Tahmin periyodu",
         "forecastIntervalHourly": "Saatlik",

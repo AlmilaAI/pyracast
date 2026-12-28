@@ -221,9 +221,6 @@ msgstr "Kapsam"
 msgid "Crew"
 msgstr "Ekip"
 
-msgid "Crew and machine"
-msgstr "Ekip ve makine"
-
 msgid "Curtailed"
 msgstr "Kısıldı"
 
@@ -923,15 +920,6 @@ msgstr "Tek eksenli takip"
 msgid "Size"
 msgstr "Büyüklük"
 
-msgid "Snow clearing changed"
-msgstr "Kar temizleme yöntemi değiştirildi"
-
-msgid "Snow clearing method"
-msgstr "Kar temizleme yöntemi"
-
-msgid "Snow clearing method saved"
-msgstr "Kar temizleme yöntemi kaydedildi"
-
 msgid "So far"
 msgstr "Şimdiye kadar"
 
@@ -1188,3 +1176,24 @@ msgstr "firmanız"
 
 msgid "your counterparty"
 msgstr "karşı taraf"
+
+msgid "Panel care"
+msgstr "Panel bakımı"
+
+msgid "Panel care changed"
+msgstr "Panel bakımı değiştirildi"
+
+msgid "Panel care saved"
+msgstr "Panel bakımı kaydedildi"
+
+msgid "Rain only"
+msgstr "Yalnızca yağmur"
+
+msgid "Robot"
+msgstr "Robot"
+
+msgid "Tractor"
+msgstr "Traktör"
+
+msgid "Trackers turned steep"
+msgstr "Takip sistemi dik konuma alınır"

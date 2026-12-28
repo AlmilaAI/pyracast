@@ -604,10 +604,10 @@ async function openScreen(
         page.locator("main").getByText(screen.ready(language)).first(),
     ).toBeVisible();
     if (screen.name === "Technical details") {
-        const { snow } = (language === "en" ? enWorkspace : trWorkspace)
+        const { panelCare } = (language === "en" ? enWorkspace : trWorkspace)
             .PlantWorkspace;
         await expect(
-            page.getByRole("combobox", { name: snow.title }),
+            page.getByRole("combobox", { name: panelCare.washing }),
         ).toBeEnabled();
     }
     const { tomorrowReading } = (language === "en" ? enCore : trCore).Dashboard;

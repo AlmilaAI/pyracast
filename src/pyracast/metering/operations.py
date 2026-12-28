@@ -710,13 +710,6 @@ def _apply_connection_write(
         else:
             connection.supersede_open_jobs()
             connection.unsubscribe_schedules()
-            if (
-                connection.enabled
-                and connection.eic == identity.eic
-                and plant.snow_clearing_run == connection.revision
-            ):
-                plant.snow_clearing_run = plan.revision
-                plant.save(update_fields=("snow_clearing_run",))
         connection.revision = plan.revision
         connection.provider_plant_id = identity.provider_plant_id
         connection.settlement_plant_id = plan.settlement_plant_id

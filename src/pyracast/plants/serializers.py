@@ -78,6 +78,7 @@ from pyracast.plants.models import (
     MountingType,
     MountKind,
     ObservationQuality,
+    PanelWashing,
     Plant,
     PlantConfiguration,
     ProductionObservation,
@@ -120,7 +121,6 @@ from pyracast.plants.registration_rules import (
     SiteEquipmentChoice,
     ZeroExportDevice,
 )
-from pyracast.plants.snow_clearing import ClearingDetails
 
 type Allowlist = Mapping[str, "Allowlist | None"]
 
@@ -775,21 +775,20 @@ class PlantOutput(serializers.ModelSerializer[Plant]):
         read_only_fields = fields
 
 
-class SnowClearingInput(InputSerializer):
-    version = serializers.CharField(max_length=64)
-    declaration = serializers.ChoiceField(choices=SnowClearing.choices, allow_null=True)
+class PanelCareSerializer(InputSerializer):
+    parameters_revision = serializers.IntegerField(min_value=1)
+    panel_washing = serializers.ChoiceField(choices=PanelWashing.choices, allow_null=True)
+    snow_clearing = serializers.ChoiceField(choices=SnowClearing.choices, allow_null=True)
 
-
-class SnowClearingEvidenceOutput(serializers.Serializer[dict[str, Any]]):
-    practice = serializers.ChoiceField(choices=SnowClearing.choices)
-    source = serializers.URLField()  # type: ignore[assignment]
-    as_of = serializers.DateField()
-
-
-class SnowClearingOutput(serializers.Serializer[ClearingDetails]):
-    version = serializers.CharField()
-    declaration = serializers.ChoiceField(choices=SnowClearing.choices, allow_null=True)
-    evidence = SnowClearingEvidenceOutput(allow_null=True)
+    @classmethod
+    def of(cls, plant: Plant) -> dict[str, Any]:
+        return cls(
+            {
+                "parameters_revision": plant.parameters_revision,
+                "panel_washing": plant.panel_washing,
+                "snow_clearing": plant.snow_clearing,
+            }
+        ).data
 
 
 class PlantForecastIntervalInput(InputSerializer):
