@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 import httpx
 import numpy as np
 import pytest
+from django.conf import LazySettings
 from django.db import close_old_connections, connections
 from django.utils import timezone
 from pytest_django import DjangoAssertNumQueries
@@ -31,12 +32,12 @@ from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
 from pyracast.openmeteo.access import Mode
-from pyracast.openmeteo.client import OpenMeteoError
+from pyracast.openmeteo.client import OpenMeteoError, open_client
 from pyracast.openmeteo.public_store.child import NOT_READY, point_answer
 from pyracast.openmeteo.public_store.objects import Limits, StoreObjects
 from pyracast.weather_centres import collection, point_history, reads, schedule
 from pyracast.weather_centres.models import CentreRun, CentreRunState, WeatherNextBox
-from pyracast.weather_centres.reading import order, roads
+from pyracast.weather_centres.reading import order, paid_clouds, roads, weathernext
 from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.runs import (
     HOSTED_MODELS,
@@ -1822,3 +1823,36 @@ def test_google_wait_outlives_reserve_opening_when_history_stops_during_read(
     reserve.assert_not_called()
     assert not WeatherReceipt.objects.exists()
     assert WeatherPointSpend.objects.get().entry_calls == 0
+
+
+@pytest.mark.parametrize("run", [cloud_run(DAY - 5 * ONE_DAY), weathernext_runs(DAY)[0]])
+def test_history_stop_during_paid_429_cancels_the_free_fallback(
+    run: Run, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    now = datetime(2026, 12, 24, 4, 10, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    settings.PYRACAST_OPENMETEO_API_KEY = "test-fallback"
+    feed = weather_feed(live_plant(38.81, 29.94))
+    lease = weather_history_delivery._claim_after_expiry(feed.pk, timezone.now)
+    assert lease is not None
+    requests: list[str] = []
+
+    def stop_during_request(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.host)
+        weather_history_delivery._stop(lease, timezone.now, WeatherHistoryStop.PROVIDER_UNAVAILABLE)
+        return httpx.Response(429, headers={"Retry-After": "120"})
+
+    monkeypatch.setattr(
+        collection, "read_apart", MagicMock(side_effect=OpenMeteoError(NOT_READY, retryable=True))
+    )
+    clouds = run.source == Source.CLOUD_LAYERS
+    monkeypatch.setattr(
+        paid_clouds if clouds else weathernext,
+        "open_client",
+        lambda _, **hooks: open_client(httpx.MockTransport(stop_during_request), **hooks),
+    )
+    deliver(run)
+    host = "single-runs" if clouds else "ensemble"
+    assert requests == [f"customer-{host}-api.open-meteo.com"]
+    assert WeatherReceipt.objects.get().service.mode == Mode.PAID
+    assert not CentreRun.objects.exists()

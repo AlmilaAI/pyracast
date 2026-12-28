@@ -49,6 +49,7 @@ from pyracast.weather_centres.runs import (
     Source,
     cloud_run,
     ensemble_run,
+    icon_run,
     last_look,
     morning_run,
     weathernext_runs,
@@ -909,6 +910,20 @@ def test_an_already_dispatched_archive_run_gets_its_turn(
     assert live not in store.asked
 
 
+def test_missing_archive_box_does_not_erase_an_existing_point(store: Store) -> None:
+    approve(A)
+    site = Site(*A, 0)
+    (kept,) = keep(site, DAWN)
+    store.gaps[DAWN] = NOT_READY
+
+    deliver(DAWN)
+    deliver(DAWN)
+
+    assert store.asked == {DAWN: 1}
+    assert CentreRun.objects.get(gap="missing").layout == {}
+    assert read_source(Source.WEATHERNEXT, site, DAY, DAY, known_at=NOW).runs == [kept]
+
+
 def test_a_history_turn_continues_after_storing_only_a_box(
     store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1085,6 +1100,41 @@ def test_refused_late_dawn_uses_evening_without_a_fictitious_gap(
     assert reading.runs[0].starts_at == EVENING.starts_at
     assert store.asked == ({DAWN: 1} if cached else {DAWN: 1, EVENING: 1})
     assert not WeatherReceipt.objects.exists()
+
+
+def test_approval_after_batch_selection_leaves_dawn_for_the_live_worker(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = last_look(DAY) + timedelta(minutes=31)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter((DAWN,)))
+    approve(A)
+    select = collection.next_run
+
+    def approve_after_selection(at: datetime, *, past_only: bool) -> Run:
+        assert past_only
+        assert select(at, past_only=True) == DAWN
+        transaction.on_commit(lambda: live_plant(*B))
+        return DAWN
+
+    monkeypatch.setattr(collection, "next_run", approve_after_selection)
+    previous = cloud_run(DAY - timedelta(days=1))
+    collection.deliver_centre_run(previous.job, paid_meter=centre_run_meter)
+    assert store.asked == {previous: 1}
+    assert not CentreRunState.objects.filter(starts_at=DAWN.starts_at).exists()
+    assert select(now) == DAWN
+    deliver(DAWN)
+    assert CentreRun.objects.get(starts_at=DAWN.starts_at, day=DAY).layout["points"] == [
+        list(A),
+        list(B),
+    ]
+
+
+def test_an_expired_icon_job_cannot_use_history_authority(store: Store) -> None:
+    approve(A)
+    deliver(icon_run(DAY))
+    assert not store.asked
+    assert not CentreRun.objects.exists()
 
 
 def test_history_batch_leaves_tomorrow_unfinished_until_live_work_is_done(

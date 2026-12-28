@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from functools import lru_cache, partial
 from time import monotonic
-from typing import Protocol
+from typing import Any, Protocol
 
 from django.db import DatabaseError, IntegrityError, close_old_connections, connection, transaction
 from django.db.models import Case, F, OuterRef, Q, Subquery, TextField, When
@@ -166,7 +166,7 @@ class _Demand:
     history: set[WeatherPoint]
 
 
-def _points(now: datetime, *, dispatch: bool = False) -> _Demand:
+def _demand_statement(now: datetime) -> tuple[sql.Composed, tuple[Any, ...]]:
     plants = Plant.objects.filter(
         issuable_plant(),
         region__tenant__is_internal=False,
@@ -208,6 +208,16 @@ def _points(now: datetime, *, dispatch: bool = False) -> _Demand:
         "UNION ALL SELECT DISTINCT false, latitude, longitude FROM hosted_weather_weatherfeed "
         "WHERE mode = {} AND status <> {}"
     ).format(sql.SQL(live_sql), sql.Literal(Mode.PAID), sql.Literal(WeatherFeedStatus.STOPPED))
+    return query, params
+
+
+# Compile the layout predicates once. Bind the clock anew and read both sets on every call.
+_DEMAND_SQL, _DEMAND_PARAMS = _demand_statement(_EPOCH)
+
+
+def _points(now: datetime, *, dispatch: bool = False) -> _Demand:
+    query = _DEMAND_SQL
+    params = tuple(now if value == _EPOCH else value for value in _DEMAND_PARAMS)
     if dispatch:
         # SET LOCAL must precede even the table locks taken while planning the SELECT.
         query = sql.SQL(
@@ -494,8 +504,6 @@ def _hosted_wanted(
     if not store_open:
         return False
     open_points = _hosted_open_points(run, active_points, now)
-    if not open_points:
-        return False
     model = HOSTED_MODELS[run.source]
     covered = {(p.latitude, p.longitude) for p in hosted_covered.get((model, run.starts_at), ())}
     if run.source == Source.GFS:
@@ -1562,32 +1570,31 @@ def _cloud_purpose(purpose: str, road: str) -> str:
 def _buy_clouds(
     run: Run, points: Points, purpose: str, paid_meter: PaidMeter, attempt: _Attempt
 ) -> list[CentreRun]:
-    def ask(by_road: Access) -> ReadRun | None:
-        nonlocal points
-        points = sorted(_points(timezone.now()).history.intersection(points))
-        if not points:
-            return None
-        return read_paid_clouds(
+    def ask(by_road: Access) -> list[CentreRun]:
+        authorized = sorted(_points(timezone.now()).history.intersection(points))
+        if not authorized:
+            return []
+        answer = read_paid_clouds(
             run,
-            points,
+            authorized,
             by_road,
-            paid_meter(by_road, purpose=_cloud_purpose(purpose, by_road.road), points=points),
+            paid_meter(by_road, purpose=_cloud_purpose(purpose, by_road.road), points=authorized),
             timezone.now,
         )
+        rows, _ = _point_rows(run, authorized, Road.PAID, answer)
+        return rows
 
     try:
         access = configured_access()
         if access.mode != Mode.PAID:
             raise OpenMeteoError("paid_mode_required", retryable=False)
-        answer = ask_open_road(
+        return ask_open_road(
             access,
             Endpoint.SINGLE_RUNS,
             ask,
             now=timezone.now,
             exclude=OPEN_FILES,
         )
-        if answer is None:
-            return []
     except OpenMeteoError as error:
         _record_road_error(attempt, run, Road.PAID, error, timezone.now())
         if error.code in _RETRYABLE_CLOUD_OUTCOMES:
@@ -1597,8 +1604,6 @@ def _buy_clouds(
         if gap := _sent_cloud_gap(run, purpose, error.code):
             return [gap]
         return []
-    rows, _ = _point_rows(run, points, Road.PAID, answer)
-    return rows
 
 
 def _extract_box_rows(

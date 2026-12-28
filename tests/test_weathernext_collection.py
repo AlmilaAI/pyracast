@@ -288,6 +288,8 @@ def test_a_run_that_no_longer_helps_the_bid_is_a_gap_and_nothing_is_asked(
     at(_on_the_25th(clock))
 
     deliver(BID_RUN)
+    if gaps:
+        deliver(BID_RUN)
 
     assert CentreRun.objects.filter(gap="missing").count() == gaps
     assert len(files.asked) == 1 - gaps
