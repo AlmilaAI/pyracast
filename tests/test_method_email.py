@@ -16,7 +16,7 @@ from pyracast.notifications.mail import build_message
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.preparation import delivery_matches_live
 from pyracast.notifications.reminder_notice import reminder_footer
-from pyracast.plants.models import Plant, PlantMethodFacts
+from pyracast.plants.models import ForecastUpdateState, Plant, PlantMethodFacts
 from tests.support.domain import System
 from tests.support.method_email import (
     MORNING,
@@ -75,6 +75,7 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
     )
     # This test checks outage overlay handling at SLOT without waiting for a forecast update.
     Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
+    ForecastUpdateState.objects.filter(plant=plant).delete()
 
     assert process_notification(delivery.pk, SLOT)
     delivery.refresh_from_db()

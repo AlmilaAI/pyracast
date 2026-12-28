@@ -447,6 +447,7 @@ def test_between_cycle_tick_resolves_pending_proposal_without_slow_round() -> No
     actors = {
         "send_outbound_mail": MagicMock(),
         "send_outreach_mail": MagicMock(),
+        "update_forecast_forward": MagicMock(),
         "collect_epias": MagicMock(),
         "refresh_market_directory": MagicMock(),
     }
@@ -748,6 +749,7 @@ def test_between_cycle_tick_dispatches_directory_refresh_when_list_is_missing(
     actors = {
         "send_outbound_mail": MagicMock(),
         "send_outreach_mail": MagicMock(),
+        "update_forecast_forward": MagicMock(),
         "collect_epias": MagicMock(),
         "refresh_market_directory": refresh_actor,
     }

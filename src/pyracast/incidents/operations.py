@@ -54,6 +54,7 @@ from pyracast.plants.capacity import (
     with_latest_capacity,
 )
 from pyracast.plants.display_units import plant_display_units
+from pyracast.plants.forecast_update_wakes import request_forward_forecast_update
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
@@ -296,6 +297,7 @@ def _write(
     actor: User | None,
     *,
     stated_at: datetime | None = None,
+    wake: bool = True,
 ) -> PlantIncident:
     previous = (
         PlantIncident.objects.values_list(*FORECAST_AFFECTING_INCIDENT_FIELDS).get(
@@ -336,6 +338,8 @@ def _write(
         plant.forecast_incident_revision_id = revision.pk
         if plant.forecast_updates_dirty_since is None:
             plant.forecast_updates_dirty_since = now
+        if wake and actor is not None:
+            request_forward_forecast_update(plant.pk)
     if forecast_changed and effects.intersection(WHOLE_PLANT_EFFECTS):
         whole_plant_record_changed(plant.pk, min(starts), now)
     return row
@@ -493,13 +497,15 @@ def _create(
     plant: Plant,
     key: UUID | None,
     values: dict[str, Any],
+    *,
+    wake: bool = True,
 ) -> PlantIncident:
     previous = _replay(actor, plant, key, values)
     if previous is not None:
         return previous
     row = prepare_incident(actor, plant, values=values)
     row.idempotency_key = key
-    return _write(plant, row, actor)
+    return _write(plant, row, actor, wake=wake)
 
 
 def create_incident(
@@ -540,11 +546,19 @@ def create_incidents(
         if recorded not in (0, len(periods)):
             raise ConflictError(ErrorCode.IDEMPOTENCY_KEY_REUSED)
         rows = [
-            _create(actor, plant, key, {**values, "starts_at": starts_at, "ends_at": ends_at})
+            _create(
+                actor,
+                plant,
+                key,
+                {**values, "starts_at": starts_at, "ends_at": ends_at},
+                wake=False,
+            )
             for key, (starts_at, ends_at) in zip(keys, periods, strict=False)
         ]
         if check_impact is not None and not recorded:
             check_impact(plant, rows)
+        if not recorded and rows:
+            request_forward_forecast_update(plant.pk)
         return rows
 
 
@@ -708,7 +722,7 @@ def return_stations(
         if check_impact is not None:
             check_impact(plant, (back, rest))
         # In this order no moment between the two revisions reads fewer stations out than were.
-        _write(plant, back, actor)
+        _write(plant, back, actor, wake=False)
         _write(plant, rest, actor)
         if rest.ends_at is None:
             _answer(plant, rest.revisions.get(revision=rest.revision), actor)

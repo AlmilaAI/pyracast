@@ -110,9 +110,13 @@ export type Loaded<T> = {
     discard(): void;
 };
 
+export type PollState = { failed: boolean };
+
 // `enabled: false` only reads what another reader of the same request stored.
 export type PollCadence<T = unknown> =
-    number | false | ((data: T | undefined) => number | false);
+    | number
+    | false
+    | ((data: T | undefined, state: PollState) => number | false);
 
 type Polling<T = unknown> = {
     poll?: PollCadence<T>;
@@ -259,11 +263,12 @@ function useLoaded<T>(
             const stored = query.state.data;
             const value =
                 stored && "value" in stored ? stored.value : undefined;
-            const cadenceMs = pauseAutomaticRefresh
-                ? false
-                : typeof poll === "function"
-                  ? poll(value)
-                  : poll;
+            const cadenceMs =
+                !enabled || pauseAutomaticRefresh
+                    ? false
+                    : typeof poll === "function"
+                      ? poll(value, { failed: query.state.error != null })
+                      : poll;
             return pollInterval(
                 cadenceMs,
                 stored && "requests" in stored ? stored.requests : 1,

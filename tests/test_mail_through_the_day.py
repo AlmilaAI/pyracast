@@ -11,7 +11,7 @@ from django.db import IntegrityError, connection, transaction
 from pyracast.notifications import preparation, update_causes
 from pyracast.notifications.mail_changes import UpdateCause
 from pyracast.notifications.models import NotificationDelivery as Delivery
-from pyracast.plants.models import MethodIssue, Plant
+from pyracast.plants.models import ForecastUpdateState, MethodIssue, Plant
 from tests.support.invariants import stored_again
 from tests.support.mail_day import DAY, Step, at, choose, day_of, earlier_forecast, look
 from tests.support.method_email import TODAY, TOMORROW, issue
@@ -377,6 +377,7 @@ def test_one_recalculation_names_both_records_behind_it(morning: Morning) -> Non
         version = lowered_version(row, at("10:00"), reason="outage_record")
         stored_again(version, capacity=capacity_of(m.facts.plant))
         Plant.objects.update(forecast_updates_dirty_since=None)
+        ForecastUpdateState.objects.filter(plant_id=m.facts.plant_id).delete()
 
     assert day_of(m, steps={"10:00": recalculated}) == ["09:00", "10:15"]
 

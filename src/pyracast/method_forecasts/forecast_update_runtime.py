@@ -15,7 +15,7 @@ from django.utils import timezone
 from pyracast.accounts.fairness import advance_turn, band
 from pyracast.background.admission import lock_admission, try_forward_update_lock
 from pyracast.background.claims import claim_unless_contended
-from pyracast.background.deadlines import LEASE
+from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import holding, owns, release, take
 from pyracast.forecast_method.contract import DayForecast
@@ -23,6 +23,7 @@ from pyracast.hosted_weather.models import HostedRun, HostedRunWithdrawal
 from pyracast.incidents.evidence import pinned_incidents
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import begun_by, capacity_rows, history_start
+from pyracast.plants.forecast_update_wakes import wake_next_forward_forecast_update
 from pyracast.plants.layout import layout_refusal
 from pyracast.plants.models import (
     ForecastUpdateLane,
@@ -77,6 +78,7 @@ from .retrospective_throttle import customer_work_held
 from .runtime import lock_plant_for_forecast
 
 logger = logging.getLogger(__name__)
+_OBSOLETE_DEFER = timedelta(seconds=DISPATCH_POLL_SECONDS)
 
 MAX_ATTEMPTS = FORECAST_UPDATE_MAX_ATTEMPTS
 # Any other fault may pass, so the update is tried again.
@@ -153,7 +155,19 @@ def _claim_state(
             return None
         if not bypass_admission:
             if row.lane == ForecastUpdateLane.FORWARD:
-                if customer_work_held(now, row.customer_rank) or not try_forward_update_lock():
+                if customer_work_held(
+                    now,
+                    row.customer_rank,
+                    is_internal=row.plant.region.tenant.is_internal,
+                ):
+                    if row.dispatched_at is not None and row.status in (
+                        ForecastUpdateStatus.PENDING,
+                        ForecastUpdateStatus.RETRY,
+                    ):
+                        row.dispatched_at = None
+                        row.save(update_fields=("dispatched_at",))
+                    return None
+                if not try_forward_update_lock():
                     return None
                 if (
                     ForecastUpdateState.objects.filter(
@@ -197,11 +211,13 @@ def _current_due_for_key(plant: Plant, key: CallKey, now: datetime) -> DueCall |
     return assess_single_call(plant, key, now)
 
 
-def _release_superseded(row: ForecastUpdateState, now: datetime) -> None:
+def _release_superseded(
+    row: ForecastUpdateState, now: datetime, *, available_at: datetime | None = None
+) -> None:
     release(row)
     row.status = ForecastUpdateStatus.PENDING
     row.attempts = max(0, row.attempts - 1)
-    row.available_at = now
+    row.available_at = now if available_at is None else available_at
     row.dispatched_at = None
     row.save(
         update_fields=(
@@ -410,14 +426,16 @@ def _completion(
                 or checked != observation
                 or row.target_issues != claimed.target_issues
             ):
-                _release_superseded(row, now)
+                _release_superseded(
+                    row, now, available_at=now + _OBSOLETE_DEFER if unknown else now
+                )
                 if locked.forecast_updates_dirty_since is None:
                     Plant.objects.filter(pk=locked.pk).update(forecast_updates_dirty_since=now)
             elif live_due is None:
                 if locked.forecast_updates_dirty_since is None:
                     row.delete()
                 else:
-                    _release_superseded(row, now)
+                    _release_superseded(row, now, available_at=now + _OBSOLETE_DEFER)
             elif (
                 clearing
                 or live_due.target_call_fingerprint != claimed_fp
@@ -1018,3 +1036,6 @@ def deliver_forecast_update(
         _record_transient_failure(
             plant, state_id, token, claimed_fp, error, expected=due, weather_ids=weather_ids
         )
+    finally:
+        if state.lane == ForecastUpdateLane.FORWARD and not bypass_admission:
+            wake_next_forward_forecast_update()
