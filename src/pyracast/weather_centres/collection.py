@@ -447,13 +447,13 @@ def _renewal_points(
         yield from missing
 
 
-def _load_centre_runs(
-    now: datetime, first: date, tomorrow: date
-) -> tuple[dict[Run, bool], dict[Run, Coverage], dict[Run, Coverage]]:
-    today_start = morning_of(now).date()
+@lru_cache(maxsize=4)
+def _centre_statement(
+    today_start: date, first: date, tomorrow: date
+) -> tuple[str, tuple[Any, ...]]:
     # ICON is live-only. WeatherNext history starts with the first genuine archived run.
     first_weathernext = min(FIRST_WEATHERNEXT_DAY, today_start)
-    rows = (
+    return (
         CentreRun.objects.filter(~FOR_TODAY | Q(day__gte=today_start), day__gte=first)
         .exclude(
             Q(source=Source.ICON, starts_at__lt=icon_run(tomorrow).starts_at)
@@ -484,7 +484,16 @@ def _load_centre_runs(
             "day",
             "road",
         )
+        .query.sql_with_params()
     )
+
+
+def _load_centre_runs(
+    now: datetime, first: date, tomorrow: date
+) -> tuple[dict[Run, bool], dict[Run, Coverage], dict[Run, Coverage]]:
+    with connection.cursor() as cursor:
+        cursor.execute(*_centre_statement(morning_of(now).date(), first, tomorrow))
+        rows = cursor.fetchall()
     on_record: dict[Run, bool] = {}
     primary: dict[Run, Coverage] = {}
     earlier: dict[Run, Coverage] = {}
@@ -693,9 +702,12 @@ def _candidates(
     in_time = {run for run, came in on_record.items() if came}
     candidates: dict[Run, _Candidate] = {}
     for run in _wanted(now, in_time, bool(demand.history)):
+        if run in on_record:
+            continue
         past = _past(run, now)
         if run.source not in POINT_SOURCES and run.source not in HOSTED_SOURCES:
-            if (demand.history if past else active_points) and run not in on_record:
+            points = demand.history if past else active_points
+            if points:
                 candidates[run] = _Candidate(set(), live=not past)
             continue
         if not active_points:

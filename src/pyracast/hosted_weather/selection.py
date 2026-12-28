@@ -3,7 +3,7 @@ from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from functools import lru_cache, reduce
-from operator import and_, or_
+from operator import and_
 
 from django.db.models import BooleanField, Case, Max, OuterRef, Q, QuerySet, Subquery, Value, When
 from django.db.models.expressions import RawSQL
@@ -72,9 +72,21 @@ def _eligible_runs(
     *,
     earliest: datetime | None = None,
     published: bool = True,
+    named: Collection[tuple[Model, datetime]] = (),
 ) -> QuerySet[HostedRun]:
+    if named:
+        contracts = Q()
+        for model, hour in named:
+            contracts |= Q(
+                model=model,
+                first_hour=hour,
+                kind="single_run",
+                evidence__contract_sha256=contract_sha256(mode, model, "single_run"),
+            )
+    else:
+        contracts = active_contracts(mode)
     rows = HostedRun.objects.filter(
-        active_contracts(mode),
+        contracts,
         Q(withdrawal__isnull=True) | Q(withdrawal__withdrawn_at__gt=earliest or cutoff),
         Q(evidence__legacy=True)
         | Q(
@@ -480,12 +492,11 @@ def held_named_runs(
     wanted = set(runs)
     if not wanted or not points:
         return {}
-    run_filter = reduce(or_, (Q(model=model.value, first_hour=hour) for model, hour in wanted))
     rows = (
-        _eligible_runs(mode, now, published=published)
-        .filter(run_filter, at_points(points), kind="single_run")
-        .select_related("evidence")
-        .only(
+        _eligible_runs(mode, now, published=published, named=wanted)
+        .filter(at_points(points))
+        .order_by("-version")
+        .values_list(
             "id",
             "model",
             "first_hour",
@@ -493,33 +504,16 @@ def held_named_runs(
             "latitude",
             "longitude",
             "elevation_m",
-            "version",
-            "evidence__ghi_mask",
-            "evidence__dni_mask",
-            "evidence__dhi_mask",
-            "evidence__temperature_2m_mask",
+            *(f"evidence__{name}" for name in REQUIRED_MASKS),
         )
-        .order_by("-version")
     )
     held: dict[tuple[Model, datetime], dict[Point, int]] = {}
-    for row in rows:
-        key = (Model(row.model), row.first_hour)
-        pair = (float(row.latitude), float(row.longitude))
+    for run_id, model, start, hours, lat, lon, elevation, *masks in rows:
+        key = (Model(model), start)
+        pair = (float(lat), float(lon))
         point = Point(*pair)
         if point in held.get(key, ()):
             continue
-        if hosted_mask_complete(
-            pair,
-            key[0],
-            row.first_hour,
-            row.hour_count,
-            row.elevation_m,
-            (
-                row.evidence.ghi_mask,
-                row.evidence.dni_mask,
-                row.evidence.dhi_mask,
-                row.evidence.temperature_2m_mask,
-            ),
-        ):
-            held.setdefault(key, {})[point] = row.id
+        if hosted_mask_complete(pair, key[0], start, hours, elevation, masks):
+            held.setdefault(key, {})[point] = run_id
     return held
