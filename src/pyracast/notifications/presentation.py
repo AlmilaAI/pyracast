@@ -463,10 +463,13 @@ def _return_hour_states(raw: object) -> ReturnHourStates | None:
         if isinstance(raw_quarters, list)
         else ()
     )
+    raw_hours = raw.get("hours")
+    hours = tuple(str(hour) for hour in raw_hours) if isinstance(raw_hours, list) else ()
     return ReturnHourStates(
         outages=outages,
         hourly_states=hourly_states,
         quarter_states=quarter_states,
+        hours=hours,
     )
 
 

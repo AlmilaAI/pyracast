@@ -1103,6 +1103,12 @@ def test_interactive_workbook_labels_and_defensive_fallbacks() -> None:
     # Missing hourly key.
     missing_h = replace(base_day, return_hours=ReturnHourStates(outage, ({}, {})))
     assert _build_interactive(report, missing_h, shown) is None
+    # Explicit hours naming a timestamp absent from intervals.
+    missing_explicit_h = replace(
+        base_day,
+        return_hours=ReturnHourStates(outage, ({}, {}), hours=("2026-04-20T00:00:00+00:00",)),
+    )
+    assert _build_interactive(report, missing_explicit_h, shown) is None
     # Mismatched quarter_states length.
     bad_q_len = replace(
         base_day,

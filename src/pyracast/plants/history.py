@@ -27,7 +27,9 @@ from pyracast.plants.issued_forecasts import (
     call_update_status,
 )
 from pyracast.plants.method_outlook import (
+    DayOutagesReader,
     OtherFigureReader,
+    ReturnHoursAvailableReader,
     ReturnHoursReader,
     display_changed,
     issued_overlays,
@@ -210,6 +212,8 @@ def plant_outlook(
     official_plan_read: OfficialPlanRead | None = None,
     refresh_state: Callable[[Plant, date, datetime], str] | None = None,
     other_figure: OtherFigureReader | None = None,
+    return_hours_available: ReturnHoursAvailableReader | None = None,
+    day_outages: DayOutagesReader | None = None,
     return_hours: ReturnHoursReader | None = None,
     include_export_details: bool = False,
     expected_stamp: str | None = None,
@@ -289,12 +293,17 @@ def plant_outlook(
                 as_issued=as_issued,
                 overlays=tuple(row for row in known.stops if row.overlaps(*day_bounds)),
             )
+            served_resolution = (
+                int(outlook["result"]["resolution_minutes"])
+                if isinstance(outlook["result"], Mapping)
+                else requested
+            )
             outlook["figure_stamp"] = _checked_figure_stamp(
                 chosen,
                 effective_chosen,
                 known,
                 as_issued=as_issued,
-                resolution_minutes=requested,
+                resolution_minutes=served_resolution,
                 expected_stamp=expected_stamp,
             )
             acted = (
@@ -309,6 +318,36 @@ def plant_outlook(
                 other_figure(chosen.issue, effective_chosen.version, acted, known, now)
                 if other_figure and chosen.issue is not None and acted is not None
                 else None
+            )
+            outlook["return_hours_available"] = (
+                return_hours_available(
+                    chosen.issue,
+                    effective_chosen.version,
+                    acted,
+                    known,
+                    cast(Mapping[str, Any] | None, outlook["other_figure"]),
+                    now,
+                    as_issued=as_issued,
+                )
+                if return_hours_available
+                and chosen.issue is not None
+                and acted is not None
+                and outlook["other_figure"] is not None
+                else False
+            )
+            outlook["day_outages"] = (
+                day_outages(
+                    chosen.issue,
+                    effective_chosen.version,
+                    known,
+                    *day_bounds,
+                    scenario=cast(Mapping[str, Any] | None, outlook["outage_scenario"]),
+                )
+                if day_outages
+                and chosen.issue is not None
+                and acted is not None
+                and (not has_incidents or has_incidents[0])
+                else []
             )
             _add_export_extras(
                 outlook,

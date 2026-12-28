@@ -11,28 +11,28 @@
 - Missing current or future forecasts show ordered prerequisites.
 - While a plant's [delivery is off](forecast-email.md#settings), the last visible day is the later of
   the first day off and yesterday.
-- Today and later keep `live_selection` over all live options, intraday too, and show update state
-  (`Updating`, `Updated`, or the failure with the shown time); while updating, copy and Excel wait until
-  the new figure arrives (with an explicit override once late or unreachable), and only scheduled retries send
+- Today and later keep `live_selection` over live options, intraday too, and show update state
+  (`Updating`, `Updated`, or the failure with the shown time); while updating, copy and Excel wait for
+  the new figure (with an override once late or unreachable), and only scheduled retries send
   `Retry-After`.
-- Past days (`D < plant today`) in Comparison, Forecast online, saved days and `best_selection` share one
+- Past days (`D < plant today`) in Comparison, Forecast, saved days and `best_selection` share one
   selection (`past_days` in `src/pyracast/plants/issue_choice.py`): only
-  the [morning's](forecast-issuance.md) day-before forecasts (slot date `>= D − 1` in plant time, before first
-  daylight) covering every scored interval at the day's resolution compete, ranked by smallest absolute energy error sum (1 Wh precision; newest wins
-  ties; no older-forecast fallback; manual reads offer later rounds too). Forecast shows Comparison's hours of a past day, except for a chosen or as-issued version.
-- Past plan days (`Europe/Istanbul`, licensed on `D` or covered by an official KGÜP link span on `D`;
-  `src/pyracast/plants/plan_source.py`) compare hourly, using only day-before forecasts whose update time and
-  committed version precede 15:30 on D−1, without fallback (`no_forecast_before_1530`).
+  [morning](forecast-issuance.md) day-before forecasts (`>= D − 1` in plant time, before first
+  daylight) covering every scored interval at the day's resolution compete by smallest absolute energy error sum (1 Wh; newest wins
+  ties; no older fallback; manual reads offer later rounds). Forecast shows Comparison's hours on past days, except chosen or as-issued versions.
+- Past plan days (`Europe/Istanbul`, licensed on `D` or linked by official KGÜP on `D`;
+  `src/pyracast/plants/plan_source.py`) compare hourly using day-before forecasts committed and updated before 15:30 on D−1, without fallback (`no_forecast_before_1530`).
 - A past day without a [holding live forecast](retrospective-values.md) shows its estimate, marked as
   calculated afterwards, else an older live forecast.
 - Committed `MethodIssueVersion` rows apply once coherent (past plan days take the latest before 15:30); full and
   unknown-effect outages overlay at read time, while `as_issued=true` returns the immutable `MethodIssue` and
   frozen scenario. An outage of
   unknown effect changes no forecast.
-- Beside the forecast of a day with an outage stands at most one other figure, the same on the page, in the mail and
-  in the files (`src/pyracast/method_forecasts/other_figure.py`): “If the outage ends” while one without an end
-  runs, “If the outage goes on” where one is to end by the end of that day, else “Without an outage”. Plans stay in
-  the first two. Saved days name full outages only.
+- Beside an outage day's forecast stands at most one other figure, shared by page, mail,
+  saved days and files (`src/pyracast/method_forecasts/other_figure.py`): “If the outage ends” while an open one runs,
+  “If the outage goes on” where one ends by day's end, else “Without an outage”. Plans stay in the first two.
+  Forecast lists each outage counted that day and, where the file offers return-hour choices, loads
+  `/forecast/return-hours/` on demand for a local trial without writing, mailing or recalculating.
 - Pinned revisions record in-service stations and panel capacity before full outages, with the uninterrupted
   start date when covered (with losses only if all open losses began that day); Forecast shows it only during a
   loss and omits the basis line.

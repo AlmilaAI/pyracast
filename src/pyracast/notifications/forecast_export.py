@@ -1,18 +1,29 @@
 from collections.abc import Mapping
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
+from math import fsum
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from django.http import Http404
 from django.utils.translation import gettext as _
 
+from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.local_time import local_day_bounds
+from pyracast.method_forecasts.other_figure import OpenOutageItem
 from pyracast.notifications.models import ForecastMailUpdateStatus
 from pyracast.notifications.presentation import present_report
 from pyracast.notifications.report_data import ReportContext, ReportDay, plant_back_at
-from pyracast.notifications.workbook import build_workbook
-from pyracast.plants.display_units import DisplayUnitsPayload
+from pyracast.notifications.workbook import (
+    build_workbook,
+    distinct_outage_labels,
+    return_hour_choices,
+)
+from pyracast.plants.display_units import (
+    DisplayUnits,
+    DisplayUnitsPayload,
+    round_energy_decimal,
+)
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
 from pyracast.plants.models import Plant
 from pyracast.plants.report_identity import export_stem, mail_plant_name
@@ -135,3 +146,119 @@ def _made_at(outlook: Mapping[str, Any], update: Mapping[str, Any]) -> datetime 
         if isinstance(moment, datetime):
             return moment
     return None
+
+
+def forecast_return_hour_trial(
+    outlook: Mapping[str, Any],
+    return_at: tuple[int, ...] | None,
+    language: str,
+) -> dict[str, object] | None:
+    """Evaluate one return-hour choice using the workbook's rules, labels, and rounding."""
+    raw = cast(Mapping[str, Any] | None, outlook.get("return_hours"))
+    normal = cast(Mapping[str, Any] | None, outlook.get("result"))
+    if raw is None or normal is None:
+        return None
+    outages = tuple(
+        OpenOutageItem(
+            effect=str(row["effect"]),
+            stations_out=tuple(int(n) for n in row.get("stations_out") or ()),
+            available_dc_mw=(
+                None if row.get("available_dc_mw") is None else float(row["available_dc_mw"])
+            ),
+        )
+        for row in cast(list[Mapping[str, Any]], raw["outages"])
+    )
+    hours = tuple(str(h) for h in cast(list[str], raw.get("hours") or ()))
+    hourly_states = cast(list[dict[str, float]], raw["hourly_states"])
+    quarter_states = cast(list[dict[str, float]], raw.get("quarter_states") or [])
+    if not outages or not hours or len(hourly_states) != (1 << len(outages)):
+        return None
+
+    chosen = (0,) * len(outages) if return_at is None else return_at
+    if len(chosen) != len(outages) or any(c < 0 or c > len(hours) for c in chosen):
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="return_at")
+
+    zone = ZoneInfo(str(outlook["timezone"]))
+    meta = cast(Mapping[str, Any], outlook["export_meta"])
+    units = DisplayUnits.from_payload(cast(DisplayUnitsPayload, meta["display_units"]))
+    labels = distinct_outage_labels(outages, units)
+    hour_dts = tuple(datetime.fromisoformat(h).astimezone(UTC) for h in hours)
+    choices = return_hour_choices(hour_dts, zone)
+    thresholds = tuple(choices[c][1] for c in chosen)
+    index_by_hour = {dt: idx for idx, dt in enumerate(hour_dts)}
+    first_lit = hour_dts[0]
+
+    def mask_for(instant: datetime) -> int:
+        hour = instant.replace(minute=0, second=0, microsecond=0)
+        idx = index_by_hour.get(hour)
+        if idx is not None:
+            return sum(1 << bit for bit, t in enumerate(thresholds) if t > idx)
+        if hour < first_lit:
+            return sum(1 << bit for bit, t in enumerate(thresholds) if t > 0)
+        return 0
+
+    resolution = int(normal.get("resolution_minutes", DEFAULT_FORECAST_INTERVAL_MINUTES))
+    source = (
+        quarter_states
+        if resolution == 15 and len(quarter_states) == len(hourly_states)
+        else hourly_states
+    )
+    factor = 60.0 / resolution
+    intervals: list[dict[str, object]] = []
+    for row in cast(list[Mapping[str, Any]], normal.get("intervals") or ()):
+        start_iso = str(row["start"])
+        start_dt = datetime.fromisoformat(start_iso).astimezone(UTC)
+        energy = source[mask_for(start_dt)].get(start_dt.isoformat())
+        intervals.append(
+            {
+                "start": start_iso,
+                "end": str(row["end"]),
+                "energy_mwh": energy,
+                "mean_power_mw": None if energy is None else energy * factor,
+                "complete": energy is not None,
+            }
+        )
+
+    day_start, day_end = local_day_bounds(
+        date.fromisoformat(str(outlook["date"])), str(outlook["timezone"])
+    )
+    daylight_sum = fsum(
+        hourly_states[sum(1 << bit for bit, t in enumerate(thresholds) if t > idx)][h]
+        for idx, h in enumerate(hours)
+    )
+    normal_daylight = cast(Mapping[str, Any], normal.get("daylight") or {})
+    trial_result: dict[str, object] = {
+        "start": normal.get("start", day_start.astimezone(UTC).isoformat()),
+        "end": normal.get("end", day_end.astimezone(UTC).isoformat()),
+        "resolution_minutes": resolution,
+        "complete": True,
+        "energy_mwh": daylight_sum,
+        "daylight": {
+            "status": normal_daylight.get("status", "normal"),
+            "complete": True,
+            "energy_mwh": daylight_sum,
+            "windows": normal_daylight.get("windows", []),
+        },
+        "intervals": intervals,
+    }
+
+    decimals = units.hourly_decimals + (3 if units.scale == 1000 else 0)
+    plan_lines: list[str] = []
+    cursor = day_start
+    while cursor < day_end:
+        key = cursor.astimezone(UTC).isoformat()
+        val = hourly_states[mask_for(cursor.astimezone(UTC))].get(key, 0.0)
+        formatted = str(round_energy_decimal(val, scale=1, decimals=decimals))
+        if language.startswith("tr"):
+            formatted = formatted.replace(".", ",")
+        plan_lines.append(formatted)
+        cursor += timedelta(hours=1)
+
+    return {
+        "outages": [
+            {"label": label, "choice": str(c)} for label, c in zip(labels, chosen, strict=True)
+        ],
+        "choices": [{"value": str(i), "label": label} for i, (label, _, _) in enumerate(choices)],
+        "result": trial_result,
+        "plan_column": "\n".join(plan_lines) if plan_lines else None,
+    }

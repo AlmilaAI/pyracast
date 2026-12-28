@@ -442,6 +442,12 @@ VISIT_ACTIVITY = (
     ("GET", "regions/plants/export", "Plant data spreadsheet", "Santral veri tablosu"),
     ("GET", "regions/plants/forecast", "Forecast", "Tahmin"),
     ("GET", "regions/plants/forecast/export", "Forecast spreadsheet", "Tahmin tablosu"),
+    (
+        "GET",
+        "regions/plants/forecast/return-hours",
+        "Forecast return hours",
+        "Tahmin dönüş saatleri",
+    ),
     ("GET", "regions/plants/outage-candidates", "Possible outages", "Olas\u0131 kesintiler"),
     ("GET", "regions/plants/outages", "Outages", "Kesintiler"),
     ("GET", "regions/plants/performance", "Plant performance", "Santral performans\u0131"),

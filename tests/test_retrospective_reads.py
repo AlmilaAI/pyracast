@@ -54,6 +54,8 @@ ENVELOPE = {
     "selection",
     "issue",
     "other_figure",
+    "return_hours_available",
+    "day_outages",
     "outage_scenario",
     "retrospective",
 }
