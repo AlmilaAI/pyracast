@@ -276,6 +276,10 @@ def _record_difference(judgement: ServiceCursor, now: datetime) -> None:
     if ServiceCursor.objects.filter(pk=judgement.pk).delete()[0]:
         plant = judgement.last_item_id
         advance_discovery_cursor(f"{_DIFFERED}{plant}", plant, now)
+        with storage():
+            KeptPast.objects.filter(plant_id=plant, prepared_at__isnull=False).update(
+                prepared_at=None, body=b""
+            )
 
 
 def begin_judge(plant: int) -> ServiceCursor:
@@ -430,6 +434,16 @@ class Candidate:
                 update_conflicts=True,
                 unique_fields=["plant", "target_date", "members"],
                 update_fields=["prepared_at", "last_read", "build", "inputs", "selection", "body"],
+            )
+
+    def refresh_weather(self, row: KeptPast, past: DayPast, weather: KeptWeather) -> bool:
+        body = past_codec.encode(StoredPast(past, weather), _key(row, self.tenant))
+        with storage():
+            # A judgement can invalidate the past while fresh weather evidence is prepared.
+            return bool(
+                self.rows()
+                .filter(pk=row.pk, prepared_at=row.prepared_at, body=row.body)
+                .update(body=body)
             )
 
     def applied(self, prepared: PreparedCall) -> tuple[Calculation, DayForecast] | None:

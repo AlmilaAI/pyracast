@@ -196,10 +196,14 @@ def _prepare_day(candidate: Candidate, prepared: Prepared, members: tuple[DayMem
         existing = _existing(candidate, variant)
         if existing is not None:
             row, stored = existing
-            if stored.weather.history_sha256(selection_digest, prepared.first_weather_day) is None:
-                weather = weather or kept_weather_for(prepared, day)
-                candidate.keep(stored.past, row.last_read, weather)
-            continue
+            if (
+                stored.weather.history_sha256(selection_digest, prepared.first_weather_day)
+                is not None
+            ):
+                continue
+            weather = weather or kept_weather_for(prepared, day)
+            if candidate.refresh_weather(row, stored.past, weather):
+                continue
         if make is None:
             make, last = _day_maker(prepared, day)
         past = make(variant)

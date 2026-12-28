@@ -1653,6 +1653,34 @@ def test_background_preparation_refreshes_weather_evidence_when_full_selection_c
     assert kept_figures == _figures(plant)
 
 
+def test_weather_evidence_cannot_restore_a_past_invalidated_by_a_judgement(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_at_night(monkeypatch)
+    candidate, call = next(
+        (candidate, call)
+        for candidate, call, _ in past_preparation._read(plant.pk, NIGHT)
+        if candidate.source.day == TOMORROW
+    )
+    row = candidate.rows().filter(prepared_at__isnull=False).earliest("pk")
+    stored = kept_past.restore(row, candidate.tenant)
+    weather = kept_past.kept_weather_for(call, TOMORROW)
+    judgement = kept_past.begin_judge(plant.pk)
+    full = DayForecast(TOMORROW, "issued", (), (), DayDiagnostics({}, {}, 0.0, 0, 0), None)
+    different = replace(full, diagnostics=replace(full.diagnostics, blend_mwh=-0.0))
+    assert committed_elsewhere(lambda: kept_past.compare(judgement, full, different))
+
+    assert not candidate.refresh_weather(row, stored.past, weather)
+    current = KeptPast.objects.get(pk=row.pk)
+    assert current.prepared_at is None
+    assert (
+        current.due_at,
+        current.dispatched_at,
+        current.lease_expires_at,
+        current.finished_at,
+    ) == (row.due_at, row.dispatched_at, row.lease_expires_at, row.finished_at)
+
+
 def test_interrupted_judgement_blocks_its_plant_while_another_reuses_and_judges(
     plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1720,8 +1748,9 @@ def test_replacing_a_judgement_quarantines_its_plant_and_ignores_the_old_differe
     assert health_count("past_difference", next_day) == 0
 
 
-def test_failed_judgement_write_and_matching_variant_publish_pinned_outage_in_full(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("next_day", [False, True], ids=["same-day", "after-midnight"])
+def test_failed_judgement_write_cannot_publish_suspect_pinned_outage_figures(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, next_day: bool
 ) -> None:
     from pyracast.method_forecasts import forecast_update_reconcile, forecast_update_runtime
     from pyracast.plants.models import ForecastUpdateState, MethodIssueVersion
@@ -1789,8 +1818,11 @@ def test_failed_judgement_write_and_matching_variant_publish_pinned_outage_in_fu
     assert health_count("past_difference", second) == 1
 
     t_start, _ = local_day_bounds(TOMORROW, plant.region.timezone)
-    entry = second + MINUTE
+    entry = t_start + 5 * MINUTE if next_day else second + MINUTE
     monkeypatch.setattr(timezone, "now", lambda: entry)
+    if next_day:
+        assert kept_past.approved(plant.pk)
+        assert health_count("past_difference", entry) == 0
     (loss,) = create_incidents(
         WorkspaceMember(member),
         plant.region.tenant_id,
@@ -1804,24 +1836,28 @@ def test_failed_judgement_write_and_matching_variant_publish_pinned_outage_in_fu
         stations_out=[3, 4],
         available_dc_mw=None,
     )
-    pin = loss.revisions.get(revision=loss.revision).pk
 
     def deliver() -> None:
         forecast_update_reconcile.reconcile_forecast_updates(entry)
         for state in ForecastUpdateState.objects.filter(plant=plant).order_by("pk"):
             forecast_update_runtime.deliver_forecast_update(state.pk, bypass_admission=True)
 
-    deliver()
-    versions = MethodIssueVersion.objects.filter(plant=plant)
-    assert versions.count() == 2
-    for version in versions:
-        assert version.incident_revision_ids == [pin]
-        assert version.diagnostics.get("past") == "past_difference"
-    actual = _version_figures(plant)
-    versions.delete()
-    KeptPast.objects.all().delete()
-    with monkeypatch.context() as full:
+    versions = MethodIssueVersion.objects.filter(plant=plant).order_by("issue_id")
+    figures = versions.values_list("issue_id", "incident_revision_ids", "payloads", "inputs")
+    assert not versions.exists()
+    with transaction.atomic(), monkeypatch.context() as full:
         full.setattr(kept_past, "enabled", lambda: False)
-        Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=entry)
         deliver()
-    assert kept_past.first_difference(actual, _version_figures(plant)) == ""
+        expected = list(figures.all())
+        transaction.set_rollback(True)
+
+    deliver()
+    connection.close()
+    actual = list(figures.all())
+    assert len(actual) == len(expected) == 2
+    assert kept_past.first_difference(expected, actual) == ""
+    pin = loss.revisions.get(revision=loss.revision).pk
+    assert all(version.incident_revision_ids == [pin] for version in versions)
+    assert {version.diagnostics.get("past") for version in versions} == {
+        "kept" if next_day else "past_difference"
+    }

@@ -18,8 +18,9 @@ the weather, the power in service and the age of the readings.
 - Missing, damaged, locked or different: the full calculation runs, without an error or a spent attempt.
 - Each release prepares every plant anew, one plant judged first. Five plants a day are compared to the
   bit. An open comparison blocks its plant's reuse. Only that comparison can clear its record by matching.
-  A difference or an interrupted comparison sends that plant to the full calculation until the next
-  morning or calculation build. Check the server log for the plant and the first differing field.
+  A difference or an interrupted comparison discards that plant's stored calculations and sends the plant
+  to the full calculation until the next morning or calculation build. Only newly computed pasts can serve
+  after reuse resumes. Check the server log for the plant and the first differing field.
 - To stop reuse for all plants, write a lane row named `past_difference` to `accounts_servicecursor`.
   Delete the row to lift the stop.
 - Preparation starts once a plant's yesterday is complete, looks at all plants at 05:00 and 08:00, and gives
