@@ -541,7 +541,7 @@ def _repeated_settlements(
 
 def _possible_corrections(
     jobs: Sequence[EpiasCollectionJob], now: datetime
-) -> list[EpiasCollectionJob]:
+) -> list[tuple[EpiasCollectionJob, MeterSubscription]]:
     receipts = dict(
         MeterReceipt.objects.filter(
             pk__in={rid for job in jobs if (rid := _receipt_id(job)) is not None},
@@ -549,6 +549,7 @@ def _possible_corrections(
             edition__publication__available_at__lte=now,
         ).values_list("pk", "edition__publication__pk")
     )
+    candidates: list[tuple[EpiasCollectionJob, MeterSubscription]] = []
     publications: dict[int, int] = {}
     groups: dict[str, list[EpiasCollectionJob]] = defaultdict(list)
     bounds: dict[int, tuple[int, int, int]] = {}
@@ -557,6 +558,7 @@ def _possible_corrections(
         receipt = _receipt_id(job)
         if sub is None or receipt is None or receipt not in receipts:
             continue
+        candidates.append((job, sub))
         publications[job.pk] = receipts[receipt]
         interval = sub.meter_period_start, job.connection_revision, job.configuration.revision
         # Never let two different windows of one connection compete in a shared partition.
@@ -567,7 +569,7 @@ def _possible_corrections(
         repeated.update(_repeated_realtime(realtime, publications, now))
     if settlement := groups[SETTLEMENT]:
         repeated.update(_repeated_settlements(settlement, publications, now))
-    return [job for job in jobs if job.pk in publications and job.pk not in repeated]
+    return [(job, sub) for job, sub in candidates if job.pk not in repeated]
 
 
 def projection_priorities(  # noqa: C901
@@ -588,20 +590,18 @@ def projection_priorities(  # noqa: C901
         else:
             result[job.pk] = ProjectionPriority(foreground=False, deadline=None)
             remaining.append(job)
-    remaining = _possible_corrections(remaining, now)
-    if not remaining:
+    candidates = _possible_corrections(remaining, now)
+    if not candidates:
         return result
 
     slot = _forecast_slot(today, now)
     plant_windows: dict[int, MeterWindow | None] = {}
-    subs = [job.subscription for job in remaining if job.subscription is not None]
-    floors = replacement_floors(subs)
+    floors = replacement_floors(sub for _, sub in candidates)
 
-    in_window: list[tuple[EpiasCollectionJob, int, date, date, datetime, datetime, datetime]] = []
-    for job in remaining:
-        sub = job.subscription
-        if sub is None:
-            continue
+    in_window: dict[
+        int, tuple[EpiasCollectionJob, int, date, date, datetime, datetime, datetime]
+    ] = {}
+    for job, sub in candidates:
         plant_id = job.plant_id
         if plant_id not in plant_windows:
             plant_windows[plant_id] = _plant_meter_window(
@@ -623,36 +623,27 @@ def projection_priorities(  # noqa: C901
             continue
         first_day = overlap_start.astimezone(TIMEZONE).date()
         last_day = (overlap_end - timedelta(microseconds=1)).astimezone(TIMEZONE).date()
-        in_window.append(
-            (
-                job,
-                sub.meter_period_start,
-                first_day,
-                last_day,
-                start_bound,
-                overlap_start,
-                overlap_end,
-            )
+        in_window[job.pk] = (
+            job,
+            sub.meter_period_start,
+            first_day,
+            last_day,
+            start_bound,
+            overlap_start,
+            overlap_end,
         )
     if not in_window:
         return result
 
-    incoming_by_job = _load_incoming([job for job, _, _, _, _, _, _ in in_window], now)
+    incoming_by_job = _load_incoming([job for job, *_ in in_window.values()], now)
     grouped: dict[
         tuple[int, int, int, int, int],
         list[tuple[EpiasCollectionJob, date, date, datetime, datetime, datetime]],
     ] = defaultdict(list)
-    for (
-        job,
-        period_start_rev,
-        first_day,
-        last_day,
-        start_bound,
-        overlap_start,
-        overlap_end,
-    ) in in_window:
-        if job.pk not in incoming_by_job:
-            continue
+    for job_id in incoming_by_job:
+        job, period_start_rev, first_day, last_day, start_bound, overlap_start, overlap_end = (
+            in_window[job_id]
+        )
         key = (
             job.plant_id,
             job.connection_id,

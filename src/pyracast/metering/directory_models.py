@@ -229,7 +229,8 @@ class DirectoryConflict(models.Model):
     class Meta:
         constraints = (
             models.UniqueConstraint(
-                fields=("is_connection", "target_id", "version"), name="directory_conflict_uniq"
+                fields=("is_connection", "target_id", "version"),
+                name="directoryconflict_identity_uniq",
             ),
-            models.CheckConstraint(condition=Q(passes__lte=2), name="directory_passes_chk"),
+            models.CheckConstraint(condition=Q(passes__lte=2), name="directoryconflict_passes_chk"),
         )

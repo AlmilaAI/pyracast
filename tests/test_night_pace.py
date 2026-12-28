@@ -3,6 +3,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
 from threading import Event
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import httpx
@@ -912,6 +913,10 @@ def test_mail_and_outage_at_01_00_are_not_delayed_by_a_running_meter_batch(
     assert _worker_turn_waiting(at_0100) is False
 
     # Outbound mail at 01:00 publishes immediately between cycles even while night checks wait.
+    monkeypatch.setattr(
+        "pyracast.notifications.runtime.datetime",
+        SimpleNamespace(now=lambda _: clock.now.astimezone(UTC)),
+    )
     mail = OutboundMail.objects.create(
         kind=OutboundMailKind.PASSWORD_CHANGED,
         recipient="owner@example.test",

@@ -2867,6 +2867,7 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_and_complet
     assert not projection_priorities([no_prior], at)[no_prior.pk].foreground
 
     d_shadow = today - 6 * DAY
+    make_snap(d_shadow, "realtime_generation", "2.0", t_old)
     _, st_shadow_pub = store_period("settlement_injection", d_shadow, d_shadow, "4.0", t_old)
     make_snap(d_shadow, "settlement_injection", "4.0", t_old, pub=st_shadow_pub)
     rt_shadow_r, _ = store_period("realtime_generation", d_shadow, d_shadow, "5.0", t_new)
@@ -3006,6 +3007,17 @@ def test_projection_priority_covers_settlement_dominance_withdrawals_and_complet
     assert not result[st_same.pk].foreground
     assert not result[st_empty_over_rt.pk].foreground
     assert not result[st_unrecorded.pk].foreground
+
+    # Only the newer revision can see this day's first realtime snapshot.
+    linked.revision += 1
+    linked.save(update_fields=("revision",))
+    make_snap(no_prior.target_date, "realtime_generation", "2.0", t_old)
+    newer = make_pending(rt_sub, no_prior.target_date, receipt=no_prior_r)
+    for first, second in ((newer, no_prior), (no_prior, newer)):
+        mixed = projection_priorities([first, second, legacy_changed], at)
+        assert mixed[newer.pk].foreground
+        assert not mixed[no_prior.pk].foreground
+        assert mixed[legacy_changed.pk].foreground
 
 
 def test_projection_admission_leaves_the_region_free_for_forecast_writers(

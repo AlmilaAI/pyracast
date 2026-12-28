@@ -27,10 +27,10 @@ class Migration(migrations.Migration):
                 "constraints": [
                     models.UniqueConstraint(
                         fields=("is_connection", "target_id", "version"),
-                        name="directory_conflict_uniq",
+                        name="directoryconflict_identity_uniq",
                     ),
                     models.CheckConstraint(
-                        condition=models.Q(("passes__lte", 2)), name="directory_passes_chk"
+                        condition=models.Q(("passes__lte", 2)), name="directoryconflict_passes_chk"
                     ),
                 ],
             },

@@ -169,6 +169,7 @@ def test_every_meter_feed_is_swept_at_once_after_a_start_and_then_within_ten_cyc
     monkeypatch.setattr(timezone, "now", lambda: NOW)
     monkeypatch.setattr(command, "make_broker", StubBroker)
     monkeypatch.setattr(command, "phases", metering_only)
+    monkeypatch.setattr(meter_scheduler, "feeds_missing_projections", lambda swept, _: swept)
     monkeypatch.setattr(meter_scheduler, "reconcile_projections", lambda pk, _: cycles[-1].add(pk))
     call_command("dispatch", loop=True, poll_seconds=0.001, stop_file=stop_file)
 
