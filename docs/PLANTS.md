@@ -1,6 +1,6 @@
 # Solar plants as their people see them
 
-Read before designing a screen, a record or a mail. Hours, duties and the cost of an error: [MARKET.md](MARKET.md). Read 27 December 2026. (?) = common practice, not surveyed.
+Read before designing a screen, a record or a mail. Hours, duties and the cost of an error: [MARKET.md](MARKET.md). Read 28 December 2026. (?) = common practice, not surveyed.
 
 ## What one more MWh earns
 It decides whether the plant stops at a price of zero, and what a forecast is worth to its owner.
@@ -39,14 +39,15 @@ The person who enters an outage is often not the one who files the plan: name wh
 | Tilt, direction | Per roof face; compass word, or degrees with the convention stated (reports: south 0, west +90) | Often |
 | Tracker | Axis, row pitch in metres | Limit angle, backtracking |
 | Module | Brand, watt class, bifacial | Temperature coefficient |
-| A production file | Settlement meter or inverter portal; whether its hour marks the start or the end, with an example row | Often |
+| A production file | Meter point (settlement meter or inverter portal), unit, missing-value marker, time zone, and one example interval showing start or end | Often |
 | Scheme and its dates; aggregator | Look them up first: YEK list, EPİAŞ unit register. A plant missing from the YEK list may be YEKA, and one behind an aggregator may have support | The engineer often |
 | Who carries the error; who changes the plan after 15:30 | In conversation; never price or amount | Often |
 
 - "Not known" is an answer of its own, apart from zero and "no".
 - Do not ask what is on no paper they hold (ground cover ratio, albedo, losses): assume it and show it.
 - Ask only what the kind of plant needs. Commercial facts form a step the engineer can leave to the office.
-- An outage names its cause from a choice and counts stations. It has an expected end, which the fault notice needs.
+- An outage names its cause from a choice, counts affected stations and records an expected end, which the fault notice needs. For a partial return, ask site operations to check station or inverter records for what returned and give the expected return of the rest.
+- A peak alone cannot settle panel MW or meter scale: below clipping, twice the DC and half the fitted factor yield the same output. Check whether storage or another generator shares the meter before attributing readings to panels.
 
 ## Limits and units
 - The site engineer confirms the maximum left at the connection and the lifting time, and informs

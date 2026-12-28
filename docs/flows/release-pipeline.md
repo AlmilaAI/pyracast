@@ -4,15 +4,14 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
 `deploy/install-release.sh`. Landing itself:
 [developer-quality-gate.md](developer-quality-gate.md#landing-a-pull-request).
 
-- The run that tested the landing tree, the pull request's or, when `main` had moved, the queue's, makes and
-  scans the images without any cache and names them by that git tree. Release checks them before any cloud
-  credential exists and deploys them by digest.
+- The run testing the landing tree (PR or queue when `main` moved) builds and scans images uncached, named
+  by that git tree. Release checks them before cloud credentials exist and deploys by digest.
 - `gateway`, `postgres` and `rabbitmq` are the images production runs: a release that installed leaves them
   for 14 days, named by the git tree of their folder, and CI takes them from the last 20 successful Release
   runs on `main` (`.github/scripts/support_image.cjs`). A changed folder, or none left, is built.
-- Every landing starts a Release run; CI does not run on `main`. The run waits for the one before it, then takes
-  the newest commit, so landings during a release go out together and the runs left over end green. A daily run
-  takes up a landing whose own was lost or failed.
+- Every landing starts Release (CI skips `main`). Each run waits for the prior one and takes the newest
+  commit, batching overlapping landings while spare runs end green. A daily run picks up lost or failed
+  landings.
 - Release deploys only a commit whose tree a run passed: the merge queue run that landed it, the pull request
   run that one reused, or a CI dispatch on `main` at that commit. It never takes an artifact found by name: forks
   can leave those. Sonar's analysis of `main` asks for the same proof (`prove_landing`).
@@ -37,7 +36,9 @@ A landing on `main` reaches production through `.github/workflows/release.yml` a
   compares mounted paths, not contents.
 - Commits that each touch only unshipped paths (`ALLOWLIST` in `deploy/release_scope.py`) do not release; a
   dispatch does.
-- Checks that refuse a release run before maintenance on its own directory and staged secrets.
+- On a normal upgrade of a serving release, preflight runs before maintenance on its directory and staged
+  secrets (a first install opens maintenance first); a migration `Precondition` with a pending parent, or
+  rows written after planning, can still fail during `migrate`.
 - A failure before `migrate`, or before a light release is current, restarts the previous release; a later
   one leaves the site stopped for an operator
   ([DEPLOYMENT.md](../DEPLOYMENT.md#a-release-that-fails-during-maintenance)); one after promotion keeps it
