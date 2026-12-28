@@ -59,6 +59,7 @@ from pyracast.weather_centres.runs import (
     Run,
     Source,
     aifs_runs,
+    gfs_evening_run,
     icon_run,
     ifs_runs,
 )
@@ -225,23 +226,29 @@ def test_late_morning_history_stays_out_of_live_warnings_while_dated_record_rema
 def test_hosted_source_silence_clears_only_on_qualifying_arrival(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Seed normal habits for hosted IFS and AIFS (absent from the old Settings list).
+    # Seed 14-day habits so IFS 00 UTC goes silent before AIFS 00 UTC (staggered watchdog onsets).
+    for back in range(1, 15):
+        _keep_hosted_state(ifs_runs(TOMORROW - back * DAY)[1], timedelta(hours=6))
+        _keep_hosted_state(aifs_runs(TOMORROW - back * DAY)[1], timedelta(hours=7, minutes=30))
     for factory in (ifs_runs, aifs_runs):
         _keep_hosted_state(factory(TOMORROW)[0], timedelta(hours=6))
-        _keep_hosted_state(factory(TOMORROW - DAY)[1], timedelta(hours=9))
+
+    answering_broker(monkeypatch)
+    t_ifs_onset = datetime.combine(TOMORROW - DAY, time(8, 0), UTC)
+    _record_at(t_ifs_onset)
 
     pre_bid = datetime.combine(TOMORROW - DAY, time(9, 10), UTC)
-    _dispatched(pre_bid)
+    _record_at(pre_bid)
     monkeypatch.setattr(timezone, "now", lambda: pre_bid)
-    answering_broker(monkeypatch)
     client, _ = verified_admin()
 
-    # Both IFS and AIFS 00 UTC missed the pre-bid deadline.
+    # Both IFS (08:00 UTC) and AIFS (09:10 UTC) missed; rendered onset is the earlier (08:00 UTC).
     for url in ("/admin/", "/admin/operations/"):
         page = client.get(url)
         checks = {c.key: c for c in page.context["health_summary"].checks}
         assert "weather_centre_silent" in checks
         assert checks["weather_centre_silent"].count == 2
+        assert checks["weather_centre_silent"].since == t_ifs_onset
         html = page.content.decode()
         assert "ECMWF IFS" in html
         assert "ECMWF AIFS" in html
@@ -258,6 +265,7 @@ def test_hosted_source_silence_clears_only_on_qualifying_arrival(
 
     # Retry attempt on IFS 00 UTC fails with http_503 + road/store wait -> does NOT clear.
     ifs_00 = ifs_runs(TOMORROW)[1]
+    aifs_00 = aifs_runs(TOMORROW)[1]
     claimed = claim_try(ifs_00, pre_bid + MINUTE)
     assert claimed is not None
     record_outcome(
@@ -281,45 +289,23 @@ def test_hosted_source_silence_clears_only_on_qualifying_arrival(
     assert "Public store paused until" in retry_settings
     assert "Road hold:" in retry_settings
 
-    # Different source (AIFS 00 UTC) arrives -> clears AIFS only, IFS stays silent.
-    _deliver_hosted_arrival(aifs_runs(TOMORROW)[1], t_retry + MINUTE)
-    t_other = t_retry + 2 * MINUTE
-    _dispatched(t_other)
-    monkeypatch.setattr(timezone, "now", lambda: t_other)
-    overview_other = client.get("/admin/")
-    checks_other = {c.key: c for c in overview_other.context["health_summary"].checks}
-    assert checks_other["weather_centre_silent"].count == 1
-    assert "ECMWF IFS" in overview_other.content.decode()
-    assert "ECMWF AIFS" not in checks_other["weather_centre_silent"].detail
-
-    # Qualifying IFS 00 UTC arrival -> clears IFS immediately on Overview, Operations, and Settings.
-    _deliver_hosted_arrival(ifs_00, t_other + MINUTE)
+    # Qualifying IFS 00 UTC arrival clears IFS while its watchdog HealthFault is still open.
+    # A second claim on IFS (clearing held_at) keeps the watchdog row open too; both Overview and
+    # Operations must list only ECMWF AIFS with AIFS's own 09:10 UTC onset (never IFS's 08:00 UTC).
+    _deliver_hosted_arrival(ifs_00, t_retry + MINUTE)
     WeatherService.objects.filter(mode=OpenMeteoRoad.STORE.value).update(rate_limited_until=None)
-    t_done = t_other + 2 * MINUTE
-    _dispatched(t_done)
-    monkeypatch.setattr(timezone, "now", lambda: t_done)
+    t_ifs_claimed = t_retry + timedelta(minutes=12)
+    assert claim_try(ifs_00, t_ifs_claimed) is not None
+    _dispatched(t_ifs_claimed)
+    monkeypatch.setattr(timezone, "now", lambda: t_ifs_claimed)
+    assert delivery_health(t_ifs_claimed).counts["weather_centre_silent"] == 2
     for url in ("/admin/", "/admin/operations/"):
-        done_page = client.get(url)
-        assert done_page.context["health_summary"].tone == "healthy"
-        assert done_page.context["health_summary"].checks == ()
-    done_settings = client.get(page_path).content.decode()
-    assert "ECMWF IFS" in done_settings
-    assert "28 Dec 00:00 UTC" in done_settings
-    assert "Silent" not in done_settings
-    assert "HTTP 503" not in done_settings
-
-    # A second claim for another point (clearing held_at before any provider response) and a
-    # subsequent refusal at that point must keep both console surfaces clear and keep 28 Dec
-    # 00:00 UTC as the last run, while preserving the watchdog's machine report count.
-    t_second = t_done + timedelta(minutes=15)
-    assert claim_try(ifs_00, t_second) is not None
-    _dispatched(t_second)
-    monkeypatch.setattr(timezone, "now", lambda: t_second)
-    assert delivery_health(t_second).counts["weather_centre_silent"] == 1
-    for url in ("/admin/", "/admin/operations/"):
-        after_claim = client.get(url)
-        assert after_claim.context["health_summary"].tone == "healthy"
-        assert after_claim.context["health_summary"].checks == ()
+        page_aifs = client.get(url)
+        checks_aifs = {c.key: c for c in page_aifs.context["health_summary"].checks}
+        assert checks_aifs["weather_centre_silent"].count == 1
+        assert checks_aifs["weather_centre_silent"].detail == "ECMWF AIFS"
+        assert checks_aifs["weather_centre_silent"].since == pre_bid
+        assert "ECMWF IFS" not in checks_aifs["weather_centre_silent"].detail
     claim_settings = client.get(page_path)
     ifs_after_claim = next(
         row["state"]
@@ -328,9 +314,34 @@ def test_hosted_source_silence_clears_only_on_qualifying_arrival(
     )
     assert ifs_after_claim.silent is False
     assert ifs_after_claim.last_starts_at == ifs_00.starts_at
-    assert "Silent" not in claim_settings.content.decode()
+    assert "28 Dec 00:00 UTC" in claim_settings.content.decode()
 
-    t_refused = t_second + MINUTE
+    # An unrelated source arrival (GFS) and a retry on AIFS leave the surviving AIFS row and its
+    # 09:10 UTC onset untouched.
+    _deliver_hosted_arrival(gfs_evening_run(TOMORROW), t_ifs_claimed + MINUTE)
+    assert claim_try(aifs_00, t_ifs_claimed + 2 * MINUTE) is not None
+    record_outcome(
+        aifs_00,
+        now=t_ifs_claimed + 2 * MINUTE,
+        next_ask=t_ifs_claimed + 7 * MINUTE,
+        broken_answers=0,
+        last_error="not_ready",
+        first_seen_at=None,
+        held_at=None,
+        road_waits={},
+        point_refusals={},
+    )
+    t_unrelated = t_ifs_claimed + 3 * MINUTE
+    _dispatched(t_unrelated)
+    monkeypatch.setattr(timezone, "now", lambda: t_unrelated)
+    for url in ("/admin/", "/admin/operations/"):
+        checks_surviving = {c.key: c for c in client.get(url).context["health_summary"].checks}
+        assert checks_surviving["weather_centre_silent"].count == 1
+        assert checks_surviving["weather_centre_silent"].detail == "ECMWF AIFS"
+        assert checks_surviving["weather_centre_silent"].since == pre_bid
+
+    # Refusal at another point on IFS still keeps IFS clear and preserves 28 Dec 00:00 UTC.
+    t_refused = t_unrelated + MINUTE
     record_outcome(
         ifs_00,
         now=t_refused,
@@ -345,9 +356,10 @@ def test_hosted_source_silence_clears_only_on_qualifying_arrival(
     _dispatched(t_refused)
     monkeypatch.setattr(timezone, "now", lambda: t_refused)
     for url in ("/admin/", "/admin/operations/"):
-        after_refusal = client.get(url)
-        assert after_refusal.context["health_summary"].tone == "healthy"
-        assert after_refusal.context["health_summary"].checks == ()
+        checks_refused = {c.key: c for c in client.get(url).context["health_summary"].checks}
+        assert checks_refused["weather_centre_silent"].count == 1
+        assert checks_refused["weather_centre_silent"].detail == "ECMWF AIFS"
+        assert checks_refused["weather_centre_silent"].since == pre_bid
     refusal_settings = client.get(page_path)
     ifs_after_refusal = next(
         row["state"]
@@ -356,7 +368,36 @@ def test_hosted_source_silence_clears_only_on_qualifying_arrival(
     )
     assert ifs_after_refusal.silent is False
     assert ifs_after_refusal.last_starts_at == ifs_00.starts_at
-    assert "Silent" not in refusal_settings.content.decode()
+
+    # Qualifying AIFS 00 UTC arrival clears both console surfaces completely; Settings keeps both.
+    _deliver_hosted_arrival(aifs_00, t_refused + MINUTE)
+    t_done = t_refused + 2 * MINUTE
+    _dispatched(t_done)
+    monkeypatch.setattr(timezone, "now", lambda: t_done)
+    for url in ("/admin/", "/admin/operations/"):
+        done_page = client.get(url)
+        assert done_page.context["health_summary"].tone == "healthy"
+        assert done_page.context["health_summary"].checks == ()
+    done_settings = client.get(page_path).content.decode()
+    assert "ECMWF IFS" in done_settings
+    assert "28 Dec 00:00 UTC" in done_settings
+    assert "Silent" not in done_settings
+    assert "HTTP 503" not in done_settings
+
+    # When a source has no matching open watchdog observation (even while IFS's old watchdog row
+    # remains open), the rendered warning omits the date rather than inheriting IFS's onset.
+    _keep_hosted_state(gfs_evening_run(TOMORROW - DAY), timedelta(hours=5))
+    CentreRunState.objects.filter(
+        source=Source.GFS, starts_at=gfs_evening_run(TOMORROW).starts_at
+    ).delete()
+    t_gfs_silent = t_done + MINUTE
+    _dispatched(t_gfs_silent)
+    monkeypatch.setattr(timezone, "now", lambda: t_gfs_silent)
+    for url in ("/admin/", "/admin/operations/"):
+        checks_gfs = {c.key: c for c in client.get(url).context["health_summary"].checks}
+        assert checks_gfs["weather_centre_silent"].count == 1
+        assert checks_gfs["weather_centre_silent"].detail == "NOAA GFS"
+        assert checks_gfs["weather_centre_silent"].since is None
 
 
 def test_history_and_claimable_lease_churn_leave_blocker_tone_and_onset_alone_until_recovery(

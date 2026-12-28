@@ -62,9 +62,21 @@ class Notice:
     faults: dict[str, int]
 
 
-def standing_since() -> dict[str, datetime]:
+def standing_since_with_details() -> tuple[dict[str, datetime], dict[tuple[str, str], datetime]]:
     standing = HealthFault.objects.filter(ended_at__isnull=True).order_by()
-    return dict(standing.values_list("key").annotate(since=Min("began_at")))
+    by_key: dict[str, datetime] = {}
+    by_detail: dict[tuple[str, str], datetime] = {}
+    for key, detail, began_at in standing.values_list("key", "detail").annotate(
+        since=Min("began_at")
+    ):
+        by_key[key] = min(by_key.get(key, began_at), began_at)
+        if detail:
+            by_detail[(key, detail)] = began_at
+    return by_key, by_detail
+
+
+def standing_since() -> dict[str, datetime]:
+    return standing_since_with_details()[0]
 
 
 @contextmanager
