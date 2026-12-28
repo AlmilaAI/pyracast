@@ -23,7 +23,6 @@ from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_METER_DAYS
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant
 from pyracast.plants.morning_work import issuable_plant
-from pyracast.shared_correction.centre_light import CentreWeather
 from pyracast.shared_correction.centre_version import (
     OPEN_BLEND_V7,
     DayAtIssue,
@@ -311,21 +310,11 @@ class Candidate:
         data = prepared.inputs
         after = horizons(data.slot_at, data.plant.timezone)[1]
         old = at_age(row.last_read, issue.last_readable(prepared, day))
-        centre = prepared.centre(day, first.version)
         dates = set(past.starts.astype("datetime64[D]").astype(object))
-
-        def target[T](held: Mapping[date, T]) -> dict[date, T]:
-            return {d: held[d] for d in dates if d in held}
-
         weather = DayAtIssue(
             data.slot_at,
             tuple(r for r in data.runs if r.day == day),
-            CentreWeather(
-                target(centre.ensemble),
-                target(centre.met_office),
-                target(centre.clouds),
-                target(centre.weathernext),
-            ),
+            prepared.centre_on(day, first.version, dates),
             old,
             day != after,
         )
