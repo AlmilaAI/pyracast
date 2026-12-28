@@ -166,6 +166,7 @@ def test_a_reset_empties_one_plant_and_leaves_every_other_row(
         "method_forecasts.MethodSlotJob",
         "notifications.DeliveryRecipient",
         "notifications.NotificationDelivery",
+        "plants.ForecastUpdateState",
         "plants.MethodIssue",
         "plants.MethodIssueVersion",
         "plants.ProductionObservation",

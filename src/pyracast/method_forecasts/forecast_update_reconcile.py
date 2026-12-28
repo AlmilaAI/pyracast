@@ -402,13 +402,10 @@ def _reconcile_one_plant(plant: Plant, now: datetime, *, deadline: float | None 
 def reconcile_forward_plant(
     plant_id: int,
     now: datetime | None = None,
-    *,
-    deadline: float | None = None,
 ) -> bool:
     """Assess only today and tomorrow after a person's commit; older days wait for the round."""
     moment = timezone.now() if now is None else now
-    if deadline is None:
-        deadline = time.monotonic() + FAST_RECONCILE_SECONDS
+    deadline = time.monotonic() + FAST_RECONCILE_SECONDS
     try:
         with _bounded(deadline):
             plant = (

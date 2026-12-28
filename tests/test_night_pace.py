@@ -914,7 +914,13 @@ def test_mail_and_outage_at_01_00_are_not_delayed_by_a_running_meter_batch(
     )
     actors = {
         name: MagicMock()
-        for name in ("send_outbound_mail", "send_outreach_mail", "collect_epias", METER)
+        for name in (
+            "send_outbound_mail",
+            "send_outreach_mail",
+            "update_forecast_forward",
+            "collect_epias",
+            METER,
+        )
     }
     _publish_between_cycles(actors, MagicMock())
     actors["send_outbound_mail"].send.assert_called_once_with(mail.pk)

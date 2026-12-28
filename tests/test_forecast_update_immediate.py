@@ -910,7 +910,23 @@ def test_reconcile_forward_plant_edge_branches_and_deploy_recovery(
         )
         == 1
     )
+    # Forward claim skips quietly when FORWARD_UPDATE_LOCK is busy.
+    with patch.object(runtime_mod, "try_forward_update_lock", return_value=False):
+        assert _claim_state(state.pk, ForecastUpdateLane.FORWARD) is None
+
     deliver_forecast_update(state.pk, lane=ForecastUpdateLane.FORWARD)
+    assert MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST)).count() == 1
+
+    # If a cancel's fast reconcile misses on lock contention, the worker clears the obsolete state
+    # before calculating (due is None path).
+    t2 = now + timedelta(minutes=5)
+    loss2 = rp.outage(start, end, recorded_at=t2, effect="reduced_capacity", panels_mw=40.0)
+    obsolete = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    with patch.object(reconcile_mod, "lock_plant_for_forecast", return_value=None):
+        rp.cancel(loss2, t2 + timedelta(seconds=5))
+    Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=None)
+    deliver_forecast_update(obsolete.pk, lane=ForecastUpdateLane.FORWARD)
+    assert not ForecastUpdateState.objects.filter(pk=obsolete.pk).exists()
     assert MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST)).count() == 1
 
 
