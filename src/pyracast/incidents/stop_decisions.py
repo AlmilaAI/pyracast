@@ -34,7 +34,11 @@ from pyracast.outage_engine.stops import (
 )
 from pyracast.plants.models import Plant
 from pyracast.plants.regime import latest_regime, paid_market_price, regime_rows
-from pyracast.plants.stop_checks import request_stop_judgement, stop_evidence_changed
+from pyracast.plants.stop_checks import (
+    on_seen_evidence,
+    request_stop_judgement,
+    stop_evidence_changed,
+)
 from pyracast.regions.customer_order import customer_regions, region_ids
 
 DAY = timedelta(days=1)
@@ -151,6 +155,13 @@ def plants_with_readings_missing() -> QuerySet[StopDecision, int]:
         )
         .values_list("plant_id", flat=True)
         .distinct()
+    )
+
+
+def visible_candidates() -> QuerySet[OutageCandidate]:
+    return OutageCandidate.objects.filter(
+        ~Q(kind=OutageCandidateKind.FULL_STOP) | on_seen_evidence("observed_through"),
+        retired_at__isnull=True,
     )
 
 

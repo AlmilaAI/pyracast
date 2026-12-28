@@ -26,14 +26,13 @@ from pyracast.incidents.models import (
     IncidentKind,
     IncidentRevision,
     OpenLossAnswer,
-    OutageCandidate,
-    OutageCandidateKind,
     OutageEffect,
     OutageReviewStatus,
     PartialLossContradiction,
     PlantIncident,
     StopDecision,
 )
+from pyracast.incidents.stop_decisions import visible_candidates
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant
 from pyracast.plants.stop_checks import on_seen_evidence
@@ -522,12 +521,11 @@ def plants_with_pending_candidate(plants: Sequence[Plant]) -> frozenset[int]:
     if not plants:
         return frozenset()
     return frozenset(
-        OutageCandidate.objects.filter(
+        visible_candidates()
+        .filter(
             plant_id__in=[plant.pk for plant in plants],
-            retired_at__isnull=True,
             review_status=OutageReviewStatus.PENDING,
         )
-        .filter(~Q(kind=OutageCandidateKind.FULL_STOP) | on_seen_evidence("observed_through"))
         .values_list("plant_id", flat=True)
     )
 
