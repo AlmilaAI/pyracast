@@ -354,10 +354,20 @@ def pytest_sessionfinish(session: pytest.Session) -> None:
 
 @pytest.fixture(autouse=True)
 def weather_services(request: pytest.FixtureRequest) -> None:
-    # Transactional tests flush the migration's platform accounts between examples.
+    # Transactional tests flush the migration's platform accounts and seeded rates between examples.
     if not request.node.get_closest_marker("django_db"):
         return
     request.getfixturevalue("_django_db_helper")
+    from importlib import import_module
+
+    from django.apps import apps
+    from django.db import connection
+
+    from pyracast.market_rules.register import revision
     from tests.support.weather_accounts import seed_services
 
     seed_services()
+    if not revision():
+        import_module("pyracast.market_rules.migrations.0002_rates").seed(
+            apps, connection.schema_editor()
+        )

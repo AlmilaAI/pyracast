@@ -430,3 +430,17 @@ def test_effect_reads_the_latest_price_and_direction_of_every_hour() -> None:
     rates["imbalance.formula"].values["imbalance.formula"] = "unknown"
     with pytest.raises(ValueError, match="Unknown formula"):
         preview.example(rates, month[0], "imbalance")
+
+
+def test_day_rates_returns_none_imbalance_when_all_directions_end() -> None:
+    from pyracast.market_rules.rates import day_rates
+
+    entry = proposal(1)
+    entry.values.clear()
+    entry.values["imbalance.l.deficit"] = None
+    entry.values["imbalance.l.surplus"] = None
+    entry.values["imbalance.l.balanced"] = None
+    assert record(entry, revision())
+    resolved = day_rates(timeline(history()), DAY)
+    assert resolved.imbalance_terms is None
+    assert resolved.formula is None

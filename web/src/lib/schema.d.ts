@@ -532,6 +532,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/error-cost/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_regions_plants_error_cost_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/error-cost/export/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tenants_regions_plants_error_cost_export_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/export/": {
         parameters: {
             query?: never;
@@ -1280,6 +1312,21 @@ export interface components {
          */
         BaselineSourceKindEnum:
             "manual" | "realtime_generation" | "settlement_injection";
+        BillingSegmentOutput: {
+            seller: components["schemas"]["BillingSegmentOutputSellerEnum"];
+            seller_other: string | null;
+            /** Format: date */
+            from_day: string;
+            /** Format: date */
+            to_day: string;
+        };
+        /**
+         * @description * `self` - self
+         *     * `aggregator` - aggregator
+         *     * `other` - other
+         * @enum {string}
+         */
+        BillingSegmentOutputSellerEnum: "self" | "aggregator" | "other";
         /** @enum {unknown} */
         BlankEnum: "";
         CancelInput: {
@@ -1568,6 +1615,30 @@ export interface components {
          * @enum {string}
          */
         DatedRowStateEnum: "current" | "planned" | "past";
+        DayErrorCostOutput: {
+            /** Format: date */
+            date: string;
+            compared_hours: number;
+            outage_hours: number;
+            no_forecast_hours: number;
+            not_calculated_hours: number;
+            not_calculated_by_reason: {
+                [key: string]: number;
+            };
+            compared_plan: components["schemas"]["ErrorCostPairOutput"] | null;
+            compared_forecast:
+                components["schemas"]["ErrorCostPairOutput"] | null;
+            compared_difference:
+                components["schemas"]["ErrorCostPairOutput"] | null;
+            outage_plan: components["schemas"]["ErrorCostPairOutput"] | null;
+            no_forecast_plan:
+                components["schemas"]["ErrorCostPairOutput"] | null;
+            /** Format: date-time */
+            forecast_slot_at: string | null;
+            forecast_calculated_afterwards: boolean;
+            provisional_production: boolean;
+            hours: components["schemas"]["HourErrorCostOutput"][];
+        };
         /**
          * @description * `configuration_unavailable` - Configuration Unavailable
          *     * `forecast_unavailable` - Forecast Unavailable
@@ -1880,6 +1951,64 @@ export interface components {
             | "plant_edit_blocked"
             | "unapproved_workspace_limit"
             | "outage_update_confirmation_required";
+        ErrorCostOutput: {
+            tenant_id: number;
+            workspace_name: string;
+            region_id: number;
+            plant_id: number;
+            timezone: string;
+            month: string;
+            /** Format: date */
+            start_date: string;
+            /** Format: date */
+            end_date: string;
+            /** Format: date */
+            month_end: string;
+            is_partial_month: boolean;
+            /** Format: date-time */
+            evaluated_at: string;
+            display_units: components["schemas"]["DisplayUnitsOutput"];
+            quarter_hour_unsupported: boolean;
+            rates_missing_all: boolean;
+            plan_mode: components["schemas"]["PlanModeEnum"];
+            production_basis: components["schemas"]["ProductionBasisEnum"];
+            compared_hours: number;
+            compared_days: number;
+            calculated_afterwards_days: number;
+            compared_plan: components["schemas"]["ErrorCostPairOutput"] | null;
+            compared_forecast:
+                components["schemas"]["ErrorCostPairOutput"] | null;
+            compared_difference:
+                components["schemas"]["ErrorCostPairOutput"] | null;
+            outage_hours: number;
+            outage_plan: components["schemas"]["ErrorCostPairOutput"] | null;
+            no_forecast_hours: number;
+            no_forecast_plan:
+                components["schemas"]["ErrorCostPairOutput"] | null;
+            not_calculated_hours: number;
+            not_calculated_by_reason: {
+                [key: string]: number;
+            };
+            billing_segments: components["schemas"]["BillingSegmentOutput"][];
+            has_fixed_support: boolean;
+            imbalance_not_final_year: number | null;
+            any_rate_not_final: boolean;
+            fault_surcharge_segments: components["schemas"]["FaultSurchargeSegmentOutput"][];
+            rates_used: components["schemas"]["MonthRateNoteOutput"][];
+            days: components["schemas"]["DayErrorCostOutput"][];
+        };
+        ErrorCostPairOutput: {
+            imbalance_tl: string;
+            kupst_tl: string;
+        };
+        FaultSurchargeSegmentOutput: {
+            threshold: number;
+            increase_percent: number;
+            /** Format: date */
+            from_day: string;
+            /** Format: date */
+            to_day: string;
+        };
         /**
          * @description * `plant` - plant
          *     * `aggregator` - aggregator
@@ -2124,11 +2253,76 @@ export interface components {
          * @enum {string}
          */
         GridLevelEnum: "transmission" | "distribution";
+        /**
+         * @description * `compared` - compared
+         *     * `outage` - outage
+         *     * `no_forecast` - no_forecast
+         *     * `not_calculated` - not_calculated
+         * @enum {string}
+         */
+        GroupEnum: "compared" | "outage" | "no_forecast" | "not_calculated";
         HistoryProgressOutput: {
             basis: components["schemas"]["ProgressBasisEnum"];
             meter_days: number;
             required_meter_days: number;
         };
+        HourErrorCostOutput: {
+            /** Format: date-time */
+            start: string;
+            /** Format: date-time */
+            end: string;
+            group: components["schemas"]["GroupEnum"];
+            reason:
+                | (
+                      | components["schemas"]["HourErrorCostOutputReasonEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            /** Format: double */
+            actual_energy_mwh: number | null;
+            /** Format: double */
+            planned_energy_mwh: number | null;
+            /** Format: double */
+            forecast_energy_mwh: number | null;
+            ptf: string | null;
+            smf: string | null;
+            direction:
+                | (
+                      | components["schemas"]["HourErrorCostOutputDirectionEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+            plan_imbalance_tl: string | null;
+            plan_kupst_tl: string | null;
+            forecast_imbalance_tl: string | null;
+            forecast_kupst_tl: string | null;
+            provisional_production: boolean;
+        };
+        /**
+         * @description * `short` - short
+         *     * `surplus` - surplus
+         *     * `balanced` - balanced
+         * @enum {string}
+         */
+        HourErrorCostOutputDirectionEnum: "short" | "surplus" | "balanced";
+        /**
+         * @description * `quarter_hour` - quarter_hour
+         *     * `rate_missing` - rate_missing
+         *     * `curtailed` - curtailed
+         *     * `grid_outage` - grid_outage
+         *     * `missing_output` - missing_output
+         *     * `missing_plan` - missing_plan
+         *     * `missing_price` - missing_price
+         * @enum {string}
+         */
+        HourErrorCostOutputReasonEnum:
+            | "quarter_hour"
+            | "rate_missing"
+            | "curtailed"
+            | "grid_outage"
+            | "missing_output"
+            | "missing_plan"
+            | "missing_price";
         ImportAnswersInput: {
             review_version: number;
             column?: string;
@@ -2647,6 +2841,23 @@ export interface components {
             | "agreement_power"
             | "export_limit"
             | "inverter_capacity";
+        MonthRateNoteOutput: {
+            code: string;
+            title: string;
+            unit: string;
+            value: string;
+            /** Format: date */
+            from_day: string;
+            /** Format: date */
+            to_day: string;
+            /** Format: date */
+            decision_first_day: string;
+            decision_title: string;
+            article: string;
+            /** Format: uri */
+            gazette_url: string;
+            is_final: boolean;
+        };
         /**
          * @description * `roof` - On a roof
          *     * `ground_fixed` - On land, fixed
@@ -3239,6 +3450,13 @@ export interface components {
          * @enum {string}
          */
         PlanForecastMatchOutputKindEnum: "compared" | "other";
+        /**
+         * @description * `paired` - paired
+         *     * `no_plan` - no_plan
+         *     * `unpublished_2027` - unpublished_2027
+         * @enum {string}
+         */
+        PlanModeEnum: "paired" | "no_plan" | "unpublished_2027";
         PlantCodeConflict: {
             code: components["schemas"]["ErrorCode"];
             message: string;
@@ -3560,6 +3778,13 @@ export interface components {
          * @enum {string}
          */
         PreparedMessageKindEnum: "current" | "saved_complete" | "unavailable";
+        /**
+         * @description * `settled` - settled
+         *     * `provisional` - provisional
+         *     * `none` - none
+         * @enum {string}
+         */
+        ProductionBasisEnum: "settled" | "provisional" | "none";
         /**
          * @description * `set` - Set
          *     * `revert` - Revert
@@ -7476,6 +7701,164 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlantDaysOutput"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_error_cost_retrieve: {
+        parameters: {
+            query?: {
+                month?: string;
+            };
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorCostOutput"];
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Sign-in is required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Access was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The addressed item or page does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many requests; Retry-After gives the seconds to wait. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description API failure. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    tenants_regions_plants_error_cost_export_retrieve: {
+        parameters: {
+            query?: {
+                month?: string;
+            };
+            header?: never;
+            path: {
+                plant_id: number;
+                region_id: number;
+                tenant_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                };
+            };
+            /** @description The request input was refused. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /** @description Sign-in is required. */

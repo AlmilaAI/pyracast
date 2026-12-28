@@ -788,6 +788,34 @@ def _measured_in_workbook(workbook: Any) -> MeasuredDays:
     )
 
 
+def _measured_in_error_cost(body: Any) -> MeasuredDays:
+    days = _measured_in_report(body)
+    period = {local_day(METERED_DAY).isoformat(), local_day(METERED_DAY + 1).isoformat()}
+    return {day: values for day, values in days.items() if values or day in period}
+
+
+def _measured_in_error_cost_workbook(workbook: Any) -> MeasuredDays:
+    daily, hourly, about = workbook["sheets"]
+    assert about[1][1]
+    assert about[2][1]
+    header_idx = next(idx for idx, row in enumerate(daily) if row and row[0] == "Date")
+    day_dates = [
+        row[0].date().isoformat() if isinstance(row[0], datetime) else row[0].isoformat()
+        for row in daily[header_idx + 1 :]
+        if row and row[0] is not None
+    ]
+    days = _by_day(
+        day_dates,
+        (
+            (row[0].date().isoformat(), row[5])
+            for row in hourly[1:]
+            if row and row[0] is not None and row[5] is not None
+        ),
+    )
+    period = {local_day(METERED_DAY).isoformat(), local_day(METERED_DAY + 1).isoformat()}
+    return {day: values for day, values in days.items() if values or day in period}
+
+
 def _measured_in_plant_export(workbook: Any) -> MeasuredDays:
     hourly, daily, _outages, facts = workbook["sheets"]
     assert facts[1][1]
@@ -1765,6 +1793,16 @@ CASES: Mapping[tuple[str, str], IsolationCase] = {
     (PLANT + "export/", "GET"): read(
         PLANT_SLOTS, metered(_measured_in_plant_export), build=query(lambda _pair, _values: PERIOD)
     ),
+    (PLANT + "error-cost/", "GET"): read(
+        PLANT_SLOTS,
+        metered(_measured_in_error_cost),
+        build=query(lambda _pair, _values: {"month": "2026-11"}),
+    ),
+    (PLANT + "error-cost/export/", "GET"): read(
+        PLANT_SLOTS,
+        metered(_measured_in_error_cost_workbook),
+        build=query(lambda _pair, _values: {"month": "2026-11"}),
+    ),
     (PLANT + "performance/", "GET"): read(
         PLANT_SLOTS, metered(_measured_in_report), build=query(lambda _pair, _values: PERIOD)
     ),
@@ -2078,6 +2116,8 @@ NOT_REFERENCES: Mapping[tuple[str, str, str], str] = {
     (OUTAGE + "still-open/", "POST", "body:/expected_revision"): VERSION,
     (PLANT + "export/", "GET", "query:start_date"): TIME,
     (PLANT + "export/", "GET", "query:end_date"): TIME,
+    (PLANT + "error-cost/", "GET", "query:month"): TIME,
+    (PLANT + "error-cost/export/", "GET", "query:month"): TIME,
     **{
         (route, "GET", pointer): TIME
         for route in REPORTS

@@ -16,7 +16,7 @@ from pyracast.errors import UNKNOWN_FORECAST_TIME
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.compared_hours import (
-    actual_interval_decimal,
+    actual_interval_evidence,
     curtailed_hours,
     rounded_mwh,
 )
@@ -49,6 +49,7 @@ from pyracast.plants.issue_choice import (
 )
 from pyracast.plants.issued_forecasts import (
     comparison_issues_by_id,
+    counted_outage_ids,
     issue_options,
     record_start,
 )
@@ -92,6 +93,7 @@ type LeftOutCause = Literal["outage", "curtailed", "missing"]
 class _Actual:
     energy_mwh: Decimal | None
     provisional: bool
+    settled: bool
     outage: bool
     curtailed: bool
 
@@ -114,6 +116,7 @@ class ComparedInterval:
     outage: bool
     curtailed: bool
     scored: bool
+    settled_production: bool = False
 
     @property
     def left_out_cause(self) -> LeftOutCause:
@@ -144,6 +147,7 @@ class ComparedDay:
     lower_error: ComparisonSide | None
     plan_matches_forecast: PlanForecastMatch | None
     hours: tuple[ComparedInterval, ...]
+    forecast_outage_revision_ids: tuple[int, ...] | None = None
 
     @property
     def plan_is_compared_forecast(self) -> bool:
@@ -389,6 +393,7 @@ def production_comparison(
     start_date: date | None = None,
     end_date: date | None = None,
     forecast_time: time | None = None,
+    include_forecast_outage_pins: bool = False,
     tenant_id: int | None = None,
     workspace_name: str = "",
     region_id: int | None = None,
@@ -430,6 +435,7 @@ def production_comparison(
             include_retrospective=True,
             include_quarter_intervals=interval == 15,
             whole_versions=True,
+            include_empty_evidence=True,
             plan_deadline=plans.deadline,
             extra_pending_calls=lazy_pending,
         )
@@ -450,6 +456,17 @@ def production_comparison(
         {picked.forecast_id for picked in picks.values()},
         with_overlay_fields=any(row.overlays for row in past.values()),
     )
+    pinned_outage_ids: dict[date, tuple[int, ...]] = {}
+    if include_forecast_outage_pins and picks:
+        for target_day, ids in counted_outage_ids(
+            [issues[picked.forecast_id] for picked in picks.values() if picked.version_id is None]
+        ).items():
+            pinned_outage_ids[target_day] = tuple(int(pk) for pk in ids)
+        for day, picked in picks.items():
+            if picked.version_id is not None:
+                pinned_outage_ids[day] = tuple(
+                    int(pk) for pk in found.versions[picked.version_id].incident_revision_ids
+                )
     figures: dict[date, Figure] = {
         day: comparison_figure(
             issues[picked.forecast_id],
@@ -481,6 +498,7 @@ def production_comparison(
             waiting=day in waiting,
             zone=zone,
             units=units,
+            forecast_outage_revision_ids=pinned_outage_ids.get(day),
         )
 
     native_days = {day: compared(day, row.resolution_minutes) for day, row in past.items()}
@@ -761,6 +779,7 @@ def _build_compared_day(
     waiting: bool,
     zone: ZoneInfo,
     units: DisplayUnits,
+    forecast_outage_revision_ids: tuple[int, ...] | None = None,
 ) -> ComparedDay:
     production = day.production
     forecast_map = parse_figure_intervals(
@@ -789,10 +808,11 @@ def _build_compared_day(
         if any(cursor < w_e and next_step > w_s for w_s, w_e in windows):
             key = (cursor, next_step)
             daylight_keys.append(key)
-            actual, provisional = actual_interval_decimal(norm_slots, cursor, next_step)
+            actual, provisional, settled = actual_interval_evidence(norm_slots, cursor, next_step)
             actual_map[key] = _Actual(
                 actual,
                 provisional,
+                settled,
                 outage=any(stop.overlaps(cursor, next_step) for stop in day.overlays),
                 curtailed=overlaps_any(curtailed_spans, cursor, next_step),
             )
@@ -878,6 +898,7 @@ def _build_compared_day(
                     outage=measured.outage,
                     curtailed=measured.curtailed,
                     scored=scored,
+                    settled_production=measured.settled,
                 )
             )
 
@@ -947,6 +968,7 @@ def _build_compared_day(
         lower_error=day_lower,
         plan_matches_forecast=plan_match,
         hours=tuple(hours),
+        forecast_outage_revision_ids=forecast_outage_revision_ids,
     )
 
 
