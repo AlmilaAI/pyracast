@@ -450,8 +450,21 @@ class Candidate:
         stored = restore(row, self.tenant)
         past, kept_weather = stored.past, stored.weather
         day = self.source.day
-        first = issue.SERVED[0]
-        if past.day != day or past.fit != first.fit_on(day) or past.record_days < MIN_METER_DAYS:
+        recorded = prepared.recorded
+        if recorded is not None:
+            if recorded.version != OPEN_BLEND_V7 or not recorded.corrected or not recorded.is_known:
+                raise WithheldError("full_record_required")
+            calculation = recorded
+            old = recorded.old_readings
+        else:
+            first = issue.SERVED[0]
+            old = at_age(row.last_read, issue.last_readable(prepared, day))
+            calculation = replace(first, old_readings=old)
+        if (
+            past.day != day
+            or past.fit != calculation.fit_on(day)
+            or past.record_days < MIN_METER_DAYS
+        ):
             raise WithheldError("full_record_required")
         if prepared.weather_selection is None:
             raise WithheldError("weather_evidence")
@@ -466,12 +479,11 @@ class Candidate:
         ):
             raise WithheldError("weather_evidence")
         after = horizons(prepared.slot_at, prepared.plant.timezone)[1]
-        old = at_age(row.last_read, issue.last_readable(prepared, day))
         dates = set(past.starts.astype("datetime64[D]").astype(object))
         weather = DayAtIssue(
             prepared.slot_at,
             tuple(r for r in prepared.runs if r.day == day),
-            prepared.centre_on(day, first.version, dates),
+            prepared.centre_on(day, calculation.version, dates),
             old,
             day != after,
         )
@@ -486,7 +498,7 @@ class Candidate:
         self.ready = row.prepared_at
         self.used = row
         self.history_sha256 = history_sha
-        return replace(first, old_readings=old), result
+        return calculation, result
 
     def current(self) -> bool:
         with storage():
@@ -518,14 +530,33 @@ class Trial:
     full_reason: str | None = None
 
     @overload
-    def begin(self, site: WeatherSite, prepared: Prepared, cutoff: datetime) -> Prepared: ...
+    def begin(
+        self,
+        site: WeatherSite,
+        prepared: Prepared,
+        cutoff: datetime,
+        *,
+        days: tuple[date, ...] | None = None,
+    ) -> Prepared: ...
 
     @overload
     def begin(
-        self, site: WeatherSite, prepared: PreparedEvidence, cutoff: datetime
+        self,
+        site: WeatherSite,
+        prepared: PreparedEvidence,
+        cutoff: datetime,
+        *,
+        days: tuple[date, ...] | None = None,
     ) -> PreparedCall: ...
 
-    def begin(self, site: WeatherSite, prepared: PreparedCall, cutoff: datetime) -> PreparedCall:
+    def begin(
+        self,
+        site: WeatherSite,
+        prepared: PreparedCall,
+        cutoff: datetime,
+        *,
+        days: tuple[date, ...] | None = None,
+    ) -> PreparedCall:
         self.candidates.clear()
         if not enabled() or issue.SERVED[0].version != OPEN_BLEND_V7:
             return (
@@ -533,6 +564,7 @@ class Trial:
                 if isinstance(prepared, PreparedEvidence)
                 else prepared
             )
+        asked = prepared.target_days if days is None else days
         work = DayCalculations()
         group: dict[date, Candidate] = {}
         try:
@@ -543,7 +575,7 @@ class Trial:
                 with storage():
                     state = _approval_state()
             use = state == "ready"
-            for day in prepared.target_days:
+            for day in asked:
                 source = PastInputs(site, day, known, cutoff)
                 candidate = Candidate.of(source, prepared)
                 group[day] = candidate
@@ -566,16 +598,14 @@ class Trial:
             return replace(
                 full,
                 days=DayCalculations(
-                    source={day: reason for day in prepared.target_days},
+                    source={day: reason for day in asked},
                     keep=False,
                 ),
             )
         if isinstance(prepared, PreparedEvidence):
-            digests = {
-                group[day].history_sha256 for day in prepared.target_days if day in work.applied
-            }
+            digests = {group[day].history_sha256 for day in asked if day in work.applied}
             if (
-                len(work.applied) == len(prepared.target_days)
+                len(work.applied) == len(asked)
                 and len(digests) == 1
                 and (history_sha := next(iter(digests))) is not None
             ):
@@ -600,7 +630,9 @@ class Trial:
         if not isinstance(prepared, Prepared) or not work or not self.candidates:
             return
         for day, past in work.made.items():
-            candidate = self.candidates[day]
+            candidate = self.candidates.get(day)
+            if candidate is None or past.fit != issue.SERVED[0].fit_on(day):
+                continue
             with suppress(Exception):
                 last = last_reading(prepared.record_for(day), day, prepared.unlearnt_hours)
                 candidate.keep(past, last, kept_weather_for(prepared, day))

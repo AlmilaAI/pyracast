@@ -231,7 +231,7 @@ def test_an_outage_of_the_day_is_computed_in_full_and_keeps_the_past(
     rows = list(MethodIssue.objects.filter(target_date__gt=TODAY).order_by("target_date"))
     again = updated(rows, rows[0].capacity)
     assert KeptPast.objects.filter(prepared_at__isnull=False).count() == 2
-    assert {item.diagnostics.get("past") for item in again.values()} == {"full"}
+    assert {item.diagnostics.get("past") for item in again.values()} == {"not_approved"}
 
 
 def test_a_past_that_is_gone_before_the_publication_leads_to_a_full_calculation(
@@ -1355,3 +1355,260 @@ def test_cancellation_arriving_between_calculation_and_publication_recalculates_
     run_morning_schedule(plant, monkeypatch)
     assert cancelled
     assert _past_sources(plant) == {TODAY: "changed", TOMORROW: "changed", AFTER: "changed"}
+
+
+def _version_figures(plant: Plant) -> list[object]:
+    from pyracast.plants.models import MethodIssueVersion
+
+    rows = (
+        MethodIssueVersion.objects.filter(plant=plant)
+        .select_related("issue")
+        .order_by("issue__target_date", "version_number")
+    )
+    return [
+        (
+            row.issue.target_date,
+            row.version_number,
+            row.steps,
+            row.stages,
+            (row.payloads or {}).get("60", {}).get("intervals"),
+            row.inputs,
+            {
+                key: value
+                for key, value in row.diagnostics.items()
+                if key not in ("compute_seconds", "past")
+            },
+        )
+        for row in rows
+    ]
+
+
+def test_outage_update_takes_kept_past_without_reading_weather_history(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.method_forecasts import (
+        forecast_update_reconcile,
+        forecast_update_runtime,
+        inputs,
+    )
+    from pyracast.plants.models import ForecastUpdateState, MethodIssueVersion
+
+    member = User.objects.get(username="member-tomorrow")
+    _with_stations(plant, member, 10)
+    run_morning_schedule(plant, monkeypatch)
+    kept_past.approve(plant.pk)
+
+    target_ids = {
+        run["id"]
+        for row in MethodIssue.objects.filter(plant=plant)
+        for run in row.inputs["target_runs"].values()
+    }
+    history_ids = set(HostedRun.objects.values_list("pk", flat=True)) - target_ids
+
+    # Enter tomorrow's station loss after the morning has issued.
+    t_start, _ = local_day_bounds(TOMORROW, plant.region.timezone)
+    entry_time = REFERENCE + 40 * MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: entry_time)
+    create_incidents(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        periods=((t_start + 10 * HOUR, t_start + 13 * HOUR),),
+        kind="maintenance",
+        title="",
+        notes="",
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[3, 4],
+        available_dc_mw=None,
+    )
+    forecast_update_reconcile.reconcile_forecast_updates(entry_time)
+    states = list(ForecastUpdateState.objects.filter(plant=plant).order_by("pk"))
+    assert states
+
+    read_ids: list[int] = []
+    real_read = inputs.SharedWork.read_weather_rows
+
+    def record_reads(self: inputs.SharedWork, chosen_ids: object) -> list[object]:
+        ids = list(chosen_ids)  # type: ignore[call-overload]
+        read_ids.extend(ids)
+        return real_read(self, ids)  # type: ignore[return-value]
+
+    monkeypatch.setattr(inputs.SharedWork, "read_weather_rows", record_reads)
+    for state in states:
+        forecast_update_runtime.deliver_forecast_update(state.pk, bypass_admission=True)
+
+    assert not ForecastUpdateState.objects.filter(plant=plant).exists()
+    versions = list(
+        MethodIssueVersion.objects.filter(plant=plant)
+        .select_related("issue")
+        .order_by("issue__target_date")
+    )
+    assert versions
+    assert all(row.diagnostics.get("past") == "kept" for row in versions)
+    assert read_ids
+    assert set(read_ids) <= target_ids
+    assert not (set(read_ids) & history_ids)
+    kept_versions = _version_figures(plant)
+
+    # Compare against a fresh full forecast update (KeptPast emptied).
+    MethodIssueVersion.objects.filter(plant=plant).delete()
+    KeptPast.objects.all().delete()
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=entry_time)
+    forecast_update_reconcile.reconcile_forecast_updates(entry_time)
+    for state in ForecastUpdateState.objects.filter(plant=plant).order_by("pk"):
+        forecast_update_runtime.deliver_forecast_update(state.pk, bypass_admission=True)
+    full_versions = list(MethodIssueVersion.objects.filter(plant=plant))
+    assert all(row.diagnostics.get("past") == "missing" for row in full_versions)
+    assert kept_versions == _version_figures(plant)
+
+    # Yesterday's station loss via outage update must NOT reuse kept past.
+    y_start, _ = local_day_bounds(TODAY - DAY, plant.region.timezone)
+    later = REFERENCE + 50 * MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    create_incidents(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        periods=((y_start + 10 * HOUR, y_start + 15 * HOUR),),
+        kind="maintenance",
+        title="",
+        notes="",
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[3, 4],
+        available_dc_mw=None,
+    )
+    forecast_update_reconcile.reconcile_forecast_updates(later)
+    for state in ForecastUpdateState.objects.filter(plant=plant).order_by("pk"):
+        forecast_update_runtime.deliver_forecast_update(state.pk, bypass_admission=True)
+    latest_v2 = {
+        row.issue.target_date: row.diagnostics.get("past")
+        for row in MethodIssueVersion.objects.filter(plant=plant, version_number=2).select_related(
+            "issue"
+        )
+    }
+    assert latest_v2[TOMORROW] == "selection"
+    assert latest_v2[AFTER] == "selection"
+
+
+def test_outage_update_rolls_back_before_first_version_and_recalculates_in_full_once(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.method_forecasts import forecast_update_reconcile, forecast_update_runtime
+    from pyracast.plants.models import ForecastUpdateState, MethodIssueVersion
+
+    member = User.objects.get(username="member-tomorrow")
+    _with_stations(plant, member, 10)
+    run_morning_schedule(plant, monkeypatch)
+    kept_past.approve(plant.pk)
+
+    t_start, _ = local_day_bounds(TOMORROW, plant.region.timezone)
+    entry_time = REFERENCE + 40 * MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: entry_time)
+    create_incidents(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        periods=((t_start + 10 * HOUR, t_start + 13 * HOUR),),
+        kind="maintenance",
+        title="",
+        notes="",
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[3, 4],
+        available_dc_mw=None,
+    )
+    forecast_update_reconcile.reconcile_forecast_updates(entry_time)
+    (state,) = ForecastUpdateState.objects.filter(plant=plant)
+    assert state.attempts == 0
+
+    real_verify = kept_past.Trial.verify
+    verify_calls = 0
+    versions_at_verify: list[int] = []
+
+    def fail_on_second_group(trial: kept_past.Trial) -> None:
+        nonlocal verify_calls
+        verify_calls += 1
+        versions_at_verify.append(MethodIssueVersion.objects.filter(plant=plant).count())
+        if verify_calls == 2:
+            KeptPast.objects.all().delete()
+        real_verify(trial)
+
+    monkeypatch.setattr(kept_past.Trial, "verify", fail_on_second_group)
+    forecast_update_runtime.deliver_forecast_update(state.pk, bypass_admission=True)
+
+    # Zero versions existed when verification ran and failed on the second group.
+    assert versions_at_verify[:2] == [0, 0]
+    assert not ForecastUpdateState.objects.filter(plant=plant).exists()
+    versions = list(
+        MethodIssueVersion.objects.filter(plant=plant)
+        .select_related("issue")
+        .order_by("issue__target_date")
+    )
+    assert {row.issue.target_date for row in versions} >= {TOMORROW, AFTER}
+    assert all(row.diagnostics.get("past") == "changed" for row in versions)
+    after_rollback = _version_figures(plant)
+
+    MethodIssueVersion.objects.filter(plant=plant).delete()
+    KeptPast.objects.all().delete()
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=entry_time)
+    forecast_update_reconcile.reconcile_forecast_updates(entry_time)
+    monkeypatch.setattr(kept_past.Trial, "verify", real_verify)
+    for retry_state in ForecastUpdateState.objects.filter(plant=plant):
+        forecast_update_runtime.deliver_forecast_update(retry_state.pk, bypass_admission=True)
+    assert after_rollback == _version_figures(plant)
+
+
+def test_outage_update_keeps_pinned_older_fit_and_recorded_reading_age(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.shared_correction.centre_version import CENTRE_VERSIONS, OPEN_BLEND_V7
+
+    run_morning_schedule(plant, monkeypatch)
+    kept_past.approve(plant.pk)
+    rows = list(MethodIssue.objects.filter(target_date=TOMORROW))
+    assert len(rows) == 1
+    row = rows[0]
+
+    # 1. A row pinned to another fit must not reuse or overwrite the day's kept past.
+    current_fit = CENTRE_VERSIONS[OPEN_BLEND_V7].fit_on(TOMORROW)
+    other_fit = next(fit for fit in CENTRE_VERSIONS[OPEN_BLEND_V7].fits if fit != current_fit)
+    current_body = bytes(KeptPast.objects.filter(target_date=TOMORROW).earliest("pk").body)
+    pinned_inputs = {
+        **row.inputs,
+        "calculation": {**row.inputs["calculation"], "fit": other_fit.digests},
+    }
+    row.inputs = pinned_inputs
+    again = updated([row], row.capacity)
+    assert again[row.pk].diagnostics.get("past") == "full_record_required"
+    assert bytes(KeptPast.objects.filter(target_date=TOMORROW).earliest("pk").body) == current_body
+
+    # 2. A row with no recorded old_readings must NOT gain old_readings when reusing a kept past
+    # whose last_read is older than last_readable.
+    from pyracast.method_forecasts import past_codec
+
+    kp = KeptPast.objects.filter(target_date=TOMORROW).earliest("pk")
+    stored = past_codec.decode(bytes(kp.body), kept_past._key(kp, plant.region.tenant_id))
+    kp.last_read = TODAY - 10 * DAY
+    kp.body = past_codec.encode(stored, kept_past._key(kp, plant.region.tenant_id))
+    kp.save(update_fields=["last_read", "body"])
+    row.inputs = {
+        **row.inputs,
+        "calculation": {
+            key: value for key, value in row.inputs["calculation"].items() if key != "old_readings"
+        },
+    }
+    row.inputs["calculation"]["fit"] = current_fit.digests
+    reused = updated([row], row.capacity)[row.pk]
+    assert reused.diagnostics.get("past") == "kept"
+    assert "old_readings" not in reused.inputs["calculation"]  # type: ignore[operator]
+
+    # 3. A row pinned to an older meter snapshot subset misses selection and computes in full.
+    if len(row.inputs["meter_snapshot_ids"]) > 1:
+        row.inputs = {
+            **row.inputs,
+            "meter_snapshot_ids": row.inputs["meter_snapshot_ids"][:-1],
+        }
+        older_meter = updated([row], row.capacity)[row.pk]
+        assert older_meter.diagnostics.get("past") == "selection"

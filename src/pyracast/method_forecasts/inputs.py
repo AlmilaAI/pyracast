@@ -156,6 +156,7 @@ class _Prepared:
     days: DayCalculations | None
     weather_selection: WeatherSelection | None
     history_start: date | None
+    stops_known_at: datetime | None
 
     if TYPE_CHECKING:
 
@@ -339,6 +340,7 @@ class PreparedEvidence(_Prepared):
     )
     _shared: SharedWork | None = field(default=None, compare=False, repr=False)
     days: DayCalculations | None = field(default=None, compare=False, repr=False)
+    stops_known_at: datetime | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -366,6 +368,7 @@ class Prepared(_Prepared):
     days: DayCalculations | None = field(default=None, compare=False, repr=False)
     weather_selection: WeatherSelection | None = field(default=None, compare=False, repr=False)
     history_start: date | None = field(default=None, compare=False, repr=False)
+    stops_known_at: datetime | None = field(default=None, compare=False, repr=False)
 
     @property
     def plant(self) -> PlantFacts:
@@ -1027,6 +1030,7 @@ def prepare_evidence(
         readings.unlearnt,
         target.arrivals,
         _shared=shared,
+        stops_known_at=stops_known_at,
     )
 
 
@@ -1066,6 +1070,7 @@ def load_weather_history(evidence: PreparedEvidence) -> Prepared:
         days=evidence.days,
         weather_selection=evidence.weather_selection,
         history_start=evidence.history_start,
+        stops_known_at=evidence.stops_known_at,
     )
 
 
@@ -1142,16 +1147,17 @@ class RecordedCall:
     def window(self) -> MeterWindow:
         return meter_window(self.site, self.meter_known_by)
 
-    def prepare(
+    def prepare_evidence(
         self,
         *,
         incident_revision_ids: list[int] | None = None,
         meter_incident_revision_ids: list[int] | None = None,
         max_meter_end: datetime | None = None,
         stops_known_at: datetime | None = None,
-    ) -> Prepared:
-        """Other revision ids or a later knowledge of the stops replay a counterfactual; by
-        default the issue's own are read."""
+        shared: SharedWork | None = None,
+    ) -> PreparedEvidence:
+        """Evidence-only preparation for counterfactual updates; callers needing full history
+        call `prepare`."""
         effective_max_end = max_meter_end
         if effective_max_end is None and incident_revision_ids is not None:
             days = (
@@ -1160,7 +1166,7 @@ class RecordedCall:
                 else self.target_days
             )
             effective_max_end = local_day_bounds(min(days), self.site.plant.timezone)[0]
-        return prepare(
+        return prepare_evidence(
             self.site,
             self.as_of,
             {},
@@ -1184,6 +1190,28 @@ class RecordedCall:
             capacity_until=self.capacity_until,
             centre_runs=self.centre_runs,
             recorded=self.calculation,
+            shared=shared,
+        )
+
+    def prepare(
+        self,
+        *,
+        incident_revision_ids: list[int] | None = None,
+        meter_incident_revision_ids: list[int] | None = None,
+        max_meter_end: datetime | None = None,
+        stops_known_at: datetime | None = None,
+        shared: SharedWork | None = None,
+    ) -> Prepared:
+        """Other revision ids or a later knowledge of the stops replay a counterfactual; by
+        default the issue's own are read."""
+        return load_weather_history(
+            self.prepare_evidence(
+                incident_revision_ids=incident_revision_ids,
+                meter_incident_revision_ids=meter_incident_revision_ids,
+                max_meter_end=max_meter_end,
+                stops_known_at=stops_known_at,
+                shared=shared,
+            )
         )
 
 
@@ -1337,6 +1365,35 @@ def original_stop_revision_ids(row: MethodIssue, call: RecordedCall) -> list[int
     return [record.revision_id for record in records if excludes_meter_hours(record)]
 
 
+def prepare_counterfactual_evidence(
+    row: MethodIssue,
+    *,
+    capacity: PlantCapacity,
+    incident_revision_ids: list[int],
+    max_meter_end: datetime | None = None,
+    stops_known_at: datetime | None = None,
+    shared: SharedWork | None = None,
+) -> tuple[RecordedCall, PreparedEvidence]:
+    """Prepare counterfactual weather evidence using current records, falling back to the union
+    of original and current meter exclusions whenever the issue lacks a complete pre-exclusion
+    pin. The stops are read again only where a person has since answered about other zeros."""
+    changed = recorded_call(row, capacity=capacity)
+    meter_revision_ids: list[int] | None = None
+    if not has_complete_pre_exclusion_meter_pin(row):
+        original_stops = original_stop_revision_ids(row, recorded_call(row))
+        meter_revision_ids = sorted({*incident_revision_ids, *original_stops})
+    evidence = changed.prepare_evidence(
+        incident_revision_ids=incident_revision_ids,
+        meter_incident_revision_ids=meter_revision_ids,
+        max_meter_end=max_meter_end,
+        stops_known_at=stops_known_at
+        if stops_known_at is not None and _answered_since(row, changed, stops_known_at)
+        else None,
+        shared=shared,
+    )
+    return changed, evidence
+
+
 def prepare_counterfactual_call(
     row: MethodIssue,
     *,
@@ -1344,24 +1401,18 @@ def prepare_counterfactual_call(
     incident_revision_ids: list[int],
     max_meter_end: datetime | None = None,
     stops_known_at: datetime | None = None,
+    shared: SharedWork | None = None,
 ) -> tuple[RecordedCall, Prepared]:
-    """Prepare a counterfactual replay using current records, falling back to the union of
-    original and current meter exclusions whenever the issue lacks a complete pre-exclusion pin.
-    The stops are read again only where a person has since answered about other zeros."""
-    changed = recorded_call(row, capacity=capacity)
-    meter_revision_ids: list[int] | None = None
-    if not has_complete_pre_exclusion_meter_pin(row):
-        original_stops = original_stop_revision_ids(row, recorded_call(row))
-        meter_revision_ids = sorted({*incident_revision_ids, *original_stops})
-    prepared = changed.prepare(
+    """Prepare a full counterfactual replay using current records."""
+    changed, evidence = prepare_counterfactual_evidence(
+        row,
+        capacity=capacity,
         incident_revision_ids=incident_revision_ids,
-        meter_incident_revision_ids=meter_revision_ids,
         max_meter_end=max_meter_end,
-        stops_known_at=stops_known_at
-        if stops_known_at is not None and _answered_since(row, changed, stops_known_at)
-        else None,
+        stops_known_at=stops_known_at,
+        shared=shared,
     )
-    return changed, prepared
+    return changed, load_weather_history(evidence)
 
 
 def _answered_since(row: MethodIssue, call: RecordedCall, known_at: datetime) -> bool:
