@@ -499,7 +499,7 @@ def _integer(value: object) -> int:
     return value
 
 
-def _check_directory_page(page: dict[str, object], count: int) -> None:
+def _check_single_page(page: dict[str, object], count: int) -> None:
     expected = {"total": count, "totalElements": count, "number": 1, "pageNumber": 0}
     if (
         any(_integer(page.get(key, value)) != value for key, value in expected.items())
@@ -618,9 +618,11 @@ def _catalog_rows(payload: dict[str, object]) -> list[object]:
     items = payload.get("items")
     if not isinstance(items, list) or len(items) > 100_000:
         raise EpiasError("invalid_epias_schema")
-    page = payload.get("page")
-    if page is not None and _integer(_object(page).get("total")) != len(items):
-        raise EpiasError("invalid_epias_pagination")
+    if (page := payload.get("page")) is not None:
+        metadata = _object(page)
+        if "total" not in metadata:
+            raise EpiasError("invalid_epias_schema")
+        _check_single_page(metadata, len(items))
     return items
 
 
@@ -1380,7 +1382,7 @@ class EpiasClient:
             if not isinstance(items, list) or len(items) > 100_000:
                 raise EpiasError("invalid_epias_schema")
             if payload.get("page") is not None:
-                _check_directory_page(_object(payload["page"]), len(items))
+                _check_single_page(_object(payload["page"]), len(items))
             for item in items:
                 row = _object(item)
                 plant = EpiasPlant(

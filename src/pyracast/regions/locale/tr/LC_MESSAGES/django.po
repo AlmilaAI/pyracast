@@ -7631,6 +7631,9 @@ msgstr ""
 msgid "Undo"
 msgstr "Geri al"
 
+msgid "Unit absent from catalogue"
+msgstr "Ünite katalogda yok"
+
 msgid "Unit check"
 msgstr "Birim kontrolü"
 

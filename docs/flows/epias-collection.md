@@ -60,8 +60,7 @@
   `market_response_changed` until resolved or one day passes.
 
 ## Production plans
-- A missing market-unit match is checked again daily, without an alert or review, as is
-  one stopped by a provider failure. Ambiguous ones need review.
+- Missing matches and provider failures retry daily without alerts. Ambiguity needs review.
 - Plant/unit EICs keep links across renumbering and reconnection while every intervening local
   revision holds them. Dated manual links win and check dated catalogues
   on save/read; misses pass, ambiguity/failure blocks, contradictions block save or mask covered
@@ -70,6 +69,8 @@
 - Complete unit-days commit independently by unit EIC and day; identical answers add a receipt,
   empty replies stay unpublished, and invalid or conflicting replies quarantine and keep
   `official_schedule_incidents` open until a validated receipt arrives.
+- Before the first complete plan, only catalogues read after the delivery day ends in Istanbul
+  settle omissions.
 - A past month comes in one answer (`src/pyracast/metering/plan_months.py`), each day keeping its
   own identity proof and edition. The month counts only while it repeats every held day; days it
   lacks and retries are asked alone.
