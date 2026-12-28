@@ -1,6 +1,6 @@
 # Turkish solar market deadlines and error costs
 
-Reviewed 27 December 2026. D means delivery day and H the hour's start, every day in Turkish local time.
+Reviewed 28 December 2026. D is delivery day and H hour start, daily in Turkish local time.
 [PLANTS.md](PLANTS.md) covers earnings, users and terminology.
 
 ## The day of each kind of plant
@@ -18,34 +18,33 @@ Aggregator forecast deadlines are unpublished. Confirm them before promising a t
 ## Clock
 | Time | Event | Source |
 |---|---|---|
-| D-1 11:00 / 17:00 | Collateral checks; without it no trade | [EP] |
+| Business days, 11:00 / 17:00 | Collateral checks (letters due 10:30 / 16:30): 11:00 covers both markets; 17:00 covers intraday on ordinary business days, plus day-ahead on the last business day before a weekend or public holiday. Trade deadlines below still run daily | [EPİAŞ collateral process](https://www.epias.com.tr/teminat/teminat-usul-ve-esaslari-kapsamindaki-teminatlar/teminat-usul-ve-esaslari-kapsamindaki-surecler/) |
 | **D-1 12:30** | Day-ahead offers close | [EP] [2016] |
 | 13:30 / 14:00 | Prices: first / final | [EP] |
-| 14:30 | Plan and capacity of a plant without system access, to the regional dispatch centre | [DUY] 69 |
+| 14:30 | Plan and capacity to regional dispatch (no system access) | [DUY] 69 |
 | **15:30** | Production plan (KGÜP) and available capacity (EAK) due on TPYS | [DUY] 69, 69/A |
-| **17:00** | Bilateral notices, confirmed by both sides, or void. One EPİAŞ page says "last working day": have Monday's confirmed on Friday | [2016] [EP] |
+| **17:00** | Bilateral notices, confirmed by both sides, or void; confirm Monday's on Friday (one EPİAŞ page says "last working day") | [2016] [EP] |
 | **18:00** | Intraday market opens for D | [DUY] 66/B |
 | **H − 60 min** | Intraday gate: the sold position is final | [2018] [EP] |
-| **H − 30 min** | Last KGÜP update, with or without a trade; earlier frozen by an instruction or a place on the constraint list | [DUY] 69(1), 71(3) |
-| Next month, 11th / 15th | Preliminary / final settlement, the final on the next working day | [DUY] 132/A |
+| **H − 30 min** | Last KGÜP update, trade or not; an instruction or constraint listing freezes it earlier | [DUY] 69(1), 71(3) |
+| Next month, 11th / 15th | Preliminary / final settlement (final next working day) | [DUY] 132/A |
 
-EPİAŞ superseded the printed offer, notice and gate deadlines (11:30, 16:00 and two hours).
+Printed 11:30, 16:00 and two-hour deadlines are superseded.
 From 1 January 2027, if TEİAŞ system delays prevent reserve procurement by 10:30, offers may
 close as late as 14:15 and final prices follow by 15:45. The 15:30 deadline stands [DUY] 50(2).
 
 Trade and money are hourly. Only the balancing market turns to 15 minutes, not before 1 January 2028 [DEC5].
 
 ## A temporary export limit
-A site records the confirmed maximum AC MW still allowed at the connection. A YAT instruction can
-describe a change in output ([DUY 73](https://www.epias.com.tr/wp-content/uploads/2026/02/Electricity-Market-Balancing-and-Settlement-Regulation-29.12.2025.pdf#page=74)).
-Percentage control can refer to power then available ([Grid annex E.18.3](https://www.epias.com.tr/wp-content/uploads/2017/05/TE%C4%B0A%C5%9E_duyuru.pdf#page=10)).
-Neither a reduction, a percentage, a public notice nor a meter reading establishes that maximum.
-The limit alone establishes neither instructed energy nor a revised EAK.
+A site records the confirmed maximum AC MW allowed at the connection. A YAT instruction can
+describe an output change ([DUY 73](https://www.epias.com.tr/wp-content/uploads/2026/02/Electricity-Market-Balancing-and-Settlement-Regulation-29.12.2025.pdf#page=74));
+percentage control can refer to available power ([Grid annex E.18.3](https://www.epias.com.tr/wp-content/uploads/2017/05/TE%C4%B0A%C5%9E_duyuru.pdf#page=10)).
+Reductions, percentages, public notices and meter readings do not establish that maximum, nor does
+the limit establish instructed energy or revised EAK.
 
-For fault and maintenance notices count the lower of otherwise available AC and the technical
-ceiling. Leave dispatch instructions out of this calculation even during a fault. The filer still
-checks whether the news itself calls for disclosure, including changes and cancellations
-([DBP] §§3–4 and annex 1, [EPDK guide, example 20](https://www.epias.com.tr/wp-content/uploads/2026/12/Piyasa-Bozucu-Davranislar-Rehberi.pdf)).
+Fault and maintenance notices count the lower of otherwise available AC and technical ceiling,
+excluding dispatch instructions even during a fault; filers still assess disclosure, changes and
+cancellations ([DBP] §§3–4, annex 1; [EPDK guide, example 20](https://www.epias.com.tr/wp-content/uploads/2026/12/Piyasa-Bozucu-Davranislar-Rehberi.pdf)).
 
 ## When capacity is lost
 1. If represented, report every loss immediately to the aggregator for portfolio filing [TR] 7(6).
@@ -56,8 +55,8 @@ checks whether the news itself calls for disclosure, including changes and cance
    50 MW per portfolio. Below them, report inside information. Trading on undisclosed news is prohibited
    with no stated buyback exemption [DBP] [TR] 7, 8.
 3. Only intraday buybacks before gate closure reduce imbalance on oversold hours.
-4. Check TPYS before revising KGÜP. Instructions or constraint listings can freeze it before H−30
-   ([DUY 69, 69/A and 71(3)](https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm)).
+4. Check TPYS before revising KGÜP; instructions or constraint listings can freeze it early
+   ([DUY 69, 69/A, 71(3)](https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm)).
 5. Include the loss in tomorrow's offers, EAK and KGÜP.
 
 ## Other filings
@@ -68,13 +67,13 @@ checks whether the news itself calls for disclosure, including changes and cance
 | YEKDEM choice | Licensed plant | 30 November for the next year | [YEK] 5 |
 | Hourly gross output (YTBS), where TEİAŞ has no meter | Licensed plant | 02:00 on D+1, by a secondary source | [YTBS] |
 
-No duty to send forecasts or weather was found. Balance is one: systematic breaches [DUY] 6(4)-(5) and untrue KGÜP or capacity [DUY] 69/A(3) go to EPDK. Never lean figures toward the cheaper side.
+No forecast or weather filing duty was found. Systematic balance breaches [DUY] 6(4)-(5) and untrue KGÜP or EAK [DUY] 69/A(3) go to EPDK; never lean figures toward the cheaper side.
 
 ## What software can read and file
 | Data | Route | Delay | Limits |
 |---|---|---|---|
 | First and final KGÜP, EAK, plan after intraday (KUDÜP), per settlement unit | EPİAŞ Transparency REST: `dpp-first-version`, `dpp`, `aic`, `sbfgp` | D-1; KUDÜP D | Own account; ticket lasts 2 h [API] |
-| Output per plant | `realtime-generation` | Previous day at the latest | Licensed list only |
+| Output per plant | `realtime-generation` | Latest eligible date is yesterday; today returns HTTP 400 ([single-plant API](https://seffaflik.epias.com.tr/electricity-service/technical/en/index.html) §5.80); no delivery guarantee for yesterday; bulk (§5.81) unspecified | Licensed list only |
 | Settled injection per plant | `injection-quantity` | Next month | Licensed only |
 | Prices, system direction | `mcp`, `system-marginal-price`, `system-direction` | `mcp` D-1 | Public |
 | Fault and maintenance notices | `market-message-system` | As filed | Not on the 2027 list |

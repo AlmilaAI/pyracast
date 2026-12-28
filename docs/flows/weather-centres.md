@@ -30,23 +30,23 @@ Met Office, WeatherNext, plus live open-store IFS/AIFS (18/00 UTC) and GFS (18 U
 - A forecast reads the runs in hand and pins them for replay (`src/pyracast/method_forecasts/centre_weather.py`).
   An issue without pins uses its original cutoff. A slow reading leaves a live day to the base. Damaged rows
   affect only the versions that read their source.
-- WeatherNext uses the open copy of Google's files first. The reader checks embedded `init_time`,
-  units and the sun, taking the latest generation of the value files as publication time. A live run without generation headers uses its reading
-  time. The archive needs a verifiable publication time. A run written after its forecast day began leaves
-  a gap. Earlier archive days known to have been backfilled are skipped. The public copy has no guaranteed
-  retention. The Türkiye box supplies new points even after the last look. Unreachable
-  points without reserve access leave public parts usable. An on-time evening run suffices
-  for history. Live forecasts still seek dawn and use evening where dawn refuses a point.
-  Tomorrow's run and today's renewal share a turn outside history batches.
+- WeatherNext uses the open copy of Google's files first. The reader checks embedded `init_time` and units
+  before bulk reads, and the sun afterwards: embedded `init_time` catches another run copied unchanged, not
+  stale values under a rewritten start. Publication time is the value files' latest generation. Live runs without generation
+  headers use reading time; archives need verifiable publication time, and runs written after their forecast
+  day began leave gaps. Known backfilled archive days are skipped; public retention is unguaranteed. The
+  Türkiye box supplies new points even after the last look. Unreachable points without reserve access leave
+  public parts usable. An on-time evening run suffices for history. Live forecasts still seek dawn and use
+  evening where dawn refuses a point. Tomorrow's run and today's renewal share a turn outside history batches.
 - At 00 UTC WeatherNext reads tomorrow first, then today at points supplied by those files.
-  Yesterday's 18 UTC also renews today. Read until the last daylight plan deadline. Three refusals
-  for a renewal point are tracked across restarts before recording a gap. Track each target day
-  separately.
+  Yesterday's 18 UTC also renews today. Read until the last daylight plan deadline. Three renewal refusals
+  per point persist across restarts before recording a gap; target days track separately.
 - The 06 and 12 UTC runs renew tomorrow, even across midnight. Only 12 UTC also supplies
   the following day for correction history.
-- The hosted WeatherNext note must name the wanted run before and after the answer. Values
-  at shared points must differ from other runs of that day. Receipts limit hosted readings and leave
-  the public road open. The midnight run stays out of correction history.
+- The hosted WeatherNext reserve carries no embedded start; instead, its separate metadata note must name
+  the wanted run before and after the answer, and values at shared points must differ from other runs of
+  that day. Receipts limit hosted readings and leave the public road open. The midnight run stays out of
+  correction history.
 - Every 12 UTC cloud layer needs hourly values through +57 h.
   The public cloud store has a rolling archive. Older named cloud runs are read in one request for
   missing active points (paid first, free host when paid is closed) under its history allowance. A
