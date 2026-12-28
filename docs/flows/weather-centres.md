@@ -34,7 +34,9 @@ Met Office, WeatherNext, plus live open-store IFS/AIFS (18/00 UTC) and GFS (18 U
   time. The archive needs a verifiable publication time. A run written after its forecast day began leaves
   a gap. Earlier archive days known to have been backfilled are skipped. The public copy has no guaranteed
   retention. The Türkiye box supplies new points even after the last look. Unreachable
-  points without reserve access leave public parts usable. History uses dawn, then evening.
+  points without reserve access leave public parts usable. An on-time evening run suffices
+  for history. Live forecasts still seek dawn and use evening where dawn refuses a point.
+  Tomorrow's run and today's renewal share a turn outside history batches.
 - At 00 UTC WeatherNext reads tomorrow first, then today at points supplied by those files.
   Yesterday's 18 UTC also renews today. Read until the last daylight plan deadline. Three refusals
   for a renewal point are tracked across restarts before recording a gap. Track each target day

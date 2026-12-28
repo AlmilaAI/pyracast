@@ -1682,6 +1682,12 @@ def test_box_refused_point_never_starves_other_runs_and_new_point_still_cuts_at_
     deliver(wn)
     close_old_connections()
 
+    with monkeypatch.context() as stale:
+        cut = MagicMock(wraps=cut_refusing_first)
+        stale.setattr(collection, "cut_box", cut)
+        deliver(wn)
+        cut.assert_not_called()
+
     # Tick 2 (1 min later, after restart): refused_point is remembered, so other run dispatches.
     now += MINUTE
     actor2 = MagicMock()

@@ -37,7 +37,7 @@ from pyracast.regions.operations import correct_location
 from pyracast.regions.review import set_review_status
 from pyracast.trash import trash_region
 from pyracast.weather_centres import collection, point_history
-from pyracast.weather_centres.models import CentreRun, WeatherNextBox
+from pyracast.weather_centres.models import CentreRun, CentreRunState, WeatherNextBox
 from pyracast.weather_centres.reading import paid_clouds
 from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.reading.cloud_layers import HOURS
@@ -53,7 +53,7 @@ from pyracast.weather_centres.runs import (
     morning_run,
     weathernext_runs,
 )
-from pyracast.weather_centres.values import packed
+from pyracast.weather_centres.values import MISSING_LIGHT, packed
 from tests.support.centre_weather import keep, stored_run
 from tests.support.method_issues import open_point_feed
 from tests.support.plant_operations import make_plant, replace_capacity_rows
@@ -1022,6 +1022,92 @@ def test_queued_cloud_and_grid_jobs_recheck_the_approved_site(
     assert collection.next_run(now) == collection.next_run(now, past_only=True)
     deliver(CLOUDS)
     assert CentreRun.objects.get().layout["points"] == [list(A)]
+
+
+def _store_box(run: Run, *, refuse: bool = False) -> None:
+    box = box_of(run)
+    WeatherNextBox.objects.create(
+        starts_at=run.starts_at,
+        published_at=box.published_at,
+        first_seen_at=box.first_seen_at,
+        downloaded_bytes=box.downloaded_bytes,
+        content=packed(np.full(BOX_SHAPE, float(MISSING_LIGHT)), 1) if refuse else box.content,
+    )
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_late_dawn_still_supplies_both_days_after_evening_arrived(
+    store: Store, monkeypatch: pytest.MonkeyPatch, cached: bool
+) -> None:
+    now = last_look(DAY) + timedelta(minutes=31)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter((DAWN, EVENING)))
+    weather_feed(live_plant(*B), status="stopped")
+    keep(Site(*B, 0), EVENING)
+    if cached:
+        _store_box(DAWN)
+    actor = MagicMock()
+    assert collection.dispatch_centre_run(actor, now=now) == 1
+    actor.send.assert_called_once_with(DAWN.job)
+    deliver(DAWN)
+    deliver(DAWN)
+    rows = CentreRun.objects.filter(starts_at=DAWN.starts_at, gap="")
+    assert rows.get(day=DAY).layout["points"] == [list(B)]
+    assert rows.get(day=DAY - timedelta(days=1)).layout["points"] == [list(B)]
+    assert read_source(Source.WEATHERNEXT, Site(*B, 0), DAY, DAY, known_at=NOW).runs == [
+        rows.get(day=DAY)
+    ]
+    assert store.asked == {DAWN: 1 if cached else 2}
+    assert collection.next_run(now) is None
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_refused_late_dawn_uses_evening_without_a_fictitious_gap(
+    store: Store, monkeypatch: pytest.MonkeyPatch, cached: bool
+) -> None:
+    now = last_look(DAY) + timedelta(minutes=31)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter((DAWN, EVENING)))
+    live_plant(*B)
+    _store_box(DAWN, refuse=True)
+    if cached:
+        _store_box(EVENING)
+    deliver(DAWN)
+    connection.close()
+    actor = MagicMock()
+    assert collection.dispatch_centre_run(actor, now=now) == 1
+    actor.send.assert_called_once_with(EVENING.job)
+    deliver(EVENING)
+    deliver(DAWN)
+    assert collection.next_run(now) is None
+    assert not CentreRun.objects.exclude(gap="").exists()
+    reading = read_source(Source.WEATHERNEXT, Site(*B, 0), DAY, DAY, known_at=NOW)
+    assert reading.runs[0].starts_at == EVENING.starts_at
+    assert store.asked == ({DAWN: 1} if cached else {DAWN: 1, EVENING: 1})
+    assert not WeatherReceipt.objects.exists()
+
+
+def test_history_batch_leaves_tomorrow_unfinished_until_live_work_is_done(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = last_look(DAY) + timedelta(minutes=31)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter((DAWN,)))
+    approve(A)
+    assert collection.next_run(now, past_only=True) == DAWN
+    live_plant(*B)
+    assert collection.next_run(now, past_only=True) != DAWN
+    previous = cloud_run(DAY - timedelta(days=1))
+    collection.deliver_centre_run(previous.job, paid_meter=centre_run_meter)
+    states = CentreRunState.objects.filter(source=DAWN.source, starts_at=DAWN.starts_at)
+    assert not states.filter(held_at__isnull=False).exists()
+    assert collection.next_run(now) == DAWN
+    deliver(DAWN)
+    assert states.get().held_at == now
+    assert CentreRun.objects.get(starts_at=DAWN.starts_at, day=DAY - timedelta(days=1)).layout[
+        "points"
+    ] == [list(B)]
+    assert store.asked[DAWN] == 2
 
 
 @pytest.mark.parametrize("history", [False, True])
