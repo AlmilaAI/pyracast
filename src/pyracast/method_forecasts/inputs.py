@@ -161,37 +161,48 @@ class _Prepared:
     if TYPE_CHECKING:
 
         @property
-        def manifest(self) -> dict[str, object]: ...
+        def manifest(self) -> dict[str, object]:
+            raise NotImplementedError
 
         @property
-        def target_runs(self) -> dict[str, dict[str, dict[str, object]]]: ...
+        def target_runs(self) -> dict[str, dict[str, dict[str, object]]]:
+            raise NotImplementedError
 
         @property
-        def elevations(self) -> dict[str, dict[str, float]]: ...
+        def elevations(self) -> dict[str, dict[str, float]]:
+            raise NotImplementedError
 
         @property
-        def dropped_meter(self) -> int: ...
+        def dropped_meter(self) -> int:
+            raise NotImplementedError
 
         @property
-        def weather_selection(self) -> WeatherSelection | None: ...
+        def weather_selection(self) -> WeatherSelection | None:
+            raise NotImplementedError
 
         @property
-        def history_start(self) -> date | None: ...
+        def history_start(self) -> date | None:
+            raise NotImplementedError
 
         @property
-        def plant(self) -> PlantFacts: ...
+        def plant(self) -> PlantFacts:
+            raise NotImplementedError
 
         @property
-        def slot_at(self) -> datetime: ...
+        def slot_at(self) -> datetime:
+            raise NotImplementedError
 
         @property
-        def target_days(self) -> tuple[date, ...]: ...
+        def target_days(self) -> tuple[date, ...]:
+            raise NotImplementedError
 
         @property
-        def runs(self) -> tuple[MemberRun, ...]: ...
+        def runs(self) -> tuple[MemberRun, ...]:
+            raise NotImplementedError
 
         @property
-        def meter(self) -> tuple[MeterHour, ...]: ...
+        def meter(self) -> tuple[MeterHour, ...]:
+            raise NotImplementedError
 
     @property
     def first_weather_day(self) -> date | None:

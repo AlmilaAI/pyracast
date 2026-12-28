@@ -182,4 +182,7 @@ class PastInputs:
             rows = cursor.fetchall()
         past = [row for row in rows if row[0] < len(_PAST_SOURCES)]
         publication = [row for row in rows if row[0] >= len(_PAST_SOURCES)]
-        return Fingerprint(*(sha256(repr(part).encode()).digest() for part in (past, publication)))
+        return Fingerprint(
+            sha256(repr(past).encode()).digest(),
+            sha256(repr(publication).encode()).digest(),
+        )

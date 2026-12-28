@@ -390,8 +390,9 @@ def test_stored_past_binds_the_inputs_and_reproduces_every_hour() -> None:
     with pytest.raises(DamagedPastError):
         decode(body[:-1], key)
     # An older bare DayPast encoded without weather evidence is refused as damaged.
+    bare = encode(past, key)  # type: ignore[arg-type]
     with pytest.raises(DamagedPastError):
-        decode(encode(past, key), key)  # type: ignore[arg-type]
+        decode(bare, key)
     for other in (
         "text",
         StoredPast(replace(past, starts=past.starts.astype("datetime64[ms]")), weather),

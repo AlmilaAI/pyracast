@@ -655,7 +655,7 @@ class Trial:
                 else prepared
             )
             return replace(
-                full, days=DayCalculations(source={day: reason for day in asked}, keep=False)
+                full, days=DayCalculations(source=dict.fromkeys(asked, reason), keep=False)
             )
         if not isinstance(prepared, PreparedEvidence):
             return replace(prepared, days=work)
