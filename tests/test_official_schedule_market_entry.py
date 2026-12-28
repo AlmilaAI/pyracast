@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from datetime import date
+from datetime import date, timedelta
 
 import httpx
 import pytest
@@ -192,9 +192,12 @@ def test_explicit_backfill_can_recheck_a_day_before_the_first_plan(
     assert run_official_schedule_job(job.pk, now=NOW + DAY)
 
 
+@pytest.mark.parametrize("listed_yesterday", [True, False], ids=["corrected-list", "real-absence"])
 def test_a_plant_entering_tomorrow_can_start_collection(
     market: tuple[System, Plant, MarketHistory],
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    listed_yesterday: bool,
 ) -> None:
     system, plant, provider = market
     provider.entry = TODAY + DAY
@@ -214,6 +217,36 @@ def test_a_plant_entering_tomorrow_can_start_collection(
     enqueue_official_schedule_jobs(next_day)
     job = OfficialScheduleJob.objects.get(mapping__plant=plant, target_date=provider.entry)
     assert run_official_schedule_job(job.pk, now=next_day)
+    yesterday = OfficialScheduleJob.objects.get(mapping=job.mapping, target_date=TODAY)
+    if listed_yesterday:
+        provider.entry = TODAY
+    provider.calls.clear()
+    caplog.clear()
+    assert not run_official_schedule_job(yesterday.pk, now=next_day)
+    yesterday.refresh_from_db()
+    assert (yesterday.status, yesterday.last_error) == (
+        EpiasJobStatus.AWAITING_PUBLICATION,
+        EpiasJobError.UNPUBLISHED_DATA,
+    )
+    assert provider.calls == []
+    assert schedule_progress(plant, TODAY, TODAY).requested == 1
+    assert schedule_steps([plant.pk], next_day)[plant.pk].missed == 1
+
+    retry_at = next_day + timedelta(minutes=1)
+    assert retry_missed_official_schedules(system.admin, plant.pk, now=retry_at) == 1
+    assert run_official_schedule_job(yesterday.pk, now=retry_at) == listed_yesterday
+    yesterday.refresh_from_db()
+    if listed_yesterday:
+        assert yesterday.status == EpiasJobStatus.SUCCEEDED
+        assert provider.requests == [TODAY + DAY, TODAY]
+    else:
+        assert (yesterday.status, yesterday.last_error) == (
+            EpiasJobStatus.AWAITING_PUBLICATION,
+            UNIT_NOT_LISTED,
+        )
+        assert provider.requests == [TODAY + DAY]
+    assert schedule_steps([plant.pk], retry_at)[plant.pk].missed == 0
+    assert "official_schedule_fetch_failed" not in caplog.text
 
 
 def test_a_changed_unit_stays_on_the_provider_failure_path(

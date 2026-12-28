@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from itertools import takewhile
 from typing import Any, overload
@@ -516,6 +516,23 @@ class Acquisition:
     retry_at: datetime | None = None
     catalogue_since: datetime | None = None
     observed_since: datetime | None = None
+    _catalogue_requests: set[int] = field(default_factory=set, init=False)
+
+    def _remember_catalogue_request(self, request: OfficialRequest) -> None:
+        if request.resource_id is None:
+            self._catalogue_requests.add(request.pk)
+
+    def catalogues_started_since(self, since: datetime) -> bool:
+        requests = self._catalogue_requests
+        return bool(requests) and (
+            OfficialAttempt.objects.filter(
+                request_id__in=requests, status="succeeded", started_at__gte=since
+            )
+            .values("request_id")
+            .distinct()
+            .count()
+            == len(requests)
+        )
 
     @overload
     def acquire(
@@ -555,6 +572,7 @@ class Acquisition:
             observed_since=since,
         )
         if request.status == "succeeded":
+            self._remember_catalogue_request(request)
             return request.result_edition
         ready = _ready_at(request, purpose, now)
         if request.status != "pending" or ready > now:
@@ -594,4 +612,5 @@ class Acquisition:
             raise error
         if edition is None:
             raise EpiasError(CONFLICT, retryable=False)
+        self._remember_catalogue_request(request)
         return edition

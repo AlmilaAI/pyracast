@@ -69,7 +69,8 @@
 - Complete unit-days commit independently by unit EIC and day; identical answers add a receipt,
   empty replies stay unpublished, and invalid or conflicting replies quarantine and keep
   `official_schedule_incidents` open until a validated receipt arrives.
-- A day absent from the unit catalogue is missed only after a complete plan for that mapping.
+- Before the first complete plan, only catalogues read after the delivery day ends in Istanbul
+  settle omissions.
 - A past month comes in one answer (`src/pyracast/metering/plan_months.py`), each day keeping its
   own identity proof and edition. The month counts only while it repeats every held day; days it
   lacks and retries are asked alone.

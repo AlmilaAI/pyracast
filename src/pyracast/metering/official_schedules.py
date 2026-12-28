@@ -426,6 +426,8 @@ def _trusted_meter_revisions() -> QuerySet[EpiasConnectionRevision]:
 class UnitsNotListedError(EpiasError):
     """The day's organization lists name other units, but none of the plant's."""
 
+    catalogue_after_day_end = False
+
     def __init__(self) -> None:
         super().__init__("epias_schedule_discovery_unmatched", retryable=False)
 
@@ -960,6 +962,10 @@ def collect_official_schedule(
     )
     try:
         read = read_official_schedule(mapping, target_date, provider, deadline)
+    except UnitsNotListedError as error:
+        _, end = kgup_day_bounds(target_date)
+        error.catalogue_after_day_end = acquisition.catalogues_started_since(end)
+        raise
     except CatalogueContradictionError:
         _record_catalogue_contradiction(mapping, target_date, publication)
         raise
