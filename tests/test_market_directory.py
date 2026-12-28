@@ -2431,3 +2431,42 @@ def test_regular_meter_writes_still_wait_for_the_region(market: Market) -> None:
         transaction.atomic(),
     ):
         locked_metering_plant(plant.pk)
+
+
+@pytest.mark.parametrize("resolution", ["suspended", "connection", "proposal"])
+def test_a_directory_conflict_ends_when_its_work_is_obsolete(
+    market: Market, resolution: str
+) -> None:
+    from pyracast.metering import directory_reconcile as directory
+    from pyracast.metering.client import get_epias_client
+    from pyracast.metering.models import DirectoryConflict, DirectoryScope
+    from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
+    from tests.support.market_directory import publish
+
+    proposal = market.propose("Reader")
+    market.cycle()
+    if resolution != "proposal":
+        accept(proposal)
+        assert connect_accepted_proposal(proposal.pk)
+    region = proposal.plant.region_id
+
+    def refresh(name: str) -> None:
+        market.now += RECHECK
+        market.realtime[0] = row(71, CODE, name)
+        assert (
+            publish(DirectoryScope.REALTIME, get_epias_client(), market.now).status == "succeeded"
+        )
+
+    refresh("Changed")
+    with row_locked_elsewhere(Region, region), short_lock_timeout():
+        for _ in range(2):
+            directory.reconcile_market_directory(market.now)
+        assert DirectoryConflict.objects.filter(passes=2).exists()
+    if resolution == "suspended":
+        Region.objects.filter(pk=region).update(status="suspended")
+    else:
+        refresh("Solar")
+        directory.reconcile_market_directory(market.now + 2 * LIFETIME)
+        assert DirectoryConflict.objects.filter(passes=2).exists()
+    directory.reconcile_market_directory(market.now)
+    assert not DirectoryConflict.objects.exists()

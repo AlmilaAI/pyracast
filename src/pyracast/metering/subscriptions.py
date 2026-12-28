@@ -517,23 +517,34 @@ def feeds_missing_projections(feed_ids: set[int], now: datetime) -> set[int]:
         configuration_id=OuterRef(OuterRef("plant__current_configuration_id")),
         connection_revision=OuterRef(OuterRef("connection__revision")),
     ).exclude(status=EpiasJobStatus.SUPERSEDED)
-    checks = MeterRequirement.objects.filter(
-        Q(status__in=OPEN) | admitted_requirement(),
-        period__collection_id=OuterRef("collection_id"),
-        period__period_end__gte=OuterRef("entry_floor_day"),
-    ).exclude(Exists(queued.filter(requirement_id=OuterRef("pk"))))
+    withdrawn = fully_withdrawn_editions(now)
+    checks = (
+        MeterRequirement.objects.filter(
+            Q(status__in=OPEN) | admitted_requirement(),
+            period__collection_id=OuterRef("collection_id"),
+            period__period_end__gte=OuterRef("entry_floor_day"),
+        )
+        .exclude(receipt__edition_id__in=withdrawn)
+        .exclude(Exists(queued.filter(requirement_id=OuterRef("pk"))))
+    )
     # A withdrawal can uncover a held receipt or an earlier generation.
     admitted = MeterRequirement.objects.filter(admitted_requirement()).exclude(
-        receipt__edition_id__in=fully_withdrawn_editions(now)
+        receipt__edition_id__in=withdrawn
     )
     answered = admitted.filter(period_id=OuterRef("pk"))
-    held = MeterPeriod.objects.filter(
-        collection_id=OuterRef("collection_id"),
-        period_end__gte=OuterRef("entry_floor_day"),
-        latest_receipt__outcome=MeterReceiptOutcome.ADMITTED,
-        latest_receipt__edition__publication__isnull=False,
-    ).exclude(
-        Exists(queued.filter(requirement__isnull=True, receipt_id=OuterRef("latest_receipt_id")))
+    held = (
+        MeterPeriod.objects.filter(
+            collection_id=OuterRef("collection_id"),
+            period_end__gte=OuterRef("entry_floor_day"),
+            latest_receipt__outcome=MeterReceiptOutcome.ADMITTED,
+            latest_receipt__edition__publication__isnull=False,
+        )
+        .exclude(latest_receipt__edition_id__in=withdrawn)
+        .exclude(
+            Exists(
+                queued.filter(requirement__isnull=True, receipt_id=OuterRef("latest_receipt_id"))
+            )
+        )
     )
     newer = admitted.filter(period_id=OuterRef("period_id"), generation__gt=OuterRef("generation"))
     checks = checks.filter(Q(status__in=OPEN) | ~Exists(newer))

@@ -821,25 +821,32 @@ def _version(row: Target) -> list[int | str | None]:
     return [row.requested_at.isoformat(), intent.pk if intent else None, row.outcome, *applied]
 
 
-def _obsolete_conflicts(conflicts: Sequence[DirectoryConflict]) -> list[int]:
+def _obsolete_conflicts(conflicts: Sequence[DirectoryConflict], now: datetime) -> list[int]:
     if not conflicts:
         return []
     proposals = (
-        PlantCodeProposal.objects.open()
+        _proposals()
         .filter(pk__in=[c.target_id for c in conflicts if not c.is_connection])
         .select_related("verification")
     )
-    connections = EpiasConnection.objects.filter(
-        pk__in=[c.target_id for c in conflicts if c.is_connection], enabled=True
-    ).select_related("plant")
+    connections = (
+        _connections()
+        .filter(pk__in=[c.target_id for c in conflicts if c.is_connection])
+        .select_related("plant")
+    )
+    # A skipped pass or an expired head cannot prove that earlier work is obsolete.
+    fresh = _fresh(_current_heads(), now)
+    if len(fresh) == 2:
+        connections = connections.filter(_different(fresh))
+        proposals = proposals.filter(_needs_decision() | _needs_recheck(fresh))
     current = {(False, row.pk): _version(row) for row in proposals}
     current.update({(True, row.pk): _version(row) for row in connections})
     # Compare the version actually applied by the writer, even when no directory is fresh.
     return [c.pk for c in conflicts if c.version != current.get((c.is_connection, c.target_id))]
 
 
-def _discard_obsolete_conflicts() -> None:
-    if obsolete := _obsolete_conflicts(list(DirectoryConflict.objects.all())):
+def _discard_obsolete_conflicts(now: datetime) -> None:
+    if obsolete := _obsolete_conflicts(list(DirectoryConflict.objects.all()), now):
         DirectoryConflict.objects.filter(pk__in=obsolete).delete()
 
 
@@ -851,7 +858,7 @@ def _record_conflict(row: Target, *, full_pass: bool) -> None:
         version=_version(row),
         defaults={"passes": int(full_pass)},
     )
-    if _obsolete_conflicts([conflict]):
+    if _obsolete_conflicts([conflict], timezone.now()):
         conflict.delete()
         return
     if full_pass and not created and conflict.passes < 2:
@@ -938,7 +945,7 @@ def reconcile_pending_proposals(now: datetime) -> None:
             now,
             full_pass=False,
         )
-        _discard_obsolete_conflicts()
+        _discard_obsolete_conflicts(now)
     enqueue_directory_refreshes(now, heads)
     if failed:
         raise ItemsFailedError(failed)
@@ -1020,7 +1027,7 @@ def reconcile_market_directory(now: datetime) -> None:
         failed += _apply_fair(
             rows, LOCAL_CONNECTION_BATCH, "pk", _apply_connection, _connection_errors, now
         )
-    _discard_obsolete_conflicts()
+    _discard_obsolete_conflicts(now)
     enqueue_directory_refreshes(now, heads)
     if failed:
         raise ItemsFailedError(failed)

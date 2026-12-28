@@ -8,7 +8,8 @@
   request. Misses share five-minute rechecks. New codes check settlement. Ignore incomplete
   replies, including losses exceeding both 20 keyed plants and half. Accept blank codes/names.
 - Busy regions yield. Two blocked full directory passes per request or connection revision
-  flag metering until applied or superseded. Interim retries never count.
+  flag metering until applied, superseded, ineligible or confirmed current by both directories.
+  Interim retries never count.
 - Activation needs approval and fresh matches each 30s cycle (Settings polls), rechecking identity
   and consent under both edition locks; unverifiable receipts need reconfirmation
   ([plant-onboarding-and-approval](plant-onboarding-and-approval.md),

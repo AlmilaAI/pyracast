@@ -5,7 +5,8 @@ from datetime import UTC, date, datetime, time, timedelta
 from operator import itemgetter
 from typing import cast
 
-from django.db.models import Q, QuerySet
+from django.db.models import Case, Q, QuerySet, When, Window
+from django.db.models.functions import RowNumber
 
 from pyracast.epias import TIMEZONE
 from pyracast.metering.jobs import ProjectionPriority, day_readings_complete, readings_equal
@@ -499,7 +500,12 @@ def _repeated_settlements(
         EpiasSnapshot.objects.filter(
             pk__in=_compact_winners(eligible, now, SETTLEMENT).values("pk")
         )
-        .annotate(whole=carries_hours(24))
+        # One write attempt uses a single private start. Only its earliest winning
+        # day can be clipped, even if the first days of the month have no snapshot.
+        .alias(
+            ordinal=Window(RowNumber(), partition_by=["job_id", "attempt"], order_by="target_date")
+        )
+        .annotate(whole=Case(When(ordinal=1, then=carries_hours(24)), default=True))
         .values_list(
             "connection_id",
             "configuration_id",
@@ -513,8 +519,6 @@ def _repeated_settlements(
             "whole",
         )
     ):
-        # Complete may be a clipped first day. Only a whole day can rule out every
-        # realtime hour without reconstructing the subscriber's private start.
         identity = identities.get(plant)
         if (
             identity
