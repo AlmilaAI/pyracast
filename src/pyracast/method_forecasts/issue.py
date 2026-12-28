@@ -51,7 +51,14 @@ from .assemble import HistoryCoverageRefusal, HistoryThresholds
 from .calculation import Calculation, recorded_calculation
 from .computed_day import ComputedDay, RefusedDay
 from .gate import horizons, slot_day
-from .inputs import Prepared, PreparedCall, WeatherSite
+from .inputs import (
+    Prepared,
+    PreparedCall,
+    WeatherSite,
+    for_target,
+    last_meter_day,
+    ordinary_history,
+)
 from .payloads import day_diagnostics, figures
 
 logger = logging.getLogger(__name__)
@@ -162,8 +169,7 @@ def at_the_age_of_the_readings(
 
 def last_readable(prepared: PreparedCall, day: date) -> date:
     # Two days before the day after tomorrow is today, whose readings are still to come.
-    yesterday = slot_day(prepared.slot_at, prepared.plant.timezone) - timedelta(days=1)
-    return min(day - timedelta(days=METER_LAG_DAYS), yesterday)
+    return last_meter_day(prepared.slot_at, prepared.plant.timezone, day)
 
 
 def forecast(
@@ -474,37 +480,73 @@ class _Issuance:
         )
         self.unanswered.setdefault(day, why)
 
-    def counted_days(self, first: Calculation) -> dict[date, int]:
+    def counted_days(self, first: Calculation, days: tuple[date, ...]) -> dict[date, int]:
         """Of the record behind each target day; empty where the count fails."""
         work = self.prepared.days
-        if work and work.applied.keys() == set(self.prepared.target_days):
+        if work and work.applied.keys() >= set(days):
             return dict.fromkeys(work.applied, MIN_METER_DAYS)
         try:
-            return record_days(_full(self.prepared).record_for(max(self.prepared.target_days)))
+            return record_days(_full(self.prepared).record_for(max(days)))
         except OperationalError:
             raise
         except Exception as error:
-            self.note_failure(first, self.prepared.target_days, error)
+            self.note_failure(first, days, error)
             return {}
 
-    def rows_in_turn(self) -> list[MethodIssue]:
+    def rows_in_turn(self, days: tuple[date, ...]) -> list[MethodIssue]:
         """One for each target day, by the first calculation that answers."""
-        days = self.prepared.target_days
+        if self.prepared.clock_by_day:
+            return [
+                row
+                for day in days
+                for row in replace(self, prepared=for_target(self.prepared, day)).rows_in_turn(
+                    (day,)
+                )
+            ]
         *corrections, last = (
             calculation
             for calculation in SERVED
             if not self.of_a_past_day or calculation in (SERVED[0], SERVED[-1])
         )
-        counted = self.counted_days(corrections[0]) if corrections else {}
+        counted = self.counted_days(corrections[0], days) if corrections else {}
         rows: dict[date, MethodIssue] = {}
+        fallback: _Issuance | None = None
+        ordinary_counts: dict[date, int] = {}
         for calculation in corrections:
             for day in days:
+                if day in rows:
+                    continue
                 if counted.get(day, 0) < MIN_METER_DAYS:
                     self.unanswered.setdefault(day, _Unanswered("short_record", False))
-                elif day not in rows and (row := self.answer(calculation, day)):
+                elif row := self.answer(calculation, day):
+                    rows[day] = row
+                    continue
+                # A refusal may be unrelated to the meter. Each lower tier starts masked.
+                if not self.prepared.ordinary or day in self.failed:
+                    continue
+                if fallback is None:
+                    fallback = replace(self, prepared=ordinary_history(self.prepared))
+                if day not in ordinary_counts:
+                    ordinary_counts[day] = fallback.counted_days(calculation, (day,)).get(day, 0)
+                if ordinary_counts[day] >= MIN_METER_DAYS and (
+                    row := fallback.answer(calculation, day)
+                ):
+                    if calculation == SERVED[0]:
+                        self.unanswered.pop(day, None)
                     rows[day] = row
         left = tuple(day for day in days if day not in rows)
-        return [*rows.values(), *self.last_rows(last, left)]
+        for row in self.last_rows(last, left):
+            day = row.target_date
+            if (
+                fallback is not None
+                and day not in self.failed
+                and row.status not in (MethodIssueStatus.ISSUED, MethodIssueStatus.METHOD_ERROR)
+            ):
+                retry = fallback.last_rows(last, (day,))[0]
+                if retry.status in (MethodIssueStatus.ISSUED, MethodIssueStatus.METHOD_ERROR):
+                    row = retry
+            rows[day] = row
+        return list(rows.values())
 
     def _applied(self, calculation: Calculation, day: date) -> bool:
         return (
@@ -595,7 +637,7 @@ def compute_rows(
         site, configuration, prepared, elapsed, site.slot if label is None else label, origin
     )
     try:
-        rows = issuance.rows_in_turn()
+        rows = issuance.rows_in_turn(prepared.target_days)
     except OperationalError as error:
         if retry_database_errors:
             raise

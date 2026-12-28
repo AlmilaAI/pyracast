@@ -24,7 +24,8 @@ Morning [forecasts](../FORECAST_METHOD.md#weather-to-power-chain) cover today an
   requires morning capacity. Missed checks collapse. Moves end the job and keep its issues.
 - Morning checks share a reference. Every minute `newer_for_day` compares displayed runs and usable
   production with stored inputs. Manual entries and withdrawals always count. Market readings
-  older than seven days wait for weather or morning. Show latest used arrival and last production
+  older than seven days wait for weather or morning unless clock exclusions change.
+  Clock corrections preserve newer weather. Show latest used arrival and last production
   day. Each refresh has its own reference.
 - Gather for 90 quiet seconds, three minutes maximum. Skip gathering at the last safe pre-bid start.
   Protect 08:30–09:20 and 12:10–12:25 plus a lease beforehand. Outages lead, then bids until

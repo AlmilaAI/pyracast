@@ -505,6 +505,42 @@ def test_reading_arriving_between_preparation_and_publication_matches_full_calcu
     assert with_kept == _figures(plant)
 
 
+def test_late_reading_committed_after_calculation_restarts_the_morning_selection(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    day = TODAY - 12 * DAY
+    start, end = local_day_bounds(day, plant.region.timezone)
+    member = User.objects.get(username=_MEMBER_TOMORROW)
+    ProductionObservation.objects.filter(
+        plant=plant, starts_at__gte=start, starts_at__lt=end
+    ).delete()
+    store = runtime._store
+    first: list[str] = []
+
+    def store_after_arrival(
+        lease: runtime.Lease, rows: list[MethodIssue], attempt: runtime.CheckAttempt
+    ) -> None:
+        if not first and rows:
+            first.append(rows[0].inputs["meter_sha256"])
+            with monkeypatch.context() as clock:
+                clock.setattr(timezone, "now", lambda: REFERENCE - MINUTE)
+                committed_elsewhere(lambda: seed_meter_days(plant, member, day, day))
+        store(lease, rows, attempt)
+
+    monkeypatch.setattr(runtime, "_store", store_after_arrival)
+    run_morning_schedule(plant, monkeypatch)
+    published = _figures(plant)
+    assert len(published) == 3
+    assert (
+        MethodIssue.objects.get(plant=plant, target_date=TOMORROW).inputs["meter_sha256"]
+        != first[0]
+    )
+    _clear_issues()
+    KeptPast.objects.all().delete()
+    run_morning_schedule(plant, monkeypatch)
+    assert _figures(plant) == published
+
+
 def test_judge_difference_stops_reuse_by_the_affected_plant_during_publication(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
