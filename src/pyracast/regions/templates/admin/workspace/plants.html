@@ -5,7 +5,7 @@
 {% block lead %}<p class="lead">{% translate "Find a plant and open it." %}</p>{% endblock %}
 {% block content %}
   {% if health_filter %}<div class="panel-head"><p>{{ health_filter.label }}</p><a class="text-link" href="{% url 'admin:workspace_plants' %}">{% translate "Show all plants" %}</a></div>{% endif %}
-  {% if clock_filter and not health_filter %}<a class="text-link" href="?issue=provisional_clock">{% translate "Provisional hours out of step" %}</a>{% endif %}
+  {% if not health_filter %}<a class="text-link" href="?issue=provisional_clock">{% translate "Provisional hours out of step" %}</a>{% endif %}
   <form method="get" class="panel filters" role="search" aria-label="{% translate "Filter plants" %}">
     {% if health_filter %}<input type="hidden" name="issue" value="{{ health_filter.key }}">{% endif %}
     <div class="field">

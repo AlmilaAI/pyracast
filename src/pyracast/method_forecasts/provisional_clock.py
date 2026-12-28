@@ -7,8 +7,8 @@ from datetime import date, timedelta
 from math import fsum, isclose, isfinite
 from statistics import median
 
-# Admit an offset only after independent settled delivery days prove its benefit.
-PROVEN_OFFSETS: frozenset[int] = frozenset()
+# Only the one- and two-hour early feeds improved held-out day-ahead error.
+PROVEN_OFFSETS = frozenset({1, 2})
 RULE = "paired-solar-v2"
 
 

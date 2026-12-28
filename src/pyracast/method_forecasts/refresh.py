@@ -19,8 +19,10 @@ from pyracast.weather_centres.runs import bid_run
 
 from .assemble import canonical_json
 from .centre_weather import sources_of
+from .clock_evidence import excluded_starts
 
 DAY = timedelta(days=1)
+CLOCK_KEY = "clock"
 SOURCES = {m.value for m in Member} | {s.name.lower() for s in sources_of(PRESENT_VERSION)}
 
 
@@ -59,6 +61,7 @@ class Change:
     digest: str
     arrivals: list[datetime]
     meter: dict[str, int]
+    check_clock: bool = False
 
 
 def _corrected(inputs: dict[str, Any]) -> bool:
@@ -107,6 +110,7 @@ def newer_for_day(
     different = {k for k in meter.keys() | prior.keys() if meter.get(k) != prior.get(k)}
     times = [t for k in changed if (t := weather[k].arrival)]
     times.extend(t for k in different if (t := (arrivals or {}).get(k)))
+    check_clock = calculated is None and CLOCK_KEY in different
     used = old.get("weathernext")
     bid_start = bid_run(day).starts_at
     bid = day == tomorrow and "weathernext" in changed and weather["weathernext"].start == bid_start
@@ -118,9 +122,12 @@ def newer_for_day(
             calculated.get(k) == shown.inputs.get(k) for k in ("meter_sha256", "age_hours_sha256")
         ):
             different.clear()
+        # An older edition may change learned MWh without changing a single clock exclusion.
+        if CLOCK_KEY in different and excluded_starts(shown.inputs) == excluded_starts(calculated):
+            different.remove(CLOCK_KEY)
         # A renewal that brings a change of the plant's record is shown whatever weather it had.
         record_changed = morning is None and bool(
-            different or _holds_newer_record(shown.inputs, calculated)
+            different - {CLOCK_KEY} or _holds_newer_record(shown.inputs, calculated)
         )
         if not record_changed:
             if older and (morning is None or (shown.reference >= morning and older == shared)):
@@ -139,13 +146,14 @@ def newer_for_day(
     digest = sha256(state.encode()).hexdigest()
     return Change(
         changed,
-        bool(different),
+        bool(different - {CLOCK_KEY}) if check_clock else bool(different),
         bid,
         bool(used and used.start >= bid_start) or (bid_known and not bid),
         reason,
         digest,
         times,
         meter,
+        check_clock,
     )
 
 

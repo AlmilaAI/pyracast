@@ -58,6 +58,11 @@ def _hours(spans: Sequence[tuple[str, str, int]]) -> Hours:
     return frozenset(result)
 
 
+def excluded_starts(inputs: Mapping[str, Any]) -> frozenset[datetime]:
+    pin = inputs.get("provisional_clock") or {}
+    return frozenset(start for start, _ in _hours(pin.get("applied") or ()))
+
+
 @dataclass(frozen=True)
 class ClockMask:
     pin: Mapping[str, Any]

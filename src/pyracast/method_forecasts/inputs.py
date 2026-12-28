@@ -84,7 +84,6 @@ from pyracast.shared_correction.repaired_base import SharedBase
 from pyracast.update_clock import is_morning, is_refresh_slot, morning_reference
 from pyracast.weather_centres.runs import Source
 
-from . import provisional_clock
 from .assemble import (
     HistoryCoverageRefusal,
     HistoryThresholds,
@@ -677,8 +676,7 @@ class SharedWork:
         if key not in self._meters:
             evidence = MeterEvidence(
                 paired=_paired_period(configurations)
-                if provisional_clock.PROVEN_OFFSETS
-                and snapshot_ids is None
+                if snapshot_ids is None
                 and measurement_basis == MeasurementBasis.NET_EXPORT
                 and policy == MEASUREMENT_POLICY
                 else None
@@ -997,8 +995,7 @@ def _meter_history(
     if left_out.clock:
         pins["provisional_clock"] = left_out.clock.applied(selection.ordinary or selection.learnt)
     if pinned_clock or (
-        provisional_clock.PROVEN_OFFSETS
-        and site.measurement_basis == MeasurementBasis.NET_EXPORT
+        site.measurement_basis == MeasurementBasis.NET_EXPORT
         and measurement_selection_policy == MEASUREMENT_POLICY
     ):
         pins["age_hours_sha256"] = sha256(

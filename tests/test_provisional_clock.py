@@ -160,3 +160,38 @@ def test_shifted_pairs_near_solar_noon_cannot_confirm_repair() -> None:
     for n in range(2):
         days[APRIL + n * DAY] = assess(early(1), (), (7, 19))
     assert decision(days, APRIL + DAY, frozenset({1})).since == APRIL + DAY
+
+
+def test_rechecking_old_clock_evidence_preserves_newer_weather_and_ignores_edition_ids() -> None:
+    from datetime import UTC, datetime
+
+    from pyracast.method_forecasts.refresh import CLOCK_KEY, Run, Shown, newer_for_day
+
+    at = datetime(2026, 3, 31, tzinfo=UTC)
+    span = [at.isoformat(), (at + timedelta(hours=1)).isoformat()]
+    shown = Shown(
+        at,
+        {
+            "target_runs": {"gfs_global": {"initialised_at": at.isoformat(), "id": 4}},
+            "meter_state": {CLOCK_KEY: 1},
+            "meter_sha256": "old",
+            "provisional_clock": {"applied": [[*span, 7]]},
+        },
+    )
+    weather = {"gfs_global": Run(at, 4)}
+    meter = {CLOCK_KEY: 2}
+    check = newer_for_day(APRIL, APRIL, shown, weather, meter)
+    assert check.check_clock
+    assert not check.meter_changed
+    same = {"meter_sha256": "new", "provisional_clock": {"applied": [[*span, 8]]}}
+    assert newer_for_day(APRIL, APRIL, shown, weather, meter, calculated=same).reason == "not_newer"
+    recovered = {"meter_sha256": "new"}
+    assert newer_for_day(APRIL, APRIL, shown, weather, meter, calculated=recovered).meter_changed
+    older = {"gfs_global": Run(at - DAY, 3)}
+    assert (
+        newer_for_day(APRIL, APRIL, shown, older, meter, calculated=recovered).reason
+        == "older_weather"
+    )
+    assert (
+        newer_for_day(APRIL, APRIL, shown, {}, meter, calculated=recovered).reason == "knows_less"
+    )

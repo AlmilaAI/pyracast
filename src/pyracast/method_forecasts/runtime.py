@@ -59,7 +59,7 @@ from pyracast.update_clock import (
     window_checks,
 )
 
-from . import issue, morning_opportunities, provisional_clock
+from . import issue, morning_opportunities
 from .checking import (
     MorningCheck,
     Progress,
@@ -679,11 +679,7 @@ def _publish(
     plan: RefreshPlan | None = None,
 ) -> str:
     """Recheck the visible issues while lease.current still holds the plant lock."""
-    if (
-        provisional_clock.PROVEN_OFFSETS
-        and lease.configuration
-        and any("meter_state" in row.inputs for row in rows)
-    ):
+    if lease.configuration and any("meter_state" in row.inputs for row in rows):
         meter = _meter_at(
             lease, lease.configuration.measurement_basis, lease.started_at if plan else job.slot_at
         )
@@ -1318,8 +1314,7 @@ def _compute_refresh(
     shared: SharedWork,
 ) -> RefreshResult:
     claim_now = lease.started_at
-    if provisional_clock.PROVEN_OFFSETS:
-        shared.follow_meter(plan.days[day].meter)
+    shared.follow_meter(plan.days[day].meter)
     _compute_start(elapsed)
     prepare_inputs = prepare_evidence if lease.trial.may_serve(lease.job.plant_id) else prepare
     prepared = prepare_inputs(

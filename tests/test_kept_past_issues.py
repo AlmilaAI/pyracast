@@ -40,7 +40,6 @@ from pyracast.method_forecasts import (
     kept_past,
     past_preparation,
     past_schedule,
-    provisional_clock,
     runtime,
 )
 from pyracast.method_forecasts.background_admission import BackgroundKind, Resource
@@ -509,7 +508,6 @@ def test_reading_arriving_between_preparation_and_publication_matches_full_calcu
 def test_late_reading_committed_after_calculation_restarts_the_morning_selection(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(provisional_clock, "PROVEN_OFFSETS", frozenset({1}))
     day = TODAY - 12 * DAY
     start, end = local_day_bounds(day, plant.region.timezone)
     member = User.objects.get(username=_MEMBER_TOMORROW)

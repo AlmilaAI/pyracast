@@ -359,21 +359,18 @@ def test_active_run_entry_on_older_configuration_does_not_hide_newer_meter_readi
     assert net_config.code_run == 1
     assert net_config.measurement_basis == MeasurementBasis.NET_EXPORT
 
-    from pyracast.method_forecasts import provisional_clock
     from pyracast.method_forecasts.inputs import SharedWork, meter_window
 
-    with monkeypatch.context() as clock:
-        clock.setattr(provisional_clock, "PROVEN_OFFSETS", frozenset({1}))
-        work = SharedWork()
-        window = meter_window(site, SLOT)
-        basis = MeasurementBasis.NET_EXPORT
-        _, _, empty = work.select_meter((), window, measurement_basis=basis)
-        assert empty.paired is None
-        _, _, evidence = work.select_meter(
-            (initial, ac_config, net_config), window, measurement_basis=basis
-        )
-        assert evidence.paired is not None
-        assert evidence.paired.configurations == {net_config.pk}
+    work = SharedWork()
+    window = meter_window(site, SLOT)
+    basis = MeasurementBasis.NET_EXPORT
+    _, _, empty = work.select_meter((), window, measurement_basis=basis)
+    assert empty.paired is None
+    _, _, evidence = work.select_meter(
+        (initial, ac_config, net_config), window, measurement_basis=basis
+    )
+    assert evidence.paired is not None
+    assert evidence.paired.configurations == {net_config.pk}
 
     values: list[str | None] = [None] * 24
     values[13] = "4"
@@ -1085,10 +1082,8 @@ def _solar_only(site: WeatherSite) -> WeatherSite:
 
 
 def test_first_shifted_day_only_affects_a_target_that_can_read_it(
-    monkeypatch: pytest.MonkeyPatch,
     method_meter: tuple[System, PlantConfiguration, WeatherSite],
 ) -> None:
-    from pyracast.method_forecasts import provisional_clock
     from pyracast.method_forecasts.inputs import for_target
 
     system, configuration, site = method_meter
@@ -1099,7 +1094,6 @@ def test_first_shifted_day_only_affects_a_target_that_can_read_it(
     tomorrow = today + timedelta(days=1)
     acquisition(source, day=today - timedelta(days=1), values=early)
     site = _solar_only(site)
-    monkeypatch.setattr(provisional_clock, "PROVEN_OFFSETS", frozenset({1}))
     mixed = prepare(site, SLOT, {}, target_days=(today, tomorrow))
     clean = for_target(mixed, today)
     assert "provisional_clock" not in clean.manifest
@@ -1119,7 +1113,7 @@ def test_provisional_clock_only_removes_surviving_rt_and_replays_the_winning_his
 ) -> None:
     from unittest.mock import patch
 
-    from pyracast.method_forecasts import inputs, provisional_clock
+    from pyracast.method_forecasts import inputs
     from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
     from pyracast.method_forecasts.clock_evidence import clock_mask
     from pyracast.method_forecasts.inputs import (
@@ -1142,19 +1136,17 @@ def test_provisional_clock_only_removes_surviving_rt_and_replays_the_winning_his
         interval(configuration, manual + q * HOUR / 4, 1, duration=HOUR / 4)
     original = prepare(site, SLOT, {})
     assert len(original.meter) == 8 * 24
-    monkeypatch.setattr(provisional_clock, "PROVEN_OFFSETS", frozenset({1}))
-    clean = prepare(site, SLOT, {})
-    assert clean.meter == original.meter
+    assert "provisional_clock" not in original.manifest
     clean_issue = held_issue(
         site.facts,
-        day=clean.target_days[-1],
+        day=original.target_days[-1],
         slot=SLOT,
         origin=MethodIssueOrigin.LIVE,
         issued_at=SLOT,
-        inputs=clean.manifest,
+        inputs=original.manifest,
     )
     revised = recorded_call(clean_issue).prepare_evidence(stops_known_at=SLOT)
-    assert revised.manifest["age_hours_sha256"] == clean.manifest["age_hours_sha256"]
+    assert revised.manifest["age_hours_sha256"] == original.manifest["age_hours_sha256"]
     site = _solar_only(site)
     yesterday = DAY - timedelta(days=1)
     supplied = hourly_readings(early, yesterday)
@@ -1246,14 +1238,13 @@ def test_each_tier_uses_ordinary_readings_only_if_the_mask_costs_the_issue(
     tier: int | None,
     fallback: bool,
 ) -> None:
-    from pyracast.method_forecasts import issue, provisional_clock
+    from pyracast.method_forecasts import issue
     from pyracast.method_forecasts.inputs import ordinary_history
     from tests.support.forecast_replay import hourly_method
 
     system, configuration, site = method_meter
     source = configuration, provider(system, configuration.plant)
     _shifted_week(source)
-    monkeypatch.setattr(provisional_clock, "PROVEN_OFFSETS", frozenset({1}))
     site = _solar_only(site)
     chosen = prepare(site, SLOT, {})
     ordinary = ordinary_history(chosen)
@@ -1305,14 +1296,12 @@ def test_clock_list_uses_latest_live_issue_and_current_connection(
     from django.test import Client
     from django.utils.translation import override
 
-    from pyracast.method_forecasts import provisional_clock
     from pyracast.plants.models import IssueVersionReason, MethodIssueVersion
     from tests.support.api import verified_admin
 
     system, configuration, site = method_meter
     connection = provider(system, configuration.plant)
     monkeypatch.setattr(timezone, "now", lambda: SLOT + HOUR)
-    monkeypatch.setattr(provisional_clock, "PROVEN_OFFSETS", frozenset({1}))
     day = SLOT.date() + timedelta(days=1)
     pin = {
         "connection": connection.pk,
@@ -1385,13 +1374,11 @@ def test_older_meter_revision_changes_clock_state_and_new_evidence_cannot_leak(
     monkeypatch: pytest.MonkeyPatch,
     method_meter: tuple[System, PlantConfiguration, WeatherSite],
 ) -> None:
-    from pyracast.method_forecasts import provisional_clock
     from pyracast.method_forecasts.refresh_reads import meter_states
 
     system, configuration, site = method_meter
     source = configuration, provider(system, configuration.plant)
     pk = configuration.plant_id
-    monkeypatch.setattr(provisional_clock, "PROVEN_OFFSETS", frozenset({1}))
 
     def state() -> dict[str, int]:
         return meter_states(

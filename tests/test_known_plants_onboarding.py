@@ -4,6 +4,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.db import connection
 from django.test import Client
@@ -165,6 +166,77 @@ def test_agreement_completes_on_found_with_space_normalization_and_settings_rece
     assert rows[0].scheme_ends_on == date(2028, 12, 31)
     assert rows[0].field_sources["scheme"] == "declared"
     assert rows[0].field_sources["scheme_ends_on"] == "declared"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_known_solar_site_excludes_early_hours_after_meter_approval(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts.operator import reconcile_method_facts
+    from pyracast.plants.capacity import capacity_rows
+    from tests.support.api import verified_admin
+    from tests.support.meter_periods import job_for, snapshot_of
+    from tests.support.method_issues import capacity_of
+    from tests.support.morning_history import (
+        DAY,
+        HOUR,
+        REFERENCE,
+        TODAY,
+        TOMORROW,
+        run_morning_schedule,
+        seed_weather_history,
+        solar_transport,
+    )
+    from tests.support.provisional_measurements import hourly_readings
+
+    now = REFERENCE - 3 * HOUR
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    solar_transport(monkeypatch, settings)
+    for scope in (DirectoryScope.REALTIME, DirectoryScope.SETTLEMENT):
+        hold_directory([("HAMAL GES", "HAMAL", HAMAL_EIC)], scope)
+    system = make_system()
+    response = _post_site(system, _site_payload())
+    assert response.status_code == 201
+    plant = Plant.objects.select_related("region").get(pk=response.json()["plant"]["id"])
+    now += timedelta(minutes=2)
+    reconcile_pending_proposals(now)
+    assert approve_region(
+        system.admin, plant.region_id, now, verified_market_code=reviewed_market_code(plant)
+    )
+    assert reconcile_production()
+    plant.refresh_from_db()
+    source = EpiasConnection.objects.get(plant=plant, enabled=True)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    (row,) = capacity_rows(capacity_of(plant))
+    assert row.storage.present is False
+    assert row.other_generation.present is False
+    seed_weather_history(
+        plant.region.latitude, plant.region.longitude, TODAY - 30 * DAY, TODAY - DAY, fetched_at=now
+    )
+    assert reconcile_method_facts(now)
+    december = TODAY.replace(day=1)
+    settled: list[str | None] = [*["0"] * 9, "1", "3", "5", "7", "5", "3", "1", *["0"] * 8]
+    early = [*settled[1:], "0"]
+    for age in range(1, 21):
+        day = TODAY - age * DAY
+        job = job_for(source, configuration, "realtime_generation", day, now)
+        snapshot_of(job, day, now, readings=hourly_readings(early, day))
+        if day < december:
+            job = job_for(source, configuration, "settlement_injection", day, now)
+            snapshot_of(job, day, now, readings=hourly_readings(settled, day))
+    run_morning_schedule(plant, monkeypatch)
+    issue = plant.methodissue_set.get(target_date=TOMORROW)
+    assert issue.status == "issued"
+    pin = issue.inputs["provisional_clock"]
+    assert pin["connection"] == source.pk
+    assert pin["since"] == december.isoformat()
+    assert len(pin["applied"]) == 9
+    client, _ = verified_admin()
+    url = "/admin/plants/?issue=provisional_clock"
+    assert b"?issue=provisional_clock" in client.get("/admin/plants/").content
+    (listed,) = client.get(url).context["plants"]
+    assert listed.id == plant.region_id
 
 
 @pytest.mark.django_db(transaction=True)

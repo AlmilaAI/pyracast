@@ -16,7 +16,6 @@ from django.utils.translation import gettext_lazy, ngettext
 from pyracast.db import read_snapshot
 from pyracast.metering.code_state import reviewed_market_code
 from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision, PlantCodeProposal
-from pyracast.method_forecasts import provisional_clock
 from pyracast.method_forecasts.scheduler import missing_tomorrow_reference
 from pyracast.orchestration.delivery_health import DISPATCH_LAG, Scope, Window, listed
 from pyracast.orchestration.waiting_steps import (
@@ -410,6 +409,5 @@ def plant_list_context(
             "seen_by": seen_by,
             "seen_by_choices": tuple(SEEN_BY.values()),
             "health_filter": behind,
-            "clock_filter": bool(provisional_clock.PROVEN_OFFSETS),
             "location_change": location_change,
         }

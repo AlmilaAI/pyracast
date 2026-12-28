@@ -65,7 +65,7 @@ from .centre_weather import sources_of
 from .gate import target_candidates
 from .inputs import valid_site_facts_queryset
 from .models import MethodSlotJob
-from .refresh import DAY, RefreshPlan, Run, Shown, newer_for_day, refresh_paused
+from .refresh import CLOCK_KEY, DAY, RefreshPlan, Run, Shown, newer_for_day, refresh_paused
 
 OPEN_STATUSES = (SlotStatus.PENDING, SlotStatus.RETRY, SlotStatus.RUNNING)
 # The market corrects a reading within days. An older one that comes by itself waits for the next
@@ -87,11 +87,9 @@ def _weather_pins() -> JSONObject:
         calculation="inputs__calculation",
         incident_revision_ids="inputs__incident_revision_ids",
         capacity_id="capacity_id",
-        **(
-            {"meter_sha256": "inputs__meter_sha256", "age_hours_sha256": "inputs__age_hours_sha256"}
-            if provisional_clock.PROVEN_OFFSETS
-            else {}
-        ),
+        meter_sha256="inputs__meter_sha256",
+        age_hours_sha256="inputs__age_hours_sha256",
+        provisional_clock=JSONObject(applied="inputs__provisional_clock__applied"),
     )
 
 
@@ -124,8 +122,8 @@ def newest_shown_issues(
         "plant_id",
         "target_date",
         "reference_at",
-        # A version keeps the meter readings of its issue.
-        JSONObject(meter_state="inputs__meter_state", meter_sha256="inputs__meter_sha256"),
+        # Versions retain the issue's meter state but may learn from different hours.
+        JSONObject(meter_state="inputs__meter_state"),
         Coalesce(
             db.Subquery(version.values(pins=_weather_pins())[:1]),
             _weather_pins(),
@@ -170,14 +168,16 @@ class Meter:
     arrivals: dict[str, datetime]
 
     def through(self, day: date) -> dict[str, int]:
-        return {k: v for k, v in self.values.items() if k <= day.isoformat()}
+        return {k: v for k, v in self.values.items() if k == CLOCK_KEY or k <= day.isoformat()}
 
 
 def _digest(value: object) -> int:
     return int(sha256(canonical_json(value).encode()).hexdigest()[:16], 16)
 
 
-def _meters(ids: Collection[int], before: date, now: datetime) -> dict[int, list[object]]:
+def _meters(
+    ids: Collection[int], history: Mapping[int, date], before: date, now: datetime, key: str
+) -> dict[int, Meter]:
     """Which meter a plant has, and which readings of days before `before` a person withdrew."""
     revision = EpiasConnectionRevision.objects.filter(
         connection_id=OuterRef("pk"), revision=OuterRef("revision")
@@ -187,57 +187,60 @@ def _meters(ids: Collection[int], before: date, now: datetime) -> dict[int, list
         starts_at__lt=local_day_bounds(before, "Europe/Istanbul")[0],
         edition__publication__epiassnapshot__connection_id=OuterRef("pk"),
     )
-    rows = EpiasConnection.objects.filter(plant__in=ids, enabled=True).values_list(
-        "plant_id",
-        "eic",
-        "provider_plant_id",
-        "settlement_plant_id",
-        db.Subquery(revision.values("meter_period_start")[:1]),
-        ArraySubquery(withdrawn.order_by("pk").values("pk").distinct()),
-    )
-    return {pk: meter for pk, *meter in rows}
-
-
-def _clock_state(
-    result: Mapping[int, Meter],
-    history: Mapping[int, date],
-    plants: list[int],
-    recent: date,
-    now: datetime,
-    key: str,
-) -> None:
     facts = EpiasMeterEvidence.objects.filter(
-        connection__plant_id=OuterRef("pk"), effective_at__lte=now, known_at__lte=now
+        connection_id=OuterRef("pk"), effective_at__lte=now, known_at__lte=now
     ).order_by("-effective_at", "-known_at", "-pk")
-    capacity = PlantCapacity.objects.filter(plant_id=OuterRef("pk"), recorded_at__lte=now).order_by(
-        "-revision"
-    )
+    capacity = PlantCapacity.objects.filter(
+        plant_id=OuterRef("plant_id"), recorded_at__lte=now
+    ).order_by("-revision")
     solar = capacity.annotate(
         first=db.Min(
             "rows__first_day",
             filter=Q(rows__storage_present=False, rows__other_generation_present=False),
         )
     )
-    starts: dict[int, date] = {}
-    for pk, since, enabled, *identity in Plant.objects.filter(pk__in=plants).values_list(
-        "pk",
+    rows = EpiasConnection.objects.filter(plant__in=ids, enabled=True).values_list(
+        "plant_id",
         db.Subquery(solar.values("first")[:1]),
-        "epiasconnection__enabled",
-        "current_configuration_id",
-        "region__latitude",
-        "region__longitude",
+        "plant__current_configuration_id",
+        "plant__region__latitude",
+        "plant__region__longitude",
         db.Subquery(facts.values("pk")[:1]),
         db.Subquery(capacity.values("pk")[:1]),
-    ):
-        result[pk].values[key] ^= _digest(
-            (provisional_clock.RULE, sorted(provisional_clock.PROVEN_OFFSETS), identity)
-        )
-        if enabled and since and max(since, history[pk]) < recent:
+        "eic",
+        "provider_plant_id",
+        "settlement_plant_id",
+        db.Subquery(revision.values("meter_period_start")[:1]),
+        ArraySubquery(withdrawn.order_by("pk").values("pk").distinct()),
+    )
+    result = {pk: Meter({key: _digest((first, None))}, {}) for pk, first in history.items()}
+    starts: dict[int, date] = {}
+    for pk, since, configuration, lat, lon, evidence, cap, *identity in rows:
+        result[pk].values[key] = _digest((history[pk], identity))
+        if since and max(since, history[pk]) < before:
             starts[pk] = max(since, history[pk])
-    if not starts:
-        return
+            result[pk].values[CLOCK_KEY] = _digest(
+                (
+                    provisional_clock.RULE,
+                    sorted(provisional_clock.PROVEN_OFFSETS),
+                    configuration,
+                    lat,
+                    lon,
+                    evidence,
+                    cap,
+                )
+            )
+    if starts:
+        _clock_state(result, starts, before, now)
+    return result
+
+
+def _clock_state(
+    result: Mapping[int, Meter], starts: Mapping[int, date], recent: date, now: datetime
+) -> None:
     # Bound each eligible plant separately. Equal stamps and out-of-order commits
-    # make a latest timestamp or ID alone insufficient.
+    # make a latest timestamp or ID alone insufficient. With no older settlement
+    # the seven recent days cannot prove a shift and leave a later day to exclude.
     with connection.cursor() as cursor:
         cursor.execute(
             """
@@ -249,13 +252,14 @@ def _clock_state(
             WHERE s.target_date >= h.first_day AND s.target_date < %s
                 AND f.measurement_basis = %s AND s.available_at <= %s AND s.collected_at <= %s
             GROUP BY f.plant_id
+            HAVING bool_or(s.source_kind = 'settlement_injection')
             """,
             (list(starts), list(starts.values()), recent, MeasurementBasis.NET_EXPORT, now, now),
         )
         for plant, value, arrival in cursor.fetchall():
             meter = result[plant]
-            meter.values[key] ^= value
-            meter.arrivals[key] = max(meter.arrivals.get(key, arrival), arrival)
+            meter.values[CLOCK_KEY] ^= value
+            meter.arrivals[CLOCK_KEY] = arrival
 
 
 def meter_states(
@@ -265,12 +269,8 @@ def meter_states(
     meter it is, where the history starts, and the market's readings of the last days."""
     recent = today - MARKET_READINGS_KEPT_CURRENT
     net = [pk for pk in history if basis[pk] == MeasurementBasis.NET_EXPORT]
-    meters = _meters(net, recent, now)
     before_yesterday = (today - 2 * DAY).isoformat()
-    result = {
-        pk: Meter({before_yesterday: _digest((first, meters.get(pk)))}, {})
-        for pk, first in history.items()
-    }
+    result = _meters(net, history, recent, now, before_yesterday)
     # Qualified sites share Istanbul's day boundary. Today learns one day less than tomorrow.
     start, end = local_day_bounds(today - DAY, "Europe/Istanbul")
     scopes: dict[tuple[date, str | None], list[int]] = defaultdict(list)
@@ -309,8 +309,6 @@ def meter_states(
         configuration__plant_id__in=net,
         configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
     )
-    if provisional_clock.PROVEN_OFFSETS and net:
-        _clock_state(result, history, net, recent, now, before_yesterday)
     # Only partitions affected by withdrawals need their individual hours.
     ranked = (
         rank_meter_snapshots(published, max(recent, min(history.values())), today - DAY)
@@ -340,7 +338,7 @@ def meter_states(
             key = day.isoformat()
             token = (
                 (kind, digest, row.pk, row.configuration_id)
-                if provisional_clock.PROVEN_OFFSETS
+                if CLOCK_KEY in meter.values
                 else (kind, digest)
             )
             meter.values[key] = meter.values.get(key, 0) ^ _digest(token)
@@ -520,7 +518,7 @@ def refresh_plans(
                 withdrawn=withdrawn,
                 revisions=(p.forecast_incident_revision_id or 0, p.cap or 0),
             )
-            if refresh_open(day, now, daylight, change.meter_changed):
+            if refresh_open(day, now, daylight, change.meter_changed or change.check_clock):
                 plan.days[day] = change
         except (LookupError, AttributeError, TypeError, ValueError, ArithmeticError) as error:
             log_fault("plant", pk, day, "refresh", error)
