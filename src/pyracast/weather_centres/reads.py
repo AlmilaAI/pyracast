@@ -6,7 +6,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
 from django.db import DatabaseError, connection
@@ -59,6 +59,7 @@ from .schedule import (
     GAP_AFTER,
     HABIT_RUNS,
     SILENCE_MARGIN,
+    WATCH_FROM,
     Habit,
     decision_deadline,
     habit_of,
@@ -305,28 +306,15 @@ def _expected_columns(now: datetime, sources: Collection[Source]) -> _ExpectedCo
     return src_col, starts_col, cycle_col, lim_col, dec_col, first_col, fb_col
 
 
-# Watchdog silence preserves main's held_at contract; console warnings and Settings use write-once
-# first_seen_at so a retry claim for another point never reopens an arrived hosted source.
-type _HostedArrival = Literal["held", "first_seen"]
-
-
 def _silence_ctes_sql(
-    now: datetime, sources: Collection[Source], *, hosted_arrival: _HostedArrival
+    now: datetime, sources: Collection[Source]
 ) -> tuple[sql.Composable, list[Any]]:
     """Shared CTEs computing latest arrivals and silence thresholds via bounded index scans."""
     expected = _expected_columns(now, sources)
     centre_ids = [int(s) for s in sources if s in CENTRE_SOURCES]
     hosted_ids = [int(s) for s in sources if s in HOSTED_SOURCES]
-    icon_ids = [int(Source.ICON)] if Source.ICON in sources else []
+    state_ids = [int(s) for s in sources if s in HOSTED_SOURCES or s == Source.ICON]
     primary_where, primary_params = _primary_arrival_where()
-    held_clause = (
-        sql.SQL("") if hosted_arrival == "first_seen" else sql.SQL("AND held_at IS NOT NULL")
-    )
-    icon_pred = (
-        sql.SQL("(first_seen_at IS NOT NULL OR held_at IS NOT NULL)")
-        if hosted_arrival == "first_seen"
-        else sql.SQL("held_at IS NOT NULL")
-    )
     ctes = sql.SQL(
         """
         expected AS (
@@ -353,7 +341,7 @@ def _silence_ctes_sql(
                 LIMIT 1
             ) AS r
         ),
-        latest_hosted AS MATERIALIZED (
+        latest_state AS (
             SELECT s.source, r.starts_at, r.first_seen_at AS arrived_at
             FROM UNNEST(%s::smallint[]) AS s(source)
             CROSS JOIN LATERAL (
@@ -361,48 +349,34 @@ def _silence_ctes_sql(
                 FROM weather_centres_centrerunstate
                 WHERE source = s.source
                   AND first_seen_at IS NOT NULL
-                  {held_clause}
                 ORDER BY starts_at DESC
                 LIMIT 1
             ) AS r
         ),
-        latest_icon_state AS MATERIALIZED (
-            SELECT s.source, r.starts_at, COALESCE(r.first_seen_at, r.held_at) AS arrived_at
-            FROM UNNEST(%s::smallint[]) AS s(source)
-            CROSS JOIN LATERAL (
-                SELECT starts_at, first_seen_at, held_at
-                FROM weather_centres_centrerunstate
-                WHERE source = s.source
-                  AND {icon_pred}
-                ORDER BY starts_at DESC
-                LIMIT 1
-            ) AS r
-        ),
-        latest AS (
-            SELECT source, MAX(starts_at) AS latest_at
+        arrived AS (
+            SELECT DISTINCT ON (source) source, starts_at, arrived_at
             FROM (
-                SELECT source, starts_at FROM latest_centre
+                SELECT source, starts_at, arrived_at, 0 AS priority FROM latest_centre
                 UNION ALL
-                SELECT source, starts_at FROM latest_hosted
-                UNION ALL
-                SELECT i.source, i.starts_at
-                FROM latest_icon_state i
-                WHERE EXISTS (SELECT 1 FROM latest_centre c WHERE c.source = i.source)
-            ) AS all_latest
-            GROUP BY source
+                SELECT source, starts_at, arrived_at, 1 AS priority FROM latest_state
+            ) AS all_arrived
+            ORDER BY source, starts_at DESC, priority
         ),
         missing_expected AS MATERIALIZED (
             SELECT e.*
-            FROM latest l
-            JOIN expected e
-              ON e.source = l.source
-             AND l.latest_at < e.starts_at
+            FROM expected e
+            LEFT JOIN arrived a USING (source)
+            WHERE (a.starts_at < e.starts_at OR (a.starts_at IS NULL AND e.starts_at >= %s))
+              -- Hosted ICON can end silence, but only DWD starts monitoring.
+              AND (e.source <> %s OR EXISTS (SELECT FROM latest_centre c WHERE c.source = e.source))
         ),
         missing_cycles AS (
             SELECT DISTINCT source, cycle
             FROM missing_expected
             WHERE NOT dec_passed
         ),
+        -- A separate hour predicate makes PostgreSQL underestimate matches and sort the
+        -- entire source history. Keep cycle and delay together so LIMIT can stop the index scan.
         recent_delays AS (
             SELECT c.source, c.cycle, r.delay
             FROM missing_cycles c
@@ -411,10 +385,11 @@ def _silence_ctes_sql(
                 FROM weather_centres_centrerun
                 WHERE weather_centres_centrerun.source = c.source
                   AND ({primary})
-                  AND EXTRACT(HOUR FROM starts_at AT TIME ZONE 'UTC')::int = c.cycle
                 GROUP BY starts_at
-                HAVING MIN(published_at) - starts_at >= INTERVAL '0'
-                   AND MIN(published_at) - starts_at < %s
+                HAVING CASE WHEN EXTRACT(HOUR FROM starts_at AT TIME ZONE 'UTC')::int = c.cycle
+                    THEN MIN(published_at) - starts_at >= INTERVAL '0'
+                     AND MIN(published_at) - starts_at < %s
+                END
                 ORDER BY starts_at DESC
                 LIMIT %s
             ) AS r
@@ -427,10 +402,10 @@ def _silence_ctes_sql(
                 FROM weather_centres_centrerunstate
                 WHERE source = c.source
                   AND first_seen_at IS NOT NULL
-                  {held_clause}
-                  AND EXTRACT(HOUR FROM starts_at AT TIME ZONE 'UTC')::int = c.cycle
-                  AND first_seen_at - starts_at >= INTERVAL '0'
-                  AND first_seen_at - starts_at < %s
+                  AND CASE WHEN EXTRACT(HOUR FROM starts_at AT TIME ZONE 'UTC')::int = c.cycle
+                      THEN first_seen_at - starts_at >= INTERVAL '0'
+                       AND first_seen_at - starts_at < %s
+                  END
                 ORDER BY starts_at DESC
                 LIMIT %s
             ) AS r
@@ -462,13 +437,14 @@ def _silence_ctes_sql(
                OR (COALESCE(s.valid_cnt, 0) = 0 AND e.fb_ok)
         )
         """
-    ).format(primary=primary_where, held_clause=held_clause, icon_pred=icon_pred)
+    ).format(primary=primary_where)
     return ctes, [
         *expected,
         centre_ids,
         *primary_params,
-        hosted_ids,
-        icon_ids,
+        state_ids,
+        WATCH_FROM,
+        int(Source.ICON),
         *primary_params,
         GAP_AFTER,
         HABIT_RUNS,
@@ -481,27 +457,13 @@ def _silence_ctes_sql(
     ]
 
 
-def _silent_query(
-    now: datetime, sources: Collection[Source], *, hosted_arrival: _HostedArrival
-) -> tuple[sql.Composable, list[Any]]:
-    if not sources:
-        return sql.SQL("SELECT NULL::smallint AS source WHERE FALSE"), []
-    ctes_sql, params = _silence_ctes_sql(now, sources, hosted_arrival=hosted_arrival)
-    return sql.SQL("WITH {ctes} SELECT source FROM silent_src").format(ctes=ctes_sql), params
-
-
 def silent_sources_sql(
     now: datetime, sources: Collection[Source] = tuple(Source)
 ) -> tuple[sql.Composable, list[Any]]:
-    """Watchdog silence query returning one `source` row for each silent source among `sources`."""
-    return _silent_query(now, sources, hosted_arrival="held")
-
-
-def console_silent_sources_sql(
-    now: datetime, sources: Collection[Source] = tuple(Source)
-) -> tuple[sql.Composable, list[Any]]:
-    """Console silence query using durable hosted arrivals (`first_seen_at`)."""
-    return _silent_query(now, sources, hosted_arrival="first_seen")
+    if not sources:
+        return sql.SQL("SELECT NULL::smallint AS source WHERE FALSE"), []
+    ctes_sql, params = _silence_ctes_sql(now, sources)
+    return sql.SQL("WITH {ctes} SELECT source FROM silent_src").format(ctes=ctes_sql), params
 
 
 def silent_sources(now: datetime, sources: Collection[Source] = tuple(Source)) -> list[Source]:
@@ -599,22 +561,11 @@ def watched_source_states(
     ordered = tuple(dict.fromkeys(sources))
     if not ordered:
         return []
-    ctes_sql, ctes_params = _silence_ctes_sql(now, ordered, hosted_arrival="first_seen")
+    ctes_sql, ctes_params = _silence_ctes_sql(now, ordered)
     source_ids = [int(source) for source in ordered]
     statement = sql.SQL(
         """
         WITH {ctes},
-        arrived AS (
-            SELECT DISTINCT ON (source) source, starts_at, arrived_at
-            FROM (
-                SELECT source, starts_at, arrived_at, 0 AS priority FROM latest_centre
-                UNION ALL
-                SELECT source, starts_at, arrived_at, 0 AS priority FROM latest_hosted
-                UNION ALL
-                SELECT source, starts_at, arrived_at, 1 AS priority FROM latest_icon_state
-            ) AS all_arrived
-            ORDER BY source, starts_at DESC, priority ASC
-        ),
         unheld AS (
             SELECT
                 source,

@@ -648,6 +648,10 @@ def test_first_start_on_thirteen_months_of_rows_asks_nothing_held_and_stays_fast
     with django_assert_num_queries(7):
         assert collection.dispatch_centre_run(MagicMock(), now=now) == 0
 
+    missing = ensemble_run(today - 300 * ONE_DAY)
+    CentreRun.objects.filter(source=missing.source, starts_at=missing.starts_at).delete()
+    assert collection.next_run(now) == missing
+
 
 @pytest.mark.usefixtures("application_role")
 def test_daily_mail_never_waits_on_centrerunstate_lock_or_revoke(

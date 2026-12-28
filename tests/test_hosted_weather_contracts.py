@@ -14,7 +14,12 @@ from pyracast.hosted_weather.fetching import fetch_history_item
 from pyracast.hosted_weather.models import HostedRun, HostedRunAvailability, HostedRunEvidence
 from pyracast.hosted_weather.plan import KINDS, HistoryItem
 from pyracast.hosted_weather.rows import row_sha256, row_values
-from pyracast.hosted_weather.selection import admissible_runs, at_point, evaluate_held_weather
+from pyracast.hosted_weather.selection import (
+    admissible_runs,
+    at_point,
+    evaluate_held_weather,
+    held_named_runs,
+)
 from pyracast.hosted_weather.store import store_series
 from pyracast.openmeteo.access import Mode, access_for
 from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point
@@ -205,6 +210,10 @@ def test_a_newer_incompatible_run_does_not_hide_a_compatible_version() -> None:
     evidence["contract_sha256"] = "f" * 64
     HostedRunEvidence.objects.create(run=other, **evidence)
     HostedRunAvailability.objects.create(run=other, available_at=NOW)
+    key = (item.model, RUN)
+    assert held_named_runs([key], [POINT], NOW, mode=Mode.FREE) == {
+        key: {POINT: HostedRun.objects.get(version=1).pk}
+    }
     assert store_series(item, series, POINT, clock=lambda: NOW) == "held"
     assert HostedRun.objects.count() == 2
     assert store_series(item, series, POINT, version=2, clock=lambda: NOW) == "stored"
