@@ -1135,7 +1135,8 @@ def test_return_hour_states_defensive_branches_and_subhour_helpers(
         is None
     )
 
-    # return_hour_states returns None when an interval is incomplete or mask 0 == shown.
+    # return_hour_states returns None when an interval is incomplete, mask 0 == shown,
+    # daylight is incomplete/empty, or a mask result lacks complete hourly energy.
     bad_shown = {
         **base_result,
         "intervals": [
@@ -1148,6 +1149,63 @@ def test_return_hour_states_defensive_branches_and_subhour_helpers(
         return_hour_states(issue, None, base_result, known_open, now, over_result=base_result)
         is None
     )
+    assert (
+        return_hour_states(issue, None, base_result, known_open, now, over_result=bad_shown) is None
+    )
+    incomplete_dl = {**base_result, "daylight": {"complete": False, "windows": []}}
+    assert of.daylight_hour_starts(incomplete_dl, ()) == ()
+    assert (
+        of.return_hours_available(
+            issue,
+            None,
+            incomplete_dl,
+            known_open,
+            {"assumption": Assumption.OUTAGE_OVER, "result": base_result},
+            now,
+        )
+        is False
+    )
+    assert (
+        of.return_hours_available(
+            issue,
+            None,
+            base_result,
+            known_open,
+            {"assumption": Assumption.OUTAGE_OVER, "result": base_result},
+            now,
+        )
+        is False
+    )
+    # _can_reuse_shown is False when an uncounted partial loss differs from the counted ones.
+    other_loss = replace(loss_ev, stations_out=(5,))
+    assert (
+        of.return_hours_available(
+            issue,
+            None,
+            with_stop,
+            KnownOutages(losses=(other_loss,), stops=(stop,)),
+            {"assumption": Assumption.OUTAGE_OVER, "result": base_result},
+            now,
+        )
+        is True
+    )
+    assert (
+        of.return_hours_available(
+            issue,
+            None,
+            base_result,
+            KnownOutages(),
+            {"assumption": Assumption.OUTAGE_OVER, "result": base_result},
+            now,
+        )
+        is False
+    )
+    # _sunlit_base returns None when base_result has no sunlit windows.
+    from unittest.mock import patch
+
+    empty_base = {**base_result, "daylight": {"complete": True, "windows": []}}
+    with patch.object(of, "issued_day", return_value=(empty_base, None, ())):
+        assert return_hour_states(issue, None, base_result, known_open, now) is None
 
     # prepare_return_hour_states returns None when return_hour_states yields None.
     monkeypatch.setattr(of, "return_hour_states", lambda *_a, **_kw: None)
@@ -1566,3 +1624,7 @@ def test_return_hour_trial_uses_fsum_on_half_up_rounding_boundary() -> None:
     assert trial is not None
     # Naive float addition of 7 * 10.035 yields 70.24499999999999 (-> 70.24); fsum yields 70.25.
     assert units.round_summary(trial["result"]["energy_mwh"]) == 70.25  # type: ignore[index]
+
+    # Empty hours in return_hours returns None cleanly.
+    empty_outlook = {**outlook, "return_hours": {**outlook["return_hours"], "hours": []}}  # type: ignore[dict-item]
+    assert forecast_return_hour_trial(empty_outlook, return_at=None, language="tr") is None

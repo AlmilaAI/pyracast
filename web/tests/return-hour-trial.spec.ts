@@ -586,13 +586,12 @@ browserTest(
 
 test("formatDayOutageLines keeps empty input empty", () => {
     expect(
-        formatDayOutageLines([], {
+        formatDayOutageLines([], ((k: string) => k) as never, {
             date: DAY,
             timezone: "Europe/Istanbul",
             asOf: NOW_ISO,
             units: ws.licensed100MwUnits,
             locale: "en",
-            t: ((k: string) => k) as never,
             format: {} as never,
         }),
     ).toEqual([]);

@@ -591,6 +591,24 @@ def _mask_result(
     )
 
 
+def _sunlit_base(
+    issue: MethodIssue,
+    version: MethodIssueVersion | None,
+    shown: Mapping[str, Any],
+    resolved: _DayOpenOutages,
+) -> tuple[int, Mapping[str, Any], tuple[PowerInterval, ...], tuple[str, ...]] | None:
+    shown_h, _ = _hourly_energy_map(shown, resolved.start)
+    shown_dl = shown.get("daylight")
+    if shown_h is None or not isinstance(shown_dl, Mapping) or shown_dl.get("complete") is not True:
+        return None
+    res_minutes = int(shown["resolution_minutes"])
+    base_result, _, base_steps = issued_day(issue, version, res_minutes)
+    hours = daylight_hour_starts(base_result, shown_h)
+    if not hours:
+        return None
+    return res_minutes, base_result, base_steps, hours
+
+
 def return_hours_available(
     issue: MethodIssue,
     version: MethodIssueVersion | None,
@@ -611,17 +629,13 @@ def return_hours_available(
     resolved = _day_open_outages(issue, version, known, now)
     if resolved is None:
         return False
-    shown_h, _ = _hourly_energy_map(shown, resolved.start)
-    shown_dl = shown.get("daylight")
-    if shown_h is None or not isinstance(shown_dl, Mapping) or shown_dl.get("complete") is not True:
+    base = _sunlit_base(issue, version, shown, resolved)
+    if base is None:
         return False
-    res_minutes = int(shown["resolution_minutes"])
-    base_result, _, base_steps = issued_day(issue, version, res_minutes)
+    res_minutes, base_result, base_steps, _ = base
     over_result = cast(Mapping[str, Any], other["result"])
-    if (
-        not daylight_hour_starts(base_result, shown_h)
-        or _hourly_energy_map(over_result, resolved.start)[0] is None
-        or _reads_the_same(over_result, shown)
+    if _hourly_energy_map(over_result, resolved.start)[0] is None or _reads_the_same(
+        over_result, shown
     ):
         return False
     if _can_reuse_shown(resolved):
@@ -743,17 +757,10 @@ def return_hour_states(
     resolved = _day_open_outages(issue, version, known, now)
     if resolved is None:
         return None
-    shown_h, _ = _hourly_energy_map(shown, resolved.start)
-    if shown_h is None:
+    base = _sunlit_base(issue, version, shown, resolved)
+    if base is None:
         return None
-    shown_daylight = shown.get("daylight")
-    if not isinstance(shown_daylight, Mapping) or shown_daylight.get("complete") is not True:
-        return None
-    res_minutes = int(shown["resolution_minutes"])
-    base_result, _, base_steps = issued_day(issue, version, res_minutes)
-    hours = daylight_hour_starts(base_result, shown_h)
-    if not hours:
-        return None
+    res_minutes, base_result, base_steps, hours = base
 
     version_id = None if version is None else version.pk
     all_key = tuple(

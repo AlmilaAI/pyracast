@@ -15,7 +15,7 @@ from django.utils.http import content_disposition_header
 from django.utils.translation import gettext
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
-from rest_framework.exceptions import Throttled, ValidationError
+from rest_framework.exceptions import Throttled
 from rest_framework.generics import GenericAPIView
 from rest_framework.negotiation import DefaultContentNegotiation
 from rest_framework.request import Request
@@ -34,7 +34,6 @@ from pyracast.background.failures import limited_read
 from pyracast.change_requests.queries import with_own_pending_requests
 from pyracast.epias import TIMEZONE
 from pyracast.error_cost import Direction
-from pyracast.errors import UNEXPECTED
 from pyracast.incidents.evidence import (
     plant_incident_revisions,
     select_incidents_from_revisions,
@@ -647,12 +646,9 @@ class PlantForecastReturnHoursView(ScopedView[Plant]):
             mode=values.get("selection_mode", "auto"),
             as_issued=values["as_issued"],
         )
-        try:
-            trial = forecast_return_hour_trial(
-                result, values.get("return_at"), getattr(request, "LANGUAGE_CODE", "en") or "en"
-            )
-        except ValueError as err:
-            raise ValidationError({"return_at": [UNEXPECTED]}) from err
+        trial = forecast_return_hour_trial(
+            result, values.get("return_at"), getattr(request, "LANGUAGE_CODE", "en") or "en"
+        )
         return Response(
             ReturnHoursEnvelopeOutput(
                 {"figure_stamp": result.get("figure_stamp"), "trial": trial}

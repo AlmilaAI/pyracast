@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from django.http import Http404
 from django.utils.translation import gettext as _
 
+from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
 from pyracast.incidents.evidence import IncidentEvidence
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.other_figure import OpenOutageItem
@@ -175,7 +176,7 @@ def forecast_return_hour_trial(
 
     chosen = (0,) * len(outages) if return_at is None else return_at
     if len(chosen) != len(outages) or any(c < 0 or c > len(hours) for c in chosen):
-        raise ValueError("invalid return_at")
+        raise DomainError(ErrorCode.INVALID_REQUEST, UNEXPECTED, field="return_at")
 
     zone = ZoneInfo(str(outlook["timezone"]))
     meta = cast(Mapping[str, Any], outlook["export_meta"])

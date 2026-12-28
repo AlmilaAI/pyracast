@@ -43,13 +43,13 @@ function formatStationNumbers(
 
 export function formatDayOutageLines(
     outages: readonly DayOutageItem[],
+    t: ForecastTranslator,
     {
         date,
         timezone,
         asOf,
         units,
         locale,
-        t,
         format,
     }: {
         date: string;
@@ -57,7 +57,6 @@ export function formatDayOutageLines(
         asOf: string;
         units: Units;
         locale: string;
-        t: ForecastTranslator;
         format: Format;
     },
 ): string[] {
@@ -143,13 +142,12 @@ export function DayOutages({
     const locale = useLocale();
     const format = useFormat();
     const units = usePlantUnits();
-    const lines = formatDayOutageLines(outages, {
+    const lines = formatDayOutageLines(outages, t, {
         date,
         timezone,
         asOf: asOf ?? new Date().toISOString(),
         units,
         locale,
-        t,
         format,
     });
     if (!lines.length) return null;
