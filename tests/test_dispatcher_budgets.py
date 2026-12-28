@@ -108,7 +108,7 @@ from pyracast.plants.models import (
 )
 from pyracast.regions.models import Region
 from tests.support.budgets import captured_statements
-from tests.support.delivery_health import dispatched
+from tests.support.delivery_health import dispatched, health_count
 from tests.support.domain import System, make_system
 from tests.support.forecast_replay import without_reconcile_time_budget
 from tests.support.hosted_weather import seed_hosted_run
@@ -1340,7 +1340,7 @@ def test_delivery_health_counts_match_listed_across_all_checks_and_boundaries(
                 continue
             counted = counts[item.key] + silent_counts.get(item.key, 0)
             expected_count = (
-                len(health_module.silent_weather_sources(at))
+                health_count(item.key, at, lag)
                 if item.scope == "weather_centres"
                 else listed(item, window).count()
             )

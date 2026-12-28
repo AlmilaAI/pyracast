@@ -781,8 +781,6 @@ def _console_seen(report: HealthReport, key: str) -> int:
     seen = report.counts[key]
     if key == "weather_history_stopped":
         return max(0, seen - report.closed_weather_refusals)
-    if key == "weather_centre_silent" and report.console_weather_centre_silent is not None:
-        return report.console_weather_centre_silent
     return seen
 
 

@@ -1,12 +1,15 @@
 """Behavioural tests for LATE1: console warnings end when their cause ends."""
 
+import json
 import uuid
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
+from io import StringIO
 from zoneinfo import ZoneInfo
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
@@ -224,8 +227,6 @@ def test_hosted_source_silence_clears_only_on_qualifying_arrival(
     assert "Road hold:" in retry_html
     assert "Public store paused until" in retry_html
 
-    # Different source arrival clears only that source; qualifying IFS arrival stays clear across
-    # a second claim and refusal at another point while preserving the last run and watchdog count.
     record_hosted_arrival(HOSTED_MODELS[Source.AIFS], aifs_00.starts_at, t_retry + MINUTE)
     t_other = t_retry + 2 * MINUTE
     _dispatched(t_other)
@@ -235,13 +236,32 @@ def test_hosted_source_silence_clears_only_on_qualifying_arrival(
 
     record_hosted_arrival(HOSTED_MODELS[Source.IFS], ifs_00.starts_at, t_other + MINUTE)
     WeatherService.objects.filter(mode=OpenMeteoRoad.STORE.value).update(rate_limited_until=None)
-    t_claim = t_other + timedelta(minutes=15)
+    _record_at(t_other + 2 * MINUTE)
+
+    def assert_clear(at: datetime) -> None:
+        _dispatched(at)
+        monkeypatch.setattr(timezone, "now", lambda: at)
+        output = StringIO()
+        call_command("check_delivery_health", "--record", stdout=output)
+        report = json.loads(output.getvalue())
+        assert report["healthy"] is True
+        assert report["weather_centre_silent"] == 0
+        assert report["alarms"] == {}
+        assert report["notices"] == []
+        for url in ("/admin/", "/admin/operations/"):
+            assert client.get(url).context["health_summary"].checks == ()
+        settings = client.get(page_path)
+        states = {
+            row["state"].source: row["state"] for row in settings.context["collected_sources"]
+        }
+        assert states[Source.IFS].last_starts_at == ifs_00.starts_at
+        assert states[Source.IFS].last_arrived_at == t_other + MINUTE
+        assert not any(state.silent for state in states.values())
+        assert "Silent" not in settings.content.decode()
+
+    t_claim = t_other + HOUR
     assert claim_try(ifs_00, t_claim) is not None
-    _dispatched(t_claim)
-    monkeypatch.setattr(timezone, "now", lambda: t_claim)
-    assert delivery_health(t_claim).counts["weather_centre_silent"] == 1
-    for url in ("/admin/", "/admin/operations/"):
-        assert client.get(url).context["health_summary"].checks == ()
+    assert_clear(t_claim)
     t_refused = t_claim + MINUTE
     record_outcome(
         ifs_00,
@@ -254,18 +274,7 @@ def test_hosted_source_silence_clears_only_on_qualifying_arrival(
         road_waits={},
         point_refusals={},
     )
-    _dispatched(t_refused)
-    monkeypatch.setattr(timezone, "now", lambda: t_refused)
-    for url in ("/admin/", "/admin/operations/"):
-        assert client.get(url).context["health_summary"].checks == ()
-    refusal_settings = client.get(page_path)
-    ifs_state = next(
-        row["state"]
-        for row in refusal_settings.context["collected_sources"]
-        if row["state"].source == Source.IFS
-    )
-    assert (ifs_state.silent, ifs_state.last_starts_at) == (False, ifs_00.starts_at)
-    assert "Silent" not in refusal_settings.content.decode()
+    assert_clear(t_refused)
 
 
 def test_weathernext_06z_arrival_clears_console_in_istanbul_time(

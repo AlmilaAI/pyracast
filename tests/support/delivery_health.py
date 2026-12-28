@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from pyracast.method_forecasts.centre_weather import sources_of
 from pyracast.method_forecasts.weather_history_progress import weather_counts
 from pyracast.orchestration.delivery_health import (
     DISPATCH_LAG,
@@ -11,10 +12,11 @@ from pyracast.orchestration.delivery_health import (
     _weather_conditions,
     check,
     listed,
-    silent_weather_sources,
 )
 from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus
 from pyracast.plants.models import MethodIssue, Plant, PlantMethodFacts
+from pyracast.plants.present_version import PRESENT_VERSION
+from pyracast.weather_centres.reads import silent_sources, watched_sources
 from tests.support.method_issues import capacity_of
 
 NOW = datetime(2026, 11, 12, 13, tzinfo=UTC)
@@ -33,7 +35,7 @@ def health_count(key: str, now: datetime, lag: timedelta = DISPATCH_LAG) -> int:
     if item.scope == "weather":
         return weather_counts({key: _weather_conditions(window)[key]}, now)[key]
     if item.scope == "weather_centres":
-        return len(silent_weather_sources(now))
+        return len(silent_sources(now, watched_sources(sources_of(PRESENT_VERSION))))
     rows = listed(item, window)
     if item.customers_only:
         rows = rows.exclude(SILENT[item.scope](window.customers))

@@ -48,6 +48,7 @@ from pyracast.weather_centres.runs import (
     morning_run,
     weathernext_runs,
 )
+from pyracast.weather_centres.state import claim_try, record_hosted_arrival
 from tests.support.api import verified_admin
 from tests.support.centre_weather import keep
 from tests.support.delivery_health import dispatched
@@ -503,8 +504,6 @@ def _keep_hosted_row(run: Run, available_at: datetime) -> HostedRun:
         wind_speed_10m_mask=full_mask,
     )
     HostedRunAvailability.objects.create(run=hosted, available_at=available_at)
-    from pyracast.weather_centres.state import record_hosted_arrival
-
     record_hosted_arrival(model, run.starts_at, available_at)
     return hosted
 
@@ -553,8 +552,6 @@ def test_icon_and_hosted_sources_alarm_once_when_absent_and_clear_on_arrival(
     seen = observation(delivery_health(check_at, window=window), window)
     assert {s for s in seen.states if s.key == KEY} == {State(KEY, detail=source.name.lower())}
 
-    # Arrival clears the alarm: for hosted sources either a HostedRun from the morning round
-    # or a collector CentreRunState clears it.
     target = _evening_or_icon(TOMORROW)
     if source == Source.ICON:
         _keep_at_delay(target, timedelta(hours=5, minutes=45))
@@ -563,28 +560,60 @@ def test_icon_and_hosted_sources_alarm_once_when_absent_and_clear_on_arrival(
     assert KEY not in delivery_health(check_at + 10 * MINUTE).alarms
 
 
+def test_only_native_icon_starts_monitoring_and_teaches_the_arrival_time() -> None:
+    previous = icon_run(TOMORROW - DAY)
+    _keep_hosted_state(previous, timedelta(hours=3, minutes=15))
+    onset = icon_run(TOMORROW).starts_at + 5 * HOUR
+    assert silent_sources(AFTER_THE_LAST_LOOK) == []
+    native = _keep_at_delay(previous, 4 * HOUR)
+    (state,) = watched_source_states(onset - MINUTE, (Source.ICON,))
+    assert state.last_arrived_at == native.published_at
+    assert not state.silent
+    assert silent_sources(onset) == [Source.ICON]
+
+
+def test_gfs_silence_keeps_an_older_arrival_under_retry_in_the_sample() -> None:
+    target = gfs_evening_run(TOMORROW)
+    onset = target.starts_at + timedelta(hours=6, minutes=30)
+    _keep_hosted_state(gfs_evening_run(TOMORROW - DAY), timedelta(hours=6, minutes=30))
+    assert silent_sources(onset + HOUR - MINUTE) == []
+    assert silent_sources(onset + HOUR) == [Source.GFS]
+
+    older = gfs_evening_run(TOMORROW - 2 * DAY)
+    _keep_hosted_state(older, timedelta(hours=5, minutes=30))
+    assert claim_try(older, older.starts_at + 6 * HOUR) is not None
+    assert claim_try(target, onset - MINUTE) is not None
+    assert silent_sources(onset - MINUTE) == []
+    assert claim_try(target, onset) is not None
+    assert silent_sources(onset) == [Source.GFS]
+    assert delivery_health(onset).silent_weather_sources == (Source.GFS,)
+    (state,) = watched_source_states(onset, (Source.GFS,))
+    assert state.silent
+
+
 def test_hosted_00_utc_missing_past_pre_bid_deadline_alarms_independently_and_clears() -> None:
     for factory in (ifs_runs, aifs_runs):
-        _keep_hosted_state(factory(TOMORROW)[0], timedelta(hours=6))
-        _keep_hosted_state(factory(TOMORROW - DAY)[1], timedelta(hours=9))
+        _keep_hosted_state(factory(TOMORROW)[0], 6 * HOUR)
+        _keep_hosted_state(factory(TOMORROW - DAY)[1], timedelta(hours=8, minutes=25))
 
     pre_bid = datetime.combine(TOMORROW - DAY, time(9, 10), UTC)
-    assert delivery_health(pre_bid - MINUTE).alarms.get(KEY) is None
-    assert delivery_health(pre_bid).alarms[KEY] == 2
+    assert KEY not in delivery_health(pre_bid - MINUTE).alarms
     dispatched(pre_bid)
     window = Window(pre_bid, DISPATCH_LAG)
-    seen = observation(delivery_health(pre_bid, window=window), window)
+    report = delivery_health(pre_bid, window=window)
+    assert report.alarms[KEY] == 2
+    assert report.silent_weather_sources == (Source.IFS, Source.AIFS)
+
+    # The watchdog must describe the report even if IFS arrives before it records the faults.
+    _keep_hosted_state(ifs_runs(TOMORROW)[1], timedelta(hours=9, minutes=15))
+    seen = observation(report, window)
     assert {s for s in seen.states if s.key == KEY} == {
         State(KEY, detail="ifs"),
         State(KEY, detail="aifs"),
     }
-
-    # IFS 00 arrives via collector -> only AIFS stays silent.
-    _keep_hosted_state(ifs_runs(TOMORROW)[1], timedelta(hours=9, minutes=15))
-    assert delivery_health(pre_bid + 20 * MINUTE).alarms[KEY] == 1
-    # AIFS 00 arrives -> silence clears completely.
+    assert delivery_health(pre_bid + 6 * MINUTE).silent_weather_sources == (Source.AIFS,)
     _keep_hosted_state(aifs_runs(TOMORROW)[1], timedelta(hours=9, minutes=20))
-    assert KEY not in delivery_health(pre_bid + 25 * MINUTE).alarms
+    assert KEY not in delivery_health(pre_bid + 11 * MINUTE).alarms
 
 
 @pytest.mark.django_db(transaction=True)
@@ -751,3 +780,5 @@ def test_complete_hosted_icon_arrival_clears_icon_silence(
     )
     fetches._purchase(item, (TOMORROW - DAY, TOMORROW), join=False)
     assert KEY not in delivery_health(check_at + 2 * MINUTE).alarms
+    assert claim_try(target, check_at + 3 * MINUTE) is not None
+    assert KEY not in delivery_health(check_at + 3 * MINUTE).alarms

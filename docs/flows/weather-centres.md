@@ -57,7 +57,8 @@ Met Office, WeatherNext, plus live open-store IFS/AIFS (18/00 UTC) and GFS (18 U
   with the values in hand. A later renewal can pick up more history. Tomorrow uses what is already held.
 - To retire a source, keep its number, migration and rows. For ICON remove
   `Road.DWD` from `ROADS` (`src/pyracast/openmeteo/access.py`).
-- After its first arrival each source raises `weather_centre_silent` past the
-  second latest of its last 14 arrivals by an hour or past the 08:40 or 12:10 deadline, one alarm
-  per source, clearing on arrival. Console Settings lists each watched source's last usable run,
-  arrival and active hold or refusal evidence, and flags silent sources by name.
+- After first arrival, `weather_centre_silent` warns once per source at the decision deadline
+  or an hour beyond the second-longest delay among the last 14 arrivals per UTC cycle,
+  whichever comes first. IFS, AIFS and GFS use `first_seen_at` for timing and recovery.
+  Retries preserve it. Point availability alone cannot clear silence. DWD establishes ICON
+  monitoring and timing. Hosted ICON can clear silence. Settings shows holds and refusals.

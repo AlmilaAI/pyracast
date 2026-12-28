@@ -15,10 +15,8 @@ from pyracast.orchestration.delivery_health import (
     Told,
     Window,
     listed,
-    silent_weather_sources,
 )
 from pyracast.orchestration.standing_faults import STILL_NEWS, Event, Observation, State
-from pyracast.weather_centres.runs import Source
 
 # Faults of the machinery itself, which no check counts.
 QUEUE_FAULTS = ("missing_queues", "unconsumed_queues", "dead_letters")
@@ -48,7 +46,12 @@ def observation(report: HealthReport, window: Window) -> Observation:
     return Observation(
         states=[
             *_machinery(report),
-            *(state for item in counted if not item.event for state in _states(item, window)),
+            *(
+                state
+                for item in counted
+                if not item.event
+                for state in _states(item, window, report)
+            ),
         ],
         events=[
             Event(item.key, region_id, delivery_id)
@@ -98,11 +101,11 @@ def _seen(item: Check, window: Window) -> QuerySet[Any]:
     return rows
 
 
-def _states(item: Check, window: Window) -> Iterator[State]:
+def _states(item: Check, window: Window, report: HealthReport) -> Iterator[State]:
     """One for each plant where the operator is mailed of it, otherwise one for them all."""
     if item.scope == "weather_centres":
-        for source_id in sorted(silent_weather_sources(window.now)):
-            yield State(item.key, detail=Source(source_id).name.lower())
+        for source in report.silent_weather_sources:
+            yield State(item.key, detail=source.name.lower())
         return
     path = _REGION.get(item.scope)
     if item.told is Told.NOTHING or path is None or item.key == _OF_NO_PLANT:
