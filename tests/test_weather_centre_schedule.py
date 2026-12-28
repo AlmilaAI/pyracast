@@ -1530,3 +1530,143 @@ def test_store_objects_keeps_third_attempt_for_stalled_downloads() -> None:
         body = StoreObjects(client, limits).part("file.bin", 0, 16)
     assert calls == 3
     assert body == b"0123456789abcdef"
+
+
+def test_box_refused_point_never_starves_other_runs_and_new_point_still_cuts_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Coordinator point 1: a point inside the box area refused by cut_box (MISSING_LIGHT) must be
+    # offered to the stored box once, remembered across restarts so other due runs are dispatched
+    # at the next tick, while a newly approved point still gets its row from the box immediately.
+    now = datetime(2026, 12, 24, 2, 0, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    refused_point = (38.81, 29.94)
+    new_point = (39.50, 32.50)
+    open_point_feed(*refused_point, "Europe/Istanbul", now - ONE_DAY)
+    wn = weathernext_runs(DAY)[0]
+    other = ensemble_run(DAY)
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter([wn, other]))
+    monkeypatch.setattr(point_history, "HISTORY_DAYS", 0)
+
+    pub = wn.starts_at + timedelta(hours=6, minutes=40)
+    WeatherNextBox.objects.create(
+        starts_at=wn.starts_at,
+        published_at=pub,
+        first_seen_at=pub + MINUTE,
+        downloaded_bytes=16,
+        content=b"box",
+    )
+
+    def cut_refusing_first(_box: WeatherNextBox, pts: list[tuple[float, float]]) -> ReadRun | None:
+        good = [p for p in pts if p != refused_point]
+        if not good:
+            return None
+        return ReadRun(
+            published_at=pub,
+            first_seen_at=pub + MINUTE,
+            downloaded_bytes=16,
+            layout={
+                "points": [list(p) for p in good],
+                **({"refused_points": len(pts) - len(good)} if len(good) < len(pts) else {}),
+            },
+            content=packed(np.array([120.0, 220.0], dtype=np.float64), 16),
+        )
+
+    def fake_read(run: Run, _road: Road, pts: list[tuple[float, float]], **_kw: object) -> ReadRun:
+        if run.source == Source.WEATHERNEXT:
+            return ReadRun(
+                published_at=pub,
+                first_seen_at=pub + MINUTE,
+                downloaded_bytes=16,
+                layout={"points": [list(p) for p in pts]},
+                content=packed(np.array([100.0, 200.0], dtype=np.float64), 16),
+            )
+        return _answer(run, published_at=pub, seen_at=now)
+
+    monkeypatch.setattr(collection, "cut_box", cut_refusing_first)
+    monkeypatch.setattr(collection, "read_apart", fake_read)
+
+    # Tick 1: wn is tried against the box; refused_point is refused and paid is not open yet.
+    actor = MagicMock()
+    assert collection.dispatch_centre_run(actor, now=now) == 1
+    assert Run.of_job(actor.send.call_args.args[0]) == wn
+    deliver(wn)
+    close_old_connections()
+
+    # Tick 2 (1 min later, after restart): refused_point is remembered, so other run dispatches.
+    now += MINUTE
+    actor2 = MagicMock()
+    assert collection.dispatch_centre_run(actor2, now=now) == 1
+    assert Run.of_job(actor2.send.call_args.args[0]) == other
+    deliver(other)
+    assert CentreRun.objects.filter(source=other.source, starts_at=other.starts_at).exists()
+
+    # Approve a new point while wn is still waiting for paid_opens_at: it cuts from box at once.
+    # Also approve a second point that the box refuses via _cut_local_box: its refusal is saved
+    # without disturbing next_ask_at so wn is not locally due on the next tick.
+    refused_later = (40.20, 31.10)
+    now += MINUTE
+    open_point_feed(*new_point, "Europe/Istanbul", now)
+    open_point_feed(*refused_later, "Europe/Istanbul", now)
+    monkeypatch.setattr(
+        collection,
+        "cut_box",
+        lambda _b, pts: (
+            ReadRun(
+                published_at=pub,
+                first_seen_at=pub + MINUTE,
+                downloaded_bytes=16,
+                layout={
+                    "points": [list(p) for p in pts if p == new_point],
+                    "refused_points": len([p for p in pts if p != new_point]),
+                },
+                content=packed(np.array([120.0, 220.0], dtype=np.float64), 16),
+            )
+            if new_point in pts
+            else None
+        ),
+    )
+    actor3 = MagicMock()
+    assert collection.dispatch_centre_run(actor3, now=now) == 1
+    assert Run.of_job(actor3.send.call_args.args[0]) == wn
+    deliver(wn)
+    close_old_connections()
+    stored = [
+        pt
+        for layout in CentreRun.objects.filter(
+            source=wn.source, starts_at=wn.starts_at, day=wn.day, gap=""
+        ).values_list("layout", flat=True)
+        for pt in layout["points"]
+    ]
+    assert list(new_point) in stored
+    assert list(refused_point) not in stored
+    assert list(refused_later) not in stored
+    # Next tick: wn is no longer locally due (only refused points await paid_opens_at).
+    assert collection.next_run(now + MINUTE) is None
+
+    # Once paid_opens_at arrives, the paid road still fetches the box-refused points.
+    paid_opens = schedule.reserve_from(wn, schedule.habit_of(Source.WEATHERNEXT, ()))
+    now = paid_opens
+    assert collection.next_run(now) == wn
+    paid_asked: list[list[tuple[float, float]]] = []
+
+    def fake_paid(_run: Run, pts: list[tuple[float, float]], _meter: object) -> list[CentreRun]:
+        paid_asked.append(pts)
+        return [
+            CentreRun(
+                source=wn.source,
+                starts_at=wn.starts_at,
+                day=wn.day,
+                road=Road.PAID.value,
+                published_at=pub,
+                first_seen_at=pub + MINUTE,
+                downloaded_bytes=16,
+                layout={"points": [list(p) for p in pts]},
+                sha256="0" * 64,
+                content=packed(np.array([130.0, 230.0], dtype=np.float64), 16),
+            )
+        ]
+
+    monkeypatch.setattr(collection, "_from_the_paid_service", fake_paid)
+    deliver(wn)
+    assert paid_asked == [sorted([refused_point, refused_later])]

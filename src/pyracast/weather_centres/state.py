@@ -26,6 +26,7 @@ class RunState:
     dispatched_at: datetime | None
     last_asked_at: datetime | None
     last_error: str
+    box_refused: frozenset[WeatherPoint] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,8 +59,29 @@ def _parse_refusals(raw: object) -> dict[str, int]:
     }
 
 
+_BOX_REFUSAL_PREFIX = "box|"
+
+
 def refusal_key(day: date, point: WeatherPoint) -> str:
     return f"{day.isoformat()}|{point[0]},{point[1]}"
+
+
+def box_refusal_key(point: WeatherPoint) -> str:
+    return f"{_BOX_REFUSAL_PREFIX}{point[0]},{point[1]}"
+
+
+def _parse_box_refusals(raw: object) -> frozenset[WeatherPoint]:
+    points: set[WeatherPoint] = set()
+    for key, value in _as_dict(raw).items():
+        if (
+            isinstance(key, str)
+            and key.startswith(_BOX_REFUSAL_PREFIX)
+            and isinstance(value, int)
+            and value > 0
+        ):
+            lat, lon = key.removeprefix(_BOX_REFUSAL_PREFIX).split(",", 1)
+            points.add((float(lat), float(lon)))
+    return frozenset(points)
 
 
 def load_boxes_and_states(since: datetime) -> tuple[set[datetime], dict[Run, RunState]]:
@@ -70,11 +92,12 @@ def load_boxes_and_states(since: datetime) -> tuple[set[datetime], dict[Run, Run
         cursor.execute(
             """
             SELECT 0, NULL::smallint, starts_at, NULL::timestamptz, NULL::timestamptz,
-                   NULL::timestamptz, NULL::text
+                   NULL::timestamptz, NULL::text, NULL::jsonb
             FROM weather_centres_weathernextbox
             WHERE starts_at >= %s
             UNION ALL
-            SELECT 1, source, starts_at, next_ask_at, dispatched_at, last_asked_at, last_error
+            SELECT 1, source, starts_at, next_ask_at, dispatched_at, last_asked_at, last_error,
+                   point_refusals
             FROM weather_centres_centrerunstate
             WHERE starts_at >= %s
             """,
@@ -88,6 +111,7 @@ def load_boxes_and_states(since: datetime) -> tuple[set[datetime], dict[Run, Run
             dispatched,
             last_asked,
             last_error,
+            point_refusals,
         ) in cursor.fetchall():
             if kind == 0:
                 boxes.add(starts_at)
@@ -97,8 +121,25 @@ def load_boxes_and_states(since: datetime) -> tuple[set[datetime], dict[Run, Run
                     dispatched_at=dispatched,
                     last_asked_at=last_asked,
                     last_error=last_error or "",
+                    box_refused=_parse_box_refusals(point_refusals)
+                    if point_refusals
+                    else frozenset(),
                 )
     return boxes, states
+
+
+def save_box_refusals(run: Run, points: set[WeatherPoint]) -> None:
+    """Remembers points refused by the stored box without disturbing active network waits."""
+    payload = json.dumps({box_refusal_key(point): 1 for point in points})
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE weather_centres_centrerunstate
+            SET point_refusals = point_refusals || %s::jsonb
+            WHERE source = %s AND starts_at = %s
+            """,
+            [payload, int(run.source), run.starts_at],
+        )
 
 
 def save_road_wait(run: Run, road: Road, until: datetime) -> None:

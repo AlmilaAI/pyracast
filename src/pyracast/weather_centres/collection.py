@@ -15,7 +15,8 @@ from time import monotonic
 from typing import Protocol
 
 from django.db import IntegrityError, close_old_connections, connection, transaction
-from django.db.models import Q
+from django.db.models import Case, Q, TextField, When
+from django.db.models.fields.json import KeyTextTransform
 from django.utils import timezone
 from dramatiq import Actor
 from psycopg import sql
@@ -59,12 +60,11 @@ from .reading.light import RefusedLightError
 from .reading.paid_clouds import read_paid_clouds
 from .reading.weathernext import RunReplacedError, read_weathernext
 from .reading.weathernext_files import WRITTEN_LATE
-from .reads import habits_by_cycle, same_at_every_shared_point
+from .reads import CAME_IN_TIME, FOR_TODAY, habits_by_cycle, same_at_every_shared_point
 from .runs import (
     DAY,
     FIRST_WEATHERNEXT_DAY,
     HISTORY_DAYS,
-    LAST_LOOK_BEFORE_DAY,
     ROADS,
     Road,
     Run,
@@ -96,12 +96,14 @@ from .state import (
     DISPATCH_COOL,
     RENEWAL_REFUSAL_LIMIT,
     RunState,
+    box_refusal_key,
     claim_dispatch,
     claim_try,
     clear_dispatch,
     load_boxes_and_states,
     record_outcome,
     refusal_key,
+    save_box_refusals,
     save_road_wait,
 )
 from .values import digest
@@ -265,42 +267,31 @@ def _load_centre_runs(
     now: datetime, first: date
 ) -> tuple[dict[Run, bool], dict[Run, Coverage], dict[Run, Coverage]]:
     today_start = morning_of(now).date()
-    point_ids = [int(source) for source in POINT_SOURCES]
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT
-                source,
-                starts_at,
-                gap,
-                CASE WHEN source = ANY(%s::smallint[]) THEN layout->>'points' END,
-                CASE WHEN source = ANY(%s::smallint[]) THEN (layout->>'archive_gap')::boolean END,
-                published_at IS NOT NULL
-                    AND published_at <= (day::timestamp AT TIME ZONE 'UTC')
-                        - make_interval(secs => %s),
-                part,
-                day,
-                road
-            FROM weather_centres_centrerun
-            WHERE day >= %s
-              AND (
-                  NOT (
-                      source = %s
-                      AND starts_at > (day::timestamp AT TIME ZONE 'UTC') - INTERVAL '1 day'
-                  )
-                  OR day >= %s
-              )
-            """,
-            [
-                point_ids,
-                point_ids,
-                int(LAST_LOOK_BEFORE_DAY.total_seconds()),
-                first,
-                int(Source.WEATHERNEXT),
-                today_start,
-            ],
+    rows = (
+        CentreRun.objects.filter(~FOR_TODAY | Q(day__gte=today_start), day__gte=first)
+        .annotate(
+            in_time=CAME_IN_TIME,
+            raw_points=Case(
+                When(source__in=POINT_SOURCES, then=KeyTextTransform("points", "layout")),
+                output_field=TextField(),
+            ),
+            archive_gap=Case(
+                When(source__in=POINT_SOURCES, then=KeyTextTransform("archive_gap", "layout")),
+                output_field=TextField(),
+            ),
         )
-        rows = cursor.fetchall()
+        .values_list(
+            "source",
+            "starts_at",
+            "gap",
+            "raw_points",
+            "archive_gap",
+            "in_time",
+            "part",
+            "day",
+            "road",
+        )
+    )
     on_record: dict[Run, bool] = {}
     primary: dict[Run, Coverage] = {}
     earlier: dict[Run, Coverage] = {}
@@ -321,7 +312,7 @@ def _load_centre_runs(
         cover.last_part = max(cover.last_part, part)
         if gap:
             cover.gaps.update(pts)
-            cover.archive_gap |= bool(archive_gap) or raw_points is None
+            cover.archive_gap |= archive_gap == "true" or raw_points is None
         else:
             cover.points.update(pts)
             if road == Road.GOOGLE and run == bid_run(target):
@@ -352,11 +343,18 @@ def _has_local_box_work(
     active_points: set[WeatherPoint],
     point_rows: Mapping[Run, Coverage],
     boxes: Collection[datetime],
+    state: RunState | None,
+    now: datetime,
 ) -> bool:
     if run.source != Source.WEATHERNEXT or run.starts_at not in boxes:
         return False
     cover = point_rows.get(run, Coverage())
-    return not cover.archive_gap and bool(points_in_box(active_points) - cover.points - cover.gaps)
+    missing = active_points - cover.points - cover.gaps
+    refused = state.box_refused if state is not None else frozenset()
+    in_box = points_in_box(missing) - refused
+    if not in_box:
+        return False
+    return not (run == bid_run(run.day) and now < last_use(run) and (missing - in_box - refused))
 
 
 def _due_runs_with_mode(
@@ -415,7 +413,7 @@ def _due_runs_with_mode(
     for run in (*live, *history):
         if run.job in without or (past_only and not _past(run, now)):
             continue
-        local_box = _has_local_box_work(run, active_points, point_rows, boxes)
+        local_box = _has_local_box_work(run, active_points, point_rows, boxes, states.get(run), now)
         if _state_due(states.get(run), now, local_box=local_box) and _seconds_for(
             run, now, morning_held=morning_held
         ):
@@ -1130,31 +1128,35 @@ def _buy_clouds(
 
 def _extract_box_rows(
     run: Run, box: WeatherNextBox, points: Points, now: datetime, *, past: bool
-) -> tuple[list[CentreRun], Points, bool]:
-    """Cuts local WeatherNextBox rows; returns (rows, remaining_points, settled)."""
+) -> tuple[list[CentreRun], Points, bool, set[WeatherPoint]]:
+    """Cuts local WeatherNextBox rows; returns (rows, remaining_points, settled, refused_in_box)."""
     if past and box.published_at > datetime.combine(run.day, time(), UTC):
-        return [_gap(run, Gap.MISSING)], [], True
+        return [_gap(run, Gap.MISSING)], [], True, set()
     cut = cut_box(box, points)
     bid = run == bid_run(run.day)
     if past or (bid and now >= last_use(run)):
         cut_rows, _ = _point_rows(run, points, Road.GOOGLE, cut)
-        return cut_rows, [], True
+        return cut_rows, [], True, set()
+    kept = set(point_pairs(cut.layout["points"])) if cut else set()
+    refused_in_box = points_in_box(points) - kept
     if not cut:
-        return [], points, False
-    remaining = sorted(set(points) - set(point_pairs(cut.layout["points"])))
+        return [], points, False, refused_in_box
+    remaining = sorted(set(points) - kept)
     if not remaining or (bid and cut.layout.get("refused_points") == len(remaining)):
         cut_rows, _ = _point_rows(run, points, Road.GOOGLE, cut)
-        return cut_rows, [], True
+        return cut_rows, [], True, set()
     if not bid or cut.layout.get("refused_points"):
-        return [_row(run, Road.GOOGLE, cut)], remaining, False
-    return [], points, False
+        return [_row(run, Road.GOOGLE, cut)], remaining, False, refused_in_box
+    return [], points, False, refused_in_box
 
 
 def _cut_local_box(run: Run, box: WeatherNextBox, work: _PrimaryWork, now: datetime) -> bool:
     """Extracts locally cached WeatherNext points without disturbing active network waits."""
     started = monotonic()
     try:
-        rows, _, _ = _extract_box_rows(run, box, work.points, now, past=work.past)
+        rows, _, _, refused_in_box = _extract_box_rows(run, box, work.points, now, past=work.past)
+        if refused_in_box:
+            save_box_refusals(run, refused_in_box)
         return bool(rows) and _keep(run, rows, work.part, started, asked=len(work.points))
     finally:
         clear_dispatch(run)
@@ -1205,7 +1207,9 @@ def _read_weathernext(
                 )
     rows: list[CentreRun] = []
     if box is not None:
-        rows, points, settled = _extract_box_rows(run, box, points, now, past=past)
+        rows, points, settled, refused_in_box = _extract_box_rows(run, box, points, now, past=past)
+        for point in refused_in_box:
+            attempt.point_refusals[box_refusal_key(point)] = 1
         if settled:
             return rows, stored, (Road.GOOGLE,), None
     now = timezone.now()

@@ -99,7 +99,8 @@ class CentreRunState(models.Model):
     held_at = models.DateTimeField(null=True)
     # Road value -> ISO-8601 UTC timestamp until which 429/503 pauses that road for this run.
     road_waits = models.JSONField(default=dict)
-    # "YYYY-MM-DD|lat,lon" -> consecutive refusal count before recording a durable renewal gap.
+    # "YYYY-MM-DD|lat,lon" -> renewal refusal count before a durable gap;
+    # "box|lat,lon" -> point refused by the stored WeatherNextBox (offered once).
     point_refusals = models.JSONField(default=dict)
 
     class Meta:
