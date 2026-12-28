@@ -40,10 +40,10 @@ from .inputs import (
     prepare,
     undated_plant_facts,
 )
-from .kept_past import ZONE, Candidate, members_key, storage
+from .kept_past import ZONE, Candidate, kept_weather_for, members_key, storage
 from .models import KeptPast
 from .past_build import BUILD
-from .past_codec import DamagedPastError
+from .past_codec import DamagedPastError, KeptWeather
 from .past_inputs import PastInputs
 from .past_schedule import BETWEEN, DAY, ORDINARY, WITH_CENTRES, crossed_full_look
 
@@ -169,17 +169,19 @@ def prepare_plant(plant_id: int, now: datetime) -> bool:
     for candidate, prepared, members in _read(plant_id, now):
         make: Callable[[DayMembers], DayPast] | None = None
         last: date | None = None
+        weather: KeptWeather | None = None
         for variant in members:
             if not may_prepare_past(timezone.now()):
                 return False
             if _has_valid(candidate, variant):
                 continue
-            if make is None:
+            if make is None or weather is None:
                 day = candidate.source.day
                 record = prepared.record_for(day)
                 if record.base.record_days(record.world.days.index(day)) < MIN_METER_DAYS:
                     raise WithheldError("short_record")
                 last = last_reading(record, day, prepared.unlearnt_hours)
+                weather = kept_weather_for(prepared, day)
                 make = past_maker(
                     OPEN_BLEND_V7,
                     record,
@@ -190,7 +192,7 @@ def prepare_plant(plant_id: int, now: datetime) -> bool:
             past = make(variant)
             if past.latest.with_centres is None:
                 raise WithheldError("short_record")
-            candidate.keep(past, last)
+            candidate.keep(past, last, weather)
         if not judge:
             continue
         if not may_prepare_past(timezone.now()):

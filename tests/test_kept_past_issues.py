@@ -8,6 +8,7 @@ import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
 from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
 from psycopg import sql
@@ -337,7 +338,7 @@ def test_a_kept_past_that_cannot_answer_says_why(
         past_schedule.WITH_CENTRES,
         last_read=last,
     )
-    source.keep(past, last)
+    source.keep(past, last, kept_past.kept_weather_for(prepared_inputs, day))
 
     def reason() -> str:
         assert source.applied(prepared_inputs) is None
@@ -412,7 +413,6 @@ def test_judge_matches_full_calculation_with_a_partial_loss_ending_within_an_hou
         available_dc_mw=None,
     )
     with monkeypatch.context() as patch:
-        patch.setattr(incident_operations, "check_whole_days", lambda *_: None)
         patch.setattr(incident_operations, "_refuse_part_of_hour", lambda *_: None)
         patch.setattr(capacity_in_service, "is_whole_plant_hour", lambda *_: True)
         create_incidents(
@@ -879,4 +879,99 @@ def test_abandoned_full_calculation_is_not_counted_when_sibling_past_changes(
     assert len(summary) == 1
     assert summary[0][:2] == ("changed", 3)
     assert summary[0][2] >= 0
+    assert _figures(plant) == expected
+
+
+def test_kept_issue_never_reads_weather_history_arrays(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.method_forecasts import inputs
+
+    run_morning_schedule(plant, monkeypatch)
+    expected = _figures(plant)
+    target_ids = {
+        run["id"]
+        for row in MethodIssue.objects.filter(plant=plant)
+        for run in row.inputs["target_runs"].values()
+    }
+    history_ids = set(HostedRun.objects.values_list("pk", flat=True)) - target_ids
+    assert history_ids
+    _clear_issues()
+    kept_past.approve(plant.pk)
+
+    read_ids: list[int] = []
+    real_read = inputs.SharedWork.read_weather_rows
+
+    def record_reads(self: inputs.SharedWork, chosen_ids: object) -> list[object]:
+        ids = list(chosen_ids)  # type: ignore[call-overload]
+        read_ids.extend(ids)
+        return real_read(self, ids)  # type: ignore[return-value]
+
+    monkeypatch.setattr(inputs.SharedWork, "read_weather_rows", record_reads)
+    with CaptureQueriesContext(connection) as queries:
+        run_morning_schedule(plant, monkeypatch)
+
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "kept", AFTER: "kept"}
+    assert _figures(plant) == expected
+    assert read_ids
+    assert set(read_ids) <= target_ids
+    assert not (set(read_ids) & history_ids)
+    array_queries = [
+        q["sql"]
+        for q in queries
+        if "hosted_weather_hostedrun" in q["sql"]
+        and any(col in q["sql"] for col in ('"ghi"', '"dni"', '"dhi"'))
+        and "pg_column_size" not in q["sql"]
+    ]
+    assert array_queries
+    for sql_text in array_queries:
+        for hist_id in history_ids:
+            assert f"({hist_id}," not in sql_text
+            assert f" {hist_id})" not in sql_text
+
+    # A renewal also reads target weather arrays only.
+    read_ids.clear()
+    renewal = REFERENCE + 3 * HOUR
+    late = keep(SITE, morning_run(TOMORROW), share=lambda _: 0.2)
+    CentreRun.objects.filter(pk__in=[row.pk for row in late]).update(
+        published_at=renewal - 10 * MINUTE, read_at=renewal - 10 * MINUTE
+    )
+    assert _run_renewal(plant, monkeypatch, renewal).status == "succeeded"
+    assert set(read_ids) <= target_ids
+    assert not (set(read_ids) & history_ids)
+
+
+def test_unserved_damaged_or_older_kept_past_prepares_group_in_full(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.method_forecasts import past_codec
+
+    run_morning_schedule(plant, monkeypatch)
+    expected = _figures(plant)
+    kept_past.approve(plant.pk)
+
+    # One day of three missing (AFTER in the (TOMORROW, AFTER) group) prepares the group in full.
+    _clear_issues()
+    KeptPast.objects.filter(target_date=AFTER).delete()
+    run_morning_schedule(plant, monkeypatch)
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "kept", AFTER: "missing"}
+    assert _figures(plant) == expected
+    assert KeptPast.objects.filter(target_date=AFTER, prepared_at__isnull=False).exists()
+
+    # Damaged kept past falls back cleanly.
+    _clear_issues()
+    KeptPast.objects.filter(target_date=TOMORROW).update(body=b"corrupt")
+    run_morning_schedule(plant, monkeypatch)
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "damaged", AFTER: "kept"}
+    assert _figures(plant) == expected
+
+    # Older kept past encoding bare DayPast without KeptWeather is rejected and recomputed.
+    _clear_issues()
+    row = KeptPast.objects.filter(target_date=TODAY, prepared_at__isnull=False).earliest("pk")
+    key = kept_past._key(row, plant.region.tenant_id)
+    stored = past_codec.decode(bytes(row.body), key)
+    older_body = past_codec.encode(stored.past, key)  # type: ignore[arg-type]
+    KeptPast.objects.filter(pk=row.pk).update(body=older_body)
+    run_morning_schedule(plant, monkeypatch)
+    assert _past_sources(plant) == {TODAY: "damaged", TOMORROW: "kept", AFTER: "kept"}
     assert _figures(plant) == expected

@@ -7,7 +7,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import date, datetime, timedelta
 from hashlib import sha256
-from typing import Any, cast
+from typing import Any, cast, overload
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -37,9 +37,17 @@ from . import issue, past_codec
 from .assemble import history_digest, meter_digest
 from .calculation import Calculation
 from .gate import horizons
-from .inputs import DayCalculations, Prepared, WeatherSite
+from .inputs import (
+    DayCalculations,
+    Prepared,
+    PreparedCall,
+    PreparedEvidence,
+    WeatherSite,
+    load_weather_history,
+)
 from .models import KeptPast
 from .past_build import BUILD
+from .past_codec import KeptWeather, StoredPast
 from .past_inputs import Fingerprint, PastInputs
 
 logger = logging.getLogger(__name__)
@@ -90,21 +98,43 @@ def _key(row: KeptPast, tenant: int) -> bytes:
     ).digest()
 
 
-def _selection(prepared: Prepared, day: date) -> bytes:
+def kept_weather_for(prepared: Prepared, day: date) -> KeptWeather:
+    selection = prepared.weather_selection
+    if selection is None:
+        raise ValueError("Prepared weather selection is required to keep a past.")
+    zone = prepared.plant.timezone
+    full_key = selection.digest(zone)
+    full_sha = cast(str, prepared.manifest["history_sha256"])
+    digests: list[tuple[str, str]] = [(full_key, full_sha)]
+    last = day - timedelta(days=METER_LAG_DAYS)
+    learnt_key = selection.digest(zone, up_to=last)
+    if learnt_key != full_key:
+        learnt_sha = history_digest(
+            tuple(run for run in prepared.inputs.history if run.day <= last)
+        )
+        digests.append((learnt_key, learnt_sha))
+    return KeptWeather(selection.first_history_day, tuple(digests))
+
+
+def _selection(prepared: PreparedCall, day: date) -> bytes:
     # A replay can be pinned to a subset of the rows now visible. Compare the actual
     # selection as well, including the hours read but excluded from learning.
-    data = prepared.inputs
     plant, inverter_ac = prepared.plant_for(day)
     panel_dc = prepared.panel_dc_for(day)
     last = day - timedelta(days=METER_LAG_DAYS)
-    _, end = local_day_bounds(last, data.plant.timezone)
-    history = data.history
-    weather = prepared.manifest["history_sha256"]
-    if history and history[-1].day > last:
-        weather = history_digest(tuple(run for run in history if run.day <= last))
+    _, end = local_day_bounds(last, plant.timezone)
+    if prepared.weather_selection is not None:
+        weather: object = prepared.weather_selection.digest(plant.timezone, up_to=last)
+    elif isinstance(prepared, Prepared):
+        history = prepared.inputs.history
+        weather = prepared.manifest["history_sha256"]
+        if history and history[-1].day > last:
+            weather = history_digest(tuple(run for run in history if run.day <= last))
+    else:
+        raise TypeError("Weather selection is required.")
     meter = prepared.manifest["meter_sha256"]
-    if data.meter and data.meter[-1].start >= end:
-        meter = meter_digest(tuple(hour for hour in data.meter if hour.start < end))
+    if prepared.meter and prepared.meter[-1].start >= end:
+        meter = meter_digest(tuple(hour for hour in prepared.meter if hour.start < end))
     evidence = (
         plant.site,
         plant.timezone,
@@ -280,7 +310,7 @@ def approve(plant: int) -> None:
                     break
 
 
-def restore(row: KeptPast, tenant: int) -> DayPast:
+def restore(row: KeptPast, tenant: int) -> StoredPast:
     return past_codec.decode(bytes(row.body), _key(row, tenant))
 
 
@@ -293,9 +323,10 @@ class Candidate:
     reason: str = "missing"
     ready: datetime | None = None
     used: KeptPast | None = None
+    history_sha256: str | None = None
 
     @classmethod
-    def of(cls, source: PastInputs, prepared: Prepared) -> Candidate:
+    def of(cls, source: PastInputs, prepared: PreparedCall) -> Candidate:
         with storage():
             selection = _selection(prepared, source.day)
             tenant = source.site.facts.plant.region.tenant_id
@@ -313,7 +344,7 @@ class Candidate:
             target_date=self.source.day,
         )
 
-    def keep(self, past: DayPast, last: date | None) -> None:
+    def keep(self, past: DayPast, last: date | None, weather: KeptWeather) -> None:
         row = KeptPast(
             plant_id=self.plant,
             target_date=past.day,
@@ -324,7 +355,7 @@ class Candidate:
             inputs=self.fingerprint.past,
             selection=self.selection,
         )
-        row.body = past_codec.encode(past, _key(row, self.tenant))
+        row.body = past_codec.encode(StoredPast(past, weather), _key(row, self.tenant))
         with storage():
             KeptPast.objects.bulk_create(
                 [row],
@@ -333,7 +364,7 @@ class Candidate:
                 update_fields=["prepared_at", "last_read", "build", "inputs", "selection", "body"],
             )
 
-    def applied(self, prepared: Prepared) -> tuple[Calculation, DayForecast] | None:
+    def applied(self, prepared: PreparedCall) -> tuple[Calculation, DayForecast] | None:
         with storage():
             choices = self.rows().filter(prepared_at__isnull=False)
             # The preparation begins with the weather models that a day normally has.
@@ -360,19 +391,31 @@ class Candidate:
             return "build"
         return "inputs" if inputs != self.fingerprint.past else "selection"
 
-    def _apply(self, row: KeptPast, prepared: Prepared) -> tuple[Calculation, DayForecast]:
-        past = restore(row, self.tenant)
+    def _apply(self, row: KeptPast, prepared: PreparedCall) -> tuple[Calculation, DayForecast]:
+        stored = restore(row, self.tenant)
+        past, kept_weather = stored.past, stored.weather
         day = self.source.day
         first = issue.SERVED[0]
         if past.day != day or past.fit != first.fit_on(day) or past.record_days < MIN_METER_DAYS:
             raise WithheldError("full_record_required")
-        data = prepared.inputs
-        after = horizons(data.slot_at, data.plant.timezone)[1]
+        if prepared.weather_selection is None:
+            raise WithheldError("weather_evidence")
+        selection_digest = prepared.weather_selection.digest(prepared.plant.timezone)
+        history_sha = kept_weather.history_sha256(selection_digest, prepared.first_weather_day)
+        if history_sha is None:
+            raise WithheldError("weather_evidence")
+        if (
+            isinstance(prepared, Prepared)
+            and "history_sha256" in prepared.manifest
+            and prepared.manifest["history_sha256"] != history_sha
+        ):
+            raise WithheldError("weather_evidence")
+        after = horizons(prepared.slot_at, prepared.plant.timezone)[1]
         old = at_age(row.last_read, issue.last_readable(prepared, day))
         dates = set(past.starts.astype("datetime64[D]").astype(object))
         weather = DayAtIssue(
-            data.slot_at,
-            tuple(r for r in data.runs if r.day == day),
+            prepared.slot_at,
+            tuple(r for r in prepared.runs if r.day == day),
             prepared.centre_on(day, first.version, dates),
             old,
             day != after,
@@ -387,6 +430,7 @@ class Candidate:
         self.reason = "ready"
         self.ready = row.prepared_at
         self.used = row
+        self.history_sha256 = history_sha
         return replace(first, old_readings=old), result
 
     def current(self) -> bool:
@@ -418,12 +462,24 @@ class Trial:
     candidates: dict[date, Candidate] = field(default_factory=dict)
     full_reason: str | None = None
 
-    def begin(self, site: WeatherSite, prepared: Prepared, cutoff: datetime) -> Prepared:
+    @overload
+    def begin(self, site: WeatherSite, prepared: Prepared, cutoff: datetime) -> Prepared: ...
+
+    @overload
+    def begin(
+        self, site: WeatherSite, prepared: PreparedEvidence, cutoff: datetime
+    ) -> PreparedCall: ...
+
+    def begin(self, site: WeatherSite, prepared: PreparedCall, cutoff: datetime) -> PreparedCall:
         self.candidates.clear()
         if not enabled() or issue.SERVED[0].version != OPEN_BLEND_V7:
-            return prepared
+            return (
+                load_weather_history(prepared)
+                if isinstance(prepared, PreparedEvidence)
+                else prepared
+            )
         work = DayCalculations()
-        group = {}
+        group: dict[date, Candidate] = {}
         try:
             known = datetime.fromisoformat(cast(str, prepared.manifest["as_of"]))
             if self.full_reason is not None:
@@ -432,7 +488,7 @@ class Trial:
                 with storage():
                     state = _approval_state()
             use = state == "ready"
-            for day in prepared.inputs.target_days:
+            for day in prepared.target_days:
                 source = PastInputs(site, day, known, cutoff)
                 candidate = Candidate.of(source, prepared)
                 group[day] = candidate
@@ -447,24 +503,52 @@ class Trial:
             self.candidates = group
         except Exception as error:
             reason = _reason(error)
+            full = (
+                load_weather_history(prepared)
+                if isinstance(prepared, PreparedEvidence)
+                else prepared
+            )
             return replace(
-                prepared,
+                full,
                 days=DayCalculations(
-                    source={day: reason for day in prepared.inputs.target_days},
+                    source={day: reason for day in prepared.target_days},
                     keep=False,
                 ),
             )
+        if isinstance(prepared, PreparedEvidence):
+            digests = {
+                group[day].history_sha256 for day in prepared.target_days if day in work.applied
+            }
+            if (
+                len(work.applied) == len(prepared.target_days)
+                and len(digests) == 1
+                and (history_sha := next(iter(digests))) is not None
+            ):
+                return replace(
+                    prepared,
+                    manifest={**prepared.manifest, "history_sha256": history_sha},
+                    days=work,
+                )
+            full = load_weather_history(prepared)
+            actual_sha = full.manifest["history_sha256"]
+            for day in list(work.applied):
+                if group[day].history_sha256 != actual_sha:
+                    del work.applied[day]
+                    group[day].used = None
+                    group[day].ready = None
+                    work.source[day] = "weather_evidence"
+            return replace(full, days=work)
         return replace(prepared, days=work)
 
-    def finish(self, prepared: Prepared) -> None:
+    def finish(self, prepared: PreparedCall) -> None:
         work = prepared.days
-        if not work or not self.candidates:
+        if not isinstance(prepared, Prepared) or not work or not self.candidates:
             return
         for day, past in work.made.items():
             candidate = self.candidates[day]
             with suppress(Exception):
                 last = last_reading(prepared.record_for(day), day, prepared.unlearnt_hours)
-                candidate.keep(past, last)
+                candidate.keep(past, last, kept_weather_for(prepared, day))
 
     def verify(self) -> None:
         valid = True

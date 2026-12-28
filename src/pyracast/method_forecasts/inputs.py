@@ -3,7 +3,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from functools import cached_property
-from typing import Any, Literal, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
 from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
@@ -85,12 +85,14 @@ from .assemble import (
     HistoryCoverageRefusal,
     HistoryThresholds,
     StoredWeather,
-    assemble_with_weather,
-    chosen_weather_ids,
+    WeatherSelection,
     facts_digest,
     history_digest,
     layout_digest,
+    materialize_history,
+    materialize_targets,
     meter_digest,
+    select_weather,
 )
 from .assemble import (
     history_refusal as assemble_history_refusal,
@@ -135,29 +137,46 @@ class DayCalculations:
     keep: bool = True
 
 
-@dataclass(frozen=True)
-class Prepared:
-    inputs: MethodInput
+class _Prepared:
+    """Shared read-only access for both full preparation and weather-evidence-only preparation."""
+
     manifest: dict[str, object]
     target_runs: dict[str, dict[str, dict[str, object]]]
     elevations: dict[str, dict[str, float]]
     dropped_meter: int
-    meter_sources: tuple[Measurement, ...] = ()
-    capacity_periods: tuple[CapacityPeriod, ...] = ()
-    # The weather centres' runs that an issue recorded; else those that had come are read.
-    centre_runs: RecordedRuns | None = None
-    recorded: Calculation | None = None
-    # Whose readings came but teach the forecast nothing: those of an outage or a proven stop.
-    unlearnt_hours: frozenset[datetime] = frozenset()
-    arrivals: dict[str, datetime] = field(default_factory=dict)
-    missing_points: set[date] = field(default_factory=set, compare=False)
-    _sources: dict[tuple[date, Source], SourceReading] = field(
-        default_factory=dict, compare=False, repr=False
-    )
-    _shared: SharedWork | None = field(default=None, compare=False, repr=False)
-    _records: dict[date | None, BaseRecord] = field(default_factory=dict, compare=False, repr=False)
+    meter_sources: tuple[Measurement, ...]
+    capacity_periods: tuple[CapacityPeriod, ...]
+    centre_runs: RecordedRuns | None
+    recorded: Calculation | None
+    unlearnt_hours: frozenset[datetime]
+    arrivals: dict[str, datetime]
+    missing_points: set[date]
+    _sources: dict[tuple[date, Source], SourceReading]
+    _shared: SharedWork | None
+    days: DayCalculations | None
+    weather_selection: WeatherSelection | None
+    history_start: date | None
 
-    days: DayCalculations | None = field(default=None, compare=False, repr=False)
+    if TYPE_CHECKING:
+
+        @property
+        def plant(self) -> PlantFacts: ...
+
+        @property
+        def slot_at(self) -> datetime: ...
+
+        @property
+        def target_days(self) -> tuple[date, ...]: ...
+
+        @property
+        def runs(self) -> tuple[MemberRun, ...]: ...
+
+        @property
+        def meter(self) -> tuple[MeterHour, ...]: ...
+
+    @property
+    def first_weather_day(self) -> date | None:
+        return None if self.weather_selection is None else self.weather_selection.first_history_day
 
     def calculation(self, version: str) -> Calculation:
         """As the issue recorded it; of another version, the correction of the day."""
@@ -202,21 +221,19 @@ class Prepared:
 
     def _source(self, source: Source, day: date) -> SourceReading:
         if (day, source) not in self._sources:
-            first = min((run.day for run in self.inputs.history), default=day)
+            first = self.first_weather_day or day
             known_at = datetime.fromisoformat(cast(str, self.manifest["as_of"]))
-            slot = self.inputs.slot_at
-            today = slot_day(
-                known_at if is_refresh_slot(slot) else slot, self.inputs.plant.timezone
-            )
+            slot = self.slot_at
+            today = slot_day(known_at if is_refresh_slot(slot) else slot, self.plant.timezone)
             reading = read_source(
                 source,
-                self.inputs.plant.site,
+                self.plant.site,
                 first,
                 day,
                 known_at=known_at,
                 recorded=self.centre_runs,
                 missing=self.missing_points,
-                include_bid=not is_morning(self.inputs.slot_at) or day == today,
+                include_bid=not is_morning(self.slot_at) or day == today,
                 include_today=day == today,
             )
             # The values of the runs that two days share are a hundred megabytes.
@@ -227,7 +244,7 @@ class Prepared:
 
     @property
     def inverter_ac(self) -> tuple[InverterAcInService, ...]:
-        facts = self.inputs.plant.facts_by_date
+        facts = self.plant.facts_by_date
         first_days = [row.first_day for row in facts]
         entries: list[InverterAcInService] = []
         for period in self.capacity_periods:
@@ -254,10 +271,10 @@ class Prepared:
     @cached_property
     def losses(self) -> LossesOnDays:
         return LossesOnDays(
-            self.inputs.plant,
-            self.inputs.target_days,
-            CapacityTimeline(self.inputs.plant.timezone, self.capacity_periods),
-            self.inputs.slot_at,
+            self.plant,
+            self.target_days,
+            CapacityTimeline(self.plant.timezone, self.capacity_periods),
+            self.slot_at,
         )
 
     def _whole_from(self, day: date) -> date | None:
@@ -268,12 +285,113 @@ class Prepared:
         """The plant's past as it was, losses included, and the whole plant on the day."""
         whole_from = self._whole_from(day)
         if whole_from is None:
-            return self.inputs.plant, self.inverter_ac
+            return self.plant, self.inverter_ac
         return self.losses.plant_whole_from(whole_from), self._inverter_ac_until(whole_from)
 
     def panel_dc_for(self, day: date) -> tuple[PanelDcInService, ...]:
         whole_from = self._whole_from(day)
         return self.panel_dc if whole_from is None else self._panel_dc_until(whole_from)
+
+    def _is_read_from(self, first: date, day: date) -> bool:
+        """Whether the forecast of `day` learns from a reading of `first` or a later day."""
+        zone = self.plant.timezone
+        start, _ = local_day_bounds(first, zone)
+        end, _ = local_day_bounds(day - timedelta(days=METER_LAG_DAYS - 1), zone)
+        return any(start <= hour.start < end for hour in self.meter)
+
+    def _inverter_ac_until(self, day: date) -> tuple[InverterAcInService, ...]:
+        start, _ = local_day_bounds(day, self.plant.timezone)
+        before = (entry for entry in self.inverter_ac if entry.starts_at < start)
+        return (*before, InverterAcInService(start, None))
+
+    def _panel_dc_until(self, day: date) -> tuple[PanelDcInService, ...]:
+        start, _ = local_day_bounds(day, self.plant.timezone)
+        before = (entry for entry in self.panel_dc if entry.starts_at < start)
+        return (*before, PanelDcInService(start, None))
+
+
+@dataclass(frozen=True)
+class PreparedEvidence(_Prepared):
+    """Target runs and weather history evidence without unpacked weather history arrays."""
+
+    plant: PlantFacts
+    slot_at: datetime
+    target_days: tuple[date, ...]
+    runs: tuple[MemberRun, ...]
+    meter: tuple[MeterHour, ...]
+    weather_selection: WeatherSelection
+    history_start: date
+    manifest: dict[str, object]
+    target_runs: dict[str, dict[str, dict[str, object]]]
+    elevations: dict[str, dict[str, float]]
+    dropped_meter: int
+    meter_sources: tuple[Measurement, ...] = ()
+    capacity_periods: tuple[CapacityPeriod, ...] = ()
+    # The weather centres' runs that an issue recorded; else those that had come are read.
+    centre_runs: RecordedRuns | None = None
+    recorded: Calculation | None = None
+    # Whose readings came but teach the forecast nothing: those of an outage or a proven stop.
+    unlearnt_hours: frozenset[datetime] = frozenset()
+    arrivals: dict[str, datetime] = field(default_factory=dict)
+    missing_points: set[date] = field(default_factory=set, compare=False)
+    _sources: dict[tuple[date, Source], SourceReading] = field(
+        default_factory=dict, compare=False, repr=False
+    )
+    _shared: SharedWork | None = field(default=None, compare=False, repr=False)
+    days: DayCalculations | None = field(default=None, compare=False, repr=False)
+
+
+@dataclass(frozen=True)
+class Prepared(_Prepared):
+    inputs: MethodInput
+    manifest: dict[str, object]
+    target_runs: dict[str, dict[str, dict[str, object]]]
+    elevations: dict[str, dict[str, float]]
+    dropped_meter: int
+    meter_sources: tuple[Measurement, ...] = ()
+    capacity_periods: tuple[CapacityPeriod, ...] = ()
+    # The weather centres' runs that an issue recorded; else those that had come are read.
+    centre_runs: RecordedRuns | None = None
+    recorded: Calculation | None = None
+    # Whose readings came but teach the forecast nothing: those of an outage or a proven stop.
+    unlearnt_hours: frozenset[datetime] = frozenset()
+    arrivals: dict[str, datetime] = field(default_factory=dict)
+    missing_points: set[date] = field(default_factory=set, compare=False)
+    _sources: dict[tuple[date, Source], SourceReading] = field(
+        default_factory=dict, compare=False, repr=False
+    )
+    _shared: SharedWork | None = field(default=None, compare=False, repr=False)
+    _records: dict[date | None, BaseRecord] = field(default_factory=dict, compare=False, repr=False)
+
+    days: DayCalculations | None = field(default=None, compare=False, repr=False)
+    weather_selection: WeatherSelection | None = field(default=None, compare=False, repr=False)
+    history_start: date | None = field(default=None, compare=False, repr=False)
+
+    @property
+    def plant(self) -> PlantFacts:
+        return self.inputs.plant
+
+    @property
+    def slot_at(self) -> datetime:
+        return self.inputs.slot_at
+
+    @property
+    def target_days(self) -> tuple[date, ...]:
+        return self.inputs.target_days
+
+    @property
+    def runs(self) -> tuple[MemberRun, ...]:
+        return self.inputs.runs
+
+    @property
+    def meter(self) -> tuple[MeterHour, ...]:
+        return self.inputs.meter
+
+    @property
+    def first_weather_day(self) -> date | None:
+        if self.weather_selection is not None:
+            return self.weather_selection.first_history_day
+        return min((run.day for run in self.inputs.history), default=None)
 
     def record_for(self, day: date) -> BaseRecord:
         whole_from = self._whole_from(day)
@@ -287,22 +405,8 @@ class Prepared:
             )
         return self._records[whole_from]
 
-    def _is_read_from(self, first: date, day: date) -> bool:
-        """Whether the forecast of `day` learns from a reading of `first` or a later day."""
-        zone = self.inputs.plant.timezone
-        start, _ = local_day_bounds(first, zone)
-        end, _ = local_day_bounds(day - timedelta(days=METER_LAG_DAYS - 1), zone)
-        return any(start <= hour.start < end for hour in self.inputs.meter)
 
-    def _inverter_ac_until(self, day: date) -> tuple[InverterAcInService, ...]:
-        start, _ = local_day_bounds(day, self.inputs.plant.timezone)
-        before = (entry for entry in self.inverter_ac if entry.starts_at < start)
-        return (*before, InverterAcInService(start, None))
-
-    def _panel_dc_until(self, day: date) -> tuple[PanelDcInService, ...]:
-        start, _ = local_day_bounds(day, self.inputs.plant.timezone)
-        before = (entry for entry in self.panel_dc if entry.starts_at < start)
-        return (*before, PanelDcInService(start, None))
+type PreparedCall = Prepared | PreparedEvidence
 
 
 def site_changes(region_id: int | OuterRef) -> QuerySet[RegionLocationChangeRequest]:
@@ -784,9 +888,10 @@ def _target_runs(
 
 
 def _manifest(
-    inputs: MethodInput,
+    plant: PlantFacts,
     service: _PlantInService,
     readings: _MeterHistory,
+    meter: tuple[MeterHour, ...],
     snapshot: Sequence[RunSummary],
     revision_ids: list[int],
     as_of: datetime,
@@ -794,7 +899,6 @@ def _manifest(
     target_days: tuple[date, ...] | None,
     meter_known_by: datetime | None,
 ) -> dict[str, object]:
-    plant = inputs.plant
     location: Site = plant.site
     manifest: dict[str, object] = {
         "as_of": as_of.isoformat(),
@@ -803,12 +907,11 @@ def _manifest(
             "longitude": location.longitude,
             "timezone": plant.timezone,
         },
-        "history_sha256": history_digest(inputs.history),
         "weather_ids": [row.id for row in snapshot],
-        "meter_sha256": meter_digest(inputs.meter),
+        "meter_sha256": meter_digest(meter),
         **readings.pins,
         "incident_revision_ids": revision_ids,
-        "facts_sha256": facts_digest(inputs.plant.facts_by_date),
+        "facts_sha256": facts_digest(plant.facts_by_date),
         "layout_sha256": layout_digest(canonical_layout_rows(service.rows)),
         "provider_outcomes": errors,
     }
@@ -821,7 +924,7 @@ def _manifest(
     return manifest
 
 
-def prepare(
+def prepare_evidence(
     site: WeatherSite,
     as_of: datetime,
     errors: dict[str, str],
@@ -843,9 +946,8 @@ def prepare(
     centre_runs: RecordedRuns | None = None,
     recorded: Calculation | None = None,
     shared: SharedWork | None = None,
-) -> Prepared:
-    """Capacity rows that begin after `capacity_until`, by default the last target day, are not
-    read: they cannot change a figure and one of them may not be computable."""
+) -> PreparedEvidence:
+    """Choose target and history runs by one path, loading only the target runs' weather arrays."""
     if measurement_selection_policy not in MEASUREMENT_POLICIES:
         raise ValueError("Unknown measurement selection policy")
     work = shared or SharedWork()
@@ -883,18 +985,22 @@ def prepare(
         recorded_left_out=recorded_left_out,
         stops_known_at=stops_known_at,
     )
-    meter = tuple(MeterHour(row.starts_at, row.energy_mwh) for row in readings.learnt)
-    snapshot = work.visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
-    chosen_ids = chosen_weather_ids(plant, slot, first, days, snapshot)
-    weather = work.read_weather_rows(chosen_ids)
-    inputs, chosen = assemble_with_weather(
-        plant, slot, first, weather, meter, as_of=as_of, target_days=target_days
+    meter = tuple(
+        sorted(
+            (MeterHour(row.starts_at, row.energy_mwh) for row in readings.learnt),
+            key=lambda hour: hour.start,
+        )
     )
-    target = _target_runs(days, chosen)
+    snapshot = work.visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
+    selection = select_weather(plant, slot, first, snapshot, as_of=as_of, target_days=target_days)
+    target_weather = {row.id: row for row in work.read_weather_rows(selection.target_ids)}
+    chosen = materialize_targets(selection.targets, target_weather, plant.timezone)
+    target = _target_runs(selection.days, chosen)
     manifest = _manifest(
-        inputs,
+        plant,
         service,
         readings,
+        meter,
         snapshot,
         revision_ids,
         as_of,
@@ -902,8 +1008,14 @@ def prepare(
         target_days,
         meter_known_by,
     )
-    return Prepared(
-        inputs,
+    return PreparedEvidence(
+        plant,
+        slot,
+        selection.days,
+        tuple(run for run, _ in chosen),
+        meter,
+        selection,
+        first,
         manifest,
         target.runs,
         target.elevations,
@@ -916,6 +1028,95 @@ def prepare(
         target.arrivals,
         _shared=shared,
     )
+
+
+def load_weather_history(evidence: PreparedEvidence) -> Prepared:
+    """Load the history weather arrays selected in `evidence` and assemble full `MethodInput`."""
+    work = evidence._shared or SharedWork()
+    history_weather = {
+        row.id: row for row in work.read_weather_rows(evidence.weather_selection.history_ids)
+    }
+    history = materialize_history(
+        evidence.weather_selection.history, history_weather, evidence.plant.timezone
+    )
+    inputs = MethodInput(
+        evidence.plant,
+        evidence.slot_at,
+        evidence.target_days,
+        evidence.runs,
+        history,
+        evidence.meter,
+    )
+    manifest = {**evidence.manifest, "history_sha256": history_digest(history)}
+    return Prepared(
+        inputs,
+        manifest,
+        evidence.target_runs,
+        evidence.elevations,
+        evidence.dropped_meter,
+        evidence.meter_sources,
+        evidence.capacity_periods,
+        evidence.centre_runs,
+        evidence.recorded,
+        evidence.unlearnt_hours,
+        evidence.arrivals,
+        evidence.missing_points,
+        evidence._sources,
+        evidence._shared,
+        days=evidence.days,
+        weather_selection=evidence.weather_selection,
+        history_start=evidence.history_start,
+    )
+
+
+def prepare(
+    site: WeatherSite,
+    as_of: datetime,
+    errors: dict[str, str],
+    *,
+    snapshot_ids: list[int] | None = None,
+    meter_evidence_id_cutoff: int | None = None,
+    meter_withdrawal_ids: list[int] | None = None,
+    weather_ids: list[int] | None = None,
+    target_days: tuple[date, ...] | None = None,
+    meter_known_by: datetime | None = None,
+    meter_policy: MeterHourPolicy = MeterHourPolicy.COMPLETE_HOURS,
+    incident_revision_ids: list[int] | None = None,
+    meter_incident_revision_ids: list[int] | None = None,
+    measurement_selection_policy: str = MEASUREMENT_POLICY,
+    max_meter_end: datetime | None = None,
+    recorded_left_out: LeftOut | None = None,
+    stops_known_at: datetime | None = None,
+    capacity_until: date | None = None,
+    centre_runs: RecordedRuns | None = None,
+    recorded: Calculation | None = None,
+    shared: SharedWork | None = None,
+) -> Prepared:
+    """Capacity rows that begin after `capacity_until`, by default the last target day, are not
+    read: they cannot change a figure and one of them may not be computable."""
+    evidence = prepare_evidence(
+        site,
+        as_of,
+        errors,
+        snapshot_ids=snapshot_ids,
+        meter_evidence_id_cutoff=meter_evidence_id_cutoff,
+        meter_withdrawal_ids=meter_withdrawal_ids,
+        weather_ids=weather_ids,
+        target_days=target_days,
+        meter_known_by=meter_known_by,
+        meter_policy=meter_policy,
+        incident_revision_ids=incident_revision_ids,
+        meter_incident_revision_ids=meter_incident_revision_ids,
+        measurement_selection_policy=measurement_selection_policy,
+        max_meter_end=max_meter_end,
+        recorded_left_out=recorded_left_out,
+        stops_known_at=stops_known_at,
+        capacity_until=capacity_until,
+        centre_runs=centre_runs,
+        recorded=recorded,
+        shared=shared,
+    )
+    return load_weather_history(evidence)
 
 
 @dataclass(frozen=True)
@@ -1182,7 +1383,7 @@ def outage_records_known_at(
     return _outages_read(site, window, days)
 
 
-def recorded_weather_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
+def recorded_weather_inputs_match(row: MethodIssue, replay: PreparedCall) -> bool:
     return (
         replay.manifest["weather_ids"] == sorted(pinned_ids(row.inputs["weather_ids"]))
         and all(
@@ -1193,12 +1394,12 @@ def recorded_weather_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
     )
 
 
-def recorded_centre_runs_match(row: MethodIssue, replay: Prepared) -> bool:
+def recorded_centre_runs_match(row: MethodIssue, replay: PreparedCall) -> bool:
     recorded = row.inputs.get("centre_runs")
     return recorded is None or replay.centre_pins(row.target_date, row.version) == recorded
 
 
-def recorded_inputs_match(row: MethodIssue, replay: Prepared) -> bool:
+def recorded_inputs_match(row: MethodIssue, replay: PreparedCall) -> bool:
     digests: list[str] = ["meter_sha256"]
     if pins_reads(row.inputs):
         digests.append("facts_sha256")
