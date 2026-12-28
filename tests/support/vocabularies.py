@@ -1169,6 +1169,8 @@ STORED_VOCABULARIES = (
     StoredVocabulary(ScheduleReceipt, "outcome", _schedule_receipt, published=False),
     StoredVocabulary(ScheduleReceipt, "proof_kind", _schedule_receipt, published=False),
     StoredVocabulary(OfficialScheduleBasis, "measurement_basis", _official_schedule_basis),
+    StoredVocabulary(Plant, "panel_washing", lambda patch: make_plant(patch)[1]),
+    StoredVocabulary(Plant, "snow_clearing", lambda patch: make_plant(patch)[1]),
     StoredVocabulary(PlantSubmission, "measurement_basis", _plant_submission),
     StoredVocabulary(PlantConfiguration, "measurement_basis", _plant_configuration),
     StoredVocabulary(PlantCapacityRow, "storage_coupling", _plant_capacity_row),

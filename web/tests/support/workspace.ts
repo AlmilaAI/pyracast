@@ -705,6 +705,12 @@ export async function mockApi(
                 forecast_reasons: [],
                 unavailable_reason: "forecast_unavailable",
             });
+        else if (path.endsWith("/panel-care/") && method === "GET")
+            data = answer("PanelCare", {
+                parameters_revision: 1,
+                panel_washing: null,
+                snow_clearing: null,
+            });
         else if (path.endsWith("/code/"))
             data = answer("PlantCodeOutput", {
                 version: "v0",
