@@ -258,7 +258,7 @@ def approved() -> bool:
     return _approval_state() == "ready"
 
 
-def begin_judge(plant: int) -> None:
+def begin_judge(plant: int) -> bool:
     now = timezone.now()
     with transaction.atomic():
         _lock_judged()
@@ -273,6 +273,21 @@ def begin_judge(plant: int) -> None:
             ],
             ignore_conflicts=True,
         )
+        named, started = (
+            ServiceCursor.objects.select_for_update()
+            .filter(scope=PAST_JUDGING, workspace_id=0)
+            .values_list("last_item_id", "updated_at")
+            .get()
+        )
+        if named == plant:
+            return True
+        if _can_take_over(named, started, now):
+            ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0).update(
+                last_item_id=plant,
+                updated_at=now,
+            )
+            return True
+        return False
 
 
 def _write_difference(plant: int) -> None:
@@ -345,8 +360,7 @@ def judge_due(plant: int, now: datetime) -> bool:
     judging = _current_judgement()
     if judging is not None:
         named, started = judging
-        if named == plant or _can_take_over(named, started, now):
-            return True
+        return named == plant or _can_take_over(named, started, now)
     last = read_discovery_cursor(_JUDGED)
     if not last:
         return True

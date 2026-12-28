@@ -99,9 +99,8 @@ def _judge(candidate: Candidate, prepared: Prepared) -> bool | None:
     day = candidate.source.day
     started = monotonic()
     answer = candidate.applied(prepared)
-    if answer is None:
+    if answer is None or not kept_past.begin_judge(candidate.plant):
         return None
-    kept_past.begin_judge(candidate.plant)
     applied = issue.forecast(
         answer[0], replace(prepared, days=DayCalculations(applied={day: answer})), (day,)
     ).days[0]

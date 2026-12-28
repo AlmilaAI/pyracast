@@ -17,8 +17,10 @@ the weather, the power in service and the age of the readings.
   calculation's own.
 - Missing, damaged, locked or different: the full calculation runs, without an error or a spent attempt.
 - Each release prepares every plant anew, one plant judged first. Five plants a day are compared to the
-  bit. While a judgement is open, reuse waits (`past_judging`); if cut off, the same plant or any plant
-  after the lease settles it, and a judgement still open after an hour raises the `past_difference` alarm.
+  bit. While a judgement is open, reuse waits (`past_judging`) and only its owner compares: if cut off or
+  blocked on a lock, an active issuable owner retries promptly and settles its own judgement, while another
+  plant may take over and settle `past_judging` only after the lease if the named owner is no longer an
+  issuable plant; a judgement still open after an hour raises the `past_difference` alarm.
   One difference — or a row named `past_difference` written to `accounts_servicecursor` — stops reuse for
   all plants at once, without a release, until that row is deleted; the log names the first field that
   differs.

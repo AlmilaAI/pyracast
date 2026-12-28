@@ -1881,3 +1881,124 @@ def test_background_preparation_refreshes_weather_evidence_when_full_selection_c
     KeptPast.objects.all().delete()
     run_morning_schedule(plant, monkeypatch)
     assert kept_figures == _figures(plant)
+
+
+def test_open_judgement_requires_ownership_and_transfers_only_from_inactive_owner(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.support.morning_history import make_tracker_site
+
+    prepared_row = _prepare_at_night(monkeypatch)
+    run_morning_schedule(plant, monkeypatch)
+    _clear_issues()
+
+    # Fewer than five daily samples (only 1 sample recorded); a second active plant exists with
+    # full meter history so prepare_plant genuinely prepares its kept pasts and reaches _judge.
+    now = REFERENCE + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    kept_past.approve(plant.pk)
+    first = TODAY - RECORD_DAYS * DAY
+    other_member, _, _, _, other_plant = make_tracker_site(label="other-unfilled", first_day=first)
+    seed_meter_days(other_plant, other_member, first, TODAY - DAY, share=share_of_light)
+
+    # Plant A opens a judgement and is interrupted before completing.
+    assert kept_past.begin_judge(plant.pk) is True
+    assert not kept_past.approved()
+
+    # With unfilled daily samples, active plant B must NOT fall through to judge or claim ownership,
+    # while B's background preparation still stays available.
+    assert not kept_past.judge_due(other_plant.pk, now)
+    assert kept_past.begin_judge(other_plant.pk) is False
+
+    compared: list[int] = []
+    real_compare = kept_past.compare
+
+    def fail_if_called(
+        plant_id: int,
+        full: DayForecast,
+        applied: DayForecast,
+        *,
+        morning: date | None = None,
+    ) -> str:
+        compared.append(plant_id)
+        return real_compare(plant_id, full, applied, morning=morning)
+
+    monkeypatch.setattr(kept_past, "compare", fail_if_called)
+    # Even if judge_due were raced before A claimed, _judge must refuse without ownership.
+    monkeypatch.setattr(kept_past, "judge_due", lambda *_: True)
+    assert past_preparation.prepare_plant(other_plant.pk, now)
+    assert KeptPast.objects.filter(plant=other_plant, prepared_at__isnull=False).exists()
+    assert compared == []
+    assert kept_past.judging_plant() == plant.pk
+    monkeypatch.undo()
+    monkeypatch.setattr(timezone, "now", lambda: now)
+
+    # Inactive owner: after LEASE, active plant A takes over ownership atomically. If A then
+    # finds a difference and fails to write past_difference under a SHARE lock, A owns the guard
+    # and schedules a prompt retry; another active plant still cannot clear A's guard.
+    ServiceCursor.objects.filter(scope=kept_past.PAST_JUDGING).delete()
+    suspended_id = other_plant.pk + 99
+    assert kept_past.begin_judge(suspended_id) is True
+
+    before_lease = now + LEASE - MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: before_lease)
+    assert not kept_past.judge_due(plant.pk, before_lease)
+    assert kept_past.begin_judge(plant.pk) is False
+
+    after_lease = now + LEASE
+    monkeypatch.setattr(timezone, "now", lambda: after_lease)
+    assert kept_past.judge_due(plant.pk, after_lease)
+
+    def locked_difference(
+        plant_id: int,
+        full: DayForecast,
+        applied: DayForecast,
+        *,
+        morning: date | None = None,
+    ) -> str:
+        other = DayForecast(applied.day, "issued", (), (), DayDiagnostics({}, {}, -0.0, 0, 0), None)
+        with (
+            psycopg.connect(**connection.get_connection_params()) as holder,
+            short_lock_timeout(),
+        ):
+            table = sql.Identifier(ServiceCursor._meta.db_table)
+            holder.execute(sql.SQL("LOCK TABLE {} IN SHARE MODE").format(table))
+            try:
+                return real_compare(plant_id, full, other, morning=morning)
+            finally:
+                holder.rollback()
+
+    monkeypatch.setattr(kept_past, "compare", locked_difference)
+    KeptPast.objects.filter(pk=prepared_row.pk).update(due_at=after_lease)
+    past_preparation.deliver_past(prepared_row.pk)
+
+    prepared_row.refresh_from_db()
+    assert kept_past.judging_plant() == plant.pk
+    assert prepared_row.due_at is not None
+    assert prepared_row.due_at <= after_lease + 2 * MINUTE
+    assert not kept_past.approved()
+
+    # Another active plant still cannot take over or clear A's transferred guard.
+    later = after_lease + LEASE
+    monkeypatch.setattr(timezone, "now", lambda: later)
+    assert not kept_past.judge_due(other_plant.pk, later)
+    assert kept_past.begin_judge(other_plant.pk) is False
+    kept_past.approve(other_plant.pk)
+    assert kept_past.judging_plant() == plant.pk
+
+    # A's prompt retry writes past_difference once the lock is gone.
+    def clean_difference(
+        plant_id: int,
+        full: DayForecast,
+        applied: DayForecast,
+        *,
+        morning: date | None = None,
+    ) -> str:
+        other = DayForecast(applied.day, "issued", (), (), DayDiagnostics({}, {}, -0.0, 0, 0), None)
+        return real_compare(plant_id, full, other, morning=morning)
+
+    monkeypatch.setattr(timezone, "now", lambda: prepared_row.due_at)
+    monkeypatch.setattr(kept_past, "compare", clean_difference)
+    past_preparation.deliver_past(prepared_row.pk)
+    assert ServiceCursor.objects.filter(scope=kept_past.PAST_DIFFERENCE).exists()
+    assert not ServiceCursor.objects.filter(scope=kept_past.PAST_JUDGING).exists()
