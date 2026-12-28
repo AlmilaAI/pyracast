@@ -1,16 +1,18 @@
 """PostgreSQL state for weather-centre asking cadence, backoff, road waits and concurrency."""
 
 import json
+import logging
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from functools import reduce
 from operator import or_
 
-from django.db import connection
+from django.db import DatabaseError, connection
 from django.db.models import Q, Value
 from django.db.models.functions import Coalesce, Greatest
 
+from pyracast.db import limited_transaction
 from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import HostedRunRecheck, WeatherService
 from pyracast.hosted_weather.points import coordinate_decimal
@@ -23,10 +25,12 @@ from .point_history import WeatherPoint
 from .runs import HOSTED_MODELS, Road, Run, Source
 from .schedule import BROKEN_WAITS, GAP_AFTER
 
+logger = logging.getLogger(__name__)
 # How long a dispatcher's queued claim holds before another dispatcher may re-queue a lost message.
 DISPATCH_COOL = timedelta(seconds=30)
 RENEWAL_REFUSAL_LIMIT = 3
 _BROKEN_WAIT_SECONDS = [int(wait.total_seconds()) for wait in BROKEN_WAITS]
+_ARRIVAL_WRITE_LIMIT = timedelta(milliseconds=200)
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,23 +197,30 @@ def record_hosted_arrival(model: Model, starts_at: datetime, at: datetime) -> No
     if at - starts_at >= GAP_AFTER:
         return
     source = _HOSTED_ARRIVAL_SOURCES[model]
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            INSERT INTO weather_centres_centrerunstate (
-                source, starts_at, first_seen_at, held_at, broken_answers,
-                road_waits, point_refusals, last_error
-            )
-            VALUES (%s, %s, %s, %s, 0, '{}'::jsonb, '{}'::jsonb, '')
-            ON CONFLICT (source, starts_at) DO UPDATE SET
-                first_seen_at = COALESCE(
-                    weather_centres_centrerunstate.first_seen_at, EXCLUDED.first_seen_at
-                ),
-                held_at = COALESCE(
-                    weather_centres_centrerunstate.held_at, EXCLUDED.held_at
+    try:
+        with limited_transaction(_ARRIVAL_WRITE_LIMIT), connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO weather_centres_centrerunstate (
+                    source, starts_at, first_seen_at, held_at, broken_answers,
+                    road_waits, point_refusals, last_error
                 )
-            """,
-            [int(source), starts_at, at, at],
+                VALUES (%s, %s, %s, %s, 0, '{}'::jsonb, '{}'::jsonb, '')
+                ON CONFLICT (source, starts_at) DO UPDATE SET
+                    first_seen_at = COALESCE(
+                        weather_centres_centrerunstate.first_seen_at, EXCLUDED.first_seen_at
+                    ),
+                    held_at = COALESCE(
+                        weather_centres_centrerunstate.held_at, EXCLUDED.held_at
+                    )
+                """,
+                [int(source), starts_at, at, at],
+            )
+    except DatabaseError:
+        logger.warning(
+            "hosted_arrival_not_recorded source=%s run=%s",
+            source.name,
+            starts_at.isoformat(),
         )
 
 

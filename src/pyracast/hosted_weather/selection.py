@@ -435,7 +435,7 @@ def strict_coverage_gain(candidate: HostedRun, incumbent: HostedRun) -> bool:
 
 def held_named_runs(
     runs: Collection[tuple[Model, datetime]],
-    points: Collection[Point] | None,
+    points: Collection[Point],
     now: datetime,
     *,
     mode: Mode = Mode.PAID,
@@ -443,24 +443,23 @@ def held_named_runs(
 ) -> dict[tuple[Model, datetime], dict[Point, int]]:
     """Which of `runs` each point holds completely at `now`, mapped to newest run id."""
     wanted = set(runs)
-    if not wanted or (points is not None and not points):
+    if not wanted or not points:
         return {}
     run_filter = reduce(or_, (Q(model=model.value, first_hour=hour) for model, hour in wanted))
-    rows = _eligible_runs(mode, now, published=published).filter(run_filter, kind="single_run")
-    if points is not None:
-        point_filter = reduce(
-            or_,
-            (
-                Q(
-                    latitude=coordinate_decimal(p.latitude),
-                    longitude=coordinate_decimal(p.longitude),
-                )
-                for p in points
-            ),
-        )
-        rows = rows.filter(point_filter)
+    point_filter = reduce(
+        or_,
+        (
+            Q(
+                latitude=coordinate_decimal(p.latitude),
+                longitude=coordinate_decimal(p.longitude),
+            )
+            for p in points
+        ),
+    )
     rows = (
-        rows.select_related("evidence")
+        _eligible_runs(mode, now, published=published)
+        .filter(run_filter, point_filter, kind="single_run")
+        .select_related("evidence")
         .only(
             "id",
             "model",
