@@ -1,6 +1,8 @@
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from django.utils.formats import number_format
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext, pgettext
 
@@ -27,6 +29,27 @@ NBSP = "\u00a0"
 def _power_text(value: float, unit: str, units: DisplayUnits) -> str:
     number = panel_power_number(value, scale=units.scale, decimals=units.summary_decimals)
     return f"{number}{NBSP}{unit}"
+
+
+def grid_text(limit: float, units: DisplayUnits) -> str:
+    if limit == 0:
+        return _("No export")
+    scaled = Decimal(str(limit)) * units.scale
+    digits = len(format(scaled, "f").partition(".")[2].rstrip("0"))
+    number = number_format(scaled, decimal_pos=digits, force_grouping=True)
+    return _("Grid limit %(power)s") % {"power": f"{number}{NBSP}{units.ac_power}"}
+
+
+def grid_lines(day: ReportDay, units: DisplayUnits) -> list[str]:
+    lines = []
+    for start, end, limit in day.grid_limits:
+        period = (
+            f"{start:%d.%m %H:%M} \u2013 {end:%d.%m %H:%M}"
+            if end
+            else _("From %(start)s") % {"start": start.strftime("%d.%m %H:%M")}
+        )
+        lines.append(f"{grid_text(limit, units)} · {period}")
+    return lines
 
 
 def panels_text(panels_mwp: float, units: DisplayUnits) -> str:

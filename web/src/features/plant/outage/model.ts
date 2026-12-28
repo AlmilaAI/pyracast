@@ -369,6 +369,7 @@ const VALUE_FIELDS = [
     "effect",
     "stations_out",
     "available_dc_mw",
+    "grid_limit_mw",
     "notes",
 ] as const satisfies readonly (keyof OutageInput)[];
 
@@ -381,6 +382,7 @@ export const recordedValues = (outage: Outage): OutageInput => ({
     effect: outage.effect,
     stations_out: outage.stations_out,
     available_dc_mw: outage.available_dc_mw,
+    grid_limit_mw: outage.grid_limit_mw,
 });
 
 // Instants compare by time and stations by the canonical list the server validates: ascending, joined by a comma.

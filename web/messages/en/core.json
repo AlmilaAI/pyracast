@@ -334,6 +334,7 @@
             "title": "Title",
             "effect": "Effect",
             "stations_out": "Stations out",
+            "grid_limit_mw": "Grid limit ({unit})",
             "panels_in_service_mw": "Panel capacity still in service ({unit})",
             "notes": "Notes",
             "latitude": "Latitude (°)",
@@ -549,6 +550,7 @@
         "OutageEffect": {
             "plant_stopped": "Full outage",
             "stations_out": "Inverter stations out",
+            "grid_limit": "Grid limit",
             "reduced_capacity": "Some panels out",
             "unknown": "Effect unknown"
         },

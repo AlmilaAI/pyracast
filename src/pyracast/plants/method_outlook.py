@@ -2,6 +2,7 @@ from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from itertools import pairwise
 from typing import Any, Protocol, cast
 
 from django.db.models import F, OuterRef, Subquery
@@ -348,6 +349,29 @@ def result_to_act_on(
     return affected
 
 
+def _with_grid_slices(
+    steps: tuple[PowerInterval, ...], rows: list[dict[str, Any]], minutes: int
+) -> tuple[PowerInterval, ...]:
+    if not any("grid_slices" in row for row in rows):
+        return steps
+    expanded: list[PowerInterval] = []
+    count = 60 // minutes
+    for index, row in enumerate(rows):
+        ordinary = steps[index * count : (index + 1) * count]
+        if "grid_slices" not in row:
+            expanded.extend(ordinary)
+            continue
+        pieces = _issue_steps(row["grid_slices"])
+        if (
+            pieces[0].start != ordinary[0].start
+            or pieces[-1].end != ordinary[-1].end
+            or any(a.end != b.start for a, b in pairwise(pieces))
+        ):
+            raise ValueError("Stored grid slices must cover their hour.")
+        expanded.extend(pieces)
+    return tuple(expanded)
+
+
 def stops_laid_on(
     issue: MethodIssue,
     version: MethodIssueVersion | None,
@@ -357,6 +381,7 @@ def stops_laid_on(
     now: datetime,
     *,
     steps_override: tuple[PowerInterval, ...] | None = None,
+    recorded: bool = True,
 ) -> dict[str, Any] | None:
     configuration = cast(PlantConfiguration, issue.configuration)
     daylight = daylight_window(
@@ -368,6 +393,12 @@ def stops_laid_on(
     else:
         with decoding("method_issue", 0 if issue.pk is None else issue.pk):
             steps = issue_power_intervals(result, minutes, hourly_steps=hourly_steps)
+            if recorded and stops:
+                # issued_day has already validated the hourly steps on this source.
+                rows = cast(list[dict[str, Any]], (version or issue).steps)
+                steps = _with_grid_slices(steps, rows, minutes)
+                if minutes == 15:
+                    hourly_steps = _with_grid_slices(hourly_steps, rows, 60)
     power = MethodDayPower(
         steps,
         daylight,

@@ -235,6 +235,7 @@ class _RevisionOutageHistory:
                 effect=item.effect.value,
                 stations_out=item.stations_out,
                 available_dc_mw=item.available_dc_mw,
+                grid_limit_mw=item.grid_limit_mw,
             )
             for item in select_incidents_from_revisions(self._revisions, start, end, known_at)
         )
@@ -248,6 +249,7 @@ class _RevisionOutageHistory:
                 effect=item.effect.value,
                 stations_out=item.stations_out,
                 available_dc_mw=item.available_dc_mw,
+                grid_limit_mw=item.grid_limit_mw,
             )
             for item in select_pinned_incidents_from_revisions(
                 self._by_id, revision_ids, start, end
@@ -676,6 +678,7 @@ class PlantForecastExportView(ScopedView[Plant]):
             assumed_state=assumed_state_payload,
             other_figure=safe_other_figure,
             return_hours=safe_return_hour_states,
+            day_outages=safe_day_outages,
             include_export_details=True,
             expected_stamp=values.get("expected_stamp"),
             pending_calls=due_call_keys,
@@ -738,6 +741,7 @@ def _export_outages(
             effect=row.effect,
             stations_out=tuple(row.stations_out),
             available_dc_mw=row.available_dc_mw,
+            grid_limit_mw=row.grid_limit_mw,
             notes=row.notes,
         )
         for row in rows.order_by("starts_at", "pk")
@@ -797,6 +801,7 @@ class PlantDaysView(ScopedView[Plant]):
             data = PlantDaysOutput(
                 plant_days(
                     *self.heavy_read_scope(),
+                    day_outages=safe_day_outages,
                     assumed_state=assumed_state_payload,
                     forecast_basis=forecast_basis_with_latest_production(),
                     other_figure=safe_other_figure,

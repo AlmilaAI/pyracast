@@ -476,3 +476,79 @@ def test_open_loss_scope_filters_before_pagination_and_exposes_clock(
     assert (
         client.get(url).json()["count"] == client.get(url, {"scope": "all"}).json()["count"] == 57
     )
+
+
+def test_grid_limit_retries_revisions_and_database_shape() -> None:
+    from uuid import uuid4
+
+    from django.db import IntegrityError, transaction
+
+    system = make_system(approved=True)
+    plant = create_plant(
+        Member(system.member),
+        system.tenant.pk,
+        system.region.pk,
+        PlantParameters(production_start=established_start(), name="PV"),
+        Values(10, 10),
+    )
+    client = Client()
+    client.force_login(system.member)
+    url = f"/api/tenants/{system.tenant.pk}/regions/{system.region.pk}/plants/{plant.pk}/outages/"
+    start = timezone.now() - timedelta(hours=2)
+    payload: dict[str, Any] = {
+        "kind": "grid",
+        "title": "",
+        "effect": "grid_limit",
+        "starts_at": start.isoformat(),
+        "grid_limit_mw": 0,
+    }
+    for bad in (
+        {"grid_limit_mw": None},
+        {"grid_limit_mw": -1},
+        {"grid_limit_mw": False},
+        {"grid_limit_mw": "5 MWp"},
+        {"kind": "price"},
+        {"effect": "unknown"},
+        {"stations_out": [1]},
+        {"available_dc_mw": 2},
+        {"stations": {"inverter_station_count": 2}},
+    ):
+        assert client.post(url, payload | bad, content_type="application/json").status_code == 400
+    key = str(uuid4())
+    for _ in range(2):
+        response = client.post(
+            url, payload | {"idempotency_key": key}, content_type="application/json"
+        )
+        assert response.status_code == 201, response.content
+        assert response.json()["grid_limit_mw"] == 0
+    row = PlantIncident.objects.get(plant=plant)
+    assert row.planned is False
+    assert (
+        client.post(
+            url,
+            payload | {"grid_limit_mw": 1, "idempotency_key": key},
+            content_type="application/json",
+        ).status_code
+        == 409
+    )
+    other = make_system(approved=True, label="other-grid")
+    client.force_login(other.member)
+    assert client.post(url, payload, content_type="application/json").status_code == 403
+    client.force_login(system.member)
+    for limit in (None, -1, float("inf"), float("nan")):
+        with pytest.raises(IntegrityError), transaction.atomic():
+            PlantIncident.objects.filter(pk=row.pk).update(grid_limit_mw=limit)
+    first = row.revisions.get()
+    detail = f"{url}{row.pk}/"
+    edit = payload | {"expected_revision": 1, "grid_limit_mw": 2.5}
+    assert client.put(detail, edit, content_type="application/json").status_code == 200
+    assert client.put(detail, edit, content_type="application/json").status_code == 409
+    assert pinned_incidents(plant.pk, [first.pk])[0].grid_limit_mw == 0
+    assert select_incidents(plant.pk, start, timezone.now(), timezone.now())[0].grid_limit_mw == 2.5
+    assert (
+        client.post(
+            f"{detail}cancel/", {"expected_revision": 2}, content_type="application/json"
+        ).status_code
+        == 200
+    )
+    assert not select_incidents(plant.pk, start, timezone.now(), timezone.now())

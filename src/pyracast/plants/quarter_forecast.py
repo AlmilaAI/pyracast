@@ -106,12 +106,14 @@ def quarter_payload(
     hourly_cap_mw: FloatArray | None = None,
     quarter_caps_mw: FloatArray | None = None,
     quarter_weights: FloatArray | None = None,
+    delivered: Mapping[int, tuple[float, ...]] | None = None,
 ) -> dict[str, object]:
     start_utc, end_utc = start.astimezone(UTC), end.astimezone(UTC)
     rows = hourly_payload["intervals"]
     if not isinstance(rows, list) or not rows:
         raise ValueError("Hourly forecast payload must carry a nonempty interval list.")
 
+    delivered = delivered or {}
     cursor = start_utc
     hour_starts: list[datetime] = []
     complete_positions: dict[int, int] = {}
@@ -123,7 +125,7 @@ def quarter_payload(
         if row_start != cursor or row_end - row_start != _HOUR:
             raise ValueError("Hourly intervals must tile the day in contiguous 1-hour steps.")
         hour_starts.append(row_start)
-        if row["complete"] is True and row["energy_mwh"] is not None:
+        if index not in delivered and row["complete"] is True and row["energy_mwh"] is not None:
             complete_positions[index] = len(complete_starts)
             complete_starts.append(np.datetime64(row_start.replace(tzinfo=None), "s"))
             complete_energies.append(float(row["energy_mwh"]))
@@ -148,10 +150,13 @@ def quarter_payload(
     quarter_intervals: list[PowerInterval] = []
     for index, row_start in enumerate(hour_starts):
         position = complete_positions.get(index)
+        energies = delivered.get(index)
+        if position is not None:
+            energies = tuple(allocated[position])
         for q_idx in range(4):
             q_start = row_start + q_idx * _QUARTER
             q_end = q_start + _QUARTER
-            power_mw = None if position is None else float(allocated[position, q_idx]) * 4.0
+            power_mw = None if energies is None else float(energies[q_idx]) * 4.0
             quarter_intervals.append(PowerInterval(q_start, q_end, power_mw))
 
     result = forecast(

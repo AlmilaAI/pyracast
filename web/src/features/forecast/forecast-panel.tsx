@@ -227,17 +227,8 @@ export function ForecastPanel({
             )}
             {trial.allowed && (
                 <ReturnHourTrial
-                    open={trial.open}
-                    retired={trial.retired}
+                    {...trial}
                     refreshing={refreshing}
-                    pending={trial.pending}
-                    failed={trial.failed}
-                    shell={trial.shell}
-                    choices={trial.choices}
-                    trial={trial.data}
-                    onToggle={trial.toggle}
-                    onSelect={trial.select}
-                    onRetry={trial.retry}
                     onRefresh={onRefresh}
                 />
             )}

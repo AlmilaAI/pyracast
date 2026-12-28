@@ -169,6 +169,7 @@ def detect_partial_contradictions(
     count: earlier output was already known then.
     """
     zone = ZoneInfo(configuration.timezone)
+    open_partials = [row for row in open_partials if row.grid_limit_mw is None]
     today = now.astimezone(zone).date()
     since = {row.pk: max(row.starts_at, stated_at[row.pk]) for row in open_partials}
     first_day = min((moment.astimezone(zone).date() for moment in since.values()), default=today)

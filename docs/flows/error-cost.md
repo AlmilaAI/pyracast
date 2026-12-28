@@ -6,7 +6,7 @@
   revision history at D−1 09:00 (`select_incidents_from_revisions` and `select_pinned_incidents_from_revisions`).
   Nothing is stored.
 - Every daylight hour falls into one group in order: **not calculated** (missing output, first plan, price/direction or
-  rate; curtailed output; or `grid` outage), **outage** (full stop or outage state changed after D−1 09:00 — plan cost
+  rate, curtailed output, any part of an hour under a grid limit, or `grid` outage), **outage** (full stop or outage state changed after D−1 09:00 — plan cost
   only, no forecast comparison), **no forecast** (plan cost only), or **compared** (plan vs morning forecast and
   difference).
 - Standalone 2027 forecast scoring (`unpublished_2027`) activates only when zero official schedule hours exist on any

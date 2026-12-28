@@ -513,3 +513,24 @@ export function chartScale(peak: number): ChartScale {
         decimals: Math.max(0, -(factor ? exponent : exponent + 1)),
     };
 }
+
+export function selectedFigureQuery(
+    forecast: Forecast,
+    resolution: 15 | 60,
+    asIssued = false,
+) {
+    const selection = forecast.selection;
+    return {
+        date: forecast.date,
+        resolution_minutes: resolution,
+        ...(asIssued ? { as_issued: true as const } : {}),
+        ...(selection?.mode === "manual" && selection.forecast_id != null
+            ? { forecast_id: selection.forecast_id }
+            : selection?.mode === "best"
+              ? { selection_mode: "best" as const }
+              : {}),
+        ...(forecast.figure_stamp
+            ? { expected_stamp: forecast.figure_stamp }
+            : {}),
+    };
+}

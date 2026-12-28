@@ -145,6 +145,7 @@ function PeriodFields({
     entry,
     state,
     partial,
+    grid,
     several,
     backdated,
 }: {
@@ -152,6 +153,7 @@ function PeriodFields({
     entry: Entry;
     state: PeriodState;
     partial: boolean;
+    grid?: boolean;
     several: boolean;
     backdated: boolean;
 }) {
@@ -217,6 +219,7 @@ function PeriodFields({
                 required
             />
             <EndFields
+                grid={grid}
                 name={name("ends_at")}
                 // A job ahead has a planned end.
                 required={ahead}
@@ -268,12 +271,14 @@ function PeriodFields({
 export function OutagePeriods({
     state,
     partial,
+    grid,
     several,
     leftOut = [],
     backdated,
 }: {
     state: PeriodState;
     partial: boolean;
+    grid?: boolean;
     // Whether one press may record several stops ahead.
     several: boolean;
     leftOut?: readonly Period[];
@@ -294,6 +299,7 @@ export function OutagePeriods({
                     entry={entry}
                     state={state}
                     partial={partial}
+                    grid={grid}
                     several={several}
                     backdated={backdated}
                 />

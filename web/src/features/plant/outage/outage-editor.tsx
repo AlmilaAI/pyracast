@@ -71,10 +71,9 @@ export function OutageEditor({
         null,
     );
     const [dotIssue, setDotIssue] = useState<ThousandsDotIssue | null>(null);
+    const recorded = outage?.grid_limit_mw ?? outage?.available_dc_mw;
     const initialPanels = format.editableDecimal(
-        outage?.available_dc_mw == null
-            ? null
-            : scaleDecimal(outage.available_dc_mw, inputUnits.scale),
+        recorded == null ? null : scaleDecimal(recorded, inputUnits.scale),
     );
     const heading = t(outage ? "editOutage" : "reportOutage");
     const statedStations = useStatedStations(inputUnits.scale);
@@ -112,9 +111,13 @@ export function OutageEditor({
                 onDiscard={onClose}
                 close={{ label: t("closeForm"), onClose }}
                 onSubmit={(data) => {
-                    if (data.get("effect") === "reduced_capacity") {
+                    const grid = data.get("effect") === "grid_limit";
+                    if (grid || data.get("effect") === "reduced_capacity") {
                         const dot = ambiguousThousandsDot(
-                            formText(data, "available_dc_mw"),
+                            formText(
+                                data,
+                                grid ? "grid_limit_mw" : "available_dc_mw",
+                            ),
                             inputUnits.scale,
                             initialPanels,
                             confirmedDecimal,
@@ -126,7 +129,9 @@ export function OutageEditor({
                                 new DisplayError(
                                     thousandsDotText(
                                         dot,
-                                        inputUnits.dc_power,
+                                        grid
+                                            ? inputUnits.ac_power
+                                            : inputUnits.dc_power,
                                         format,
                                         configText,
                                     ),

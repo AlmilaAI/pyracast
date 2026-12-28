@@ -21,6 +21,7 @@ from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.other_figure import (
     Assumption,
     PrecomputedReturnHours,
+    safe_day_outages,
     safe_other_figure,
     safe_return_hour_states,
 )
@@ -123,6 +124,7 @@ class ReportDay(TypedDict):
     update_status: str
     update_as_of: str | None
     other: dict[str, Any] | None
+    grid_limits: NotRequired[list[dict[str, object]]]
     return_hours: NotRequired[dict[str, object] | None]
 
 
@@ -139,6 +141,7 @@ class OpenLossPromptData(TypedDict):
     since: str
     since_clock: NotRequired[str]
     question: str
+    grid_limit_mw: NotRequired[float]
     panels_mwp: float | None
     stations_out_count: int | None
     stations_out: NotRequired[list[int]]
@@ -154,6 +157,8 @@ def serialize_open_loss_prompt(prompt: OpenLossPrompt) -> OpenLossPromptData:
         panels_mwp=prompt.panels_mwp,
         stations_out_count=prompt.stations_out_count,
     )
+    if prompt.grid_limit_mw is not None:
+        data["grid_limit_mw"] = prompt.grid_limit_mw
     if prompt.since_clock is not None:
         data["since_clock"] = prompt.since_clock
     if prompt.stations_out:
@@ -262,6 +267,13 @@ def _issued_day(
         row["outage_status"] = cast(str, scenario["status"])
         row["incident_revision_ids"] = revisions
         row["overlay_revision_ids"] = sorted(dict.fromkeys(revisions))
+    limits = [
+        item
+        for item in safe_day_outages(issue, version, known, *bounds, scenario=scenario)
+        if item.get("grid_limit_mw") is not None
+    ]
+    if limits:
+        row["grid_limits"] = limits
     acted = result_to_act_on(normal, scenario)
     row["other"] = safe_other_figure(issue, version, acted, known, known_at)
     if (

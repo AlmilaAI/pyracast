@@ -41,17 +41,6 @@ def known_by_day(
     )
 
 
-def overlays_by_day(
-    plant: Plant,
-    days: Collection[date],
-    known_at: datetime,
-    production: Mapping[date, NativeProductionDay],
-) -> dict[date, Overlays]:
-    """Full stops and records of unknown effect on each day that has one. Where `production` is
-    read, a planned stop covers only the hours in which the plant did not produce."""
-    return known_by_day(plant, days, known_at, production)[0]
-
-
 def past_day_overlays(plant: Plant, day: date, known_at: datetime) -> Overlays:
     bounds = local_day_bounds(day, plant.region.timezone)
     records = overlay_records(plant.pk, *bounds, known_at)

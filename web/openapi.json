@@ -10118,9 +10118,14 @@
                 "required": ["code", "message"]
             },
             "CountedOutageEffectEnum": {
-                "enum": ["plant_stopped", "stations_out", "reduced_capacity"],
+                "enum": [
+                    "plant_stopped",
+                    "stations_out",
+                    "reduced_capacity",
+                    "grid_limit"
+                ],
                 "type": "string",
-                "description": "* `plant_stopped` - plant_stopped\n* `stations_out` - stations_out\n* `reduced_capacity` - reduced_capacity"
+                "description": "* `plant_stopped` - plant_stopped\n* `stations_out` - stations_out\n* `reduced_capacity` - reduced_capacity\n* `grid_limit` - grid_limit"
             },
             "DatedRowOperationEnum": {
                 "enum": ["add", "correct", "delete"],
@@ -10259,6 +10264,10 @@
                         "type": "number",
                         "format": "double",
                         "nullable": true
+                    },
+                    "grid_limit_mw": {
+                        "type": "number",
+                        "format": "double"
                     }
                 },
                 "required": [
@@ -10993,6 +11002,12 @@
                             }
                         ]
                     },
+                    "day_outages": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/DayOutageOutput"
+                        }
+                    },
                     "assumed_state": {
                         "allOf": [
                             {
@@ -11632,6 +11647,12 @@
                         },
                         "maxItems": 100
                     },
+                    "grid_limit_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
+                    },
                     "available_dc_mw": {
                         "type": "number",
                         "format": "double",
@@ -11772,6 +11793,12 @@
                         },
                         "maxItems": 100
                     },
+                    "grid_limit_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
+                    },
                     "available_dc_mw": {
                         "type": "number",
                         "format": "double",
@@ -11834,6 +11861,12 @@
                             "minimum": 1
                         },
                         "maxItems": 100
+                    },
+                    "grid_limit_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
                     },
                     "available_dc_mw": {
                         "type": "number",
@@ -11922,6 +11955,12 @@
                         "readOnly": true
                     },
                     "available_dc_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "readOnly": true,
+                        "nullable": true
+                    },
+                    "grid_limit_mw": {
                         "type": "number",
                         "format": "double",
                         "readOnly": true,
@@ -12029,6 +12068,7 @@
                     "effect",
                     "ended_from_production",
                     "ends_at",
+                    "grid_limit_mw",
                     "id",
                     "kind",
                     "notes",
@@ -12119,6 +12159,12 @@
                         "readOnly": true,
                         "nullable": true
                     },
+                    "grid_limit_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "readOnly": true,
+                        "nullable": true
+                    },
                     "declared_configuration_id": {
                         "type": "integer"
                     },
@@ -12175,6 +12221,7 @@
                     "effect",
                     "ended_from_production",
                     "ends_at",
+                    "grid_limit_mw",
                     "id",
                     "kind",
                     "notes",
@@ -12320,6 +12367,12 @@
                             "minimum": 1
                         },
                         "maxItems": 100
+                    },
+                    "grid_limit_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
                     },
                     "available_dc_mw": {
                         "type": "number",
@@ -13454,6 +13507,12 @@
                         },
                         "maxItems": 100
                     },
+                    "grid_limit_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "minimum": 0,
+                        "nullable": true
+                    },
                     "available_dc_mw": {
                         "type": "number",
                         "format": "double",
@@ -13575,10 +13634,11 @@
                     "plant_stopped",
                     "stations_out",
                     "reduced_capacity",
+                    "grid_limit",
                     "unknown"
                 ],
                 "type": "string",
-                "description": "* `plant_stopped` - Plant stopped\n* `stations_out` - Inverter stations out\n* `reduced_capacity` - Less panel capacity in service\n* `unknown` - Effect unknown"
+                "description": "* `plant_stopped` - Plant stopped\n* `stations_out` - Inverter stations out\n* `reduced_capacity` - Less panel capacity in service\n* `grid_limit` - Grid limit\n* `unknown` - Effect unknown"
             },
             "OutagePriorityEnum": {
                 "enum": ["yellow", "red"],
@@ -18533,6 +18593,12 @@
                         "readOnly": true,
                         "nullable": true
                     },
+                    "grid_limit_mw": {
+                        "type": "number",
+                        "format": "double",
+                        "readOnly": true,
+                        "nullable": true
+                    },
                     "declared_configuration_id": {
                         "type": "integer"
                     },
@@ -18662,6 +18728,7 @@
                     "effect",
                     "ended_from_production",
                     "ends_at",
+                    "grid_limit_mw",
                     "id",
                     "kind",
                     "notes",

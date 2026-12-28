@@ -44,7 +44,7 @@ from pyracast.plants.capacity import (
     details,
     latest_capacity,
 )
-from pyracast.plants.incident_policy import excludes_meter_hours
+from pyracast.plants.incident_policy import excludes_meter_hours, for_meter
 from pyracast.plants.issued_forecasts import issue_at_current_location
 from pyracast.plants.layout import method_cap_mw
 from pyracast.plants.models import (
@@ -90,6 +90,7 @@ _FORECAST_SNAPSHOT_FIELDS = (
     "effect",
     "stations_out",
     "available_dc_mw",
+    "grid_limit_mw",
 )
 
 type EffectiveValue = tuple[object, ...]
@@ -329,7 +330,7 @@ def effective_facts_series(
 ) -> EffectiveSeries:
     if not rows:
         raise UnassessableCallError("Capacity revision has no rows")
-    outages = partial_outages(incidents)
+    outages = partial_outages(for_meter(incidents, measurement_basis))
     facts = tuple(
         (entry.first_day, (entry.dc_mw, entry.export_limit_mw))
         for entry in dated_facts_in_service(rows, outages, zone, measurement_basis)
@@ -347,7 +348,12 @@ def _parts_on(timeline: CapacityTimeline, day: date, measurement_basis: str) -> 
 
     def left(capacity: CapacityInService) -> EffectiveValue | None:
         part = capacity.part_in_service(method_cap_mw(capacity.row, measurement_basis))
-        return None if part is None else (part.panel_share, part.limit_mw)
+        if part is None:
+            return None
+        grids = sorted(
+            loss.grid_limit_mw for loss in capacity.losses if loss.grid_limit_mw is not None
+        )
+        return (part.panel_share, part.limit_mw, *grids)
 
     start, end = local_day_bounds(day, timeline.zone)
     changes = [
@@ -697,6 +703,7 @@ def _evidence_forecast_fields(row: IncidentEvidence) -> tuple[object, ...]:
         row.effect,
         row.stations_out,
         row.available_dc_mw,
+        row.grid_limit_mw,
     )
 
 
@@ -848,7 +855,7 @@ def _target_due_since(
 
     base_rel = {
         row.incident_id: row
-        for row in baseline_incidents
+        for row in for_meter(baseline_incidents, measurement_basis)
         if _incident_relevant_to_call(
             row,
             call_history_start=call_history_start,
@@ -858,7 +865,7 @@ def _target_due_since(
     }
     curr_rel = {
         row.incident_id: row
-        for row in current_incidents
+        for row in for_meter(current_incidents, measurement_basis)
         if _incident_relevant_to_call(
             row,
             call_history_start=call_history_start,
@@ -1092,6 +1099,7 @@ def _evaluate_call(
     revisions_by_pk: Mapping[int, IncidentRevision],
 ) -> tuple[DueCall | None, RefusedCall | None, str | None]:
     rep = call_issues[0]
+    current_incidents = for_meter(current_incidents, measurement_basis)
     try:
         validated_calls = _validate_call_evidence(call_issues)
         target_days = _recorded_target_days(call_issues)
@@ -1284,6 +1292,8 @@ def _evaluate_call(
             None,
         )
 
+    as_issued_incidents = for_meter(as_issued_incidents, measurement_basis)
+    baseline_incidents = for_meter(baseline_incidents, measurement_basis)
     as_issued_facts = call_facts(
         issue_cap_rows,
         as_issued_incidents,

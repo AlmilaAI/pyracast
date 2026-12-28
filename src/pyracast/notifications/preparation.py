@@ -911,6 +911,7 @@ def _outages_hold(delivery: NotificationDelivery, plant: Plant | None, now: date
                 row.effect,
                 row.stations_out,
                 row.available_dc_mw,
+                row.grid_limit_mw,
             )
             for row in (*known.stops, *(known.losses or ()))
         }
@@ -1003,6 +1004,7 @@ def _prompt_key(item: Mapping[str, Any]) -> tuple[object, ...]:
     )
     return (
         item["effect"],
+        item.get("grid_limit_mw"),
         item["since"],
         item.get("since_clock"),
         item["question"],

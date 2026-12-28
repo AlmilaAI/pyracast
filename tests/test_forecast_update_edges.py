@@ -1786,3 +1786,37 @@ def _loss_on(day: date, effect: OutageEffect, **values: Any) -> IncidentEvidence
         cancelled_at=None,
         **known,
     )
+
+
+def test_an_edit_under_a_lower_grid_limit_still_changes_the_target() -> None:
+    row = Row(1, HISTORY_FROM, 70, 92, 28, arrays=TRACKING_ARRAYS)
+
+    def series(high: float) -> dict[date, object]:
+        limits = [_loss_on(FIRST, OutageEffect.GRID_LIMIT, grid_limit_mw=mw) for mw in (0, high)]
+        return dict(effective_facts_series((row,), limits, ZONE, MeasurementBasis.NET_EXPORT))
+
+    assert series(20)[FIRST] != series(25)[FIRST]
+
+
+def test_gross_generation_ignores_export_limits_in_update_scope() -> None:
+    from pyracast.method_forecasts.forecast_update_impact import _partial_change_span
+
+    rows = (Row(1, HISTORY_FROM, 70, 92, 28, inverter_capacity_mw=70, arrays=TRACKING_ARRAYS),)
+    grid = _loss_on(FIRST, OutageEffect.GRID_LIMIT, grid_limit_mw=0)
+    gross = MeasurementBasis.AC_GENERATION
+    assert effective_facts_series(rows, (grid,), ZONE, gross) == effective_facts_series(
+        rows, (), ZONE, gross
+    )
+    assert (
+        _partial_change_span(
+            rows,
+            rows,
+            (),
+            (grid,),
+            ZONE,
+            gross,
+            grid.starts_at,
+            grid.starts_at + timedelta(hours=3),
+        )
+        is None
+    )

@@ -666,6 +666,16 @@ browserTest(
                     otherAssumption: "outage_over",
                     returnHoursAvailable: true,
                     figureStamp: stamp,
+                    dayOutages: [
+                        {
+                            effect: "grid_limit",
+                            grid_limit_mw: 0,
+                            starts_at: `${TODAY}T07:00:00Z`,
+                            ends_at: null,
+                            stations_out: [],
+                            available_dc_mw: null,
+                        },
+                    ],
                 }),
             }),
             returnHoursHandler: (url) => {
@@ -754,6 +764,16 @@ browserTest(
                     otherAssumption: "outage_over",
                     returnHoursAvailable: true,
                     figureStamp: stamp,
+                    dayOutages: [
+                        {
+                            effect: "grid_limit",
+                            grid_limit_mw: 0,
+                            starts_at: `${TODAY}T07:00:00Z`,
+                            ends_at: null,
+                            stations_out: [],
+                            available_dc_mw: null,
+                        },
+                    ],
                 }),
             }),
             returnHoursHandler: async (url) => {
@@ -899,7 +919,15 @@ browserTest(
                 stations_out: [1],
                 available_dc_mw: null,
             },
-            ...Array.from({ length: 6 }, (_, i) => ({
+            ...[25, 0].map((grid_limit_mw) => ({
+                effect: "grid_limit" as const,
+                grid_limit_mw,
+                starts_at: `${DAY}T07:00:00Z`,
+                ends_at: `${DAY}T10:00:00Z`,
+                stations_out: [],
+                available_dc_mw: null,
+            })),
+            ...Array.from({ length: 4 }, (_, i) => ({
                 effect: "stations_out" as const,
                 starts_at: `${DAY}T${String(6 + i).padStart(2, "0")}:00:00Z`,
                 ends_at: `${DAY}T${String(7 + i).padStart(2, "0")}:00:00Z`,
@@ -929,7 +957,14 @@ browserTest(
             page
                 .getByRole("list", { name: "Bu gündeki kesintiler" })
                 .getByRole("listitem"),
-        ).toHaveCount(10);
+        ).toHaveCount(11);
+        await expect(
+            page.getByText(/Şebeke sınırı 25\s*MW AC: yarın 10:00–13:00/),
+        ).toBeVisible();
+        await expect(
+            page.getByText("Veriş yok: yarın 10:00–13:00"),
+        ).toBeVisible();
+        await expect(page.getByText(/TPYS’de talimat/)).toBeVisible();
         await expect(
             page.getByText("3 ve 4 numaralı istasyonlar: bugün 10:00–13:00"),
         ).toBeVisible();

@@ -136,9 +136,10 @@ def proven_stops(
 def plants_with_readings_missing() -> QuerySet[StopDecision, int]:
     """Plants whose meter still sends zeros although a person said that they are running."""
     recorded = PlantIncident.objects.filter(
+        Q(effect__in=WHOLE_PLANT_EFFECTS)
+        | Q(grid_limit_mw=0, plant__current_configuration__measurement_basis="net_export"),
         Q(ends_at__isnull=True) | Q(ends_at__gte=OuterRef("ends_at")),
         plant_id=OuterRef("plant_id"),
-        effect__in=WHOLE_PLANT_EFFECTS,
         planned=False,
         cancelled_at__isnull=True,
     )
@@ -333,8 +334,13 @@ def _recorded_spans(plant_id: int, first: datetime, last: datetime, now: datetim
     records = (
         PlantIncident.objects.filter(
             Q(ends_at__isnull=True) | Q(ends_at__gt=first),
+            Q(effect__in=WHOLE_PLANT_EFFECTS)
+            | Q(
+                grid_limit_mw=0,
+                cancelled_at__isnull=True,
+                plant__current_configuration__measurement_basis="net_export",
+            ),
             plant_id=plant_id,
-            effect__in=WHOLE_PLANT_EFFECTS,
             starts_at__lt=last,
         )
         # A cancelled plan says nothing about a stop that came all the same.

@@ -799,7 +799,7 @@ def _build_compared_day(
     day_start, day_end = local_day_bounds(production.date, zone.key)
     step = timedelta(minutes=resolution_minutes)
     daylight_keys: list[IntervalKey] = []
-    curtailed_spans = curtailed_hours(norm_slots, day_start)
+    curtailed_spans = curtailed_hours(norm_slots, day_start, day.limits)
     actual_map: dict[IntervalKey, _Actual] = {}
     cursor = day_start.astimezone(UTC)
     end_utc = day_end.astimezone(UTC)
@@ -837,6 +837,7 @@ def _build_compared_day(
             [(stop.starts_at, stop.ends_at) for stop in day.overlays],
             zone_name=zone.key,
             resolution_minutes=resolution_minutes,
+            limits=day.limits,
             compatible_plan_intervals=plan_map.keys() if plan_state == "paired" else None,
         )
     )

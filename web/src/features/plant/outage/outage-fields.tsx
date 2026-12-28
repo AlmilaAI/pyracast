@@ -38,6 +38,7 @@ import { sizesRecorded, StationChoice } from "./station-choice";
 // `direct`: the person may also say how many stations the plant has.
 export type Ceilings = {
     rows: CapacityRow[];
+    netExport?: boolean;
     direct: boolean;
 };
 
@@ -56,6 +57,7 @@ const EFFECTS = [
     ["plant_stopped", "wholePlant"],
     ["stations_out", "someStations"],
     ["reduced_capacity", "somePanels"],
+    ["grid_limit", "gridLimit"],
     ["unknown", "effectNotKnown"],
 ] as const satisfies readonly (readonly [Effect, string])[];
 
@@ -63,6 +65,7 @@ const EFFECTS = [
 const USUAL_KIND: Partial<Record<Effect, Outage["kind"]>> = {
     stations_out: "inverter",
     reduced_capacity: "panels",
+    grid_limit: "grid",
 };
 
 export function outageValues(
@@ -84,6 +87,12 @@ export function outageValues(
         });
     const kind = INCIDENT_KINDS.find((value) => value === data.get("kind"));
     if (!kind) throw new DisplayError(t("chooseAValidOutageType"));
+    const grid = decimalValue(formText(data, "grid_limit_mw"));
+    if (
+        effect === "grid_limit" &&
+        (grid === undefined || !Number.isFinite(grid) || grid < 0)
+    )
+        throw new DisplayError(t("gridRequired"));
     const panels = decimalValue(formText(data, "available_dc_mw").trim());
     if (
         effect === "reduced_capacity" &&
@@ -99,6 +108,9 @@ export function outageValues(
             ends_at,
             effect,
             stations_out: stations,
+            ...(effect === "grid_limit" && grid !== undefined
+                ? { grid_limit_mw: unscaleDecimal(grid, scale) }
+                : {}),
             available_dc_mw:
                 effect === "reduced_capacity" && panels !== undefined
                     ? unscaleDecimal(panels, scale)
@@ -115,89 +127,102 @@ type PanelsEntry = {
     onConfirmDecimal?: (typed: string) => void;
 };
 
-function PanelsField({
+function PowerField({
+    grid,
     recorded,
     capacity,
     inServiceNow,
     inputUnits,
-    dotIssue,
     onPanelsChange,
+    dotIssue,
     onConfirmDecimal,
 }: PanelsEntry & {
-    recorded: number | null | undefined;
-    capacity: CapacityRow | undefined;
+    grid: boolean;
+    recorded?: number | null;
+    capacity?: CapacityRow;
     inServiceNow: number | null;
 }) {
     const t = useTranslations("Outages");
     const format = useFormat();
-    const [panelsText, setPanelsText] = useState(() =>
+    const { scale } = inputUnits;
+    const unit = grid ? inputUnits.ac_power : inputUnits.dc_power;
+    const [value, setValue] = useState(() =>
         format.editableDecimal(
-            recorded == null ? null : scaleDecimal(recorded, inputUnits.scale),
+            recorded == null ? null : scaleDecimal(recorded, scale),
         ),
     );
+    const update = (next: string) => {
+        setValue(next);
+        onPanelsChange?.();
+    };
+    let hint;
+    if (grid) {
+        hint = t("gridHelp");
+        if (capacity?.export_limit_mw != null)
+            hint +=
+                " " +
+                t("gridConnection", {
+                    power: format.recordedQuantityScaled(
+                        capacity.export_limit_mw,
+                        unit,
+                        scale,
+                    ),
+                });
+    } else if (capacity) {
+        const ceiling = format.recordedScaled(capacity.dc_capacity_mw, scale);
+        hint =
+            inServiceNow === null
+                ? t("capacityCeiling", { value: ceiling, unit })
+                : t("capacityCeilingWithInService", {
+                      value: ceiling,
+                      unit,
+                      inService: format.panelPower(inServiceNow, inputUnits),
+                  });
+    }
     return (
         <>
             <div>
                 <Field
-                    label={t("availablePanelDCCapacityMW", {
-                        unit: inputUnits.dc_power,
-                    })}
-                    name="available_dc_mw"
+                    name={grid ? "grid_limit_mw" : "available_dc_mw"}
+                    label={t(
+                        grid ? "gridPower" : "availablePanelDCCapacityMW",
+                        { unit },
+                    )}
                     inputMode="decimal"
                     max={
-                        capacity
-                            ? scaleDecimal(
-                                  capacity.dc_capacity_mw,
-                                  inputUnits.scale,
-                              )
+                        !grid && capacity
+                            ? scaleDecimal(capacity.dc_capacity_mw, scale)
                             : undefined
                     }
-                    hint={
-                        capacity
-                            ? inServiceNow !== null
-                                ? t("capacityCeilingWithInService", {
-                                      value: format.recordedScaled(
-                                          capacity.dc_capacity_mw,
-                                          inputUnits.scale,
-                                      ),
-                                      unit: inputUnits.dc_power,
-                                      inService: format.panelPower(
-                                          inServiceNow,
-                                          inputUnits,
-                                      ),
-                                  })
-                                : t("capacityCeiling", {
-                                      value: format.recordedScaled(
-                                          capacity.dc_capacity_mw,
-                                          inputUnits.scale,
-                                      ),
-                                      unit: inputUnits.dc_power,
-                                  })
-                            : undefined
-                    }
-                    value={panelsText}
-                    onChange={(event) => {
-                        setPanelsText(event.currentTarget.value);
-                        onPanelsChange?.();
-                    }}
+                    hint={hint}
+                    value={value}
+                    onChange={(event) => update(event.currentTarget.value)}
                 />
+                {grid && (
+                    <button
+                        type="button"
+                        className="button secondary"
+                        onClick={() => update("0")}
+                    >
+                        {t("noExport")}
+                    </button>
+                )}
                 {dotIssue && onConfirmDecimal && (
                     <ThousandsDotWarning
                         issue={dotIssue}
-                        unit={inputUnits.dc_power}
-                        onUseWhole={(whole) => {
-                            setPanelsText(whole);
-                            onPanelsChange?.();
-                        }}
+                        unit={unit}
+                        onUseWhole={update}
                         onConfirm={onConfirmDecimal}
                     />
                 )}
             </div>
             <p className="fine">
                 {t(
-                    inServiceNow !== null
-                        ? "panelsHelpWithOtherLosses"
-                        : "panelsHelp",
+                    grid
+                        ? "gridAdvice"
+                        : inServiceNow !== null
+                          ? "panelsHelpWithOtherLosses"
+                          : "panelsHelp",
                 )}
             </p>
         </>
@@ -220,6 +245,7 @@ function usualKind(
     effect: Effect | "",
     { found, ahead }: { found: boolean; ahead: boolean },
 ): Outage["kind"] | "" {
+    if (effect === "grid_limit") return "grid";
     if (found) return "other";
     if (ahead) return "maintenance";
     return (effect && USUAL_KIND[effect]) || "";
@@ -415,9 +441,15 @@ function LossSize({
                     hint={stationsHint}
                 />
             )}
-            {effect === "reduced_capacity" && (
-                <PanelsField
-                    recorded={outage?.available_dc_mw}
+            {(effect === "grid_limit" || effect === "reduced_capacity") && (
+                <PowerField
+                    key={effect}
+                    grid={effect === "grid_limit"}
+                    recorded={
+                        effect === "grid_limit"
+                            ? outage?.grid_limit_mw
+                            : outage?.available_dc_mw
+                    }
                     capacity={capacity}
                     inServiceNow={inServiceNow}
                     {...panels}
@@ -429,6 +461,14 @@ function LossSize({
 
 const iso = (moment: string | number | null | undefined) =>
     instant(moment)?.toISOString() ?? "";
+
+function reasonOptions(effect: Effect | "") {
+    return INCIDENT_KINDS.filter(
+        (kind) =>
+            effect !== "grid_limit" ||
+            ["grid", "fault", "maintenance"].includes(kind),
+    );
+}
 
 export function OutageFields({
     outage,
@@ -485,8 +525,9 @@ export function OutageFields({
     const partial = isPartial(effect);
     const period = formPeriod(periods);
     const [chosenKind, setChosenKind] = useState(opened.kind);
+    const kinds = reasonOptions(effect);
     const kind =
-        chosenKind ??
+        kinds.find((k) => k === chosenKind) ??
         usualKind(effect, {
             found: !!candidate,
             ahead: period.ahead,
@@ -499,11 +540,16 @@ export function OutageFields({
                 name="effect"
                 legend={t("whatIsOut")}
                 value={effect}
-                options={EFFECTS.map(
-                    ([value, key]) => [value, t(key)] as const,
-                )}
+                options={EFFECTS.filter(
+                    ([value]) => value !== "grid_limit" || ceilings?.netExport,
+                ).map(([value, key]) => [value, t(key)] as const)}
                 required
-                onChange={setChosenEffect}
+                onChange={(value) => {
+                    setChosenEffect(value);
+                    if (value === "grid_limit" || effect === "grid_limit")
+                        setChosenKind(undefined);
+                    panels.onPanelsChange?.();
+                }}
             />
             {standing && onShowRecord && repeats(period, standing) && (
                 <StopStands
@@ -527,11 +573,12 @@ export function OutageFields({
             <OutagePeriods
                 state={periods}
                 partial={partial}
+                grid={effect === "grid_limit"}
                 several={
                     !outage &&
                     !candidate &&
                     !requestsOne &&
-                    effect === "plant_stopped" &&
+                    (effect === "plant_stopped" || effect === "grid_limit") &&
                     (period.ahead || stopHours.length > 1)
                 }
                 leftOut={requestsOne ? stopHours.slice(1) : []}
@@ -551,9 +598,11 @@ export function OutageFields({
                 required
             >
                 {!kind && <option value="">{t("choose")}</option>}
-                {INCIDENT_KINDS.map((kind) => (
+                {kinds.map((kind) => (
                     <option key={kind} value={kind}>
-                        {label("IncidentKind", kind)}
+                        {effect === "grid_limit" && kind === "grid"
+                            ? t("gridOrder")
+                            : label("IncidentKind", kind)}
                     </option>
                 ))}
             </Select>

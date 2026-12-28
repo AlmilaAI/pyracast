@@ -109,7 +109,8 @@ def _record(row: MethodIssue, loss: PartialOutage) -> PlantIncident:
         plant_id=row.plant_id,
         declared_configuration=configuration,
         kind="maintenance",
-        effect="stations_out",
+        effect="stations_out" if loss.grid_limit_mw is None else "grid_limit",
+        grid_limit_mw=loss.grid_limit_mw,
         starts_at=loss.starts_at,
         ends_at=loss.ends_at,
         stations_out=sorted(loss.stations),
@@ -782,6 +783,21 @@ def test_mid_hour_concurrent_partial_and_full_stop_and_quarters(morning: Morning
     )
     assert hourly_concurrent["intervals"][9]["energy_mwh"] == pytest.approx(25.0, abs=1e-9)
 
+    zero = PartialOutage(nine, nine + timedelta(minutes=20), frozenset(), None, grid_limit_mw=0)
+    before_stop = forecast_under_outages(
+        row, None, losses=(zero,), stops=(), resolution_minutes=15, now=SLOT
+    )
+    remaining = [piece["energy_mwh"] for piece in before_stop["intervals"][38:40]]
+    for minutes in (15, 60):
+        limited = forecast_under_outages(
+            row, None, losses=(zero,), stops=(half_stop,), resolution_minutes=minutes, now=SLOT
+        )
+        per_hour = 60 // minutes
+        pieces = limited["intervals"][9 * per_hour : 10 * per_hour]
+        assert sum(piece["energy_mwh"] for piece in pieces) == pytest.approx(sum(remaining))
+        if minutes == 15:
+            assert [piece["energy_mwh"] for piece in pieces] == pytest.approx([0, 0, *remaining])
+
     # Half stations returning at 09:30 on a 50 MW hour: first two quarters stay under the 50 MW
     # cap and concurrent full stop 09:00..09:30 zeroes Q1/Q2 without altering Q3/Q4.
     quarter_partial = forecast_under_outages(
@@ -1290,8 +1306,10 @@ def test_stop_reopened_after_stated_end_passes_without_production_gets_return_ho
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("grid", [False, True])
 def test_return_hours_endpoint_matches_excel_for_every_choice_and_leaves_state_unchanged(
     morning: Morning,
+    grid: bool,
 ) -> None:
     from io import BytesIO
     from math import fsum
@@ -1305,20 +1323,29 @@ def test_return_hours_endpoint_matches_excel_for_every_choice_and_leaves_state_u
 
     morning.configure(SLOT - 3 * HOUR, language="tr")
     morning.at(SLOT)
-    row = _publish(morning)
+    row = (
+        _publish(morning, PartialOutage(MORNING, None, frozenset(), None, grid_limit_mw=25))
+        if grid
+        else _publish(morning)
+    )
     configuration = row.configuration
     assert configuration is not None
-    stop = PlantIncident.objects.create(
-        plant_id=row.plant_id,
-        declared_configuration=configuration,
-        kind="fault",
-        effect=OutageEffect.PLANT_STOPPED,
-        starts_at=MORNING,
-        ends_at=None,
-        created_by=configuration.created_by,
-        updated_by=configuration.created_by,
+    stop = (
+        PlantIncident.objects.get(plant_id=row.plant_id)
+        if grid
+        else PlantIncident.objects.create(
+            plant_id=row.plant_id,
+            declared_configuration=configuration,
+            kind="fault",
+            effect=OutageEffect.PLANT_STOPPED,
+            starts_at=MORNING,
+            ends_at=None,
+            created_by=configuration.created_by,
+            updated_by=configuration.created_by,
+        )
     )
-    _revise(stop)
+    if not grid:
+        _revise(stop)
 
     other_user = User.objects.create_user(username="colleague-viewer")
     Membership.objects.create(
@@ -1343,7 +1370,8 @@ def test_return_hours_endpoint_matches_excel_for_every_choice_and_leaves_state_u
     assert a_forecast["return_hours_available"] is True
     assert a_forecast["day_outages"] == [
         {
-            "effect": "plant_stopped",
+            "effect": "grid_limit" if grid else "plant_stopped",
+            **({"grid_limit_mw": 25} if grid else {}),
             "starts_at": MORNING.astimezone(UTC).isoformat(),
             "ends_at": None,
             "stations_out": [],
@@ -1435,6 +1463,9 @@ def test_return_hours_endpoint_matches_excel_for_every_choice_and_leaves_state_u
     _revise(stop)
     stale_resp = client_a.get(f"{return_url}&expected_stamp={a_forecast['figure_stamp']}")
     assert stale_resp.status_code == 409
+
+    if grid:
+        return
 
     # Once ended with a stated end, return hours are no longer offered.
     after_forecast = client_a.get(forecast_url).json()
@@ -1628,3 +1659,136 @@ def test_return_hour_trial_uses_fsum_on_half_up_rounding_boundary() -> None:
     # Empty hours in return_hours returns None cleanly.
     empty_outlook = {**outlook, "return_hours": {**outlook["return_hours"], "hours": []}}  # type: ignore[dict-item]
     assert forecast_return_hour_trial(empty_outlook, return_at=None, language="tr") is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_grid_limit_agrees_on_page_mail_and_file(morning: Morning) -> None:
+    morning.configure(SLOT - 3 * HOUR, language="en")
+    limit = PartialOutage(MORNING, None, frozenset(), None, grid_limit_mw=25)
+    _publish(morning, limit, quarters=True)
+    page = _page(morning)
+    assert page["day_outages"][0]["grid_limit_mw"] == 25
+    assert _of_page(page) == Shown((50, 100), ((25, 50), (25, 50)))
+    morning.sent()
+    (message,) = mail.outbox
+    assert "Grid limit 25" in str(message.body)
+    assert _of_file(message, NAMES[Assumption.OUTAGE_OVER][0], "Hourly values") == _of_page(page)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_return_trials_keep_scheduled_limits_and_independent_losses(morning: Morning) -> None:
+    from pyracast.plants.incident_forecasts import known_outages
+
+    limits = tuple(
+        PartialOutage(MORNING, None, frozenset(), None, grid_limit_mw=mw) for mw in (0, 25)
+    )
+    scheduled = PartialOutage(
+        START + 10 * HOUR, START + 11 * HOUR, frozenset(), None, grid_limit_mw=10
+    )
+    row = _publish(morning, out(MORNING, None, 1), *limits, scheduled)
+    known = known_outages(row.plant_id, MORNING, END, SLOT)
+    assert row.payloads
+    states = module.return_hour_states(row, None, row.payloads["60"], known, SLOT)
+    assert states is not None
+    assert len(states.hourly_states) == 8
+    recorded = module.prepare_return_hour_states(row, None, replace(known, losses=None), 60, SLOT)
+    assert recorded is not None
+    assert recorded.states == states
+    for mask, state in enumerate(states.hourly_states):
+        active = [item for index, item in enumerate(states.outages) if (mask >> index) & 1]
+        power = 50 * (27 if any(item.stations_out for item in active) else 28) / 28
+        left = min(
+            [power, *(item.grid_limit_mw for item in active if item.grid_limit_mw is not None)]
+        )
+        for hour, expected in [(9, left), (10, min(10, left))]:
+            assert state[(START + hour * HOUR).astimezone(UTC).isoformat()] == pytest.approx(
+                expected
+            )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_workbook_names_a_grid_period_across_two_days_once(morning: Morning) -> None:
+    from pyracast.update_clock import morning_of
+    from tests.support.method_email import issue
+
+    morning.configure(SLOT - 3 * HOUR, language="en")
+    start = SLOT - HOUR
+    limit = PartialOutage(MORNING, None, frozenset(), None, grid_limit_mw=25)
+    _publish(morning, limit)
+    today = issue(morning.facts, TODAY, start, 50, reference=morning_of(start))
+    _with_losses(today, limit)
+    morning.sent()
+    (message,) = mail.outbox
+    periods = [
+        str(row[0])
+        for row in attached_sheet(message).iter_rows(values_only=True)
+        if "Grid limit 25 MW AC ·" in str(row[0])
+    ]
+    assert len(periods) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("equipment", [False, True])
+def test_an_old_export_limit_leaves_gross_return_choices_alone(
+    morning: Morning, equipment: bool
+) -> None:
+    row = _publish(morning, *((OPEN,) if equipment else ()))
+    _record(row, PartialOutage(MORNING, None, frozenset(), None, grid_limit_mw=0))
+    _stop(morning, MORNING, None)
+    assert row.configuration is not None
+    row.configuration.measurement_basis = "ac_generation"
+    known = known_outages(row.plant_id, MORNING, END, SLOT)
+    states = module._day_open_outages(row, None, known, SLOT)
+    assert states is not None
+    assert len(states.open_outages) == 1 + int(equipment)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize("small", [True, False])
+def test_grid_instructions_retain_their_precision_in_mail_and_both_files(
+    monkeypatch: pytest.MonkeyPatch, language: str, small: bool
+) -> None:
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from tests.support.updated_forecast_mail import mail_plant
+
+    m = mail_plant(monkeypatch, small=small)
+    m.configure(SLOT - 3 * HOUR, language=language)
+    limits = tuple(
+        PartialOutage(
+            START + (9 + i) * HOUR, START + (10 + i) * HOUR, frozenset(), None, grid_limit_mw=limit
+        )
+        for i, limit in enumerate((24.999, 0.004, 0))
+    )
+    row = _publish(m, *limits)
+    m.at(SLOT)
+    client = Client()
+    client.force_login(m.system.member)
+    scope = f"/api/tenants/{m.system.tenant.pk}/regions/{m.system.region.pk}"
+    export = client.get(
+        f"{scope}/plants/{row.plant_id}/forecast/export/",
+        {"date": TOMORROW.isoformat()},
+        headers={"Accept-Language": language},
+    )
+    assert export.status_code == 200
+    m.sent()
+    (message,) = mail.outbox
+    page = load_workbook(BytesIO(export.content), data_only=True).active
+    assert page is not None
+    label = "Grid limit" if language == "en" else "Şebeke sınırı"  # noqa: RUF001
+    zero = "No export" if language == "en" else "Veriş yok"
+    first = "24.999" if small == (language == "tr") else "24,999"
+    second = "4" if small else ("0.004" if language == "en" else "0,004")
+    unit = "kW AC" if small else "MW AC"
+    texts = [
+        str(message.body),
+        *(str(list(sheet.values)) for sheet in (page, attached_sheet(message))),
+    ]
+    for text in texts:
+        clean = text.replace("\\xa0", " ").replace("\xa0", " ")
+        assert f"{label} {first} {unit}" in clean
+        assert f"{label} {second} {unit}" in clean
+        assert zero in clean

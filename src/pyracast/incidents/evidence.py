@@ -47,6 +47,7 @@ class IncidentEvidence:
     declared_configuration_id: int
     cancelled_at: datetime | None
     planned: bool = False
+    grid_limit_mw: float | None = None
 
     @property
     def stops_plant(self) -> bool:
@@ -81,6 +82,18 @@ def decode_panels(value: object) -> float | None:
     if not isfinite(float(value)) or value <= 0:
         raise ValueError("A stored panel capacity is not a finite positive number.")
     return value
+
+
+def decode_grid_limit(value: object) -> float | None:
+    if value is None:
+        return None
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int | float)
+        or not 0 <= value < float("inf")
+    ):
+        raise ValueError("Invalid grid limit.")
+    return float(value)
 
 
 def decode_effect(value: object) -> OutageEffect:
@@ -152,7 +165,11 @@ def _decode_evidence(
     recorded_at: datetime,
 ) -> IncidentEvidence:
     effect = decode_effect(data["effect"])
+    grid_limit = decode_grid_limit(data.get("grid_limit_mw"))
+    if (effect == OutageEffect.GRID_LIMIT) != (grid_limit is not None):
+        raise ValueError("Grid limit does not match the recorded effect.")
     return IncidentEvidence(
+        grid_limit_mw=grid_limit,
         incident_id=incident_id,
         revision_id=revision_id,
         revision=revision,

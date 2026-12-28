@@ -46,6 +46,7 @@ const COLUMN_UNITS = {
     effect: null,
     stations_out: null,
     panels_in_service_mw: "dc_power",
+    grid_limit_mw: "ac_power",
     notes: null,
     latitude: null,
     longitude: null,

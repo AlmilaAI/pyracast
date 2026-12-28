@@ -471,6 +471,7 @@ const outage: Schemas["IncidentOutput"] = {
     effect: "stations_out",
     stations_out: [10, 12],
     available_dc_mw: null,
+    grid_limit_mw: null,
     declared_configuration_id: 31,
     status: "active",
     created_at: "2026-11-11T12:00:00Z",
@@ -699,6 +700,7 @@ test("the outage file names its columns, types, effects and states as the screen
             "Effect",
             "Stations out",
             "Panel capacity still in service (MWp)",
+            "Grid limit (MW AC)",
             "Notes",
         ],
         [
@@ -709,6 +711,7 @@ test("the outage file names its columns, types, effects and states as the screen
             null,
             "Inverter stations out",
             "10, 12",
+            null,
             null,
             "line one\nline two",
         ],
@@ -721,6 +724,7 @@ test("the outage file names its columns, types, effects and states as the screen
             "Some panels out",
             null,
             120.5,
+            null,
             "",
         ],
     ]);
@@ -734,6 +738,7 @@ test("the outage file names its columns, types, effects and states as the screen
         "Etki",
         "Devre dışı istasyonlar",
         "Devrede kalan panel gücü (MWp)",
+        "Şebeke sınırı (MW AC)",
         "Notlar",
     ]);
     expect(first?.slice(1, 3)).toEqual(["İnverter", "Devam ediyor"]);

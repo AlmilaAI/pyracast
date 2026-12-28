@@ -20,6 +20,8 @@ from pyracast.notifications.report_notes import (
     assumed_state_line,
     back_in_service_notes,
     figure_columns,
+    grid_lines,
+    grid_text,
     panels_text,
     stale_notice,
     unchecked_outages_line,
@@ -68,6 +70,13 @@ def _notes(
         notes.append(_("The Forecast column includes the recorded full outage."))
     if any(shown.outage_planned for shown in included):
         notes.append(_("The Forecast column includes the planned full outage."))
+    notes.extend(
+        dict.fromkeys(
+            line.replace(NBSP, " ")
+            for item in days
+            for line in grid_lines(item, report.display_units)
+        )
+    )
     for item, shown in zip(days, figures, strict=True):
         values = {"date": day_text(item.day)}
         if shown.gap == "missing":
@@ -146,6 +155,8 @@ def _outage_label(outage: OpenOutageItem, units: DisplayUnits) -> str:
             "Inverter stations %(numbers)s",
             len(outage.stations_out),
         ) % {"numbers": _station_numbers(outage.stations_out)}
+    if outage.grid_limit_mw is not None:
+        return grid_text(outage.grid_limit_mw, units).replace(NBSP, " ")
     if outage.available_dc_mw is not None:
         return _("In service: %(state)s") % {
             "state": panels_text(outage.available_dc_mw, units).replace(NBSP, " ")

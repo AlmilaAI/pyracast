@@ -14,6 +14,7 @@ from pyracast.incidents.evidence import (
     IncidentEvidence,
     _newest_revisions,
     decode_effect,
+    decode_grid_limit,
     decode_instant,
     decode_moment,
     decode_panels,
@@ -187,6 +188,8 @@ def _concerned(
             if stops_plant(row):
                 if _may_still_stand(row.starts_at, row.ends_at, row.created_at, lately):
                     concerned[row.pk] = row, frozenset()
+            elif row.effect == OutageEffect.GRID_LIMIT:
+                concerned[row.pk] = row, frozenset()
             elif row.effect == OutageEffect.REDUCED_CAPACITY:
                 if _panels_back(lately, row.ends_at):
                     concerned[row.pk] = row, frozenset()
@@ -247,6 +250,7 @@ def loss_state_key(snapshot: Mapping[str, Any]) -> tuple[object, ...]:
         decode_moment(snapshot["ends_at"]),
         decode_moment(snapshot["cancelled_at"]),
         decode_stations(snapshot["stations_out"]),
+        decode_grid_limit(snapshot.get("grid_limit_mw")),
         # Snapshots recorded before effects keep old figures that only reduced-capacity losses read.
         decode_panels(snapshot["available_dc_mw"])
         if effect == OutageEffect.REDUCED_CAPACITY
@@ -562,6 +566,7 @@ class OpenLossPrompt:
     question: OpenLossQuestionKind | StopQuestionKind
     since_clock: str | None = None
     panels_mwp: float | None = None
+    grid_limit_mw: float | None = None
     stations_out_count: int | None = None
     stations_out: tuple[int, ...] = ()
     # From when the forecast counts on what the outage held, or counted on it until the meter
@@ -625,6 +630,7 @@ class _StatedLoss:
     recorded_at: datetime
     stations_out: tuple[int, ...]
     panels_mwp: float | None
+    grid_limit_mw: float | None
 
 
 def _stated_loss(revision: IncidentRevision) -> _StatedLoss | None:
@@ -654,6 +660,7 @@ def _stated_loss(revision: IncidentRevision) -> _StatedLoss | None:
             recorded_at=revision.incident.created_at,
             stations_out=stations,
             panels_mwp=panels_mwp,
+            grid_limit_mw=decode_grid_limit(data.get("grid_limit_mw")),
         )
 
 
@@ -739,6 +746,7 @@ def _recorded_loss_prompts(
                     else None
                 ),
                 panels_mwp=loss.panels_mwp,
+                grid_limit_mw=loss.grid_limit_mw,
                 stations_out_count=len(stations) or None,
                 stations_out=tuple(sorted(stations)),
                 stated_end=state.reopened_from

@@ -28,6 +28,7 @@ from tests.support.change_request_boundaries import (
     RequestCase,
     approve,
     incident_request,
+    incident_values,
     make_request_case,
     production_request,
     review_fingerprint,
@@ -74,11 +75,22 @@ def blocked_approval(
     return future, entered
 
 
+def grid_request(case: RequestCase) -> ChangeRequest:
+    return operations.submit_incident(
+        *case.scope(case.proposer),
+        action="create",
+        idempotency_key=uuid4(),
+        values=incident_values() | {"effect": "grid_limit", "kind": "grid", "grid_limit_mw": 0},
+    )
+
+
+@pytest.mark.parametrize("submit", [incident_request, grid_request])
 def test_concurrent_approvals_apply_one_canonical_incident(
     monkeypatch: pytest.MonkeyPatch,
+    submit: Callable[[RequestCase], ChangeRequest],
 ) -> None:
     case = make_request_case(monkeypatch)
-    proposal = incident_request(case)
+    proposal = submit(case)
     with ThreadPoolExecutor(max_workers=1) as pool:
         with transaction.atomic():
             Tenant.objects.select_for_update().get(pk=case.system.tenant.pk)
@@ -97,7 +109,7 @@ def test_decision_winning_tenant_lock_prevents_waiting_approval(
     monkeypatch: pytest.MonkeyPatch, winner: str
 ) -> None:
     case = make_request_case(monkeypatch)
-    proposal = incident_request(case)
+    proposal = grid_request(case)
     with ThreadPoolExecutor(max_workers=1) as pool:
         with transaction.atomic():
             Tenant.objects.select_for_update().get(pk=case.system.tenant.pk)

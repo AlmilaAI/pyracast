@@ -236,6 +236,7 @@ def _before(baseline: IncidentRevision) -> dict[str, Any]:
         "revision": baseline.revision,
         **snapshot,
         "available_dc_mw": panels,
+        "grid_limit_mw": snapshot.get("grid_limit_mw"),
     }
 
 

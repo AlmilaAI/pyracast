@@ -1629,3 +1629,53 @@ def test_a_correction_needs_no_reason_but_its_refusal_does(
         assert response.status_code == 400
         assert "reason" in response.json()["fields"]
     assert ChangeRequest.objects.filter(status="pending").count() == 2
+
+
+def test_a_grid_proposal_cannot_be_approved_after_switching_to_gross_generation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from pyracast.errors import DomainError
+
+    case = make_request_case(monkeypatch)
+    values = incident_values() | {"kind": "grid", "effect": "grid_limit", "grid_limit_mw": 25}
+    request = submit_incident(
+        *case.scope(case.proposer), action="create", idempotency_key=uuid4(), values=values
+    )
+    reviewer = case.system.member
+    tenant = case.system.tenant.pk
+    opened = request_detail(Member(reviewer), tenant, request.pk)
+    revise_plant(
+        *case.scope(reviewer),
+        PlantParameters(
+            name=case.plant.name,
+            production_start=declared_start(case.plant),
+            measurement_basis="ac_generation",
+        ),
+    )
+    with pytest.raises(ConflictError):
+        approve_request(
+            Member(reviewer), tenant, request.pk, review_fingerprint=opened["review_fingerprint"]
+        )
+    with pytest.raises(DomainError):
+        save_incident(*case.scope(reviewer), **values)
+    assert not PlantIncident.objects.filter(plant=case.plant).exists()
+
+
+def test_replaying_a_pre_limit_outage_proposal_still_matches_a_blank_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = make_request_case(monkeypatch)
+    key = uuid4()
+
+    def propose(**extra: Any) -> ChangeRequest:
+        return submit_incident(
+            *case.scope(case.proposer),
+            action="create",
+            idempotency_key=key,
+            values=incident_values() | extra,
+        )
+
+    original = propose()
+    assert propose(grid_limit_mw=None).pk == original.pk
+    with pytest.raises(ConflictError):
+        propose(effect="grid_limit", kind="grid", grid_limit_mw=0)

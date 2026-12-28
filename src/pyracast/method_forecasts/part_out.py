@@ -1,9 +1,10 @@
 """The forecast of a day with a loss of stations or panels, laid over the whole plant's."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import cached_property
+from itertools import pairwise
 from math import fsum
 from typing import Any, Self
 
@@ -13,6 +14,7 @@ from pyracast.forecast_method.contract import DatedFacts, DayForecast, FloatArra
 from pyracast.forecast_method.open_blend import in_force_on
 from pyracast.incidents.capacity_timeline import CapacityTimeline, PartialOutage
 from pyracast.incidents.evidence import (
+    decode_grid_limit,
     decode_instant,
     decode_moment,
     decode_panels,
@@ -21,17 +23,22 @@ from pyracast.incidents.evidence import (
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import local_day
 from pyracast.plants.numerics import PowerInterval
+from pyracast.plants.quarter_forecast import capped_quarter_energies
 from pyracast.shared_correction.part_out import (
+    GridHour,
     HourPart,
     PartInService,
     PartSlice,
+    WholeHour,
     WholePlantDay,
     with_part_out,
 )
+from pyracast.solar import Daylight, daylight_window
 
 # In the stored stages of a forecast that a loss came near.
 WHOLE_PLANT = "whole_plant"
 _HOUR = timedelta(hours=1)
+_QUARTER = timedelta(minutes=15)
 
 
 @dataclass(frozen=True)
@@ -53,6 +60,11 @@ class DayWithoutLosses:
                     "ends_at": None if loss.back_at is None else loss.back_at.isoformat(),
                     "stations_out": sorted(loss.stations),
                     "available_dc_mw": loss.panels_mw,
+                    **(
+                        {"grid_limit_mw": loss.grid_limit_mw}
+                        if loss.grid_limit_mw is not None
+                        else {}
+                    ),
                 }
                 for loss in self.losses
             ],
@@ -72,6 +84,7 @@ class DayWithoutLosses:
                     decode_moment(loss["ends_at"]),
                     frozenset(decode_stations(loss["stations_out"])),
                     decode_panels(loss["available_dc_mw"]),
+                    grid_limit_mw=decode_grid_limit(loss.get("grid_limit_mw")),
                 )
                 for loss in stored["losses"]
             ),
@@ -95,13 +108,16 @@ def _hour_limit(part: HourPart, cap_mw: float) -> float:
     if part is None:
         return cap_mw
     if isinstance(part, PartInService):
-        return part.limit_mw
+        return part.export_mw
+    if isinstance(part, GridHour):
+        return fsum(part.quarters_mwh)
     if not part:
         return cap_mw
-    total = fsum(piece.seconds for piece in part)
+    total = fsum(piece.duration.total_seconds() for piece in part)
     return (
         fsum(
-            piece.seconds * (cap_mw if piece.part is None else piece.part.limit_mw)
+            piece.duration.total_seconds()
+            * (cap_mw if piece.part is None else piece.part.export_mw)
             for piece in part
         )
         / total
@@ -112,42 +128,60 @@ def limits_mw(parts: Iterable[HourPart], cap_mw: float) -> FloatArray:
     return np.array([_hour_limit(part, cap_mw) for part in parts])
 
 
+def grid_hour(part: HourPart) -> bool:
+    if isinstance(part, GridHour):
+        return True
+    if isinstance(part, tuple):
+        return any(grid_hour(piece.part) for piece in part)
+    return part is not None and part.export_mw < part.limit_mw
+
+
 def has_split_hours(parts: Iterable[HourPart]) -> bool:
-    return any(isinstance(part, tuple) and len(part) > 1 for part in parts)
+    return any(_split(part) for part in parts)
+
+
+def _split(part: HourPart) -> bool:
+    return isinstance(part, GridHour) or (isinstance(part, tuple) and len(part) > 1)
 
 
 def _offset_slices(
-    slices: tuple[tuple[float, float | None, float], ...],
-) -> list[tuple[float, float, float | None, float]]:
-    cursor = 0.0
-    positioned: list[tuple[float, float, float | None, float]] = []
-    for seconds, power, limit in slices:
-        positioned.append((cursor, cursor + seconds, power, limit))
-        cursor += seconds
+    slices: tuple[tuple[timedelta, float | None, float], ...],
+) -> list[tuple[timedelta, timedelta, float | None, float]]:
+    cursor = timedelta()
+    positioned: list[tuple[timedelta, timedelta, float | None, float]] = []
+    for duration, power, limit in slices:
+        positioned.append((cursor, cursor + duration, power, limit))
+        cursor += duration
     return positioned
 
 
 def quarter_part_profile(
     whole: WholePlantDay, parts: Sequence[HourPart]
-) -> tuple[FloatArray, FloatArray]:
+) -> tuple[FloatArray, FloatArray | None]:
     """Per-quarter `(caps_mw, weights)` of shape `(len(parts), 4)` preserving sub-hour edges."""
     caps = np.empty((len(parts), 4), dtype=np.float64)
     weights = np.empty((len(parts), 4), dtype=np.float64)
+    use_sky = not any(
+        p.equipment_split if isinstance(p, GridHour) else isinstance(p, tuple) for p in parts
+    )
     for hour_idx, (hour, part) in enumerate(zip(whole.hours, parts, strict=True)):
+        if isinstance(part, GridHour):
+            caps[hour_idx] = weights[hour_idx] = np.array(part.quarters_mwh) * 4
+            continue
         positioned = _offset_slices(hour.slice_powers(part, whole.cap_mw))
         for q_idx in range(4):
-            q_start = q_idx * 900.0
-            q_end = (q_idx + 1) * 900.0
+            q_start = q_idx * _QUARTER
+            q_end = (q_idx + 1) * _QUARTER
             cap_sum = 0.0
             weight_sum = 0.0
             for s_start, s_end, power, limit in positioned:
-                overlap = min(q_end, s_end) - max(q_start, s_start)
+                overlap = (min(q_end, s_end) - max(q_start, s_start)).total_seconds()
                 if overlap > 0.0:
                     cap_sum += overlap * limit
                     weight_sum += overlap * (0.0 if power is None else power)
-            caps[hour_idx, q_idx] = cap_sum / 900.0
+            caps[hour_idx, q_idx] = min(whole.cap_mw, cap_sum / 900.0)
             weights[hour_idx, q_idx] = weight_sum / 900.0
-    return caps, weights
+    return caps, None if use_sky else weights
 
 
 def sliced_power_steps(
@@ -156,14 +190,14 @@ def sliced_power_steps(
     """Power intervals preserving sub-hour partial-loss boundaries for downstream stop overlays."""
     result: list[PowerInterval] = []
     for hour_start, hour, part in zip(hour_starts, whole.hours, parts, strict=True):
-        if not isinstance(part, tuple) or len(part) <= 1 or hour.power_mw is None:
+        if not _split(part) or hour.power_mw is None:
             result.append(
                 PowerInterval(hour_start, hour_start + _HOUR, hour.left_by_hour(part, whole.cap_mw))
             )
             continue
         cursor = hour_start
-        for seconds, power, _ in hour.slice_powers(part, whole.cap_mw):
-            end = cursor + timedelta(seconds=seconds)
+        for duration, power, _ in hour.slice_powers(part, whole.cap_mw):
+            end = cursor + duration
             result.append(PowerInterval(cursor, end, power))
             cursor = end
     return tuple(result)
@@ -222,32 +256,45 @@ def sliced_quarter_steps(
         zip(hour_starts, whole.hours, parts, strict=True)
     ):
         hour_quarters = quarter_steps[4 * hour_idx : 4 * (hour_idx + 1)]
-        if not isinstance(part, tuple) or len(part) <= 1 or hour.power_mw is None:
+        if not _split(part) or hour.power_mw is None:
             result.extend(hour_quarters)
             continue
-        positioned = _offset_slices(hour.slice_powers(part, whole.cap_mw))
-        for q_idx, q_step in enumerate(hour_quarters):
-            q_start_s = q_idx * 900.0
-            q_end_s = (q_idx + 1) * 900.0
-            overlaps: list[tuple[datetime, datetime, float, float, float]] = []
-            for s_start, s_end, power, limit in positioned:
-                a = max(q_start_s, s_start)
-                b = min(q_end_s, s_end)
-                if b > a:
-                    overlaps.append(
-                        (
-                            hour_start + timedelta(seconds=a),
-                            hour_start + timedelta(seconds=b),
-                            b - a,
-                            0.0 if power is None else power,
-                            limit,
-                        )
-                    )
-            if len(overlaps) <= 1:
-                result.append(q_step)
-            else:
-                result.extend(_split_quarter_interval(q_step, overlaps))
+        if grid_hour(part):
+            result.extend(sliced_power_steps(replace(whole, hours=(hour,)), (part,), (hour_start,)))
+        else:
+            slices = hour.slice_powers(part, whole.cap_mw)
+            result.extend(piece for _, piece in _quarter_pieces(hour_quarters, hour_start, slices))
     return tuple(result)
+
+
+def _quarter_pieces(
+    hour_quarters: Sequence[PowerInterval],
+    hour_start: datetime,
+    slices: tuple[tuple[timedelta, float | None, float], ...],
+) -> Iterator[tuple[int, PowerInterval]]:
+    positioned = _offset_slices(slices)
+    for q_idx, q_step in enumerate(hour_quarters):
+        q_start = q_idx * _QUARTER
+        q_end = (q_idx + 1) * _QUARTER
+        overlaps: list[tuple[datetime, datetime, float, float, float]] = []
+        for s_start, s_end, power, limit in positioned:
+            a = max(q_start, s_start)
+            b = min(q_end, s_end)
+            if b > a:
+                overlaps.append(
+                    (
+                        hour_start + a,
+                        hour_start + b,
+                        (b - a).total_seconds(),
+                        0.0 if power is None else power,
+                        limit,
+                    )
+                )
+        if len(overlaps) <= 1:
+            yield q_idx, q_step
+        else:
+            for piece in _split_quarter_interval(q_step, overlaps):
+                yield q_idx, piece
 
 
 def recorded_stages(day: DayForecast) -> dict[str, object] | None:
@@ -313,7 +360,9 @@ class LossesOnDays:
             return day
         cap_mw = _facts_on(self.plant, day.day).export_limit_mw
         whole = WholePlantDay.of(day, uncapped_mw, cap_mw)
-        parts = parts_in_service(self.timeline, [hour.start for hour in day.hours], cap_mw)
+        parts = forecast_parts(
+            self.timeline, [hour.start for hour in day.hours], whole, self.plant, day.day
+        )
         left = with_part_out(day, whole, parts)
         known = {item.name: getattr(left, item.name) for item in fields(DayForecast)}
         kept = DayWithoutLosses(whole, near, self.plant.site.altitude_m)
@@ -321,18 +370,204 @@ class LossesOnDays:
 
 
 def parts_in_service(
-    timeline: CapacityTimeline, hours: Sequence[datetime], cap_mw: float
+    timeline: CapacityTimeline,
+    hours: Sequence[datetime],
+    cap_mw: float,
+    *,
+    equipment_only: bool = False,
 ) -> tuple[HourPart, ...]:
     result: list[HourPart] = []
     for hour in hours:
-        spans = timeline.slices(hour, hour + _HOUR)
-        if len(spans) == 1:
-            result.append(spans[0][2].part_in_service(cap_mw))
-            continue
-        slices = tuple(
-            PartSlice((end - start).total_seconds(), capacity.part_in_service(cap_mw))
-            for start, end, capacity in spans
+        pieces: list[PartSlice] = []
+        for start, end, capacity in timeline.slices(hour, hour + _HOUR):
+            if equipment_only:
+                capacity = replace(
+                    capacity,
+                    losses=tuple(loss for loss in capacity.losses if loss.grid_limit_mw is None),
+                )
+            part = capacity.part_in_service(cap_mw)
+            duration = end - start
+            if equipment_only and pieces and pieces[-1].part == part:
+                duration += pieces.pop().duration
+            pieces.append(PartSlice(duration, part))
+        first = pieces[0].part
+        result.append(first if all(piece.part == first for piece in pieces) else tuple(pieces))
+    return tuple(result)
+
+
+def _equipment_quarters(
+    plant: PlantFacts,
+    target: date,
+    whole: WholePlantDay,
+    equipment: Sequence[HourPart],
+    starts: Sequence[datetime],
+) -> FloatArray:
+    caps, weights = (
+        quarter_part_profile(whole, equipment) if has_split_hours(equipment) else (None, None)
+    )
+    layout = plant.layouts_by_date[
+        in_force_on([row.first_day for row in plant.layouts_by_date], target)
+    ]
+    return capped_quarter_energies(
+        plant.site,
+        _facts_on(plant, target),
+        layout,
+        np.array(
+            [np.datetime64(start.astimezone(UTC).replace(tzinfo=None), "s") for start in starts]
+        ),
+        np.array([power or 0.0 for power in whole.left_by(equipment)], dtype=np.float64),
+        limits_mw(equipment, whole.cap_mw),
+        quarter_caps_mw=caps,
+        quarter_weights=weights,
+    )
+
+
+def _profile_limit(supply: Sequence[tuple[float, float]], upper: float, grid: float) -> float:
+    # Solve sum(duration * min(supply, ceiling)) = upper. A smaller upper
+    # can only lower the ceiling, never shift energy into a weaker quarter.
+    if upper >= fsum(power * (seconds / 3600) for power, seconds in supply):
+        return grid
+    remaining = fsum(seconds for _, seconds in supply)
+    budget = upper * 3600
+    for power, seconds in sorted(supply):
+        if budget <= power * remaining:
+            return min(grid, max(0.0, budget / remaining))
+        budget -= seconds * power
+        remaining -= seconds
+    return grid
+
+
+def _lit_supply(
+    supply_steps: Sequence[tuple[int, PowerInterval]], daylight: Daylight, cap: float
+) -> Iterator[tuple[int, timedelta, timedelta, float]]:
+    hour_start = supply_steps[0][1].start
+    for quarter, step in supply_steps:
+        edges = sorted(
+            {
+                step.start,
+                step.end,
+                *(
+                    edge
+                    for window in daylight.windows
+                    for edge in window
+                    if step.start < edge < step.end
+                ),
+            }
         )
-        first = slices[0].part
-        result.append(first if all(piece.part == first for piece in slices) else slices)
+        spans = [
+            (left, right, any(a <= left < b for a, b in daylight.windows))
+            for left, right in pairwise(edges)
+        ]
+        lit = sum((right - left for left, right, up in spans if up), timedelta())
+        power = step.power_mw or 0.0
+        if timedelta() < lit < step.end - step.start:
+            power = min(cap, power * (step.end - step.start).total_seconds() / lit.total_seconds())
+        for left, right, up in spans:
+            yield quarter, left - hour_start, right - hour_start, power if up else 0.0
+
+
+def _state_ceiling(
+    hour: WholeHour,
+    cap: float,
+    equipment: PartInService,
+    supply: Sequence[tuple[float, float]],
+    upper: float | None,
+    limit: float,
+) -> float:
+    if limit >= equipment.limit_mw:
+        return limit
+    full = hour.left_by(equipment, cap)
+    if not full or upper is None or upper >= full:
+        return limit
+    # Apply the step loss fraction only to supply from this equipment state.
+    energy = fsum(power * (seconds / 3600) for power, seconds in supply)
+    return _profile_limit(supply, energy * (upper / full), limit)
+
+
+def _grid_hour(
+    hour: WholeHour,
+    cap: float,
+    states: HourPart,
+    supply_steps: Sequence[tuple[int, PowerInterval]],
+    daylight: Daylight,
+    original: FloatArray,
+    equipment_split: bool,
+) -> GridHour:
+    slices = _offset_slices(hour.slice_powers(states, cap))
+    active = [piece.part for piece in states] if isinstance(states, tuple) else [states]
+    supply = _lit_supply(supply_steps, daylight, cap)
+    # Group by equipment alone. A grid change must not change the supply it clips.
+    baseline: dict[PartInService, list[tuple[float, float]]] = {}
+    spans = []
+    bounds = {}
+    for quarter, begin, end, power in supply:
+        for state, (left, right, upper, limit) in zip(active, slices, strict=True):
+            duration = min(end, right) - max(begin, left)
+            if duration <= timedelta():
+                continue
+            key = (
+                replace(state, grid_limit_mw=None)
+                if isinstance(state, PartInService)
+                else PartInService(1, cap)
+            )
+            baseline.setdefault(key, []).append((power, duration.total_seconds()))
+            bounds[key, limit] = upper
+            spans.append((quarter, duration, power, key, limit))
+
+    ceilings = {
+        (key, limit): _state_ceiling(hour, cap, key, baseline[key], upper, limit)
+        for (key, limit), upper in bounds.items()
+    }
+    pieces = []
+    energies: list[list[float]] = [[] for _ in range(4)]
+    clipped = set()
+    for q, duration, power, key, limit in spans:
+        delivered = min(power, ceilings[key, limit])
+        pieces.append((duration, delivered))
+        energies[q].append(delivered * (duration.total_seconds() / 3600))
+        if delivered < power:
+            clipped.add(q)
+    quarters = tuple(
+        fsum(values) if q in clipped else float(original[q]) for q, values in enumerate(energies)
+    )
+    return GridHour(tuple(pieces), quarters, equipment_split)
+
+
+def forecast_parts(
+    timeline: CapacityTimeline,
+    starts: Sequence[datetime],
+    whole: WholePlantDay,
+    plant: PlantFacts,
+    target: date,
+) -> tuple[HourPart, ...]:
+    parts = parts_in_service(timeline, starts, whole.cap_mw)
+    if not any(map(grid_hour, parts)):
+        return parts
+    equipment = parts_in_service(timeline, starts, whole.cap_mw, equipment_only=True)
+    quarters = _equipment_quarters(plant, target, whole, equipment, starts)
+    daylight = daylight_window(target, plant.timezone, plant.site.latitude, plant.site.longitude)
+    result = list(parts)
+    for idx, (start, part, hour) in enumerate(zip(starts, parts, whole.hours, strict=True)):
+        if not grid_hour(part) or hour.power_mw is None:
+            continue
+        profile = tuple(
+            PowerInterval(
+                start + timedelta(minutes=15 * q),
+                start + timedelta(minutes=15 * (q + 1)),
+                float(energy * 4),
+            )
+            for q, energy in enumerate(quarters[idx])
+        )
+        supply = tuple(
+            _quarter_pieces(profile, start, hour.slice_powers(equipment[idx], whole.cap_mw))
+        )
+        result[idx] = _grid_hour(
+            hour,
+            whole.cap_mw,
+            part,
+            supply,
+            daylight,
+            quarters[idx],
+            isinstance(equipment[idx], tuple),
+        )
     return tuple(result)

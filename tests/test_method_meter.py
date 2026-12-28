@@ -413,17 +413,19 @@ def test_active_run_entry_on_older_configuration_does_not_hide_newer_meter_readi
     [
         ("unknown", 0, 92),
         ("plant_stopped", 2, 92),
+        ("grid_limit", 2, 92),
         ("reduced_capacity", 0, 46),
         ("stations_out", 0, 92 * 27 / 28),
     ],
     ids=[
         "unknown-effect-kept",
         "stop-withheld",
+        "positive-export-under-limit-withheld",
         "panels-kept-and-scaled",
         "stations-kept-and-scaled",
     ],
 )
-def test_only_a_stop_withholds_its_method_hours(
+def test_stops_and_grid_limits_withhold_their_method_hours(
     monkeypatch: pytest.MonkeyPatch,
     method_meter: tuple[System, PlantConfiguration, WeatherSite],
     effect: str,
@@ -453,6 +455,7 @@ def test_only_a_stop_withholds_its_method_hours(
         effect=effect,
         stations_out=[5] if effect == "stations_out" else [],
         available_dc_mw=46 if effect == "reduced_capacity" else None,
+        grid_limit_mw=25 if effect == "grid_limit" else None,
     )
 
     rows, discarded = select_plant_meter(configuration.plant, PAIR_START, PAIR_START + HOUR, SLOT)

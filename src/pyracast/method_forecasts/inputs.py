@@ -44,7 +44,7 @@ from pyracast.openmeteo.series import Point
 from pyracast.outage_engine.stops import Span
 from pyracast.plants.capacity import Row, begun_by, capacity_rows, history_start, latest_capacity
 from pyracast.plants.false_zeros import ExplainedZeros, explained_zeros
-from pyracast.plants.incident_policy import excludes_meter_hours
+from pyracast.plants.incident_policy import excludes_meter_hours, for_meter
 from pyracast.plants.layout import canonical_layout_rows, dated_layouts
 from pyracast.plants.measurement_policy import (
     LEGACY_MEASUREMENT_POLICY,
@@ -230,7 +230,7 @@ class Prepared:
         facts = self.inputs.plant.facts_by_date
         first_days = [row.first_day for row in facts]
         entries: list[InverterAcInService] = []
-        for period in self.capacity_periods:
+        for period in self.equipment_periods:
             ac_mw = period.capacity.inverter_ac_mw
             if ac_mw is None and period.capacity.stations_out:
                 ac_mw = cast(
@@ -242,13 +242,32 @@ class Prepared:
             entries.append(InverterAcInService(period.starts_at, ac_mw))
         return tuple(entries)
 
+    @cached_property
+    def equipment_periods(self) -> tuple[CapacityPeriod, ...]:
+        if not any(
+            loss.grid_limit_mw is not None
+            for period in self.capacity_periods
+            for loss in period.capacity.losses
+        ):
+            return self.capacity_periods
+        periods: list[CapacityPeriod] = []
+        for period in self.capacity_periods:
+            state = period.capacity
+            equipment = tuple(loss for loss in state.losses if loss.grid_limit_mw is None)
+            if periods:
+                previous = periods[-1].capacity
+                if previous.row == state.row and previous.losses == equipment:
+                    continue
+            periods.append(replace(period, capacity=replace(state, losses=equipment)))
+        return tuple(periods)
+
     @property
     def panel_dc(self) -> tuple[PanelDcInService, ...]:
-        if not any(period.capacity.losses for period in self.capacity_periods):
+        if not any(period.capacity.losses for period in self.equipment_periods):
             return ()
         return tuple(
             PanelDcInService(period.starts_at, period.capacity.dc_mw)
-            for period in self.capacity_periods
+            for period in self.equipment_periods
         )
 
     @cached_property
@@ -612,7 +631,8 @@ def _plant_in_service(
         raise ValueError("Forecast method requires a measurement basis.")
     rows = capacity_rows(site.capacity)
     installed = begun_by(rows, capacity_until)
-    timeline = capacity_timeline(installed, partial_outages(outages), site.plant.timezone)
+    losses = partial_outages(for_meter(outages, site.measurement_basis))
+    timeline = capacity_timeline(installed, losses, site.plant.timezone)
     plant = replace(
         site.plant,
         facts_by_date=facts_on_timeline(timeline, site.measurement_basis),
@@ -1133,7 +1153,11 @@ def original_stop_revision_ids(row: MethodIssue, call: RecordedCall) -> list[int
         if call.incident_revision_ids is None
         else pinned_incidents(row.plant_id, call.incident_revision_ids)
     )
-    return [record.revision_id for record in records if excludes_meter_hours(record)]
+    return [
+        record.revision_id
+        for record in for_meter(records, call.site.measurement_basis)
+        if excludes_meter_hours(record)
+    ]
 
 
 def prepare_counterfactual_call(

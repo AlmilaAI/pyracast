@@ -334,6 +334,7 @@
             "title": "Başlık",
             "effect": "Etki",
             "stations_out": "Devre dışı istasyonlar",
+            "grid_limit_mw": "Şebeke sınırı ({unit})",
             "panels_in_service_mw": "Devrede kalan panel gücü ({unit})",
             "notes": "Notlar",
             "latitude": "Enlem (°)",
@@ -549,6 +550,7 @@
         "OutageEffect": {
             "plant_stopped": "Tam kesinti",
             "stations_out": "İnverter istasyonları devre dışı",
+            "grid_limit": "Şebeke sınırı",
             "reduced_capacity": "Panellerin bir kısmı devre dışı",
             "unknown": "Etkisi bilinmiyor"
         },

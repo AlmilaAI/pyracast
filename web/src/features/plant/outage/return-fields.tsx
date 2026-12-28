@@ -77,7 +77,11 @@ export function PartialReturnFields({
             )}
             {several && !direct && <p>{t("allStationsBack")}</p>}
             <PastTimeField
-                label={t("backInServiceAt")}
+                label={t(
+                    outage.effect === "grid_limit"
+                        ? "limitLiftedAt"
+                        : "backInServiceAt",
+                )}
                 timezone={timezone}
                 filledFrom={filledFrom}
                 after={outage.starts_at}
