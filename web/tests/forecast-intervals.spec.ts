@@ -7,7 +7,6 @@ import {
     region,
     sessionIdentity,
 } from "./support/workspace";
-import { downloadedRecords } from "./support/workbook";
 
 const start = Date.parse("2026-11-14T09:00:00Z");
 function intervals() {
@@ -236,6 +235,16 @@ test("an issued forecast uses its update time in the file name", async ({
         page.getByRole("table", { name: "Hourly values" }),
     ).toBeVisible();
     await expect(table.getByRole("row")).toHaveCount(3);
+    const exportQueries: string[] = [];
+    await page.route("**/plants/21/forecast/export/**", (route) => {
+        exportQueries.push(new URL(route.request().url()).search);
+        return route.fulfill({
+            status: 200,
+            contentType:
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            body: "forecast-workbook",
+        });
+    });
     const download = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Download Excel", exact: true })
@@ -244,14 +253,7 @@ test("an issued forecast uses its update time in the file name", async ({
     expect(file.suggestedFilename()).toBe(
         "pyracast-w1-sunfield-energy-p11-east-array-2026-11-14-20261113T2100-generation.xlsx",
     );
-    const records = await downloadedRecords(file);
-    expect(Object.keys(records[0]!)).toEqual([
-        "Date",
-        "Start",
-        "End",
-        "Forecast (MWh)",
-    ]);
-    expect(records.map((row) => row["Forecast (MWh)"])).toEqual([2, 2]);
+    expect(exportQueries).toEqual(["?date=2026-11-14&resolution_minutes=60"]);
     await page.screenshot({
         path: testInfo.outputPath("forecast-intervals.png"),
         fullPage: true,
@@ -291,18 +293,22 @@ test("generation intervals show energy without redundant visible power columns",
             exact: true,
         }),
     ).toBeVisible();
+    const exportQueries: string[] = [];
+    await page.route("**/plants/21/forecast/export/**", (route) => {
+        exportQueries.push(new URL(route.request().url()).search);
+        return route.fulfill({
+            status: 200,
+            contentType:
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            body: "forecast-workbook",
+        });
+    });
     const download = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Download Excel", exact: true })
         .click();
-    const records = await downloadedRecords(await download);
-    expect(records).toHaveLength(2);
-    expect(records[0]).toMatchObject({
-        Date: "2026-11-14",
-        Start: "12:00",
-        End: "13:00",
-        "Forecast (MWh)": 2,
-    });
+    expect((await download).suggestedFilename()).toContain("-2026-11-14-");
+    expect(exportQueries).toEqual(["?date=2026-11-14&resolution_minutes=60"]);
     expect(
         new Set(requests.map((query) => query.get("resolution_minutes"))),
     ).toEqual(new Set([null]));
@@ -373,22 +379,24 @@ for (const scenario of ["outage"] as const) {
         expect(
             await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(320);
+        const exportQueries: string[] = [];
+        await page.route("**/plants/21/forecast/export/**", (route) => {
+            exportQueries.push(new URL(route.request().url()).search);
+            return route.fulfill({
+                status: 200,
+                contentType:
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                body: "forecast-workbook",
+            });
+        });
         const download = page.waitForEvent("download");
         await page
             .getByRole("button", { name: "Download Excel", exact: true })
             .click();
-        const records = await downloadedRecords(await download);
-        expect(Object.keys(records[0]!)).toEqual([
-            "Date",
-            "Start",
-            "End",
-            "Forecast (MWh)",
-            "If the outage goes on (MWh)",
+        expect((await download).suggestedFilename()).toContain("-2026-11-14-");
+        expect(exportQueries).toEqual([
+            "?date=2026-11-14&resolution_minutes=60",
         ]);
-        expect(records[0]).toMatchObject({
-            "Forecast (MWh)": 1,
-            "If the outage goes on (MWh)": 2,
-        });
     });
 }
 

@@ -99,10 +99,5 @@ def test_typed_outage_text_is_never_a_formula_and_a_missing_value_is_an_empty_ce
     assert {cell.data_type for cell in typed} == {"s"}
     assert {cell.number_format for cell in typed} == {"@"}
     assert sheet["E2"].value is None
-    forecast = _sheet("forecast-quarter-tr")
-    assert (forecast["D2"].value, forecast["E2"].value) == (632.125, 2528.5)
-    assert (forecast["D2"].number_format, forecast["E2"].number_format) == (
-        "#,##0.000",
-        "#,##0.00",
-    )
-    assert (forecast["D3"].value, forecast["E3"].value) == (None, None)
+    retrospective = _sheet("retrospective-tr")
+    assert retrospective["D2"].number_format == "#,##0.000"

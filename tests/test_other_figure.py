@@ -5,8 +5,8 @@ import re
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
-from typing import Any
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
 import pytest
 from django.core import mail
@@ -426,3 +426,236 @@ def test_a_loss_that_the_forecast_does_not_hold_yet_gives_no_figure(morning: Mor
 
     assert page["result"]["energy_mwh"] == 100
     assert page["other_figure"] is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_forecast_under_outages_is_read_only_and_supports_mid_hour_return(morning: Morning) -> None:
+    row = _publish(morning, OPEN)
+    before = dict(row.payloads or {})
+    trial_loss = out(MORNING, START + 9 * HOUR + timedelta(minutes=30))
+
+    result = module.forecast_under_outages(
+        row, None, losses=(trial_loss,), stops=(), resolution_minutes=60, now=SLOT
+    )
+    row.refresh_from_db()
+
+    assert row.payloads == before
+    assert PlantIncident.objects.count() == 1
+    intervals = {
+        datetime.fromisoformat(item["start"]): item["energy_mwh"] for item in result["intervals"]
+    }
+    assert intervals[START + 9 * HOUR] == pytest.approx(0.5 * 50 * FOUR + 0.5 * 50, rel=1e-12)
+    assert intervals[START + 10 * HOUR] == pytest.approx(50.0, rel=1e-12)
+    assert result["energy_mwh"] == pytest.approx(0.5 * 50 * FOUR + 0.5 * 50 + 50.0, rel=1e-12)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_full_stop_and_unknown_outage_on_same_day_agree_across_page_mail_and_file(
+    morning: Morning,
+) -> None:
+    morning.configure(SLOT - 3 * HOUR, language="en")
+    _stop(morning, START + 10 * HOUR, START + 11 * HOUR)
+    row = _publish(morning)
+    configuration = row.configuration
+    assert configuration is not None
+    unknown = PlantIncident.objects.create(
+        plant_id=row.plant_id,
+        declared_configuration=configuration,
+        kind="maintenance",
+        effect="unknown",
+        starts_at=START + 9 * HOUR,
+        ends_at=START + 11 * HOUR,
+        created_by=configuration.created_by,
+        updated_by=configuration.created_by,
+    )
+    _revise(unknown)
+
+    page = _page(morning)
+    morning.sent()
+    (message,) = mail.outbox
+
+    expected = Shown((50.0, 100.0), ((50.0, 50.0), (0.0, 50.0)))
+    assert page["outage_scenario"]["status"] == "planned"
+    assert "unknown_outage_impact" in page["outage_scenario"]["result"]["quality_flags"]
+    assert page["other_figure"]["assumption"] == Assumption.NO_OUTAGE
+    assert _of_page(page) == expected
+    assert _of_file(message, "Without an outage", "Hourly values") == expected
+    assert "50.00 MWh" in str(message.body)
+    assert "Without an outage: 100.00 MWh" in str(message.body)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("count", [1, 2, 3, 4])
+def test_return_hour_states_handles_one_to_three_open_outages_and_drops_four(
+    morning: Morning, count: int
+) -> None:
+    losses = tuple(out(MORNING, None, idx + 1) for idx in range(count))
+    row = _publish(morning, *losses)
+    from pyracast.plants.incident_forecasts import known_outages
+
+    known = known_outages(row.plant_id, MORNING, END, SLOT)
+    assert row.payloads is not None
+    shown = row.payloads["60"]
+    states = module.return_hour_states(row, None, shown, known, SLOT)
+
+    if count > 3:
+        assert states is None
+        return
+
+    assert states is not None
+    assert len(states.outages) == count
+    assert len(states.hourly_states) == 1 << count
+    h9 = (START + 9 * HOUR).astimezone(UTC).isoformat()
+    for mask in range(1 << count):
+        active_stations = tuple(idx + 1 for idx in range(count) if (mask >> idx) & 1)
+        expected = 50.0 * (28 - len(active_stations)) / 28
+        assert states.hourly_states[mask][h9] == pytest.approx(expected, rel=1e-12)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("language", ["en", "tr"])
+@pytest.mark.parametrize("open_count", [0, 1, 3, 4])
+def test_page_forecast_export_matches_mail_for_zero_to_four_open_outages(
+    morning: Morning, language: str, open_count: int
+) -> None:
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from openpyxl import load_workbook
+
+    morning.configure(SLOT - 3 * HOUR, language=language)
+    losses = tuple(out(MORNING, None, idx + 1) for idx in range(open_count))
+    row = _publish(morning, *losses)
+    for idx, incident in enumerate(PlantIncident.objects.order_by("pk")):
+        incident.title = (
+            f"=SUM(A1:A2) {'Long outage ' * 10}{idx + 1}"
+            if idx == 0
+            else f"Station {idx + 1} fault"
+        )
+        incident.revision += 1
+        incident.save(update_fields=["title", "revision"])
+        _revise(incident)
+
+    morning.at(SLOT)
+    client = Client()
+    client.force_login(morning.system.member)
+    scope = f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
+    export = client.get(
+        f"{scope}/plants/{row.plant_id}/forecast/export/",
+        {"date": TOMORROW.isoformat()},
+        headers={"Accept-Language": language},
+    )
+    assert export.status_code == 200
+    assert (
+        export.headers["Content-Type"]
+        == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert export.headers["Cache-Control"] == "private, no-store"
+    morning.sent()
+    (message,) = mail.outbox
+
+    page_book = load_workbook(BytesIO(export.content), data_only=True)
+    mail_sheet = attached_sheet(message)
+    page_sheet = page_book.active
+    assert page_sheet is not None
+
+    # Compare tomorrow's figures between page workbook and mailed workbook.
+    page_rows: list[tuple[Any, ...]] = [tuple(r) for r in page_sheet.iter_rows(values_only=True)]
+    mail_rows: list[tuple[Any, ...]] = [tuple(r) for r in mail_sheet.iter_rows(values_only=True)]
+    if open_count == 0:
+        assert len(page_book.sheetnames) == 1
+        assert all(not str(v).startswith("=") for r in page_rows for v in r if v is not None)
+        assert _page(morning)["result"]["energy_mwh"] == 100.0
+        assert any(100 in r for r in page_rows)
+        assert any(100 in r for r in mail_rows)
+        return
+
+    name = NAMES[Assumption.OUTAGE_OVER][language == "tr"]
+    heading = "Hourly values" if language == "en" else "Saatlik değerler"
+    mail_shown = _of_file(message, name, heading)
+    table_idx = next(i for i, r in enumerate(page_rows) if r[-1] == f"{name} (MWh)")
+    first_h = next(i for i, r in enumerate(page_rows) if r[0] == heading)
+    header_h = next(
+        i for i in range(first_h, len(page_rows)) if page_rows[i][-1] == f"{name} (MWh)"
+    )
+    page_shown = Shown(
+        (
+            cast(float, page_rows[table_idx + 1][-2]),
+            cast(float | None, page_rows[table_idx + 1][-1]),
+        ),
+        tuple(
+            (cast(float, r[-2]), cast(float | None, r[-1]))
+            for r in page_rows[header_h + 1 : header_h + 3]
+        ),
+    )
+    assert page_shown == mail_shown
+
+    with (
+        ZipFile(BytesIO(export.content)) as page_zip,
+        ZipFile(BytesIO(message.attachments[0][1])) as mail_zip,
+    ):
+        page_wb_xml = page_zip.read("xl/workbook.xml").decode()
+        mail_wb_xml = mail_zip.read("xl/workbook.xml").decode()
+        if 1 <= open_count <= 3:
+            assert 'state="veryHidden"' in page_wb_xml
+            assert 'state="veryHidden"' in mail_wb_xml
+            assert len(page_book.sheetnames) == 2
+            # Long formula-prefix title stays literal text (no <f> on control row).
+            raw_book = load_workbook(BytesIO(export.content), data_only=False)
+            raw_sheet = raw_book.active
+            assert raw_sheet is not None
+            assert str(raw_sheet["A6"].value).startswith("=SUM(A1:A2)")
+            assert raw_sheet["A6"].data_type == "s"
+            assert raw_sheet["A6"].number_format == "@"
+        else:
+            # 4th open outage falls back to fixed two columns without dropdowns or hidden sheet.
+            assert 'state="veryHidden"' not in page_wb_xml
+            assert 'state="veryHidden"' not in mail_wb_xml
+            assert len(page_book.sheetnames) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_quarter_hour_page_export_and_mail_include_interactive_quarters_and_missing_returns_404(
+    morning: Morning,
+) -> None:
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    morning.configure(SLOT - 3 * HOUR, language="tr")
+    row = _publish(morning, OPEN, quarters=True)
+    morning.at(SLOT)
+    client = Client()
+    client.force_login(morning.system.member)
+    scope = f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
+
+    missing = client.get(
+        f"{scope}/plants/{row.plant_id}/forecast/export/",
+        {"date": (TOMORROW + timedelta(days=1)).isoformat()},
+    )
+    assert missing.status_code == 404
+
+    export = client.get(
+        f"{scope}/plants/{row.plant_id}/forecast/export/",
+        {"date": TOMORROW.isoformat(), "resolution_minutes": "15"},
+        headers={"Accept-Language": "tr"},
+    )
+    assert export.status_code == 200
+    raw = load_workbook(BytesIO(export.content), data_only=False)
+    cached = load_workbook(BytesIO(export.content), data_only=True)
+    assert raw.sheetnames == ["Tahmin", "Tablo"]
+    raw_sheet = raw["Tahmin"]
+    cached_sheet = cached["Tahmin"]
+    values = [tuple(r) for r in cached_sheet.iter_rows(values_only=True)]
+    formulas = [tuple(r) for r in raw_sheet.iter_rows(values_only=True)]
+    q_section = next(i for i, r in enumerate(values) if r[0] == "15 dakikalık değerler")
+    q_header = next(
+        i for i in range(q_section, len(values)) if values[i][-1] == "Kesinti biterse (MWh)"
+    )
+    # 8 sunlit quarters across 09:00 and 10:00, each with a ROUND formula referencing Tablo.
+    quarter_values: list[float] = []
+    for offset in range(1, 9):
+        assert str(formulas[q_header + offset][-1]).startswith("=ROUND('Tablo'!")
+        quarter_values.append(cast(float, values[q_header + offset][-1]))
+    assert sum(quarter_values[:4]) == pytest.approx(50.0, abs=0.005)
+    assert sum(quarter_values[4:]) == pytest.approx(50.0, abs=0.005)

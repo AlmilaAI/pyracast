@@ -18,9 +18,9 @@
           "text": "Pyracast\n\nWorkspace invitation\n\nmember invited you to Tenant.\n\nValid until: 16 Nov 2026, 16:00\n\nTo accept, sign in or create an account with new-viewer@example.test.\n\nAccept invitation: https://testserver/app/invitation/#token=<token>"
         },
         "tr": {
-          "html": "<!doctype html>\n<html lang=\"tr\" dir=\"ltr\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"x-apple-disable-message-reformatting\">\n  <meta name=\"format-detection\" content=\"telephone=no,date=no,address=no,email=no\">\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <meta name=\"supported-color-schemes\" content=\"light dark\">\n  <title>\u00c7al\u0131\u015fma alan\u0131 daveti</title>\n  <style>\n    :root { color-scheme: light dark; supported-color-schemes: light dark; }\n    @media (prefers-color-scheme: dark) {\n      .mail-page { background-color: #0f1a1f !important; }\n      .mail-card { background-color: #16252c !important; border-color: #2b3f49 !important; }\n      .mail-content, .mail-content *, .mail-wordmark { color: #e6edf0 !important; }\n      .mail-content .mail-muted { color: #a9b8c0 !important; }\n      .mail-rule { border-color: #2b3f49 !important; }\n      .mail-content .mail-code { background-color: #0f1a1f !important; border-color: #2b3f49 !important; color: #e6edf0 !important; }\n      .mail-content .mail-notice { background-color: #fdf6e7 !important; }\n      .mail-content .mail-notice, .mail-content .mail-notice * { color: #172b36 !important; }\n      .mail-button { background-color: #d7ebe6 !important; }\n      .mail-content .mail-button a { color: #09383a !important; }\n    }\n  </style>\n</head>\n<body class=\"mail-page\" style=\"margin:0;padding:0;background-color:#f9f7f2;color:#172b36;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n  <div role=\"article\" aria-roledescription=\"email\" aria-label=\"Tenant \u00e7al\u0131\u015fma alan\u0131na davet edildiniz\" lang=\"tr\" dir=\"ltr\">\n  <table role=\"presentation\" class=\"mail-page\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;background-color:#f9f7f2;\">\n    <tr><td align=\"center\" style=\"padding:20px 12px;\">\n      <!--[if mso]><table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\"><tr><td><![endif]-->\n      <table role=\"presentation\" class=\"mail-card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;border-collapse:collapse;background-color:#ffffff;border:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n        <tr><td class=\"mail-wordmark mail-rule\" style=\"padding:18px 24px;border-bottom:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.3;font-weight:bold;color:#09383a;\">pyracast</td></tr>\n        <tr><td class=\"mail-content\" style=\"padding:24px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;overflow-wrap:anywhere;word-wrap:break-word;\">\n<h1 style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;\">\u00c7al\u0131\u015fma alan\u0131 daveti</h1>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\">member sizi Tenant \u00e7al\u0131\u015fma alan\u0131na davet etti.</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\"><strong>Son ge\u00e7erlilik:</strong> 16 Kas\u0131m 2026, 16:00</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0;\">Daveti kabul etmek i\u00e7in new-viewer@example.test adresiyle giri\u015f yap\u0131n veya hesap a\u00e7\u0131n.</p>\n\n<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:24px 0;border-collapse:collapse;\">\n  <tr><td class=\"mail-button\" bgcolor=\"#09383a\" style=\"mso-padding-alt:12px 22px;border-radius:4px;background-color:#09383a;text-align:center;\">\n    <a href=\"https://testserver/app/invitation/#token=<token>\" style=\"display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;\">Daveti kabul et</a>\n  </td></tr>\n</table>\n<p class=\"mail-muted\" style=\"margin:0 0 6px;font-family:Arial,Helvetica,sans-serif;color:#526370;font-size:13px;\">Ya da bu ba\u011flant\u0131y\u0131 taray\u0131c\u0131n\u0131za kopyalay\u0131n:</p>\n<p style=\"margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;word-break:break-all;\"><a href=\"https://testserver/app/invitation/#token=<token>\" style=\"color:#09383a;text-decoration:underline;\">https://testserver/app/invitation/#token=<token></a></p>\n\n</td></tr>\n      </table>\n      <!--[if mso]></td></tr></table><![endif]-->\n    </td></tr>\n  </table>\n  </div>\n</body>\n</html>\n",
-          "subject": "Tenant \u00e7al\u0131\u015fma alan\u0131na davet edildiniz",
-          "text": "Pyracast\n\n\u00c7al\u0131\u015fma alan\u0131 daveti\n\nmember sizi Tenant \u00e7al\u0131\u015fma alan\u0131na davet etti.\n\nSon ge\u00e7erlilik: 16 Kas\u0131m 2026, 16:00\n\nDaveti kabul etmek i\u00e7in new-viewer@example.test adresiyle giri\u015f yap\u0131n veya hesap a\u00e7\u0131n.\n\nDaveti kabul et: https://testserver/app/invitation/#token=<token>"
+          "html": "<!doctype html>\n<html lang=\"tr\" dir=\"ltr\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"x-apple-disable-message-reformatting\">\n  <meta name=\"format-detection\" content=\"telephone=no,date=no,address=no,email=no\">\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <meta name=\"supported-color-schemes\" content=\"light dark\">\n  <title>Çalışma alanı daveti</title>\n  <style>\n    :root { color-scheme: light dark; supported-color-schemes: light dark; }\n    @media (prefers-color-scheme: dark) {\n      .mail-page { background-color: #0f1a1f !important; }\n      .mail-card { background-color: #16252c !important; border-color: #2b3f49 !important; }\n      .mail-content, .mail-content *, .mail-wordmark { color: #e6edf0 !important; }\n      .mail-content .mail-muted { color: #a9b8c0 !important; }\n      .mail-rule { border-color: #2b3f49 !important; }\n      .mail-content .mail-code { background-color: #0f1a1f !important; border-color: #2b3f49 !important; color: #e6edf0 !important; }\n      .mail-content .mail-notice { background-color: #fdf6e7 !important; }\n      .mail-content .mail-notice, .mail-content .mail-notice * { color: #172b36 !important; }\n      .mail-button { background-color: #d7ebe6 !important; }\n      .mail-content .mail-button a { color: #09383a !important; }\n    }\n  </style>\n</head>\n<body class=\"mail-page\" style=\"margin:0;padding:0;background-color:#f9f7f2;color:#172b36;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n  <div role=\"article\" aria-roledescription=\"email\" aria-label=\"Tenant çalışma alanına davet edildiniz\" lang=\"tr\" dir=\"ltr\">\n  <table role=\"presentation\" class=\"mail-page\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;background-color:#f9f7f2;\">\n    <tr><td align=\"center\" style=\"padding:20px 12px;\">\n      <!--[if mso]><table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\"><tr><td><![endif]-->\n      <table role=\"presentation\" class=\"mail-card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;border-collapse:collapse;background-color:#ffffff;border:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n        <tr><td class=\"mail-wordmark mail-rule\" style=\"padding:18px 24px;border-bottom:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.3;font-weight:bold;color:#09383a;\">pyracast</td></tr>\n        <tr><td class=\"mail-content\" style=\"padding:24px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;overflow-wrap:anywhere;word-wrap:break-word;\">\n<h1 style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;\">Çalışma alanı daveti</h1>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\">member sizi Tenant çalışma alanına davet etti.</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\"><strong>Son geçerlilik:</strong> 16 Kasım 2026, 16:00</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0;\">Daveti kabul etmek için new-viewer@example.test adresiyle giriş yapın veya hesap açın.</p>\n\n<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:24px 0;border-collapse:collapse;\">\n  <tr><td class=\"mail-button\" bgcolor=\"#09383a\" style=\"mso-padding-alt:12px 22px;border-radius:4px;background-color:#09383a;text-align:center;\">\n    <a href=\"https://testserver/app/invitation/#token=<token>\" style=\"display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;\">Daveti kabul et</a>\n  </td></tr>\n</table>\n<p class=\"mail-muted\" style=\"margin:0 0 6px;font-family:Arial,Helvetica,sans-serif;color:#526370;font-size:13px;\">Ya da bu bağlantıyı tarayıcınıza kopyalayın:</p>\n<p style=\"margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;word-break:break-all;\"><a href=\"https://testserver/app/invitation/#token=<token>\" style=\"color:#09383a;text-decoration:underline;\">https://testserver/app/invitation/#token=<token></a></p>\n\n</td></tr>\n      </table>\n      <!--[if mso]></td></tr></table><![endif]-->\n    </td></tr>\n  </table>\n  </div>\n</body>\n</html>\n",
+          "subject": "Tenant çalışma alanına davet edildiniz",
+          "text": "Pyracast\n\nÇalışma alanı daveti\n\nmember sizi Tenant çalışma alanına davet etti.\n\nSon geçerlilik: 16 Kasım 2026, 16:00\n\nDaveti kabul etmek için new-viewer@example.test adresiyle giriş yapın veya hesap açın.\n\nDaveti kabul et: https://testserver/app/invitation/#token=<token>"
         }
       }
     ],
@@ -42,9 +42,9 @@
           "text": "Pyracast\n\nWorkspace invitation\n\nmember invited you to Tenant.\n\nValid until: 16 Nov 2026, 16:00\n\nTo accept, sign in or create an account with new-viewer@example.test.\n\nAccept invitation: https://testserver/app/invitation/#token=<token>"
         },
         "tr": {
-          "html": "<!doctype html>\n<html lang=\"tr\" dir=\"ltr\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"x-apple-disable-message-reformatting\">\n  <meta name=\"format-detection\" content=\"telephone=no,date=no,address=no,email=no\">\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <meta name=\"supported-color-schemes\" content=\"light dark\">\n  <title>\u00c7al\u0131\u015fma alan\u0131 daveti</title>\n  <style>\n    :root { color-scheme: light dark; supported-color-schemes: light dark; }\n    @media (prefers-color-scheme: dark) {\n      .mail-page { background-color: #0f1a1f !important; }\n      .mail-card { background-color: #16252c !important; border-color: #2b3f49 !important; }\n      .mail-content, .mail-content *, .mail-wordmark { color: #e6edf0 !important; }\n      .mail-content .mail-muted { color: #a9b8c0 !important; }\n      .mail-rule { border-color: #2b3f49 !important; }\n      .mail-content .mail-code { background-color: #0f1a1f !important; border-color: #2b3f49 !important; color: #e6edf0 !important; }\n      .mail-content .mail-notice { background-color: #fdf6e7 !important; }\n      .mail-content .mail-notice, .mail-content .mail-notice * { color: #172b36 !important; }\n      .mail-button { background-color: #d7ebe6 !important; }\n      .mail-content .mail-button a { color: #09383a !important; }\n    }\n  </style>\n</head>\n<body class=\"mail-page\" style=\"margin:0;padding:0;background-color:#f9f7f2;color:#172b36;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n  <div role=\"article\" aria-roledescription=\"email\" aria-label=\"Tenant \u00e7al\u0131\u015fma alan\u0131na davet edildiniz\" lang=\"tr\" dir=\"ltr\">\n  <table role=\"presentation\" class=\"mail-page\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;background-color:#f9f7f2;\">\n    <tr><td align=\"center\" style=\"padding:20px 12px;\">\n      <!--[if mso]><table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\"><tr><td><![endif]-->\n      <table role=\"presentation\" class=\"mail-card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;border-collapse:collapse;background-color:#ffffff;border:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n        <tr><td class=\"mail-wordmark mail-rule\" style=\"padding:18px 24px;border-bottom:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.3;font-weight:bold;color:#09383a;\">pyracast</td></tr>\n        <tr><td class=\"mail-content\" style=\"padding:24px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;overflow-wrap:anywhere;word-wrap:break-word;\">\n<h1 style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;\">\u00c7al\u0131\u015fma alan\u0131 daveti</h1>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\">member sizi Tenant \u00e7al\u0131\u015fma alan\u0131na davet etti.</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\"><strong>Son ge\u00e7erlilik:</strong> 16 Kas\u0131m 2026, 16:00</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0;\">Daveti kabul etmek i\u00e7in new-viewer@example.test adresiyle giri\u015f yap\u0131n veya hesap a\u00e7\u0131n.</p>\n\n<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:24px 0;border-collapse:collapse;\">\n  <tr><td class=\"mail-button\" bgcolor=\"#09383a\" style=\"mso-padding-alt:12px 22px;border-radius:4px;background-color:#09383a;text-align:center;\">\n    <a href=\"https://testserver/app/invitation/#token=<token>\" style=\"display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;\">Daveti kabul et</a>\n  </td></tr>\n</table>\n<p class=\"mail-muted\" style=\"margin:0 0 6px;font-family:Arial,Helvetica,sans-serif;color:#526370;font-size:13px;\">Ya da bu ba\u011flant\u0131y\u0131 taray\u0131c\u0131n\u0131za kopyalay\u0131n:</p>\n<p style=\"margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;word-break:break-all;\"><a href=\"https://testserver/app/invitation/#token=<token>\" style=\"color:#09383a;text-decoration:underline;\">https://testserver/app/invitation/#token=<token></a></p>\n\n</td></tr>\n      </table>\n      <!--[if mso]></td></tr></table><![endif]-->\n    </td></tr>\n  </table>\n  </div>\n</body>\n</html>\n",
-          "subject": "Tenant \u00e7al\u0131\u015fma alan\u0131na davet edildiniz",
-          "text": "Pyracast\n\n\u00c7al\u0131\u015fma alan\u0131 daveti\n\nmember sizi Tenant \u00e7al\u0131\u015fma alan\u0131na davet etti.\n\nSon ge\u00e7erlilik: 16 Kas\u0131m 2026, 16:00\n\nDaveti kabul etmek i\u00e7in new-viewer@example.test adresiyle giri\u015f yap\u0131n veya hesap a\u00e7\u0131n.\n\nDaveti kabul et: https://testserver/app/invitation/#token=<token>"
+          "html": "<!doctype html>\n<html lang=\"tr\" dir=\"ltr\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <meta name=\"x-apple-disable-message-reformatting\">\n  <meta name=\"format-detection\" content=\"telephone=no,date=no,address=no,email=no\">\n  <meta name=\"color-scheme\" content=\"light dark\">\n  <meta name=\"supported-color-schemes\" content=\"light dark\">\n  <title>Çalışma alanı daveti</title>\n  <style>\n    :root { color-scheme: light dark; supported-color-schemes: light dark; }\n    @media (prefers-color-scheme: dark) {\n      .mail-page { background-color: #0f1a1f !important; }\n      .mail-card { background-color: #16252c !important; border-color: #2b3f49 !important; }\n      .mail-content, .mail-content *, .mail-wordmark { color: #e6edf0 !important; }\n      .mail-content .mail-muted { color: #a9b8c0 !important; }\n      .mail-rule { border-color: #2b3f49 !important; }\n      .mail-content .mail-code { background-color: #0f1a1f !important; border-color: #2b3f49 !important; color: #e6edf0 !important; }\n      .mail-content .mail-notice { background-color: #fdf6e7 !important; }\n      .mail-content .mail-notice, .mail-content .mail-notice * { color: #172b36 !important; }\n      .mail-button { background-color: #d7ebe6 !important; }\n      .mail-content .mail-button a { color: #09383a !important; }\n    }\n  </style>\n</head>\n<body class=\"mail-page\" style=\"margin:0;padding:0;background-color:#f9f7f2;color:#172b36;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n  <div role=\"article\" aria-roledescription=\"email\" aria-label=\"Tenant çalışma alanına davet edildiniz\" lang=\"tr\" dir=\"ltr\">\n  <table role=\"presentation\" class=\"mail-page\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse;background-color:#f9f7f2;\">\n    <tr><td align=\"center\" style=\"padding:20px 12px;\">\n      <!--[if mso]><table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\"><tr><td><![endif]-->\n      <table role=\"presentation\" class=\"mail-card\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:600px;border-collapse:collapse;background-color:#ffffff;border:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;\">\n        <tr><td class=\"mail-wordmark mail-rule\" style=\"padding:18px 24px;border-bottom:1px solid #dce3e8;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.3;font-weight:bold;color:#09383a;\">pyracast</td></tr>\n        <tr><td class=\"mail-content\" style=\"padding:24px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#172b36;overflow-wrap:anywhere;word-wrap:break-word;\">\n<h1 style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 16px;font-size:22px;line-height:1.3;\">Çalışma alanı daveti</h1>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\">member sizi Tenant çalışma alanına davet etti.</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0 0 12px;\"><strong>Son geçerlilik:</strong> 16 Kasım 2026, 16:00</p>\n<p style=\"font-family:Arial,Helvetica,sans-serif;margin:0;\">Daveti kabul etmek için new-viewer@example.test adresiyle giriş yapın veya hesap açın.</p>\n\n<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin:24px 0;border-collapse:collapse;\">\n  <tr><td class=\"mail-button\" bgcolor=\"#09383a\" style=\"mso-padding-alt:12px 22px;border-radius:4px;background-color:#09383a;text-align:center;\">\n    <a href=\"https://testserver/app/invitation/#token=<token>\" style=\"display:block;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:20px;font-weight:bold;color:#ffffff;text-decoration:none;\">Daveti kabul et</a>\n  </td></tr>\n</table>\n<p class=\"mail-muted\" style=\"margin:0 0 6px;font-family:Arial,Helvetica,sans-serif;color:#526370;font-size:13px;\">Ya da bu bağlantıyı tarayıcınıza kopyalayın:</p>\n<p style=\"margin:0;font-family:Arial,Helvetica,sans-serif;font-size:13px;word-break:break-all;\"><a href=\"https://testserver/app/invitation/#token=<token>\" style=\"color:#09383a;text-decoration:underline;\">https://testserver/app/invitation/#token=<token></a></p>\n\n</td></tr>\n      </table>\n      <!--[if mso]></td></tr></table><![endif]-->\n    </td></tr>\n  </table>\n  </div>\n</body>\n</html>\n",
+          "subject": "Tenant çalışma alanına davet edildiniz",
+          "text": "Pyracast\n\nÇalışma alanı daveti\n\nmember sizi Tenant çalışma alanına davet etti.\n\nSon geçerlilik: 16 Kasım 2026, 16:00\n\nDaveti kabul etmek için new-viewer@example.test adresiyle giriş yapın veya hesap açın.\n\nDaveti kabul et: https://testserver/app/invitation/#token=<token>"
         }
       }
     ]
@@ -467,7 +467,7 @@
               "id": 1,
               "market_code": {
                 "code": "40W000000000001A",
-                "registered_name": "EP\u0130A\u015e"
+                "registered_name": "EPİAŞ"
               },
               "name": "Plant",
               "parameters": {
@@ -504,7 +504,7 @@
         {
           "connection": {
             "code": "40W000000000001A",
-            "registered_name": "EP\u0130A\u015e",
+            "registered_name": "EPİAŞ",
             "revision": 1,
             "state": "connected"
           },
@@ -1336,10 +1336,10 @@
           "rates_missing_all": false,
           "rates_used": [
             {
-              "article": "madde 17 (Y\u00f6netmelik 110/1-2)",
+              "article": "madde 17 (Yönetmelik 110/1-2)",
               "code": "imbalance.formula",
               "decision_first_day": "2026-01-01",
-              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
               "is_final": true,
@@ -1349,10 +1349,10 @@
               "value": "stepped"
             },
             {
-              "article": "DUY 110/1\u20132",
+              "article": "DUY 110/1–2",
               "code": "imbalance.lowPriceThreshold",
               "decision_first_day": "2026-11-01",
-              "decision_title": "14911 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "decision_title": "14911 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
               "is_final": true,
@@ -1362,10 +1362,10 @@
               "value": "100.000000"
             },
             {
-              "article": "madde 17 (Y\u00f6netmelik 110/1-2)",
+              "article": "madde 17 (Yönetmelik 110/1-2)",
               "code": "imbalance.lowPriceBase",
               "decision_first_day": "2026-01-01",
-              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
               "is_final": true,
@@ -1375,10 +1375,10 @@
               "value": "100.000000"
             },
             {
-              "article": "madde 1 (ge\u00e7ici madde 1/5)",
+              "article": "madde 1 (geçici madde 1/5)",
               "code": "market.priceCeiling",
               "decision_first_day": "2026-04-04",
-              "decision_title": "14459 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 03.04.2026, 33213)",
+              "decision_title": "14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/04/20260403-12.pdf",
               "is_final": true,
@@ -1388,10 +1388,10 @@
               "value": "4500.000000"
             },
             {
-              "article": "madde 17 (Y\u00f6netmelik 110/1-2)",
+              "article": "madde 17 (Yönetmelik 110/1-2)",
               "code": "imbalance.ceilingStep",
               "decision_first_day": "2026-01-01",
-              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
               "is_final": true,
@@ -1401,79 +1401,79 @@
               "value": "0.050000"
             },
             {
-              "article": "Madde 1\u20133",
+              "article": "Madde 1–3",
               "code": "imbalance.k.deficit",
               "decision_first_day": "2026-01-01",
-              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
               "is_final": true,
-              "title": "Shortage (k) \u00b7 system short",
+              "title": "Shortage (k) · system short",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.060000"
             },
             {
-              "article": "Madde 1\u20133",
+              "article": "Madde 1–3",
               "code": "imbalance.l.deficit",
               "decision_first_day": "2026-01-01",
-              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
               "is_final": true,
-              "title": "Surplus (l) \u00b7 system short",
+              "title": "Surplus (l) · system short",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.030000"
             },
             {
-              "article": "Madde 1\u20133",
+              "article": "Madde 1–3",
               "code": "imbalance.k.surplus",
               "decision_first_day": "2026-01-01",
-              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
               "is_final": true,
-              "title": "Shortage (k) \u00b7 system long",
+              "title": "Shortage (k) · system long",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.030000"
             },
             {
-              "article": "Madde 1\u20133",
+              "article": "Madde 1–3",
               "code": "imbalance.l.surplus",
               "decision_first_day": "2026-01-01",
-              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
               "is_final": true,
-              "title": "Surplus (l) \u00b7 system long",
+              "title": "Surplus (l) · system long",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.060000"
             },
             {
-              "article": "Madde 1\u20133",
+              "article": "Madde 1–3",
               "code": "imbalance.k.balanced",
               "decision_first_day": "2026-01-01",
-              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
               "is_final": true,
-              "title": "Shortage (k) \u00b7 balanced",
+              "title": "Shortage (k) · balanced",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.030000"
             },
             {
-              "article": "Madde 1\u20133",
+              "article": "Madde 1–3",
               "code": "imbalance.l.balanced",
               "decision_first_day": "2026-01-01",
-              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
               "is_final": true,
-              "title": "Surplus (l) \u00b7 balanced",
+              "title": "Surplus (l) · balanced",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.030000"
@@ -1482,11 +1482,11 @@
               "article": "Madde 2 ve 3",
               "code": "kupst.tolerance.licensed",
               "decision_first_day": "2026-11-01",
-              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "decision_title": "14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
               "is_final": true,
-              "title": "Licensed solar \u00b7 tolerance",
+              "title": "Licensed solar · tolerance",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.080000"
@@ -1495,20 +1495,20 @@
               "article": "Madde 2 ve 3",
               "code": "kupst.coefficient.licensed",
               "decision_first_day": "2026-11-01",
-              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "decision_title": "14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
               "is_final": true,
-              "title": "Licensed solar \u00b7 coefficient",
+              "title": "Licensed solar · coefficient",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.050000"
             },
             {
-              "article": "madde 23 (Y\u00f6netmelik 110/3, form\u00fcl 17a)",
+              "article": "madde 23 (Yönetmelik 110/3, formül 17a)",
               "code": "kupst.priceFloor",
               "decision_first_day": "2025-01-01",
-              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 17.12.2024, 32755)",
+              "decision_title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 17.12.2024, 32755)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241217-22.htm",
               "is_final": true,
@@ -1521,7 +1521,7 @@
               "article": "Madde 2 ve 3",
               "code": "kupst.manyFaults",
               "decision_first_day": "2026-11-01",
-              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "decision_title": "14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
               "is_final": true,
@@ -1534,7 +1534,7 @@
               "article": "Madde 2 ve 3",
               "code": "kupst.coefficient.licensedManyFaults",
               "decision_first_day": "2026-11-01",
-              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "decision_title": "14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
               "is_final": true,
@@ -1563,15 +1563,15 @@
                 "Plan imbalance (TL)",
                 "Pyracast imbalance (TL)",
                 "Imbalance difference (TL)",
-                "Plan K\u00dcPST (TL)",
-                "Pyracast K\u00dcPST (TL)",
-                "K\u00dcPST difference (TL)",
+                "Plan KÜPST (TL)",
+                "Pyracast KÜPST (TL)",
+                "KÜPST difference (TL)",
                 "Outage hours",
                 "Outage plan imbalance (TL)",
-                "Outage plan K\u00dcPST (TL)",
+                "Outage plan KÜPST (TL)",
                 "No-forecast hours",
                 "No-forecast plan imbalance (TL)",
-                "No-forecast plan K\u00dcPST (TL)",
+                "No-forecast plan KÜPST (TL)",
                 "Not calculated hours",
                 "Forecast time",
                 "Provisional"
@@ -1740,15 +1740,15 @@
                 "Group",
                 "Reason",
                 "Actual (MWh)",
-                "KG\u00dcP (MWh)",
+                "KGÜP (MWh)",
                 "Pyracast (MWh)",
                 "PTF (TL/MWh)",
                 "SMF (TL/MWh)",
                 "System direction",
                 "Plan imbalance (TL)",
-                "Plan K\u00dcPST (TL)",
+                "Plan KÜPST (TL)",
                 "Pyracast imbalance (TL)",
-                "Pyracast K\u00dcPST (TL)",
+                "Pyracast KÜPST (TL)",
                 "Provisional"
               ]
             ]
@@ -1782,7 +1782,7 @@
               ],
               [
                 "Time zone",
-                "T\u00fcrkiye time (UTC+3)"
+                "Türkiye time (UTC+3)"
               ],
               [
                 "Calculated at",
@@ -1790,7 +1790,7 @@
               ],
               [
                 "Basis",
-                "Estimated calculation. Your first plan (KG\u00dcP) was used in place of actual sales."
+                "Estimated calculation. Your first plan (KGÜP) was used in place of actual sales."
               ],
               [
                 "Not calculated",
@@ -1810,67 +1810,67 @@
               ],
               [
                 "Imbalance formula",
-                "Stepped \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122), madde 17 (Y\u00f6netmelik 110/1-2)"
+                "Stepped — Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122), madde 17 (Yönetmelik 110/1-2)"
               ],
               [
                 "Low price threshold (V)",
-                "100 TL/MWh \u2014 14911 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), DUY 110/1\u20132"
+                "100 TL/MWh — 14911 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405), DUY 110/1–2"
               ],
               [
                 "Surplus charge below V (B)",
-                "100 TL/MWh \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122), madde 17 (Y\u00f6netmelik 110/1-2)"
+                "100 TL/MWh — Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122), madde 17 (Yönetmelik 110/1-2)"
               ],
               [
                 "Maximum offer price",
-                "4500 TL/MWh \u2014 14459 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 03.04.2026, 33213), madde 1 (ge\u00e7ici madde 1/5)"
+                "4500 TL/MWh — 14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213), madde 1 (geçici madde 1/5)"
               ],
               [
                 "Increase at the ceiling",
-                "5% \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122), madde 17 (Y\u00f6netmelik 110/1-2)"
+                "5% — Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122), madde 17 (Yönetmelik 110/1-2)"
               ],
               [
-                "Shortage (k) \u00b7 system short",
-                "6% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+                "Shortage (k) · system short",
+                "6% — 14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122), Madde 1–3"
               ],
               [
-                "Surplus (l) \u00b7 system short",
-                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+                "Surplus (l) · system short",
+                "3% — 14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122), Madde 1–3"
               ],
               [
-                "Shortage (k) \u00b7 system long",
-                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+                "Shortage (k) · system long",
+                "3% — 14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122), Madde 1–3"
               ],
               [
-                "Surplus (l) \u00b7 system long",
-                "6% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+                "Surplus (l) · system long",
+                "6% — 14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122), Madde 1–3"
               ],
               [
-                "Shortage (k) \u00b7 balanced",
-                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+                "Shortage (k) · balanced",
+                "3% — 14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122), Madde 1–3"
               ],
               [
-                "Surplus (l) \u00b7 balanced",
-                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+                "Surplus (l) · balanced",
+                "3% — 14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122), Madde 1–3"
               ],
               [
-                "Licensed solar \u00b7 tolerance",
-                "8% \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+                "Licensed solar · tolerance",
+                "8% — 14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405), Madde 2 ve 3"
               ],
               [
-                "Licensed solar \u00b7 coefficient",
-                "5% \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+                "Licensed solar · coefficient",
+                "5% — 14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405), Madde 2 ve 3"
               ],
               [
                 "Minimum price",
-                "750 TL/MWh \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 17.12.2024, 32755), madde 23 (Y\u00f6netmelik 110/3, form\u00fcl 17a)"
+                "750 TL/MWh — Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 17.12.2024, 32755), madde 23 (Yönetmelik 110/3, formül 17a)"
               ],
               [
                 "Monthly fault threshold",
-                "30.000000 count \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+                "30.000000 count — 14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405), Madde 2 ve 3"
               ],
               [
                 "Coefficient from the threshold",
-                "8% \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+                "8% — 14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405), Madde 2 ve 3"
               ]
             ]
           ]
@@ -2093,7 +2093,7 @@
               ],
               [
                 "Time zone",
-                "T\u00fcrkiye time (UTC+3)",
+                "Türkiye time (UTC+3)",
                 null,
                 null,
                 null,
@@ -2125,7 +2125,7 @@
               ],
               [
                 "EIC",
-                "EP\u0130A\u015e \u00b7 40W000000000001A",
+                "EPİAŞ · 40W000000000001A",
                 null,
                 null,
                 null,
@@ -2211,8 +2211,8 @@
           "issue": null,
           "last_mail": null,
           "old_production_day": null,
-          "outage_scenario": null,
           "other_figure": null,
+          "outage_scenario": null,
           "plant_id": 1,
           "plant_name": "Plant",
           "production_by_upload": false,
@@ -2228,6 +2228,13 @@
           "timezone": "Europe/Istanbul",
           "unavailable_reason": "forecast_unavailable",
           "workspace_name": "Tenant"
+        }
+      ],
+      "/api/tenants/1/regions/1/plants/1/forecast/export/?date=2026-11-09": [
+        404,
+        {
+          "code": "not_found",
+          "message": "The requested item was not found."
         }
       ],
       "/api/tenants/1/regions/1/plants/1/outage-candidates/": [
@@ -2282,10 +2289,10 @@
               "notes": "Reported by the operator",
               "open_loss_answer_id": null,
               "open_loss_confirmed_on": null,
-              "open_loss_stations_back": [],
               "open_loss_next_ask_on": null,
               "open_loss_question": null,
               "open_loss_recorded_by": null,
+              "open_loss_stations_back": [],
               "pending_request_id": null,
               "pending_return_request_id": null,
               "planned": false,
@@ -2399,7 +2406,7 @@
                 "End",
                 "Actual (MWh)",
                 "Pyracast (MWh)",
-                "Pyracast \u2212 actual (MWh)",
+                "Pyracast − actual (MWh)",
                 "Status",
                 "Provisional",
                 "Forecast time"
@@ -2431,11 +2438,11 @@
               ],
               [
                 "Time zone",
-                "T\u00fcrkiye time (UTC+3)"
+                "Türkiye time (UTC+3)"
               ],
               [
                 "Coverage",
-                "0 days \u00b7 0 of 11 hours"
+                "0 days · 0 of 11 hours"
               ],
               [
                 "Pyracast hourly error, total (MWh)",
@@ -3146,7 +3153,6 @@
             ]
           },
           "awaits_first_approval": false,
-          "first_email_to": null,
           "deliveries": [
             {
               "collected_at": null,
@@ -3175,6 +3181,7 @@
           "enabled": true,
           "files_plan": true,
           "first_email": null,
+          "first_email_to": null,
           "forecasts_off_since": null,
           "hide_recipients": false,
           "include_workspace_members": true,
@@ -3224,11 +3231,11 @@
             ]
           },
           "awaits_first_approval": true,
-          "first_email_to": null,
           "deliveries": [],
           "enabled": true,
           "files_plan": true,
           "first_email": null,
+          "first_email_to": null,
           "forecasts_off_since": null,
           "hide_recipients": true,
           "include_workspace_members": false,
@@ -3351,7 +3358,7 @@
                 "id": 1,
                 "market_code": {
                   "code": "40W000000000001A",
-                  "registered_name": "EP\u0130A\u015e"
+                  "registered_name": "EPİAŞ"
                 },
                 "name": "Plant",
                 "parameters": {
@@ -4021,7 +4028,7 @@
               "id": 1,
               "market_code": {
                 "code": "40W000000000001A",
-                "registered_name": "EP\u0130A\u015e"
+                "registered_name": "EPİAŞ"
               },
               "name": "Plant",
               "parameters": {
@@ -4882,10 +4889,10 @@
           "rates_missing_all": false,
           "rates_used": [
             {
-              "article": "madde 17 (Y\u00f6netmelik 110/1-2)",
+              "article": "madde 17 (Yönetmelik 110/1-2)",
               "code": "imbalance.formula",
               "decision_first_day": "2026-01-01",
-              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
               "is_final": true,
@@ -4895,10 +4902,10 @@
               "value": "stepped"
             },
             {
-              "article": "DUY 110/1\u20132",
+              "article": "DUY 110/1–2",
               "code": "imbalance.lowPriceThreshold",
               "decision_first_day": "2026-11-01",
-              "decision_title": "14911 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "decision_title": "14911 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
               "is_final": true,
@@ -4908,10 +4915,10 @@
               "value": "100.000000"
             },
             {
-              "article": "madde 17 (Y\u00f6netmelik 110/1-2)",
+              "article": "madde 17 (Yönetmelik 110/1-2)",
               "code": "imbalance.lowPriceBase",
               "decision_first_day": "2026-01-01",
-              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
               "is_final": true,
@@ -4921,10 +4928,10 @@
               "value": "100.000000"
             },
             {
-              "article": "madde 1 (ge\u00e7ici madde 1/5)",
+              "article": "madde 1 (geçici madde 1/5)",
               "code": "market.priceCeiling",
               "decision_first_day": "2026-04-04",
-              "decision_title": "14459 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 03.04.2026, 33213)",
+              "decision_title": "14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/04/20260403-12.pdf",
               "is_final": true,
@@ -4934,10 +4941,10 @@
               "value": "4500.000000"
             },
             {
-              "article": "madde 17 (Y\u00f6netmelik 110/1-2)",
+              "article": "madde 17 (Yönetmelik 110/1-2)",
               "code": "imbalance.ceilingStep",
               "decision_first_day": "2026-01-01",
-              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-1.htm",
               "is_final": true,
@@ -4947,79 +4954,79 @@
               "value": "0.050000"
             },
             {
-              "article": "Madde 1\u20133",
+              "article": "Madde 1–3",
               "code": "imbalance.k.deficit",
               "decision_first_day": "2026-01-01",
-              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
               "is_final": true,
-              "title": "Shortage (k) \u00b7 system short",
+              "title": "Shortage (k) · system short",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.060000"
             },
             {
-              "article": "Madde 1\u20133",
+              "article": "Madde 1–3",
               "code": "imbalance.l.deficit",
               "decision_first_day": "2026-01-01",
-              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
               "is_final": true,
-              "title": "Surplus (l) \u00b7 system short",
+              "title": "Surplus (l) · system short",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.030000"
             },
             {
-              "article": "Madde 1\u20133",
+              "article": "Madde 1–3",
               "code": "imbalance.k.surplus",
               "decision_first_day": "2026-01-01",
-              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
               "is_final": true,
-              "title": "Shortage (k) \u00b7 system long",
+              "title": "Shortage (k) · system long",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.030000"
             },
             {
-              "article": "Madde 1\u20133",
+              "article": "Madde 1–3",
               "code": "imbalance.l.surplus",
               "decision_first_day": "2026-01-01",
-              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
               "is_final": true,
-              "title": "Surplus (l) \u00b7 system long",
+              "title": "Surplus (l) · system long",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.060000"
             },
             {
-              "article": "Madde 1\u20133",
+              "article": "Madde 1–3",
               "code": "imbalance.k.balanced",
               "decision_first_day": "2026-01-01",
-              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
               "is_final": true,
-              "title": "Shortage (k) \u00b7 balanced",
+              "title": "Shortage (k) · balanced",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.030000"
             },
             {
-              "article": "Madde 1\u20133",
+              "article": "Madde 1–3",
               "code": "imbalance.l.balanced",
               "decision_first_day": "2026-01-01",
-              "decision_title": "14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122)",
+              "decision_title": "14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2025/12/20251229-19.pdf",
               "is_final": true,
-              "title": "Surplus (l) \u00b7 balanced",
+              "title": "Surplus (l) · balanced",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.030000"
@@ -5028,11 +5035,11 @@
               "article": "Madde 2 ve 3",
               "code": "kupst.tolerance.licensed",
               "decision_first_day": "2026-11-01",
-              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "decision_title": "14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
               "is_final": true,
-              "title": "Licensed solar \u00b7 tolerance",
+              "title": "Licensed solar · tolerance",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.080000"
@@ -5041,20 +5048,20 @@
               "article": "Madde 2 ve 3",
               "code": "kupst.coefficient.licensed",
               "decision_first_day": "2026-11-01",
-              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "decision_title": "14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
               "is_final": true,
-              "title": "Licensed solar \u00b7 coefficient",
+              "title": "Licensed solar · coefficient",
               "to_day": "2026-11-08",
               "unit": "ratio",
               "value": "0.050000"
             },
             {
-              "article": "madde 23 (Y\u00f6netmelik 110/3, form\u00fcl 17a)",
+              "article": "madde 23 (Yönetmelik 110/3, formül 17a)",
               "code": "kupst.priceFloor",
               "decision_first_day": "2025-01-01",
-              "decision_title": "Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 17.12.2024, 32755)",
+              "decision_title": "Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 17.12.2024, 32755)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2024/12/20241217-22.htm",
               "is_final": true,
@@ -5067,7 +5074,7 @@
               "article": "Madde 2 ve 3",
               "code": "kupst.manyFaults",
               "decision_first_day": "2026-11-01",
-              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "decision_title": "14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
               "is_final": true,
@@ -5080,7 +5087,7 @@
               "article": "Madde 2 ve 3",
               "code": "kupst.coefficient.licensedManyFaults",
               "decision_first_day": "2026-11-01",
-              "decision_title": "14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405)",
+              "decision_title": "14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405)",
               "from_day": "2026-11-01",
               "gazette_url": "https://www.resmigazete.gov.tr/eskiler/2026/10/20261019-9.pdf",
               "is_final": true,
@@ -5109,15 +5116,15 @@
                 "Plan imbalance (TL)",
                 "Pyracast imbalance (TL)",
                 "Imbalance difference (TL)",
-                "Plan K\u00dcPST (TL)",
-                "Pyracast K\u00dcPST (TL)",
-                "K\u00dcPST difference (TL)",
+                "Plan KÜPST (TL)",
+                "Pyracast KÜPST (TL)",
+                "KÜPST difference (TL)",
                 "Outage hours",
                 "Outage plan imbalance (TL)",
-                "Outage plan K\u00dcPST (TL)",
+                "Outage plan KÜPST (TL)",
                 "No-forecast hours",
                 "No-forecast plan imbalance (TL)",
-                "No-forecast plan K\u00dcPST (TL)",
+                "No-forecast plan KÜPST (TL)",
                 "Not calculated hours",
                 "Forecast time",
                 "Provisional"
@@ -5286,15 +5293,15 @@
                 "Group",
                 "Reason",
                 "Actual (MWh)",
-                "KG\u00dcP (MWh)",
+                "KGÜP (MWh)",
                 "Pyracast (MWh)",
                 "PTF (TL/MWh)",
                 "SMF (TL/MWh)",
                 "System direction",
                 "Plan imbalance (TL)",
-                "Plan K\u00dcPST (TL)",
+                "Plan KÜPST (TL)",
                 "Pyracast imbalance (TL)",
-                "Pyracast K\u00dcPST (TL)",
+                "Pyracast KÜPST (TL)",
                 "Provisional"
               ]
             ]
@@ -5328,7 +5335,7 @@
               ],
               [
                 "Time zone",
-                "T\u00fcrkiye time (UTC+3)"
+                "Türkiye time (UTC+3)"
               ],
               [
                 "Calculated at",
@@ -5336,7 +5343,7 @@
               ],
               [
                 "Basis",
-                "Estimated calculation. Your first plan (KG\u00dcP) was used in place of actual sales."
+                "Estimated calculation. Your first plan (KGÜP) was used in place of actual sales."
               ],
               [
                 "Not calculated",
@@ -5356,67 +5363,67 @@
               ],
               [
                 "Imbalance formula",
-                "Stepped \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122), madde 17 (Y\u00f6netmelik 110/1-2)"
+                "Stepped — Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122), madde 17 (Yönetmelik 110/1-2)"
               ],
               [
                 "Low price threshold (V)",
-                "100 TL/MWh \u2014 14911 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), DUY 110/1\u20132"
+                "100 TL/MWh — 14911 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405), DUY 110/1–2"
               ],
               [
                 "Surplus charge below V (B)",
-                "100 TL/MWh \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122), madde 17 (Y\u00f6netmelik 110/1-2)"
+                "100 TL/MWh — Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122), madde 17 (Yönetmelik 110/1-2)"
               ],
               [
                 "Maximum offer price",
-                "4500 TL/MWh \u2014 14459 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 03.04.2026, 33213), madde 1 (ge\u00e7ici madde 1/5)"
+                "4500 TL/MWh — 14459 sayılı Kurul Kararı (Resmî Gazete 03.04.2026, 33213), madde 1 (geçici madde 1/5)"
               ],
               [
                 "Increase at the ceiling",
-                "5% \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 29.12.2025, 33122), madde 17 (Y\u00f6netmelik 110/1-2)"
+                "5% — Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 29.12.2025, 33122), madde 17 (Yönetmelik 110/1-2)"
               ],
               [
-                "Shortage (k) \u00b7 system short",
-                "6% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+                "Shortage (k) · system short",
+                "6% — 14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122), Madde 1–3"
               ],
               [
-                "Surplus (l) \u00b7 system short",
-                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+                "Surplus (l) · system short",
+                "3% — 14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122), Madde 1–3"
               ],
               [
-                "Shortage (k) \u00b7 system long",
-                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+                "Shortage (k) · system long",
+                "3% — 14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122), Madde 1–3"
               ],
               [
-                "Surplus (l) \u00b7 system long",
-                "6% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+                "Surplus (l) · system long",
+                "6% — 14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122), Madde 1–3"
               ],
               [
-                "Shortage (k) \u00b7 balanced",
-                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+                "Shortage (k) · balanced",
+                "3% — 14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122), Madde 1–3"
               ],
               [
-                "Surplus (l) \u00b7 balanced",
-                "3% \u2014 14030 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 29.12.2025, 33122), Madde 1\u20133"
+                "Surplus (l) · balanced",
+                "3% — 14030 sayılı Kurul Kararı (Resmî Gazete 29.12.2025, 33122), Madde 1–3"
               ],
               [
-                "Licensed solar \u00b7 tolerance",
-                "8% \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+                "Licensed solar · tolerance",
+                "8% — 14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405), Madde 2 ve 3"
               ],
               [
-                "Licensed solar \u00b7 coefficient",
-                "5% \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+                "Licensed solar · coefficient",
+                "5% — 14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405), Madde 2 ve 3"
               ],
               [
                 "Minimum price",
-                "750 TL/MWh \u2014 Dengeleme ve Uzla\u015ft\u0131rma Y\u00f6netmeli\u011fi de\u011fi\u015fikli\u011fi (Resm\u00ee Gazete 17.12.2024, 32755), madde 23 (Y\u00f6netmelik 110/3, form\u00fcl 17a)"
+                "750 TL/MWh — Dengeleme ve Uzlaştırma Yönetmeliği değişikliği (Resmî Gazete 17.12.2024, 32755), madde 23 (Yönetmelik 110/3, formül 17a)"
               ],
               [
                 "Monthly fault threshold",
-                "30.000000 count \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+                "30.000000 count — 14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405), Madde 2 ve 3"
               ],
               [
                 "Coefficient from the threshold",
-                "8% \u2014 14907 say\u0131l\u0131 Kurul Karar\u0131 (Resm\u00ee Gazete 19.10.2026, 33405), Madde 2 ve 3"
+                "8% — 14907 sayılı Kurul Kararı (Resmî Gazete 19.10.2026, 33405), Madde 2 ve 3"
               ]
             ]
           ]
@@ -5639,7 +5646,7 @@
               ],
               [
                 "Time zone",
-                "T\u00fcrkiye time (UTC+3)",
+                "Türkiye time (UTC+3)",
                 null,
                 null,
                 null,
@@ -5671,7 +5678,7 @@
               ],
               [
                 "EIC",
-                "EP\u0130A\u015e \u00b7 40W000000000001A",
+                "EPİAŞ · 40W000000000001A",
                 null,
                 null,
                 null,
@@ -5757,8 +5764,8 @@
           "issue": null,
           "last_mail": null,
           "old_production_day": null,
-          "outage_scenario": null,
           "other_figure": null,
+          "outage_scenario": null,
           "plant_id": 1,
           "plant_name": "Plant",
           "production_by_upload": false,
@@ -5774,6 +5781,13 @@
           "timezone": "Europe/Istanbul",
           "unavailable_reason": "forecast_unavailable",
           "workspace_name": "Tenant"
+        }
+      ],
+      "/api/tenants/1/regions/1/plants/1/forecast/export/?date=2026-11-09": [
+        404,
+        {
+          "code": "not_found",
+          "message": "The requested item was not found."
         }
       ],
       "/api/tenants/1/regions/1/plants/1/outage-candidates/": [
@@ -5828,10 +5842,10 @@
               "notes": "Reported by the operator",
               "open_loss_answer_id": null,
               "open_loss_confirmed_on": null,
-              "open_loss_stations_back": [],
               "open_loss_next_ask_on": null,
               "open_loss_question": null,
               "open_loss_recorded_by": null,
+              "open_loss_stations_back": [],
               "pending_request_id": null,
               "pending_return_request_id": null,
               "planned": false,
@@ -5945,7 +5959,7 @@
                 "End",
                 "Actual (MWh)",
                 "Pyracast (MWh)",
-                "Pyracast \u2212 actual (MWh)",
+                "Pyracast − actual (MWh)",
                 "Status",
                 "Provisional",
                 "Forecast time"
@@ -5977,11 +5991,11 @@
               ],
               [
                 "Time zone",
-                "T\u00fcrkiye time (UTC+3)"
+                "Türkiye time (UTC+3)"
               ],
               [
                 "Coverage",
-                "0 days \u00b7 0 of 11 hours"
+                "0 days · 0 of 11 hours"
               ],
               [
                 "Pyracast hourly error, total (MWh)",
@@ -6500,7 +6514,6 @@
         {
           "addresses": null,
           "awaits_first_approval": false,
-          "first_email_to": null,
           "deliveries": [
             {
               "collected_at": null,
@@ -6522,6 +6535,7 @@
           "enabled": true,
           "files_plan": true,
           "first_email": null,
+          "first_email_to": null,
           "forecasts_off_since": null,
           "hide_recipients": false,
           "include_workspace_members": true,
@@ -6543,11 +6557,11 @@
         {
           "addresses": null,
           "awaits_first_approval": true,
-          "first_email_to": null,
           "deliveries": [],
           "enabled": true,
           "files_plan": true,
           "first_email": null,
+          "first_email_to": null,
           "forecasts_off_since": null,
           "hide_recipients": true,
           "include_workspace_members": false,
@@ -6669,7 +6683,7 @@
                 "id": 1,
                 "market_code": {
                   "code": "40W000000000001A",
-                  "registered_name": "EP\u0130A\u015e"
+                  "registered_name": "EPİAŞ"
                 },
                 "name": "Plant",
                 "parameters": {

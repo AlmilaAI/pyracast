@@ -684,7 +684,18 @@ export async function mockApi(
                 requested_days: 1,
                 days: [missingPerformanceDay("2026-01-01")],
             });
-        else if (path.includes("/plants/") && path.endsWith("/forecast/"))
+        else if (
+            path.includes("/plants/") &&
+            path.endsWith("/forecast/export/")
+        ) {
+            await route.fulfill({
+                status: 200,
+                contentType:
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                body: "forecast-workbook",
+            });
+            return;
+        } else if (path.includes("/plants/") && path.endsWith("/forecast/"))
             data = answer("PlantForecastOutput", {
                 date: "2026-01-01",
                 timezone: region.timezone,

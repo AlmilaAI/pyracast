@@ -129,7 +129,6 @@ export function ForecastPanel({
                     productionFromFiles={productionFromFiles}
                     result={forecastResult(forecast) ?? day.result}
                     otherName={otherName}
-                    rows={daylightIntervals(allRows, day.result.daylight)}
                     pastDay={pastDay}
                     onToggleAsIssued={onToggleAsIssued}
                 />

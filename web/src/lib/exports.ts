@@ -38,7 +38,6 @@ type Column<Row> = readonly [
     kind: ColumnKind,
     value: (row: Row) => ExportCell,
 ];
-type OtherAssumption = Schemas["OtherFigureOutput"]["assumption"];
 
 export type PlantRef = ReportIdentity & {
     id: number;
@@ -378,39 +377,6 @@ const powerCol = <Row>(
           ]
         : [];
 
-function forecastValues(
-    other: OtherAssumption | null,
-    units: DisplayUnits,
-    minutes: number | null | undefined,
-): Column<ForecastRow>[] {
-    return [
-        energyCol<ForecastRow>("forecast_mwh", (row) => row.energy_mwh, units),
-        ...(other
-            ? [
-                  energyCol<ForecastRow>(
-                      `${other}_mwh`,
-                      (row) => row.other_energy_mwh,
-                      units,
-                  ),
-              ]
-            : []),
-        ...powerCol<ForecastRow>(
-            "power_mw",
-            (row) => row.mean_power_mw,
-            units,
-            minutes,
-        ),
-        ...(other
-            ? powerCol<ForecastRow>(
-                  `power_${other}_mw`,
-                  (row) => row.other_mean_power_mw,
-                  units,
-                  minutes,
-              )
-            : []),
-    ];
-}
-
 // ISO 8601 basic form on the plant's wall clock, such as 20261110T1700.
 const fileTime = (value: string | undefined, timeZone: string) =>
     plantTimestamp(value, timeZone)?.slice(0, 16).replaceAll(/[-:]/g, "") ?? "";
@@ -421,100 +387,17 @@ const workspacePlantFilename = (
     ...dates: string[]
 ) => exportFilename(exportStem(plant), ...dates, kind);
 
-export function forecastExport(
+export function forecastExportFilename(
     plant: PlantRef,
     date: string | undefined,
-    rows: readonly ForecastRow[],
-    {
-        other,
+    file: string,
+    madeAt?: string,
+): string {
+    return workspacePlantFilename(
+        plant,
         file,
-        madeAt,
-        resolutionMinutes,
-        complete = true,
-        dayTotalMwh,
-        otherComplete = complete,
-        otherDayTotalMwh,
-    }: {
-        other: OtherAssumption | null;
-        file: string;
-        madeAt?: string;
-        resolutionMinutes?: number | null;
-        complete?: boolean;
-        dayTotalMwh?: number | null;
-        otherComplete?: boolean;
-        otherDayTotalMwh?: number | null;
-    },
-): ExportFile {
-    const { displayUnits } = plant;
-    const totalFacts: ExportFact[] = [
-        ...totalFact(
-            "day_total",
-            dayTotalOf(
-                rows.map((r) => r.energy_mwh),
-                complete,
-                dayTotalMwh,
-            ),
-            displayUnits,
-        ),
-        ...(other
-            ? totalFact(
-                  `day_total_${other}`,
-                  dayTotalOf(
-                      rows.map((r) => r.other_energy_mwh),
-                      otherComplete,
-                      otherDayTotalMwh,
-                  ),
-                  displayUnits,
-              )
-            : []),
-    ];
-    const made = plantMoment(madeAt, plant.timezone);
-    const facts: ExportFact[] = [
-        ["plant", plant.name],
-        ...(date
-            ? ([["date", { kind: "day", day: date }]] as ExportFact[])
-            : []),
-        ...totalFacts,
-        [
-            "time_zone",
-            timeZoneCell(plant.timezone, {
-                date,
-                instants: rows.flatMap((r) => [r.start, r.end]),
-            }),
-        ],
-        ...(made
-            ? ([
-                  [
-                      "made_at",
-                      {
-                          kind: "moment",
-                          wall: made.wall,
-                          offset: made.repeated ? made.offset : null,
-                      },
-                  ],
-              ] as ExportFact[])
-            : []),
-    ];
-
-    return table<ForecastRow>(
-        workspacePlantFilename(
-            plant,
-            file,
-            date ?? "",
-            fileTime(madeAt, plant.timezone),
-        ),
-        "forecast",
-        [
-            ...dayTimeColumns<ForecastRow>(
-                plant,
-                (r) => r.start,
-                (r) => r.end,
-            ),
-            ...forecastValues(other, displayUnits, resolutionMinutes),
-        ],
-        rows,
-        displayUnits,
-        facts,
+        date ?? "",
+        fileTime(madeAt, plant.timezone),
     );
 }
 

@@ -404,7 +404,7 @@ for (const language of ["en", "tr"] as const) {
             );
             const date = "2026-11-10";
             const url = `${plantPath}/forecast/?date=${date}`;
-            await page.route("**/plants/21/forecast/**", (route) => {
+            await page.route("**/plants/21/forecast/?**", (route) => {
                 const request = new URL(route.request().url());
                 if (request.searchParams.get("date") !== date)
                     return route.fulfill({ json: publishedForecast(60) });

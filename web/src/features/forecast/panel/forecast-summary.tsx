@@ -1,18 +1,18 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ProductionAbovePower } from "@/features/plant/production-above-power";
 import type { Forecast } from "@/lib/api";
+import { apiUrl } from "@/lib/api/client";
 import { useOffline } from "@/lib/connection";
-import { forecastExport } from "@/lib/exports";
+import { forecastExportFilename } from "@/lib/exports";
+import { downloadServerWorkbook } from "@/lib/server-export";
 import { AppLink } from "@/ui/app-link";
-import { ExportDownload } from "@/ui/export-download";
 import { useExportPlant } from "@/ui/export-plant";
 import { plantDay, throughDay } from "@/lib/format/time";
 import { routes } from "@/lib/routes";
 import { Notice, Tag } from "@/ui/ui";
 import { useWorkspaceCapabilities } from "@/ui/workspace-access";
-import type { ForecastInterval as Interval } from "../forecast-intervals";
 import type { PastDayComparison } from "../past-day-comparison";
 import { ProvisionalForecastNotice } from "../provisional-forecast";
 import { useFormat } from "@/lib/format/use-format";
@@ -32,6 +32,90 @@ import {
     unknownScenarioIncident,
     type ForecastResult,
 } from "./model";
+
+const forecastExportPath =
+    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/forecast/export/";
+
+function ForecastExport({
+    forecast,
+    result,
+    disabled,
+}: {
+    forecast: Forecast;
+    result: ForecastResult;
+    disabled: boolean;
+}) {
+    const t = useTranslations("Forecast");
+    const dl = useTranslations("ExportDownload");
+    const locale = useLocale();
+    const plant = useExportPlant();
+    const [state, setState] = useState<"idle" | "preparing" | "failed">("idle");
+    const running = useRef(false);
+
+    async function download() {
+        if (disabled || running.current) return;
+        running.current = true;
+        setState("preparing");
+        try {
+            const selection = forecast.selection;
+            const manualId =
+                selection?.mode === "manual" && selection.forecast_id != null
+                    ? selection.forecast_id
+                    : undefined;
+            const selectionMode =
+                manualId === undefined && selection?.mode === "best"
+                    ? "best"
+                    : undefined;
+            const url = apiUrl(forecastExportPath, {
+                path: {
+                    tenant_id: plant.tenantId,
+                    region_id: plant.regionId,
+                    plant_id: forecast.plant_id ?? plant.id,
+                },
+                query: {
+                    date: forecast.date,
+                    resolution_minutes:
+                        result.resolution_minutes === 15 ? 15 : 60,
+                    ...(forecast.forecast_update?.showing_as_issued
+                        ? { as_issued: true }
+                        : {}),
+                    ...(manualId !== undefined
+                        ? { forecast_id: manualId }
+                        : {}),
+                    ...(selectionMode !== undefined
+                        ? { selection_mode: selectionMode }
+                        : {}),
+                },
+            });
+            const fallback = forecastExportFilename(
+                plant,
+                forecast.date,
+                t("generation_file"),
+                shownUpdateTime(forecast) ?? shownForecastTime(forecast),
+            );
+            await downloadServerWorkbook(url, locale, fallback);
+            setState("idle");
+        } catch {
+            setState("failed");
+        } finally {
+            running.current = false;
+        }
+    }
+
+    return (
+        <>
+            <button
+                type="button"
+                className="button secondary"
+                disabled={disabled || state === "preparing"}
+                onClick={() => void download()}
+            >
+                {dl("download")}
+            </button>
+            {state === "failed" && <p role="alert">{dl("failed")}</p>}
+        </>
+    );
+}
 
 export function ForecastHeading({
     date,
@@ -76,7 +160,6 @@ export function ForecastSummary({
     productionFromFiles = false,
     result,
     otherName,
-    rows,
     pastDay,
     onToggleAsIssued,
 }: {
@@ -87,7 +170,6 @@ export function ForecastSummary({
     productionFromFiles?: boolean;
     result: ForecastResult;
     otherName: string | null;
-    rows: Interval[];
     pastDay?: PastDayComparison;
     onToggleAsIssued?: () => void;
 }) {
@@ -203,23 +285,10 @@ export function ForecastSummary({
                                 {t("copyPlan")}
                             </button>
                         )}
-                        <ExportDownload
+                        <ForecastExport
+                            forecast={forecast}
+                            result={result}
                             disabled={exportsWaiting}
-                            build={() =>
-                                forecastExport(plant, forecast.date, rows, {
-                                    other: other?.assumption ?? null,
-                                    madeAt:
-                                        shownUpdateTime(forecast) ??
-                                        shownForecastTime(forecast),
-                                    file: t("generation_file"),
-                                    resolutionMinutes:
-                                        result.resolution_minutes,
-                                    complete: !figure.partial,
-                                    dayTotalMwh: figure.energy,
-                                    otherComplete: !otherFigure.partial,
-                                    otherDayTotalMwh: otherFigure.energy,
-                                })
-                            }
                         />
                     </div>
                 }

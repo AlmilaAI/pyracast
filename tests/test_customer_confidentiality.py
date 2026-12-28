@@ -692,6 +692,9 @@ COMPARISON_EXPORT_ROUTE = (
 ERROR_COST_EXPORT_ROUTE = (
     "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/error-cost/export/"
 )
+FORECAST_EXPORT_ROUTE = (
+    "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/forecast/export/"
+)
 PLANT_EXPORT_ROUTE = (
     "api/tenants/<int:tenant_id>/regions/<int:region_id>/plants/<int:plant_id>/export/"
 )
@@ -913,7 +916,7 @@ def _outage_candidates(read: SeriesReads) -> set[int]:
 
 
 def _route_queries(route: str) -> Iterator[dict[str, str]]:
-    if route.endswith("/forecast/"):
+    if route == FORECAST_EXPORT_ROUTE or route.endswith("/forecast/"):
         for offset in (-1, 1):
             yield {"date": local_day(offset).isoformat()}
     elif route.endswith("/production/"):
@@ -938,7 +941,11 @@ def _workbook_strings(content: bytes, disposition: str, *, expected_sheets: int 
     workbook = load_workbook(BytesIO(content))
     try:
         assert len(workbook.worksheets) == expected_sheets
-        if expected_sheets == 3:
+        if expected_sheets == 1:
+            (forecast_sheet,) = workbook.worksheets
+            assert forecast_sheet.title in ("Forecast", "Tahmin")
+            assert forecast_sheet.max_row > 1
+        elif expected_sheets == 3:
             daily, hourly, about = workbook.worksheets
             assert daily.title in ("Days", "Günler")
             assert hourly.title in ("Hours", "Saatler", "15 minutes", "15 dakika")
@@ -1051,7 +1058,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
         "job_id": job_id,
     }
     routes = sorted(_get_routes(get_resolver().url_patterns))
-    assert len(routes) == 27
+    assert len(routes) == 28
     hits: dict[str, list[str]] = {}
     for language in ("en", "tr"):
         for route in routes:
@@ -1073,12 +1080,20 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                 elif route in {
                     COMPARISON_EXPORT_ROUTE,
                     ERROR_COST_EXPORT_ROUTE,
+                    FORECAST_EXPORT_ROUTE,
                     PLANT_EXPORT_ROUTE,
                 }:
+                    expected_sheets = (
+                        1
+                        if route == FORECAST_EXPORT_ROUTE
+                        else 4
+                        if route == PLANT_EXPORT_ROUTE
+                        else 3
+                    )
                     strings = _workbook_strings(
                         response.getvalue(),
                         response.headers["Content-Disposition"],
-                        expected_sheets=4 if route == PLANT_EXPORT_ROUTE else 3,
+                        expected_sheets=expected_sheets,
                     )
                     content, keys = "\n".join(strings), strings
                 else:

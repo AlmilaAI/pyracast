@@ -8,7 +8,7 @@ import {
     type SheetCell,
 } from "../src/lib/export-file";
 import {
-    forecastExport,
+    forecastExportFilename,
     outagesExport,
     plantExport,
     plantsForecastExport,
@@ -81,19 +81,32 @@ for (const language of ["en", "tr"] as const) {
     );
 
     browserTest(
-        `the published forecast download is named for its update time in ${language}`,
+        `the published forecast download requests the server workbook in ${language}`,
         async ({ page }) => {
             await mockPublishedForecast(page, language);
+            const seen: { search: string; lang: string | null }[] = [];
+            await page.route("**/plants/*/forecast/export/**", (route) => {
+                seen.push({
+                    search: new URL(route.request().url()).search,
+                    lang: route.request().headers()["accept-language"] ?? null,
+                });
+                return route.fulfill({
+                    status: 200,
+                    contentType:
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    body: "forecast-workbook",
+                });
+            });
             await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
             const [file] = await Promise.all([
                 page.waitForEvent("download"),
                 page.getByRole("button", button).click(),
             ]);
-            expect(await downloadedRows(file)).toEqual([
-                tr
-                    ? ["Tarih", "Başlangıç", "Bitiş", "Tahmin (MWh)"]
-                    : ["Date", "Start", "End", "Forecast (MWh)"],
-                ["2026-11-11", "09:00", "10:00", 12],
+            expect(seen).toEqual([
+                {
+                    search: `?date=${methodDate}&resolution_minutes=60`,
+                    lang: language,
+                },
             ]);
             expect(file.suggestedFilename()).toBe(
                 `pyracast-w1-sunfield-energy-p11-east-array-2026-11-11-20261110T0900-${tr ? "uretim" : "generation"}.xlsx`,
@@ -103,18 +116,18 @@ for (const language of ["en", "tr"] as const) {
 }
 
 browserTest(
-    "a download whose writer cannot load says so and leaves the button usable",
+    "a failed forecast workbook download says so and leaves the button usable",
     async ({ page }) => {
         await mockPublishedForecast(page, "en");
+        await page.route("**/plants/*/forecast/export/**", (route) =>
+            route.fulfill({ status: 500, json: { code: "internal_error" } }),
+        );
         await page.goto(`${plantPath}/forecast/?date=${methodDate}`);
         const button = page.getByRole("button", {
             name: "Download Excel",
             exact: true,
         });
         await expect(button).toBeEnabled();
-        await page.route("**/_next/static/**/*.js", (route) =>
-            route.abort("internetdisconnected"),
-        );
         await button.click();
         await expect(
             page.getByText(
@@ -537,76 +550,13 @@ const forecastRow = {
     other_energy_mwh: 0,
 };
 
-const generation = (
-    other: "outage_over" | "outage_goes_on" | "no_outage" | null,
-    resolutionMinutes?: number,
-    row = forecastRow,
-    units = plant,
-) =>
-    forecastExport(units, "2026-11-12", [row], {
-        other,
-        file: "generation",
-        resolutionMinutes,
-    });
-
-test("an hourly generation file holds the date, times and forecast energy only", () => {
-    const file = generation(null, 60);
-    expect(file.filename).toBe(
-        "pyracast-w1-delta-p11-dogu-array-2026-11-12-generation.xlsx",
-    );
-    expect(lines(file)).toEqual([
-        ["Date", "Start", "End", "Forecast (MWh)"],
-        ["2026-11-12", "11:00", "12:00", 2],
-    ]);
-    expect(lines(file, "tr")[0]).toEqual([
-        "Tarih",
-        "Başlangıç",
-        "Bitiş",
-        "Tahmin (MWh)",
-    ]);
-});
-
-for (const [other, english, turkish] of [
-    ["outage_over", "If the outage ends", "Kesinti biterse"],
-    ["outage_goes_on", "If the outage goes on", "Kesinti sürerse"],
-    ["no_outage", "Without an outage", "Kesintisiz"],
-] as const)
-    test(`the generation file holds the forecast and, under its own name, "${english}"`, () => {
-        expect(lines(generation(other, 60))).toEqual([
-            ["Date", "Start", "End", "Forecast (MWh)", `${english} (MWh)`],
-            ["2026-11-12", "11:00", "12:00", 2, 0],
-        ]);
-        expect(lines(generation(other, 15), "tr")[0]?.slice(3)).toEqual([
-            "Tahmin (MWh)",
-            `${turkish} (MWh)`,
-            "Ortalama güç (MW)",
-            `Ortalama güç, ${turkish.toLowerCase()} (MW)`,
-        ]);
-    });
-
-test("a quarter-hour forecast adds the average power and rounds half away from zero to the plant's decimals", () => {
+test("a quarter-hour retrospective forecast adds the average power and rounds half away from zero", () => {
     const quarter = {
         ...forecastRow,
         end: "2026-11-12T08:15:00Z",
         energy_mwh: 0.30875,
         mean_power_mw: 1.235,
-        other_energy_mwh: -0,
-        other_mean_power_mw: -0,
     };
-    const large = generation("outage_over", 15, quarter);
-    expect(lines(large)[1]?.slice(3)).toEqual([0.309, 0, 1.24, 0]);
-    expect(decimals(large, 3)).toEqual([3]);
-    expect(decimals(large, 5)).toEqual([2]);
-    const small = generation(
-        null,
-        15,
-        { ...quarter, energy_mwh: 0.031125, mean_power_mw: 0.1245 },
-        roof,
-    );
-    expect(lines(small)).toEqual([
-        ["Date", "Start", "End", "Forecast (kWh)", "Average power (kW)"],
-        ["2026-11-12", "11:00", "11:15", 31, 125],
-    ]);
     const past = retrospectiveExport(
         plant,
         retrospectiveDate,
@@ -618,25 +568,25 @@ test("a quarter-hour forecast adds the average power and rounds half away from z
         ["Date", "Start", "End", "Model forecast (MWh)", "Average power (MW)"],
         ["2026-11-12", "11:00", "11:15", 0.309, 1.24],
     ]);
-});
-
-test("a missing forecast value stays an empty cell", () => {
-    const row = { start: forecastRow.start, end: forecastRow.end };
-    const file = forecastExport(plant, "2026-11-12", [row], {
-        other: "outage_over",
-        file: "generation",
-        resolutionMinutes: 15,
-    });
-    expect(lines(file)[1]?.slice(3)).toEqual([null, null, null, null]);
+    expect(decimals(past, 3)).toEqual([3]);
+    expect(decimals(past, 4)).toEqual([2]);
+    const small = retrospectiveExport(
+        roof,
+        retrospectiveDate,
+        [{ ...quarter, energy_mwh: 0.031125, mean_power_mw: 0.1245 }],
+        "model-forecast",
+        15,
+    );
+    expect(lines(small)).toEqual([
+        ["Date", "Start", "End", "Model forecast (kWh)", "Average power (kW)"],
+        ["2026-11-12", "11:00", "11:15", 31, 125],
+    ]);
 });
 
 test("forecast file names keep the date and kind for the longest plant name and name a plant without ASCII letters", () => {
     const longest = "Güneş ".repeat(34).slice(0, 200);
     const file = (name: string) =>
-        forecastExport({ ...plant, name }, "2026-11-14", [], {
-            other: null,
-            file: "generation",
-        }).filename;
+        forecastExportFilename({ ...plant, name }, "2026-11-14", "generation");
     const generation = file(longest);
     expect(generation).toMatch(
         /^pyracast-w1-delta-p11-gunes-gunes-gunes-gunes-2026-11-14-generation\.xlsx$/,
@@ -940,40 +890,23 @@ test("an unlicensed plant's technical details are in kWp, kW AC and kW", () => {
     ]);
 });
 
-test("About keeps polar-night zero, repeated made-at offsets, customer time zones and exact all-plants totals", () => {
-    const polar = forecastExport(plant, "2026-12-21", [], {
-        other: null,
-        file: "generation",
-        complete: true,
-        dayTotalMwh: 0,
-    });
-    expect(readable(polar, fileTexts("en")).facts?.rows).toEqual([
+test("About keeps polar-night zero, customer time zones and exact all-plants totals", () => {
+    const polar = retrospectiveExport(
+        plant,
+        "2026-12-21",
+        [],
+        "model-forecast",
+        60,
+        {
+            complete: true,
+            dayTotalMwh: 0,
+        },
+    );
+    expect(readable(polar, fileTexts("en")).facts?.rows.slice(0, 4)).toEqual([
         ["Plant", "Doğu: array"],
         ["Date", { kind: "day", day: "2026-12-21" }],
         ["Daily total (MWh)", { kind: "number", value: 0, decimals: 2 }],
         ["Time zone", "Türkiye time (UTC+3)"],
-    ]);
-
-    const dst = forecastExport(
-        { ...plant, timezone: "Europe/Berlin" },
-        "2026-10-25",
-        [forecastRow],
-        {
-            other: null,
-            file: "generation",
-            madeAt: "2026-10-25T00:30:00Z",
-        },
-    );
-    expect(readable(dst, fileTexts("en")).facts?.rows.slice(-2)).toEqual([
-        ["Time zone", "UTC+2 / UTC+1"],
-        [
-            "Forecast made",
-            {
-                kind: "moment",
-                wall: "2026-10-25T02:30:00",
-                offset: "+02:00",
-            },
-        ],
     ]);
 
     const berlinPlant = plantExport(
@@ -1064,12 +997,9 @@ test("both forecast downloads name unsafe and equal names apart in the file name
             name: vector[1]!,
         };
         const stem = `pyracast-w${key}-${vector[2]}-p${key + 20}-${vector[3]}`;
-        expect(
-            forecastExport(ref, methodDate, [forecastRow], {
-                file: "generation",
-                other: null,
-            }).filename,
-        ).toBe(`${stem}-${methodDate}-generation.xlsx`);
+        expect(forecastExportFilename(ref, methodDate, "generation")).toBe(
+            `${stem}-${methodDate}-generation.xlsx`,
+        );
         expect(
             retrospectiveExport(
                 ref,

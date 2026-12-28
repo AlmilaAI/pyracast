@@ -14,6 +14,7 @@ from pyracast.errors import UNEXPECTED, DomainError, ErrorCode
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.day_overlays import Overlays, past_day_overlays
+from pyracast.plants.display_units import plant_display_units
 from pyracast.plants.forecast_selection import RequestedMode
 from pyracast.plants.forecasting import missing_forecast, require_resolution
 from pyracast.plants.incident_forecasts import KnownOutages, known_outages
@@ -206,6 +207,8 @@ def plant_outlook(
     official_plan_read: OfficialPlanRead | None = None,
     refresh_state: Callable[[Plant, date, datetime], str] | None = None,
     other_figure: OtherFigureReader | None = None,
+    return_hours: OtherFigureReader | None = None,
+    include_export_details: bool = False,
 ) -> dict[str, object]:
     with read_snapshot():
         authorize(access, tenant_id)
@@ -215,7 +218,7 @@ def plant_outlook(
         now = timezone.now()
         today = now.astimezone(ZoneInfo(region.timezone)).date()
         plants: QuerySet[Plant] = Plant.objects.filter(pk=plant_id, region=region)
-        if target_date < today:
+        if target_date < today or include_export_details:
             plants = with_latest_regime(
                 with_latest_capacity(plants.select_related("current_configuration"))
             )
@@ -282,19 +285,31 @@ def plant_outlook(
                 as_issued=as_issued,
                 overlays=tuple(row for row in known.stops if row.overlaps(*day_bounds)),
             )
-            outlook["other_figure"] = (
-                other_figure(
-                    chosen.issue,
-                    effective_chosen.version,
-                    result_to_act_on(
-                        cast(dict[str, Any], outlook["result"]),
-                        cast(dict[str, Any] | None, outlook["outage_scenario"]),
-                    ),
-                    known,
-                    now,
+            acted = (
+                result_to_act_on(
+                    cast(dict[str, Any], outlook["result"]),
+                    cast(dict[str, Any] | None, outlook["outage_scenario"]),
                 )
-                if other_figure and chosen.issue is not None
+                if chosen.issue is not None
                 else None
+            )
+            outlook["other_figure"] = (
+                other_figure(chosen.issue, effective_chosen.version, acted, known, now)
+                if other_figure and chosen.issue is not None and acted is not None
+                else None
+            )
+            _add_export_extras(
+                outlook,
+                plant=plant,
+                today=today,
+                now=now,
+                chosen=chosen,
+                effective_chosen=effective_chosen,
+                acted=acted,
+                known=known,
+                as_issued=as_issued,
+                return_hours=return_hours,
+                include_export_details=include_export_details,
             )
             outlook.update(
                 _plant_identity(plant),
@@ -353,6 +368,40 @@ def plant_outlook(
     ):
         outlook["refresh_state"] = refresh_state(plant, target_date, now)
     return outlook
+
+
+def _add_export_extras(
+    outlook: dict[str, object],
+    *,
+    plant: Plant,
+    today: date,
+    now: datetime,
+    chosen: Chosen,
+    effective_chosen: Chosen,
+    acted: Mapping[str, Any] | None,
+    known: KnownOutages,
+    as_issued: bool,
+    return_hours: OtherFigureReader | None,
+    include_export_details: bool,
+) -> None:
+    if return_hours is not None:
+        other = outlook["other_figure"]
+        outlook["return_hours"] = (
+            return_hours(chosen.issue, effective_chosen.version, acted, known, now)
+            if chosen.issue is not None
+            and acted is not None
+            and not as_issued
+            and isinstance(other, Mapping)
+            and other.get("assumption") == "outage_over"
+            else None
+        )
+    if include_export_details:
+        outlook["export_meta"] = {
+            "now": now,
+            "today": today,
+            "display_units": plant_display_units(plant, today=today).as_dict(),
+            "known_stops": known.stops,
+        }
 
 
 def _closed_day(plant: Plant, target_date: date, now: datetime) -> dict[str, object]:
