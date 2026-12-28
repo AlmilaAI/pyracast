@@ -64,8 +64,8 @@ from pyracast.stored_data import DamagedStoredDataError, decoding
 from pyracast.update_clock import in_morning_protection, morning_of
 
 from . import point_history
-from .boxes import cut_box
-from .models import CentreRun, Gap, WeatherNextBox
+from .boxes import cut_box, cut_renewal
+from .models import CentreRun, CentreRunState, Gap, WeatherNextBox, WeatherNextRenewal
 from .point_history import (
     POINT_SOURCES,
     Coverage,
@@ -78,11 +78,12 @@ from .point_history import (
     work_on_day,
 )
 from .reading.child import MOST_SECONDS, ReadRun, most_seconds, read_apart
+from .reading.content import RenewalSlice
 from .reading.light import RefusedLightError
 from .reading.paid_clouds import read_paid_clouds
 from .reading.weathernext import RunReplacedError, read_weathernext
 from .reading.weathernext_files import WRITTEN_LATE
-from .reads import CAME_IN_TIME, FOR_TODAY, habits_by_cycle, same_at_every_shared_point
+from .reads import CAME_IN_TIME, FOR_TODAY, Cycle, habits_by_cycle, same_at_every_shared_point
 from .runs import (
     DAY,
     FIRST_WEATHERNEXT_DAY,
@@ -130,6 +131,7 @@ from .state import (
     clear_dispatch,
     load_active_hosted_claims,
     load_boxes_and_states,
+    parse_road_waits,
     record_outcome,
     record_store_wait,
     refusal_key,
@@ -290,7 +292,8 @@ class _Attempt:
     had_explicit_wait: bool = False
     last_error: str = ""
     remaining: bool = False
-    renewal_deferred: bool = False
+    renewal: bool = False
+    poll_at: datetime | None = None
     busy_until: datetime | None = None
 
 
@@ -409,12 +412,27 @@ def _last_plan_gate(point: WeatherPoint, day: date) -> datetime:
     return max(daylight, default=datetime.combine(day, time(), TIMEZONE)) - timedelta(minutes=30)
 
 
+def _target_days(run: Run, now: datetime) -> tuple[date, ...]:
+    primary = run.day
+    if run.source != Source.WEATHERNEXT:
+        return (primary,)
+    earlier = primary - DAY
+    if _wants_today(run, now):
+        return (earlier, primary) if run.starts_at.hour == 18 else (primary, earlier)
+    later = later_runs(morning_of(now).date() + DAY)
+    if run.starts_at.hour == 6:
+        return (earlier,) if run == later[1] else ()
+    return (primary, earlier) if run == later[0] else (primary,)
+
+
+def _renewal_open(now: datetime) -> bool:
+    # Leave one full turn for ICON before the morning protection window.
+    return not _in_morning_protection(now, MOST_SECONDS + most_seconds(Source.ICON))
+
+
 def _renewal_points(
     run: Run, points: set[WeatherPoint], earlier: Mapping[Run, Coverage], now: datetime
 ) -> Iterator[WeatherPoint]:
-    # Leave one full turn for ICON before the morning protection window.
-    if _in_morning_protection(now, MOST_SECONDS + most_seconds(Source.ICON)):
-        return
     if _wants_today(run, now):
         points = points_in_box(points)
     cover = earlier.get(run, Coverage())
@@ -505,24 +523,77 @@ def _failed_touch(state: RunState | None) -> datetime | None:
     )
 
 
-def _state_due(state: RunState | None, now: datetime, *, local_box: bool = False) -> bool:
+def _state_due(state: RunState | None, now: datetime) -> bool:
     if state is None:
         return True
-    if not local_box and state.next_ask_at is not None and state.next_ask_at > now:
-        return False
-    return not (state.dispatched_at is not None and state.dispatched_at > now - DISPATCH_COOL)
+    return (state.next_ask_at is None or state.next_ask_at <= now) and (
+        state.dispatched_at is None or state.dispatched_at <= now - DISPATCH_COOL
+    )
 
 
-def _has_local_box_work(
+@dataclass(slots=True)
+class _Candidate:
+    primary: set[WeatherPoint] | None = None
+    renewal: set[WeatherPoint] = field(default_factory=set)
+    live: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _Due:
+    run: Run
+    primary: bool
+    renewal: bool
+    local: bool
+    live: bool
+
+
+def _due_targets(
     run: Run,
-    active_points: set[WeatherPoint],
+    work: _Candidate,
     boxes: Collection[datetime],
     state: RunState | None,
-) -> bool:
-    if run.source != Source.WEATHERNEXT or run.starts_at not in boxes:
-        return False
-    refused = state.box_refused if state is not None else frozenset()
-    return bool(points_in_box(active_points) - refused)
+    now: datetime,
+    demand: _Demand,
+    reserve_open: Callable[[Run], bool],
+) -> _Due | None:
+    if state and state.dispatched_at and state.dispatched_at > now - DISPATCH_COOL:
+        return None
+    primary = work.primary is not None and _state_due(state, now)
+    if run.source != Source.WEATHERNEXT:
+        return _Due(run, primary, False, False, work.live) if primary else None
+    missing = work.primary or set()
+    box = run.starts_at in boxes
+    local = box and bool(points_in_box(missing).difference(state.box_refused if state else ()))
+    waits = state.waits if state else {}
+    if primary and not box and now < last_use(run) < now + timedelta(seconds=LEAST_SECONDS):
+        primary = False
+    if primary and Road.GOOGLE in waits and not box:
+        primary = bool(
+            now < last_use(run)
+            and Road.PAID not in waits
+            and missing & demand.live & demand.history
+            and not _in_morning_protection(now, MOST_SECONDS)
+            and reserve_open(run)
+        )
+    renewal = False
+    live = work.live
+    if work.renewal and _renewal_open(now):
+        day = run.day - DAY
+        if (
+            state
+            and state.cached_day == day
+            and any(refusal_key(day, p) not in state.refusals for p in work.renewal)
+        ):
+            local = live = True
+        due = state.renewal_next_ask_at if state else None
+        if run.starts_at.hour == 6:
+            primary = _state_due(state, now) and Road.GOOGLE not in waits
+            live = True
+        else:
+            renewal = (due is None or due <= now) and Road.GOOGLE not in waits
+    if not (primary or renewal or local):
+        return None
+    return _Due(run, primary, renewal, local, live or renewal)
 
 
 def _hosted_wanted(
@@ -571,7 +642,7 @@ def _hosted_query_pairs(
     for run in candidates:
         if (
             run.job not in without
-            and _state_due(states.get(run), now, local_box=False)
+            and _state_due(states.get(run), now)
             and _seconds_for(run, now, morning_held=morning_held)
             and _hosted_open_points(run, active_points, now)
         ):
@@ -617,16 +688,15 @@ def _candidates(
     hosted_covered: Mapping[tuple[Model, datetime], Mapping[Point, int]],
     *,
     hosted_pairs: Collection[tuple[Model, datetime]],
-) -> dict[Run, set[WeatherPoint]]:
+) -> dict[Run, _Candidate]:
     active_points = demand.live
     in_time = {run for run, came in on_record.items() if came}
-    evening, afternoon = later_runs(morning_of(now).date() + DAY)
-    candidates: dict[Run, set[WeatherPoint]] = {}
+    candidates: dict[Run, _Candidate] = {}
     for run in _wanted(now, in_time, bool(demand.history)):
         past = _past(run, now)
         if run.source not in POINT_SOURCES and run.source not in HOSTED_SOURCES:
             if (demand.history if past else active_points) and run not in on_record:
-                candidates[run] = set()
+                candidates[run] = _Candidate(set(), live=not past)
             continue
         if not active_points:
             continue
@@ -638,20 +708,23 @@ def _candidates(
                 now,
                 store_open=(HOSTED_MODELS[run.source], run.starts_at) in hosted_pairs,
             ):
-                candidates[run] = set()
+                candidates[run] = _Candidate(set(), live=not past)
             continue
         cover = point_rows.get(run, Coverage())
-        if run in (evening, afternoon) or (run.starts_at in boxes and _wants_today(run, now)):
+        days = _target_days(run, now)
+        if run.day - DAY in days:
             renew = active_points & cover.public_bid if run == bid_run(run.day) else active_points
-            if any(_renewal_points(run, renew, earlier, now)):
-                candidates[run] = set()
-        if past or run == afternoon:
+            if points := set(_renewal_points(run, renew, earlier, now)):
+                candidates[run] = _Candidate(renewal=points)
+        if past or run.day not in days:
             continue
         state = states.get(run)
         if missing := _live_primary(
             run, demand, cover, boxes, now, state.box_refused if state else ()
         ):
-            candidates[run] = missing
+            work = candidates.setdefault(run, _Candidate())
+            work.primary = missing
+            work.live = True
 
     refused = {
         run.starts_at: state.box_refused
@@ -661,7 +734,9 @@ def _candidates(
     for run, missing in past_work(
         now, demand.history, point_rows, boxes=boxes, live=active_points, refused=refused
     ):
-        candidates[run] = missing if run.starts_at in boxes else set()
+        work = candidates.setdefault(run, _Candidate())
+        work.primary = missing
+        work.live |= run.day == now.astimezone(UTC).date() + DAY and bool(missing & active_points)
     return candidates
 
 
@@ -671,7 +746,7 @@ def _due_runs_with_mode(
     without: Collection[int] = (),
     past_only: bool = False,
     demand: _Demand | None = None,
-) -> list[tuple[Run, bool]]:
+) -> list[_Due]:
     demand = demand or _points(now)
     active_points = set() if past_only else demand.live
     if not active_points and not demand.history:
@@ -686,7 +761,7 @@ def _due_runs_with_mode(
     on_record, point_rows, earlier = _load_centre_runs(now, first, tomorrow)
     since = datetime.combine(first - 2 * DAY, time(), UTC)
     morning_held = on_record.get(morning_run(tomorrow), False)
-    boxes, states = load_boxes_and_states(since)
+    boxes, states = load_boxes_and_states(since, now, now.astimezone(TIMEZONE).date())
     hosted_pairs = _hosted_query_pairs(
         tomorrow,
         active_points,
@@ -714,24 +789,32 @@ def _due_runs_with_mode(
         hosted_covered,
         hosted_pairs=hosted_pairs if store_open else (),
     )
-    absent: list[tuple[Run, bool]] = []
-    for run, missing in candidates.items():
+    reserve_habits: dict[Cycle, Habit] | None = None
+
+    def reserve_open(run: Run) -> bool:
+        nonlocal reserve_habits
+        if reserve_habits is None:
+            reserve_habits = habits_by_cycle([Source.WEATHERNEXT])
+        habit = reserve_habits.get((run.source, run.starts_at.hour), habit_of(run.source, ()))
+        return now >= reserve_from(run, habit)
+
+    absent: list[_Due] = []
+    for run, work in candidates.items():
         if run.job in without or (past_only and not _batchable(run, now, live=bool(demand.live))):
             continue
-        local_box = _has_local_box_work(run, missing, boxes, states.get(run))
-        if _state_due(states.get(run), now, local_box=local_box) and _seconds_for(
-            run, now, morning_held=morning_held
-        ):
-            absent.append((run, local_box))
+        if not _seconds_for(run, now, morning_held=morning_held):
+            continue
+        if due := _due_targets(run, work, boxes, states.get(run), now, demand, reserve_open):
+            absent.append(due)
 
-    def priority(item: tuple[Run, bool]) -> tuple[bool, int, datetime, bool, datetime, int]:
-        run = item[0]
-        past = _past(run, now)
+    def priority(item: _Due) -> tuple[bool, int, datetime, bool, datetime, int]:
+        run = item.run
+        past = not item.live
         touch = _failed_touch(states.get(run)) if past else None
         return (
             past,
             0 if _for_the_mail(run, now, morning_held=morning_held) else 1,
-            _MAX_TIME if past else last_use(run),
+            _MAX_TIME if past or _past(run, now) else last_use(run),
             touch is not None,
             touch or _EPOCH,
             -run.day.toordinal() if past else 0,
@@ -749,7 +832,7 @@ def next_run(
 ) -> Run | None:
     """The highest-priority run due now; mail runs first, then nearest last use, then history."""
     due = _due_runs_with_mode(now, without=without, past_only=past_only)
-    return due[0][0] if due else None
+    return due[0].run if due else None
 
 
 @contextmanager
@@ -781,9 +864,11 @@ def _dispatch(actor: Actor[[int], None], now: datetime) -> int:
     chosen: Run | None = None
     with transaction.atomic(durable=True):
         demand = _points(now, dispatch=True)
-        for run, local_box in _due_runs_with_mode(now, demand=demand):
-            if claim_dispatch(run, now, allow_waiting=local_box):
-                chosen = run
+        for due in _due_runs_with_mode(now, demand=demand):
+            if claim_dispatch(
+                due.run, now, primary=due.primary, renewal=due.renewal, local=due.local
+            ):
+                chosen = due.run
                 break
     if chosen is None or queue_full(actor, logger):
         return 0
@@ -798,10 +883,6 @@ def deliver_centre_run(job: int, *, paid_meter: PaidMeter, batch: bool = True) -
         if not free:
             return
         now = timezone.now()
-        _, afternoon = later_runs(run.day - DAY)
-        if run == afternoon:
-            _run_afternoon(run, now)
-            return
         if not batch or not _batchable(run, now, live=True):
             _run_live_or_single(run, paid_meter)
             return
@@ -836,7 +917,10 @@ def _record_road_error(
     attempt: _Attempt, run: Run, road: Road, error: OpenMeteoError, now: datetime
 ) -> None:
     _log_not_read(run, road, error)
-    if error.code == NOT_READY:
+    if error.code == NOT_READY and not (
+        run.source == Source.WEATHERNEXT
+        and (error.status_code in {429, 503} or error.retry_after_seconds is not None)
+    ):
         attempt.had_not_ready = True
         attempt.last_error = attempt.last_error or NOT_READY
         return
@@ -859,7 +943,7 @@ def _record_road_error(
         return
     attempt.had_broken = True
     attempt.last_error = error.code
-    if len(ROADS[run.source]) > 1:
+    if len(ROADS[run.source]) > 1 and (run.source, road) != (Source.WEATHERNEXT, Road.GOOGLE):
         until = now + broken_wait(attempt.broken_answers)
         attempt.road_waits[road] = max(attempt.road_waits.get(road, until), until)
         save_road_wait(run, road, attempt.road_waits[road])
@@ -889,14 +973,16 @@ def _finish_attempt(
             broken_answers=0,
             last_error="",
             first_seen_at=first_seen,
-            held_at=now if has_values and not attempt.renewal_deferred else None,
+            held_at=now if has_values and run.source != Source.WEATHERNEXT else None,
             road_waits=attempt.road_waits,
             point_refusals=attempt.point_refusals,
+            renewal=attempt.renewal,
         )
         return
     open_roads = [road for road in eligible_roads if attempt.road_waits.get(road, now) <= now]
     waits = [attempt.road_waits[road] for road in eligible_roads if road in attempt.road_waits]
     if paid_opens_at is not None and now < paid_opens_at:
+        paid_opens_at = max(paid_opens_at, attempt.road_waits.get(Road.PAID, now))
         waits.append(paid_opens_at)
     if not open_roads and waits:
         next_ask: datetime | None = min(waits)
@@ -924,27 +1010,31 @@ def _finish_attempt(
         last_error = ""
     elif attempt.had_broken and not attempt.had_not_ready:
         wait = broken_wait(attempt.broken_answers)
-        if now >= run.starts_at + OLD_AFTER:
+        if now >= run.starts_at + OLD_AFTER and not attempt.renewal:
             wait = max(wait, OLD_STEP)
         next_ask = now + wait
         broken = attempt.broken_answers
         last_error = attempt.last_error
     else:
         resolved = habit if habit is not None else _habit_for(run)
-        next_ask = next_ask_at(run, now, resolved)
+        next_ask = next_ask_at(run, attempt.poll_at or now, resolved)
         if run == morning_run(run.day):
             reserve_start = last_look(run.day) - MORNING_WAIT
             if now < reserve_start < next_ask:
                 next_ask = reserve_start
             elif reserve_start <= now < last_look(run.day):
                 next_ask = min(next_ask, now + FAST_STEP)
-        has_paused_road = len(open_roads) < len(eligible_roads)
-        broken = (
-            attempt.broken_answers
-            if attempt.had_broken
-            else (max(attempt.broken_answers - 1, 0) if has_paused_road else 0)
-        )
+        if attempt.had_broken:
+            broken = attempt.broken_answers
+        elif len(open_roads) < len(eligible_roads) and (
+            run.source != Source.WEATHERNEXT or Road.PAID in attempt.road_waits
+        ):
+            broken = max(attempt.broken_answers - 1, 0)
+        else:
+            broken = 0
         last_error = attempt.last_error or NOT_READY
+    if paid_opens_at and next_ask and now < paid_opens_at < next_ask:
+        next_ask = paid_opens_at
     record_outcome(
         run,
         now=now,
@@ -955,32 +1045,8 @@ def _finish_attempt(
         held_at=None,
         road_waits=attempt.road_waits,
         point_refusals=attempt.point_refusals,
+        renewal=attempt.renewal,
     )
-
-
-def _needs_renewal(run: Run, now: datetime) -> bool:
-    day = run.day - DAY
-    if _wants_today(run, now):
-        if not WeatherNextBox.objects.filter(pk=run.starts_at).exists():
-            return False
-    elif run not in later_runs(morning_of(now).date() + DAY):
-        return False
-    _, earlier = collected_points(now, day=day)
-    wanted = _points(now).live
-    if run == bid_run(run.day):
-        wanted &= point_coverage(now, day=run.day).get(run, Coverage()).public_bid
-    return any(_renewal_points(run, wanted, earlier, now))
-
-
-def _run_afternoon(run: Run, now: datetime) -> None:
-    if not _seconds_for(run, now) or not _needs_renewal(run, now):
-        return
-    claimed = claim_try(run, now)
-    if claimed is None:
-        return
-    attempt = _Attempt(claimed.broken_answers, claimed.road_waits, claimed.point_refusals)
-    _deliver_renewal(run, timezone.now(), attempt)
-    _finish_attempt(run, attempt, timezone.now(), eligible_roads=(Road.GOOGLE,))
 
 
 @dataclass(frozen=True, slots=True)
@@ -1093,6 +1159,8 @@ def _run_live_or_single(
     past_only: bool = False,
 ) -> bool:
     now = timezone.now()
+    if run.source == Source.WEATHERNEXT:
+        return _run_weathernext(run, paid_meter, now, until=until, past_only=past_only)
     morning_held = (
         _morning_held(now) if _in_morning_protection(now, most_seconds(run.source)) else False
     )
@@ -1102,8 +1170,7 @@ def _run_live_or_single(
     if seconds < LEAST_SECONDS:
         return False
     work = _prepare_primary_work(run, now, past_only=past_only)
-    renewal_possible = not past_only and run.source == Source.WEATHERNEXT
-    if work is None and not (renewal_possible and _needs_renewal(run, now)):
+    if work is None:
         return False
     now = timezone.now()
     seconds = _seconds_for(run, now, morning_held=morning_held)
@@ -1113,33 +1180,11 @@ def _run_live_or_single(
         return False
     claimed = claim_try(run, now)
     if claimed is None:
-        if work is not None and work.box is not None and points_in_box(work.points) - work.refused:
-            return _cut_local_box(run, work.box, work, now)
         return False
     attempt = _Attempt(claimed.broken_answers, claimed.road_waits, claimed.point_refusals)
-    habit: Habit | None = None
-    paid_opens_at: datetime | None = None
-    eligible_roads: tuple[Road, ...] = ROADS[run.source]
-    progressed = False
-    if work is not None:
-        progressed, habit, eligible_roads, paid_opens_at = _deliver(
-            run, work, paid_meter, attempt, now=now, seconds=seconds
-        )
-    if renewal_possible:
-        primary_done = not attempt.remaining
-        _deliver_renewal(run, timezone.now(), attempt)
-        if primary_done and attempt.remaining:
-            eligible_roads = (Road.GOOGLE,)
-            paid_opens_at = None
-    _finish_attempt(
-        run,
-        attempt,
-        timezone.now(),
-        eligible_roads=eligible_roads,
-        habit=habit,
-        paid_opens_at=paid_opens_at,
-    )
-    return progressed or bool(attempt.stored_rows)
+    progressed, roads = _deliver(run, work, paid_meter, attempt, now=now, seconds=seconds)
+    _finish_attempt(run, attempt, timezone.now(), eligible_roads=roads)
+    return progressed
 
 
 def _deliver(
@@ -1150,47 +1195,26 @@ def _deliver(
     *,
     now: datetime,
     seconds: float,
-) -> tuple[bool, Habit | None, tuple[Road, ...], datetime | None]:
+) -> tuple[bool, tuple[Road, ...]]:
     started = monotonic()
-    box_stored = False
-    habit: Habit | None = None
-    eligible_roads: tuple[Road, ...] = ROADS[run.source]
-    paid_opens_at: datetime | None = None
+    eligible_roads = ROADS[run.source]
     if run.source in HOSTED_SOURCES:
-        stored_any = _read_hosted(run, work.points, now, seconds, attempt)
-        return stored_any, None, ROADS[run.source], None
-    if run.source == Source.WEATHERNEXT:
-        habit = _habit_for(run)
-        results, box_stored, eligible_roads, paid_opens_at = _read_weathernext(
-            run,
-            work,
-            now,
-            seconds,
-            paid_meter,
-            attempt=attempt,
-            habit=habit,
-        )
-    elif run.source == Source.CLOUD_LAYERS:
+        return _read_hosted(run, work.points, now, seconds, attempt), eligible_roads
+    if run.source == Source.CLOUD_LAYERS:
         results = _read_clouds(run, work.part, work.points, now, seconds, paid_meter, attempt)
     else:
         eligible_roads = _roads(run, waiting=_waited_for(run, now))
         row = _read(run, work.points, now, seconds, attempt)
         results = [row] if row is not None else []
-    if paid_opens_at is not None:
-        attempt.remaining = True
     if results:
         if not _keep(run, results, work.part, started, asked=len(work.points)):
-            return box_stored, habit, eligible_roads, paid_opens_at
+            return False, eligible_roads
         attempt.stored_rows.extend(results)
-        if (
-            eligible_roads
-            and run.source in POINT_SOURCES
-            and not _all_points_covered(work.points, results)
-        ):
+        if run.source in POINT_SOURCES and not _all_points_covered(work.points, results):
             attempt.remaining = True
-    elif eligible_roads and (not box_stored or work.points):
+    else:
         attempt.remaining = True
-    return bool(results) or box_stored, habit, eligible_roads, paid_opens_at
+    return bool(results), eligible_roads
 
 
 def _keep(run: Run, rows: list[CentreRun], part: int, started: float, *, asked: int) -> bool:
@@ -1240,47 +1264,283 @@ def _wants_today(run: Run, now: datetime) -> bool:
     )
 
 
-def _deliver_renewal(run: Run, now: datetime, attempt: _Attempt) -> None:
+@dataclass(slots=True)
+class _Turn:
+    until: float
+    bulk_started: bool = False
+    poll_at: datetime | None = None
+
+    def seconds(self, run: Run, now: datetime, *, bulk: bool = False) -> float:
+        held = _in_morning_protection(now, MOST_SECONDS) and _morning_held(now)
+        left = min(self.until - monotonic(), _seconds_for(run, now, morning_held=held))
+        # A second globe download can take 95 s plus decoder startup.
+        if bulk and self.bulk_started and left < 100:
+            return 0
+        return left if left >= LEAST_SECONDS else 0
+
+    def reserve_fits(self, run: Run) -> bool:
+        now = timezone.now()
+        return (
+            now < last_use(run)
+            and not _in_morning_protection(now, MOST_SECONDS)
+            and self.seconds(run, now) >= PROVIDER_REQUEST.total_seconds()
+        )
+
+    def finish(
+        self,
+        run: Run,
+        attempt: _Attempt,
+        *,
+        eligible_roads: Sequence[Road],
+        habit: Habit | None = None,
+        paid_opens_at: datetime | None = None,
+    ) -> None:
+        now = timezone.now()
+        if attempt.had_not_ready and not attempt.had_broken:
+            self.poll_at = self.poll_at or now
+            attempt.poll_at = self.poll_at
+        _finish_attempt(
+            run,
+            attempt,
+            now,
+            eligible_roads=eligible_roads,
+            habit=habit,
+            paid_opens_at=paid_opens_at,
+        )
+
+
+def _renewal_work(run: Run, now: datetime) -> tuple[Points, int]:
     day = run.day - DAY
-    if _wants_today(run, now):
-        if not WeatherNextBox.objects.filter(pk=run.starts_at).exists():
-            return
-    elif run not in later_runs(morning_of(now).date() + DAY):
-        return
-    if not _seconds_for(run, now) or _in_morning_protection(
-        now, MOST_SECONDS + most_seconds(Source.ICON)
-    ):
-        attempt.renewal_deferred = True
-        return
+    if day not in _target_days(run, now):
+        return [], 0
     _, earlier = collected_points(now, day=day)
     wanted = _points(now).live
     if run == bid_run(run.day):
         wanted &= point_coverage(now, day=run.day).get(run, Coverage()).public_bid
     points = sorted(_renewal_points(run, wanted, earlier, now))
-    if not points:
-        return
-    if attempt.road_waits.get(Road.GOOGLE, now) > now:
-        attempt.remaining = True
-        return
-    part = earlier.get(run, Coverage()).last_part + 1
+    return points, earlier.get(run, Coverage()).last_part + 1
+
+
+def _run_weathernext(
+    run: Run, paid_meter: PaidMeter, now: datetime, *, until: float | None, past_only: bool
+) -> bool:
+    turn = _Turn(until if until is not None else monotonic() + MOST_SECONDS)
+    days = (run.day,) if past_only else _target_days(run, now)
+    if not days or not turn.seconds(run, now):
+        return False
+    if not past_only:
+        WeatherNextRenewal.objects.filter(day__lt=now.astimezone(TIMEZONE).date()).delete()
+    progressed = False
+    for day in days:
+        now = timezone.now()
+        if day not in _target_days(run, now) or not turn.seconds(run, now):
+            continue
+        if day == run.day:
+            work = _prepare_primary_work(run, now, past_only=past_only)
+            if work is not None:
+                progressed |= _deliver_primary(run, work, paid_meter, turn)
+        elif _renewal_open(now):
+            progressed |= _deliver_renewal(run, now, turn)
+    if progressed and _completed(run, days, past_only=past_only):
+        CentreRunState.objects.filter(source=run.source, starts_at=run.starts_at).update(
+            held_at=timezone.now()
+        )
+    return progressed
+
+
+def _completed(run: Run, days: tuple[date, ...], *, past_only: bool) -> bool:
+    now = timezone.now()
+    if run.day in days and _prepare_primary_work(run, now, past_only=past_only) is not None:
+        return False
+    if not past_only and _renewal_work(run, now)[0]:
+        return False
+    results = CentreRun.objects.filter(
+        source=run.source, starts_at=run.starts_at, day__in=days
+    ).values_list("day", "gap")
+    supplied = {day for day, gap in results if not gap}
+    return supplied.issuperset(days)
+
+
+def _deliver_primary(run: Run, work: _PrimaryWork, paid_meter: PaidMeter, turn: _Turn) -> bool:
+    habit = _habit_for(run)
+    state, _ = CentreRunState.objects.get_or_create(source=run.source, starts_at=run.starts_at)
+    now = timezone.now()
+    waits = parse_road_waits(state.road_waits, now)
+    bulk = work.box is None and Road.GOOGLE not in waits
+    seconds = turn.seconds(run, now, bulk=bulk)
+    if not seconds:
+        return False
+    reserve_deferred = (
+        not bulk
+        and not work.past
+        and reserve_from(run, habit) <= now < last_use(run)
+        and Road.PAID not in waits
+        and seconds < PROVIDER_REQUEST.total_seconds()
+    )
+    if reserve_deferred or (state.next_ask_at and state.next_ask_at > now):
+        if work.box and points_in_box(work.points) - work.refused:
+            with transaction.atomic():
+                return _cut_local_box(run, work.box, work, now)
+        return False
+    if work.box is None and not bulk:
+        wake = waits[Road.GOOGLE]
+        if not work.past and now < last_use(run) and _reserve_points(work.points, now):
+            wake = min(wake, max(reserve_from(run, habit), waits.get(Road.PAID, now)))
+        if wake > now or _in_morning_protection(now, MOST_SECONDS):
+            CentreRunState.objects.filter(pk=state.pk).update(
+                next_ask_at=wake, dispatched_at=None, held_at=None
+            )
+            return False
+    if bulk and not work.past and now < last_use(run):
+        seconds = min(seconds, (last_use(run) - now).total_seconds())
+        if seconds < LEAST_SECONDS:
+            return False
+    claimed = claim_try(run, now)
+    if claimed is None:
+        return False
+    attempt = _Attempt(claimed.broken_answers, claimed.road_waits, claimed.point_refusals.copy())
     started = monotonic()
+    turn.bulk_started |= bulk
+    rows, stored, roads, opens = _read_weathernext(
+        run,
+        work,
+        now,
+        seconds,
+        paid_meter,
+        attempt=attempt,
+        habit=habit,
+        turn=turn,
+    )
+    with transaction.atomic():
+        if rows and _keep(run, rows, work.part, started, asked=len(work.points)):
+            attempt.stored_rows.extend(rows)
+        elif rows:
+            attempt.point_refusals = claimed.point_refusals
+            attempt.remaining = _prepare_primary_work(run, timezone.now()) is not None
+        if opens is not None or (roads and not _all_points_covered(work.points, rows)):
+            attempt.remaining = True
+        if not rows and not stored and roads:
+            attempt.remaining = True
+        turn.finish(run, attempt, eligible_roads=roads, habit=habit, paid_opens_at=opens)
+    return stored or bool(attempt.stored_rows)
+
+
+def _cut_local_renewal(
+    run: Run, state: CentreRunState, stored: WeatherNextRenewal, fresh: Points, part: int
+) -> bool:
+    started = monotonic()
+    day = stored.day
+    answer = cut_renewal(run, stored, fresh)
+    rows = [_row(run, Road.GOOGLE, answer, day=day)] if answer else []
+    kept = set(point_pairs(answer.layout["points"])) if answer else set()
+    # Zero suppresses repeated local cuts during a wait. Only a source check spends a refusal.
+    for point in set(fresh) - kept:
+        state.point_refusals[refusal_key(day, point)] = 0
+    with transaction.atomic():
+        if rows and not _keep(run, rows, part, started, asked=len(fresh)):
+            return False
+        CentreRunState.objects.filter(pk=state.pk).update(
+            dispatched_at=None,
+            held_at=None,
+            point_refusals=state.point_refusals,
+        )
+    return bool(rows)
+
+
+def _deliver_renewal(run: Run, now: datetime, turn: _Turn) -> bool:
+    points, part = _renewal_work(run, now)
+    if not points:
+        return False
+    day = run.day - DAY
+    state, _ = CentreRunState.objects.get_or_create(source=run.source, starts_at=run.starts_at)
+    stored = WeatherNextRenewal.objects.filter(starts_at=run.starts_at, day=day).first()
+    due = state.next_ask_at if run.starts_at.hour == 6 else state.renewal_next_ask_at
+    now = timezone.now()
+    if not _renewal_open(now) or day not in _target_days(run, now) or not turn.seconds(run, now):
+        return False
+    if day == now.astimezone(TIMEZONE).date():
+        points = [p for p in points if now < _last_plan_gate(p, day)]
+        if not points:
+            return False
+    fresh = [p for p in points if refusal_key(day, p) not in state.point_refusals]
+    waiting = (due is not None and now < due) or Road.GOOGLE in parse_road_waits(
+        state.road_waits, now
+    )
+    cut = False
+    if stored and fresh:
+        cut = _cut_local_renewal(run, state, stored, fresh, part)
+        if not waiting:
+            points, part = _renewal_work(run, timezone.now())
+    if waiting or not points:
+        return cut
+    return _read_renewal(run, turn, stored, points, part) or cut
+
+
+def _read_renewal(
+    run: Run, turn: _Turn, stored: WeatherNextRenewal | None, points: Points, part: int
+) -> bool:
+    day = run.day - DAY
+    now = timezone.now()
+    seconds = turn.seconds(run, now, bulk=True)
+    if not seconds or not _renewal_open(now) or day not in _target_days(run, now):
+        return False
+    separate = run.starts_at.hour != 6
+    claimed = claim_try(run, now, renewal=separate)
+    if claimed is None:
+        return False
+    started = monotonic()
+    attempt = _Attempt(
+        claimed.broken_answers, claimed.road_waits, claimed.point_refusals.copy(), renewal=separate
+    )
+    turn.bulk_started = True
     try:
-        answer = read_apart(run, Road.GOOGLE, points, seconds=most_seconds(run.source), day=day)
+        if stored:
+            cached = RenewalSlice(tuple(stored.versions), bytes(stored.content))
+            answer = read_apart(run, Road.GOOGLE, points, seconds=seconds, day=day, cached=cached)
+        else:
+            answer = read_apart(run, Road.GOOGLE, points, seconds=seconds, day=day)
     except OpenMeteoError as error:
         _record_road_error(attempt, run, Road.GOOGLE, error, timezone.now())
         if error.code not in (WRITTEN_LATE, "invalid_provider_schema"):
             attempt.remaining = True
-            return
+            turn.finish(run, attempt, eligible_roads=(Road.GOOGLE,))
+            return False
         answer = None
-    rows, unresolved = _point_rows(
-        run, points, Road.GOOGLE, answer, day=day, refusals=attempt.point_refusals
-    )
-    if rows and _keep(run, rows, part, started, asked=len(points)):
-        attempt.stored_rows.extend(rows)
-    if unresolved:
-        attempt.remaining = True
-        attempt.had_broken = True
-        attempt.last_error = attempt.last_error or "renewal_point_refused"
+    with transaction.atomic():
+        if (
+            answer
+            and answer.renewal
+            and (stored is None or tuple(stored.versions) != answer.renewal.versions)
+        ):
+            WeatherNextRenewal.objects.update_or_create(
+                starts_at=run.starts_at,
+                day=day,
+                defaults={
+                    "published_at": answer.published_at,
+                    "first_seen_at": answer.first_seen_at,
+                    "versions": answer.renewal.versions,
+                    "content": answer.renewal.values,
+                },
+            )
+        rows, unresolved = _point_rows(
+            run,
+            points,
+            Road.GOOGLE,
+            answer if answer and answer.layout["points"] else None,
+            day=day,
+            refusals=attempt.point_refusals,
+        )
+        if rows and _keep(run, rows, part, started, asked=len(points)):
+            attempt.stored_rows.extend(rows)
+        elif rows:
+            attempt.point_refusals = claimed.point_refusals
+            unresolved = set(_renewal_work(run, timezone.now())[0])
+        if unresolved:
+            attempt.remaining = True
+            attempt.had_broken = True
+            attempt.last_error = attempt.last_error or "renewal_point_refused"
+        turn.finish(run, attempt, eligible_roads=(Road.GOOGLE,))
+    return bool(attempt.stored_rows)
 
 
 def _held(run: Run) -> bool:
@@ -1690,6 +1950,7 @@ def _read_weathernext(
     *,
     attempt: _Attempt,
     habit: Habit,
+    turn: _Turn,
 ) -> tuple[list[CentreRun], bool, tuple[Road, ...], datetime | None]:
     box = work.box
     stored = False
@@ -1697,11 +1958,8 @@ def _read_weathernext(
     if bid and box is None and now >= last_use(run):
         return [_gap(run, Gap.MISSING)], stored, (Road.GOOGLE,), None
     if box is None and attempt.road_waits.get(Road.GOOGLE, now) <= now:
-        left = seconds
-        if not work.past and now < last_use(run):
-            left = min(left, (last_use(run) - now).total_seconds())
         try:
-            answer = read_apart(run, Road.GOOGLE, [], seconds=left)
+            answer = read_apart(run, Road.GOOGLE, [], seconds=seconds)
             box, stored = WeatherNextBox.objects.get_or_create(
                 starts_at=run.starts_at,
                 defaults={
@@ -1731,7 +1989,7 @@ def _read_weathernext(
     public = (Road.GOOGLE,) if box is None else ()
     if work.past or not points:
         return rows, stored, public, None
-    roads, opens = _try_reserve(run, points, rows, public, paid_meter, habit, attempt)
+    roads, opens = _try_reserve(run, points, rows, public, paid_meter, habit, attempt, turn)
     return rows, stored, roads, opens
 
 
@@ -1743,6 +2001,7 @@ def _try_reserve(
     paid_meter: PaidMeter,
     habit: Habit,
     attempt: _Attempt,
+    turn: _Turn,
 ) -> tuple[tuple[Road, ...], datetime | None]:
     now = timezone.now()
     authorized = _reserve_points(points, now)
@@ -1752,10 +2011,12 @@ def _try_reserve(
     if not paid_at <= now < last_use(run) or _in_morning_protection(now, most_seconds(run.source)):
         return public, paid_at
     eligible = (*public, Road.PAID)
+    if not turn.reserve_fits(run):
+        return eligible, None
     if attempt.road_waits.get(Road.PAID, now) > now:
         return eligible, None
     try:
-        rows.extend(_from_the_paid_service(run, authorized, paid_meter))
+        rows.extend(_from_the_paid_service(run, authorized, paid_meter, turn))
     except RunReplacedError:
         if run == bid_run(run.day):
             rows.append(_gap(run, Gap.MISSING, authorized))
@@ -1773,13 +2034,18 @@ def _reserve_points(points: Points, now: datetime) -> Points:
     return sorted(demand.live.intersection(points) & demand.history)
 
 
-def _from_the_paid_service(run: Run, points: Points, paid_meter: PaidMeter) -> list[CentreRun]:
+def _from_the_paid_service(
+    run: Run, points: Points, paid_meter: PaidMeter, turn: _Turn
+) -> list[CentreRun]:
     purpose = f"weathernext:{run.job}"
+
+    def authorized() -> bool:
+        return _lock_authority(points, live=True) and turn.reserve_fits(run)
 
     def _ask(by_road: Access) -> ReadRun | None:
         nonlocal points
         points = _reserve_points(points, timezone.now())
-        if not points:
+        if not points or not turn.reserve_fits(run):
             return None
         # The paid servers switch to the named run at different times.
         if (
@@ -1793,9 +2059,7 @@ def _from_the_paid_service(run: Run, points: Points, paid_meter: PaidMeter) -> l
             run,
             points,
             by_road,
-            paid_meter(
-                by_road, purpose=purpose, lock_authority=partial(_lock_authority, points, live=True)
-            ),
+            paid_meter(by_road, purpose=purpose, lock_authority=authorized),
             timezone.now,
         )
 

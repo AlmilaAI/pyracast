@@ -9,6 +9,7 @@ from pyracast.openmeteo.light import log_refusal
 from pyracast.openmeteo.public_store.child import CHILD_SECONDS, answer_apart
 
 from ..runs import HOSTED_SOURCES, Road, Run, Source
+from .content import RenewalSlice
 from .light import RefusedLightError
 
 MOST_SECONDS = 160.0
@@ -34,6 +35,7 @@ class ReadRun:
     downloaded_bytes: int
     layout: Mapping[str, Any]
     content: bytes
+    renewal: RenewalSlice | None = None
 
 
 def read_apart(
@@ -44,6 +46,7 @@ def read_apart(
     seconds: float,
     wait: bool = False,
     day: date | None = None,
+    cached: RenewalSlice | None = None,
 ) -> ReadRun:
     """The run over one road, read at low priority by a process that ends with its time."""
     seconds = min(seconds, most_seconds(run.source))
@@ -56,6 +59,8 @@ def read_apart(
     }
     if day is not None:
         order["day"] = day.isoformat()
+    if cached is not None:
+        order["cached"] = cached.encoded()
     answer: dict[str, Any] = answer_apart(PROGRAM, order, seconds)
     if refused := answer.get("refused_light"):
         log_refusal(run.source.name, run.starts_at.isoformat(), *refused)
@@ -68,4 +73,5 @@ def read_apart(
         answer["downloaded_bytes"],
         answer["layout"],
         b64decode(answer["content"]),
+        RenewalSlice.decode(**answer["renewal"]) if "renewal" in answer else None,
     )
