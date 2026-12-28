@@ -18,9 +18,11 @@ from pyracast.plants.models import (
     ForecastUpdateCallScope,
     ForecastUpdateLane,
     ForecastUpdateState,
+    PlantMethodFacts,
 )
 from tests.support.morning import REFERENCE, TOMORROW, Morning
 from tests.support.morning import morning as morning
+from tests.support.refused_tables import locked
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -73,6 +75,37 @@ def test_a_change_during_the_preparation_keeps_the_plant_due(morning: Morning) -
     assert row.due_at is None
 
 
+def test_a_plant_in_other_hands_or_in_the_morning_is_left(morning: Morning) -> None:
+    morning.monkeypatch.setattr(
+        past_preparation, "prepare_plant", lambda *_: pytest.fail("prepared")
+    )
+    morning.now = REFERENCE
+    row = _due(morning)
+    KeptPast.objects.update(due_at=REFERENCE)
+    past_preparation.deliver_past(row.pk)
+    morning.now = AFTERNOON
+    KeptPast.objects.update(lease_expires_at=AFTERNOON + timedelta(minutes=1))
+    past_preparation.deliver_past(row.pk)
+    row.refresh_from_db()
+    assert row.due_at == REFERENCE
+
+
+def test_a_plant_that_cannot_be_forecast_has_nothing_to_prepare(
+    morning: Morning, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("INFO")
+    morning.hold_previous()
+    morning.now = AFTERNOON
+    row = _due(morning)
+    past_preparation.deliver_past(row.pk)
+    row.refresh_from_db()
+    assert row.due_at is None
+    assert any(message.startswith("past_withheld ") for message in caplog.messages)
+    PlantMethodFacts.objects.all().delete()
+    assert past_preparation.prepare_plant(morning.plant.pk, AFTERNOON)
+    assert not KeptPast.objects.filter(prepared_at__isnull=False).exists()
+
+
 def test_preparation_waits_for_outage_updates_and_the_closing_of_the_bids(
     morning: Morning,
 ) -> None:
@@ -120,6 +153,10 @@ def test_in_shadow_the_publication_asks_nothing(morning: Morning) -> None:
     morning.monkeypatch.setattr(settings, "PYRACAST_KEPT_PAST", "on")
     trial = kept_past.Trial({TOMORROW: candidate})
     with pytest.raises(kept_past.PastChangedError):
+        trial.verify()
+    kept_past.approve(morning.plant.pk)
+    trial = kept_past.Trial({TOMORROW: candidate})
+    with locked(KeptPast._meta.db_table), pytest.raises(kept_past.PastChangedError):
         trial.verify()
 
 

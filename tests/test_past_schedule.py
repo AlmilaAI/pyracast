@@ -7,6 +7,12 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.method_forecasts import kept_past, past_schedule
+from pyracast.method_forecasts.background_admission import BackgroundKind, Resource
+from pyracast.method_forecasts.background_candidates import (
+    Candidate,
+    ranked_background_candidates,
+    reserve_background_candidate,
+)
 from pyracast.method_forecasts.models import KeptPast
 from pyracast.plants.models import Plant, PlantConfiguration
 from pyracast.regions.models import Region
@@ -89,6 +95,45 @@ def test_early_readings_cannot_give_the_same_five_plants_every_turn(morning: Mor
     assert kept_past.judge_due(plants[5].pk, now)
     kept_past.approve(plants[5].pk)
     assert kept_past.judge_due(plants[0].pk, now)
+    # From the full look of the morning on any plant may take a place that is left.
+    assert not kept_past.judge_due(plants[1].pk, now)
+    assert kept_past.judge_due(plants[1].pk, now.replace(hour=2))
+
+
+def test_five_plants_are_judged_a_day_and_a_plant_counts_once(morning: Morning) -> None:
+    morning.now = REFERENCE
+    for plant in (1, 1, 2, 3, 4, 5, 6):
+        kept_past.approve(plant)
+    assert sorted(kept_past._samples(REFERENCE).values()) == [1, 2, 3, 4, 5]
+    assert kept_past.last_judged() == 6
+
+
+def test_a_locked_past_is_woken_and_chosen_at_the_next_turn(
+    morning: Morning, caplog: pytest.LogCaptureFixture
+) -> None:
+    now = REFERENCE.replace(hour=2, minute=0)
+    morning.now = now
+    morning.monkeypatch.setattr(settings, "PYRACAST_KEPT_PAST", "shadow")
+    morning.monkeypatch.setattr(past_schedule, "_last", None)
+
+    def chosen() -> list[Candidate]:
+        found = ranked_background_candidates(now, Resource.COMPUTATION)
+        return [one for one in found if one.kind == BackgroundKind.KEPT_PAST]
+
+    with locked(KeptPast._meta.db_table):
+        past_schedule.wake(now)
+        assert "past_wake_unavailable" in caplog.messages
+        assert chosen() == []
+    past_schedule.wake(now)
+    (candidate,) = chosen()
+    KeptPast.objects.update(due_at=None)
+    past_schedule.wake(now)
+    assert not past_schedule.waiting(now).exists()  # Once a minute is enough.
+    KeptPast.objects.update(due_at=now)
+    with locked(KeptPast._meta.db_table):
+        assert not reserve_background_candidate(candidate, now)
+    assert not reserve_background_candidate(candidate, REFERENCE)
+    assert reserve_background_candidate(candidate, now)
 
 
 def test_one_statement_wakes_five_hundred_and_ten_plants(morning: Morning) -> None:

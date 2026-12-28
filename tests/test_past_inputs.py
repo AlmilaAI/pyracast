@@ -3,7 +3,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
-from types import FrameType
+from types import FrameType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -14,7 +14,7 @@ from django.utils import timezone
 from pyracast import slow_statements
 from pyracast.forecast_method.contract import Member
 from pyracast.incidents.models import StopDecision, StopVerdict
-from pyracast.method_forecasts import inputs, issue
+from pyracast.method_forecasts import inputs, issue, kept_past, past_build
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.past_build import BUILD, calculation_build, calculation_files
 from pyracast.method_forecasts.past_inputs import PastInputs
@@ -182,7 +182,6 @@ def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(morning:
     from dataclasses import replace
 
     from pyracast.forecast_method.contract import DayDiagnostics, DayForecast
-    from pyracast.method_forecasts import kept_past
     from pyracast.method_forecasts.models import KeptPast
     from tests.support.delivery_health import health_count
 
@@ -210,7 +209,6 @@ def test_one_changed_bit_stops_all_plants_even_after_emptying_the_table(morning:
 def test_a_replacement_under_the_same_identity_is_refused_before_publication(
     morning: Morning,
 ) -> None:
-    from pyracast.method_forecasts import kept_past
     from pyracast.method_forecasts.models import KeptPast
 
     plant = morning.plant
@@ -233,3 +231,30 @@ def test_a_replacement_under_the_same_identity_is_refused_before_publication(
     assert candidate.current()
     KeptPast.objects.filter(pk=row.pk).update(body=b"changed")
     assert not candidate.current()
+    KeptPast.objects.filter(pk=row.pk).update(body=b"original")
+    assert candidate.current()
+    _market_connection_ended_later(morning)
+    assert not candidate.current()
+    assert candidate.reason == "inputs"
+
+
+def test_a_build_that_cannot_be_read_leaves_the_kept_past_unused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        past_build, "distribution", lambda name: SimpleNamespace(version="1", files=None)
+    )
+    assert past_build.known_build() == b""
+
+
+@pytest.mark.parametrize(
+    ("left", "right"),
+    [
+        (1, 1.0),
+        ({"a": 1, "b": 2}, {"b": 2, "a": 1}),
+        ((1, 2), (1, 2, 3)),
+    ],
+)
+def test_values_of_another_shape_differ(left: object, right: object) -> None:
+    assert kept_past.first_difference(left, left) == ""
+    assert kept_past.first_difference(left, right) == "day"

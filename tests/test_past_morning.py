@@ -1,5 +1,11 @@
+import io
+import sys
 from datetime import date
+from runpy import run_path
 
+import pytest
+
+from pyracast.method_forecasts import past_morning
 from pyracast.method_forecasts.past_morning import report
 
 
@@ -25,3 +31,13 @@ def test_a_retry_does_not_hide_a_missing_day_or_turn_a_difference_into_a_hit() -
     )
     assert rows[1].endswith("state=inputs")
     assert rows[-1].endswith("day.mw.0")
+
+
+def test_the_log_is_read_from_the_standard_input(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    line = "log past_issue morning=2026-12-24 plant=1 day=25 comparison=equal\n"
+    monkeypatch.setattr(sys, "argv", ["past_morning", "2026-12-24"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(line))
+    run_path(past_morning.__file__, run_name="__main__")
+    assert capsys.readouterr().out.startswith("morning=2026-12-24 plants=1 ready_plants=1 ")

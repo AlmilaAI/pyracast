@@ -73,12 +73,16 @@ def calculation_build() -> bytes:
         path = Path(base) / "Europe/Istanbul"
         if path.is_file():
             add("Europe/Istanbul", path)
-            break
     return digest.digest()
 
 
-try:
-    BUILD = calculation_build()
-except OSError, ImportError, SyntaxError, ValueError:
-    logging.getLogger(__name__).exception("forecast_build_unavailable")
-    BUILD = b""
+def known_build() -> bytes:
+    """Empty where it cannot be read, which leaves every past unused."""
+    try:
+        return calculation_build()
+    except OSError, ImportError, SyntaxError, ValueError:
+        logging.getLogger(__name__).exception("forecast_build_unavailable")
+        return b""
+
+
+BUILD = known_build()

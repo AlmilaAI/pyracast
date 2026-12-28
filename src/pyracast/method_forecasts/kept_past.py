@@ -407,12 +407,10 @@ class Trial:
         if not work:
             return
         for day in prepared.inputs.target_days:
-            if day not in work.made and day not in work.applied and day in self.candidates:
+            if day not in work.made and day not in work.applied:
                 self._miss(self.candidates[day].source.site, day, "no_day_past")
         for day, past in work.made.items():
-            candidate = self.candidates.get(day)
-            if candidate is None:
-                continue
+            candidate = self.candidates[day]
             try:
                 self._keep(candidate, prepared, past, work.full[day], seconds)
             except Exception as error:
