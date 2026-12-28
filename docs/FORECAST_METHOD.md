@@ -56,8 +56,9 @@ the remaining inverter AC or, if unknown, the remaining station share of the cap
 - Allocate equipment output to quarters first. Within each equipment state, apply the
   fraction retained under the hourly bound to that state's supply alone. Clip at G or the
   lower ceiling needed to meet that bound, only during restricted daylight seconds.
-  Keep untouched quarters exactly. Sum the four delivered energies for the hour. Both
-  resolutions use the same pieces for overlapping full stops.
+  Keep the original quarter exactly if its energy fits the lit seconds and no ceiling
+  cuts it. Otherwise sum the delivered pieces. The four quarters give the hourly total.
+  Both resolutions use the same pieces for overlapping full stops.
 - The issue keeps the whole plant's day (`stages["whole_plant"]`) for
   [the other figure](flows/forecast-and-comparison.md#which-issue-a-day-shows).
 

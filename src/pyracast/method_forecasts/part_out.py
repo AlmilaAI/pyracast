@@ -439,7 +439,7 @@ def _profile_limit(supply: Sequence[tuple[float, float]], upper: float, grid: fl
 
 def _lit_supply(
     supply_steps: Sequence[tuple[int, PowerInterval]], daylight: Daylight, cap: float
-) -> Iterator[tuple[int, timedelta, timedelta, float]]:
+) -> Iterator[tuple[int, timedelta, timedelta, float, bool]]:
     hour_start = supply_steps[0][1].start
     for quarter, step in supply_steps:
         edges = sorted(
@@ -460,10 +460,14 @@ def _lit_supply(
         ]
         lit = sum((right - left for left, right, up in spans if up), timedelta())
         power = step.power_mw or 0.0
-        if timedelta() < lit < step.end - step.start:
-            power = min(cap, power * (step.end - step.start).total_seconds() / lit.total_seconds())
+        duration = step.end - step.start
+        clipped = False
+        if lit < duration:
+            required = power * duration.total_seconds()
+            clipped = required > cap * lit.total_seconds()
+            power = min(cap, required / lit.total_seconds()) if lit else 0.0
         for left, right, up in spans:
-            yield quarter, left - hour_start, right - hour_start, power if up else 0.0
+            yield quarter, left - hour_start, right - hour_start, power if up else 0.0, clipped
 
 
 def _state_ceiling(
@@ -500,7 +504,10 @@ def _grid_hour(
     baseline: dict[PartInService, list[tuple[float, float]]] = {}
     spans = []
     bounds = {}
-    for quarter, begin, end, power in supply:
+    clipped: set[int] = set()
+    for quarter, begin, end, power, daylight_clipped in supply:
+        if daylight_clipped:
+            clipped.add(quarter)
         for state, (left, right, upper, limit) in zip(active, slices, strict=True):
             duration = min(end, right) - max(begin, left)
             if duration <= timedelta():
@@ -520,7 +527,6 @@ def _grid_hour(
     }
     pieces = []
     energies: list[list[float]] = [[] for _ in range(4)]
-    clipped = set()
     for q, duration, power, key, limit in spans:
         delivered = min(power, ceilings[key, limit])
         pieces.append((duration, delivered))

@@ -606,7 +606,9 @@ def test_grid_clipping_respects_daylight(sunrise: bool) -> None:
     daylight = Daylight((lit,), *lit, "normal")
     whole = WholePlantDay(100, (WholeHour(2, ()),))
 
-    def restricted(period: tuple[Any, Any], grid: float) -> tuple[float | None, FloatArray]:
+    def restricted(
+        period: tuple[Any, Any], grid: float, window: Daylight = daylight
+    ) -> tuple[float | None, FloatArray]:
         loss = PartialOutage(*period, frozenset(), None, grid_limit_mw=grid)
         timeline = capacity_timeline((Row(1, SUMMER, 100, 120, 2),), (loss,), "UTC")
         (states,) = parts_in_service(timeline, (start,), 100)
@@ -623,7 +625,7 @@ def test_grid_clipping_respects_daylight(sunrise: bool) -> None:
                 100,
                 states,
                 tuple(enumerate(steps)),
-                daylight,
+                window,
                 np.array(powers) / 4,
                 False,
             ),
@@ -637,6 +639,13 @@ def test_grid_clipping_respects_daylight(sunrise: bool) -> None:
     energy, caps = restricted(lit, 1)
     assert energy == 0.75
     assert caps.sum() / 4 == energy
+
+    # At 100 MW the 18 lit seconds can carry only 0.5 of the allocated 2/3 MWh.
+    shift = timedelta(minutes=15) - timedelta(seconds=18)
+    shorter = (split + shift, end) if sunrise else (start, split - shift)
+    energy, caps = restricted(dark, 0, Daylight((shorter,), *shorter, "normal"))
+    assert caps[1 if sunrise else 2] / 4 == 0.5
+    assert energy == pytest.approx(0.5 + 2 * (2 / 3))
 
 
 def test_overlapping_grid_maxima_do_not_scale_with_stations(plant: MethodInput) -> None:
@@ -1049,10 +1058,14 @@ def test_a_binding_step_ratio_applies_only_to_matching_equipment() -> None:
         assert hour.left_by_hour(delivered, 100) == 15 + expected / 2
 
 
-@pytest.mark.parametrize("hour", [7, 17], ids=["sunrise", "sunset"])
-@pytest.mark.parametrize("ceiling", [0, 1])
+@pytest.mark.parametrize(
+    ("hour", "return_minute"),
+    [(7, None), (17, None), (17, 44), (17, 45), (17, 46)],
+    ids=["sunrise", "sunset", "return-1744", "return-1745", "return-1746"],
+)
+@pytest.mark.parametrize("ceiling", [0, 0.01, 1])
 def test_fractional_daylight_keeps_delivered_energy_in_its_source_quarter(
-    monkeypatch: pytest.MonkeyPatch, hour: int, ceiling: int
+    monkeypatch: pytest.MonkeyPatch, hour: int, return_minute: int | None, ceiling: float
 ) -> None:
     from math import fsum
 
@@ -1072,7 +1085,16 @@ def test_fractional_daylight_keeps_delivered_energy_in_its_source_quarter(
     (lit,) = daylight_window(target, zone, site.latitude, site.longitude).windows
     assert any(start < edge < end and edge.microsecond for edge in lit)
     limit = out(target, starts_at=start, ends_at=end, grid_limit_mw=ceiling)
-    day = forecast(plant, limit)
+    losses: tuple[PartialOutage, ...] = (limit,)
+    if return_minute is not None:
+        stations = out(
+            target,
+            *range(1, STATIONS),
+            starts_at=start,
+            ends_at=start + timedelta(minutes=return_minute),
+        )
+        losses = (stations, limit)
+    day = forecast(plant, *losses)
     assert isinstance(day, PartOutDay)
     capacity = Row(1, target, AC_MW, DC_MW, STATIONS)
     config = PlantConfiguration(
@@ -1083,9 +1105,14 @@ def test_fractional_daylight_keeps_delivered_energy_in_its_source_quarter(
         latitude=site.latitude,
         longitude=site.longitude,
     )
-    stop_at = start + timedelta(minutes=37 if hour == 7 else 17)
+    if return_minute is None:
+        stop_at = start + timedelta(minutes=37 if hour == 7 else 17)
+        resume = end
+    else:
+        stop_at = start + timedelta(minutes=10)
+        resume = start + timedelta(minutes=20)
     stop = IncidentEvidence(
-        1, 1, 1, now, "grid", "", "", stop_at, end, OutageEffect.PLANT_STOPPED, (), None, 1, None
+        1, 1, 1, now, "grid", "", "", stop_at, resume, OutageEffect.PLANT_STOPPED, (), None, 1, None
     )
     monkeypatch.setattr(payloads, "scenario_records", lambda *_: (stop,))
     monkeypatch.setattr(method_outlook, "capacity_for_source", lambda *_: capacity)
@@ -1101,6 +1128,9 @@ def test_fractional_daylight_keeps_delivered_energy_in_its_source_quarter(
     assert fsum(values) == results["60"]["intervals"][hour]["energy_mwh"]
     if hour == 7:
         assert values[2:] == [ceiling / 4, ceiling / 4]
+    if return_minute == 45:
+        assert values[-1] == 0
+        assert fsum(values) == pytest.approx(ceiling * (lit[1] - start).total_seconds() / 3600)
     stopped = []
     for q, value in enumerate(values):
         left = start + timedelta(minutes=15 * q)
@@ -1118,7 +1148,12 @@ def test_fractional_daylight_keeps_delivered_energy_in_its_source_quarter(
         )
         stopped.append(
             fsum(
-                (p.power_mw or 0) * max(0, (min(stop_at, p.end) - p.start).total_seconds()) / 3600
+                (p.power_mw or 0)
+                * (
+                    max(0, (min(stop_at, p.end) - p.start).total_seconds())
+                    + max(0, (p.end - max(resume, p.start)).total_seconds())
+                )
+                / 3600
                 for p in group
             )
         )
@@ -1129,7 +1164,7 @@ def test_fractional_daylight_keeps_delivered_energy_in_its_source_quarter(
         return other_figure.forecast_under_outages(
             row,
             None,
-            losses=(limit,),
+            losses=losses,
             stops=stops,
             resolution_minutes=resolution,
             now=now,
