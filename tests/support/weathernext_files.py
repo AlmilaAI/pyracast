@@ -41,6 +41,43 @@ NOTE: dict[str, Any] = {
     "node_type": "array",
     "storage_transformers": [],
 }
+
+
+def init_time_note(units: str) -> dict[str, Any]:
+    return {
+        "shape": [],
+        "data_type": "int64",
+        "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": []}},
+        "chunk_key_encoding": {"name": "default", "configuration": {"separator": "/"}},
+        "fill_value": 0,
+        "codecs": [
+            {"name": "bytes", "configuration": {"endian": "little"}},
+            {"name": "zstd", "configuration": {"level": 0, "checksum": False}},
+        ],
+        "attributes": {
+            "long_name": "Forecast initialization time",
+            "standard_name": "forecast_reference_time",
+            "units": units,
+            "calendar": "proleptic_gregorian",
+        },
+        "zarr_format": 3,
+        "node_type": "array",
+        "storage_transformers": [],
+    }
+
+
+def root_note(init_note: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "zarr_format": 3,
+        "node_type": "group",
+        "consolidated_metadata": {
+            "kind": "inline",
+            "must_understand": False,
+            "metadata": {"init_time": init_note},
+        },
+    }
+
+
 type Cell = tuple[int, int]
 
 
@@ -58,12 +95,16 @@ class WeatherNextFiles:
             "chunks/weathernext_3_0_0_statistics/zarr/2026_to_present/"
             f"{run.starts_at:%Y%m%d_%H}hr_01_preds/predictions.zarr"
         )
-        self._run, self._folder = run, f"{folder}/{FIELD}"
+        self._run, self._root, self._folder = run, folder, f"{folder}/{FIELD}"
         self.leads = f"{folder}/lead_time/c/0"
+        self.init_time = f"{folder}/init_time/c"
+        self.root_zarr = f"{folder}/zarr.json"
         self.objects: dict[str, StoredObject] = {
             self.leads: whole(zstd.compress(np.arange(1, 361, dtype="<i8").tobytes())),
+            self.init_time: whole(zstd.compress(np.array(0, dtype="<i8").tobytes())),
         }
         self.write_note(NOTE)
+        self.write_init_time(init_time_note(f"days since {run.starts_at:%Y-%m-%d %H:%M:%S}"))
         for end in range(1, 25):
             said = {cell: day[end - 1] for cell, day in light.items()}
             self.objects[self.hour(end)] = whole(globe(said))
@@ -77,6 +118,13 @@ class WeatherNextFiles:
 
     def write_note(self, note: object) -> None:
         self.objects[f"{self._folder}/zarr.json"] = whole(json.dumps(note).encode())
+
+    def write_root_note(self, note: object) -> None:
+        self.objects[self.root_zarr] = whole(json.dumps(note).encode())
+
+    def write_init_time(self, note: dict[str, Any], value: int = 0) -> None:
+        self.write_root_note(root_note(note))
+        self.objects[self.init_time] = whole(zstd.compress(np.array(value, dtype="<i8").tobytes()))
 
     def replace(self, path: str, body: bytes) -> None:
         self.objects[path] = replace(whole(body), etag='"written anew"')

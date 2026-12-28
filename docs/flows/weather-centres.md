@@ -26,8 +26,8 @@ Met Office, WeatherNext, plus live open-store IFS/AIFS (18/00 UTC) and GFS (18 U
 - A forecast reads the runs in hand and pins them for replay (`src/pyracast/method_forecasts/centre_weather.py`).
   An issue without pins uses its original cutoff. A slow reading leaves a live day to the base. Damaged rows
   affect only the versions that read their source.
-- WeatherNext uses the open copy of Google's files first. The reader checks the sun and takes the latest
-  generation of the value files as publication time. A live run without generation headers uses its reading
+- WeatherNext uses the open copy of Google's files first. The reader checks embedded `init_time`,
+  units and the sun, taking the latest generation of the value files as publication time. A live run without generation headers uses its reading
   time. The archive needs a verifiable publication time. A run written after its forecast day began leaves
   a gap. Earlier archive days known to have been backfilled are skipped. The public copy has no guaranteed
   retention. The collector keeps a packed Türkiye box and cuts new points from it. For

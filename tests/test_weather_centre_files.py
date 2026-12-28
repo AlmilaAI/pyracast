@@ -185,6 +185,16 @@ def _short_messages(stores: CentreStores) -> None:
     stores.change("39h-enfo-ef.grib2", size=5_000)
 
 
+def test_ensemble_of_yesterday_under_today_name_is_refused(stores: CentreStores) -> None:
+    today = Run(Source.ENSEMBLE, ENSEMBLE_RUN.starts_at + timedelta(days=1))
+    old_day, new_day = f"{ENSEMBLE_RUN.starts_at:%Y%m%d}", f"{today.starts_at:%Y%m%d}"
+    for key, value in list(stores.objects.items()):
+        if "enfo-ef" in key and old_day in key:
+            stores.objects[key.replace(old_day, new_day)] = value
+
+    assert _failure(today) == UNREADABLE
+
+
 def _messages_of_another_step(stores: CentreStores) -> None:
     for road in (
         "ai4edataeuwest.blob.core.windows.net",
