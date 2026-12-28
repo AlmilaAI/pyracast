@@ -156,11 +156,6 @@
             "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261205-12.pdf",
             "readOn": "2026-12-26"
         },
-        "epiasDuyEnglish": {
-            "title": "EPİAŞ, Elektrik Piyasası Dengeleme ve Uzlaştırma Yönetmeliği (29.12.2025, İngilizce)",
-            "url": "https://www.epias.com.tr/wp-content/uploads/2026/02/Electricity-Market-Balancing-and-Settlement-Regulation-29.12.2025.pdf",
-            "readOn": "2026-12-28"
-        },
         "regionalDistribution2027": {
             "title": "15143-1–227 sayılı Kurul kararları (Resmî Gazete 27.12.2026, 33473)",
             "url": "https://www.resmigazete.gov.tr/eskiler/2026/12/20261227-3.pdf",
@@ -205,6 +200,16 @@
             "title": "Yenilenebilir Enerji Kaynaklarının Belgelendirilmesi ve Desteklenmesine İlişkin Yönetmelik (güncel metin)",
             "url": "https://www.mevzuat.gov.tr/File/GeneratePdf?mevzuatNo=18907&mevzuatTertip=5&mevzuatTur=KurumVeKurulusYonetmeligi",
             "readOn": "2026-12-26"
+        },
+        "consumerRegulation": {
+            "title": "Elektrik Piyasası Tüketici Hizmetleri Yönetmeliği (güncel metin)",
+            "url": "https://www.mevzuat.gov.tr/MevzuatMetin/yonetmelik/7.5.24630.pdf",
+            "readOn": "2026-12-28"
+        },
+        "licenceRegulation": {
+            "title": "Elektrik Piyasası Lisans Yönetmeliği (güncel metin)",
+            "url": "https://www.mevzuat.gov.tr/File/GeneratePdf?mevzuatNo=18985&mevzuatTertip=5&mevzuatTur=KurumVeKurulusYonetmeligi",
+            "readOn": "2026-12-28"
         }
     },
     "rules": {
@@ -476,7 +481,13 @@
                 "validFrom": "2027-01-01",
                 "validUntil": "2027-12-31",
                 "source": "boardDecember2026",
-                "article": "15162 sayılı karar, madde 1–2"
+                "article": "15162 sayılı karar, madde 1–2",
+                "also": [
+                    {
+                        "source": "consumerRegulation",
+                        "article": "madde 6"
+                    }
+                ]
             }
         ],
         "sktt.residentialLimit": [

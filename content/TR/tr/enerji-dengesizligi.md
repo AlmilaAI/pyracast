@@ -10,7 +10,6 @@ updated: "2026-12-28"
 checked: "2026-12-28"
 sources:
     - consolidatedDuy
-    - epiasDuyEnglish
     - amendmentDecember2025
     - amendment2024
     - amendment2025
@@ -118,11 +117,11 @@ Satışı gün içi piyasasında (GİP) teslimden {rule:plan.intradayGateBeforeD
 | Ucuz saatte fazlaya | Borç                                          | İki metin ayrışıyor                    |
 | Tavanda ek artış    | {rule:imbalance.ceilingStep@2026-12-31}       | İki metin ayrışıyor                    |
 
-DSG sınırı kesinleşti. Diğer üç adım, 1 Ocak 2027 için Resmî Gazete'de yayımlanan formülde ve Mevzuat Bilgi Sistemi'nde yok. EPİAŞ'ın 29 Aralık 2025 tarihli İngilizce metninde üçü de var. **Ocak hesabı kesinleşmedi.** Hesaplayıcı şimdilik 2026'daki kademeleri kullanıyor. Ocak uzlaştırma bildiriminizde özellikle düşük fiyatlı ve tavan fiyatlı saatleri kontrol edin. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
+DSG sınırı kesinleşti. 1 Ocak 2027 için yayımlanan formülde {rule:imbalance.lowPriceThreshold@2026-12-31} tabanı ve tavandaki {rule:imbalance.ceilingStep@2026-12-31} artışı yok. Ucuz saatteki fazla üretim borcu da yok. Üçü de 29 Aralık 2025'te yayımlanan değişiklikte var. **Ocakta bu üç kademenin uygulanıp uygulanmayacağı kesinleşmedi.** Hesaplayıcı şimdilik 2026'daki kademeleri kullanıyor. Şubatta yayımlanacak ocak ayı nihai uzlaştırma bildiriminde düşük ve tavan fiyatlı saatlerin borç ve alacaklarını kontrol edin. Toplayıcıyla çalışıyorsanız dökümü ondan isteyin. [Diğer 2027 değişiklikleri](/tr/rehber/ges-2027-degisiklikleri/#dengesizlik-formulu)
 
 {% source doc="groupLimit2026Decision" article="13869 sayılı karar" /%}
 {% source doc="groupLimit2027Decision" article="15046 sayılı karar" /%}
-{% source doc="consolidatedDuy" article="madde 110/1–2 ve dipnot 22" /%}
-{% source doc="epiasDuyEnglish" article="madde 110/1–2, s. 102–104" /%}
+{% source doc="consolidatedDuy" article="madde 110/1–2, dipnot 22 ve madde 132/A" /%}
 {% source doc="amendment2025" article="madde 13 ve 20/b (Yönetmelik 110/1–2)" /%}
+{% source doc="amendmentDecember2025" article="madde 17" /%}
 {% source doc="imbalanceThresholdDecision" article="14911 sayılı karar" /%}
