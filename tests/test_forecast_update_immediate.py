@@ -881,11 +881,16 @@ def test_reconcile_forward_plant_edge_branches_and_deploy_recovery(
     now = LIVE_SLOT + timedelta(hours=1)
     start, end = local_day_bounds(FIRST, ZONE)
 
-    # Ineligible plant / non-dirty plant / lock contention / unexpected error all degrade safely.
+    from django.db import OperationalError
+
+    # Ineligible plant / non-dirty plant / lock contention / OperationalError / unexpected error
+    # all degrade safely.
     assert reconcile_forward_plant(999_999_999, now) is False
     assert reconcile_forward_plant(rp.plant.pk, now) is False
     Plant.objects.filter(pk=rp.plant.pk).update(forecast_updates_dirty_since=now)
     with patch.object(reconcile_mod, "lock_plant_for_forecast", return_value=None):
+        assert reconcile_forward_plant(rp.plant.pk, now) is False
+    with patch.object(reconcile_mod, "assess_plant_calls", side_effect=OperationalError("busy")):
         assert reconcile_forward_plant(rp.plant.pk, now) is False
     with patch.object(reconcile_mod, "assess_plant_calls", side_effect=RuntimeError("boom")):
         wake_forward_forecast_updates(rp.plant.pk)
