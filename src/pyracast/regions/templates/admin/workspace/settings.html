@@ -111,11 +111,12 @@
         </li>
       {% endfor %}</ul>
     {% endif %}
-    <h3>{% translate "Weather sources" %}</h3>
+    <h3 id="weather-sources" tabindex="-1">{% translate "Weather sources" %}</h3>
     <ul class="plain-list">{% for item in collected_sources %}
-      <li>
-        <strong>{{ item.name }}</strong>
-        <p class="row-meta">{% if item.state.last %}{% blocktranslate with run=item.state.last.starts_at|utc|date:"j M H:i" arrival=item.state.last.published_at|utc|date:"j M H:i" %}Last run {{ run }} UTC · arrived {{ arrival }} UTC{% endblocktranslate %}{% else %}{% translate "No run yet" %}{% endif %} · {% blocktranslate with days=item.state.days late=item.state.days_late missing=item.state.days_missing %}days held: {{ days }} · late: {{ late }} · missing: {{ missing }}{% endblocktranslate %}</p>
+      <li id="weather-source-{{ item.slug }}">
+        <strong>{{ item.name }}</strong>{% if item.state.silent %} <span class="badge badge--needs-attention">{% translate "Silent" %}</span>{% endif %}
+        <p class="row-meta">{% if item.state.last_starts_at %}{% blocktranslate with run=item.state.last_starts_at|utc|date:"j M H:i" arrival=item.state.last_arrived_at|utc|date:"j M H:i" %}Last run {{ run }} UTC · arrived {{ arrival }} UTC{% endblocktranslate %}{% else %}{% translate "No run yet" %}{% endif %}</p>
+        {% if item.evidence %}<p class="row-meta">{{ item.evidence }}</p>{% endif %}
       </li>
     {% endfor %}</ul>
   </section>

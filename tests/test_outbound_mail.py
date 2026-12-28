@@ -468,9 +468,13 @@ def test_uncertain_intents_are_counted_apart_from_failed_ones_and_listed_in_the_
         1,
     )
     console, _ = verified_admin()
+    assert not any(
+        check.key in {"uncertain_outbound_mail", "failed_outbound_mail"}
+        for check in console.get("/admin/").context["health_summary"].checks
+    )
     (check,) = [
         check
-        for check in console.get("/admin/").context["health_summary"].checks
+        for check in console.get("/admin/operations/").context["history_checks"]
         if check.key == "uncertain_outbound_mail"
     ]
     listed = console.get(check.action_url).context["cl"].result_list

@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 from django.contrib.messages import get_messages
 from django.contrib.messages.storage.base import Message
@@ -9,6 +9,7 @@ from django.utils.formats import date_format, number_format
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 
+from pyracast.method_forecasts.centre_weather import sources_of
 from pyracast.method_forecasts.weather_extension_preview import (
     WeatherEstimate,
     sign_extension_preview,
@@ -25,10 +26,14 @@ from pyracast.method_forecasts.weather_history_progress import (
 )
 from pyracast.plants.approval import Declarations
 from pyracast.plants.models import Plant
-from pyracast.platform_admin.health import WEATHER_HISTORY_NO_DATA_HELP
+from pyracast.plants.present_version import PRESENT_VERSION
+from pyracast.platform_admin.health import WEATHER_HISTORY_NO_DATA_HELP, WEATHER_SOURCE_LABELS
 from pyracast.regions.models import RegionLocationChangeRequest
-from pyracast.weather_centres.reads import source_states
-from pyracast.weather_centres.runs import Source
+from pyracast.weather_centres.reads import (
+    WatchedSourceState,
+    watched_source_states,
+    watched_sources,
+)
 
 HISTORY_ANCHOR = "weather-history"
 PAID_WEATHER_ANCHOR = "paid-weather"
@@ -44,12 +49,14 @@ STOP_REASONS = {
     "provider_run_empty": gettext_lazy("The weather service returned no data"),
     "processing_failed": gettext_lazy("Weather history could not be processed"),
 }
-SOURCES = {
-    Source.ENSEMBLE: gettext_lazy("ECMWF ensemble"),
-    Source.MET_OFFICE: gettext_lazy("Met Office global model"),
-    Source.CLOUD_LAYERS: gettext_lazy("ECMWF cloud layers"),
-    Source.ICON: gettext_lazy("German ICON model"),
-    Source.WEATHERNEXT: gettext_lazy("Google WeatherNext 3 mean"),
+SOURCES = WEATHER_SOURCE_LABELS
+SOURCE_ERRORS = {
+    "not_ready": gettext_lazy("run not published yet"),
+    "interrupted": gettext_lazy("last attempt interrupted"),
+    "renewal_point_refused": gettext_lazy("renewal point refused"),
+    "provider_refused": gettext_lazy("provider refused request"),
+    "http_429": gettext_lazy("rate limited (HTTP 429)"),
+    "http_503": gettext_lazy("service unavailable (HTTP 503)"),
 }
 STATES = {
     "queued": gettext_lazy("Scheduled for weather collection"),
@@ -80,8 +87,54 @@ def weather_history_notices(request: HttpRequest) -> dict[str, list[Message]]:
     }
 
 
-def collected_sources() -> list[dict[str, object]]:
-    return [{"name": SOURCES[state.source], "state": state} for state in source_states()]
+def _utc_stamp(at: datetime) -> str:
+    return date_format(at.astimezone(UTC), "j M H:i")
+
+
+def _source_evidence(state: WatchedSourceState) -> str:
+    parts: list[str] = []
+    if state.store_disabled:
+        parts.append(_("Public store is off."))
+    elif state.store_paused_until is not None:
+        parts.append(
+            _("Public store paused until %(when)s UTC.")
+            % {"when": _utc_stamp(state.store_paused_until)}
+        )
+    if state.road_waits:
+        waits = ", ".join(
+            f"{road.value} ({_utc_stamp(until)} UTC)" for road, until in state.road_waits
+        )
+        parts.append(_("Road hold: %(waits)s.") % {"waits": waits})
+    if state.pending_starts_at is not None and state.last_error:
+        reason = str(SOURCE_ERRORS.get(state.last_error, state.last_error))
+        if state.last_asked_at is not None:
+            parts.append(
+                _("Run %(run)s UTC: %(error)s (last tried %(asked)s UTC).")
+                % {
+                    "run": _utc_stamp(state.pending_starts_at),
+                    "error": reason,
+                    "asked": _utc_stamp(state.last_asked_at),
+                }
+            )
+        else:
+            parts.append(
+                _("Run %(run)s UTC: %(error)s.")
+                % {"run": _utc_stamp(state.pending_starts_at), "error": reason}
+            )
+    return " ".join(parts)
+
+
+def collected_sources(now: datetime) -> list[dict[str, object]]:
+    watched = watched_sources(sources_of(PRESENT_VERSION))
+    return [
+        {
+            "slug": state.source.name.lower(),
+            "name": SOURCES[state.source],
+            "state": state,
+            "evidence": _source_evidence(state),
+        }
+        for state in watched_source_states(now, watched)
+    ]
 
 
 def stopped_reason(reason: str) -> str:

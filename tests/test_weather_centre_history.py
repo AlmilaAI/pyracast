@@ -43,7 +43,7 @@ from pyracast.weather_centres.reading.child import ReadRun
 from pyracast.weather_centres.reading.cloud_layers import HOURS
 from pyracast.weather_centres.reading.content import RenewalSlice
 from pyracast.weather_centres.reading.weathernext_files import BOX_SHAPE, WRITTEN_LATE
-from pyracast.weather_centres.reads import newest_arrived_runs, source_states
+from pyracast.weather_centres.reads import newest_arrived_runs, watched_source_states
 from pyracast.weather_centres.runs import (
     Road,
     Run,
@@ -177,7 +177,7 @@ def test_new_point_cuts_the_held_box_and_reads_four_sources_without_changing_pin
     before = [read_source(source, site_a, DAY, DAY, known_at=NOW) for source in sources]
     pins = pins_of(before, DAY)
     held = {run.pk: bytes(run.content or b"") for reading in before for run in reading.runs}
-    states = source_states()
+    states = watched_source_states(NOW)
     newest = {row.pk for row in newest_arrived_runs(Source)}
 
     approve(B)
@@ -207,7 +207,7 @@ def test_new_point_cuts_the_held_box_and_reads_four_sources_without_changing_pin
         replay_at_new_point = read_source(source, site_b, DAY, DAY, known_at=NOW, recorded=recorded)
         assert replay_at_new_point.runs
         assert replay_at_new_point.by_day == {}
-    assert source_states() == states
+    assert watched_source_states(NOW) == states
     assert {row.pk for row in newest_arrived_runs(Source)} == newest
 
 
