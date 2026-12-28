@@ -373,3 +373,49 @@ def test_document_sheet_validation_widening_pre_epoch_and_deterministic_created(
     assert sheet["B9"].value == "note"
     assert sheet["C9"].value == 1234567.89
     assert sheet["A10"].value == "A note."
+
+
+def test_lookup_cell_and_document_controls_validate_invariants() -> None:
+    from pyracast.xlsx import ChoiceControl, DocumentControls, LookupCell
+
+    with pytest.raises(ValueError, match="index"):
+        LookupCell("hourly", -1, 1.0)
+    with pytest.raises(ValueError, match="decimals"):
+        LookupCell("hourly", 0, 1.0, decimals=6)
+    with pytest.raises(ValueError, match="finite"):
+        LookupCell("hourly", 0, float("nan"))
+
+    ctrl = ChoiceControl("Outage", "Start of day")
+    with pytest.raises(ValueError, match="1..3"):
+        DocumentControls("O", "E", "N", "T", "M", "Tab", (), (("Start", 0),), ((1.0,),))
+    with pytest.raises(ValueError, match="choice"):
+        DocumentControls("O", "E", "N", "T", "M", "Tab", (ctrl,), (), ((1.0, 2.0),))
+    with pytest.raises(ValueError, match="hourly state"):
+        DocumentControls("O", "E", "N", "T", "M", "Tab", (ctrl,), (("Start", 0),), ())
+    with pytest.raises(ValueError, match="hourly_states"):
+        DocumentControls("O", "E", "N", "T", "M", "Tab", (ctrl,), (("Start", 0),), ((1.0,),))
+    with pytest.raises(ValueError, match="quarter_states"):
+        DocumentControls(
+            "O",
+            "E",
+            "N",
+            "T",
+            "M",
+            "Tab",
+            (ctrl,),
+            (("Start", 0),),
+            ((1.0, 2.0),),
+            quarter_states=((5, (1.0, 2.0)),),
+        )
+    with pytest.raises(TypeError, match="DocumentSheet"):
+        render(
+            Workbook(
+                sheets=(
+                    TableSheet(
+                        name="Bad",
+                        columns=(Column("V", ColumnKind.NUMBER),),
+                        rows=((LookupCell("hourly", 0, 1.0),),),
+                    ),
+                )
+            )
+        )

@@ -38,6 +38,16 @@ NUMBER_FORMAT_RE = re.compile(r"^#,##0(?:\.(0+))?$")
 MIN_WIDTH, MAX_WIDTH = 8.0, 40.0
 HEADER_FILL_RGB = "FF09383A"
 HEADER_WHITE_RGBS = frozenset({"FFFFFFFF", "FFFFFF"})
+ALLOWED_WRITER_FORMULAS = (
+    re.compile(r"^ROUND\(SUM\('[^']+'!\$[A-Z]+\$2:\$[A-Z]+\$\d+\),[0-5]\)$"),
+    re.compile(r"^ROUND\('[^']+'!\$[A-Z]+\$\d+,[0-5]\)$"),
+    re.compile(
+        r"^IFERROR\(SUMPRODUCT\(EXACT\(\$A\$2:\$A\$\d+,'[^']+'!\$[A-Z]+\$\d+\)\*\$B\$2:\$B\$\d+\),0\)$"
+    ),
+    re.compile(
+        r"^INDEX\(\$C\$\d+:\$[A-Z]+\$\d+,1\+(?:IF\(\$B\$\d+>\d+,[124],0\)(?:\+(?=IF))?){1,3}\)$"
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -48,6 +58,7 @@ class Profile:
     header_sheets: frozenset[int] | None = None
     repeat_header_sheets: frozenset[int] | None = None
     allow_filter: bool = False
+    allow_formulas: bool = False
     check_widths: bool = True
     check_print: bool = True
 
@@ -224,6 +235,8 @@ def _check_cells(
     xfs: list[ET.Element],
     used_xfs: set[int],
     add: defaultdict[str, list[str]],
+    *,
+    allow_formulas: bool = False,
 ) -> tuple[set[int], dict[tuple[int, int], float]]:
     used_cols: set[int] = set()
     required_widths: dict[tuple[int, int], float] = {}
@@ -238,9 +251,18 @@ def _check_cells(
             xf_i = int(cell.attrib.get("s", "0"))
             if "s" in cell.attrib:
                 used_xfs.add(xf_i)
-            if cell.find(f"{SS}f") is not None:
-                add["text_cells_are_text"].append(f"{name}!{ref}: contains formula <f>")
-                continue
+            if (f := cell.find(f"{SS}f")) is not None:
+                if not allow_formulas:
+                    add["text_cells_are_text"].append(f"{name}!{ref}: contains formula <f>")
+                    continue
+                formula_text = (f.text or "").strip()
+                if not any(p.fullmatch(formula_text) for p in ALLOWED_WRITER_FORMULAS):
+                    add["text_cells_are_text"].append(
+                        f"{name}!{ref}: disallowed formula {formula_text!r}"
+                    )
+                v_el = cell.find(f"{SS}v")
+                if v_el is None or v_el.text is None or not v_el.text.strip():
+                    add["text_cells_are_text"].append(f"{name}!{ref}: formula missing cached <v>")
             xf = xfs[xf_i]
             fmt_id = int(xf.attrib.get("numFmtId", "0"))
             fmt = custom.get(fmt_id, BUILTIN_FORMAT_CODES.get(fmt_id, "General"))
@@ -345,7 +367,14 @@ def evaluate_own_rules(data: bytes, profile: Profile = Profile()) -> dict[str, l
                     )
 
             used_cols, required_widths = _check_cells(
-                name, root, shared, custom, xfs, used_xfs, add
+                name,
+                root,
+                shared,
+                custom,
+                xfs,
+                used_xfs,
+                add,
+                allow_formulas=profile.allow_formulas,
             )
             if profile.header_sheets is None or idx in profile.header_sheets:
                 _check_header(name, root, fonts, fills, xfs, add["header_style"])

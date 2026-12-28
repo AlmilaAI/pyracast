@@ -18,7 +18,11 @@ from pyracast.incidents.open_losses import (
     open_loss_prompts_known_at,
 )
 from pyracast.local_time import local_day_bounds
-from pyracast.method_forecasts.other_figure import safe_other_figure
+from pyracast.method_forecasts.other_figure import (
+    Assumption,
+    safe_other_figure,
+    safe_return_hour_states,
+)
 from pyracast.notifications.models import ForecastMailUpdateStatus, NotificationDelivery
 from pyracast.notifications.reminder_slot import slot_days
 from pyracast.plants.capacity import with_latest_capacity
@@ -118,6 +122,7 @@ class ReportDay(TypedDict):
     update_status: str
     update_as_of: str | None
     other: dict[str, Any] | None
+    return_hours: NotRequired[dict[str, object] | None]
 
 
 class ContradictionPromptData(TypedDict):
@@ -205,6 +210,7 @@ def _issued_day(
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     update_status: str = "",
     known: KnownOutages,
+    include_return_hours: bool = False,
 ) -> ReportDay:
     """`known` may lie outside the day: an outage of today can go on into tomorrow."""
     require_forecast_interval(resolution_minutes)
@@ -255,9 +261,16 @@ def _issued_day(
         row["outage_status"] = cast(str, scenario["status"])
         row["incident_revision_ids"] = revisions
         row["overlay_revision_ids"] = sorted(dict.fromkeys(revisions))
-    row["other"] = safe_other_figure(
-        issue, version, result_to_act_on(normal, scenario), known, known_at
-    )
+    acted = result_to_act_on(normal, scenario)
+    row["other"] = safe_other_figure(issue, version, acted, known, known_at)
+    if (
+        include_return_hours
+        and row["other"] is not None
+        and row["other"].get("assumption") == Assumption.OUTAGE_OVER.value
+    ):
+        states = safe_return_hour_states(issue, version, acted, known, known_at)
+        if states is not None:
+            row["return_hours"] = states
     return row
 
 
@@ -367,6 +380,7 @@ def report_context(
                 resolution_minutes=requested,
                 update_status=statuses.get(day, ""),
                 known=known_by_day.get(day, KnownOutages()),
+                include_return_hours=day == tomorrow,
             )
             for day in (today, tomorrow)
         ],

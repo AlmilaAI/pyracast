@@ -858,6 +858,7 @@ def _outages_hold(delivery: NotificationDelivery, plant: Plant | None, now: date
                 row.effect,
                 row.stations_out,
                 row.available_dc_mw,
+                row.title,
             )
             for row in (*known.stops, *(known.losses or ()))
         }
@@ -1283,7 +1284,15 @@ def _freeze(
 
     days = cast(list[dict[str, object]], context["days"])
     message = None
-    if any(day["other"] for day in days):
+    if any(day.get("return_hours") for day in days):
+        message = isolate_optional_part(delivery.pk, rendered, None, event=OTHER_FIGURE_FAILED)
+        if message is None:
+            context = {
+                **context,
+                "days": [{k: v for k, v in day.items() if k != "return_hours"} for day in days],
+            }
+            days = cast(list[dict[str, object]], context["days"])
+    if message is None and any(day["other"] for day in days):
         message = isolate_optional_part(delivery.pk, rendered, None, event=OTHER_FIGURE_FAILED)
         if message is None:
             context = {**context, "days": [{**day, "other": None} for day in days]}

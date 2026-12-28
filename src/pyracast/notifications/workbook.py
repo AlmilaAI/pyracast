@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from math import fsum
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from django.utils.translation import gettext as _
-from django.utils.translation import pgettext
+from django.utils.translation import ngettext, pgettext
 
+from pyracast.incidents.models import OutageEffect
 from pyracast.local_time import local_day_bounds
+from pyracast.method_forecasts.other_figure import Assumption, OpenOutageItem
 from pyracast.notifications.formats import day_text, utc_offset
 from pyracast.notifications.presentation import Figure, figure, interval_value, listed_intervals
 from pyracast.notifications.report_notes import (
@@ -16,19 +20,24 @@ from pyracast.notifications.report_notes import (
     assumed_state_line,
     back_in_service_notes,
     figure_columns,
+    panels_text,
     stale_notice,
     unchecked_outages_line,
     update_status_line,
 )
+from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.intervals import require_forecast_interval
 from pyracast.plants.plan_source import MARKET_ZONE
 from pyracast.plants.report_identity import workbook_heading
 from pyracast.xlsx import (
     CellValue,
+    ChoiceControl,
     DocumentBlock,
     DocumentColumn,
+    DocumentControls,
     DocumentSection,
     DocumentSheet,
+    LookupCell,
     Workbook,
     clock_time,
     day,
@@ -106,8 +115,149 @@ def _value_columns(
     return tuple(DocumentColumn(name, span=span if other is None else 1) for name in names)
 
 
+@dataclass(frozen=True, slots=True)
+class _InteractiveDay:
+    day: date
+    controls: DocumentControls
+    total_value: float
+    hourly_indices: dict[datetime, int]
+    quarter_indices: dict[datetime, int]
+
+
+def _station_numbers(numbers: Sequence[int]) -> str:
+    runs: list[list[int]] = []
+    for num in sorted(set(numbers)):
+        if runs and num == runs[-1][-1] + 1:
+            runs[-1].append(num)
+        else:
+            runs.append([num])
+    return ", ".join(
+        f"{run[0]}–{run[-1]}" if len(run) > 2 else ", ".join(map(str, run))  # noqa: RUF001 -- range
+        for run in runs
+    )
+
+
+def _outage_label(outage: OpenOutageItem, units: DisplayUnits) -> str:
+    if label := outage.title.strip():
+        return label
+    if outage.effect == OutageEffect.PLANT_STOPPED.value:
+        return _("Full outage")
+    if outage.stations_out:
+        return ngettext(
+            "Inverter station %(numbers)s",
+            "Inverter stations %(numbers)s",
+            len(outage.stations_out),
+        ) % {"numbers": _station_numbers(outage.stations_out)}
+    if outage.available_dc_mw is not None:
+        return _("In service: %(state)s") % {
+            "state": panels_text(outage.available_dc_mw, units).replace(NBSP, " ")
+        }
+    return _("Partial outage")
+
+
+def _build_interactive(
+    report: ForecastReport, item: ReportDay, shown: Figure
+) -> _InteractiveDay | None:
+    states = item.return_hours
+    if (
+        states is None
+        or item.other is None
+        or item.other.assumption != Assumption.OUTAGE_OVER
+        or shown.gap != ""
+        or not item.intervals
+        or not 1 <= len(states.outages) <= 3
+        or len(states.hourly_states) != (1 << len(states.outages))
+    ):
+        return None
+    units = report.display_units
+    scale = float(units.scale)
+    zone = ZoneInfo(report.timezone)
+    all_hours = item.intervals
+    hourly_indices: dict[datetime, int] = {}
+    hourly_rows: list[tuple[float, ...]] = []
+    mask0_mwh: list[float] = []
+    for idx, slot in enumerate(all_hours):
+        start_utc = slot.start.astimezone(UTC)
+        key = start_utc.isoformat()
+        if any(key not in state for state in states.hourly_states):
+            return None
+        hourly_indices[start_utc] = idx
+        hourly_rows.append(tuple(state[key] * scale for state in states.hourly_states))
+        mask0_mwh.append(states.hourly_states[0][key])
+
+    listed_hours = listed_intervals(all_hours, units, item.other)
+    if not listed_hours:
+        return None
+    local_starts = [slot.start.astimezone(zone) for slot in listed_hours]
+    plain_labels = [f"{moment:%H:%M}" for moment in local_starts]
+    show_choice_offset = len(set(plain_labels)) != len(plain_labels)
+    start_label = _("Start of day")
+    choices: list[tuple[str, int]] = [(start_label, 0)]
+    for slot, moment, plain in zip(listed_hours, local_starts, plain_labels, strict=True):
+        label = f"{plain} ({utc_offset(moment)})" if show_choice_offset else plain
+        choices.append((label, hourly_indices[slot.start.astimezone(UTC)]))
+
+    quarter_indices: dict[datetime, int] = {}
+    quarter_rows: list[tuple[int, tuple[float, ...]]] = []
+    if item.quarter_intervals and states.quarter_states:
+        if len(states.quarter_states) != (1 << len(states.outages)):
+            return None
+        listed_q = listed_intervals(item.listed_quarters, units, item.other)
+        for q_idx, q_slot in enumerate(listed_q):
+            q_start = q_slot.start.astimezone(UTC)
+            q_key = q_start.isoformat()
+            if any(q_key not in state for state in states.quarter_states):
+                return None
+            parent_idx = next(
+                (
+                    idx
+                    for idx, hour_slot in enumerate(all_hours)
+                    if hour_slot.start.astimezone(UTC) <= q_start < hour_slot.end.astimezone(UTC)
+                ),
+                None,
+            )
+            if parent_idx is None:
+                return None
+            quarter_indices[q_start] = q_idx
+            quarter_rows.append(
+                (parent_idx, tuple(state[q_key] * scale for state in states.quarter_states))
+            )
+
+    total_rounded = units.round_summary(fsum(mask0_mwh))
+    if total_rounded is None:
+        return None
+    controls = DocumentControls(
+        label_heading=_("Outage"),
+        choice_heading=_("End time"),
+        notice=_(
+            "Open the file in Excel to change the time. Your choice applies only in this file."
+        ),
+        error_title=_("Choose from the list"),
+        error_message=_("Choose one of the hours in the list."),
+        table_sheet_name=pgettext("workbook sheet", "Table"),
+        controls=tuple(
+            ChoiceControl(label=_outage_label(outage, units), default=start_label)
+            for outage in states.outages
+        ),
+        choices=tuple(choices),
+        hourly_states=tuple(hourly_rows),
+        quarter_states=tuple(quarter_rows),
+    )
+    return _InteractiveDay(
+        day=item.day,
+        controls=controls,
+        total_value=total_rounded,
+        hourly_indices=hourly_indices,
+        quarter_indices=quarter_indices,
+    )
+
+
 def _daily_block(
-    report: ForecastReport, days: Sequence[tuple[ReportDay, Figure]], *, span: int
+    report: ForecastReport,
+    days: Sequence[tuple[ReportDay, Figure]],
+    *,
+    span: int,
+    interactive: _InteractiveDay | None = None,
 ) -> DocumentBlock:
     units = report.display_units
 
@@ -115,14 +265,17 @@ def _daily_block(
         return number(units.round_summary(value), decimals=units.summary_decimals)
 
     other = next((item.other for item, _shown in days if item.other), None)
-    rows: list[tuple[CellValue, ...]] = [
-        (
-            day(item.day),
-            total(shown.value),
-            *([total(item.other.day.total if item.other else None)] if other else []),
-        )
-        for item, shown in days
-    ]
+    rows: list[tuple[CellValue, ...]] = []
+    for item, shown in days:
+        cells: list[CellValue] = [day(item.day), total(shown.value)]
+        if other:
+            if interactive is not None and item.day == interactive.day:
+                cells.append(
+                    LookupCell("total", 0, interactive.total_value, decimals=units.summary_decimals)
+                )
+            else:
+                cells.append(total(item.other.day.total if item.other else None))
+        rows.append(tuple(cells))
     columns = (DocumentColumn(_("Date"), span=2), *_value_columns(report, other, span=span))
     return DocumentBlock(columns=columns, rows=tuple(rows))
 
@@ -133,6 +286,7 @@ def _daily_section(
     figures: Sequence[Figure],
     *,
     span: int,
+    interactive: _InteractiveDay | None = None,
 ) -> DocumentSection:
     shown = tuple(zip(days, figures, strict=True))
     # One table, unless the two days ask different things of their outage.
@@ -140,7 +294,9 @@ def _daily_section(
     tables = [shown] if len(names) < 2 else [(entry,) for entry in shown]
     return DocumentSection(
         heading=_("Daily totals"),
-        blocks=tuple(_daily_block(report, table, span=span) for table in tables),
+        blocks=tuple(
+            _daily_block(report, table, span=span, interactive=interactive) for table in tables
+        ),
         notes=_notes(report, days, figures),
     )
 
@@ -151,6 +307,8 @@ def _interval_section(
     *,
     heading: str,
     span: int,
+    interactive: _InteractiveDay | None = None,
+    quarter: bool = False,
 ) -> DocumentSection:
     units = report.display_units
     zone = ZoneInfo(report.timezone)
@@ -158,6 +316,12 @@ def _interval_section(
     for item, shown, intervals in entries:
         start, end = local_day_bounds(item.day, report.timezone)
         offset = end - start != timedelta(days=1)
+        use_lookup = interactive is not None and item.day == interactive.day
+        indices = (
+            (interactive.quarter_indices if quarter else interactive.hourly_indices)
+            if interactive is not None
+            else {}
+        )
         rows: list[tuple[CellValue, ...]] = []
         for slot in listed_intervals(intervals, units, item.other):
             cells: list[CellValue] = [
@@ -170,7 +334,18 @@ def _interval_section(
             ]
             if item.other:
                 energy = units.round_hourly(item.other.energy(slot))
-                cells.append(number(energy, decimals=units.hourly_decimals))
+                slot_key = slot.start.astimezone(UTC)
+                if use_lookup and energy is not None and slot_key in indices:
+                    cells.append(
+                        LookupCell(
+                            "quarter" if quarter else "hourly",
+                            indices[slot_key],
+                            energy,
+                            decimals=units.hourly_decimals,
+                        )
+                    )
+                else:
+                    cells.append(number(energy, decimals=units.hourly_decimals))
             rows.append(tuple(cells))
         columns = (
             DocumentColumn(_("From")),
@@ -186,12 +361,19 @@ def build_workbook(report: ForecastReport) -> bytes:
     ordered_days = tuple(reversed(report.mailed_days))
     figures = [figure(item) for item in ordered_days]
     span = 2 if any(item.other for item in ordered_days) else 1
+    interactive = _build_interactive(report, ordered_days[0], figures[0]) if ordered_days else None
     hourly_entries = [
         (item, shown, item.intervals) for item, shown in zip(ordered_days, figures, strict=True)
     ]
     sections = [
-        _daily_section(report, ordered_days, figures, span=span),
-        _interval_section(report, hourly_entries, heading=_("Hourly values"), span=span),
+        _daily_section(report, ordered_days, figures, span=span, interactive=interactive),
+        _interval_section(
+            report,
+            hourly_entries,
+            heading=_("Hourly values"),
+            span=span,
+            interactive=interactive,
+        ),
     ]
     quarter_entries = [
         (item, shown, item.listed_quarters)
@@ -205,6 +387,8 @@ def build_workbook(report: ForecastReport) -> bytes:
                 quarter_entries,
                 heading=_("15-minute values"),
                 span=span,
+                interactive=interactive,
+                quarter=True,
             )
         )
     sheet = DocumentSheet(
@@ -212,6 +396,7 @@ def build_workbook(report: ForecastReport) -> bytes:
         title=workbook_heading(report),
         subtitles=(_("Generation forecast"), _zone_text(report)),
         sections=tuple(sections),
+        controls=interactive.controls if interactive is not None else None,
     )
     return render(
         Workbook(
