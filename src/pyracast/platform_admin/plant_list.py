@@ -2,12 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, TypedDict
 
 from django.core.paginator import Paginator
-from django.db.models import F, OuterRef, Q, QuerySet, Subquery
-from django.db.models.functions import Coalesce, JSONObject, Least, TruncDate
+from django.db.models import OuterRef, Q, QuerySet, Subquery
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -15,9 +14,8 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext
 
 from pyracast.db import read_snapshot
-from pyracast.epias import TIMEZONE
 from pyracast.metering.code_state import reviewed_market_code
-from pyracast.metering.models import EpiasConnectionRevision, PlantCodeProposal
+from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision, PlantCodeProposal
 from pyracast.method_forecasts import provisional_clock
 from pyracast.method_forecasts.scheduler import missing_tomorrow_reference
 from pyracast.orchestration.delivery_health import DISPATCH_LAG, Scope, Window, listed
@@ -29,18 +27,11 @@ from pyracast.orchestration.waiting_steps import (
 )
 from pyracast.plants.capacity import plant_capacity, with_latest_capacity
 from pyracast.plants.issued_forecasts import (
-    issue_at_current_basis,
-    issue_at_current_location,
+    current_clock_pin,
     latest_current_issue_at,
 )
 from pyracast.plants.known_plants.review import compare_public_record
-from pyracast.plants.models import (
-    MethodIssue,
-    MethodIssueOrigin,
-    MethodIssueStatus,
-    MethodIssueVersion,
-    Plant,
-)
+from pyracast.plants.models import Plant
 from pyracast.plants.parameters import declaration
 from pyracast.plants.regime import plant_regime, with_latest_regime
 from pyracast.platform_admin.health import PRESENTATION, own_check
@@ -303,55 +294,25 @@ class ListedPlants:
 
 
 def _clock_reasons(now: datetime) -> dict[int, tuple[str, ...]]:
-    latest = (
-        MethodIssue.objects.customer_visible()
-        .filter(
-            issue_at_current_location(),
-            issue_at_current_basis(),
-            plant__region__in=Region.objects.active().filter(
-                status=RegionStatus.APPROVED, tenant__is_internal=False
-            ),
-            plant__epiasconnection__enabled=True,
-            origin=MethodIssueOrigin.LIVE,
-            mode="paid",
-            status=MethodIssueStatus.ISSUED,
-            issued_at__lte=now,
-            target_date__gte=now.astimezone(TIMEZONE).date(),
-        )
-        # Match last_meter_day even on an issue with no exclusion pin.
-        .alias(
-            readable=Least(
-                F("target_date") - timedelta(days=2),
-                TruncDate("reference_at", tzinfo=TIMEZONE) - timedelta(days=1),
-            )
-        )
-        .order_by("plant_id", "-readable", "-slot_at", "-issued_at", "target_date", "-pk")
-        .distinct("plant_id")
+    regions = Region.objects.active().filter(
+        status=RegionStatus.APPROVED, tenant__is_internal=False
     )
-    version = MethodIssueVersion.objects.filter(
-        issue_id=OuterRef("pk"), plant_id=OuterRef("plant_id"), committed_at__lte=now
-    ).order_by("-version_number")
     period = EpiasConnectionRevision.objects.filter(
-        connection_id=OuterRef("plant__epiasconnection__pk"),
-        revision=OuterRef("plant__epiasconnection__revision"),
+        connection_id=OuterRef("pk"), revision=OuterRef("revision")
     )
-    # Keep the envelope even when a newer version has cleared the exclusion.
-    stamp = JSONObject(clock="inputs__provisional_clock")
-    chosen = (
-        MethodIssue.objects.customer_visible()
-        .filter(pk__in=latest.values("pk"))
-        .values_list(
-            "plant__region_id",
-            "plant__epiasconnection__pk",
-            "plant__epiasconnection__provider_plant_id",
-            "plant__epiasconnection__settlement_plant_id",
-            Subquery(period.values("meter_period_start")[:1]),
-            Coalesce(Subquery(version.values(pin=stamp)[:1]), stamp),
-        )
+    connections = EpiasConnection.objects.filter(
+        plant__region__in=regions, enabled=True
+    ).values_list(
+        "plant__region_id",
+        "pk",
+        "provider_plant_id",
+        "settlement_plant_id",
+        Subquery(period.values("meter_period_start")[:1]),
+        current_clock_pin(OuterRef("plant_id"), now),
     )
     reasons: dict[int, tuple[str, ...]] = {}
-    for region, connection, rt, settlement, start, pins in chosen:
-        pin = pins["clock"]
+    for region, connection, rt, settlement, start, pins in connections:
+        pin = pins and pins["clock"]
         if not pin or not pin.get("since") or not start or not settlement:
             continue
         if (pin["connection"], pin["period"], pin["rt"], pin["settlement"]) == (

@@ -1239,6 +1239,51 @@ def test_commit_rechecks_shown_weather(
         assert [row.reference_at for row in _day_issues(p, TOMORROW)] == [REFERENCE, PROTECTION_END]
 
 
+def test_refresh_retries_when_meter_readings_commit_after_calculation(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.method_forecasts import provisional_clock
+    from tests.support.concurrency import committed_elsewhere
+
+    monkeypatch.setattr(provisional_clock, "PROVEN_OFFSETS", frozenset({1}))
+    owner, plant = _setup_morning(
+        monkeypatch, settings, with_met_office_morning=False, last_read=TODAY - 2 * DAY
+    )
+    (morning,) = _day_issues(plant, TOMORROW)
+    _keep_at(morning_run(TOMORROW), at=UPLOAD_1000)
+    _dispatch_method(BID_TIME, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    compute = method_runtime._compute_refresh
+
+    def late_reading(*args: object, **kwargs: object) -> method_runtime.RefreshResult:
+        result = compute(*args, **kwargs)  # type: ignore[arg-type]
+        with monkeypatch.context() as clock:
+            clock.setattr(timezone, "now", lambda: BID_TIME - 2 * MINUTE)
+            committed_elsewhere(
+                lambda: seed_meter_days(
+                    plant, owner, TODAY - DAY, TODAY - DAY, share=share_of_light
+                )
+            )
+        return result
+
+    with patch.object(method_runtime, "_compute_refresh", side_effect=late_reading):
+        assert deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == (SlotStatus.RETRY, "method_error")
+    assert _day_issues(plant, TOMORROW) == [morning]
+
+    monkeypatch.setattr(timezone, "now", lambda: job.available_at)
+    assert deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert job.status == SlotStatus.SUCCEEDED
+    _, refreshed = _day_issues(plant, TOMORROW)
+    assert refreshed.inputs["meter_sha256"] != morning.inputs["meter_sha256"]
+    assert (
+        refreshed.diagnostics["method"]["meter_days"]
+        == morning.diagnostics["method"]["meter_days"] + 1
+    )
+
+
 def test_damaged_point_stays_closed_after_meter_publication(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:

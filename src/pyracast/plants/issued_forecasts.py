@@ -22,6 +22,7 @@ from django.db.models import (
     Value,
     When,
 )
+from django.db.models.functions import Coalesce, JSONObject, Least, TruncDate
 
 from pyracast.epias import TIMEZONE as MARKET_ZONE
 from pyracast.json_transforms import KeyTransform
@@ -216,6 +217,37 @@ def latest_current_issue_at(region_id: OuterRef) -> Subquery:
         .order_by("-issued_at", "-pk")
     )
     return Subquery(issues.values("issued_at")[:1])
+
+
+def current_clock_pin(plant_id: OuterRef, now: datetime) -> Subquery:
+    version = MethodIssueVersion.objects.filter(
+        issue_id=OuterRef("pk"), plant_id=OuterRef("plant_id"), committed_at__lte=now
+    ).order_by("-version_number")
+    # A newer version without a pin clears the exclusion. Only a missing version falls back.
+    stamp = JSONObject(clock="inputs__provisional_clock")
+    issues = (
+        MethodIssue.objects.customer_visible()
+        .filter(
+            issue_at_current_location(),
+            issue_at_current_basis(),
+            plant_id=plant_id,
+            origin=MethodIssueOrigin.LIVE,
+            mode="paid",
+            status=MethodIssueStatus.ISSUED,
+            issued_at__lte=now,
+            target_date__gte=now.astimezone(MARKET_ZONE).date(),
+        )
+        # Match last_meter_day even on an issue with no exclusion pin.
+        .alias(
+            readable=Least(
+                F("target_date") - timedelta(days=2),
+                TruncDate("reference_at", tzinfo=MARKET_ZONE) - timedelta(days=1),
+            )
+        )
+        .order_by("-readable", "-slot_at", "-issued_at", "target_date", "-pk")
+    )
+    pin = Coalesce(Subquery(version.values(pin=stamp)[:1]), stamp)
+    return Subquery(issues.values(pin=pin)[:1])
 
 
 def _forward_eligible_issues(

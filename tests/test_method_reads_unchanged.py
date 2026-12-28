@@ -60,6 +60,7 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         "chosen_days",
         "chosen_retrospective_day",
         "comparison_issues_by_id",
+        "current_clock_pin",
         "current_forward_days",
         "issue_options",
         "issues_by_id",
@@ -132,7 +133,11 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         },
         "notifications/report_data.py": {"issue_choice", "issued_forecasts"},
         "outreach/evidence.py": {"MethodIssue", "MethodIssueOrigin", "issued_forecasts"},
-        "platform_admin/plant_list.py": {"issued_forecasts", "latest_current_issue_at"},
+        "platform_admin/plant_list.py": {
+            "issued_forecasts",
+            "latest_current_issue_at",
+            "current_clock_pin",
+        },
         "platform_admin/records.py": {"MethodIssue", "plants_methodissue"},
         "schema_objects.py": tables,
     }.get(relative.as_posix(), set())
@@ -240,6 +245,12 @@ def test_the_console_reads_a_forecast_summary_through_the_shared_selector() -> N
 @pytest.mark.parametrize(
     ("detector", "path", "source", "expected"),
     [
+        (
+            _unexpected_forecast_reads,
+            "plants/plant_export.py",
+            "from pyracast.plants.issued_forecasts import current_clock_pin",
+            "current_clock_pin",
+        ),
         (
             _retired_forecast_references,
             "method_forecasts/status.py",
