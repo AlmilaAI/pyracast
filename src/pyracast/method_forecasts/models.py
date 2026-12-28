@@ -237,3 +237,26 @@ class RetrospectiveUnit(models.Model):
                 name="retrospectiveunit_refusal_chk",
             ),
         )
+
+
+class KeptPast(models.Model):
+    # The unique constraint begins with the plant and serves as its index.
+    plant = models.ForeignKey("plants.Plant", on_delete=models.CASCADE, db_index=False)
+    target_date = models.DateField()
+    members = models.BinaryField()
+    prepared_at = models.DateTimeField(null=True)
+    last_read = models.DateField(null=True)
+    build = models.BinaryField(default=bytes)
+    inputs = models.BinaryField(default=bytes)
+    selection = models.BinaryField(default=bytes)
+    body = models.BinaryField(default=bytes)
+    due_at = models.DateTimeField(null=True)
+    dispatched_at = models.DateTimeField(null=True)
+    lease_expires_at = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = (
+            models.UniqueConstraint(
+                fields=("plant", "target_date", "members"), name="keptpast_day_members_uniq"
+            ),
+        )

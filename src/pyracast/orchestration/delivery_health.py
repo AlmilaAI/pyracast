@@ -34,7 +34,7 @@ from django.db.models.lookups import IsNull, LessThan
 from django.db.models.sql.compiler import SQLCompiler
 from psycopg import sql
 
-from pyracast.accounts.models import OutboundMail, OutboundMailStatus
+from pyracast.accounts.models import OutboundMail, OutboundMailStatus, ServiceCursor
 from pyracast.background.broker import QueueState, queue_states
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, HEARTBEAT_LAG, LEASE
 from pyracast.background.failures import log_failure
@@ -81,6 +81,7 @@ from pyracast.method_forecasts.forecast_update_reconcile import (
     overdue_forecast_update_region_ids,
 )
 from pyracast.method_forecasts.grid_cells import grid_change_queryset, open_grid_change_condition
+from pyracast.method_forecasts.kept_past import PAST_DIFFERENCE
 from pyracast.method_forecasts.models import MethodSlotJob, SlotStatus
 from pyracast.method_forecasts.readiness import (
     ForecastReason,
@@ -159,6 +160,7 @@ RECENT_WINDOW = timedelta(days=7)
 PRODUCTION_IMPORT_WAIT = QUIET_BEFORE + QUIET_AFTER + LEASE
 
 type Scope = Literal[
+    "forecast_past",
     "grid",
     "weather",
     "weather_centres",
@@ -244,6 +246,7 @@ class Check:
 
 
 TABLES: Mapping[Scope, Callable[[], QuerySet[Any]]] = {
+    "forecast_past": ServiceCursor.objects.all,
     "grid": grid_change_queryset,
     "weather": current_point_feeds,
     # The forecast can do without any one of them, so nothing else says that one fell silent.
@@ -508,6 +511,11 @@ CHECKS: tuple[Check, ...] = (
         lambda window: Q(pk__in=regions_with_stopped_forecasts(window.now)),
         customers_only=True,
         told=Told.BOTH_ENDS,
+    ),
+    Check(
+        PAST_DIFFERENCE,
+        "forecast_past",
+        lambda _: Q(scope=PAST_DIFFERENCE, workspace_id=0, last_item_id__gt=0),
     ),
     Check(
         "forecast_version_failed",
@@ -880,6 +888,7 @@ def _internal(scope: Scope) -> Q:
 
 _PLATFORM_SCOPES: frozenset[Scope] = frozenset(
     (
+        "forecast_past",
         "outreach",
         "weather",
         "weather_centres",

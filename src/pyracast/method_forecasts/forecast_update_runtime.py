@@ -43,7 +43,7 @@ from pyracast.shared_correction.centre_version import CENTRE_VERSIONS, WithheldE
 from pyracast.shared_correction.correction_file import DamagedCorrectionFileError
 from pyracast.stored_data import DamagedStoredDataError
 
-from . import issue
+from . import issue, kept_past
 from .background_admission import BackgroundKind, mark_background_served, may_claim_background
 from .calculation import Calculation
 from .computed_day import ComputedDay
@@ -724,7 +724,14 @@ def _recalculate(
         for row in group
         if (stored := valid[row.pk]) is not None
     }
+    trial = kept_past.Trial(full_only=True)
+    if (
+        changed
+        and max(row.target_date for row in changed) >= known_at.astimezone(kept_past.ZONE).date()
+    ):
+        prepared = trial.begin(call.site, prepared, known_at)
     computed = _computed_days(changed, prepared)
+    trial.finish(prepared, time.monotonic() - started)
     rows = capacity_rows(due.capacity)
     for row in changed:
         answer, day = computed[row.pk]

@@ -12,7 +12,7 @@ type Light = FloatArray | MetOfficeLight
 
 # Array bytes only. The objects around them take about as much again in the six-thread worker.
 _MAX_BYTES = 128 * 1024 * 1024
-_runs: OrderedDict[tuple[int, str], dict[Place, Light]] = OrderedDict()
+_runs: OrderedDict[tuple[int, str, str], dict[Place, Light]] = OrderedDict()
 _bytes = 0
 _lock = Lock()
 
@@ -24,7 +24,7 @@ def _size(light: Light) -> int:
 
 
 def get(run: CentreRun, place: Place) -> Light | None:
-    key = run.pk, run.sha256
+    key = run.pk, run.sha256, run.row_version
     with _lock:
         light = _runs.get(key, {}).get(place)
         if light is not None:
@@ -34,7 +34,7 @@ def get(run: CentreRun, place: Place) -> Light | None:
 
 def keep(run: CentreRun, places: dict[Place, Light]) -> None:
     global _bytes
-    key = run.pk, run.sha256
+    key = run.pk, run.sha256, run.row_version
     with _lock:
         held = _runs.setdefault(key, {})
         _runs.move_to_end(key)

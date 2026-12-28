@@ -16,7 +16,13 @@ from pyracast.shared_correction.centre_light import DAY_HOURS, CentreWeather, Me
 from pyracast.shared_correction.centre_version import CENTRE_VERSIONS
 from pyracast.stored_data import decoding
 from pyracast.weather_centres.models import CentreRun
-from pyracast.weather_centres.reads import Place, RunValues, place_in_run, runs_by_day
+from pyracast.weather_centres.reads import (
+    Place,
+    RunValues,
+    place_in_run,
+    runs_by_day,
+    versioned_runs,
+)
 from pyracast.weather_centres.runs import Source
 
 from . import kept_light
@@ -43,7 +49,7 @@ class RecordedRuns:
 
     @cached_property
     def _runs(self) -> list[CentreRun]:
-        held = CentreRun.objects.defer("content").in_bulk(self.ids)
+        held = versioned_runs().defer("content").in_bulk(self.ids)
         runs = []
         for number in self.ids:
             with decoding("centre_run", number):
@@ -109,7 +115,7 @@ class SourceReading:
 
     def _stored(self, runs: list[CentreRun]) -> Iterator[tuple[RunValues, Place, Light]]:
         # With their values the runs of a year are a hundred megabytes.
-        held = CentreRun.objects.filter(pk__in=[run.pk for run in runs])
+        held = versioned_runs().filter(pk__in=[run.pk for run in runs])
         for run in held.iterator(chunk_size=_AT_ONCE):
             with decoding("centre_run", run.pk):
                 row = RunValues(run)
