@@ -28,7 +28,7 @@ from urllib.parse import quote
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from deploy.backup import compose_command, upload_backup
+from deploy.backup import OMIT_PAST, ROW_COUNT, compose_command, upload_backup
 from deploy.host import LOCAL_HTTPS_PORT, RELEASE_LOCK, open_lock
 from deploy.operations_log import access_token
 
@@ -69,8 +69,7 @@ RELEASE_FORWARD = (
 )
 BUCKET_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]")
 COUNT_SQL = (
-    "SELECT c.relname || ' ' || (xpath('/row/n/text()', query_to_xml("
-    "format('SELECT count(*) AS n FROM public.%I', c.relname), false, true, '')))[1]::text "
+    f"SELECT c.relname || ' ' || {ROW_COUNT} "  # noqa: S608 -- Fixed archive query.
     "FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace "
     "WHERE s.nspname = 'public' AND c.relkind = 'r' ORDER BY c.relname"
 )
@@ -863,6 +862,7 @@ def dump_database(host: Host) -> tuple[str, Path]:
                 "pyracast",
                 "--format=custom",
                 "--compress=zstd:3",
+                OMIT_PAST,
             ],
             stdout=stream,
             check=True,

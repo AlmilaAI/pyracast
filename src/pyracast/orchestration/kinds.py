@@ -26,6 +26,7 @@ from pyracast.method_forecasts.background_admission import (
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
 from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
 from pyracast.method_forecasts.morning_turns import deliver_in_turn
+from pyracast.method_forecasts.past_preparation import deliver_past
 from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
 from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
@@ -117,6 +118,7 @@ FORECAST_UPDATE = JobKind(
     partial(deliver_forecast_update, lane=ForecastUpdateLane.BACKGROUND),
     priority=75,
 )
+KEPT_PAST = JobKind("prepare_forecast_past", BACKGROUND_QUEUE, deliver_past, priority=90)
 RETROSPECTIVE_UNIT = JobKind(
     "compute_retrospective_unit",
     BACKGROUND_QUEUE,
@@ -152,6 +154,7 @@ KINDS = (
     FORECAST_UPDATE_FORWARD,
     FORECAST_UPDATE,
     RETROSPECTIVE_UNIT,
+    KEPT_PAST,
     WEATHER_FEED,
     PRODUCTION_IMPORT,
     STOP_JUDGEMENT,

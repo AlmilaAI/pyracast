@@ -22,6 +22,10 @@ from pyracast.log_lines import LINE_FORMAT
 
 load_environment()
 
+PYRACAST_KEPT_PAST = os.environ.get("PYRACAST_KEPT_PAST", "shadow")
+if PYRACAST_KEPT_PAST not in ("off", "shadow", "on"):
+    raise ImproperlyConfigured("PYRACAST_KEPT_PAST must be off, shadow or on.")
+
 _cutoff = os.environ.get("PYRACAST_CUTOFF_LOCAL", "16:00")
 if not CLOCK_PATTERN.fullmatch(_cutoff):
     raise ImproperlyConfigured("PYRACAST_CUTOFF_LOCAL must be a valid HH:MM time.")

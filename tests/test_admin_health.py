@@ -21,6 +21,7 @@ COUNTERS = [
     ("tomorrow_missing", "action", "plants"),
     ("forecasts_stopped", "action", "plants"),
     ("forecast_version_failed", "action", "plants"),
+    ("past_difference", "action", "all_plants"),
     ("forecast_version_broken", "action", "plants"),
     ("regular_mail_not_planned", "action", "plants"),
     ("full_stops_not_checked", "action", "plants"),
@@ -93,6 +94,8 @@ def test_each_health_reason_has_its_count_guidance_and_filtered_destination(
     assert check.action_label
     if target == "plants":
         assert check.action_url == f"{reverse('admin:workspace_plants')}?issue={key}"
+    elif target == "all_plants":
+        assert check.action_url == reverse("admin:workspace_plants")
     elif target == "market":
         assert check.action_url == reverse("admin:workspace_market_collection")
     elif target == "grid":

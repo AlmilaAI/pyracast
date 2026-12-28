@@ -26,6 +26,7 @@ One page per area: the rules a change there must keep. Rules that span areas are
 | Measurements | How are measured values written and exported? | [production-values](production-values.md) |
 | | How does meter data arrive? | [epias-collection](epias-collection.md) |
 | Forecasts | When and from what is a forecast issued? | [forecast-issuance](forecast-issuance.md) |
+| | What lets an issue skip the work on a plant's past? | [kept-past](kept-past.md) |
 | | How is weather bought and stored? | [hosted-weather](hosted-weather.md) |
 | | Which weather is collected before a forecast uses it? | [weather-centres](weather-centres.md) |
 | | When can a point collect earlier days? | [weather-extensions](weather-extensions.md) |

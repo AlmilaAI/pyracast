@@ -1,7 +1,7 @@
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from functools import partial
 from typing import TypedDict, cast
@@ -91,6 +91,7 @@ from .inputs import (
     undated_plant_facts,
     valid_site_facts_queryset,
 )
+from .kept_past import PastChangedError, Trial
 from .models import MethodCheck, MethodSlotJob, SlotPhase, SlotStatus
 from .morning_opportunities import OpportunityBusy, ensure_sealed_opportunity
 from .morning_schedule import morning_opportunity_open, opportunity
@@ -229,6 +230,7 @@ class Lease:
     started_at: datetime
     check_at: datetime
     claimed_incident_revision_id: int = 0
+    trial: Trial = field(default_factory=Trial, compare=False)
 
     def current(
         self, attempt: CheckAttempt | tuple[int, ...] | None = None
@@ -728,6 +730,7 @@ def _store(lease: Lease, rows: list[MethodIssue], attempt: CheckAttempt) -> None
     with transaction.atomic():
         if current := lease.current(attempt):
             job, now = current
+            lease.trial.verify()
             _publish(lease, job, rows, now)
             job.check_retry = attempt.record()
             job.save(update_fields=("check_retry",))
@@ -754,20 +757,25 @@ def _meter(lease: Lease, site: WeatherSite) -> Meter:
 
 def _compute_group(
     site: WeatherSite,
-    configuration: PlantConfiguration | None,
+    lease: Lease,
     prepared: Prepared,
     label: datetime,
     elapsed: Callable[[], float],
 ) -> list[MethodIssue]:
     started = _compute_start(elapsed)
-    return issue.compute_rows(
+    cutoff = lease.started_at if is_refresh_slot(site.slot) else site.slot
+    prepared = lease.trial.begin(site, prepared, cutoff)
+    computing = time.monotonic()
+    rows = issue.compute_rows(
         site,
-        cast(PlantConfiguration, configuration),
+        cast(PlantConfiguration, lease.configuration),
         prepared,
         lambda: elapsed() - started,
         retry_database_errors=is_refresh_slot(site.slot),
         label=label,
     )
+    lease.trial.finish(prepared, time.monotonic() - computing)
+    return rows
 
 
 def _compute(
@@ -793,9 +801,7 @@ def _compute(
         target_days=days,
         shared=shared,
     )
-    rows = _compute_group(
-        check.site, lease.configuration, prepared, attempt.label(lease.job.slot_at), elapsed
-    )
+    rows = _compute_group(check.site, lease, prepared, attempt.label(lease.job.slot_at), elapsed)
     if all(row.status == MethodIssueStatus.METHOD_ERROR for row in rows):
         raise ComputationError
     accepted: list[MethodIssue] = []
@@ -853,6 +859,8 @@ def _finish(
             return
         job, now = current
         now = max(now, lease.started_at, attempt.started_at)
+        lease.trial.verify()
+        check.progress.add(rows)
         if rows:
             _publish(lease, job, rows, now)
         if not MethodCheck.objects.filter(job=job, check_at=lease.check_at).exists():
@@ -1120,7 +1128,6 @@ def _deliver_check(
                     if check.ends_window and unwritten
                     else []
                 )
-                check.progress.add(rows)
                 _finish(lease, check, rows, meter_day_complete(site), attempt)
                 return
         check = MorningCheck(
@@ -1169,13 +1176,18 @@ def _check(
     site = check.site
     today = slot_day(site.slot, site.plant.timezone)
     ahead = tuple(day for day in horizons(site.slot, site.plant.timezone) if day in ready)
-    earlier = _compute(lease, check, attempt, ahead, elapsed, shared=shared)
-    _store(lease, earlier, attempt)
-    rows = _compute(
-        lease, check, attempt, (today,) if today in ready else (), elapsed, shared=shared
-    )
-    check.progress.add([*earlier, *rows])
-    _finish(lease, check, rows, meter_day_complete(site), attempt)
+    for final, group in ((False, ahead), (True, (today,) if today in ready else ())):
+        while True:
+            rows = _compute(lease, check, attempt, group, elapsed, shared=shared)
+            try:
+                if not final:
+                    _store(lease, rows, attempt)
+                    check.progress.add(rows)
+                else:
+                    _finish(lease, check, rows, meter_day_complete(site), attempt)
+                break
+            except PastChangedError:
+                shared = SharedWork()
 
 
 def _prepare_check(
@@ -1284,15 +1296,37 @@ def _compute_refresh(
     prepared = prepare(
         site, claim_now, {}, target_days=(day,), meter_known_by=claim_now, shared=shared
     )
-    rows = _compute_group(
-        site, lease.configuration, prepared, max(lease.job.slot_at, claim_now), elapsed
-    )
+    rows = _compute_group(site, lease, prepared, max(lease.job.slot_at, claim_now), elapsed)
     for row in rows:
         if row.status == MethodIssueStatus.METHOD_ERROR or row.diagnostics.get(FAILED_VERSIONS):
             raise ComputationError
         row.inputs["meter_state"] = plan.days[day].meter
     plan.missing.update(prepared.missing_points)
     return RefreshResult(rows, tuple(cast(list[int], prepared.manifest["weather_ids"])))
+
+
+def _refresh_day(
+    lease: Lease,
+    site: WeatherSite,
+    plan: RefreshPlan,
+    elapsed: Callable[[], float],
+    day: date,
+    shared: SharedWork,
+) -> tuple[bool, str] | None:
+    """Whether a forecast was published, and why not; None once the lease is lost."""
+    result = _compute_refresh(lease, site, plan, elapsed, day, shared)
+    try:
+        with transaction.atomic():
+            if not (current := lease.current(result.weather_ids)):
+                return None
+            job, now = current
+            lease.trial.verify()
+            reason = _publish(lease, job, result.rows, now, plan)
+            if result.rows:
+                job.save(update_fields=("check_retry",))
+            return bool(result.rows), reason
+    except PastChangedError:
+        return _refresh_day(lease, site, plan, elapsed, day, SharedWork())
 
 
 def _refresh_days(
@@ -1311,15 +1345,11 @@ def _refresh_days(
             if refused:
                 reason = refused
                 continue
-            result = _compute_refresh(lease, site, plan, elapsed, day, shared)
-            with transaction.atomic():
-                if not (current := lease.current(result.weather_ids)):
-                    return
-                job, now = current
-                reason = _publish(lease, job, result.rows, now, plan)
-                if result.rows:
-                    published = True
-                    job.save(update_fields=("check_retry",))
+            answer = _refresh_day(lease, site, plan, elapsed, day, shared)
+            if answer is None:
+                return
+            issued, reason = answer
+            published = published or issued
         except (ComputationError, ValueError) as error:
             if isinstance(error, ValueError):
                 log_failure(

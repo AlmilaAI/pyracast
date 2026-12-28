@@ -71,6 +71,7 @@ from pyracast.metering.plant_codes import (
     recheck_local_consent_root,
 )
 from pyracast.method_forecasts.models import (
+    KeptPast,
     MethodCheck,
     MethodSlotJob,
     RetrospectiveRequest,
@@ -476,6 +477,7 @@ def _delete_plant_records(plant: Plant, budget: _Budget) -> None:
     _delete(MethodIssueRefusal.objects.filter(plant=plant), budget)
     _delete(MethodIssueVersion.objects.filter(plant=plant), budget)
     _delete(MethodIssue.objects.filter(plant=plant), budget)
+    _delete(KeptPast.objects.filter(plant=plant), budget)
     _delete(MethodCheck.objects.filter(job__plant=plant), budget)
     _delete(MethodSlotJob.objects.filter(plant=plant), budget)
     _delete(RetrospectiveUnit.objects.filter(request__plant=plant), budget)
