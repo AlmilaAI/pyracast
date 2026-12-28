@@ -1,7 +1,7 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
 import { MISSING } from "@/lib/format/number";
-import { formatShortPlantTime, plantDay } from "@/lib/format/time";
+import { formatShortPlantTime } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
 import { isPartial, type Effect } from "@/lib/outages";
 import type { components } from "@/lib/schema";
@@ -32,7 +32,6 @@ const INCIDENT_FIELDS = [
     "kind",
     "starts_at",
     "ends_at",
-    "expected_return_on",
     "effect",
     "stations_out",
     "available_dc_mw",
@@ -96,13 +95,6 @@ export function IncidentProposal({
             ? incident.values
             : before;
     const usedBy = (field: IncidentField) => {
-        if (field === "expected_return_on")
-            return (
-                isPartial(before?.effect) ||
-                isPartial(proposed?.effect) ||
-                before?.expected_return_on != null ||
-                proposed?.expected_return_on != null
-            );
         const effect = EFFECT_FIELDS[field as keyof typeof EFFECT_FIELDS];
         return (
             !effect || before?.effect === effect || proposed?.effect === effect
@@ -111,9 +103,7 @@ export function IncidentProposal({
     const proposedValueOf = (field: IncidentField) =>
         incident.action === "resolve" && field === "ends_at"
             ? incident.ends_at
-            : incident.action === "resolve" && field === "expected_return_on"
-              ? null
-              : proposed?.[field];
+            : proposed?.[field];
     const show = (
         name: IncidentField,
         value: string | number | readonly number[] | null | undefined,
@@ -128,8 +118,6 @@ export function IncidentProposal({
         if (name === "effect") return label("OutageEffect", value as Effect);
         if (name === "starts_at" || name === "ends_at")
             return formatShortPlantTime(locale, value, timezone);
-        if (name === "expected_return_on")
-            return format.shortDay(value, plantDay(timezone));
         if (name === "kind")
             return label("IncidentKind", value as IncidentKind);
         return value || MISSING;

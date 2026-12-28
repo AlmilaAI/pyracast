@@ -17,7 +17,7 @@ import {
     type CandidateDecision,
 } from "./candidate-review";
 import type { FoundStop, OutageRow } from "./model";
-import type { Ceilings } from "./outage-editor";
+import type { Ceilings } from "./outage-fields";
 
 type Candidate = components["schemas"]["OutageCandidate"];
 type Receipt = Exclude<Candidate["review_status"], "pending" | "rejected">;

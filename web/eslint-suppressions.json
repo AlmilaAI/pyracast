@@ -69,11 +69,6 @@
       "count": 1
     }
   },
-  "src/features/plant/outage/outage-editor.tsx": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/features/plant/outages.tsx": {
     "complexity": {
       "count": 1

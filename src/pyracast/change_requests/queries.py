@@ -1,13 +1,13 @@
 from bisect import bisect_left
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from django.contrib.auth.models import User
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import transaction
-from django.db.models import Count, Max, Min, OuterRef, Q, QuerySet, Subquery
+from django.db.models import Count, F, Max, Min, OuterRef, Q, QuerySet, Subquery
 from django.utils import timezone
 
 from pyracast.accounts.attribution import shown_actor
@@ -41,7 +41,7 @@ from pyracast.change_requests.preparation import (
     review_context,
 )
 from pyracast.errors import MESSAGES, ErrorCode
-from pyracast.incidents.models import IncidentKind, IncidentRevision, OpenLossAnswer, OutageEffect
+from pyracast.incidents.models import IncidentKind, IncidentRevision, OutageEffect
 from pyracast.incidents.operations import lock_incident_plant
 from pyracast.method_forecasts.forecast_update_impact import incident_impact_for_write
 from pyracast.plants.display_units import plant_display_units
@@ -207,7 +207,7 @@ def request_detail(access: WorkspaceAccess, tenant_id: int, request_id: int) -> 
             "expected_revision": change.expected_revision,
             "values": incident_values(change) if change.action in INCIDENT_EDITS else None,
             "ends_at": change.ends_at if change.action == IncidentChangeAction.RESOLVE else None,
-            "before": _before(baseline, as_of=request.created_at) if baseline else None,
+            "before": _before(baseline) if baseline else None,
             "applied_revision_id": change.applied_revision_id,
         }
     return {
@@ -225,28 +225,17 @@ def request_detail(access: WorkspaceAccess, tenant_id: int, request_id: int) -> 
     }
 
 
-def _before(baseline: IncidentRevision, *, as_of: datetime) -> dict[str, Any]:
+def _before(baseline: IncidentRevision) -> dict[str, Any]:
     snapshot = baseline.snapshot
     # Revisions recorded before effects keep old figures that no effect reads.
     panels = (
         snapshot["available_dc_mw"] if snapshot["effect"] == OutageEffect.REDUCED_CAPACITY else None
     )
-    raw_expected = snapshot.get("expected_return_on")
-    expected_return_on: str | None = None
-    if isinstance(raw_expected, str):
-        consumed = OpenLossAnswer.objects.filter(
-            revision=baseline,
-            answered_at__lte=as_of,
-            answered_on__gte=date.fromisoformat(raw_expected),
-        ).exists()
-        if not consumed:
-            expected_return_on = raw_expected
     return {
         "id": baseline.incident_id,
         "revision": baseline.revision,
         **snapshot,
         "available_dc_mw": panels,
-        "expected_return_on": expected_return_on,
     }
 
 
@@ -284,7 +273,7 @@ class OwnPendingOutage:
 
 
 RETURN_PROPOSAL = Q(action=IncidentChangeAction.RESOLVE) | Q(
-    action=IncidentChangeAction.UPDATE, ends_at__isnull=False
+    action=IncidentChangeAction.UPDATE, ends_at__lte=F("request__created_at")
 )
 
 

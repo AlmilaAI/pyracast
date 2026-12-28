@@ -72,7 +72,6 @@ export type FoundStop = Pick<
 export type OutageTarget =
     | {
           kind: "create";
-          planned?: boolean;
           stopHours?: Period[];
           foundStop?: FoundStop;
       }
@@ -367,12 +366,22 @@ const VALUE_FIELDS = [
     "title",
     "starts_at",
     "ends_at",
-    "expected_return_on",
     "effect",
     "stations_out",
     "available_dc_mw",
     "notes",
 ] as const satisfies readonly (keyof OutageInput)[];
+
+export const recordedValues = (outage: Outage): OutageInput => ({
+    kind: outage.kind,
+    title: outage.title,
+    notes: outage.notes,
+    starts_at: outage.starts_at,
+    ends_at: outage.ends_at,
+    effect: outage.effect,
+    stations_out: outage.stations_out,
+    available_dc_mw: outage.available_dc_mw,
+});
 
 // Instants compare by time and stations by the canonical list the server validates: ascending, joined by a comma.
 function sameValue(field: string, left: unknown, right: unknown) {

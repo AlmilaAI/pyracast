@@ -58,11 +58,7 @@ export function StationGrid({
                     const station = out?.get(number);
                     const disabled = !!station?.refused;
                     return (
-                        <label
-                            key={number}
-                            className={styles.station}
-                            data-out={station && ""}
-                        >
+                        <label key={number} className={styles.station}>
                             <input
                                 // A station refused after it was ticked loses its tick.
                                 key={String(disabled)}

@@ -113,7 +113,6 @@ def propose_stop(
             "notes": "",
             "starts_at": MIDNIGHT + first * HOUR,
             "ends_at": MIDNIGHT + last * HOUR,
-            "expected_return_on": None,
             "effect": "plant_stopped",
             "stations_out": [],
             "available_dc_mw": None,

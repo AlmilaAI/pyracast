@@ -13,6 +13,9 @@ import {
     openPlant,
     serveOutages,
     signIn,
+    writeTitle,
+    effectChoice,
+    endChoice,
 } from "./support/plant-screens";
 import { readsApplied, trackReads } from "./support/session";
 import { answer, paged, plant, region } from "./support/workspace";
@@ -169,7 +172,6 @@ test("an administrator checks evidence and records an edited, open outage", asyn
                 notes: "",
                 starts_at: "2026-07-14T06:00:00.000Z",
                 ends_at: null,
-                expected_return_on: null,
                 effect: "plant_stopped",
                 stations_out: [],
                 available_dc_mw: null,
@@ -205,12 +207,12 @@ test("an administrator checks evidence and records an edited, open outage", asyn
         page.getByRole("button", { name: "Report outage" }),
     ).toBeDisabled();
     const form = candidate.getByRole("region", { name: "Record as outage" });
-    await expect(form.getByLabel("Type")).toHaveValue("other");
-    await expect(form.getByLabel("Effect")).toHaveValue("plant_stopped");
-    await form.getByLabel("Type").selectOption("grid");
-    await form.getByLabel("Title").fill("Reduced grid export");
+    await expect(form.getByLabel("Reason")).toHaveValue("other");
+    await expect(effectChoice(form, "plant_stopped")).toBeChecked();
+    await form.getByLabel("Reason").selectOption("grid");
+    await writeTitle(form, "Reduced grid export");
     await form.getByLabel("Start", { exact: true }).fill("2026-07-14T09:00");
-    await form.getByLabel("End (optional)").fill("");
+    await endChoice(form, "unknown").check();
     expect(await accessibilityViolations(page, ".outage-candidates")).toEqual(
         [],
     );
@@ -251,16 +253,18 @@ test("an administrator records a possible outage with the hours and effect that 
         .getByRole("button", { name: "Record as outage", exact: true })
         .click();
     const form = candidate.getByRole("region", { name: "Record as outage" });
-    const type = form.getByLabel("Type");
+    const type = form.getByLabel("Reason");
     await expect.soft(type).toHaveValue("other");
     await expect(
         type.locator("option").filter({ hasText: /^Choose an outage type\.$/ }),
     ).toHaveCount(0);
     await expect(type.locator("option:checked")).toHaveText("Other");
-    await expect(form.getByLabel("Effect")).toHaveValue("plant_stopped");
-    await expect(form.getByLabel("End (optional)")).toHaveValue(
-        "2026-11-09T15:00",
-    );
+    await expect(effectChoice(form, "plant_stopped")).toBeChecked();
+    // Nobody knows yet whether the plant runs again: the person says it.
+    await expect(endChoice(form, "given")).not.toBeChecked();
+    await expect(endChoice(form, "unknown")).not.toBeChecked();
+    await endChoice(form, "given").check();
+    await form.getByLabel("End day and time").fill("2026-11-09T15:00");
     expect(await accessibilityViolations(page, ".outage-candidates")).toEqual(
         [],
     );
@@ -277,7 +281,6 @@ test("an administrator records a possible outage with the hours and effect that 
         notes: "",
         starts_at: "2026-07-13T07:00:00.000Z",
         ends_at: "2026-11-09T12:00:00.000Z",
-        expected_return_on: null,
         effect: "plant_stopped",
         stations_out: [],
         available_dc_mw: null,
@@ -444,15 +447,15 @@ test("an administrator can review and open the confirmation on a narrow Turkish 
     const form = candidate.getByRole("region", {
         name: "Kesinti olarak kaydet",
     });
-    await expect(form.getByLabel("Tür").locator("option:checked")).toHaveText(
+    await expect(form.getByLabel("Neden").locator("option:checked")).toHaveText(
         "Diğer",
     );
-    await expect(form.getByLabel("Etki").locator("option:checked")).toHaveText(
-        "Tam kesinti",
-    );
-    await expect(form.getByLabel("Bitiş (isteğe bağlı)")).toHaveValue(
-        "2026-11-09T13:00",
-    );
+    await expect(effectChoice(form, "plant_stopped")).toBeChecked();
+    await expect(
+        form
+            .getByRole("group", { name: "Bitiş" })
+            .getByRole("radio", { checked: true }),
+    ).toHaveCount(0);
     await expect.soft(form.getByLabel("Başlık")).toHaveValue("Santral duruşu");
     await expect(
         form.getByRole("button", { name: "Geri", exact: true }),
@@ -1569,7 +1572,6 @@ test("an ongoing candidate confirmed as partial asks for its expected return onl
                 title: values.title,
                 starts_at: values.starts_at,
                 ends_at: values.ends_at ?? null,
-                expected_return_on: values.expected_return_on ?? null,
                 effect: values.effect,
                 stations_out: values.stations_out ?? [],
                 available_dc_mw: values.available_dc_mw ?? null,
@@ -1596,19 +1598,16 @@ test("an ongoing candidate confirmed as partial asks for its expected return onl
         .getByRole("button", { name: "Record as outage", exact: true })
         .click();
     const form = candidate.getByRole("region", { name: "Record as outage" });
-    const effect = form.getByLabel("Effect");
-    await expect(effect).toHaveValue("plant_stopped");
-    await effect.selectOption("reduced_capacity");
-    await form.getByLabel("Back in service on (optional)").fill("");
+    await expect(effectChoice(form, "plant_stopped")).toBeChecked();
+    await effectChoice(form, "reduced_capacity").check();
+    await endChoice(form, "unknown").check();
     await form.getByLabel("Panel capacity still in service (MWp)").fill("4");
-    await expect(form.getByLabel(/^Expected return/)).toHaveCount(0);
     await form.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Outage recorded.")).toBeFocused();
     expect(submitted).toHaveLength(1);
     expect(submitted[0]).toMatchObject({
         effect: "reduced_capacity",
         ends_at: null,
-        expected_return_on: null,
         available_dc_mw: 4,
     });
     await expect(
@@ -1748,15 +1747,18 @@ test("a proven stop leads from the forecast to a question with its hours filled 
         .click();
     const form = card.getByRole("region", { name: "Record as outage" });
     await expect(
-        form.getByText("Leave the end empty if the plant is still down."),
-    ).toBeVisible();
+        form
+            .getByRole("group", { name: "End" })
+            .getByRole("radio", { checked: true }),
+    ).toHaveCount(0);
+    await endChoice(form, "unknown").check();
     await form.getByRole("button", { name: "Save" }).click();
     await expect
         .poll(() => sent)
         .toMatchObject({
             effect: "plant_stopped",
             starts_at: "2026-11-09T11:00:00.000Z",
-            ends_at: "2026-11-09T14:00:00.000Z",
+            ends_at: null,
         });
 });
 
@@ -1767,10 +1769,9 @@ for (const [language, words] of [
             outages: "Outages",
             stop: "No production on 9 Nov 2026, 14:00–17:00. Was it an outage?",
             report: "Report outage",
-            title: "Title (optional)",
-            effect: "Effect",
+            title: "Title",
             start: "Start",
-            end: "End (optional)",
+            end: "End day and time",
             send: "Send for approval",
             close: "Close",
             sent: "Sent for approval. The forecast stays as it is until an administrator approves.",
@@ -1783,10 +1784,9 @@ for (const [language, words] of [
             outages: "Kesintiler",
             stop: "9 Kasım 2026, 14:00–17:00 arasında üretim yok. Kesinti miydi?",
             report: "Kesinti bildir",
-            title: "Başlık (isteğe bağlı)",
-            effect: "Etki",
+            title: "Başlık",
             start: "Başlangıç",
-            end: "Bitiş (isteğe bağlı)",
+            end: "Bitiş günü ve saati",
             send: "Onaya gönder",
             close: "Vazgeç",
             sent: "Onaya gönderildi. Yönetici onaylayana kadar tahmin değişmez.",
@@ -1837,9 +1837,7 @@ for (const [language, words] of [
             form.getByRole("heading", { name: words.report }),
         ).toBeFocused();
         await expect(card).toBeHidden();
-        await expect(form.getByLabel(words.effect)).toHaveValue(
-            "plant_stopped",
-        );
+        await expect(effectChoice(form, "plant_stopped")).toBeChecked();
         await expect(form.getByLabel(words.start, { exact: true })).toHaveValue(
             "2026-11-09T14:00",
         );
@@ -1910,6 +1908,7 @@ test("recording a stop that changes many forecasts asks once more", async ({
         .click();
     const form = card.getByRole("region", { name: "Record as outage" });
     const send = form.getByRole("button", { name: "Save" });
+    await endChoice(form, "unknown").check();
     await send.click();
     const notice = form.getByText(/updates the forecasts of 40 days/);
     await expect(notice).toBeVisible();
@@ -1979,6 +1978,7 @@ for (const language of ["en", "tr"] as const)
         const save = form
             .locator("form")
             .getByRole("button", { name: tr ? "Kaydet" : "Save" });
+        await endChoice(form, "unknown").check();
         await save.click();
         const question = form.getByText(
             tr ? /40 günün tahminini/ : /forecasts of 40 days/,
@@ -2261,6 +2261,7 @@ for (const [name, entered, starts_at] of [
         const form = page.getByRole("region", { name: "Record as outage" });
         if (entered)
             await form.getByLabel("Start", { exact: true }).fill(entered);
+        await endChoice(form, "unknown").check();
         await form.getByRole("button", { name: "Save" }).click();
         await form
             .getByRole("button", { name: "Use updated evidence" })

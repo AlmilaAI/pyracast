@@ -12,7 +12,7 @@
     "onDemand": {
         "PendingPlantSummary": 7854,
         "Outages": 41615,
-        "OpenLossCheck": 19478,
+        "OpenLossCheck": 29606,
         "submitOutageChange": 1595,
         "ProductionSection": 53892,
         "ProductionImport": 13271,

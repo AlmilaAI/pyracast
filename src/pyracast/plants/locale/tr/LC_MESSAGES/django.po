@@ -401,6 +401,9 @@ msgstr "Şebekeye veriş sınırı beyan edilen inverter gücünün altında."
 msgid "Export limit not supported"
 msgstr "Şebekeye veriş sınırı desteklenmiyor"
 
+msgid "Fault"
+msgstr "Arıza"
+
 msgid "Fault entries"
 msgstr "Arıza bildirimleri"
 
@@ -839,6 +842,10 @@ msgstr "15 dakikalık değerler en fazla 366 günlük aralıklar için eklenir."
 msgid "Rate not announced"
 msgstr "Oran açıklanmadı"
 
+msgctxt "outage"
+msgid "Reason"
+msgstr "Neden"
+
 msgid "Record evidence"
 msgstr "Belge kaydet"
 
@@ -1050,9 +1057,6 @@ msgstr "Tek eksenli takip"
 
 msgid "Transmission"
 msgstr "İletim"
-
-msgid "Type"
-msgstr "Tür"
 
 msgid "Türkiye time (UTC+3)"
 msgstr "Türkiye saati (UTC+3)"

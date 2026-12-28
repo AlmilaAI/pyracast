@@ -29,8 +29,8 @@ from pyracast.incidents.evidence import (
 from pyracast.incidents.models import IncidentRevision, OpenLossAnswer, PlantIncident
 from pyracast.incidents.open_losses import (
     OpenLossQuestionKind,
-    effective_latest_answer,
     evaluate_open_loss_question,
+    latest_answer,
     loss_state_key,
     open_loss_states_for_incidents,
     unchanged_loss_state_revisions,
@@ -958,12 +958,9 @@ def test_open_loss_decision_helpers_and_constant_query_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert unchanged_loss_state_revisions([]) == ()
-    assert effective_latest_answer([]) is None
+    assert latest_answer([]) is None
     today = date(2026, 12, 14)
-    assert (
-        evaluate_open_loss_question(latest_answer_on=None, latest_answer_id=None, today=today).kind
-        is OpenLossQuestionKind.STILL_SO
-    )
+    assert evaluate_open_loss_question(None, today).kind is OpenLossQuestionKind.STILL_SO
     # Pre-effects available_dc_mw figure on a stations_out snapshot is ignored in loss_state_key
     base_snapshot = {
         "effect": "stations_out",
@@ -1116,3 +1113,34 @@ def test_still_open_response_and_list_rows_stay_on_their_own_revision(
     assert rev1_states[incident.pk].kind is None
     assert rev1_states[incident.pk].next_ask_on == date(2026, 12, 21)
     assert rev1_states[incident.pk].latest_answer_id == stored_answer.pk
+
+
+def test_the_page_names_who_recorded_an_open_loss_and_its_last_confirmation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system = make_system(approved=True)
+    plant = make_plant(system)
+    User.objects.filter(pk=system.member.pk).update(first_name="Ay\u015fe", last_name="Kaya")
+    client = Client()
+    client.force_login(system.member)
+    set_clock(monkeypatch, local_dt(date(2026, 12, 13), 10, 0, ISTANBUL))
+    recorded = create_partial(system, plant, date(2026, 12, 7))
+    set_clock(monkeypatch, local_dt(date(2026, 12, 14), 10, 0, ISTANBUL))
+
+    def shown() -> tuple[str | None, str | None]:
+        row = client.get(outages_url(system, plant)).json()["results"][0]
+        return row["open_loss_recorded_by"], row["open_loss_confirmed_on"]
+
+    assert shown() == ("Ay\u015fe Kaya", None)
+    client.post(
+        still_open_url(system, plant, recorded.pk),
+        {"expected_revision": 1, "question": "still_so", "previous_answer_id": None},
+        content_type="application/json",
+    )
+    assert shown() == ("Ay\u015fe Kaya", "2026-12-14")
+    client.post(
+        f"{outages_url(system, plant)}{recorded.pk}/resolve/",
+        {"expected_revision": 1, "ends_at": midnight(date(2026, 12, 14), ISTANBUL).isoformat()},
+        content_type="application/json",
+    )
+    assert shown() == (None, None)

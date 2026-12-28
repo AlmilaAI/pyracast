@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 import type { components } from "@/lib/schema";
 import { accessibilityViolations } from "./support/accessibility";
 import { plantPath } from "./support/forecast-series";
-import { activeOutage } from "./support/plant-screens";
+import { activeOutage, effectChoice, endChoice } from "./support/plant-screens";
 import { expect, test } from "./support/test";
 import {
     accountWith,
@@ -91,7 +91,7 @@ async function setupOutages(
                     notes: createdRow.notes,
                     starts_at: createdRow.starts_at,
                     ends_at: createdRow.ends_at,
-                    expected_return_on: createdRow.expected_return_on,
+
                     created_at: createdRow.created_at,
                     updated_at: createdRow.updated_at,
                 },
@@ -114,7 +114,7 @@ test("Turkish card shows quiet DBP note after save, unfolds fields in DBP order 
         notes: "",
         starts_at: START_TIME,
         ends_at: null,
-        expected_return_on: "2027-01-07",
+
         created_at: SAVE_TIME,
         updated_at: SAVE_TIME,
         pending_request_id: null,
@@ -133,7 +133,6 @@ test("Turkish card shows quiet DBP note after save, unfolds fields in DBP order 
             planned: false,
             overlaps: false,
             rows: [lossRow(START_TIME, null, { available: 0, out: 40 })],
-            return_on: "2027-01-07",
         },
     };
 
@@ -157,11 +156,10 @@ test("Turkish card shows quiet DBP note after save, unfolds fields in DBP order 
     await page
         .getByRole("button", { name: "Kesinti bildir", exact: true })
         .click();
-    await page
-        .locator("form select[name=effect]")
-        .selectOption("plant_stopped");
-    await page.locator('form [name="stands_tomorrow"][value="yes"]').check();
+    await effectChoice(page, "plant_stopped").check();
+    await endChoice(page, "unknown").check();
     await page.locator("form select[name=kind]").selectOption("inverter");
+    await page.getByText("Başlık veya not ekle", { exact: true }).click();
     await page.locator("form input[name=title]").fill("Ana kesici açtı");
     await page.locator("form button[type=submit]").click();
 
@@ -193,9 +191,7 @@ test("Turkish card shows quiet DBP note after save, unfolds fields in DBP order 
         "Açıklama",
     ]);
     await expect(note).toContainText("05/01/2027 10:15:00");
-    await expect(note).toContainText(
-        "07/01/2027 — tahmini bitiş saatini DBP'de girin",
-    );
+    await expect(note).toContainText("Tahmini bitiş saatini DBP'de girin");
     await expect(note).not.toContainText("00:00:00");
 
     await note.getByRole("button", { name: "Alanları kopyala" }).click();
@@ -255,7 +251,6 @@ test("English aggregator and possible cards show plain wording and omit midnight
                     byDay: true,
                 }),
             ],
-            return_on: null,
         },
     };
     const possibleRow: Schemas["IncidentListOutput"] = {
@@ -276,7 +271,6 @@ test("English aggregator and possible cards show plain wording and omit midnight
             planned: false,
             overlaps: false,
             rows: [lossRow(START_TIME, null, { available: null, out: null })],
-            return_on: null,
         },
     };
 
@@ -347,7 +341,6 @@ test("a running fault is copied as unplanned with its loss row by row", async ({
                     out: 40,
                 }),
             ],
-            return_on: null,
         },
     };
     await setupOutages(page, { rows: [row] });

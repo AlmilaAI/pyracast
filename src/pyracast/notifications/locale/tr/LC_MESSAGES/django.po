@@ -120,13 +120,6 @@ msgid "%(state)s since %(day)s. Still so?"
 msgstr "%(day)s tarihinden beri %(state)s. Hâlâ böyle mi?"
 
 #, python-format
-msgid ""
-"%(state)s since %(day)s; expected return %(expected_day)s. Back to normal?"
-msgstr ""
-"%(day)s tarihinden beri %(state)s; beklenen dönüş %(expected_day)s. Normale "
-"döndü mü?"
-
-#, python-format
 msgid "%(stations)s out"
 msgstr "%(stations)s devre dışı"
 
@@ -139,27 +132,10 @@ msgstr ""
 
 #, python-format
 msgid ""
-"%(stations)s out since %(day)s, counted as out for tomorrow; expected return"
-" %(expected_day)s. Back to normal?"
-msgstr ""
-"%(stations)s %(day)s tarihinden beri devre dışı (beklenen dönüş "
-"%(expected_day)s); yarının tahmininde de devre dışı sayılıyor. Normale döndü"
-" mü?"
-
-#, python-format
-msgid ""
 "%(stations)s out since %(day)s, not counted as out for tomorrow. Still out?"
 msgstr ""
 "%(stations)s %(day)s tarihinden beri devre dışı; yarının tahmininde devrede "
 "sayılıyor. Hâlâ devre dışı mı?"
-
-#, python-format
-msgid ""
-"%(stations)s out since %(day)s, not counted as out for tomorrow; expected "
-"return %(expected_day)s. Back to normal?"
-msgstr ""
-"%(stations)s %(day)s tarihinden beri devre dışı (beklenen dönüş "
-"%(expected_day)s); yarının tahmininde devrede sayılıyor. Normale döndü mü?"
 
 #, python-format
 msgid "%(working)d/%(count)d stations, %(panels)s"
@@ -179,6 +155,11 @@ msgstr "Planlı kesinti ekle"
 
 msgid "Add your EIC code; we fetch your production from the market meter."
 msgstr "EIC kodunuzu ekleyin; üretiminizi piyasa sayacınızdan biz alırız."
+
+msgid "All panels count as in service again from today. Still out?"
+msgstr ""
+"Bütün paneller bugünden itibaren yeniden devrede sayılıyor. Hâlâ devre dışı "
+"olan var mı?"
 
 msgid "An outage of unknown effect is not included."
 msgstr "Etkisi bilinmeyen kesinti dahil değildir."
@@ -608,6 +589,19 @@ msgstr ""
 
 msgid "The plant counts as running again from tomorrow."
 msgstr "Santral yarından itibaren yeniden çalışıyor sayılıyor."
+
+#, python-format
+msgid "The plant counts as running again since %(moment)s. Still stopped?"
+msgstr ""
+"Santral %(moment)s itibarıyla yeniden çalışıyor sayılıyor. Hâlâ duruyor mu?"
+
+#, python-format
+msgid ""
+"The plant did not produce after its stated end, %(moment)s. The outage "
+"counts as going on. When will it end?"
+msgstr ""
+"Bitiş olarak girilen %(moment)s sonrasında üretim görülmedi. Kesinti sürüyor"
+" sayılıyor. Ne zaman bitecek?"
 
 #, python-format
 msgid ""
