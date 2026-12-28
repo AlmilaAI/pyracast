@@ -149,9 +149,7 @@ def test_the_console_keeps_a_silent_plants_trouble_for_review(
     assert checks[STEPS].help == calm
     meter = checks["meter_days_missing"]
     assert meter.help.startswith(f"{calm} EPİAŞ has given fewer than 12 hours")
-    assert {(item.category, item.recent, item.count) for item in (checks[STEPS], meter)} == {
-        ("review", False, 1)
-    }
+    assert {(item.category, item.count) for item in (checks[STEPS], meter)} == {("review", 1)}
 
 
 def test_operations_lists_a_customers_failed_reading_before_newer_silent_ones(

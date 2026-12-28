@@ -139,7 +139,8 @@ def test_the_workers_panel_shows_phases_and_queues(
     ]
     for phase in ("Plant preparation", "Background work", "Outage detection"):
         assert f">{text(language, phase)}</th>" in content
-    assert [check.key for check in page.context["health_summary"].checks] == ["dead_letters"]
+    assert page.context["health_summary"].checks == ()
+    assert [check.key for check in page.context["history_checks"]] == ["dead_letters"]
 
     broker(monkeypatch, reachable=False)
     page = client.get("/admin/operations/")

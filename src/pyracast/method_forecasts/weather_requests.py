@@ -58,6 +58,7 @@ class DatabaseExchangeMeter:
     clock: Callable[[], datetime]
     purpose: str = "diagnostic"
     request_points: list[tuple[float, float]] | None = None
+    lock_authority: Callable[[], bool] | None = None
 
     def admit(
         self,
@@ -70,6 +71,8 @@ class DatabaseExchangeMeter:
 
     @transaction.atomic(durable=True)
     def prepare(self, spec: ExchangeSpec, at: datetime) -> PendingExchange:
+        if self.lock_authority is not None and not self.lock_authority():
+            raise OpenMeteoError("centre_demand_changed", retryable=True)
         service = lock_service(self.access.road, self.access)
         now = self.clock()
         if self.usage == Usage.DIAGNOSTIC and live_priority(now):
@@ -101,11 +104,16 @@ class PendingExchange:
 
     def before_send(self) -> None:
         with transaction.atomic(durable=True):
+            authorized = self.meter.lock_authority is None or self.meter.lock_authority()
             receipt = lock_receipt(self.token)
             now = self.meter.clock()
             if receipt.status != AttemptStatus.RESERVED:
                 raise OpenMeteoError("reservation_expired", retryable=True)
-            result = self.meter.admit(receipt.service, self.spec, now, receipt)
+            result = (
+                self.meter.admit(receipt.service, self.spec, now, receipt)
+                if authorized
+                else "centre_demand_changed"
+            )
             if (
                 (receipt.usage_class == Usage.DIAGNOSTIC and live_priority(now))
                 or (
@@ -163,9 +171,15 @@ def centre_run_meter(
     *,
     purpose: str = "centre_run",
     points: list[tuple[float, float]] | None = None,
+    lock_authority: Callable[[], bool] | None = None,
 ) -> DatabaseExchangeMeter:
     # Low priority would yield to the morning's work, which can last through the only hours in
     # which a run is there.
     return DatabaseExchangeMeter(
-        access, Usage.ENTRY if points is not None else Usage.MORNING, timezone.now, purpose, points
+        access,
+        Usage.ENTRY if points is not None else Usage.MORNING,
+        timezone.now,
+        purpose,
+        points,
+        lock_authority,
     )

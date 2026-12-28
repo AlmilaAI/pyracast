@@ -24,8 +24,10 @@ review plants and workspaces, change settings and read records.
   issues show metadata and weather runs, never forecast or meter values); accounts, addresses, second
   factors and sessions stay excluded.
 - Times are Türkiye time; weather grid, runs and account stay in labelled UTC.
-- Overview, plant list and Operations open without provider or mail calls, counting from the
-  [health report](delivery-health-check.md): action first, then delays, waiting work and reviews.
+- Overview, plant list and Operations read [health report](delivery-health-check.md) via
+  `src/pyracast/platform_admin/health.py` without external calls: live summaries show
+  unresolved warnings; Operations separates diagnostics, outcomes and internal warnings; leases
+  and stopped scopes stay in owning lists.
 - Operations, or a plant's own page, [renews](retrospective-values.md) past days that an earlier method
   forecast (`src/pyracast/platform_admin/forecast_renewal.py`).
 - Plant lists lead with mailed plants, then those a customer can open

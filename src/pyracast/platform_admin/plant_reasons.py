@@ -48,8 +48,15 @@ def moment(at: datetime) -> str:
 def late_weather_reasons(window: Window) -> dict[int, tuple[str, ...]]:
     return {
         region_id: (
-            _("Weather data late on %(count)s mornings in the last 14 days: %(models)s")
-            % {"count": late.count, "models": ", ".join(late.members)},
+            _(
+                "Weather data late on %(count)s mornings in the last 14 days (last: %(day)s): "
+                "%(models)s"
+            )
+            % {
+                "count": late.count,
+                "day": date_format(timezone.localtime(late.last_at), "j M Y"),
+                "models": ", ".join(late.members),
+            },
         )
         for region_id, late in late_mornings(window.now).items()
     }

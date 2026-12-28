@@ -442,14 +442,17 @@ def test_repeated_late_weather_is_listed_for_review_in_turkish(
     client, admin = verified_admin()
     answering_broker(monkeypatch)
     overview = client.get("/admin/").content.decode()
-    assert "Outcomes need review" in overview
-    assert "Morning weather data late" in overview
+    assert "Healthy" in overview
+    assert "Morning weather data late" not in overview
     assert "Scheduled in the last 7 days" not in overview
     assert "For review" not in overview
 
     UserLanguagePreference.objects.create(user=admin, language="tr")
     page = client.get("/admin/plants/", {"issue": "morning_weather_late"})
-    assert "Son 14 günde 3 sabah hava verisi geç geldi: icon_global" in page.content.decode()
+    assert (
+        "Son 14 günde 3 sabah hava verisi geç geldi (son: 3 Ara 2026): icon_global"
+        in page.content.decode()
+    )
 
 
 def test_late_weather_review_names_only_late_models(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -471,8 +474,8 @@ def test_late_weather_review_names_only_late_models(monkeypatch: pytest.MonkeyPa
     page = client.get("/admin/plants/", {"issue": "morning_weather_late"})
 
     assert (
-        "Weather data late on 3 mornings in the last 14 days: icon_global, gfs_global"
-        in page.content.decode()
+        "Weather data late on 3 mornings in the last 14 days (last: 3 Dec 2026): "
+        "icon_global, gfs_global" in page.content.decode()
     )
     assert "ecmwf_ifs025" not in page.content.decode()
 
@@ -656,10 +659,11 @@ def test_unreadable_review_lists_each_model_and_keeps_a_bounded_query_count(
     assert text.index(icon) < text.index(gfs)
     assert "Why listed" in text
     overview = client.get("/admin/").content.decode()
-    assert "Weather data unreadable" in overview
-    assert "The weather service sent data that could not be read." in overview
-    assert "Review affected plants" in overview
+    assert "Weather data unreadable" not in overview
     assert "Scheduled in the last 7 days" not in overview
+    operations = client.get("/admin/operations/").content.decode()
+    assert "Weather data unreadable" in operations
+    assert "Review affected plants" in operations
 
     for _ in range(2):
         other = sibling_plant(system)
@@ -676,22 +680,28 @@ def test_unreadable_review_lists_each_model_and_keeps_a_bounded_query_count(
 
 
 @pytest.mark.parametrize(
-    ("language", "missing", "late", "tag"),
+    ("language", "missing", "review_label", "tag"),
     [
-        ("en", "Missing forecasts", "Morning weather data late", "For review"),
-        ("tr", "Eksik tahminler", "Sabah hava verisi geç geliyor", "İnceleme için"),
+        ("en", "Missing forecasts", "Weather collection at point limit", "For review"),
+        (
+            "tr",
+            "Eksik tahminler",
+            "Hava verisi toplama nokta s\u0131n\u0131r\u0131nda",
+            "İnceleme için",
+        ),
     ],
 )
 def test_an_attention_card_tags_only_its_review_heading(
-    monkeypatch: pytest.MonkeyPatch, language: str, missing: str, late: str, tag: str
+    monkeypatch: pytest.MonkeyPatch, language: str, missing: str, review_label: str, tag: str
 ) -> None:
+    from tests.support.weather_loads import weather_feed
+
     system, plant = neutral_plant(monkeypatch)
     facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=4))
     issue_yesterday(facts)
     healthy_at(system, DUE)
     monkeypatch.setattr(timezone, "now", lambda: DUE)
-    for days in range(3):
-        late_check(plant, REFERENCE - timedelta(days=days), 15)
+    weather_feed(plant, "active", entry_limit_reached=True)
     client, admin = verified_admin()
     UserLanguagePreference.objects.create(user=admin, language=language)
     answering_broker(monkeypatch)
@@ -700,7 +710,7 @@ def test_an_attention_card_tags_only_its_review_heading(
 
     action, review = re.findall(r'<div class="health-check-heading">(.*?)</div>', overview, re.S)
     assert missing in action
-    assert late in review
+    assert review_label in review
     assert tag not in action
     assert tag in review
     assert overview.count(tag) == 1
