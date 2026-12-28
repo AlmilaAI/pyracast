@@ -1104,17 +1104,21 @@ def test_the_night_after_a_reconnect_rereads_the_week_and_repairs_only_what_the_
 
     assert spent.requirement
     assert hole.requirement
-    from tests.support.job_states import fail_meter_requirements
+    from tests.support.job_states import background_meter_competing, fail_meter_requirements
 
-    fail_meter_requirements(
+    target_reqs = list(
         MeterRequirement.objects.filter(
             pk__in=[spent.requirement.pk, hole.requirement.pk], status="pending"
-        ),
+        )
+    )
+    bg_competing, bg_next = background_meter_competing(NOW, after=target_reqs)
+    fail_meter_requirements(
+        target_reqs,
         now=NOW,
         mode="sent_failure",
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_competing,
+        expect_next=bg_next,
     )
     MeterPeriod.objects.filter(pk=spent.requirement.period_id).update(
         repair_exhausted_at=NOW, repair_nights_used=3
@@ -1315,15 +1319,19 @@ def test_a_replaced_settlement_id_collects_the_whole_range_and_repairs_again(
     assert queued.filter(source_kind=SETTLEMENT).count() == len(months)
     queued.update(status=EpiasJobStatus.FAILED)
     from pyracast.metering.models import MeterRequirement
-    from tests.support.job_states import fail_meter_requirements
+    from tests.support.job_states import background_meter_competing, fail_meter_requirements
 
+    queued_reqs = list(
+        MeterRequirement.objects.filter(epiascollectionjob__in=queued, status="pending")
+    )
+    bg_competing, bg_next = background_meter_competing(NOW + 3 * HOUR, after=queued_reqs)
     fail_meter_requirements(
-        MeterRequirement.objects.filter(epiascollectionjob__in=queued, status="pending"),
+        queued_reqs,
         now=NOW + 3 * HOUR,
         mode="sent_failure",
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_competing,
+        expect_next=bg_next,
     )
     monkeypatch.setattr(timezone, "now", lambda: NEXT_NIGHT)
     repairs = EpiasCollectionJob.objects.filter(pk__in=repair_jobs(replaced, NEXT_NIGHT))

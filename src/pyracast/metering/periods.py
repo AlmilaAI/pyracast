@@ -57,7 +57,11 @@ INVALID_ANSWERS = (
     "unsafe_epias_response",
     "epias_response_identity_mismatch",
 )
-INTERRUPTIONS = ("market_request_cancelled", "epias_deadline_exceeded")
+INTERRUPTIONS = (
+    "market_request_cancelled",
+    "market_account_unavailable",
+    "epias_deadline_exceeded",
+)
 RECEIPT_CODES = frozenset(
     {
         *RESPONSE_CHANGED_CODES,

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
-from django.db.models import Case, Exists, F, Q, QuerySet, Value, When
+from django.db.models import Case, Exists, F, Max, Min, Q, QuerySet, Value, When
 from django.db.models.functions import JSONObject, TruncDate
 
 from pyracast.accounts.fairness import advance_turn, band, rotation
@@ -15,12 +15,15 @@ from pyracast.metering import period_store
 from pyracast.metering.collection_models import Coverage
 from pyracast.metering.directory_models import DirectoryRefresh, DirectoryRefreshStatus
 from pyracast.metering.market_calendar import (
+    BALANCING_OPENED,
     HORIZON_DAYS,
+    MARKET_OPENED,
     PLAN_DEADLINE,
     PRICE_HOURS,
     newest_balancing_day,
     newest_priced_day,
     prior_day,
+    recent_balancing_start,
 )
 from pyracast.metering.meter_periods import settlement_connections
 from pyracast.metering.models import (
@@ -31,11 +34,13 @@ from pyracast.metering.models import (
     MarketAccount,
     MarketPrice,
     MarketPriceFeed,
+    MeterCollection,
     MeterRequirement,
     MeterSubscription,
     OfficialRequest,
     OfficialScheduleDiscoveryError,
     OfficialScheduleJob,
+    OfficialScheduleSnapshot,
     OfficialSubscription,
     PriceSeries,
     ScheduleDiscoveryJob,
@@ -45,7 +50,7 @@ from pyracast.plants.models import active_plant
 from pyracast.plants.morning_work import method_work_due
 from pyracast.regions.customer_order import CustomerRank, plant_rank, rank_by
 from pyracast.regions.models import Region, approved_at_current_revision
-from pyracast.update_clock import update_windows
+from pyracast.update_clock import in_morning_protection, update_windows
 
 FIRST_PLAN_TIME = time(0, 5)
 METER = "acquire_meter_period"
@@ -72,6 +77,7 @@ class Candidate:
     turn: tuple[int, ...] = ()
     # A shared publication is collected by the plans that need it, so it never goes before one.
     rank: int = CustomerRank.SILENT
+    served_at: datetime | None = None
 
 
 PATHS = {
@@ -152,18 +158,21 @@ def mark_market_served(kind: str, pk: int, tier: int, now: datetime) -> None:
     )
 
 
-def history_paused(now: datetime) -> bool:
+def scheduled_paused(now: datetime) -> bool:
     return MarketAccount.objects.filter(pk=1, history_paused_until__gt=now).exists()
 
 
-def history_allowed(now: datetime, extra_live_due: ExtraLiveDue | None = None) -> bool:
+def history_window_open(now: datetime, extra_live_due: ExtraLiveDue | None = None) -> bool:
     duration = ACTORS[METER].longest_run
     return (
         not update_windows(now, duration)
         and not method_work_due(now, now + duration)
         and (extra_live_due is None or not extra_live_due(now, now + duration))
-        and not history_paused(now)
     )
+
+
+def history_allowed(now: datetime, extra_live_due: ExtraLiveDue | None = None) -> bool:
+    return history_window_open(now, extra_live_due) and not scheduled_paused(now)
 
 
 def meters_of(regions: QuerySet[Region]) -> QuerySet[Any, Any]:
@@ -197,14 +206,48 @@ def meter_priority(job: MeterRequirement) -> int:
     return 0 if checks_yesterday(job) else 1
 
 
-def _first_meter(jobs: QuerySet[MeterRequirement], priority: int, field: str) -> Candidate | None:
+def _first_foreground_meter(jobs: QuerySet[MeterRequirement]) -> Candidate | None:
     row = (
-        jobs.annotate(rank=meter_feed_rank("period__collection"))
-        .order_by("rank", field, "available_at", "pk")
-        .values_list("pk", field, "rank")
+        jobs.annotate(
+            is_daily=Case(When(daily_meter(), then=0), default=1),
+            rank=meter_feed_rank("period__collection"),
+        )
+        .order_by(
+            "is_daily",
+            "rank",
+            Case(When(is_daily=0, then="retry_until")),
+            F("period__period_start").desc(),
+            "available_at",
+            "pk",
+        )
+        .values_list("pk", "is_daily", "retry_until", "available_at", "rank")
         .first()
     )
-    return Candidate(METER, row[0], priority, row[1], rank=row[2]) if row else None
+    if row is None:
+        return None
+    pk, is_daily, retry_until, available_at, rank = row
+    if is_daily == 0 and retry_until is not None:
+        return Candidate(METER, pk, 0, retry_until, rank=rank)
+    return Candidate(METER, pk, 1, available_at, rank=rank)
+
+
+def _first_history_meter(jobs: QuerySet[MeterRequirement], now: datetime) -> Candidate | None:
+    if not jobs.exists():
+        return None
+    row = (
+        jobs.annotate(rank=meter_feed_rank("period__collection"))
+        .order_by(
+            Case(When(covered_by_settlement(now), then=1), default=0),
+            "rank",
+            F("period__collection__last_served_at").asc(nulls_first=True),
+            "period__collection_id",
+            "available_at",
+            "pk",
+        )
+        .values_list("pk", "available_at", "rank")
+        .first()
+    )
+    return Candidate(METER, row[0], 5, row[1], rank=row[2]) if row else None
 
 
 def due(now: datetime, *, reserved_id: int | None = None) -> Q:
@@ -302,31 +345,96 @@ def price_hours_open(now: datetime) -> bool:
 
 
 def due_price_feeds(now: datetime) -> QuerySet[MarketPriceFeed]:
-    if not price_hours_open(now):
+    if in_morning_protection(now, ACTORS[PRICE].lease):
         return MarketPriceFeed.objects.none()
     return watched_price_feeds().filter(available_at__lte=now)
 
 
-def _price_candidate(feed: MarketPriceFeed, now: datetime) -> Candidate:
+def published_price_day(series: str, now: datetime) -> date:
+    if series == PriceSeries.SYSTEM_MARGINAL:
+        return newest_balancing_day(now)
+    if price_hours_open(now):
+        return newest_priced_day(now)
+    return now.astimezone(TIMEZONE).date()
+
+
+def first_price_day(series: str, newest: date) -> date:
+    yesterday = prior_day(newest, 1)
+    if series == PriceSeries.SYSTEM_MARGINAL:
+        plan_start = OfficialScheduleSnapshot.objects.filter(
+            mapping__plant_id__in=connected_plants().values("plant_id"),
+            mapping__revoked_at__isnull=True,
+        ).aggregate(day=Min("target_date"))["day"]
+        return max(min(plan_start or newest, yesterday), BALANCING_OPENED)
+    production_start = connected_plants().aggregate(
+        day=Min("plant__current_configuration__production_start")
+    )["day"]
+    return max(min(production_start or newest, yesterday), MARKET_OPENED)
+
+
+def _missing_earlier_day_ahead(newest: date) -> bool:
+    first = first_price_day(PriceSeries.DAY_AHEAD, newest)
+    expected = (newest - first).days + 1
+    start, stop = kgup_day_bounds(first)[0], kgup_day_bounds(newest)[1]
+    held = (
+        MarketPrice.objects.filter(
+            series=PriceSeries.DAY_AHEAD,
+            publication=1,
+            starts_at__gte=start,
+            starts_at__lt=stop,
+        )
+        .annotate(day=TruncDate("starts_at", tzinfo=TIMEZONE))
+        .values("day")
+        .distinct()
+        .count()
+    )
+    return held < expected
+
+
+def _price_candidate(feed: MarketPriceFeed, now: datetime) -> Candidate | None:
     if feed.series == PriceSeries.SYSTEM_MARGINAL:
-        newest = kgup_day_bounds(newest_balancing_day(now))[0]
-        if MarketPrice.objects.filter(series=feed.series, starts_at=newest).exists():
-            return Candidate(PRICE, feed.pk, 6, feed.available_at)
-        # Daily SMF sits at the lowest rank that still precedes background readings.
-        return Candidate(PRICE, feed.pk, HISTORY, feed.available_at)
-    newest = kgup_day_bounds(newest_priced_day(now))[0]
-    if MarketPrice.objects.filter(series=feed.series, starts_at=newest).exists():
-        return Candidate(PRICE, feed.pk, 6, feed.available_at)
-    local = now.astimezone(TIMEZONE)
-    until = PLAN_DEADLINE if local.time() < PLAN_DEADLINE else PRICE_HOURS[1]
-    return Candidate(PRICE, feed.pk, 0, datetime.combine(local.date(), until, TIMEZONE))
+        newest = newest_balancing_day(now)
+        recent_first = max(first_price_day(feed.series, newest), recent_balancing_start(now))
+        expected = (newest - recent_first).days + 1
+        day_starts = [
+            kgup_day_bounds(recent_first + timedelta(days=offset))[0] for offset in range(expected)
+        ]
+        held = MarketPrice.objects.filter(
+            series=feed.series, publication=1, starts_at__in=day_starts
+        ).count()
+        if held < expected:
+            return Candidate(PRICE, feed.pk, HISTORY, feed.available_at, served_at=feed.answered_at)
+        return Candidate(PRICE, feed.pk, 5, feed.available_at, served_at=feed.answered_at)
+    newest = published_price_day(feed.series, now)
+    if not MarketPrice.objects.filter(
+        series=feed.series, publication=1, starts_at=kgup_day_bounds(newest)[0]
+    ).exists():
+        local = now.astimezone(TIMEZONE)
+        if local.time() < PLAN_DEADLINE:
+            due_at = datetime.combine(local.date(), PLAN_DEADLINE, TIMEZONE)
+        elif local.time() < PRICE_HOURS[1]:
+            due_at = datetime.combine(local.date(), PRICE_HOURS[1], TIMEZONE)
+        else:
+            due_at = datetime.combine(local.date() + timedelta(days=1), PLAN_DEADLINE, TIMEZONE)
+        return Candidate(PRICE, feed.pk, 0, due_at)
+    if not price_hours_open(now) and not _missing_earlier_day_ahead(newest):
+        return None
+    return Candidate(PRICE, feed.pk, 5, feed.available_at, served_at=feed.answered_at)
 
 
 def _first_price(now: datetime, skipped: list[int]) -> Candidate | None:
     feeds = due_price_feeds(now).exclude(pk__in=skipped).order_by("available_at", "pk")
+    candidates = [
+        candidate for feed in feeds if (candidate := _price_candidate(feed, now)) is not None
+    ]
     return min(
-        (_price_candidate(feed, now) for feed in feeds),
-        key=lambda candidate: (candidate.priority, candidate.due_at),
+        candidates,
+        key=lambda candidate: (
+            candidate.priority,
+            candidate.served_at is not None,
+            candidate.served_at or candidate.due_at,
+            candidate.due_at,
+        ),
         default=None,
     )
 
@@ -434,7 +542,7 @@ def _meter_candidate(work_id: int, now: datetime) -> Candidate:
     return Candidate(METER, work_id, priority, due_at, rank=meter.rank)
 
 
-def candidate_for(kind: str, work_id: int, now: datetime) -> Candidate:
+def candidate_for(kind: str, work_id: int, now: datetime) -> Candidate | None:
     if kind == PUBLICATION:
         return _publication_candidate(work_id, now)
     if kind == PLAN:
@@ -442,6 +550,8 @@ def candidate_for(kind: str, work_id: int, now: datetime) -> Candidate:
     if kind == METER:
         return _meter_candidate(work_id, now)
     if kind == PRICE:
+        if in_morning_protection(now, ACTORS[PRICE].lease):
+            return None
         return _price_candidate(MarketPriceFeed.objects.get(pk=work_id), now)
     if kind == DISCOVERY:
         priority, internal = ScheduleDiscoveryJob.objects.filter(pk=work_id).annotate(
@@ -536,6 +646,25 @@ def past_plan_turn(
     return turn
 
 
+def _next_history_work(
+    meters: QuerySet[MeterRequirement],
+    price: Candidate | None,
+    now: datetime,
+) -> Candidate | None:
+    reading = _first_history_meter(meters.filter(background=True), now)
+    if reading is None:
+        return price
+    if price is None:
+        return reading
+    meter_last_served = MeterCollection.objects.aggregate(last=Max("last_served_at"))["last"]
+    price_last_served = MarketPriceFeed.objects.aggregate(last=Max("answered_at"))["last"]
+    if meter_last_served is None or (
+        price_last_served is not None and meter_last_served <= price_last_served
+    ):
+        return reading
+    return price
+
+
 def _leading_band(
     now: datetime,
     plans: QuerySet[OfficialScheduleJob],
@@ -547,22 +676,23 @@ def _leading_band(
     allowed: bool,
     skipped: dict[str, list[int]],
 ) -> Candidate | None:
+    foreground_meter = (
+        None if internal else _first_foreground_meter(meters.filter(background=False))
+    )
     urgent = [
         job
         for job in (
             _candidate(plans.filter(retry_until__gt=now), PLAN, 0, internal, now),
             None if internal else _daily_publication(public, now),
-            None if internal else _first_meter(meters.filter(daily_meter()), 0, "retry_until"),
+            foreground_meter if foreground_meter and foreground_meter.priority == 0 else None,
             price if price and price.priority == 0 else None,
         )
         if job
     ]
     if urgent:
         return min(urgent, key=lambda job: urgent_rank(job, now))
-    if not internal and (
-        nightly := _first_meter(meters.filter(background=False), 1, "available_at")
-    ):
-        return nightly
+    if foreground_meter:
+        return foreground_meter
     discovery = _candidate(discoveries, DISCOVERY, DISCOVERY_PRIORITY, internal, now)
     if discovery and discovery.priority == DISCOVERY_PRIORITY:
         return discovery
@@ -593,22 +723,21 @@ def _leading_band(
         return history
     if allowed and not internal and (request := public.order_by("available_at", "pk").first()):
         return Candidate(PUBLICATION, request.pk, 4, request.available_at)
-    if allowed and not internal:
-        if reading := _first_meter(meters, 5, "available_at"):
-            return reading
-        if price and not due_requirements(now).filter(background=True).exists():
-            return price
-    return discovery
+    if discovery:
+        return discovery
+    if allowed and not internal and (work := _next_history_work(meters, price, now)):
+        return work
+    return None
 
 
-def leading(
+def leading_unpaused(
     now: datetime,
     *,
-    background_meter_id: int | None = None,
     reserved: tuple[str, int] | None = None,
     extra_live_due: ExtraLiveDue | None = None,
     skipped: dict[str, list[int]] | None = None,
 ) -> Candidate | None:
+    """Same as `leading` for callers that already verified `history_paused_until` on the account."""
     skipped = skipped or {}
 
     def eligible(kind: str) -> Q:
@@ -617,11 +746,7 @@ def leading(
     plans = OfficialScheduleJob.objects.filter(eligible(PLAN), delivery_days_open(now)).exclude(
         pk__in=skipped.get(PLAN, [])
     )
-    meters = (
-        due_requirements(now)
-        .filter(Q(background=False) | Q(pk=background_meter_id))
-        .exclude(pk__in=skipped.get(METER, []))
-    )
+    meters = due_requirements(now).exclude(pk__in=skipped.get(METER, []))
     public = OfficialRequest.objects.filter(eligible(PUBLICATION), status="pending").exclude(
         pk__in=skipped.get(PUBLICATION, [])
     )
@@ -629,7 +754,7 @@ def leading(
         pk__in=skipped.get(DISCOVERY, [])
     )
     price = _first_price(now, skipped.get(PRICE, []))
-    allowed = history_allowed(now, extra_live_due=extra_live_due)
+    allowed = history_window_open(now, extra_live_due=extra_live_due)
     if not allowed:
         discoveries = discoveries.exclude(last_error=OfficialScheduleDiscoveryError.UNMATCHED)
     ordinary = _leading_band(
@@ -638,3 +763,15 @@ def leading(
     if ordinary or not allowed:
         return ordinary
     return _leading_band(now, plans, meters, public, discoveries, None, True, allowed, skipped)
+
+
+def leading(
+    now: datetime,
+    *,
+    reserved: tuple[str, int] | None = None,
+    extra_live_due: ExtraLiveDue | None = None,
+    skipped: dict[str, list[int]] | None = None,
+) -> Candidate | None:
+    if scheduled_paused(now):
+        return None
+    return leading_unpaused(now, reserved=reserved, extra_live_due=extra_live_due, skipped=skipped)

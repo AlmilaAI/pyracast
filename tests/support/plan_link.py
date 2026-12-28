@@ -22,11 +22,12 @@ from pyracast.epias import AUTH_URL, EpiasClient
 from pyracast.metering import client as market_client
 from pyracast.metering.code_state import FoundProposal, plant_code_state, workspace_code_state
 from pyracast.metering.market_admission import reserve
-from pyracast.metering.market_priority import due_directory_refreshes
+from pyracast.metering.market_priority import METER, due_directory_refreshes
 from pyracast.metering.models import (
     EpiasConnection,
     LookupOutcome,
     MarketAccount,
+    MeterRequirement,
     OfficialScheduleMapping,
     PlantCodeProposal,
 )
@@ -271,6 +272,11 @@ class PlanLinkWorld:
             if work is None:
                 return delivered
             delivered.append(work[0])
+            if (
+                work[0] == METER
+                and MeterRequirement.objects.filter(pk=work[1], background=True).exists()
+            ):
+                return delivered
         raise AssertionError(f"Market work kept arriving: {delivered}")
 
     def verify_directory(self) -> None:

@@ -1,11 +1,11 @@
 import logging
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from uuid import UUID, uuid4
 
 from django.db import transaction
-from django.db.models import Exists, Max, Min, OuterRef, Q
+from django.db.models import Exists, Max, OuterRef, Q
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
@@ -44,16 +44,15 @@ from pyracast.metering.market_priority import (
     ExtraLiveDue,
     connected_plants,
     due_price_feeds,
+    first_price_day,
     price_hours_open,
+    published_price_day,
 )
-from pyracast.metering.official_schedule_models import OfficialScheduleSnapshot
 
 DAY = timedelta(days=1)
 RETRY = timedelta(minutes=5)
 SLOW_RETRY = timedelta(hours=1)
 HISTORY_CHUNK_DAYS = 31
-MARKET_OPENED = date(2011, 12, 1)
-BALANCING_OPENED = date(2010, 1, 1)
 logger = logging.getLogger(__name__)
 
 
@@ -137,22 +136,32 @@ def _not_read_since_settlement(month: date) -> Q:
 
 
 def watch_market_prices(now: datetime) -> None:
-    if not price_hours_open(now):
+    present = (
+        connected_plants()
+        .annotate(
+            day_ahead=Exists(MarketPriceFeed.objects.filter(series=PriceSeries.DAY_AHEAD)),
+            balancing=Exists(MarketPriceFeed.objects.filter(series=PriceSeries.SYSTEM_MARGINAL)),
+        )
+        .values_list("day_ahead", "balancing")
+        .first()
+    )
+    if present is None:
         return
-    for series in PriceSeries:
-        watched = MarketPriceFeed.objects.filter(series=series)
-        if connected_plants().filter(~Exists(watched)).exists():
-            MarketPriceFeed.objects.bulk_create(
-                [
-                    MarketPriceFeed(
-                        series=series,
-                        available_at=now,
-                        created_at=now,
-                        settled_month=_settled_before_first_read(series, now),
-                    )
-                ],
-                ignore_conflicts=True,
+    missing = [series for series, exists in zip(PriceSeries, present, strict=True) if not exists]
+    if not missing:
+        return
+    MarketPriceFeed.objects.bulk_create(
+        [
+            MarketPriceFeed(
+                series=series,
+                available_at=now,
+                created_at=now,
+                settled_month=_settled_before_first_read(series, now),
             )
+            for series in missing
+        ],
+        ignore_conflicts=True,
+    )
 
 
 def _settled_before_first_read(series: PriceSeries, now: datetime) -> date | None:
@@ -188,29 +197,10 @@ def _days_back(newest: date, first: date) -> Iterator[date]:
     return (newest - offset * DAY for offset in range((newest - first).days + 1))
 
 
-def _newest_day(series: str, now: datetime) -> date:
-    if series == PriceSeries.SYSTEM_MARGINAL:
-        return newest_balancing_day(now)
-    return newest_priced_day(now)
-
-
 def _next_publication(series: str, now: datetime) -> datetime:
     if series == PriceSeries.SYSTEM_MARGINAL:
         return datetime.combine(newest_balancing_day(now) + 2 * DAY, PRICE_HOURS[0], TIMEZONE)
     return datetime.combine(newest_priced_day(now), PRICES_FINAL, TIMEZONE)
-
-
-def _first_day(series: str, newest: date) -> date:
-    if series == PriceSeries.SYSTEM_MARGINAL:
-        plan_start = OfficialScheduleSnapshot.objects.filter(
-            mapping__plant_id__in=connected_plants().values("plant_id"),
-            mapping__revoked_at__isnull=True,
-        ).aggregate(day=Min("target_date"))["day"]
-        return max(min(plan_start or newest, newest - DAY), BALANCING_OPENED)
-    production_start = connected_plants().aggregate(
-        day=Min("plant__current_configuration__production_start")
-    )["day"]
-    return max(min(production_start or newest, newest - DAY), MARKET_OPENED)
 
 
 def _month_to_settle(feed: MarketPriceFeed, now: datetime) -> date | None:
@@ -236,8 +226,8 @@ def _held_days(series: str, first: date, last: date) -> set[date]:
 
 
 def _wanted_days(feed: MarketPriceFeed, now: datetime) -> Wanted | None:
-    newest = _newest_day(feed.series, now)
-    first = _first_day(feed.series, newest)
+    newest = published_price_day(feed.series, now)
+    first = first_price_day(feed.series, newest)
     stored = _held_days(feed.series, first, newest)
     recent = next((day for day in _days_back(newest, newest - DAY) if day not in stored), None)
     if recent is not None:
@@ -259,10 +249,20 @@ def _wanted_days(feed: MarketPriceFeed, now: datetime) -> Wanted | None:
 def _next_check(
     claim: Claim, feed: MarketPriceFeed, now: datetime, error: Exception | None
 ) -> datetime:
-    newest = _newest_day(feed.series, now)
+    newest = published_price_day(feed.series, now)
     wanted = _wanted_days(feed, now)
     next_final = _next_publication(feed.series, now)
     if wanted is None:
+        if (
+            feed.series == PriceSeries.DAY_AHEAD
+            and not price_hours_open(now)
+            and not MarketPrice.objects.filter(
+                series=feed.series,
+                publication=1,
+                starts_at=kgup_day_bounds(newest_priced_day(now))[0],
+            ).exists()
+        ):
+            return datetime.combine(newest_priced_day(now), time(0), TIMEZONE)
         return next_final
     if error is None and wanted.last != claim.last:
         return now
@@ -293,8 +293,14 @@ def _claim(
         feed = due_price_feeds(now).select_for_update(of=("self",)).filter(pk=feed_id).first()
         if feed is None:
             return None
-        newest = _newest_day(feed.series, now)
-        wanted = _wanted_days(feed, now) or Wanted(newest - DAY, newest)
+        newest = published_price_day(feed.series, now)
+        wanted = _wanted_days(feed, now)
+        if wanted is None:
+            if not price_hours_open(now) or feed.series == PriceSeries.SYSTEM_MARGINAL:
+                feed.available_at = _next_publication(feed.series, now)
+                feed.save(update_fields=("available_at",))
+                return None
+            wanted = Wanted(newest - DAY, newest)
         token = uuid4()
         market_admission.grant(PRICE, feed_id, token, now + ACTORS[PRICE].lease)
         return Claim(

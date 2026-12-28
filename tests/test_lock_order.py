@@ -1198,7 +1198,7 @@ def test_public_settlement_releases_market_locks_before_writing_a_private_projec
     from pyracast.metering.subscriptions import reconcile_collection_projections
 
     clock = Clock(NOW)
-    claim = acquisition.claim_requirement(req.pk, clock, admit=lambda *_: True)
+    claim = acquisition.claim_requirement(req.pk, clock)
     assert claim
     acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
     stored = store_answer(
@@ -1277,7 +1277,7 @@ def test_a_delivery_lost_right_after_its_answer_does_not_wait_for_the_sweep_turn
     requirement = MeterRequirement.objects.select_related("period").get(pk=job.requirement_id)
     job.delete()
     clock = Clock(NOW)
-    claim = acquisition.claim_requirement(requirement.pk, clock, admit=lambda *_: True)
+    claim = acquisition.claim_requirement(requirement.pk, clock)
     assert claim
     acquisition._arm(claim, clock, EpiasCall.REALTIME_GENERATION)
     stored = store_answer(
@@ -1603,7 +1603,7 @@ def test_reserved_meter_claim_racing_collection_stop_holds_no_probe_lock(
         monkeypatch,
         market_admission,
         "_probe_unlocked",
-        lambda: claim_requirement(reserved.pk, Clock(NOW), admit=lambda *_: True),
+        lambda: claim_requirement(reserved.pk, Clock(NOW)),
         lambda: set_collection_active(
             operator.pk,
             feed.pk,
@@ -1876,7 +1876,7 @@ def test_reserved_meter_claim_racing_disconnect_keeps_locks_separate(
     with _assert_account_locks_separate(
         {"plants_plant", "regions_region", "metering_officialschedulejob"}
     ) as seen:
-        assert claim_requirement(req.pk, Clock(NOW), admit=lambda *_: True) is None
+        assert claim_requirement(req.pk, Clock(NOW)) is None
     assert {"metering_marketaccount", "metering_officialschedulejob"} <= seen
 
     version = plant_code_state(plant).version

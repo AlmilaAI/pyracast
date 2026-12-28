@@ -417,6 +417,7 @@ class RequestGuard:
     on_send: Callable[[SendEvent], None] | None
     on_refusal: Callable[[EpiasError], None] | None = None
     on_nearly_spent: Callable[[CallAllowance], None] | None = None
+    on_allowance: Callable[[CallAllowance | None], None] | None = None
 
 
 _request_guard: ContextVar[RequestGuard | None] = ContextVar("epias_request_guard", default=None)
@@ -428,8 +429,11 @@ def guard_requests(
     on_send: Callable[[SendEvent], None] | None = None,
     on_refusal: Callable[[EpiasError], None] | None = None,
     on_nearly_spent: Callable[[CallAllowance], None] | None = None,
+    on_allowance: Callable[[CallAllowance | None], None] | None = None,
 ) -> Iterator[None]:
-    with _request_guard.set(RequestGuard(check, on_send, on_refusal, on_nearly_spent)):
+    with _request_guard.set(
+        RequestGuard(check, on_send, on_refusal, on_nearly_spent, on_allowance)
+    ):
         yield
 
 
@@ -452,9 +456,11 @@ def _named_wait(response: httpx.Response) -> int | None:
     return allowance.resets_in_seconds if allowance else None
 
 
-def _report_allowance(response: httpx.Response) -> None:
+def _report_allowance(call: EpiasCall | None, response: httpx.Response) -> None:
     guard = _request_guard.get()
     allowance = stated_allowance(response.headers)
+    if guard and guard.on_allowance and call != EpiasCall.SIGN_IN:
+        guard.on_allowance(allowance)
     if guard and guard.on_nearly_spent and allowance and allowance.nearly_spent:
         guard.on_nearly_spent(allowance)
 
@@ -929,7 +935,7 @@ class EpiasClient:
                 self._log_allowance(call, response, refused=response.status_code != expected_status)
                 if response.status_code != expected_status:
                     self._refuse(url, response, call)
-                _report_allowance(response)
+                _report_allowance(call, response)
                 return read_bounded(response, started, limit=MAX_RESPONSE_BYTES)
         except UnboundedResponseError as error:
             raise EpiasError(

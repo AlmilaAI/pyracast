@@ -68,6 +68,7 @@ from pyracast.metering.market_priority import (
     history_allowed,
     leading,
     provider_pause_ended,
+    scheduled_paused,
 )
 from pyracast.metering.models import (
     EpiasCollectionJob,
@@ -118,13 +119,12 @@ _EXCLUDED_REPAIR_OUTCOMES = (Outcome.RATE_LIMITED, Outcome.MISSING, Outcome.REJE
 def _eligible_market_work(
     now: datetime,
     *,
-    background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> set[MarketWork]:
+    if scheduled_paused(now):
+        return set()
     allowed = history_allowed(now, extra_live_due=extra_live_due)
-    meter_filter = Q(background=False) | (
-        Q(pk=background_meter_id) if background_meter_id is not None and allowed else Q(pk__in=())
-    )
+    meter_filter = Q() if allowed else Q(background=False)
     eligible: set[MarketWork] = {
         (METER, pk)
         for pk in due_requirements(now).filter(meter_filter).values_list("pk", flat=True)
@@ -161,7 +161,6 @@ def _eligible_market_work(
 def _next_market_dispatch(
     now: datetime,
     *,
-    background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> MarketWork | None:
     account = (
@@ -173,15 +172,9 @@ def _next_market_dispatch(
         return None
     winner = leading(
         now,
-        background_meter_id=background_meter_id,
         extra_live_due=extra_live_due,
     )
     if winner is None:
-        return None
-    if background_meter_id is not None and (winner.kind, winner.work_id) != (
-        METER,
-        background_meter_id,
-    ):
         return None
     return (winner.kind, winner.work_id)
 
@@ -193,16 +186,12 @@ def _prove_market_state(
     now: datetime,
     competing: Collection[MarketWork],
     expect_next: MarketWork | None,
-    background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> None:
     state_name = str(state)
-    eligible = _eligible_market_work(
-        now,
-        background_meter_id=background_meter_id,
-        extra_live_due=extra_live_due,
-    )
+    eligible = _eligible_market_work(now, extra_live_due=extra_live_due)
     requested = set(competing)
+    actual = _next_market_dispatch(now, extra_live_due=extra_live_due)
     if not requested:
         if eligible:
             raise AssertionError(
@@ -214,16 +203,40 @@ def _prove_market_state(
             f"{label} reached {state_name!r}, but requested competing work "
             f"{sorted(requested - eligible)!r} is not eligible at {now.isoformat()}"
         )
-    actual = _next_market_dispatch(
-        now,
-        background_meter_id=background_meter_id,
-        extra_live_due=extra_live_due,
-    )
     if actual != expect_next:
         raise AssertionError(
             f"{label} reached {state_name!r}, expected next dispatch {expect_next!r} "
             f"at {now.isoformat()}, got {actual!r}"
         )
+
+
+def background_meter_competing(
+    now: datetime,
+    *,
+    after: Iterable[MeterRequirement] = (),
+) -> tuple[list[MarketWork], MarketWork | None]:
+    items_after = list(after)
+    exclude = [req.pk for req in items_after]
+    served_feeds = {req.period.collection_id for req in items_after if req.background}
+    rows = list(
+        due_requirements(now)
+        .filter(background=True)
+        .exclude(pk__in=exclude)
+        .values_list(
+            "pk", "period__collection_id", "period__collection__last_served_at", "available_at"
+        )
+    )
+
+    def sort_key(
+        row: tuple[int, int, datetime | None, datetime],
+    ) -> tuple[bool, datetime, int, datetime, int]:
+        pk, feed_id, last_served, available_at = row
+        effective = now if feed_id in served_feeds else last_served
+        return (effective is not None, effective or available_at, feed_id, available_at, pk)
+
+    rows.sort(key=sort_key)
+    competing = [(METER, pk) for pk, _, _, _ in rows]
+    return competing, (competing[0] if competing else None)
 
 
 def _default_meter_day(requirement: MeterRequirement, now: datetime) -> EpiasDay:
@@ -468,7 +481,6 @@ def _complete_meter_requirement(
         patch.setattr(acquisition, "get_epias_client", lambda: FixtureMeter(answer_fetch))
         acquisition.acquire_meter_period(
             req.pk,
-            admit=admit_background or (lambda *_args: True),
             now=now,
             extra_live_due=extra_live_due,
         )
@@ -550,7 +562,6 @@ def _fail_meter_requirement(
         patch.setattr(acquisition, "get_epias_client", lambda: _FailingMeter(failure))
         acquisition.acquire_meter_period(
             req.pk,
-            admit=admit_background or (lambda *_args: True),
             now=now,
             extra_live_due=extra_live_due,
         )
@@ -582,7 +593,6 @@ def complete_meter_requirement(
     expect_next: MarketWork | None,
     fetch: Fetcher | None = None,
     admit_background: ProductionAdmission | None = None,
-    background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> MeterRequirement:
     req = _complete_meter_requirement(
@@ -598,7 +608,6 @@ def complete_meter_requirement(
         now=now,
         competing=competing,
         expect_next=expect_next,
-        background_meter_id=background_meter_id,
         extra_live_due=extra_live_due,
     )
     return req
@@ -625,13 +634,15 @@ def _drain_meter_requirements(
             # Settling background work brings no live work at the same moment, and the claim itself
             # refuses a requirement that has to wait.
             winner = leading(now, extra_live_due=extra_live_due) if live else None
-            if winner is not None:
+            if winner is not None and winner.priority < 5:
                 if winner.kind != METER or winner.work_id not in remaining:
                     raise AssertionError(
                         f"Cannot reach {state_name!r} for MeterRequirements "
                         f"{sorted(remaining)!r}: blocked by higher-priority work "
                         f"{(winner.kind, winner.work_id)!r} at {now.isoformat()}"
                     )
+                next_id = winner.work_id
+            elif winner is not None and winner.kind == METER and winner.work_id in remaining:
                 next_id = winner.work_id
             else:
                 live = False
@@ -1407,7 +1418,6 @@ def complete_meter_requirements(
     expect_next: MarketWork | None,
     fetch: Fetcher | None = None,
     admit_background: ProductionAdmission | None = None,
-    background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> list[MeterRequirement]:
     settled = _drain_meter_requirements(
@@ -1429,7 +1439,6 @@ def complete_meter_requirements(
         now=now,
         competing=competing,
         expect_next=expect_next,
-        background_meter_id=background_meter_id,
         extra_live_due=extra_live_due,
     )
     return settled
@@ -1444,7 +1453,6 @@ def fail_meter_requirement(
     mode: Literal["sent_failure", "unsent_expiry"] = "sent_failure",
     error: EpiasError | None = None,
     admit_background: ProductionAdmission | None = None,
-    background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> MeterRequirement:
     req = _fail_meter_requirement(
@@ -1461,7 +1469,6 @@ def fail_meter_requirement(
         now=now,
         competing=competing,
         expect_next=expect_next,
-        background_meter_id=background_meter_id,
         extra_live_due=extra_live_due,
     )
     return req
@@ -1476,7 +1483,6 @@ def fail_meter_requirements(
     mode: Literal["sent_failure", "unsent_expiry"] = "sent_failure",
     error: EpiasError | None = None,
     admit_background: ProductionAdmission | None = None,
-    background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> list[MeterRequirement]:
     if mode == "unsent_expiry" and error is not None:
@@ -1528,7 +1534,6 @@ def fail_meter_requirements(
         now=now,
         competing=competing,
         expect_next=expect_next,
-        background_meter_id=background_meter_id,
         extra_live_due=extra_live_due,
     )
     return settled
@@ -1541,7 +1546,6 @@ def succeed_official_schedule_job(
     competing: Collection[MarketWork],
     expect_next: MarketWork | None,
     provider: JobProvider | None = None,
-    background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> OfficialScheduleJob:
     row = OfficialScheduleJob.objects.select_related("mapping").get(pk=job.pk)
@@ -1572,7 +1576,6 @@ def succeed_official_schedule_job(
         now=now,
         competing=competing,
         expect_next=expect_next,
-        background_meter_id=background_meter_id,
         extra_live_due=extra_live_due,
     )
     return row
@@ -1584,7 +1587,6 @@ def supersede_official_schedule_job(
     now: datetime,
     competing: Collection[MarketWork],
     expect_next: MarketWork | None,
-    background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> OfficialScheduleJob:
     row = OfficialScheduleJob.objects.select_related("mapping").get(pk=job.pk)
@@ -1623,7 +1625,6 @@ def supersede_official_schedule_job(
         now=now,
         competing=competing,
         expect_next=expect_next,
-        background_meter_id=background_meter_id,
         extra_live_due=extra_live_due,
     )
     return row
@@ -1637,7 +1638,6 @@ def await_official_schedule_publication(
     expect_next: MarketWork | None,
     partial: bool = False,
     provider: JobProvider | None = None,
-    background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> OfficialScheduleJob:
     row = OfficialScheduleJob.objects.select_related("mapping").get(pk=job.pk)
@@ -1700,7 +1700,6 @@ def await_official_schedule_publication(
         now=now,
         competing=competing,
         expect_next=expect_next,
-        background_meter_id=background_meter_id,
         extra_live_due=extra_live_due,
     )
     return row
@@ -1713,7 +1712,6 @@ def succeed_schedule_discovery_job(
     competing: Collection[MarketWork],
     expect_next: MarketWork | None,
     provider: JobProvider | None = None,
-    background_meter_id: int | None = None,
     extra_live_due: ExtraLiveDue | None = None,
 ) -> ScheduleDiscoveryJob:
     row = ScheduleDiscoveryJob.objects.select_related("connection_revision__connection").get(
@@ -1746,7 +1744,6 @@ def succeed_schedule_discovery_job(
         now=now,
         competing=competing,
         expect_next=expect_next,
-        background_meter_id=background_meter_id,
         extra_live_due=extra_live_due,
     )
     return row

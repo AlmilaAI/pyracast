@@ -1397,20 +1397,18 @@ def test_a_previously_absent_code_can_complete_its_first_settlement_check(market
 
 def test_morning_work_can_preempt_a_reserved_background_reading(market: Market) -> None:
     from pyracast.background.clock import Clock
+    from pyracast.metering.market_admission import reserve
     from pyracast.metering.market_priority import METER
     from pyracast.metering.models import MeterRequirement
-    from pyracast.method_forecasts.background_admission import Resource
-    from pyracast.method_forecasts.background_candidates import (
-        ranked_background_candidates,
-        reserve_background_candidate,
-    )
     from tests.support.metering import FixtureClient
 
     market.patch.setattr(Clock, "elapsed", lambda _: 0.0)
     system, plant = market.site("history")
     linked = attach(market.patch, plant, system.admin, NOW)
-    candidate = next(ranked_background_candidates(NOW, Resource.MARKET))
-    req = MeterRequirement.objects.get(pk=candidate.job_id, background=True)
+    chosen = reserve(NOW, METER, extra_live_due=lambda *_: False)
+    assert chosen is not None
+    req = MeterRequirement.objects.get(pk=chosen[1], background=True)
+    MarketAccount.objects.filter(pk=1).update(kind="", work_id=None, reserved_until=None)
     assert EpiasCollectionJob.objects.filter(
         requirement=req, connection=linked, background=True
     ).exists()
@@ -1423,18 +1421,16 @@ def test_morning_work_can_preempt_a_reserved_background_reading(market: Market) 
         return morning
 
     actors = register_actors(StubBroker(), extra_live_due=opportunity)
-    with transaction.atomic():
-        assert not reserve_background_candidate(candidate, NOW, extra_live_due=opportunity)
-        morning = False
-        assert reserve_background_candidate(candidate, NOW, extra_live_due=opportunity)
+    assert reserve(NOW, METER, extra_live_due=opportunity) is None
+    morning = False
+    assert reserve(NOW, METER, extra_live_due=opportunity) == (METER, req.pk)
     morning = True
     actors[METER](req.pk)
     req.refresh_from_db()
     assert (req.status, req.attempts, req.dispatched_at) == ("pending", 0, None)
     assert MarketAccount.objects.get().work_id is None
     morning = False
-    with transaction.atomic():
-        assert reserve_background_candidate(candidate, NOW, extra_live_due=opportunity)
+    assert reserve(NOW, METER, extra_live_due=opportunity) == (METER, req.pk)
     actors[METER](req.pk)
     req.refresh_from_db()
     assert (req.status, req.attempts) == ("completed", 1)

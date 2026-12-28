@@ -38,6 +38,7 @@ from tests.support.concurrency import behind_open_transaction
 from tests.support.domain import NOW
 from tests.support.epias import PASSWORD, TICKET, USERNAME
 from tests.support.job_states import (
+    background_meter_competing,
     complete_meter_requirement,
     fail_meter_requirement,
     fail_meter_requirements,
@@ -83,7 +84,7 @@ def pending() -> MeterRequirement:
 
 
 def acquire(req: MeterRequirement, now: datetime = NOW) -> None:
-    acquisition.acquire_meter_period(req.pk, now=now, admit=lambda *_: True)
+    acquisition.acquire_meter_period(req.pk, now=now)
     req.refresh_from_db()
 
 
@@ -660,13 +661,20 @@ def test_a_feed_stopped_during_a_request_keeps_the_empty_answer_without_a_rechec
 
 
 def test_admission_and_future_checks_cannot_claim_or_advance_the_feed() -> None:
+    from pyracast.metering.market_admission import reserve
+    from pyracast.metering.market_priority import METER
+
     req = pending()
     req.background = True
     req.dispatched_at = NOW
     req.available_at = NOW + DAY
     req.save()
     assert acquisition.claim_requirement(req.pk, Clock(NOW)) is None
-    assert acquisition.claim_requirement(req.pk, Clock(NOW + DAY), admit=lambda *_: False) is None
+    assert reserve(NOW + DAY) == (METER, req.pk)
+    assert (
+        acquisition.claim_requirement(req.pk, Clock(NOW + DAY), extra_live_due=lambda *_: True)
+        is None
+    )
     req.refresh_from_db()
     assert not req.dispatched_at
     assert req.period.collection.last_served_at is None
@@ -683,13 +691,14 @@ def test_missing_private_receipt_defers_delivery_without_market_access(
     assert job.requirement
     req = job.requirement
     store = install_store(monkeypatch)
+    bg_competing, bg_next = background_meter_competing(NOW, after=[req])
     req = complete_meter_requirement(
         req,
         now=NOW,
         fetch=lambda *_: day_data(PROVIDER_PLANT, TARGET),
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_competing,
+        expect_next=bg_next,
     )
     baseline_tx_ids = set(MeterTransmission.objects.values_list("pk", flat=True))
     assert len(baseline_tx_ids) == 1
@@ -1596,6 +1605,7 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
     monkeypatch.setattr(period_store, "store", period_store.PlatformMeterStore())
     retracted_period = MeterPeriod.objects.get(collection=feed, period_start=retracted_req_day)
     prior_req = MeterRequirement.objects.get(period=retracted_period, status="pending")
+    prior_bg, prior_bg_next = background_meter_competing(NOW, after=[prior_req])
     prior_req = complete_meter_requirement(
         prior_req,
         now=NOW,
@@ -1617,8 +1627,8 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
             "realtime_generation",
         ),
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=prior_bg,
+        expect_next=prior_bg_next,
     )
     later_at = NOW + timedelta(seconds=1)
     withdrawn_req = MeterRequirement.objects.create(
@@ -1628,6 +1638,7 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
         scheduled_for=later_at,
         available_at=later_at,
     )
+    bg_later, bg_later_next = background_meter_competing(later_at, after=[withdrawn_req])
     withdrawn_req = complete_meter_requirement(
         withdrawn_req,
         now=later_at,
@@ -1649,8 +1660,8 @@ def test_held_receipt_hydration_picks_latest_compatible_observation_and_reused_e
             "realtime_generation",
         ),
         extra_live_due=lambda *_: False,
-        competing=(),
-        expect_next=None,
+        competing=bg_later,
+        expect_next=bg_later_next,
     )
     assert withdrawn_req.receipt is not None
     assert withdrawn_req.receipt.edition is not None
@@ -2219,10 +2230,9 @@ def test_directory_omission_ambiguity_and_contradiction_block_feed_until_newer_v
         identifier: int,
         clock: Clock,
         *,
-        admit: acquisition.Admission | None = None,
         extra_live_due: ExtraLiveDue | None = None,
     ) -> acquisition.Claim | None:
-        claim = original_claim(identifier, clock, admit=admit, extra_live_due=extra_live_due)
+        claim = original_claim(identifier, clock, extra_live_due=extra_live_due)
         if claim is not None:
             head = DirectoryHead.objects.get(scope=DirectoryScope.REALTIME)
             _publish(head, _validated((reassigned,), t7))
@@ -2295,9 +2305,7 @@ def test_same_night_deduplication_requires_complete_acquisition_made_that_night(
     with monkeypatch.context() as crash:
         crash.setattr(transaction, "on_commit", lambda *args, **kwargs: None)
         crash.setattr(acquisition, "_settle_stored", lambda *args: False)
-        acquisition.acquire_meter_period(
-            recovered_req.pk, admit=lambda *_: True, now=before_midnight
-        )
+        acquisition.acquire_meter_period(recovered_req.pk, now=before_midnight)
     after_midnight = datetime.combine(today_night, time(0, 5), TIMEZONE)
     assert acquisition.recover_requirement(recovered_req.pk, after_midnight)
     recovered_req.refresh_from_db()
@@ -2310,7 +2318,7 @@ def test_same_night_deduplication_requires_complete_acquisition_made_that_night(
         period__collection=feed, period__period_start=partial_day
     )
     respond(monkeypatch, httpx.Response(200, json={"items": items(partial_day, 12)}))
-    acquisition.acquire_meter_period(partial_req.pk, admit=lambda *_: True, now=at_0810)
+    acquisition.acquire_meter_period(partial_req.pk, now=at_0810)
     partial_req.refresh_from_db()
     assert partial_req.status == "completed_partial"
     bg_recheck = MeterRequirement.objects.get(
@@ -2324,7 +2332,7 @@ def test_same_night_deduplication_requires_complete_acquisition_made_that_night(
         period__collection=feed, period__period_start=complete_tonight_day
     )
     respond(monkeypatch, httpx.Response(200, json={"items": items(complete_tonight_day, 24)}))
-    acquisition.acquire_meter_period(complete_req.pk, admit=lambda *_: True, now=at_0010)
+    acquisition.acquire_meter_period(complete_req.pk, now=at_0010)
     complete_req.refresh_from_db()
     assert complete_req.status == "completed"
 
