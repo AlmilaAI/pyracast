@@ -40,9 +40,8 @@ from pyracast.weather_centres.reading.weathernext_files import (
 )
 from pyracast.weather_centres.runs import Road, Run, Source, bid_run, last_look, weathernext_runs
 from pyracast.weather_centres.values import MISSING_LIGHT, packed, unpacked
-from tests.support.method_issues import open_point_feed
 from tests.support.weather_accounts import UNKNOWN_KEY, deny_access
-from tests.support.weather_centres import deliver
+from tests.support.weather_centres import deliver, live_plant, live_point_feed
 from tests.support.weathernext import (
     ARRIVES_AFTER,
     LIGHT,
@@ -83,7 +82,7 @@ def at(monkeypatch: pytest.MonkeyPatch) -> Callable[[datetime], None]:
 def feed(at: Callable[[datetime], None], request: pytest.FixtureRequest) -> None:
     at(DAWN)
     latitude, longitude = getattr(request, "param", (39.05, 35.05))
-    open_point_feed(latitude, longitude, "Europe/Istanbul", DAWN)
+    live_point_feed(latitude, longitude, "Europe/Istanbul", DAWN)
 
 
 @pytest.fixture
@@ -157,6 +156,7 @@ class Files:
 def files(monkeypatch: pytest.MonkeyPatch) -> Files:
     files = Files()
     monkeypatch.setattr(point_history, "HISTORY_DAYS", 1)
+    monkeypatch.setattr(collection, "HISTORY_DAYS", 1)
     monkeypatch.setattr(collection, "read_apart", files)
     return files
 
@@ -236,7 +236,7 @@ def test_the_bid_keeps_a_public_box_point_beside_a_refused_point(
     monkeypatch: pytest.MonkeyPatch,
     whole: bool,
 ) -> None:
-    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    live_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
     at(_on_the_25th("08:39"))
     files.there = True
 
@@ -268,7 +268,7 @@ def test_the_bid_keeps_a_public_box_point_beside_a_refused_point(
 def test_a_wrong_paid_point_leaves_a_gap_beside_the_good_point(
     service: WeatherNextService, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    live_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
     service.light = {"39.05": (*LIGHT[:10], 0, *LIGHT[11:])}
     deliver(DAWN_RUN)
 
@@ -288,6 +288,8 @@ def test_a_run_that_no_longer_helps_the_bid_is_a_gap_and_nothing_is_asked(
     at(_on_the_25th(clock))
 
     deliver(BID_RUN)
+    if gaps:
+        deliver(BID_RUN)
 
     assert CentreRun.objects.filter(gap="missing").count() == gaps
     assert len(files.asked) == 1 - gaps
@@ -310,7 +312,7 @@ def test_files_that_fail_at_the_last_use_leave_nothing_to_ask_of_the_paid_servic
 def test_the_run_before_the_bid_waits_for_a_point_that_the_paid_service_lacks(
     service: WeatherNextService, files: Files, at: Callable[[datetime], None]
 ) -> None:
-    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    live_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
     now = _on_the_25th("08:40")
     at(now)
     service.notes = [note_of(BID_RUN, there_at=now - 10 * MINUTE)]
@@ -392,7 +394,7 @@ def test_the_run_of_the_evening_stays_beside_the_one_of_dawn_and_a_new_point_joi
     deliver(EVENING_RUN)
     [asked] = [request for request in service.requests if request.url.path == "/v1/ensemble"]
     at(DAWN)
-    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    live_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
     service.notes = [note_of(DAWN_RUN)]
     service.light = {"39.05": OTHER_LIGHT}
     deliver(DAWN_RUN)
@@ -509,11 +511,11 @@ def test_numbers_of_the_evening_are_known_by_the_points_that_both_runs_hold(
     service: WeatherNextService, at: Callable[[datetime], None], change: str
 ) -> None:
     if change == "a point less":
-        open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+        live_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
     service.notes = [note_of(EVENING_RUN)]
     deliver(EVENING_RUN)
     if change == "a point more":
-        open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+        live_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
     else:
         service.light = {"41.27": (None,) * 24}
     service.notes = [note_of(DAWN_RUN)]
@@ -586,7 +588,7 @@ def test_today_skips_the_last_collection_slot_and_expired_hours(
 def test_today_does_not_cover_a_point_still_waiting_for_tomorrow(
     files: Files, at: Callable[[datetime], None], service: WeatherNextService
 ) -> None:
-    open_point_feed(35.2, 33.3, "Europe/Istanbul", DAWN)
+    live_point_feed(35.2, 33.3, "Europe/Istanbul", DAWN)
     at(_on_the_25th("01:20"))
     files.there = True
     deliver(DAWN_RUN)
@@ -634,7 +636,7 @@ def test_runs_are_wanted_from_two_hours_after_start_and_past_starts_with_dawn() 
 def test_a_point_without_a_whole_possible_day_is_left_out_and_not_asked_again(
     service: WeatherNextService, wrong: object, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    live_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
     service.light = {"39.05": (*LIGHT[:9], wrong, *LIGHT[10:])}
     deliver(DAWN_RUN)
     row = CentreRun.objects.get(gap="")
@@ -664,7 +666,7 @@ def test_a_point_without_a_whole_possible_day_is_left_out_and_not_asked_again(
 def test_an_answer_for_another_place_hour_or_unit_is_refused_whole(
     service: WeatherNextService, damage: Answer, pyracast_logs: pytest.LogCaptureFixture
 ) -> None:
-    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    live_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
     service.damage = damage
 
     deliver(DAWN_RUN)
@@ -677,7 +679,7 @@ def test_an_answer_for_another_place_hour_or_unit_is_refused_whole(
 def test_an_incomplete_answer_or_an_invalid_note_is_refused(
     service: WeatherNextService, there_at: int | str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
+    live_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN)
     service.lost_answers = 1
     deliver(DAWN_RUN)
     service.lost_answers = 0
@@ -842,7 +844,7 @@ def test_without_a_key_dev_asks_nothing_and_production_uses_the_free_host(
     [
         ((39.05, 35.05), False, [[39.05, 35.05]], [[35.2, 33.3]]),
         ((35.3, 33.4), False, [], [[35.2, 33.3], [35.3, 33.4]]),
-        ((39.05, 35.05), True, [], [[35.2, 33.3], [39.05, 35.05]]),
+        ((39.05, 35.05), True, [[39.05, 35.05]], [[35.2, 33.3]]),
     ],
     indirect=["feed"],
 )
@@ -854,7 +856,7 @@ def test_live_points_outside_the_box_use_the_paid_road(
     google: list[list[float]],
     paid: list[list[float]],
 ) -> None:
-    open_point_feed(35.2, 33.3, "Europe/Istanbul", DAWN)
+    live_point_feed(35.2, 33.3, "Europe/Istanbul", DAWN)
     files.there = True
     run = BID_RUN if bid else DAWN_RUN
     if bid:
@@ -866,7 +868,7 @@ def test_live_points_outside_the_box_use_the_paid_road(
 
     assert WeatherNextBox.objects.filter(pk=run.starts_at).exists()
     if bid:
-        assert not CentreRun.objects.filter(day=DAY - timedelta(days=1)).exists()
+        assert CentreRun.objects.get(day=DAY - timedelta(days=1)).layout["points"] == google
     assert list(
         CentreRun.objects.filter(road="google", day=run.day).values_list(
             "layout__points", flat=True
@@ -919,7 +921,7 @@ def test_a_new_point_can_use_six_while_the_first_point_already_has_twelve(
     files.asked.clear()
     deliver(afternoon)
     assert not files.asked
-    open_point_feed(41.27, 32.68, "Europe/Istanbul", EVENING)
+    live_point_feed(41.27, 32.68, "Europe/Istanbul", EVENING)
     deliver(afternoon)
     assert files.asked == [afternoon]
     row = CentreRun.objects.get(starts_at=afternoon.starts_at)
@@ -955,7 +957,7 @@ def test_dawn_resumes_after_tomorrow_was_saved_and_adds_a_later_point(
     assert collection.next_run(DAWN + MINUTE, without=others) == DAWN_RUN
     at(DAWN + MINUTE)
     deliver(DAWN_RUN)
-    open_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN + MINUTE)
+    live_point_feed(41.27, 32.68, "Europe/Istanbul", DAWN + MINUTE)
     deliver(DAWN_RUN)
     parts = CentreRun.objects.filter(day=today).order_by("part")
     assert [row.layout["points"] for row in parts] == [[[39.05, 35.05]], [[41.27, 32.68]]]
@@ -976,7 +978,7 @@ def test_unusable_renewal_points_are_settled_for_their_own_day(
     files.there = True
     run = Run(Source.WEATHERNEXT, EVENING_RUN.starts_at.replace(hour=cycle))
     earlier = DAY - timedelta(days=1)
-    open_point_feed(41.27, 32.68, "Europe/Istanbul", EVENING)
+    live_point_feed(41.27, 32.68, "Europe/Istanbul", EVENING)
     attempts = []
 
     def incomplete(run: Run, road: Road, points: Any, **options: Any) -> ReadRun:
@@ -1050,7 +1052,7 @@ def test_bad_weathernext_init_time_writes_nothing_and_retries_until_genuine(
     # Also prove renewal does not settle BAD_INIT_TIME into a permanent unreadable gap.
     earlier = DAY - timedelta(days=1)
     at(EVENING + 15 * MINUTE)
-    open_point_feed(41.27, 32.68, "Europe/Istanbul", EVENING + 15 * MINUTE)
+    live_point_feed(41.27, 32.68, "Europe/Istanbul", EVENING + 15 * MINUTE)
     renewal = Run(Source.WEATHERNEXT, EVENING_RUN.starts_at.replace(hour=6))
 
     def bad_renewal(run: Run, road: Road, points: Any, **options: Any) -> ReadRun:
@@ -1076,3 +1078,55 @@ def test_bad_weathernext_init_time_writes_nothing_and_retries_until_genuine(
     deliver(DAWN_RUN)
     assert WeatherNextBox.objects.filter(pk=DAWN_RUN.starts_at).exists()
     assert CentreRun.objects.filter(starts_at=DAWN_RUN.starts_at, day=DAY, gap="").exists()
+
+
+def test_failed_public_read_reserves_only_the_authorized_live_remainder(
+    service: WeatherNextService, files: Files
+) -> None:
+    live_plant(41.27, 32.68)
+    live_plant(35.2, 33.3)
+    deliver(DAWN_RUN)
+    assert files.asked == [DAWN_RUN]
+    [request] = [r for r in service.requests if r.url.path == "/v1/ensemble"]
+    assert request.url.params["latitude"] == "39.05"
+    assert request.url.params["longitude"] == "35.05"
+    assert CentreRun.objects.get().layout["points"] == [[39.05, 35.05]]
+    assert WeatherReceipt.objects.get(exchange_kind="ensemble").reported_weight == 1
+    assert CentreRunState.objects.get().held_at is None
+
+
+def test_bid_keeps_public_points_beside_unreachable_unfunded_points(
+    service: WeatherNextService,
+    files: Files,
+    at: Callable[[datetime], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = _on_the_25th("08:40")
+    at(now)
+    live_plant(35.2, 33.3)
+    live_plant(41.27, 32.68)
+    files.there = True
+    outside = [r.job for r in collection._wanted(now, ()) if r != BID_RUN]
+    cell = box_cell(41.27, 32.68)
+    assert cell is not None
+
+    def read(*args: Any, **kwargs: Any) -> ReadRun:
+        answer = files(*args, **kwargs)
+        if kwargs.get("day") is not None:
+            return answer
+        data = unpacked(answer.content, BOX_SHAPE, 1)
+        data[:, cell[0], cell[1]] = MISSING_LIGHT
+        return replace(answer, content=packed(data, 1))
+
+    monkeypatch.setattr(collection, "read_apart", read)
+    assert collection.next_run(now, without=outside) == BID_RUN
+    deliver(BID_RUN)
+    assert CentreRunState.objects.get().held_at == now
+    assert collection.next_run(now + MINUTE, without=outside) != BID_RUN
+    deliver(BID_RUN)
+    assert files.asked == [BID_RUN, BID_RUN]
+    assert list(CentreRun.objects.values_list("day", "layout__points", "gap").order_by("day")) == [
+        (day, [[39.05, 35.05]], "") for day in (DAY - timedelta(days=1), DAY)
+    ]
+    assert not service.requests
+    assert not WeatherReceipt.objects.exists()
