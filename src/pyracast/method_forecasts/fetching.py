@@ -57,6 +57,7 @@ from pyracast.openmeteo.public_store.child import NOT_READY
 from pyracast.openmeteo.series import HourWindow, Model, ModelSeries, Point
 from pyracast.update_clock import window_checks
 from pyracast.weather_centres.reads import icon_answer
+from pyracast.weather_centres.state import record_hosted_arrival
 
 from .assemble import daylight_starts
 from .gate import DAY, gate_run, horizons, previous_run, slot_day, target_candidates
@@ -506,6 +507,8 @@ class Fetches:
             return self._response(result, sent=True)
         self.outcomes.pop(key, None)
         result = settle_acquisition_attempt(claim.token, response, clock=self.clock)
+        if result.stored_run_id is not None and complete_store_response(self.point, item, response):
+            record_hosted_arrival(item.model, item.window.start, self.clock())
         return self._response(result, sent=True)
 
     def _fetch(self, item: HistoryItem, before_send: Callable[[], None]) -> ModelSeries:

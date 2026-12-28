@@ -6,9 +6,9 @@ from typing import Any
 
 from pyracast.background.child import program
 from pyracast.openmeteo.light import log_refusal
-from pyracast.openmeteo.public_store.child import answer_apart
+from pyracast.openmeteo.public_store.child import CHILD_SECONDS, answer_apart
 
-from ..runs import Road, Run, Source
+from ..runs import HOSTED_SOURCES, Road, Run, Source
 from .light import RefusedLightError
 
 MOST_SECONDS = 160.0
@@ -20,7 +20,11 @@ PROGRAM = program(__package__)
 
 
 def most_seconds(source: Source) -> float:
-    return MOST_ICON_SECONDS if source == Source.ICON else MOST_SECONDS
+    if source == Source.ICON:
+        return MOST_ICON_SECONDS
+    if source in HOSTED_SOURCES:
+        return float(CHILD_SECONDS)
+    return MOST_SECONDS
 
 
 @dataclass(frozen=True, slots=True)
