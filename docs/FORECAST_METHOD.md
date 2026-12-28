@@ -50,15 +50,13 @@ the remaining inverter AC or, if unknown, the remaining station share of the cap
 - Equipment leaves `P = min(R, W × mean(min(f × u, R)) / B)`
   (`src/pyracast/shared_correction/part_out.py`). Without clipping or with B below 1% of
   the cap, use `min(R, f × W)`.
-- On net export, apply the lowest temporary ceiling G last. Keep P exactly when G ≥ R.
-  Otherwise bound the hour by `min(P, G, W × mean(min(f × u, R, G)) / B)` or `min(P, G)`
-  without a usable base. Missing power stays missing.
-- Allocate equipment output to quarters first. Within each equipment state, apply the
-  fraction retained under the hourly bound to that state's supply alone. Clip at G or the
-  lower ceiling needed to meet that bound, only during restricted daylight seconds.
-  Keep the original quarter exactly if its energy fits the lit seconds and no ceiling
-  cuts it. Otherwise sum the delivered pieces. The four quarters give the hourly total.
-  Both resolutions use the same pieces for overlapping full stops.
+- On net export, allocate the equipment forecast to quarters before applying any grid
+  limits. Keep an hour or quarter exactly when no limit overlaps its daylight. This
+  includes any energy the equipment forecast allocated to a dark quarter.
+- In each affected quarter spread each equipment piece over its lit seconds. Clip the
+  power to the equipment capacity and the lowest grid maximum in force on each span.
+  Take the lesser of the original energy and the sum delivered. Sum the four quarters
+  for the hour. Issue, return trials and stop replay use the same delivered pieces.
 - The issue keeps the whole plant's day (`stages["whole_plant"]`) for
   [the other figure](flows/forecast-and-comparison.md#which-issue-a-day-shows).
 

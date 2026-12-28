@@ -8,6 +8,8 @@ from typing import Any
 
 import numpy as np
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from pyracast.forecast_method.contract import DayForecast, FloatArray, MethodInput
 from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timeline
@@ -621,7 +623,6 @@ def test_grid_clipping_respects_daylight(sunrise: bool) -> None:
         )
         parts = (
             _grid_hour(
-                whole.hours[0],
                 100,
                 states,
                 tuple(enumerate(steps)),
@@ -630,6 +631,9 @@ def test_grid_clipping_respects_daylight(sunrise: bool) -> None:
                 False,
             ),
         )
+        if parts[0] is None:
+            assert period == dark
+            return whole.hours[0].power_mw, np.array(powers)
         return whole.left_by(parts)[0], quarter_part_profile(whole, parts)[0][0]
 
     energy, caps = restricted(lit, 0)
@@ -640,12 +644,15 @@ def test_grid_clipping_respects_daylight(sunrise: bool) -> None:
     assert energy == 0.75
     assert caps.sum() / 4 == energy
 
-    # At 100 MW the 18 lit seconds can carry only 0.5 of the allocated 2/3 MWh.
+    # Only a limit in daylight can cut the 2/3 MWh allocated to the edge quarter.
     shift = timedelta(minutes=15) - timedelta(seconds=18)
     shorter = (split + shift, end) if sunrise else (start, split - shift)
     energy, caps = restricted(dark, 0, Daylight((shorter,), *shorter, "normal"))
-    assert caps[1 if sunrise else 2] / 4 == 0.5
-    assert energy == pytest.approx(0.5 + 2 * (2 / 3))
+    assert energy == 2
+    assert caps[1 if sunrise else 2] / 4 == 2 / 3
+    energy, caps = restricted(shorter, 90, Daylight((shorter,), *shorter, "normal"))
+    assert caps[1 if sunrise else 2] / 4 == 0.45
+    assert energy == pytest.approx(0.45 + 2 * (2 / 3))
 
 
 def test_overlapping_grid_maxima_do_not_scale_with_stations(plant: MethodInput) -> None:
@@ -704,7 +711,7 @@ def test_an_export_stop_and_a_full_stop_overlap_only_once(plant: MethodInput) ->
     from pyracast.method_forecasts.computed_day import hourly_power
     from pyracast.method_forecasts.part_out import sliced_quarter_steps
     from pyracast.method_forecasts.payloads import recorded_steps
-    from pyracast.plants.method_outlook import _with_grid_slices
+    from pyracast.plants.method_outlook import _with_stop_slices
     from pyracast.plants.numerics import PowerInterval
 
     start = local_day_bounds(SUMMER, plant.plant.timezone)[0] + timedelta(hours=10)
@@ -713,7 +720,7 @@ def test_an_export_stop_and_a_full_stop_overlap_only_once(plant: MethodInput) ->
     day = forecast(plant, grid)
     steps = hourly_power(day)
     rows = recorded_steps(steps, day)
-    pieces = _with_grid_slices(steps, rows, 60)
+    pieces = _with_stop_slices(steps, rows, 60)
     assert pieces[10].start == start
     assert pieces[11].end == edge
     assert all(piece.power_mw == 0 for piece in pieces[12:15])
@@ -732,7 +739,7 @@ def test_an_export_stop_and_a_full_stop_overlap_only_once(plant: MethodInput) ->
         for step, values in zip(steps, actual, strict=True)
         for q, energy in enumerate(values)
     )
-    overlaid = _with_grid_slices(shaped, rows, 15)
+    overlaid = _with_stop_slices(shaped, rows, 15)
     assert overlaid == sliced_quarter_steps(
         shaped, day.without_losses.whole, day.parts, [step.start for step in steps]
     )
@@ -740,12 +747,16 @@ def test_an_export_stop_and_a_full_stop_overlap_only_once(plant: MethodInput) ->
     assert overlaid[41].end == edge
     assert overlaid[41].power_mw == pytest.approx(actual[10, 1] * 12)
     assert overlaid[42].power_mw == 0
+    assert _with_stop_slices(steps[:10], rows[:10], 60) == steps[:10]
+    malformed: Any = []
+    with pytest.raises(TypeError, match="grouped by hour"):
+        _with_stop_slices(steps, rows, 60, malformed)
     slices = rows[10]["grid_slices"]
     assert isinstance(slices, list)
     for missing in (0, 1, len(slices) - 1):
         rows[10]["grid_slices"] = slices[:missing] + slices[missing + 1 :]
         with pytest.raises(ValueError, match="cover their hour"):
-            _with_grid_slices(steps, rows, 60)
+            _with_stop_slices(steps, rows, 60)
 
 
 @pytest.mark.parametrize("limit", [69, 25])
@@ -913,13 +924,27 @@ def test_recorded_scenario_requires_a_valid_ceiling_only_for_grid_limits() -> No
 
 
 def test_a_grid_limit_binds_even_when_the_hour_matches_supply_to_roundoff() -> None:
-    from pyracast.method_forecasts.part_out import _profile_limit
+    from pyracast.method_forecasts.part_out import _grid_hour
+    from pyracast.plants.numerics import PowerInterval
+    from pyracast.solar import Daylight
 
-    # At a four-minute edge the hour has 3300.6 MW seconds. Summing the pieces
-    # in MWh rounds one bit higher than converting the total once.
+    start = local_day_bounds(SUMMER, "UTC")[0] + timedelta(hours=12)
+    end = start + timedelta(hours=1)
+    daylight = Daylight(((start, end),), start, end, "normal")
+    # Summing the pieces rounds one bit higher than converting 3300.6 MW seconds once.
     supply = [(0.18, 900), (0.27, 660), (1.91, 240), (1.82, 900), (0.96, 900)]
-    assert _profile_limit(supply, 1, 1.5) == 1.5
-    assert _profile_limit(supply, 5501 / 6000, 1.5) == 1.5
+    cursor = start
+    pieces = []
+    for power, seconds in supply:
+        stop = cursor + timedelta(seconds=seconds)
+        pieces.append(
+            ((cursor - start) // timedelta(minutes=15), PowerInterval(cursor, stop, power))
+        )
+        cursor = stop
+    original = np.array([0.18, (0.27 * 660 + 1.91 * 240) / 900, 1.82, 0.96]) / 4
+    result = _grid_hour(2, PartInService(1, 2, 1.5), pieces, daylight, original, True)
+    assert result is not None
+    assert result.quarters_mwh == (0.045, (0.27 * 660 + 1.5 * 240) / 3600, 0.375, 0.24)
 
 
 def _issued_and_tried(
@@ -961,7 +986,7 @@ def _issued_and_tried(
         steps = method_outlook._issue_steps(row.steps)
         assert isinstance(row.steps, list)
         if "grid_slices" in row.steps[hour]:
-            pieces = method_outlook._with_grid_slices(steps, row.steps, 60)
+            pieces = method_outlook._with_stop_slices(steps, row.steps, 60)
             start = steps[hour].start
             for quarter, expected in enumerate(energies):
                 left = start + timedelta(minutes=quarter * 15)
@@ -1052,10 +1077,12 @@ def test_a_binding_step_ratio_applies_only_to_matching_equipment() -> None:
             PartSlice(timedelta(minutes=30), PartInService(share, 100, limit)),
         )
         delivered = _grid_hour(
-            hour, 100, states, tuple(enumerate(supply)), daylight, powers / 4, share < 1
+            100, states, tuple(enumerate(supply)), daylight, powers / 4, share < 1
         )
-        assert delivered.quarters_mwh == (7.5, 7.5, expected / 4, expected / 4)
-        assert hour.left_by_hour(delivered, 100) == 15 + expected / 2
+        assert hour.left_by(PartInService(share, 100, limit), 100) == expected
+        assert delivered is not None
+        assert delivered.quarters_mwh == (7.5, 7.5, limit / 4, limit / 4)
+        assert hour.left_by_hour(delivered, 100) == 15 + limit / 2
 
 
 @pytest.mark.parametrize(
@@ -1129,8 +1156,9 @@ def test_fractional_daylight_keeps_delivered_energy_in_its_source_quarter(
     if hour == 7:
         assert values[2:] == [ceiling / 4, ceiling / 4]
     if return_minute == 45:
-        assert values[-1] == 0
-        assert fsum(values) == pytest.approx(ceiling * (lit[1] - start).total_seconds() / 3600)
+        # The equipment forecast carries a residual in the entirely dark quarter.
+        assert values[-1] == pytest.approx(0.018023940868107102)
+        assert fsum(values[:3]) == pytest.approx(ceiling * (lit[1] - start).total_seconds() / 3600)
     stopped = []
     for q, value in enumerate(values):
         left = start + timedelta(minutes=15 * q)
@@ -1139,9 +1167,12 @@ def test_fractional_daylight_keeps_delivered_energy_in_its_source_quarter(
         assert group[0].start == left
         assert group[-1].end == right
         assert all(a.end == b.start for a, b in pairwise(group))
-        assert all(p.power_mw is not None and 0 <= p.power_mw <= ceiling for p in group)
         lit_seconds = max(0, (min(right, lit[1]) - max(left, lit[0])).total_seconds())
-        assert 0 <= value <= ceiling * lit_seconds / 3600 + 1e-12
+        if lit_seconds:
+            assert all(p.power_mw is not None and 0 <= p.power_mw <= ceiling for p in group)
+            assert 0 <= value <= ceiling * lit_seconds / 3600 + 1e-12
+        elif return_minute != 45:
+            assert value == 0
         assert value == pytest.approx(
             fsum((p.power_mw or 0) * (p.end - p.start).total_seconds() / 3600 for p in group),
             abs=1e-12,
@@ -1186,3 +1217,179 @@ def test_fractional_daylight_keeps_delivered_energy_in_its_source_quarter(
             offset = hour * len(expected)
             actual = result["intervals"][offset : offset + len(expected)]
             assert [item["energy_mwh"] for item in actual] == pytest.approx(expected, abs=1e-12)
+
+
+@pytest.mark.parametrize("hour", [7, 17], ids=["sunrise", "sunset"])
+@pytest.mark.parametrize("minute", [44, 46])
+@pytest.mark.parametrize("ceiling", [0, 69, 70])
+def test_dark_grid_limit_preserves_equipment_forecast(
+    monkeypatch: pytest.MonkeyPatch, hour: int, minute: int, ceiling: int
+) -> None:
+    from pyracast.incidents.evidence import IncidentEvidence
+    from pyracast.incidents.models import OutageEffect
+    from pyracast.method_forecasts import other_figure, payloads
+    from pyracast.plants import method_outlook
+    from pyracast.plants.models import MethodIssue, PlantConfiguration
+
+    target = date(2026, 2, 21) if hour == 7 else date(2026, 1, 11)
+    plant = invented_plant((target,), 69)
+    site, zone = plant.plant.site, plant.plant.timezone
+    start = local_day_bounds(target, zone)[0] + timedelta(hours=hour)
+    end = start + timedelta(hours=1)
+    now = start + timedelta(minutes=56)
+    span = timedelta(minutes=minute)
+    stations = out(
+        target,
+        *range(1, STATIONS),
+        starts_at=end - span if hour == 7 else start,
+        ends_at=end if hour == 7 else start + span,
+    )
+    limit = out(
+        target,
+        starts_at=start if hour == 7 else end - timedelta(minutes=5),
+        ends_at=start + timedelta(minutes=5) if hour == 7 else end,
+        grid_limit_mw=ceiling,
+    )
+    capacity = Row(1, target, AC_MW, DC_MW, STATIONS)
+    config = PlantConfiguration(
+        pk=1,
+        plant_id=1,
+        revision=1,
+        timezone=zone,
+        latitude=site.latitude,
+        longitude=site.longitude,
+    )
+    pause = start + timedelta(minutes=40 if hour == 7 else 10)
+    stop = IncidentEvidence(
+        1,
+        1,
+        1,
+        now,
+        "grid",
+        "",
+        "",
+        pause,
+        pause + timedelta(minutes=10),
+        OutageEffect.PLANT_STOPPED,
+        (),
+        None,
+        1,
+        None,
+    )
+    monkeypatch.setattr(payloads, "scenario_records", lambda *_: (stop,))
+    monkeypatch.setattr(method_outlook, "capacity_for_source", lambda *_: capacity)
+    monkeypatch.setattr(other_figure, "capacity_for_source", lambda *_: capacity)
+    monkeypatch.setattr(other_figure, "dated_layouts", lambda *_: plant.plant.layouts_by_date)
+
+    def forecasts(*losses: PartialOutage) -> list[list[float]]:
+        day = forecast(plant, *losses)
+        assert isinstance(day, PartOutDay)
+        issue: Any = payloads.figures(day, plant.plant, capacity, config, "v", now, now, label=now)
+        row = MethodIssue(
+            configuration=config, target_date=target, steps=issue["steps"], stages=issue["stages"]
+        )
+        steps = method_outlook._issue_steps(row.steps)
+        answers = []
+        for resolution in (15, 60):
+            key = str(resolution)
+            normal = issue["payloads"][key]
+            replay = method_outlook.stops_laid_on(row, None, normal, steps, (stop,), now)
+            assert replay is not None
+            scenario = issue["outage_scenarios"][key]["result"]
+            assert replay["result"]["intervals"] == scenario["intervals"]
+            for stops, expected in [((), normal), ((stop,), scenario)]:
+                trial = other_figure.forecast_under_outages(
+                    row,
+                    None,
+                    losses=losses,
+                    stops=stops,
+                    resolution_minutes=resolution,
+                    now=now,
+                    day=replace(day.without_losses, losses=()),
+                    stored=(normal, steps),
+                )
+                assert trial["intervals"] == expected["intervals"]
+            count = 60 // resolution
+            for result in (normal, scenario, replay["result"]):
+                intervals = result["intervals"][hour * count : (hour + 1) * count]
+                answers.append([p["energy_mwh"] for p in intervals])
+        return answers
+
+    original = forecasts(stations)
+    if hour == 17:
+        third = 0.752941460 if minute == 44 else 0.533106422
+        assert original[0] == pytest.approx([0.625, 0.625, third, 0])
+        assert original[3] == pytest.approx([1.25 + third])
+    assert forecasts(stations, limit) == original
+
+
+@settings(max_examples=120)
+@given(
+    target=st.dates(date(2026, 1, 1), date(2026, 12, 31)),
+    returning=st.integers(1, 60),
+    stations=st.integers(1, STATIONS - 1),
+    minute=st.integers(0, 59),
+    length=st.integers(1, 60),
+    ceiling=st.integers(0, 9000),
+    power=st.integers(1, 70),
+)
+def test_grid_limits_only_reduce_quarters_they_touch_in_daylight(
+    target: date, returning: int, stations: int, minute: int, length: int, ceiling: int, power: int
+) -> None:
+    from math import fsum
+
+    from pyracast.method_forecasts.part_out import _equipment_quarters, forecast_parts
+    from pyracast.shared_correction.part_out import GridHour, WholePlantDay
+    from pyracast.solar import daylight_window
+
+    plant = invented_plant((target,), 1).plant
+    zone = plant.timezone
+    (lit,) = daylight_window(target, zone, plant.site.latitude, plant.site.longitude).windows
+    row = Row(1, target, AC_MW, DC_MW, STATIONS)
+    whole = WholePlantDay(AC_MW, (WholeHour(float(power), (10, 50)),))
+    for event in lit:
+        start = event.replace(minute=0, second=0, microsecond=0)
+        end = start + timedelta(hours=1)
+        loss = out(
+            target,
+            *range(1, stations + 1),
+            starts_at=start,
+            ends_at=start + timedelta(minutes=returning),
+        )
+        begin = start + timedelta(minutes=minute)
+        finish = min(end, begin + timedelta(minutes=length))
+        equipment = forecast_parts(
+            capacity_timeline((row,), (loss,), zone), (start,), whole, plant, target
+        )
+        (original,) = _equipment_quarters(plant, target, whole, equipment, (start,))
+        (hour,) = whole.left_by(equipment)
+        assert hour == fsum(original)
+        previous: tuple[float, ...] = (0.0,) * 4
+        for bound in sorted({0.0, ceiling / 100, AC_MW + 1}):
+            grid = out(target, starts_at=begin, ends_at=finish, grid_limit_mw=bound)
+            timeline = capacity_timeline((row,), (loss, grid), zone)
+            (part,) = forecast_parts(timeline, (start,), whole, plant, target)
+            (total,) = whole.left_by((part,))
+            if max(begin, lit[0]) >= min(finish, lit[1]):
+                assert (part,) == equipment
+                assert total == hour
+                continue
+            assert isinstance(part, GridHour)
+            values = part.quarters_mwh
+            assert total == fsum(values)
+            if bound == 0:
+                # With export stopped, only the energy outside the instruction remains.
+                rest = values
+            for q, value in enumerate(values):
+                left = start + q * timedelta(minutes=15)
+                right = left + timedelta(minutes=15)
+                overlap = min(right, finish, lit[1]) - max(left, begin, lit[0])
+                assert previous[q] <= value <= original[q]
+                if overlap <= timedelta():
+                    assert value == original[q]
+                else:
+                    lit_time = min(right, lit[1]) - max(left, lit[0])
+                    outside = AC_MW * (lit_time - overlap).total_seconds() / 3600
+                    assert rest[q] <= outside + 1e-12
+                    assert value <= rest[q] + bound * overlap.total_seconds() / 3600 + 1e-12
+            previous = values

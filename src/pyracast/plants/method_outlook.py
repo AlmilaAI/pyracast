@@ -349,25 +349,34 @@ def result_to_act_on(
     return affected
 
 
-def _with_grid_slices(
-    steps: tuple[PowerInterval, ...], rows: list[dict[str, Any]], minutes: int
+def _with_stop_slices(
+    steps: tuple[PowerInterval, ...],
+    rows: list[dict[str, Any]],
+    minutes: int,
+    equipment: Mapping[str, Any] | None = None,
 ) -> tuple[PowerInterval, ...]:
-    if not any("grid_slices" in row for row in rows):
+    if equipment is not None and not isinstance(equipment, Mapping):
+        raise TypeError("Stored equipment slices must be grouped by hour.")
+    if not equipment and not any("grid_slices" in row for row in rows):
         return steps
     expanded: list[PowerInterval] = []
     count = 60 // minutes
     for index, row in enumerate(rows):
         ordinary = steps[index * count : (index + 1) * count]
-        if "grid_slices" not in row:
+        split = equipment.get(str(index)) if equipment else None
+        if split is not None:
+            pieces = _issue_steps(split[str(minutes)])
+        elif "grid_slices" in row:
+            pieces = _issue_steps(row["grid_slices"])
+        else:
             expanded.extend(ordinary)
             continue
-        pieces = _issue_steps(row["grid_slices"])
         if (
             pieces[0].start != ordinary[0].start
             or pieces[-1].end != ordinary[-1].end
             or any(a.end != b.start for a, b in pairwise(pieces))
         ):
-            raise ValueError("Stored grid slices must cover their hour.")
+            raise ValueError("Stored power slices must cover their hour.")
         expanded.extend(pieces)
     return tuple(expanded)
 
@@ -396,9 +405,11 @@ def stops_laid_on(
             if recorded and stops:
                 # issued_day has already validated the hourly steps on this source.
                 rows = cast(list[dict[str, Any]], (version or issue).steps)
-                steps = _with_grid_slices(steps, rows, minutes)
+                stages = (version or issue).stages
+                equipment = stages.get("equipment_slices") if isinstance(stages, dict) else None
+                steps = _with_stop_slices(steps, rows, minutes, equipment)
                 if minutes == 15:
-                    hourly_steps = _with_grid_slices(hourly_steps, rows, 60)
+                    hourly_steps = _with_stop_slices(hourly_steps, rows, 60, equipment)
     power = MethodDayPower(
         steps,
         daylight,

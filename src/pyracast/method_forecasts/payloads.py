@@ -197,6 +197,7 @@ def figures(
     )
     payloads: dict[str, dict[str, object]] = {"60": hourly_payload}
     scenarios: dict[str, dict[str, object] | None] = {"60": hourly_scenario}
+    quarter_slices: tuple[PowerInterval, ...] = ()
     try:
         quarter_result = quarter_figures(
             hourly_payload,
@@ -234,10 +235,28 @@ def figures(
     else:
         payloads["15"] = quarter_result
         scenarios["15"] = quarter_scenario
+    stages = recorded_stages(day)
+    if isinstance(day, PartOutDay) and stages is not None:
+        # Equipment-only hours have different hourly and quarter profiles for stops.
+        split = {
+            str(i): {
+                str(minutes): [
+                    {"start": p.start.isoformat(), "end": p.end.isoformat(), "power_mw": p.power_mw}
+                    for p in intervals
+                    if steps[i].start <= p.start < steps[i].end
+                ]
+                for minutes, intervals in ((60, hourly_slices), (15, quarter_slices))
+                if intervals
+            }
+            for i, part in enumerate(day.parts)
+            if isinstance(part, tuple)
+        }
+        if split:
+            stages["equipment_slices"] = split
     return {
         "payloads": payloads,
         "outage_scenarios": _json(scenarios),
-        "stages": _json(recorded_stages(day)),
+        "stages": _json(stages),
         "steps": recorded_steps(steps, day),
     }
 
