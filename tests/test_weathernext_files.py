@@ -538,3 +538,40 @@ def test_reader_boundary_refuses_missing_rounded_and_malformed_init_time_before_
     asked = _hour_requests(files)
     assert len(asked) == 1
     assert not any("If-Match" in req.headers for req in asked)
+
+
+@pytest.mark.parametrize(
+    ("status", "pause"),
+    [(500, False), (502, False), (503, False), (504, False), (429, True), (503, True)],
+)
+def test_brief_server_failure_retries_only_the_failed_range(
+    files: WeatherNextFiles, monkeypatch: pytest.MonkeyPatch, status: int, pause: bool
+) -> None:
+    blocked = files.hour(20)
+    attempts = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"/{blocked}" and "If-Match" in request.headers:
+            attempts.append((request.headers["Range"], request.headers["If-Match"]))
+            if len(attempts) == 1:
+                return httpx.Response(status, headers={"Retry-After": "180"} if pause else {})
+        return files(request)
+
+    monkeypatch.setattr(roads, "sleep", lambda _: None)
+    monkeypatch.setattr(
+        roads,
+        "store_client",
+        lambda address, _params: httpx.Client(
+            base_url=address, transport=httpx.MockTransport(answer)
+        ),
+    )
+    if pause:
+        with pytest.raises(OpenMeteoError) as caught:
+            _read()
+        assert (caught.value.status_code, caught.value.retry_after_seconds) == (status, 180)
+        assert len(attempts) == 1
+        return
+    assert _read().values[0].tolist() == list(LIGHT)
+    assert attempts[0] == attempts[1]
+    assert files.probes == 24
+    assert len(files.bulk_bytes) == 24

@@ -73,7 +73,7 @@ def _parse_refusals(raw: object) -> dict[str, int]:
     return {
         key: value
         for key, value in _as_dict(raw).items()
-        if isinstance(key, str) and isinstance(value, int) and value > 0
+        if isinstance(key, str) and isinstance(value, int) and value >= 0
     }
 
 
@@ -384,7 +384,7 @@ def record_outcome(
         for road, until in road_waits.items()
         if until > now
     }
-    active_refusals = {key: count for key, count in point_refusals.items() if count > 0}
+    active_refusals = {key: count for key, count in point_refusals.items() if count >= 0}
     prefix = "renewal_" if renewal else ""
     updates: dict[str, object] = {
         prefix + "next_ask_at": next_ask,

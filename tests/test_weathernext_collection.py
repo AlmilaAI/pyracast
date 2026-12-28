@@ -8,6 +8,8 @@ import httpx
 import numpy as np
 import pytest
 from django.conf import LazySettings
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.hosted_weather.models import (
@@ -1212,3 +1214,96 @@ def test_reserve_stops_when_a_note_consumes_the_turn(
     assert len(service.requests) == 1
     assert not WeatherReceipt.objects.filter(exchange_kind=ExchangeKind.ENSEMBLE).exists()
     assert not CentreRun.objects.exists()
+
+
+def test_reserve_only_primary_stays_due_when_the_turn_has_thirty_seconds_left(
+    at: Callable[[datetime], None], service: WeatherNextService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elapsed = 0
+    monkeypatch.setattr(collection, "monotonic", lambda: elapsed)
+
+    def slow_throttle(*args: object, day: date | None = None, **kwargs: object) -> ReadRun:
+        nonlocal elapsed
+        assert day == DAY - timedelta(days=1)
+        elapsed = 130
+        at(DAWN + timedelta(seconds=elapsed))
+        raise OpenMeteoError(
+            "provider_request_failed", retryable=True, status_code=429, retry_after_seconds=600
+        )
+
+    monkeypatch.setattr(collection, "read_apart", slow_throttle)
+    deliver(DAWN_RUN)
+    state = CentreRunState.objects.get()
+    assert state.next_ask_at is None
+    assert state.broken_answers == 0
+    assert not service.requests
+    others = [r.job for r in collection._wanted(timezone.now(), ()) if r != DAWN_RUN]
+    assert collection.next_run(timezone.now(), without=others) == DAWN_RUN
+    deliver(DAWN_RUN)
+    assert CentreRun.objects.get().road == Road.PAID
+
+
+def test_reserve_errors_back_off_while_google_still_polls_every_minute(
+    at: Callable[[datetime], None], files: Files, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start = _on_the_25th("08:40")
+    calls = []
+
+    def broken(*args: object) -> list[CentreRun]:
+        calls.append(timezone.now())
+        raise OpenMeteoError("provider_request_failed", retryable=True, status_code=502)
+
+    monkeypatch.setattr(collection, "_from_the_paid_service", broken)
+    for minute in range(31):
+        at(start + minute * MINUTE)
+        deliver(BID_RUN)
+    assert files.asked == [BID_RUN] * 31
+    assert calls == [start + minute * MINUTE for minute in (0, 1, 3, 7, 15, 30)]
+
+
+def test_throttled_runs_share_one_arrival_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(collection, "_wanted", lambda *_: iter((DAWN_RUN, BID_RUN)))
+    for run in DAWN_RUN, BID_RUN:
+        CentreRunState.objects.create(
+            source=run.source,
+            starts_at=run.starts_at,
+            road_waits={Road.GOOGLE.value: (DAWN + 10 * MINUTE).isoformat()},
+        )
+    with CaptureQueriesContext(connection) as one:
+        assert collection.next_run(DAWN, without=[BID_RUN.job]) == DAWN_RUN
+    with CaptureQueriesContext(connection) as both:
+        assert collection.next_run(DAWN) == DAWN_RUN
+    assert len(both) == len(one)
+
+
+def test_short_turn_cuts_the_box_and_leaves_the_outside_point_due(
+    files: Files,
+    at: Callable[[datetime], None],
+    service: WeatherNextService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    live_point_feed(35.2, 33.3, "Europe/Istanbul", DAWN)
+    files.there = True
+    box = files(DAWN_RUN, Road.GOOGLE, [], seconds=160)
+    WeatherNextBox.objects.create(
+        starts_at=DAWN_RUN.starts_at,
+        published_at=box.published_at,
+        first_seen_at=box.first_seen_at,
+        downloaded_bytes=box.downloaded_bytes,
+        content=box.content,
+    )
+    elapsed = 0
+    monkeypatch.setattr(collection, "monotonic", lambda: elapsed)
+
+    def slow() -> None:
+        nonlocal elapsed
+        elapsed = 130
+        at(DAWN + timedelta(seconds=elapsed))
+
+    files.before_answer = slow
+    deliver(DAWN_RUN)
+    assert CentreRun.objects.get(day=DAY).layout["points"] == [[39.05, 35.05]]
+    assert CentreRunState.objects.get().next_ask_at is None
+    assert not service.requests
+    deliver(DAWN_RUN)
+    assert CentreRun.objects.get(road=Road.PAID).layout["points"] == [[35.2, 33.3]]

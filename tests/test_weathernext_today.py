@@ -89,7 +89,7 @@ from tests.support.morning_history import (
 )
 from tests.support.notifications import confirmed_save
 from tests.support.public_store import whole
-from tests.support.weather_centres import deliver, live_point_feed
+from tests.support.weather_centres import deliver, live_plant, live_point_feed
 from tests.support.weathernext import LIGHT
 from tests.support.weathernext_files import WeatherNextFiles, globe, serve
 
@@ -1220,3 +1220,76 @@ def test_staggered_primary_never_repeats_the_committed_day(
     assert files.bulk_bytes == {
         (key[1:], files.objects[key[1:]].etag): end - 64 for key, end in ranges.items()
     }
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_late_point_needs_three_source_checks_before_a_gap(
+    monkeypatch: pytest.MonkeyPatch, paused: bool
+) -> None:
+    clock = DAWN_TIME
+    run = DAWN_TOMORROW
+    monkeypatch.setattr(timezone, "now", lambda: clock)
+    monkeypatch.setattr(weathernext_files, "_now", lambda _: clock)
+    first, late = (39.0, 35.0), (38.29, 34.96)
+    live_plant(*first)
+    _run_child_in_process(monkeypatch)
+    files = _both_day_files(
+        monkeypatch,
+        run,
+        dict.fromkeys((_cell(*first), _cell(*late), _cell(35.8, 25.6)), LIGHT),
+        {_cell(*first): LIGHT, _cell(*late): tuple(1600.0 if v else 0.0 for v in LIGHT)},
+        published_at=clock - MINUTE,
+    )
+    deliver(run)
+    state = CentreRunState.objects.get()
+    if paused:
+        state.road_waits = {Road.GOOGLE.value: (clock + 5 * MINUTE).isoformat()}
+        state.save(update_fields=["road_waits"])
+    live_plant(*late)
+    others = [r.job for r in collection._wanted(clock, ()) if r != run]
+    probes = files.probes
+    if paused:
+        deliver(run)
+        connection.close()
+        assert files.probes == probes
+        state.refresh_from_db()
+        assert not any(state.point_refusals.values())
+        assert state.renewal_broken_answers == 0
+        assert collection.next_run(clock, without=others) is None
+        clock += 5 * MINUTE
+    for attempt, wait in enumerate((1, 2, 0), 1):
+        assert collection.next_run(clock, without=others) == run
+        deliver(run)
+        state.refresh_from_db()
+        assert files.probes == probes + 24 * attempt
+        assert collection.next_run(clock, without=others) is None
+        gaps = CentreRun.objects.filter(day=TODAY, gap="unreadable")
+        if wait:
+            assert not gaps.exists()
+            assert list(state.point_refusals.values()) == [attempt]
+            assert state.renewal_next_ask_at == clock + wait * MINUTE
+            clock += wait * MINUTE
+        else:
+            assert gaps.get().layout["points"] == [list(late)]
+
+
+def test_renewal_alone_cannot_mark_a_refused_live_primary_held(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: DAWN_TIME)
+    monkeypatch.setattr(weathernext_files, "_now", lambda _: DAWN_TIME)
+    point = (39.0, 35.0)
+    live_plant(*point)
+    _run_child_in_process(monkeypatch)
+    _both_day_files(
+        monkeypatch,
+        DAWN_TOMORROW,
+        {_cell(35.8, 25.6): LIGHT, _cell(*point): (float("nan"),) * 24},
+        {_cell(*point): LIGHT},
+        published_at=DAWN_TIME - MINUTE,
+    )
+    deliver(DAWN_TOMORROW)
+    assert CentreRun.objects.get().day == TODAY
+    state = CentreRunState.objects.get()
+    assert state.point_refusals
+    assert state.held_at is None

@@ -83,7 +83,7 @@ from .reading.light import RefusedLightError
 from .reading.paid_clouds import read_paid_clouds
 from .reading.weathernext import RunReplacedError, read_weathernext
 from .reading.weathernext_files import WRITTEN_LATE
-from .reads import CAME_IN_TIME, FOR_TODAY, habits_by_cycle, same_at_every_shared_point
+from .reads import CAME_IN_TIME, FOR_TODAY, Cycle, habits_by_cycle, same_at_every_shared_point
 from .runs import (
     DAY,
     FIRST_WEATHERNEXT_DAY,
@@ -554,6 +554,7 @@ def _due_targets(
     state: RunState | None,
     now: datetime,
     demand: _Demand,
+    reserve_open: Callable[[Run], bool],
 ) -> _Due | None:
     if state and state.dispatched_at and state.dispatched_at > now - DISPATCH_COOL:
         return None
@@ -572,7 +573,7 @@ def _due_targets(
             and Road.PAID not in waits
             and missing & demand.live & demand.history
             and not _in_morning_protection(now, MOST_SECONDS)
-            and now >= reserve_from(run, _habit_for(run))
+            and reserve_open(run)
         )
     renewal = False
     live = work.live
@@ -788,13 +789,22 @@ def _due_runs_with_mode(
         hosted_covered,
         hosted_pairs=hosted_pairs if store_open else (),
     )
+    reserve_habits: dict[Cycle, Habit] | None = None
+
+    def reserve_open(run: Run) -> bool:
+        nonlocal reserve_habits
+        if reserve_habits is None:
+            reserve_habits = habits_by_cycle([Source.WEATHERNEXT])
+        habit = reserve_habits.get((run.source, run.starts_at.hour), habit_of(run.source, ()))
+        return now >= reserve_from(run, habit)
+
     absent: list[_Due] = []
     for run, work in candidates.items():
         if run.job in without or (past_only and not _batchable(run, now, live=bool(demand.live))):
             continue
         if not _seconds_for(run, now, morning_held=morning_held):
             continue
-        if due := _due_targets(run, work, boxes, states.get(run), now, demand):
+        if due := _due_targets(run, work, boxes, states.get(run), now, demand, reserve_open):
             absent.append(due)
 
     def priority(item: _Due) -> tuple[bool, int, datetime, bool, datetime, int]:
@@ -933,7 +943,7 @@ def _record_road_error(
         return
     attempt.had_broken = True
     attempt.last_error = error.code
-    if run.source != Source.WEATHERNEXT and len(ROADS[run.source]) > 1:
+    if len(ROADS[run.source]) > 1 and (run.source, road) != (Source.WEATHERNEXT, Road.GOOGLE):
         until = now + broken_wait(attempt.broken_answers)
         attempt.road_waits[road] = max(attempt.road_waits.get(road, until), until)
         save_road_wait(run, road, attempt.road_waits[road])
@@ -1014,16 +1024,14 @@ def _finish_attempt(
                 next_ask = reserve_start
             elif reserve_start <= now < last_look(run.day):
                 next_ask = min(next_ask, now + FAST_STEP)
-        has_paused_road = len(open_roads) < len(eligible_roads)
-        broken = (
-            attempt.broken_answers
-            if attempt.had_broken
-            else (
-                max(attempt.broken_answers - 1, 0)
-                if has_paused_road and run.source != Source.WEATHERNEXT
-                else 0
-            )
-        )
+        if attempt.had_broken:
+            broken = attempt.broken_answers
+        elif len(open_roads) < len(eligible_roads) and (
+            run.source != Source.WEATHERNEXT or Road.PAID in attempt.road_waits
+        ):
+            broken = max(attempt.broken_answers - 1, 0)
+        else:
+            broken = 0
         last_error = attempt.last_error or NOT_READY
     if paid_opens_at and next_ask and now < paid_opens_at < next_ask:
         next_ask = paid_opens_at
@@ -1354,7 +1362,7 @@ def _completed(run: Run, days: tuple[date, ...], *, past_only: bool) -> bool:
         source=run.source, starts_at=run.starts_at, day__in=days
     ).values_list("day", "gap")
     supplied = {day for day, gap in results if not gap}
-    return bool(supplied) and all(day in supplied for day, _ in results)
+    return supplied.issuperset(days)
 
 
 def _deliver_primary(run: Run, work: _PrimaryWork, paid_meter: PaidMeter, turn: _Turn) -> bool:
@@ -1366,7 +1374,14 @@ def _deliver_primary(run: Run, work: _PrimaryWork, paid_meter: PaidMeter, turn: 
     seconds = turn.seconds(run, now, bulk=bulk)
     if not seconds:
         return False
-    if state.next_ask_at and state.next_ask_at > now:
+    reserve_deferred = (
+        not bulk
+        and not work.past
+        and reserve_from(run, habit) <= now < last_use(run)
+        and Road.PAID not in waits
+        and seconds < PROVIDER_REQUEST.total_seconds()
+    )
+    if reserve_deferred or (state.next_ask_at and state.next_ask_at > now):
         if work.box and points_in_box(work.points) - work.refused:
             with transaction.atomic():
                 return _cut_local_box(run, work.box, work, now)
@@ -1420,7 +1435,11 @@ def _cut_local_renewal(
     started = monotonic()
     day = stored.day
     answer = cut_renewal(run, stored, fresh)
-    rows, _ = _point_rows(run, fresh, Road.GOOGLE, answer, day=day, refusals=state.point_refusals)
+    rows = [_row(run, Road.GOOGLE, answer, day=day)] if answer else []
+    kept = set(point_pairs(answer.layout["points"])) if answer else set()
+    # Zero suppresses repeated local cuts during a wait. Only a source check spends a refusal.
+    for point in set(fresh) - kept:
+        state.point_refusals[refusal_key(day, point)] = 0
     with transaction.atomic():
         if rows and not _keep(run, rows, part, started, asked=len(fresh)):
             return False
@@ -1439,8 +1458,7 @@ def _deliver_renewal(run: Run, now: datetime, turn: _Turn) -> bool:
     day = run.day - DAY
     state, _ = CentreRunState.objects.get_or_create(source=run.source, starts_at=run.starts_at)
     stored = WeatherNextRenewal.objects.filter(starts_at=run.starts_at, day=day).first()
-    separate = run.starts_at.hour != 6
-    due = state.renewal_next_ask_at if separate else state.next_ask_at
+    due = state.next_ask_at if run.starts_at.hour == 6 else state.renewal_next_ask_at
     now = timezone.now()
     if not _renewal_open(now) or day not in _target_days(run, now) or not turn.seconds(run, now):
         return False
@@ -1452,15 +1470,29 @@ def _deliver_renewal(run: Run, now: datetime, turn: _Turn) -> bool:
     waiting = (due is not None and now < due) or Road.GOOGLE in parse_road_waits(
         state.road_waits, now
     )
-    started = monotonic()
-    if stored and fresh and (waiting or len(fresh) == len(points)):
-        return _cut_local_renewal(run, state, stored, fresh, part)
+    cut = False
+    if stored and fresh:
+        cut = _cut_local_renewal(run, state, stored, fresh, part)
+        if not waiting:
+            points, part = _renewal_work(run, timezone.now())
+    if waiting or not points:
+        return cut
+    return _read_renewal(run, turn, stored, points, part) or cut
+
+
+def _read_renewal(
+    run: Run, turn: _Turn, stored: WeatherNextRenewal | None, points: Points, part: int
+) -> bool:
+    day = run.day - DAY
+    now = timezone.now()
     seconds = turn.seconds(run, now, bulk=True)
-    if waiting or not seconds:
+    if not seconds or not _renewal_open(now) or day not in _target_days(run, now):
         return False
+    separate = run.starts_at.hour != 6
     claimed = claim_try(run, now, renewal=separate)
     if claimed is None:
         return False
+    started = monotonic()
     attempt = _Attempt(
         claimed.broken_answers, claimed.road_waits, claimed.point_refusals.copy(), renewal=separate
     )

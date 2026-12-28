@@ -83,7 +83,7 @@ def limits(seconds: float) -> Limits:
 def _limits_for(run: Run, road: Road, seconds: float) -> Limits:
     if run.source == Source.WEATHERNEXT:
         # A run takes some 400 MB: every hour's globe is read from the South Pole to the points.
-        return replace(limits(seconds), bytes=700 * _MEGABYTE, part_bytes=PART_BYTES, pause=None)
+        return replace(limits(seconds), bytes=700 * _MEGABYTE, part_bytes=PART_BYTES)
     if run.source == Source.ICON:
         return replace(
             limits(seconds),
