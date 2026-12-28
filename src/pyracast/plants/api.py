@@ -48,7 +48,6 @@ from pyracast.metering.code_state import is_operator_hold
 from pyracast.metering.market_calls import EpiasJobError, EpiasJobStatus
 from pyracast.metering.market_price_models import MarketPrice, PriceSeries, SystemDirection
 from pyracast.metering.models import EpiasConnection, OfficialScheduleJob
-from pyracast.metering.official_schedule_history import PlanHistory
 from pyracast.metering.official_schedules import (
     official_schedule_configured,
     official_schedule_hours,
@@ -258,16 +257,14 @@ def _read_plan_publication(
     any_published = bool(
         official_schedule_hours(plant, window_start, window_end, known_by=known_by)
     )
-    jobs = list(
+    unpublished_days = frozenset(
         OfficialScheduleJob.objects.filter(
             mapping__plant_id=plant.pk,
             target_date__range=(start_day, end_day),
             status=EpiasJobStatus.AWAITING_PUBLICATION,
             last_error=EpiasJobError.UNPUBLISHED_DATA,
-        ).values_list("mapping_id", "target_date")
+        ).values_list("target_date", flat=True)
     )
-    history = PlanHistory.read({key for key, _ in jobs}, start_day, end_day, known_by=known_by)
-    unpublished_days = frozenset(day for key, day in jobs if (key, day) not in history.absent)
     return PlanPublicationEvidence(any_published, unpublished_days)
 
 

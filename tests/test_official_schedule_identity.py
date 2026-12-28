@@ -40,6 +40,7 @@ from pyracast.metering import market_checks, official_schedules
 from pyracast.metering.code_state import workspace_code_state
 from pyracast.metering.directory_models import DirectoryScope
 from pyracast.metering.directory_reconcile import reconcile_market_directory
+from pyracast.metering.market_calls import UNIT_NOT_LISTED
 from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
@@ -2504,7 +2505,7 @@ def test_a_past_day_on_which_the_market_did_not_list_the_plant_has_no_plan(
 
     job.refresh_from_db()
     assert (job.status, job.last_error, job.automatic_returns) == (
-        (EpiasJobStatus.AWAITING_PUBLICATION, EpiasJobError.UNPUBLISHED_DATA, 0)
+        (EpiasJobStatus.AWAITING_PUBLICATION, UNIT_NOT_LISTED, 0)
         if settled
         else (EpiasJobStatus.PENDING, EpiasJobError.PROVIDER_FAILURE, 1)
     )

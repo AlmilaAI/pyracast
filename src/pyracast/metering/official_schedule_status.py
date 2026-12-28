@@ -19,7 +19,6 @@ from pyracast.metering.models import (
     ScheduleReceipt,
 )
 from pyracast.metering.official_schedule_discovery import current_discoveries
-from pyracast.metering.official_schedule_history import PlanHistory
 from pyracast.metering.official_schedule_knowledge import (
     latest_receipts,
     standing_basis_confirmations,
@@ -34,6 +33,7 @@ from pyracast.metering.official_schedule_scheduler import (
     HISTORY_DAYS,
     eligible_collection_mappings,
     eligible_mappings,
+    expected_unit_absence,
     mapping_change_holds,
     settled_collection_jobs,
 )
@@ -143,21 +143,14 @@ def schedule_steps(plant_ids: Collection[int], now: datetime) -> dict[int, Sched
         if mapping.on_hold
     }
     received = _received(held_days, first, today)
-    settled = _settled_days(used, first, today)
-    days_to_check = (held_days - received.keys()) | {
-        key for key, missed in settled.items() if missed is not None
-    }
-    history = PlanHistory.read({mapping_id for mapping_id, _ in days_to_check}, first, today)
-    days_by_plant = {
-        plant_id: history.expected_days(days) for plant_id, days in days_by_plant.items()
-    }
+    settled, absent = _settled_days(used, first, today)
     unconfirmed = set(
         _unconfirmed_days(plant_ids).values_list("mapping__plant_id", flat=True).distinct()
     )
     return {
         plant_id: ScheduleSteps(
             review=needs_mapping_review(
-                collections[plant_id], held_day_missing=_held_day_missing(days, received)
+                collections[plant_id], held_day_missing=_held_day_missing(days, received, absent)
             ),
             basis=plant_id in unconfirmed,
             missed=len(_missed_days(days, settled)),
@@ -312,16 +305,7 @@ def unconfirmed_plan_days(plant: Plant) -> tuple[UnconfirmedPlanDays, ...]:
         .order_by("mapping__starts_on", "mapping_id")
         .values_list("mapping_id", "days", "mapping__starts_on", "scope_end")
     )
-    items = list(rows)
-    if not items:
-        return ()
-    history = PlanHistory.read(
-        {key for key, _, _, _ in items}, min(first for _, _, first, _ in items)
-    )
-    return tuple(
-        UnconfirmedPlanDays(key, count, next(history.spans(key, first, end))[0], end)
-        for key, count, first, end in items
-    )
+    return tuple(UnconfirmedPlanDays(*row) for row in rows)
 
 
 def confirmed_plan_days(mapping_id: int, starts_on: date) -> int:
@@ -353,26 +337,25 @@ def basis_periods(
 def schedule_collection_facts(plant: Plant, today: date) -> ScheduleCollectionFacts:
     first = _first_collection_day(today)
     mappings = _collection_mappings((plant.pk,), today)[plant.pk]
-    history = PlanHistory.read({mapping.pk for mapping in mappings}, first, today)
-    days = history.expected_days(preferred_schedule_days(mappings, first, today))
-    expected = {(mapping.pk, day) for day, mapping in days.items()}
+    days = preferred_schedule_days(mappings, first, today)
+    settled, absent = _settled_days(days.values(), first, today)
+    expected = {(mapping.pk, day) for day, mapping in days.items()} - absent
     received = _received(expected, first, today)
-    settled = _settled_days(days.values(), first, today)
     coverage = (
         ScheduleCoverage(
-            first=min(days),
+            first=min(day for _, day in expected),
             expected=len(expected),
             received=len(received),
             withheld=sum(outcome == "withheld" for outcome in received.values()),
             waiting=len(expected - received.keys() - settled.keys()),
         )
-        if days
+        if expected
         else None
     )
     return ScheduleCollectionFacts(
         coverage,
         _missed_days(days, settled),
-        held_day_missing=_held_day_missing(days, received),
+        held_day_missing=_held_day_missing(days, received, absent),
     )
 
 
@@ -382,15 +365,21 @@ def _first_collection_day(today: date) -> date:
 
 def _settled_days(
     mappings: Iterable[OfficialScheduleMapping], first: date, last: date
-) -> dict[tuple[int, date], MissedScheduleDay | None]:
-    return {
-        (mapping_id, day): MissedScheduleDay(day, status == EpiasJobStatus.AWAITING_PUBLICATION)
-        if is_missed
-        else None
-        for mapping_id, day, status, is_missed in settled_collection_jobs(
-            {mapping.pk for mapping in mappings}, first, last
-        )
-    }
+) -> tuple[dict[tuple[int, date], MissedScheduleDay | None], set[tuple[int, date]]]:
+    settled: dict[tuple[int, date], MissedScheduleDay | None] = {}
+    absent: set[tuple[int, date]] = set()
+    for mapping_id, day, status, missed, expected_absence in settled_collection_jobs(
+        {mapping.pk for mapping in mappings}, first, last
+    ):
+        if expected_absence:
+            absent.add((mapping_id, day))
+        else:
+            settled[mapping_id, day] = (
+                MissedScheduleDay(day, status == EpiasJobStatus.AWAITING_PUBLICATION)
+                if missed
+                else None
+            )
+    return settled, absent
 
 
 def _missed_days(
@@ -405,10 +394,13 @@ def _missed_days(
 
 
 def _held_day_missing(
-    days: Mapping[date, _HeldMapping], received: Mapping[tuple[int, date], str]
+    days: Mapping[date, _HeldMapping],
+    received: Mapping[tuple[int, date], str],
+    absent: set[tuple[int, date]],
 ) -> bool:
     return any(
-        mapping.on_hold and (mapping.pk, day) not in received for day, mapping in days.items()
+        mapping.on_hold and (mapping.pk, day) not in received and (mapping.pk, day) not in absent
+        for day, mapping in days.items()
     )
 
 
@@ -418,16 +410,17 @@ def schedule_progress(plant: Plant, first: date, last: date) -> OfficialSchedule
         .filter(plant=plant, starts_on__lte=last)
         .filter(Q(ends_before__isnull=True) | Q(ends_before__gt=first))
     )
-    preferred = preferred_schedule_days(mappings, first, last)
-    history = PlanHistory.read({mapping.pk for mapping in mappings}, first, last)
-    expected = history.expected_days(preferred)
-    covered = {(mapping.pk, day) for day, mapping in expected.items()}
+    covered = {
+        (mapping.pk, day) for day, mapping in preferred_schedule_days(mappings, first, last).items()
+    }
     dates = (first, last)
     mapping_ids = [mapping.pk for mapping in mappings]
     saved = _received(covered, first, last)
-    rows = OfficialScheduleJob.objects.filter(
-        mapping_id__in=mapping_ids, target_date__range=dates
-    ).values_list("mapping_id", "target_date", "status")
+    rows = (
+        OfficialScheduleJob.objects.filter(mapping_id__in=mapping_ids, target_date__range=dates)
+        .annotate(absent=expected_unit_absence())
+        .values_list("mapping_id", "target_date", "status", "absent")
+    )
     states: dict[EpiasJobStatus, set[tuple[int, date]]] = {
         status: set()
         for status in (
@@ -437,12 +430,15 @@ def schedule_progress(plant: Plant, first: date, last: date) -> OfficialSchedule
             EpiasJobStatus.FAILED,
         )
     }
-    for mapping_id, day, status in rows:
+    absent_days = 0
+    for mapping_id, day, status, absent in rows:
         identity = (mapping_id, day)
-        if status in states and identity in covered and identity not in saved:
+        if absent and identity in covered:
+            covered.remove(identity)
+            absent_days += 1
+        elif status in states and identity in covered and identity not in saved:
             states[EpiasJobStatus(status)].add(identity)
-    unconfigured = (last - first).days + 1 - len(preferred)
-    requested = len(covered) + unconfigured
+    requested = (last - first).days + 1 - absent_days
     return OfficialScheduleProgress(
         requested=requested,
         archived=sum(outcome == "coherent" for outcome in saved.values()),
@@ -450,7 +446,7 @@ def schedule_progress(plant: Plant, first: date, last: date) -> OfficialSchedule
         queued=len(states[EpiasJobStatus.PENDING]) + len(states[EpiasJobStatus.RUNNING]),
         unavailable=len(states[EpiasJobStatus.AWAITING_PUBLICATION]),
         failed=len(states[EpiasJobStatus.FAILED]),
-        unconfigured=unconfigured,
+        unconfigured=requested - len(covered),
     )
 
 

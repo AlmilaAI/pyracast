@@ -61,20 +61,22 @@
 
 ## Production plans
 - Missing matches and provider failures retry daily without alerts. Ambiguity needs review.
-- Plant and unit EICs preserve links through renumbering and reconnects if all local revisions
-  agree. Reconnects require fresh verification under manual overrides too. Dated manual links
-  win and check dated catalogues on save and read. Misses pass. Ambiguity and failures block.
-  Contradictions prevent saving or hide covered days, including shadowed links, until revocation.
-- Complete unit-days commit separately. Identical answers add receipts. Empty replies stay
-  unpublished. Invalid or conflicting replies quarantine and keep
+- Plant/unit EICs keep links across renumbering and reconnection while every intervening local
+  revision holds them. Dated manual links win and check dated catalogues
+  on save/read; misses pass, ambiguity/failure blocks, contradictions block save or mask covered
+  days (including shadowed automatic links) until revoked.
+- Reconnects need fresh verification even under manual overrides.
+- Complete unit-days commit independently by unit EIC and day; identical answers add a receipt,
+  empty replies stay unpublished, and invalid or conflicting replies quarantine and keep
   `official_schedule_incidents` open until a validated receipt arrives.
-- Before the first verified plan attempt or complete receipt, a day drops from automatic coverage
-  when its own dated catalogues show every linked unit absent. Earlier unknown days remain collectable.
-  Explicit backfill can check corrected catalogues.
-- A month read (`src/pyracast/metering/plan_months.py`) must repeat every held day. Each day keeps
-  its identity proof and edition. Missing days and retries are read alone.
-- EPİAŞ names no revision, so several units or pages give no KGÜP total. Withheld receipts allow
-  rechecks. Stored days reuse newer shared editions.
+- A day absent from the unit catalogue is missed only after a complete plan for that mapping.
+- A past month comes in one answer (`src/pyracast/metering/plan_months.py`), each day keeping its
+  own identity proof and edition. The month counts only while it repeats every held day; days it
+  lacks and retries are asked alone.
+- EPİAŞ names no revision, so several
+  units or pages give no KGÜP total; withheld
+  receipts allow rechecks. A stored day takes a newer
+  shared edition without another request.
 - `retrieved_at` marks provider observation; `ScheduleKnowledge.available_at` gates private
   visibility/screen times; `src/pyracast/metering/official_schedule_knowledge.py` orders per-plant
   decisions by `sequence`.

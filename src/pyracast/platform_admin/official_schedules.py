@@ -28,7 +28,6 @@ from pyracast.metering.market_controls import (
 )
 from pyracast.metering.models import EpiasConnection, OfficialScheduleMapping
 from pyracast.metering.official_schedule_discovery import current_discoveries
-from pyracast.metering.official_schedule_history import PlanHistory
 from pyracast.metering.official_schedule_knowledge import standing_basis_confirmations
 from pyracast.metering.official_schedule_scheduler import (
     DAY,
@@ -523,16 +522,12 @@ def official_schedules(  # noqa: C901
             progress = schedule_progress(
                 plant, backfill_form.cleaned_data["first"], backfill_form.cleaned_data["last"]
             )
-        mappings = list(
+        mappings = (
             OfficialScheduleMapping.objects.filter(plant=plant)
             .prefetch_related(
                 "units", Prefetch("basis_confirmations", queryset=standing_basis_confirmations())
             )
             .order_by("-starts_on", "-pk")
-        )
-        history = PlanHistory.read(
-            {mapping.pk for mapping in mappings},
-            min((mapping.starts_on for mapping in mappings), default=today),
         )
         return TemplateResponse(
             request,
@@ -560,17 +555,10 @@ def official_schedules(  # noqa: C901
                 "mappings": [
                     (
                         mapping,
-                        next(
-                            history.spans(mapping.pk, mapping.starts_on, mapping.ends_before),
-                            (None, None),
-                        )[0],
                         [
-                            (first, end - DAY if end else None, period.basis)
+                            (period, period.ends_before - DAY if period.ends_before else None)
                             for period in basis_periods(
                                 mapping.basis_confirmations.all(), mapping.ends_before
-                            )
-                            for first, end in history.spans(
-                                mapping.pk, period.first, period.ends_before
                             )
                         ],
                     )

@@ -109,9 +109,9 @@
       </div>
     {% endif %}
     <ul>
-      {% for mapping, first_expected, periods in mappings %}
+      {% for mapping, periods in mappings %}
         <li>
-          {{ first_expected|date:"j M Y" }}
+          {{ mapping.starts_on|date:"j M Y" }}
           {% if mapping.ends_before %}— {% blocktranslate with end=mapping.ends_before|date:"j M Y" %}before {{ end }}{% endblocktranslate %}{% endif %}
           {% if mapping.revoked_at %}· {% translate "Revoked" %}{% endif %}
           {% if mapping.connection_revision_id %}
@@ -128,8 +128,8 @@
           </ul>
           {% if mapping.measurement_basis %}<p>{{ mapping.get_measurement_basis_display }}</p>{% endif %}
           {% if mapping.connection_revision_id and not mapping.revoked_at %}
-            {% for first, last, basis in periods %}
-              <p>{% if last %}{{ first|date:"j M Y" }} – {{ last|date:"j M Y" }} · {{ basis.label }}{% else %}{% blocktranslate with first=first|date:"j M Y" basis=basis.label %}From {{ first }} · {{ basis }}{% endblocktranslate %}{% endif %}</p>
+            {% for period, last in periods %}
+              <p>{% if last %}{{ period.first|date:"j M Y" }} – {{ last|date:"j M Y" }} · {{ period.basis.label }}{% else %}{% blocktranslate with first=period.first|date:"j M Y" basis=period.basis.label %}From {{ first }} · {{ basis }}{% endblocktranslate %}{% endif %}</p>
             {% endfor %}
             {% with mapping_id=mapping.pk|stringformat:"d" %}
             <details{% if basis_form.mapping.value == mapping_id %} open{% endif %}>
@@ -210,7 +210,6 @@
       <h2 id="history-result" tabindex="-1" data-page-focus>{% translate "Collection progress" %}</h2>
       <p class="row-meta">{{ backfill_form.cleaned_data.first|date:"j M Y" }}{% if backfill_form.cleaned_data.first != backfill_form.cleaned_data.last %} – {{ backfill_form.cleaned_data.last|date:"j M Y" }}{% endif %}</p>
       <div role="status">
-        {% if progress.requested %}
         <dl class="facts">
           <div><dt>{% translate "Archived days" %}</dt><dd>{{ progress.archived }} / {{ progress.requested }}</dd></div>
           {% if progress.withheld %}<div><dt>{% translate "Saved days without a usable total" %}</dt><dd>{{ progress.withheld }}</dd></div>{% endif %}
@@ -219,9 +218,6 @@
           {% if progress.failed %}<div><dt>{% translate "Failed" %}</dt><dd>{{ progress.failed }}</dd></div>{% endif %}
           {% if progress.unconfigured %}<div><dt>{% translate "Without a verified mapping" %}</dt><dd>{{ progress.unconfigured }}</dd></div>{% endif %}
         </dl>
-        {% else %}
-          <p>{% translate "No plan days in this range." %}</p>
-        {% endif %}
       </div>
       {% if progress.queued %}
         <p class="row-meta">{% translate "Collection continues in the background." %}</p>

@@ -58,9 +58,9 @@ from pyracast.metering.directory_models import (
 from pyracast.metering.directory_models import (
     DirectoryScope as DirectoryScope,
 )
+from pyracast.metering.market_calls import UNIT_NOT_LISTED, MarketCall
 from pyracast.metering.market_calls import EpiasJobError as EpiasJobError
 from pyracast.metering.market_calls import EpiasJobStatus as EpiasJobStatus
-from pyracast.metering.market_calls import MarketCall
 from pyracast.metering.market_calls import OfficialScheduleCall as OfficialScheduleCall
 from pyracast.metering.market_calls import refusal_constraints as refusal_constraints
 from pyracast.metering.market_price_models import BalanceDirection as BalanceDirection
@@ -989,7 +989,15 @@ class OfficialScheduleJob(models.Model):
     lease_token = models.UUIDField(null=True)
     lease_expires_at = models.DateTimeField(null=True)
     status = models.CharField(max_length=20, choices=EpiasJobStatus, default=EpiasJobStatus.PENDING)
-    last_error = models.CharField(max_length=40, choices=EpiasJobError, blank=True, default="")
+    last_error = models.CharField(
+        max_length=40,
+        choices=[
+            *EpiasJobError.choices,
+            (UNIT_NOT_LISTED, gettext_lazy("Unit absent from catalogue")),
+        ],
+        blank=True,
+        default="",
+    )
     last_call = models.CharField(
         max_length=20, choices=OfficialScheduleCall, blank=True, default="", db_default=""
     )
@@ -1020,7 +1028,10 @@ class OfficialScheduleJob(models.Model):
                 fields=("mapping", "target_date"), name="%(class)s_mapping_day_uniq"
             ),
             choices_check("status", EpiasJobStatus),
-            choices_check("last_error", EpiasJobError, blank=True),
+            models.CheckConstraint(
+                condition=Q(last_error__in=("", *EpiasJobError.values, UNIT_NOT_LISTED)),
+                name="%(class)s_last_error_chk",
+            ),
             *refusal_constraints(OfficialScheduleCall),
             models.CheckConstraint(
                 condition=Q(

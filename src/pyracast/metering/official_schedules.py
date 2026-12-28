@@ -58,7 +58,6 @@ from pyracast.metering.models import (
 from pyracast.metering.official_acquisition import Acquisition
 from pyracast.metering.official_evidence import UnitIdentity, as_day
 from pyracast.metering.official_publications import UNIT_LISTS, OfficialPublications
-from pyracast.metering.official_schedule_history import PlanHistory
 from pyracast.metering.official_schedule_knowledge import (
     available_knowledge,
     decision_receipts,
@@ -133,7 +132,6 @@ class SchedulePublication:
     purpose: str = "daily"
     months: PlanMonths | None = None
     retry_at: datetime | None = None
-    catalogue_since: datetime | None = None
 
     def lock_permit(self) -> bool:
         return owns_permit(self.token, self.clock.now())
@@ -943,17 +941,12 @@ def collect_official_schedule(
             publication.refresh,
             publication.repair,
             observed_since=publication.recheck_requested_at,
-            catalogue_since=publication.catalogue_since,
         )
         if publication
         else Acquisition(Clock(timezone.now()), refresh=refresh)
     )
     if mapping.source == OfficialScheduleSource.MANUAL:
-        since = _manual_catalogue_since(mapping, target_date)
-        if since is not None and (
-            acquisition.catalogue_since is None or since > acquisition.catalogue_since
-        ):
-            acquisition.catalogue_since = since
+        acquisition.catalogue_since = _manual_catalogue_since(mapping, target_date)
     provider = OfficialPublications(
         client or get_epias_client(),
         acquisition,
@@ -1176,17 +1169,7 @@ def official_schedule_configured(plant: Plant, *, known_by: datetime | None = No
 def official_schedule_spans(
     plant: Plant, *, known_by: datetime | None = None
 ) -> tuple[tuple[date, date | None], ...]:
-    mappings = list(
-        known_mappings(plant, known_by).values_list(
-            "mapping_id", "mapping__starts_on", "ends_before"
-        )
-    )
-    if not mappings:
-        return ()
-    history = PlanHistory.read(
-        {key for key, _, _ in mappings}, min(first for _, first, _ in mappings), known_by=known_by
-    )
-    return tuple(span for key, first, end in mappings for span in history.spans(key, first, end))
+    return tuple(known_mappings(plant, known_by).values_list("mapping__starts_on", "ends_before"))
 
 
 def _production_plant_code(plant: str = "") -> Coalesce:

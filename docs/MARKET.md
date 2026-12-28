@@ -58,9 +58,7 @@ No duty to send forecasts or weather was found. Balance is one: systematic breac
 | Fault and maintenance notices | `market-message-system` | As filed | Not on the 2027 list |
 | Unlicensed plant's hourly injection and use | Owner asks network operator | 5 working days | No interface found [NET] |
 
-The 2027 list [LIST] specifies plant output for D. KGÜP/EAK scope is unspecified.
-TPYS requires SMS. TPYS and DBP have no public filing API.
-UEVÇB catalogues give dated membership without registration dates [API].
+The 2027 publication list [LIST] names output per plant for D, and KGÜP and EAK without "per plant". No published interface files anything on TPYS or DBP; TPYS sign-in has an SMS step.
 
 ## What an error costs
 Per hour. A = injection less offtake since 1 November 2026; before, and for unlicensed plants always, injection alone. B = final plan corrected for operator instructions and reserves.

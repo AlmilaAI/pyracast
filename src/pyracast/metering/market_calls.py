@@ -32,6 +32,9 @@ class OfficialScheduleCall(models.TextChoices):
     PLAN = "plan", "Plan"
 
 
+UNIT_NOT_LISTED = "unit_not_listed"
+
+
 class EpiasJobError(models.TextChoices):
     CAPACITY_REFUSED = "capacity_refused", gettext_lazy("Exceeds plant capacity")
     RETRY_WINDOW_EXPIRED = "retry_window_expired", gettext_lazy("Retry window expired")

@@ -3712,9 +3712,6 @@ msgstr "Bekleyen davet yok. Kişileri Üyeler bölümünden davet edin."
 msgid "No period of this plant can be sent now."
 msgstr "Bu santralin şimdi gönderilebilecek dönemi yok."
 
-msgid "No plan days in this range."
-msgstr "Bu aralıkta plan günü yok."
-
 msgid "No plant can be compared yet."
 msgstr "Henüz karşılaştırılabilecek santral yok."
 
@@ -7633,6 +7630,9 @@ msgstr ""
 
 msgid "Undo"
 msgstr "Geri al"
+
+msgid "Unit absent from catalogue"
+msgstr "Ünite katalogda yok"
 
 msgid "Unit check"
 msgstr "Birim kontrolü"

@@ -30,6 +30,7 @@ from pyracast.metering.market_admission import (
     refused_call,
     request_scope,
 )
+from pyracast.metering.market_calls import UNIT_NOT_LISTED
 from pyracast.metering.market_priority import (
     ExtraLiveDue,
     delivery_days_open,
@@ -297,6 +298,9 @@ def _finish_private(
         job.last_call = job.last_call_status = ""
         _succeed(job)
         return True
+    if _had_no_unit(job, now, error):
+        _save_outcome(job, EpiasJobStatus.AWAITING_PUBLICATION, UNIT_NOT_LISTED)
+        return False
     retryable = (
         not isinstance(error, EpiasError)
         or error.retryable
@@ -317,7 +321,7 @@ def _finish_private(
             reason = EpiasJobError.RESPONSE_CHANGED
             retryable = False
             job.response_changed_at = now
-        elif error is None or _had_no_unit(job, now, error):
+        elif error is None:
             reason = EpiasJobError.UNPUBLISHED_DATA
         elif isinstance(error, EpiasError) and str(error) == "epias_official_schedule_partial":
             reason = EpiasJobError.PARTIAL_DATA
@@ -377,7 +381,8 @@ def run_official_schedule_job(
         clock,
         lambda checked_at: _lease_row(lease, checked_at) is not None,
         recheck_requested_at=lease.job.recheck_requested_at,
-        refresh=lease.job.recheck_requested_at is not None and lease.job.attempts == 1,
+        refresh=lease.job.attempts == 1
+        and (lease.job.recheck_requested_at is not None or lease.job.repair_requested),
         repair=bool(
             lease.job.repair_requested
             or lease.job.automatic_returns
@@ -391,9 +396,6 @@ def run_official_schedule_job(
         else "history",
         # After a failure the day's own answer settles it.
         months=months if history and first_try else None,
-        catalogue_since=lease.job.available_at
-        if lease.job.attempts == 1 and lease.job.repair_requested
-        else None,
     )
     error = None
     collected = False
@@ -457,7 +459,7 @@ def _following_day(job_id: int, clock: Clock) -> int | None:
     served = (
         OfficialScheduleJob.objects.filter(
             pk=job_id,
-            last_error__in=("", *PUBLICATION_GAPS),
+            last_error__in=("", *PUBLICATION_GAPS, UNIT_NOT_LISTED),
             retry_until__isnull=True,
             recheck_requested_at__isnull=True,
         )

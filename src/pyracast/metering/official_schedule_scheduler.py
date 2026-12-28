@@ -13,6 +13,7 @@ from django.utils.translation import gettext as _
 from pyracast.accounts.authorization import require_platform_admin
 from pyracast.epias import TIMEZONE
 from pyracast.metering.market_admission import job_retry_at, shared_provider_pause_until
+from pyracast.metering.market_calls import UNIT_NOT_LISTED
 from pyracast.metering.market_priority import FIRST_PLAN_TIME
 from pyracast.metering.models import (
     EpiasJobError,
@@ -24,7 +25,6 @@ from pyracast.metering.models import (
     ScheduleDiscoveryJob,
 )
 from pyracast.metering.official_publication_runtime import seed_official_requests
-from pyracast.metering.official_schedule_history import PlanHistory
 from pyracast.metering.official_schedule_knowledge import (
     complete_receipts,
     outdated_receipts,
@@ -360,9 +360,7 @@ def collection_days(plant_id: int, first: date, last: date) -> dict[date, Offici
         plant_id=plant_id,
         starts_on__lte=last,
     )
-    days = preferred_schedule_days(mappings, first, last)
-    history = PlanHistory.read({mapping.pk for mapping in days.values()}, first, last)
-    return history.expected_days(days)
+    return preferred_schedule_days(mappings, first, last)
 
 
 def _jobs_for_collection_days(
@@ -381,9 +379,18 @@ def _missed_job() -> Q:
     return Q(status__in=MISSED_STATUSES) & _unarchived_without_mapping_change()
 
 
+def expected_unit_absence() -> Q:
+    activity = complete_receipts().filter(
+        mapping_id=OuterRef("mapping_id"), target_date__lte=OuterRef("target_date")
+    )
+    return Q(
+        ~Exists(activity), status=EpiasJobStatus.AWAITING_PUBLICATION, last_error=UNIT_NOT_LISTED
+    )
+
+
 def settled_collection_jobs(
     mapping_ids: Collection[int], first: date, last: date
-) -> Iterable[tuple[int, date, str, bool]]:
+) -> Iterable[tuple[int, date, str, bool, bool]]:
     resumable = _resumable_jobs(OfficialScheduleJob.objects.filter(pk=OuterRef("pk")))
     return (
         OfficialScheduleJob.objects.filter(
@@ -392,15 +399,15 @@ def settled_collection_jobs(
             mapping_id__in=mapping_ids,
             target_date__range=(first, last),
         )
-        .annotate(missed=_missed_job())
-        .values_list("mapping_id", "target_date", "status", "missed")
+        .annotate(missed=_missed_job(), absent=expected_unit_absence())
+        .values_list("mapping_id", "target_date", "status", "missed", "absent")
     )
 
 
 def missed_schedule_jobs(plant_id: int, today: date) -> QuerySet[OfficialScheduleJob]:
     first = today - (HISTORY_DAYS - 1) * DAY
     days = collection_days(plant_id, first, today)
-    return _jobs_for_collection_days(days).filter(_missed_job())
+    return _jobs_for_collection_days(days).filter(_missed_job()).exclude(expected_unit_absence())
 
 
 @transaction.atomic
