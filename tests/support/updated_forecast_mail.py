@@ -93,22 +93,30 @@ class Morning:
         hours: tuple[float, float] | None = None,
         partial: bool = False,
         quarters: bool = False,
+        first_hour: int = 9,
     ) -> MethodIssue:
-        row = issue(self.facts, TOMORROW, at, power, reference=morning_of(at))
+        row = issue(
+            self.facts,
+            TOMORROW,
+            at,
+            power,
+            reference=morning_of(at),
+            daylight_hours=(first_hour, first_hour + 2),
+        )
         if hours is None and not partial and not quarters:
             return row
         assert row.payloads
         assert row.steps
         payload = row.payloads["60"]
         first, second = hours or (power, power)
-        for index, value in enumerate((first, second), 9):
+        for index, value in enumerate((first, second), first_hour):
             payload["intervals"][index]["energy_mwh"] = value
             row.steps[index]["power_mw"] = value
         total = round(first + second, 8)
         payload.update(energy_mwh=total)
         payload["daylight"].update(energy_mwh=total)
         if partial:
-            payload["intervals"][10].update(energy_mwh=None, complete=False)
+            payload["intervals"][first_hour + 1].update(energy_mwh=None, complete=False)
             payload["daylight"].update(energy_mwh=None, coverage_fraction=0.5, complete=False)
         if quarters:
             quarter = deepcopy(payload)

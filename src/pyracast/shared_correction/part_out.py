@@ -60,21 +60,7 @@ class WholeHour:
         its cap loses less than its panels."""
         if self.power_mw is None:
             return None
-        remaining = self._equipment_power(part, cap_mw, self.power_mw)
-        grid = part.grid_limit_mw
-        if grid is None or grid >= part.limit_mw:
-            return remaining
-        limited = min(remaining, grid)
-        if not self.uncapped_mw:
-            return limited
-        steps = np.maximum(self.uncapped_mw, 0.0)
-        base = float(np.minimum(steps, cap_mw).mean())
-        if base < _LEAST_BASE_SHARE * cap_mw:
-            return limited
-        clipped = float(np.minimum(part.panel_share * steps, grid).mean())
-        return min(limited, self.power_mw * (clipped / base))
-
-    def _equipment_power(self, part: PartInService, cap_mw: float, power: float) -> float:
+        power = self.power_mw
         by_share = min(part.limit_mw, part.panel_share * power)
         if not self.uncapped_mw:
             return by_share

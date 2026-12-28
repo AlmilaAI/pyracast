@@ -468,6 +468,12 @@ class _DayOpenOutages:
     all_outages: tuple[Outage, ...]
     open_outages: tuple[Outage, ...]
 
+    def identity(self) -> tuple[tuple[OutageKey, ...], tuple[OutageKey, ...]]:
+        keys = (_outage_key(row) for row in self.all_outages if _covers(row, self.start, self.end))
+        # Dated ends sort before open ends. The open choices keep their mask bit positions.
+        all_keys = tuple(sorted(keys, key=lambda key: (key[2] is None, key)))
+        return all_keys, tuple(_outage_key(row) for row in self.open_outages)
+
 
 def _day_open_outages(
     issue: MethodIssue,
@@ -798,14 +804,7 @@ def return_hour_states(
     res_minutes, base_result, base_steps, hours = base
 
     version_id = None if version is None else version.pk
-    all_key = tuple(
-        sorted(
-            _outage_key(row)
-            for row in resolved.all_outages
-            if _covers(row, resolved.start, resolved.end)
-        )
-    )
-    open_key = tuple(_outage_key(row) for row in resolved.open_outages)
+    all_key, open_key = resolved.identity()
     reused = _matching_precomputed(
         precomputed,
         identity=(issue.pk, version_id, res_minutes, all_key, open_key),
@@ -876,18 +875,13 @@ def prepare_return_hour_states(
     states = return_hour_states(issue, version, shown, known, now)
     if states is None:
         return None
+    all_key, open_key = resolved.identity()
     return PrecomputedReturnHours(
         issue_id=issue.pk,
         version_id=None if version is None else version.pk,
         resolution_minutes=int(shown["resolution_minutes"]),
-        all_outages=tuple(
-            sorted(
-                _outage_key(row)
-                for row in resolved.all_outages
-                if _covers(row, resolved.start, resolved.end)
-            )
-        ),
-        open_outages=tuple(_outage_key(row) for row in resolved.open_outages),
+        all_outages=all_key,
+        open_outages=open_key,
         states=states,
     )
 

@@ -15,22 +15,22 @@ from django.db import connection
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 
-from pyracast.incidents.capacity_timeline import PartialOutage, capacity_timeline
+from pyracast.incidents.capacity_timeline import PartialOutage
 from pyracast.incidents.models import IncidentRevision, OutageEffect, PlantIncident
 from pyracast.incidents.operations import _snapshot
 from pyracast.local_time import local_day_bounds
 from pyracast.mail.errors import NotSentError
 from pyracast.method_forecasts import other_figure as module
 from pyracast.method_forecasts.other_figure import Assumption, assumed_instead
-from pyracast.method_forecasts.part_out import DayWithoutLosses, parts_in_service
+from pyracast.method_forecasts.part_out import DayWithoutLosses
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.presentation import OtherDay
 from pyracast.plants import api
-from pyracast.plants.capacity import capacity_rows
 from pyracast.plants.incident_forecasts import known_outages
-from pyracast.plants.method_outlook import overlay_method_figure, result_to_act_on
+from pyracast.plants.issued_forecasts import capacity_for_source
+from pyracast.plants.method_outlook import issued_day, overlay_method_figure, result_to_act_on
 from pyracast.plants.models import MethodIssue, Plant
-from pyracast.shared_correction.part_out import WholeHour, WholePlantDay
+from pyracast.shared_correction.part_out import GridHour, WholeHour, WholePlantDay
 from tests.support.invariants import stored_again
 from tests.support.method_email import TODAY, TOMORROW
 from tests.support.method_email import local_mail as local_mail
@@ -131,22 +131,29 @@ def _with_losses(row: MethodIssue, *losses: PartialOutage) -> MethodIssue:
     assert row.payloads
     assert row.steps
     whole = WholePlantDay(CAP_MW, tuple(WholeHour(step["power_mw"], ()) for step in row.steps))
-    hours = [datetime.fromisoformat(step["start"]) for step in row.steps]
+    day = DayWithoutLosses(whole, losses, 1000.0)
+    _, _, steps = issued_day(row, None, 60)
     for loss in losses:
         _record(row, loss)
-    timeline = capacity_timeline(capacity_rows(row.capacity), losses, ZONE)
-    left = whole.left_by(parts_in_service(timeline, hours, CAP_MW))
+    _, parts = module._trial_parts(row, capacity_for_source(row), day, losses, steps)
+    left = whole.left_by(parts)
     for payload in row.payloads.values():
-        per_hour = len(payload["intervals"]) // len(hours)
+        per_hour = len(payload["intervals"]) // len(steps)
         for index, interval in enumerate(payload["intervals"]):
-            energy = (left[index // per_hour] or 0) / per_hour
+            hour, quarter = divmod(index, per_hour)
+            part = parts[hour]
+            energy = (
+                part.quarters_mwh[quarter]
+                if per_hour == 4 and isinstance(part, GridHour)
+                else (left[hour] or 0) / per_hour
+            )
             interval.update(energy_mwh=energy)
         total = sum(value or 0 for value in left)
         payload.update(energy_mwh=total)
         payload["daylight"].update(energy_mwh=total)
     for step, power in zip(row.steps, left, strict=True):
         step["power_mw"] = power
-    stages = {"whole_plant": DayWithoutLosses(whole, losses, 1000.0).as_dict()}
+    stages = {"whole_plant": day.as_dict()}
     return stored_again(row, stages=stages)
 
 
@@ -1673,6 +1680,61 @@ def test_grid_limit_agrees_on_page_mail_and_file(morning: Morning) -> None:
     (message,) = mail.outbox
     assert "Grid limit 25" in str(message.body)
     assert _of_file(message, NAMES[Assumption.OUTAGE_OVER][0], "Hourly values") == _of_page(page)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("open_first", [True, False])
+@pytest.mark.parametrize("resolution", [15, 60])
+def test_lifting_one_of_two_simultaneous_limits_keeps_the_other_until_thirteen(
+    morning: Morning, open_first: bool, resolution: int
+) -> None:
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    start = SLOT - timedelta(minutes=70)
+    running = PartialOutage(start, None, frozenset(), None, grid_limit_mw=1)
+    fixed = replace(running, ends_at=START + 13 * HOUR, grid_limit_mw=0.5)
+    limits = (running, fixed) if open_first else (fixed, running)
+    row = _with_losses(morning.publish(SLOT - HOUR, quarters=True, first_hour=12), *limits)
+    page = _page(morning, resolution_minutes=str(resolution))
+    assert page["return_hours_available"] is True
+    assert sorted(item["grid_limit_mw"] for item in page["day_outages"]) == [0.5, 1]
+    assert page["result"]["energy_mwh"] == 1.5
+
+    client = Client()
+    client.force_login(morning.system.member)
+    scope = f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
+    base = f"{scope}/plants/{row.plant_id}/forecast"
+    query = {
+        "date": TOMORROW.isoformat(),
+        "resolution_minutes": str(resolution),
+        "expected_stamp": page["figure_stamp"],
+    }
+    response = client.get(f"{base}/return-hours/", {**query, "return_at": "0"})
+    assert response.status_code == 200
+    trial = response.json()["trial"]
+    assert trial is not None
+    assert len(trial["outages"]) == 1
+    assert trial["result"]["resolution_minutes"] == resolution
+    assert trial["result"]["energy_mwh"] == 50.5
+    per_hour = 60 // resolution
+    intervals = trial["result"]["intervals"]
+    assert [item["energy_mwh"] for item in intervals[12 * per_hour : 13 * per_hour]] == [
+        0.5 / per_hour
+    ] * per_hour
+
+    known = known_outages(row.plant_id, MORNING, END, SLOT)
+    prepared = module.prepare_return_hour_states(row, None, known, resolution, SLOT)
+    assert prepared is not None
+    assert [item.grid_limit_mw for item in prepared.states.outages] == [1]
+    export = client.get(f"{base}/export/", query, HTTP_ACCEPT_LANGUAGE="tr")
+    assert export.status_code == 200
+    table = load_workbook(BytesIO(export.content), data_only=True)["Tablo"]
+    assert list(table.iter_rows(min_row=2, max_row=3, min_col=4, max_col=5, values_only=True)) == [
+        (0.5, 0.5),
+        (50, 1),
+    ]
 
 
 @pytest.mark.django_db(transaction=True)

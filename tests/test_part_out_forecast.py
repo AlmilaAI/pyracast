@@ -575,19 +575,65 @@ def test_whole_hour_and_sliced_quarter_steps_cover_mid_quarter_edges() -> None:
     assert [p.power_mw for p in res_all] == pytest.approx([10.0, 10.0])
 
 
-def test_grid_limit_clips_the_steps_before_averaging() -> None:
-    hour = WholeHour(30.0, (10.0, 50.0))
-    assert hour.left_by(PartInService(1.0, 25.0), 100.0) == 25
-    assert hour.left_by(PartInService(1.0, 100.0, 25.0), 100.0) == 17.5
-    assert hour.left_by(PartInService(0.5, 100.0, 15.0), 100.0) == 10
-    assert replace(hour, power_mw=24).left_by(PartInService(1, 100, 25), 100) == 14
+@pytest.mark.parametrize(
+    ("power", "share", "powers", "limit", "expected"),
+    [
+        (30, 1, (30, 30, 30, 30), 25, 25),
+        (30, 1, (10, 10, 50, 50), 25, 17.5),
+        (30, 0.5, (5, 5, 25, 25), 15, 10),
+        (24, 1, (8, 8, 40, 40), 25, 16.5),
+    ],
+)
+def test_grid_limit_clips_equipment_quarters_before_averaging(
+    power: float, share: float, powers: tuple[float, ...], limit: float, expected: float
+) -> None:
+    from pyracast.method_forecasts.part_out import _grid_hour
+    from pyracast.plants.numerics import PowerInterval
+    from pyracast.solar import Daylight
+
+    start = local_day_bounds(SUMMER, "UTC")[0] + timedelta(hours=12)
+    end = start + timedelta(hours=1)
+    daylight = Daylight(((start, end),), start, end, "normal")
+    quarter = timedelta(minutes=15)
+    supply = tuple(
+        (i, PowerInterval(start + i * quarter, start + (i + 1) * quarter, mw))
+        for i, mw in enumerate(powers)
+    )
+    hour = WholeHour(power, (10, 50))
+    assert hour.left_by(PartInService(share, 100), 100) == sum(powers) / 4
+    delivered = _grid_hour(
+        100, PartInService(share, 100, limit), supply, daylight, np.array(powers) / 4, False
+    )
+    assert delivered is not None
+    assert delivered.quarters_mwh == tuple(min(mw, limit) / 4 for mw in powers)
+    assert hour.left_by_hour(delivered, 100) == expected
+
+
+def test_grid_limits_preserve_missing_power_and_tighten_without_base_steps(
+    plant: MethodInput,
+) -> None:
+    from pyracast.method_forecasts.part_out import forecast_parts
+    from pyracast.shared_correction.part_out import WholePlantDay
+
+    zone = plant.plant.timezone
+    start = local_day_bounds(SUMMER, zone)[0] + timedelta(hours=12)
+    row = Row(1, SUMMER, 100, DC_MW, STATIONS)
+    assert WholeHour(30, (10, 50)).left_by(PartInService(1, 25), 100) == 25
     for steps in ((), (0.2, 0.5), (10.0, 50.0)):
-        current = replace(hour, uncapped_mw=steps)
-        values = [current.left_by(PartInService(1, 100, g), 100) for g in (0, 5, 20, 25, 100)]
+        whole = WholePlantDay(100, (WholeHour(30, steps), WholeHour(None, ())))
+        values = []
+        for limit in (0, 5, 20, 25, 100):
+            timeline = capacity_timeline((row,), (out(SUMMER, grid_limit_mw=limit),), zone)
+            parts = forecast_parts(
+                timeline, (start, start + timedelta(hours=1)), whole, plant.plant, SUMMER
+            )
+            energy, missing = whole.left_by(parts)
+            assert missing is None
+            assert energy is not None
+            values.append(energy)
         assert values[0] == 0
         assert values[-1] == 30
-        assert all(a is not None and b is not None and a <= b for a, b in pairwise(values))
-    assert WholeHour(None, ()).left_by(PartInService(1, 100, 0), 100) is None
+        assert values == sorted(values)
 
 
 @pytest.mark.parametrize("sunrise", [True, False])
@@ -1055,7 +1101,7 @@ def test_thirteen_limited_minutes_keep_all_quarters(
     assert actual[3] == pytest.approx(original[3] * 2 / 15 + 12.345 * 13 / 60)
 
 
-def test_a_binding_step_ratio_applies_only_to_matching_equipment() -> None:
+def test_a_mid_hour_grid_limit_clips_only_the_remaining_quarters() -> None:
     from pyracast.method_forecasts.part_out import _grid_hour
     from pyracast.plants.numerics import PowerInterval
     from pyracast.shared_correction.part_out import PartSlice
@@ -1066,7 +1112,7 @@ def test_a_binding_step_ratio_applies_only_to_matching_equipment() -> None:
     daylight = Daylight(((start, end),), start, end, "normal")
     hour = WholeHour(30, (10, 50))
     quarter = timedelta(minutes=15)
-    for share, limit, expected in [(1, 25, 17.5), (0.5, 15, 10)]:
+    for share, limit in [(1, 25), (0.5, 15)]:
         powers = np.array([30, 30, 30 * share, 30 * share])
         supply = tuple(
             PowerInterval(start + i * quarter, start + (i + 1) * quarter, float(power))
@@ -1079,7 +1125,6 @@ def test_a_binding_step_ratio_applies_only_to_matching_equipment() -> None:
         delivered = _grid_hour(
             100, states, tuple(enumerate(supply)), daylight, powers / 4, share < 1
         )
-        assert hour.left_by(PartInService(share, 100, limit), 100) == expected
         assert delivered is not None
         assert delivered.quarters_mwh == (7.5, 7.5, limit / 4, limit / 4)
         assert hour.left_by_hour(delivered, 100) == 15 + limit / 2
