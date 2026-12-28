@@ -1,3 +1,4 @@
+import { effectChoice, endChoice, writeTitle } from "./support/plant-screens";
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import type { components } from "@/lib/schema";
@@ -747,11 +748,10 @@ test.describe("Forecast update copy and offline contracts", () => {
             await page
                 .getByRole("button", { name: "Report outage", exact: true })
                 .click();
-            await page.getByLabel("Effect").selectOption("reduced_capacity");
-            await page
-                .getByLabel("Title (optional)", { exact: true })
-                .fill("Inverter loss");
-            await page.getByLabel("Started on").fill("2026-09-20");
+            await effectChoice(page, "reduced_capacity").check();
+            await endChoice(page, "unknown").check();
+            await writeTitle(page, "Inverter loss");
+            await page.getByLabel("Start", { exact: true }).fill("2026-09-20");
             await page
                 .getByLabel("Panel capacity still in service (MWp)")
                 .fill("4");
@@ -774,7 +774,9 @@ test.describe("Forecast update copy and offline contracts", () => {
             await confirmNotice
                 .getByRole("button", { name: "Edit date", exact: true })
                 .click();
-            await expect(page.getByLabel("Started on")).toBeFocused();
+            await expect(
+                page.getByLabel("Start", { exact: true }),
+            ).toBeFocused();
             await expect(confirmNotice).toHaveCount(0);
 
             // Submit again and confirm inline using the form's own action label.
@@ -791,7 +793,7 @@ test.describe("Forecast update copy and offline contracts", () => {
                 await expect(
                     editor
                         .getByRole("alert")
-                        .filter({ hasText: "Started on: Outage dates" }),
+                        .filter({ hasText: "Start: Outage dates" }),
                 ).toBeFocused();
                 await expect(confirmNotice).toHaveCount(0);
                 await formSubmit.click();
@@ -1110,7 +1112,6 @@ test.describe("Forecast update copy and offline contracts", () => {
             ends_at: null,
             planned: false,
             ended_from_production: false,
-            expected_return_on: null,
             effect: "reduced_capacity",
             stations_out: [],
             available_dc_mw: 4,
@@ -1122,6 +1123,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             open_loss_recorded_by: null,
             open_loss_confirmed_on: null,
             open_loss_stations_back: [],
+            open_loss_reopened_from: null,
             pending_request_id: null,
             pending_return_request_id: null,
             created_at: "2026-09-16T06:00:00Z",
@@ -1633,14 +1635,14 @@ test.describe("Forecast update copy and offline contracts", () => {
             await page
                 .getByRole("button", { name: "Kesinti bildir", exact: true })
                 .click();
-            await page
-                .getByLabel("Etki", { exact: true })
-                .selectOption("plant_stopped");
+            await effectChoice(page, "plant_stopped").check();
+            await endChoice(page, "given").check();
             await page
                 .getByLabel("Başlangıç", { exact: true })
                 .fill("2026-11-11T09:00");
-            await page.getByRole("radio", { name: /^Hayır/ }).check();
-            await page.getByLabel("Tür", { exact: true }).selectOption("grid");
+            await page
+                .getByLabel("Neden", { exact: true })
+                .selectOption("grid");
             await page
                 .getByRole("button", { name: "Kaydet", exact: true })
                 .click();

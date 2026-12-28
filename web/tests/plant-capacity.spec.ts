@@ -1,3 +1,4 @@
+import { effectChoice } from "./support/plant-screens";
 import { reasonFor } from "./support/workspace";
 import type { components } from "../src/lib/schema";
 import { accessibilityViolations } from "./support/accessibility";
@@ -1359,8 +1360,8 @@ test("the outage panel ceiling follows the capacity in force on the plant-local 
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
-    await page.getByLabel("Effect").selectOption("reduced_capacity");
-    const start = page.getByLabel("Started on", { exact: true });
+    await effectChoice(page, "reduced_capacity").check();
+    const start = page.getByLabel("Start", { exact: true });
     const panels = page.getByLabel("Panel capacity still in service (MWp)");
     await start.fill("2025-11-01");
     await expect(panels).toHaveAttribute("max", "121.08");

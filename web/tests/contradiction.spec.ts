@@ -98,7 +98,6 @@ async function mountSite(
         ends_at: state.closed ? "2026-12-23T21:00:00Z" : null,
         planned: false,
         ended_from_production: false,
-        expected_return_on: null,
         declared_configuration_id: 31,
         available_dc_mw: effect === "reduced_capacity" ? 6.0 : null,
         stations_out: state.stationsOut,

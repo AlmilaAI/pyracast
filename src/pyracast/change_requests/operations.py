@@ -53,7 +53,6 @@ from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.operations import (
     finish_incident,
     lock_incident_plant,
-    normalize_incident_values,
     save_incident,
 )
 from pyracast.method_forecasts.forecast_update_impact import (
@@ -232,11 +231,6 @@ def submit_incident(
 ) -> ChangeRequest:
     authority = authorize_change(member, tenant_id, role=WorkspaceRole.VIEWER)
     reason = _reason(reason)
-    normalized_values = (
-        normalize_incident_values(values)
-        if action in INCIDENT_EDITS and values is not None
-        else values
-    )
     payload_hash = digest(
         {
             "plant": plant_id,
@@ -244,7 +238,7 @@ def submit_incident(
             "action": action,
             "incident": incident_id,
             "expected_revision": expected_revision,
-            "values": normalized_values,
+            "values": values,
             "ends_at": ends_at,
             "reason": reason,
         }
@@ -262,7 +256,7 @@ def submit_incident(
         action=action,
         incident_id=incident_id,
         expected_revision=expected_revision,
-        values=normalized_values,
+        values=values,
         ends_at=ends_at,
     )
     if not confirm_large_update:

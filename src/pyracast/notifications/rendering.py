@@ -1,7 +1,7 @@
 from base64 import b64encode
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import cast
 from zoneinfo import ZoneInfo
 
@@ -303,6 +303,21 @@ def _contradiction_line(
     raise ValueError("Invalid contradiction open-loss prompt.")
 
 
+def _stated_end(prompt: OpenLossPrompt, timezone: str | None) -> datetime:
+    if prompt.stated_end is None or timezone is None:
+        raise ValueError("An open-loss prompt lacks the stated end.")
+    return prompt.stated_end.astimezone(ZoneInfo(timezone))
+
+
+def _ended_at_midnight(prompt: OpenLossPrompt, timezone: str | None) -> bool:
+    return _stated_end(prompt, timezone).time() == time.min
+
+
+def _stated_end_text(prompt: OpenLossPrompt, timezone: str | None) -> str:
+    end = _stated_end(prompt, timezone)
+    return f"{since_day_text(end.date())} {end:%H:%M}"
+
+
 def _loss_line(
     prompt: OpenLossPrompt,
     units: DisplayUnits,
@@ -324,12 +339,23 @@ def _loss_line(
             "The plant has produced nothing since %(day)s %(time)s. Is it producing again?"
         ) % {"day": day, "time": prompt.since_clock}
     if prompt.effect == OutageEffect.PLANT_STOPPED:
+        if prompt.question == OpenLossQuestionKind.REOPENED:
+            return _(
+                "The plant did not produce after its stated end, %(moment)s. The outage counts as "
+                "going on. When will it end?"
+            ) % {"moment": _stated_end_text(prompt, timezone)}
         if prompt.question == OpenLossQuestionKind.RAN_OVER:
-            return _("The plant counts as running again from today. Still stopped?")
+            if _ended_at_midnight(prompt, timezone):
+                return _("The plant counts as running again from today. Still stopped?")
+            return _("The plant counts as running again since %(moment)s. Still stopped?") % {
+                "moment": _stated_end_text(prompt, timezone)
+            }
         return _(
             "The plant is recorded as stopped since %(day)s %(time)s. Has production resumed?"
         ) % {"day": day, "time": prompt.since_clock}
     if prompt.question == OpenLossQuestionKind.RAN_OVER:
+        if prompt.effect == OutageEffect.REDUCED_CAPACITY:
+            return _("All panels count as in service again from today. Still out?")
         if prompt.stations_out:
             return ngettext(
                 "Inverter station %(numbers)s counts as in service again from today. Still out?",
@@ -344,32 +370,6 @@ def _loss_line(
             prompt.stations_out_count,
         ) % {"count": prompt.stations_out_count}
     counted = None if tomorrow_state is None else tomorrow_state.counts_loss(prompt)
-    if prompt.question == OpenLossQuestionKind.EXPECTED_RETURN:
-        if prompt.expected_return_on is None:
-            raise ValueError("Invalid expected-return open-loss prompt.")
-        expected_day = since_day_text(prompt.expected_return_on)
-        if prompt.effect == OutageEffect.STATIONS_OUT and counted is not None:
-            template = (
-                _(
-                    "%(stations)s out since %(day)s, counted as out for tomorrow; "
-                    "expected return %(expected_day)s. Back to normal?"
-                )
-                if counted
-                else _(
-                    "%(stations)s out since %(day)s, not counted as out for tomorrow; "
-                    "expected return %(expected_day)s. Back to normal?"
-                )
-            )
-            return template % {
-                "day": day,
-                "stations": _station_subject(prompt),
-                "expected_day": expected_day,
-            }
-        return _("%(state)s since %(day)s; expected return %(expected_day)s. Back to normal?") % {
-            "day": day,
-            "state": _loss_state(prompt, units),
-            "expected_day": expected_day,
-        }
     if prompt.effect == OutageEffect.STATIONS_OUT and counted is not None:
         template = (
             _("%(stations)s out since %(day)s, counted as out for tomorrow. Still out?")

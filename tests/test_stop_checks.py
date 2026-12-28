@@ -23,14 +23,24 @@ from pyracast.change_requests.queries import request_detail
 from pyracast.errors import ConflictError, ErrorCode
 from pyracast.incidents.evidence import select_incidents
 from pyracast.incidents.models import IncidentRevision, OpenLossAnswer, PlantIncident
-from pyracast.incidents.open_losses import open_loss_states_for_incidents
+from pyracast.incidents.open_losses import (
+    open_loss_prompts_known_at,
+    open_loss_states_for_incidents,
+)
 from pyracast.incidents.operations import (
+    INCIDENT_VALUES,
     StaleIncidentError,
     finish_incident,
     record_open_loss_answer,
     save_incident,
 )
-from pyracast.incidents.stop_readings import read_stop
+from pyracast.incidents.stop_readings import (
+    AfterEnd,
+    DaylightHour,
+    Output,
+    read_after_end,
+    read_stop,
+)
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import open_stop_runtime
 from pyracast.method_forecasts.open_stop_runtime import check_open_stops
@@ -709,15 +719,22 @@ def test_a_persons_edit_in_progress_wins_and_holds_nothing_up(site: Site) -> Non
 def check_interrupted_by(
     site: Site, monkeypatch: pytest.MonkeyPatch, change: Callable[[], object]
 ) -> None:
-    def interrupted(*args: Any) -> Any:
-        reading = read_stop(*args)
-        site.clock(timezone.now() + timedelta(seconds=1))
-        with only_later_checks():
-            in_threads(change)
-        return reading
+    waiting = [change]
+
+    def interrupted(read: Callable[..., Any]) -> Callable[..., Any]:
+        def reads(*args: Any) -> Any:
+            reading = read(*args)
+            while waiting:
+                site.clock(timezone.now() + timedelta(seconds=1))
+                with only_later_checks():
+                    in_threads(waiting.pop())
+            return reading
+
+        return reads
 
     with monkeypatch.context() as patched:
-        patched.setattr(open_stop_runtime, "read_stop", interrupted)
+        patched.setattr(open_stop_runtime, "read_stop", interrupted(read_stop))
+        patched.setattr(open_stop_runtime, "read_after_end", interrupted(read_after_end))
         site.check()
 
 
@@ -951,18 +968,312 @@ def test_a_stop_yet_to_begin_is_neither_asked_about_nor_ended(site: Site) -> Non
     assert states == {}
 
 
-@pytest.mark.parametrize("energy", [IDLE_MWH, PRODUCING_MWH], ids=["still standing", "producing"])
-def test_a_plan_keeps_its_end_whatever_the_readings_say(site: Site, energy: float) -> None:
+def test_a_stop_still_standing_after_its_stated_end_goes_on_without_one(site: Site) -> None:
     site.clock(site.at(MONDAY, 9))
-    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 14))
-    Plant.objects.filter(pk=site.plant.pk).update(next_stop_check_at=timezone.now())
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    site.clock(site.at(MONDAY, 14, 30))
+    site.measure(MONDAY, day_hours(10, 14, IDLE_MWH))
+
+    assert_open(row)
+    assert (row.planned, row.revision, row.updated_by) == (False, 2, None)
+    state = open_loss_states_for_incidents(site.plant, [row], timezone.now())[row.pk]
+    assert (state.kind, state.reopened_from) == ("reopened", site.at(MONDAY, 12))
+    [prompt] = open_loss_prompts_known_at(site.plant.pk, timezone.now(), ISTANBUL)
+    assert (prompt.question, prompt.stated_end) == ("reopened", site.at(MONDAY, 12))
+
+    site.clock(site.at(MONDAY, 16, 30))
+    site.measure(MONDAY, day_hours(14, 16, PRODUCING_MWH))
+    row.refresh_from_db()
+    assert (row.ends_at, row.ended_from_production) == (site.at(MONDAY, 14), True)
+    assert open_loss_states_for_incidents(site.plant, [row], timezone.now()) == {}
+
+
+@pytest.mark.parametrize("answer", ["edit", "still stopped"])
+def test_a_reopened_stop_is_asked_about_until_a_person_speaks(site: Site, answer: str) -> None:
+    site.clock(site.at(MONDAY, 10, 5))
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    site.clock(site.at(MONDAY, 14, 30))
+    site.measure(MONDAY, day_hours(10, 14, IDLE_MWH))
     site.clock(site.at(TUESDAY, 9))
-    site.measure(MONDAY, day_hours(10, 16, energy))
+    assert site.question(row) == "reopened"
+
+    if answer == "edit":
+        site.edit(row, ends_at=site.at(TUESDAY, 15))
+    else:
+        record_open_loss_answer(
+            Member(site.system.member),
+            site.system.tenant.pk,
+            site.system.region.pk,
+            site.plant.pk,
+            incident_id=row.pk,
+            expected_revision=2,
+            question="reopened",
+            previous_answer_id=OpenLossAnswer.objects.get().pk,
+        )
+    assert site.question(row) is None
+
+
+def test_a_standstill_known_only_later_moves_the_end_to_the_first_production(site: Site) -> None:
+    site.clock(site.at(MONDAY, 9))
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    site.clock(site.at(TUESDAY, 9))
+    site.measure(MONDAY, day_hours(10, 14, IDLE_MWH) | day_hours(14, 16, PRODUCING_MWH))
 
     row.refresh_from_db()
-    assert (row.planned, row.ends_at, row.revision) == (True, site.at(MONDAY, 14), 1)
+    assert (row.ends_at, row.planned, row.revision) == (site.at(MONDAY, 14), True, 2)
+    assert row.ended_from_production
     assert site.next_check() is None
+
+
+def test_production_after_the_stated_end_confirms_it(site: Site) -> None:
+    site.clock(site.at(MONDAY, 10, 5))
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    site.clock(site.at(MONDAY, 12, 30))
+    assert site.question(row) == "ran_over"
+
+    site.clock(site.at(MONDAY, 14, 30))
+    site.measure(MONDAY, day_hours(10, 12, IDLE_MWH) | day_hours(12, 14, PRODUCING_MWH))
     assert open_loss_states_for_incidents(site.plant, [row], timezone.now()) == {}
+    assert site.next_check() is None
+
+    # The end is settled: a later standstill is another outage.
+    site.clock(site.at(TUESDAY, 9))
+    site.measure(MONDAY, day_hours(14, 16, IDLE_MWH))
+    row.refresh_from_db()
+    assert (row.ends_at, row.revision) == (site.at(MONDAY, 12), 1)
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        pytest.param({}, id="nothing"),
+        pytest.param(day_hours(13, 16, IDLE_MWH), id="gap then zeros"),
+        pytest.param(day_hours(12, 13, IDLE_MWH), id="one hour"),
+        pytest.param({12: IDLE_MWH, 14: IDLE_MWH, 15: IDLE_MWH}, id="gap between"),
+    ],
+)
+def test_a_gap_after_the_stated_end_leaves_the_plant_running_and_asks(
+    site: Site, after: dict[int, float]
+) -> None:
+    site.clock(site.at(MONDAY, 10, 5))
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    site.clock(site.at(TUESDAY, 9))
+    site.measure(MONDAY, day_hours(10, 12, IDLE_MWH) | after)
+
+    row.refresh_from_db()
+    assert (row.ends_at, row.revision) == (site.at(MONDAY, 12), 1)
+    assert site.question(row) == "ran_over"
+    assert site.next_check() is not None
+
+    site.clock(site.at(MONDAY, 12) + timedelta(days=8))
+    site.check()
+    assert site.next_check() is None
+
+
+def test_single_producing_hours_after_the_end_decide_nothing(site: Site) -> None:
+    producing = [
+        DaylightHour(site.at(day, hour), Output.PRODUCING)
+        for day, hour in ((MONDAY, 16), (TUESDAY, 9))
+    ]
+    assert read_after_end(producing) is None
+    standing = [
+        DaylightHour(site.at(TUESDAY, hour), Output.LITTLE, held_mwh=0.0) for hour in (10, 11)
+    ]
+    assert read_after_end([*producing, *standing]) == AfterEnd(stood=True)
+
+
+def test_a_stop_for_the_price_ends_with_its_hours_whatever_the_meter_shows(site: Site) -> None:
+    site.clock(site.at(MONDAY, 9))
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    site.edit(row, kind="price")
+    site.clock(site.at(TUESDAY, 9))
+    site.measure(MONDAY, day_hours(10, 16, IDLE_MWH))
+    row.refresh_from_db()
+    assert (row.ends_at, row.revision) == (site.at(MONDAY, 12), 2)
+
+
+def test_zeros_after_the_end_belong_to_the_stop_that_covers_them(site: Site) -> None:
+    site.clock(site.at(MONDAY, 9))
+    first = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    second = site.plan(site.at(MONDAY, 12), site.at(MONDAY, 14))
+    site.clock(site.at(TUESDAY, 9))
+    site.measure(MONDAY, day_hours(10, 14, IDLE_MWH) | day_hours(14, 16, PRODUCING_MWH))
+    for row in (first, second):
+        row.refresh_from_db()
+    assert [first.ends_at, second.ends_at] == [site.at(MONDAY, 12), site.at(MONDAY, 14)]
+    assert (first.revision, second.revision) == (1, 1)
+
+
+def test_production_ends_a_running_stop_before_its_estimated_end(site: Site) -> None:
+    site.clock(site.at(MONDAY, 10, 5))
+    row = site.plan(site.at(MONDAY, 10), site.at(WEDNESDAY, 12))
+    site.clock(site.at(TUESDAY, 13))
+    site.measure(MONDAY, day_hours(10, 16, IDLE_MWH))
+    site.measure(TUESDAY, day_hours(9, 11, IDLE_MWH) | day_hours(11, 13, PRODUCING_MWH))
+    row.refresh_from_db()
+    assert (row.ends_at, row.ended_from_production) == (site.at(TUESDAY, 11), True)
+
+
+def test_production_during_a_job_entered_ahead_leaves_its_hours(site: Site) -> None:
+    site.clock(site.at(MONDAY, 9))
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 15))
+    site.clock(site.at(MONDAY, 13))
+    site.measure(MONDAY, day_hours(10, 13, PRODUCING_MWH))
+    row.refresh_from_db()
+    assert (row.ends_at, row.revision) == (site.at(MONDAY, 15), 1)
+
+
+def test_readings_that_arrive_together_end_an_estimated_stop_like_those_that_arrive_apart(
+    site: Site,
+) -> None:
+    site.clock(site.at(MONDAY, 10, 5))
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 13))
+    site.clock(site.at(TUESDAY, 9))
+    site.measure(
+        MONDAY, {10: IDLE_MWH} | day_hours(11, 13, PRODUCING_MWH) | day_hours(13, 15, IDLE_MWH)
+    )
+    row.refresh_from_db()
+    assert (row.ends_at, row.ended_from_production) == (site.at(MONDAY, 11), True)
+
+
+@pytest.mark.parametrize("together", [True, False])
+def test_a_plan_that_ran_over_stays_a_plan_however_the_readings_arrive(
+    site: Site, together: bool
+) -> None:
+    site.clock(site.at(MONDAY, 9))
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    standing = {10: PRODUCING_MWH} | day_hours(11, 14, IDLE_MWH)
+    running = day_hours(14, 16, PRODUCING_MWH)
+    site.clock(site.at(TUESDAY, 9))
+    for hours in [standing | running] if together else [standing, running]:
+        site.measure(MONDAY, hours)
+    row.refresh_from_db()
+    assert (row.planned, row.ends_at) == (True, site.at(MONDAY, 14))
+
+
+def test_a_later_plan_does_not_explain_the_zeros_before_it(site: Site) -> None:
+    site.clock(site.at(MONDAY, 9))
+    first = site.plan(site.at(MONDAY, 9), site.at(MONDAY, 11))
+    second = site.plan(site.at(MONDAY, 13), site.at(MONDAY, 14))
+    site.clock(site.at(TUESDAY, 9))
+    site.measure(MONDAY, day_hours(9, 13, IDLE_MWH) | day_hours(13, 16, IDLE_MWH))
+    assert_open(first)
+    second.refresh_from_db()
+    assert (second.ends_at, second.revision) == (site.at(MONDAY, 14), 1)
+    site.check()
+
+    site.clock(site.at(WEDNESDAY, 9))
+    site.measure(TUESDAY, day_hours(10, 12, PRODUCING_MWH))
+    first.refresh_from_db()
+    assert (first.planned, first.ends_at) == (False, site.at(TUESDAY, 10))
+
+
+def test_a_plan_is_not_opened_again_beside_the_stop_recorded_for_its_hours(site: Site) -> None:
+    site.clock(site.at(MONDAY, 9))
+    plan = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    site.clock(site.at(MONDAY, 12, 30))
+    site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    site.clock(site.at(MONDAY, 14, 30))
+    site.measure(MONDAY, day_hours(10, 14, IDLE_MWH))
+    site.check()
+    plan.refresh_from_db()
+    assert (plan.ends_at, plan.revision) == (site.at(MONDAY, 12), 1)
+    assert site.next_check() is None
+
+
+def test_zeros_under_a_low_sun_do_not_open_a_stop_again(site: Site) -> None:
+    site.clock(site.at(MONDAY, 10, 5))
+    row = site.plan(site.at(MONDAY, 10), site.at(TUESDAY, 8))
+    site.clock(site.at(TUESDAY, 10, 30))
+    site.measure(TUESDAY, day_hours(8, 10, IDLE_MWH))
+    row.refresh_from_db()
+    assert (row.ends_at, row.revision) == (site.at(TUESDAY, 8), 1)
+
+    site.clock(site.at(TUESDAY, 11, 30))
+    site.measure(TUESDAY, {10: IDLE_MWH})
+    assert_open(row)
+
+
+def test_a_return_confirmed_while_the_readings_are_compared_stands(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site.clock(site.at(MONDAY, 10, 5))
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    site.clock(site.at(MONDAY, 14, 30))
+    with only_later_checks():
+        site.measure(MONDAY, day_hours(10, 14, IDLE_MWH))
+    check_interrupted_by(
+        site, monkeypatch, lambda: finish(site, row, 1, ends_at=site.at(MONDAY, 12))
+    )
+    site.check()
+    row.refresh_from_db()
+    assert (row.ends_at, row.revision) == (site.at(MONDAY, 12), 1)
+    assert open_loss_states_for_incidents(site.plant, [row], timezone.now()) == {}
+
+
+def test_a_return_confirmed_since_the_review_holds_an_approval_back(site: Site) -> None:
+    site.clock(site.at(MONDAY, 10, 5))
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    member = User.objects.create_user("proposer")
+    Membership.objects.create(tenant=site.system.tenant, user=member, role="viewer")
+    site.clock(site.at(MONDAY, 13))
+    values = {name: getattr(row, name) for name in INCIDENT_VALUES}
+    tenant_id = site.system.tenant.pk
+    request = submit_incident(
+        Member(member),
+        tenant_id,
+        site.system.region.pk,
+        site.plant.pk,
+        action="update",
+        idempotency_key=uuid4(),
+        incident_id=row.pk,
+        expected_revision=1,
+        values={**values, "ends_at": None},
+    )
+    administrator = Member(site.system.member)
+    reviewed = request_detail(administrator, tenant_id, request.pk)["review_fingerprint"]
+    finish(site, row, 1, ends_at=site.at(MONDAY, 12))
+
+    with pytest.raises(ConflictError) as refused:
+        approve_request(administrator, tenant_id, request.pk, review_fingerprint=reviewed)
+    assert refused.value.code == ErrorCode.REVIEW_CONTEXT_CHANGED
+    row.refresh_from_db()
+    assert row.ends_at == site.at(MONDAY, 12)
+
+
+def test_the_new_end_of_a_person_outweighs_the_standstill_found_meanwhile(
+    site: Site, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site.clock(site.at(MONDAY, 10, 5))
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    site.clock(site.at(MONDAY, 14, 30))
+    with only_later_checks():
+        site.measure(MONDAY, day_hours(10, 14, IDLE_MWH))
+    new_end = site.at(TUESDAY, 11)
+    check_interrupted_by(site, monkeypatch, lambda: site.edit(row, ends_at=new_end))
+    site.check()
+    row.refresh_from_db()
+    assert (row.ends_at, row.revision, row.updated_by) == (new_end, 2, site.system.member)
+
+
+def test_the_return_a_person_was_entering_outweighs_the_reopening(site: Site) -> None:
+    site.clock(site.at(MONDAY, 10, 5))
+    row = site.plan(site.at(MONDAY, 10), site.at(MONDAY, 12))
+    site.clock(site.at(MONDAY, 14, 30))
+    site.measure(MONDAY, day_hours(10, 14, IDLE_MWH))
+    assert_open(row)
+    finish_incident(
+        Member(site.system.member),
+        site.system.tenant.pk,
+        site.system.region.pk,
+        site.plant.pk,
+        incident_id=row.pk,
+        expected_revision=1,
+        ends_at=site.at(MONDAY, 14),
+    )
+    site.check()
+    row.refresh_from_db()
+    assert (row.ends_at, row.updated_by) == (site.at(MONDAY, 14), site.system.member)
 
 
 def test_a_plan_opened_because_the_plant_still_stands_ends_with_later_production(
@@ -977,7 +1288,7 @@ def test_a_plan_opened_because_the_plant_still_stands_ends_with_later_production
     assert site.question(row) is None
 
     site.clock(site.at(WEDNESDAY, 9))
-    assert site.question(row) == "still_so"
+    assert site.question(row) is None
     site.measure(TUESDAY, day_hours(9, 12, IDLE_MWH) | day_hours(12, 16, PRODUCING_MWH))
     row.refresh_from_db()
     assert (row.ends_at, row.ended_from_production) == (site.at(TUESDAY, 12), True)
@@ -1004,4 +1315,3 @@ def test_an_end_a_person_plans_while_the_readings_are_compared_stays(
     site.check()
     row.refresh_from_db()
     assert (row.planned, row.ends_at, row.revision) == (True, planned_end, 2)
-    assert site.next_check() is None

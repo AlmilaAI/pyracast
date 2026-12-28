@@ -15,7 +15,6 @@ import { outagesExport } from "@/lib/exports";
 import { plantDay } from "@/lib/format/time";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import { focusFragmentTarget, revealElement } from "@/lib/on-demand";
-import { endsAhead } from "@/lib/outage-days";
 import { isCheckedLoss, isPartial, stopHoursFragment } from "@/lib/outages";
 import { ExportDownload } from "@/ui/export-download";
 import { routes } from "@/lib/routes";
@@ -33,7 +32,6 @@ import {
     reduceOutages,
     type Hold,
     type Live,
-    type Outage,
     type OutageChange,
     type OutageEvent,
     type OutageRow,
@@ -59,7 +57,8 @@ import {
 import { LossQuestions } from "./loss-questions";
 import { OutageCandidates } from "./outage/outage-candidates";
 import { OutageCard } from "./outage/outage-card";
-import { OutageEditor, type Ceilings } from "./outage/outage-editor";
+import { OutageEditor } from "./outage/outage-editor";
+import type { Ceilings } from "./outage/outage-fields";
 
 type Configuration = NonNullable<Plant["current_configuration"]>;
 
@@ -73,7 +72,7 @@ const outdated = (error: unknown) =>
 function openerOf(target: OutageTarget): [opens: string, id: number | ""] {
     if (target.kind !== "create") return [target.kind, target.outage.id];
     if (target.foundStop) return ["found-stop", target.foundStop.id];
-    return [target.planned ? "plan" : "create", ""];
+    return ["create", ""];
 }
 
 // After a workflow closed or was sent, the focus it lost goes to the control that opened it, else to its outage's
@@ -351,7 +350,7 @@ export function Outages({
         )
             return;
         answering.current = true;
-        open({ kind: "create", planned: true, stopHours: periods });
+        open({ kind: "create", stopHours: periods });
     });
     useEffect(() => {
         if (stopHours) openStopHours(stopHours);
@@ -369,8 +368,6 @@ export function Outages({
             "center",
         );
     }
-    const isPlan = (outage: Outage) =>
-        outage.status === "planned" || endsAhead(outage, timezone);
     const today = plantDay(timezone);
     const card = (outage: OutageRow) => {
         const placement = openLossPlacement(outage, {
@@ -436,15 +433,6 @@ export function Outages({
                     >
                         {t("reportOutage")}
                     </button>
-                    <button
-                        className="button secondary"
-                        data-opens="plan"
-                        data-outage=""
-                        disabled={!derived.acts}
-                        onClick={() => open({ kind: "create", planned: true })}
-                    >
-                        {t("planOutage")}
-                    </button>
                 </div>
             )}
             <div data-screen-status tabIndex={-1}>
@@ -479,11 +467,6 @@ export function Outages({
                         editing.kind === "create"
                             ? editing.foundStop
                             : undefined
-                    }
-                    planning={
-                        editing.kind === "create"
-                            ? !!editing.planned
-                            : isPlan(editing.stale?.before ?? editing.outage)
                     }
                     stopHours={
                         editing.kind === "create"
@@ -586,6 +569,7 @@ export function Outages({
                                           open_loss_recorded_by: null,
                                           open_loss_confirmed_on: null,
                                           open_loss_stations_back: [],
+                                          open_loss_reopened_from: null,
                                       },
                                   ]
                                 : [];

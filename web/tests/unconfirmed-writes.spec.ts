@@ -28,6 +28,9 @@ import {
     serveSplitSlot,
     signIn,
     type Answering,
+    effectChoice,
+    endChoice,
+    writeTitle,
 } from "./support/plant-screens";
 
 test.use({ timezoneId: "Europe/Istanbul" });
@@ -260,10 +263,10 @@ async function reportOutage(page: Page, language: Language = "en") {
     const said = labels[language];
     await page.getByRole("button", { name: said.report, exact: true }).click();
     const form = page.getByRole("region", { name: said.report });
-    await form.locator('[name="effect"]').selectOption("plant_stopped");
-    await form.locator('[name="stands_tomorrow"][value="yes"]').check();
+    await effectChoice(form, "plant_stopped").check();
+    await form.locator('form [name="end_choice"][value="unknown"]').check();
     await form.locator('[name="kind"]').selectOption("grid");
-    await form.getByLabel(said.title).fill("Grid fault");
+    await writeTitle(form, "Grid fault");
     return {
         form,
         save: form.getByRole("button", { name: said.saveOutage, exact: true }),
@@ -832,7 +835,7 @@ test("a lost approval is told without the advice once the review changed, and Ap
     ]);
 });
 
-test("a lost outage edit is told without the advice once the plant's time zone changed, and saving sends the times of the new zone", async ({
+test("a lost outage edit keeps its times when the plant's time zone changes, and can be sent again", async ({
     page,
 }) => {
     await page.clock.install({ time: now });
@@ -855,12 +858,15 @@ test("a lost outage edit is told without the advice once the plant's time zone c
     await outageReadsAnswered(page);
     timezone = "Europe/London";
     await readAgainOnFocus(page);
-    await expectUnconfirmed(form, false);
+    await expect(form.getByLabel("Start", { exact: true })).toHaveValue(
+        "2026-11-09T08:00",
+    );
+    await expectUnconfirmed(form, true);
     await save.click();
     await expect(save).toHaveCount(0);
     expect(server.writes.map((write) => write.body.starts_at)).toEqual([
         "2026-11-09T08:00:00.000Z",
-        "2026-11-09T11:00:00.000Z",
+        "2026-11-09T08:00:00.000Z",
     ]);
 });
 
@@ -1017,12 +1023,10 @@ async function proposeOutage(page: Page) {
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
     const form = page.getByRole("region", { name: "Report outage" });
-    await form.getByLabel("Effect").selectOption("plant_stopped");
-    await page
-        .getByRole("radio", { name: "Yes, the end is not known" })
-        .check();
-    await form.getByLabel("Type", { exact: true }).selectOption("grid");
-    await form.getByLabel("Title").fill("Grid fault");
+    await effectChoice(form, "plant_stopped").check();
+    await endChoice(page, "unknown").check();
+    await form.getByLabel("Reason", { exact: true }).selectOption("grid");
+    await writeTitle(form, "Grid fault");
     return {
         form,
         send: form.getByRole("button", {

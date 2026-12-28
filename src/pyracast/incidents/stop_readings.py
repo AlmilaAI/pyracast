@@ -3,17 +3,19 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 from pyracast.local_time import local_day_bounds
 from pyracast.metering.models import EpiasSnapshot
+from pyracast.outage_engine.stops import DAYLIGHT_DEGREES
 from pyracast.plants.capacity import Row, capacity_rows, current_capacity, in_force
 from pyracast.plants.measurements import Measurement, select_production_measurements
 from pyracast.plants.models import Plant, PlantConfiguration, ProductionObservation
 from pyracast.plants.production import slot_value
 from pyracast.plants.standing import produced, within_standing_power
 from pyracast.provider_readings import decode_provider_reading
-from pyracast.solar import daylight_window
+from pyracast.solar import daylight_window, sun_degrees
 
 _HOUR = timedelta(hours=1)
 
@@ -66,6 +68,30 @@ def read_stop(hours: Iterable[DaylightHour], stated_at: datetime) -> StopReading
     return StopReading(standing_at=standing_at)
 
 
+@dataclass(frozen=True, slots=True)
+class AfterEnd:
+    """What the readings right after a stated end say: the plant ran, or it went on standing."""
+
+    stood: bool
+    resumed_at: datetime | None = None
+
+
+def read_after_end(hours: Iterable[DaylightHour]) -> AfterEnd | None:
+    """None while the first hours that decide it are missing; a gap proves nothing."""
+    following = list(hours)
+    for hour, next_hour in pairwise(following):
+        if Output.UNKNOWN in (hour.output, next_hour.output):
+            return None
+        if next_hour.starts_at - hour.starts_at != _HOUR:
+            continue
+        if hour.stands_still_with(next_hour):
+            later = read_stop(following, stated_at=following[0].starts_at)
+            return AfterEnd(stood=True, resumed_at=later.resumed_at)
+        if hour.output is next_hour.output is Output.PRODUCING:
+            return AfterEnd(stood=False)
+    return None
+
+
 def daylight_hours(
     plant: Plant, configuration: PlantConfiguration, since: datetime, now: datetime
 ) -> Iterator[DaylightHour]:
@@ -102,6 +128,18 @@ def daylight_hours(
                 for hour in hours
             ]
         yield from hours
+
+
+def hours_after_end(
+    plant: Plant, configuration: PlantConfiguration, ends_at: datetime, now: datetime
+) -> Iterator[DaylightHour]:
+    """The hours that can show a standstill: under a low sun a healthy plant reads zero too."""
+    for hour in daylight_hours(plant, configuration, ends_at, now):
+        if hour.output is not Output.LITTLE or (
+            sun_degrees(configuration.latitude, configuration.longitude, hour.starts_at + _HOUR / 2)
+            >= DAYLIGHT_DEGREES
+        ):
+            yield hour
 
 
 def hours_in_daylight(configuration: PlantConfiguration, day: date) -> Iterator[datetime]:

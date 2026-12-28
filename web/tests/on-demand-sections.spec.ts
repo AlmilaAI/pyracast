@@ -1,3 +1,4 @@
+import { effectChoice, writeTitle } from "./support/plant-screens";
 import { errorBody } from "./support/errors";
 import { isMarked, markDocument } from "./support/session";
 import { expect, test, type Page } from "./support/test";
@@ -1067,7 +1068,8 @@ test("changing plant tabs uses browser history without a server page, supports b
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
-    await page.getByLabel("Title").fill("Unsaved fault");
+    await effectChoice(page, "plant_stopped").check();
+    await writeTitle(page, "Unsaved fault");
     const asked: string[] = [];
     page.once("dialog", (dialog) => {
         asked.push(dialog.type());

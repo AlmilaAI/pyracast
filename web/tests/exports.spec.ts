@@ -225,7 +225,6 @@ const outage: Schemas["IncidentOutput"] = {
     ends_at: null,
     planned: false,
     ended_from_production: false,
-    expected_return_on: null,
     effect: "stations_out",
     stations_out: [10, 12],
     available_dc_mw: null,
@@ -450,7 +449,7 @@ test("the outage file names its columns, types, effects and states as the screen
     expect(lines(file)).toEqual([
         [
             "Title",
-            "Type",
+            "Reason",
             "Status",
             "Start",
             "End",
@@ -485,7 +484,7 @@ test("the outage file names its columns, types, effects and states as the screen
     const [header, first] = lines(file, "tr");
     expect(header).toEqual([
         "Başlık",
-        "Tür",
+        "Neden",
         "Durum",
         "Başlangıç",
         "Bitiş",

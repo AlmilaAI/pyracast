@@ -1,4 +1,4 @@
-import type { Route } from "@playwright/test";
+import type { Locator, Route } from "@playwright/test";
 import { expect, type Page } from "./test";
 import { errorBody } from "./errors";
 import {
@@ -178,7 +178,6 @@ export const activeOutage: Outage = {
     ends_at: null,
     planned: false,
     ended_from_production: false,
-    expected_return_on: null,
     effect: "plant_stopped",
     stations_out: [],
     available_dc_mw: null,
@@ -194,6 +193,7 @@ export const activeOutage: Outage = {
     open_loss_recorded_by: null,
     open_loss_confirmed_on: null,
     open_loss_stations_back: [],
+    open_loss_reopened_from: null,
 };
 
 export async function serveOutages(page: Page, outages: Outage[]) {
@@ -772,7 +772,6 @@ const VALUES = [
     "notes",
     "starts_at",
     "ends_at",
-    "expected_return_on",
     "effect",
     "stations_out",
     "available_dc_mw",
@@ -1083,4 +1082,22 @@ export async function reviewRequest(
         approve,
         refresh: detail.getByRole("button", { name: labels.refresh }),
     };
+}
+
+type Form = Page | Locator;
+
+// What the outage form calls out of service, and whether its end is known.
+export const effectChoice = (form: Form, effect: Schemas["OutageEffectEnum"]) =>
+    form.locator(`[name="effect"][value="${effect}"]`);
+
+export const endChoice = (form: Form, choice: "given" | "unknown") =>
+    form.locator(`[name="end_choice"][value="${choice}"]`);
+
+// Title and notes are folded away until a person asks for them.
+export async function writeTitle(form: Form, title: string) {
+    const field = form.locator('input[name="title"]');
+    await field.evaluate((input) => {
+        input.closest("details")!.open = true;
+    });
+    await field.fill(title);
 }

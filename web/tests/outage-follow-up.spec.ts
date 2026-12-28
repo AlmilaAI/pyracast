@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { components } from "@/lib/schema";
 import { plantPath } from "./support/forecast-series";
-import { activeOutage } from "./support/plant-screens";
+import { activeOutage, effectChoice, endChoice } from "./support/plant-screens";
 import { expect, test } from "./support/test";
 import {
     accountWith,
@@ -75,10 +75,8 @@ async function reportFullOutage(page: Page, language: "en" | "tr") {
             exact: true,
         })
         .click();
-    await page
-        .locator("form select[name=effect]")
-        .selectOption("plant_stopped");
-    await page.locator('form [name="stands_tomorrow"][value="yes"]').check();
+    await effectChoice(page, "plant_stopped").check();
+    await endChoice(page, "unknown").check();
     await page.locator("form select[name=kind]").selectOption("grid");
     await page.locator("form button[type=submit]").click();
 }

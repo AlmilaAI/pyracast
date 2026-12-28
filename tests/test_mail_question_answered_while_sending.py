@@ -62,7 +62,7 @@ def _recorded(
     *,
     stations: tuple[int, ...] = (),
     panels: float | None = None,
-    returns: date | None = None,
+    ends_at: datetime | None = None,
     previous: PlantIncident | None = None,
 ) -> PlantIncident:
     effect = "stations_out" if stations else "reduced_capacity" if panels else "plant_stopped"
@@ -72,11 +72,10 @@ def _recorded(
         title="Private title",
         notes="",
         starts_at=local_day_bounds(since, "Europe/Istanbul")[0],
-        ends_at=None,
+        ends_at=ends_at,
         effect=effect,
         stations_out=list(stations),
         available_dc_mw=panels,
-        expected_return_on=returns,
         incident_id=previous.pk if previous else None,
         expected_revision=previous.revision if previous else None,
     )
@@ -86,8 +85,8 @@ def _stations(m: Morning) -> PlantIncident:
     return _recorded(m, date(2026, 11, 8), stations=(4, 17))
 
 
-def _panels(m: Morning, returns: date | None = None) -> PlantIncident:
-    return _recorded(m, date(2026, 11, 6), panels=80, returns=returns)
+def _panels(m: Morning, ends_at: datetime | None = None) -> PlantIncident:
+    return _recorded(m, date(2026, 11, 6), panels=80, ends_at=ends_at)
 
 
 def _publish(
@@ -188,15 +187,24 @@ def _full_outage(m: Morning) -> tuple[str, Callable[[], object]]:
     return "recorded as stopped since 9 Nov 2026", lambda: _answer(m, stop)
 
 
-def _return_day_not_yet(m: Morning) -> tuple[str, Callable[[], object]]:
-    loss = _panels(m, returns=TODAY)
-    return "Back to normal?", lambda: _answer(m, loss, OpenLossQuestionKind.EXPECTED_RETURN)
+THIS_MIDNIGHT = local_day_bounds(TODAY, "Europe/Istanbul")[0]
+PANELS_BACK = "All panels count as in service again from today. Still out?"
 
 
-def _return_day_moved(m: Morning) -> tuple[str, Callable[[], object]]:
-    loss = _panels(m, returns=TODAY)
-    return "Back to normal?", lambda: _recorded(
-        m, date(2026, 11, 6), panels=80, returns=TODAY + 4 * DAY, previous=loss
+def _stated_end_confirmed(m: Morning) -> tuple[str, Callable[[], object]]:
+    loss = _panels(m, THIS_MIDNIGHT)
+    return PANELS_BACK, lambda: _finish(m, loss, ends_at=THIS_MIDNIGHT)
+
+
+def _stated_end_missed(m: Morning) -> tuple[str, Callable[[], object]]:
+    loss = _panels(m, THIS_MIDNIGHT)
+    return PANELS_BACK, lambda: _answer(m, loss, OpenLossQuestionKind.RAN_OVER)
+
+
+def _stated_end_moved(m: Morning) -> tuple[str, Callable[[], object]]:
+    loss = _panels(m, THIS_MIDNIGHT)
+    return PANELS_BACK, lambda: _recorded(
+        m, date(2026, 11, 6), panels=80, ends_at=THIS_MIDNIGHT + 4 * DAY, previous=loss
     )
 
 
@@ -215,8 +223,9 @@ def _unrecorded_stop(m: Morning) -> tuple[str, Callable[[], object]]:
     "kind",
     [
         _full_outage,
-        _return_day_not_yet,
-        _return_day_moved,
+        _stated_end_confirmed,
+        _stated_end_missed,
+        _stated_end_moved,
         _unrecorded_stop,
     ],
 )

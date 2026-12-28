@@ -136,7 +136,7 @@ class OpenLossPromptData(TypedDict):
     panels_mwp: float | None
     stations_out_count: int | None
     stations_out: NotRequired[list[int]]
-    expected_return_on: str | None
+    stated_end: NotRequired[str]
     contradiction: NotRequired[ContradictionPromptData]
 
 
@@ -147,14 +147,13 @@ def serialize_open_loss_prompt(prompt: OpenLossPrompt) -> OpenLossPromptData:
         question=prompt.question.value,
         panels_mwp=prompt.panels_mwp,
         stations_out_count=prompt.stations_out_count,
-        expected_return_on=(
-            prompt.expected_return_on.isoformat() if prompt.expected_return_on is not None else None
-        ),
     )
     if prompt.since_clock is not None:
         data["since_clock"] = prompt.since_clock
     if prompt.stations_out:
         data["stations_out"] = list(prompt.stations_out)
+    if prompt.stated_end is not None:
+        data["stated_end"] = prompt.stated_end.isoformat()
     if prompt.contradiction is not None:
         data["contradiction"] = ContradictionPromptData(
             starts_at=prompt.contradiction.starts_at.isoformat(),

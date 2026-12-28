@@ -1212,15 +1212,8 @@ msgid "Choose a date range of up to one year ending before today."
 msgstr "Bugünden önce biten, en fazla bir yıllık bir tarih aralığı seçin."
 
 #, python-format
-msgid "Choose a day after %(date)s, or leave this blank."
-msgstr "%(date)s tarihinden sonraki bir gün seçin veya boş bırakın."
-
-#, python-format
 msgid "Choose a day after %(day)s."
 msgstr "%(day)s gününden sonraki bir günü seçin."
-
-msgid "Choose a day after the day it started."
-msgstr "Başladığı günden sonraki bir gün seçin."
 
 msgid "Choose a day between %(first)s and %(last)s."
 msgstr "%(first)s ile %(last)s arasında bir gün seçin."
@@ -1250,6 +1243,9 @@ msgstr "Geçerli ve doğrulanmış bir eşlemeye sahip arşivlenmiş bir gün se
 
 msgid "Choose a time within the next 14 days."
 msgstr "Önümüzdeki 14 gün içinde bir zaman seçin."
+
+msgid "Choose a time within the next year."
+msgstr "Önümüzdeki bir yıl içinde bir zaman seçin."
 
 msgid "Choose a unit from the EPİAŞ catalog"
 msgstr "EPİAŞ kataloğundan bir birim seçin"
@@ -1324,6 +1320,9 @@ msgstr "Bugün dahil en fazla 366 günlük bir aralık seçin."
 
 msgid "Choose what the plan measures."
 msgstr "Planın neyi ölçtüğünü seçin."
+
+msgid "Choose what will be out."
+msgstr "Neyin çalışmayacağını seçin."
 
 msgid "Choose who does not want our emails."
 msgstr "E-postalarımızı kimin istemediğini seçin."
@@ -2182,9 +2181,8 @@ msgstr "Sayısal UEVÇB kimliğini veya EIC kodunun tamamını girin."
 msgid "Enter the invoice you wrote"
 msgstr "Kestiğiniz faturayı girin"
 
-msgid "Enter the panel capacity still in service, or choose Effect unknown."
-msgstr ""
-"Devrede kalan panel gücünü girin veya Etkisi bilinmiyor seçeneğini seçin."
+msgid "Enter the panel capacity still in service, or choose “Not known”."
+msgstr "Devrede kalan panel gücünü girin veya “Bilinmiyor” seçeneğini seçin."
 
 msgid "Enter the reason the customer will read."
 msgstr "Müşterinin okuyacağı gerekçeyi yazın."

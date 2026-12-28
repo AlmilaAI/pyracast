@@ -330,7 +330,7 @@
             "actual_kwh": "Actual (kWh)",
             "status": "Status",
             "source": "Source",
-            "type": "Type",
+            "type": "Reason",
             "title": "Title",
             "effect": "Effect",
             "stations_out": "Stations out",
@@ -467,6 +467,7 @@
             "withdrawn": "Withdrawn"
         },
         "IncidentKind": {
+            "fault": "Fault",
             "inverter": "Inverter",
             "panels": "Panels",
             "grid": "Grid",

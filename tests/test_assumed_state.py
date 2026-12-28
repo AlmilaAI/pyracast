@@ -1,4 +1,4 @@
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from html import unescape
 from typing import cast
 from uuid import uuid4
@@ -196,7 +196,6 @@ def test_december_live_plant_assumed_state_and_open_loss_in_api_and_mail(
             "question": "still_so",
             "panels_mwp": 122.0,
             "stations_out_count": None,
-            "expected_return_on": None,
         }
     ]
     for language, prompt in (
@@ -251,7 +250,6 @@ def test_the_mail_asks_whether_an_open_full_stop_still_stands(
             "question": "still_so",
             "panels_mwp": None,
             "stations_out_count": None,
-            "expected_return_on": None,
         }
     ]
     for language, prompt in (
@@ -653,7 +651,6 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
         effect="stations_out",
         stations_out=[4, 5, 6, 7],
         available_dc_mw=None,
-        expected_return_on=date(2027, 1, 5),
     )
     monkeypatch.setattr(timezone, "now", lambda: at)
     offset = (at.date() + DAY - NOW.date()).days
@@ -663,16 +660,16 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
     for language, expected, forbidden in (
         (
             "en",
-            "Inverter stations 4\u20137 out since 3 Jan 2027, counted as out for tomorrow; "
-            "expected return 5 Jan 2027. Back to normal?",
+            "Inverter stations 4\u20137 out since 3 Jan 2027, counted as out for tomorrow. "
+            "Still out?",
             ("In service:", "Private crew note"),
         ),
         (
             "tr",
             "4\u20137 numaral\u0131 inverter istasyonlar\u0131 3 Ocak 2027 tarihinden beri "
-            "devre d\u0131\u015f\u0131 (beklenen d\u00f6n\u00fc\u015f 5 Ocak 2027); "
+            "devre d\u0131\u015f\u0131; "
             "yar\u0131n\u0131n tahmininde de devre d\u0131\u015f\u0131 say\u0131l\u0131yor. "
-            "Normale d\u00f6nd\u00fc m\u00fc?",
+            "H\u00e2l\u00e2 devre d\u0131\u015f\u0131 m\u0131?",
             ("Devrede:", "Private crew note"),
         ),
     ):
@@ -695,8 +692,8 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
     prepare_delivery(delivery, at)
     msg_in = build_message(delivery)
     expected_in = (
-        "Inverter stations 4\u20137 out since 3 Jan 2027, not counted as out for tomorrow; "
-        "expected return 5 Jan 2027. Back to normal?"
+        "Inverter stations 4\u20137 out since 3 Jan 2027, not counted as out for tomorrow. "
+        "Still out?"
     )
     for body in (msg_in.body, unescape(str(msg_in.alternatives[0][0])).replace("\xa0", " ")):
         assert body.count(expected_in) == 1
@@ -720,7 +717,7 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
 
     # Invalid stored stations_out fails decoding; legacy RAN_OVER without stations_out falls back.
     from pyracast.incidents.models import OutageEffect
-    from pyracast.incidents.open_losses import OpenLossPrompt
+    from pyracast.incidents.open_losses import OpenLossPrompt, decode_optional_day
     from pyracast.notifications.presentation import open_loss_prompts
     from pyracast.notifications.rendering import ForecastMail, format_open_loss_prompt
     from pyracast.plants.display_units import display_units_for
@@ -736,10 +733,44 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
                     "panels_mwp": None,
                     "stations_out_count": 1,
                     "stations_out": [True],
-                    "expected_return_on": None,
                 }
             ]
         )
+    for stored, error in ((20270103, TypeError), ("3 Jan 2027", ValueError)):
+        with pytest.raises(error, match="stored calendar day"):
+            decode_optional_day(stored)
+    units = display_units_for(60.0, LicenceKind.LICENSED)
+    links = ForecastMail(footer="", plant_url="", outages_url="https://example.test/outages/")
+    ended_at_midnight = OpenLossPrompt(
+        effect=OutageEffect.PLANT_STOPPED,
+        since=date(2027, 1, 3),
+        question=OpenLossQuestionKind.RAN_OVER,
+        stated_end=datetime(2027, 1, 3, 21, tzinfo=UTC),
+    )
+    assert format_open_loss_prompt((ended_at_midnight,), units, links, timezone="Europe/Istanbul")[
+        "loss_lines"
+    ] == ["The plant counts as running again from today. Still stopped?"]
+    with pytest.raises(ValueError, match="lacks the stated end"):
+        format_open_loss_prompt((ended_at_midnight,), units, links)
+    reopened = OpenLossPrompt(
+        effect=OutageEffect.PLANT_STOPPED,
+        since=date(2027, 1, 3),
+        question=OpenLossQuestionKind.REOPENED,
+        stated_end=datetime(2027, 1, 3, 9, tzinfo=UTC),
+    )
+    assert format_open_loss_prompt((reopened,), units, links, timezone="Europe/Istanbul")[
+        "loss_lines"
+    ] == [
+        "The plant did not produce after its stated end, 3\xa0Jan\xa02027 12:00. "
+        "The outage counts as going on. When will it end?"
+    ]
+    without_stations = OpenLossPrompt(
+        effect=OutageEffect.STATIONS_OUT,
+        since=date(2027, 1, 3),
+        question=OpenLossQuestionKind.RAN_OVER,
+    )
+    with pytest.raises(ValueError, match="Invalid ran-over"):
+        format_open_loss_prompt((without_stations,), units, links)
     legacy_ran_over = format_open_loss_prompt(
         (
             OpenLossPrompt(
@@ -749,8 +780,8 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
                 stations_out_count=2,
             ),
         ),
-        display_units_for(60.0, LicenceKind.LICENSED),
-        ForecastMail(footer="", plant_url="", outages_url="https://example.test/outages/"),
+        units,
+        links,
     )
     assert legacy_ran_over["loss_lines"] == [
         "2 inverter stations count as in service again from today. Still out?"
