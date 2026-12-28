@@ -15,7 +15,7 @@ import zipfile
 from collections import Counter, deque
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPSServer
 from pathlib import Path
 from threading import Thread
 from typing import Any
@@ -1340,6 +1340,7 @@ def test_both_builders_use_the_verified_plugin_only_when_building() -> None:
         ([503, 200], "v0.39.0", True, True),
         ([503, 503], "", False, False),
         ([404], "", False, False),
+        pytest.param([302], "", False, False, id="redirect to HTTP"),
         ([200], "corrupt", False, False),
         ([200], "v0.39.1", True, False),
     ],
@@ -1353,9 +1354,14 @@ def test_buildx_retries_only_transient_downloads_and_requires_digest_and_cli_ver
     class Asset(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             requests.append(self.path)
-            self.send_response(responses[min(len(requests), len(responses)) - 1])
+            status = responses[min(len(requests), len(responses)) - 1]
+            self.send_response(status)
+            if status == 302:
+                self.send_header("Location", f"http://127.0.0.1:{server.server_port}/plugin")
+            body = b"broken" if version == "corrupt" else payload
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(b"broken" if version == "corrupt" else payload)
+            self.wfile.write(body)
 
     script = (ROOT / ".github/scripts/install_buildx.sh").read_text(encoding="utf-8")
     digest = "5fb31a097304fbf6dd4038649a0decf32c2b9510e4047acd7d68b9d700c46194"
@@ -1369,7 +1375,18 @@ def test_buildx_retries_only_transient_downloads_and_requires_digest_and_cli_ver
         '[[ "$*" == "buildx version" && -x "$DOCKER_CONFIG/cli-plugins/docker-buildx" ]]\n'
         f'echo "github.com/docker/buildx {version} revision"',
     )
-    with HTTPServer(("127.0.0.1", 0), Asset) as server:
+    cert = tmp_path / "cert.pem"
+    key = tmp_path / "key.pem"
+    run_command(
+        shlex.split(
+            "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc "
+            "-subj /CN=localhost -addext subjectAltName=IP:127.0.0.1 -keyout key.pem -out cert.pem"
+        ),
+        tmp_path,
+        {"PATH": os.environ["PATH"]},
+        timeout=10,
+    ).check_returncode()
+    with HTTPSServer(("127.0.0.1", 0), Asset, certfile=cert, keyfile=key) as server:
         worker = Thread(target=server.serve_forever)
         worker.start()
         try:
@@ -1377,10 +1394,15 @@ def test_buildx_retries_only_transient_downloads_and_requires_digest_and_cli_ver
                 [
                     "bash",
                     "-c",
-                    script.replace("https://github.com", f"http://127.0.0.1:{server.server_port}"),
+                    script.replace("https://github.com", f"https://127.0.0.1:{server.server_port}"),
                 ],
                 tmp_path,
-                {"PATH": f"{tmp_path}:{os.environ['PATH']}", "DOCKER_CONFIG": str(tmp_path)},
+                {
+                    "PATH": f"{tmp_path}:{os.environ['PATH']}",
+                    "DOCKER_CONFIG": str(tmp_path),
+                    "CURL_CA_BUNDLE": str(cert),
+                },
+                capture=True,
                 timeout=15,
             )
         finally:
@@ -1392,6 +1414,8 @@ def test_buildx_retries_only_transient_downloads_and_requires_digest_and_cli_ver
     ] * len(responses)
     assert (result.returncode == 0) == passed
     assert plugin.exists() == installed
+    if responses == [302]:
+        assert 'Protocol "http" disabled' in result.stderr
 
 
 def test_no_image_build_reads_or_writes_a_shared_cache() -> None:
