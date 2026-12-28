@@ -31,7 +31,6 @@ from pyracast.forecast_method.weather_selection import daylight_starts, hours_on
 from pyracast.hosted_weather.light import check_light
 from pyracast.hosted_weather.models import (
     AttemptStatus,
-    HostedRunAvailability,
     WeatherFeed,
     WeatherFeedStatus,
     WeatherReceipt,
@@ -39,7 +38,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.roads import ROAD_CLOSED, ask_open_road, roads_in_use
-from pyracast.hosted_weather.selection import complete_store_response
+from pyracast.hosted_weather.selection import complete_store_response, held_named_runs
 from pyracast.hosted_weather.store import SeriesMismatch, publish_availability, store_named_run
 from pyracast.openmeteo.access import OPEN_FILES, Access, Mode, configured_access
 from pyracast.openmeteo.access import Road as OpenMeteoRoad
@@ -51,7 +50,7 @@ from pyracast.openmeteo.public_store.child import (
     point_answer,
     read_runs_apart,
 )
-from pyracast.openmeteo.series import HOUR, HourWindow, Point
+from pyracast.openmeteo.series import HOUR, HourWindow, Model, Point
 from pyracast.stored_data import DamagedStoredDataError, decoding
 from pyracast.update_clock import in_morning_protection, morning_of
 
@@ -121,13 +120,12 @@ from .state import (
     clear_dispatch,
     load_active_hosted_claims,
     load_boxes_and_states,
-    load_hosted_coverage,
-    load_unpublished_hosted,
     record_outcome,
     record_store_wait,
     refusal_key,
     save_box_refusals,
     save_road_wait,
+    store_is_open,
 )
 from .values import digest
 
@@ -406,7 +404,7 @@ def _has_local_box_work(
 def _hosted_wanted(
     run: Run,
     active_points: set[WeatherPoint],
-    hosted_covered: Mapping[Run, set[WeatherPoint]],
+    hosted_covered: Mapping[tuple[Model, datetime], Mapping[Point, int]],
     now: datetime,
     *,
     store_open: bool,
@@ -416,25 +414,27 @@ def _hosted_wanted(
     open_points = _hosted_open_points(run, active_points, now)
     if not open_points:
         return False
-    covered = hosted_covered.get(run, set())
+    model = HOSTED_MODELS[run.source]
+    covered = {(p.latitude, p.longitude) for p in hosted_covered.get((model, run.starts_at), ())}
     if run.source == Source.GFS:
-        gfs_morning = Run(Source.GFS, datetime.combine(run.day - DAY, time(0), UTC))
-        covered = covered | hosted_covered.get(gfs_morning, set())
+        gfs_morning = datetime.combine(run.day - DAY, time(0), UTC)
+        covered |= {(p.latitude, p.longitude) for p in hosted_covered.get((model, gfs_morning), ())}
     return bool(open_points - covered)
 
 
-def _hosted_query_hours(
+def _hosted_query_pairs(
     tomorrow: date,
     active_points: set[WeatherPoint],
+    states: Mapping[Run, RunState],
     now: datetime,
     *,
     without: Collection[int],
     past_only: bool,
     morning_held: bool,
-) -> tuple[datetime, ...]:
-    """Hosted initialisation hours eligible to start now; empty skips hosted-table reads."""
+) -> list[tuple[Model, datetime]]:
+    """Hosted (model, first_hour) pairs eligible to start now; empty skips hosted-table reads."""
     if past_only:
-        return ()
+        return []
     candidates = (
         ifs_runs(tomorrow)[0],
         aifs_runs(tomorrow)[0],
@@ -445,17 +445,19 @@ def _hosted_query_hours(
         aifs_runs(tomorrow + DAY)[0],
         gfs_evening_run(tomorrow + DAY),
     )
-    hours: list[datetime] = []
+    pairs: list[tuple[Model, datetime]] = []
     for run in candidates:
         if (
             run.job not in without
+            and _state_due(states.get(run), now, local_box=False)
             and _hosted_open_points(run, active_points, now)
             and _seconds_for(run, now, morning_held=morning_held)
         ):
-            hours.append(run.starts_at)
+            model = HOSTED_MODELS[run.source]
+            pairs.append((model, run.starts_at))
             if run.source == Source.GFS:
-                hours.append(datetime.combine(run.day - DAY, time(0), UTC))
-    return tuple(dict.fromkeys(hours))
+                pairs.append((model, datetime.combine(run.day - DAY, time(0), UTC)))
+    return list(dict.fromkeys(pairs))
 
 
 def _bid_wanted(
@@ -500,27 +502,24 @@ def _due_runs_with_mode(
     since = datetime.combine(first - 2 * DAY, time(), UTC)
     tomorrow = today + DAY
     morning_held = morning_run(tomorrow) in in_time
-    hosted_hours = _hosted_query_hours(
+    boxes, states = load_boxes_and_states(since)
+    hosted_pairs = _hosted_query_pairs(
         tomorrow,
         active_points,
+        states,
         now,
         without=without,
         past_only=past_only,
         morning_held=morning_held,
     )
-    boxes, states, hosted_covered, store_open = load_boxes_and_states(
-        since, now=now, hosted_hours=hosted_hours, points=active_points
+    store_open = bool(hosted_pairs) and store_is_open(now)
+    hosted_covered = (
+        held_named_runs(hosted_pairs, [Point(*p) for p in active_points], now) if store_open else {}
     )
 
     def wanted(run: Run) -> bool:
         if run.source in HOSTED_SOURCES:
-            return _hosted_wanted(
-                run,
-                active_points,
-                hosted_covered,
-                now,
-                store_open=store_open and bool(hosted_hours),
-            )
+            return _hosted_wanted(run, active_points, hosted_covered, now, store_open=store_open)
         if run == bid_run(run.day):
             return _bid_wanted(run, active_points, point_rows, earlier, boxes, now)
         if run in (evening, afternoon) or (
@@ -843,14 +842,16 @@ def _prepare_primary_work(run: Run, now: datetime) -> _PrimaryWork | None:
         points = sorted(_hosted_open_points(run, _points(run), now))
         if not points:
             return None
-        checked: tuple[Run, ...] = (
-            (run, Run(Source.GFS, datetime.combine(run.day - DAY, time(0), UTC)))
+        model = HOSTED_MODELS[run.source]
+        checked: tuple[tuple[Model, datetime], ...] = (
+            ((model, run.starts_at), (model, datetime.combine(run.day - DAY, time(0), UTC)))
             if run.source == Source.GFS
-            else (run,)
+            else ((model, run.starts_at),)
         )
-        covered: set[WeatherPoint] = set().union(
-            *load_hosted_coverage(checked, points, now).values()
-        )
+        held_by_run = held_named_runs(checked, [Point(*p) for p in points], now)
+        covered: set[WeatherPoint] = {
+            (p.latitude, p.longitude) for by_point in held_by_run.values() for p in by_point
+        }
         missing = sorted(set(points) - covered)
         if not missing:
             return None
@@ -1196,14 +1197,17 @@ def _retry_unpublished_hosted(
     run: Run, points: Points, now: datetime, attempt: _Attempt
 ) -> tuple[Points, int]:
     """Retries availability publication locally without S3 reads for stored complete rows."""
-    unpublished = load_unpublished_hosted(run, points, now)
+    model = HOSTED_MODELS[run.source]
+    found = held_named_runs(
+        ((model, run.starts_at),), [Point(*p) for p in points], now, published=False
+    ).get((model, run.starts_at), {})
+    unpublished = {(p.latitude, p.longitude): row_id for p, row_id in found.items()}
     handled = 0
     for row_id in unpublished.values():
         try:
             publish_availability(row_id, clock=timezone.now)
-            if HostedRunAvailability.objects.filter(run_id=row_id).exists():
-                handled += 1
-                continue
+            handled += 1
+            continue
         except DatabaseError:
             pass
         _record_road_error(

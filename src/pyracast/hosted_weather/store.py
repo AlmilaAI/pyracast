@@ -181,84 +181,76 @@ def store_named_run(
     digest = row_sha256(values)
     contract = contract_sha256(series.mode, item.model, item.kind)
     sample = clock or timezone.now
-    retries = 3
-    while True:
-        outcome: NamedStoreOutcome = "stored"
-        row_id: int | None = None
-        try:
-            with transaction.atomic():
-                recheck = lock_item(point, series.mode, item)
-                now = sample()
-                if recheck.active_claim_token and (
-                    recheck.active_claim_expires_at is None or recheck.active_claim_expires_at > now
-                ):
-                    return "busy"
-                lock_grid_series(
-                    values["latitude"],
-                    values["longitude"],
-                    series.mode,
-                    CONTRACT_VERSION,
-                    contract,
-                    item.model,
-                    item.kind,
-                    item.window.start,
+    outcome: NamedStoreOutcome = "stored"
+    row_id: int | None = None
+    with transaction.atomic():
+        recheck = lock_item(point, series.mode, item)
+        now = sample()
+        if recheck.active_claim_token and (
+            recheck.active_claim_expires_at is None or recheck.active_claim_expires_at > now
+        ):
+            return "busy"
+        lock_grid_series(
+            values["latitude"],
+            values["longitude"],
+            series.mode,
+            CONTRACT_VERSION,
+            contract,
+            item.model,
+            item.kind,
+            item.window.start,
+        )
+        existing = list(
+            HostedRun.objects.filter(
+                latitude=values["latitude"],
+                longitude=values["longitude"],
+                mode=series.mode,
+                model=item.model,
+                kind=item.kind,
+                first_hour=item.window.start,
+            )
+            .select_related("evidence", "withdrawal")
+            .defer("request")
+            .order_by("-version")
+        )
+        version = existing[0].version + 1 if existing else 1
+        run = HostedRun(**values, sha256=digest, version=version)
+        candidate_evidence = HostedRunEvidence(
+            **evidence_values(run, received_at=series.requests[0].received_at)
+        )
+        run.evidence = candidate_evidence
+        matching = [
+            row
+            for row in existing
+            if (ev := getattr(row, "evidence", None)) is not None
+            and ev.contract_version == CONTRACT_VERSION
+            and ev.contract_sha256 == contract
+        ]
+        for row in matching:
+            if row.sha256 == digest and same_grid(run, row):
+                if hasattr(row, "withdrawal"):
+                    return "withdrawn_repeat"
+                transaction.on_commit(
+                    partial(publish_availability, row.pk, clock=clock), robust=True
                 )
-                existing = list(
-                    HostedRun.objects.filter(
-                        latitude=values["latitude"],
-                        longitude=values["longitude"],
-                        mode=series.mode,
-                        model=item.model,
-                        kind=item.kind,
-                        first_hour=item.window.start,
-                    )
-                    .select_related("evidence", "withdrawal")
-                    .defer("request")
-                    .order_by("-version")
-                )
-                version = existing[0].version + 1 if existing else 1
-                run = HostedRun(**values, sha256=digest, version=version)
-                candidate_evidence = HostedRunEvidence(
-                    **evidence_values(run, received_at=series.requests[0].received_at)
-                )
-                run.evidence = candidate_evidence
-                matching = [
-                    row
-                    for row in existing
-                    if (ev := getattr(row, "evidence", None)) is not None
-                    and ev.contract_version == CONTRACT_VERSION
-                    and ev.contract_sha256 == contract
-                ]
-                for row in matching:
-                    if row.sha256 == digest and same_grid(run, row):
-                        if hasattr(row, "withdrawal"):
-                            return "withdrawn_repeat"
-                        transaction.on_commit(
-                            partial(publish_availability, row.pk, clock=clock), robust=True
-                        )
-                        outcome = "held"
-                        row_id = row.pk
-                        break
-                else:
-                    incumbents = [
-                        row
-                        for row in matching
-                        if not hasattr(row, "withdrawal")
-                        and metadata_valid(row.cell_latitude, row.cell_longitude, row.elevation_m)
-                    ]
-                    if any(not strict_coverage_gain(run, inc) for inc in incumbents):
-                        return "conflict"
-                    insert_run(run, candidate_evidence, clock)
-                    row_id = run.pk
-        except IntegrityError as error:
-            if violated_constraint(error) != RUN_UNIQUE or retries == 0:
-                raise
-            retries -= 1
+                outcome = "held"
+                row_id = row.pk
+                break
         else:
-            if (
-                row_id is not None
-                and transaction.get_autocommit()
-                and not HostedRunAvailability.objects.filter(run_id=row_id).exists()
-            ):
-                return "unpublished"
-            return outcome
+            incumbents = [
+                row
+                for row in matching
+                if not hasattr(row, "withdrawal")
+                and metadata_valid(row.cell_latitude, row.cell_longitude, row.elevation_m)
+            ]
+            if any(not strict_coverage_gain(run, inc) for inc in incumbents):
+                return "conflict"
+            insert_run(run, candidate_evidence, clock)
+            row_id = run.pk
+    if (
+        row_id is not None
+        and transaction.get_autocommit()
+        and not HostedRunAvailability.objects.filter(run_id=row_id).exists()
+    ):
+        return "unpublished"
+    return outcome

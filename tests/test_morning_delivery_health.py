@@ -29,7 +29,12 @@ from tests.support.morning import (
     weather,
 )
 from tests.support.morning import morning as morning
-from tests.support.weather_loads import complete_horizon, seed_held, verified_absence
+from tests.support.weather_loads import (
+    WeatherKey,
+    complete_horizon,
+    seed_held,
+    verified_absence,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -108,6 +113,18 @@ def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
     mail.outbox.clear()
     # The seeded day starts too late for its email, which stays listed for a week.
     NotificationDelivery.objects.filter(status="skipped").delete()
+    # Overnight collection holds the 18 UTC runs before the 08:30 morning window begins.
+    from pyracast.openmeteo.series import Model
+
+    overnight_start = datetime(2026, 12, 2, 18, tzinfo=morning.now.tzinfo)
+    seed_held(
+        morning.plant,
+        {
+            WeatherKey(model, overnight_start)
+            for model in (Model.ECMWF_IFS025, Model.ECMWF_AIFS025_SINGLE, Model.GFS_GLOBAL)
+        },
+        fetched_at=WALK_START - timedelta(hours=4),
+    )
     if weather_run == "late_run":
         morning.transport(late_icon_gate(morning))
 

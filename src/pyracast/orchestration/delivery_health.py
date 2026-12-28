@@ -154,7 +154,6 @@ from pyracast.weather_centres.reads import (
     newest_arrived_runs,
     silent_condition,
     silent_sources,
-    silent_sources_sql,
     watched_sources,
 )
 
@@ -917,17 +916,6 @@ def silent_weather_sources(now: datetime) -> list[int]:
 def _scope_counts(
     scope: Scope, checks: Sequence[Check], window: Window
 ) -> tuple[sql.Composable, tuple[Any, ...]]:
-    if scope == "weather_centres":
-        built = silent_sources_sql(window.now, watched_sources(sources_of(PRESENT_VERSION)))
-        if built is None:
-            return sql.SQL("SELECT jsonb_build_object('weather_centre_silent', 0)"), ()
-        silent_sql, silent_params = built
-        return (
-            sql.SQL(
-                "SELECT jsonb_build_object('weather_centre_silent', COUNT(*)) FROM ({}) AS _s"
-            ).format(silent_sql),
-            tuple(silent_params),
-        )
     conditions = [item.condition(window) for item in checks]
     annotations: dict[str, Any] = {
         f"c_{pos}": ExpressionWrapper(condition, output_field=BooleanField())
@@ -979,7 +967,7 @@ def _counts_query(window: Window) -> tuple[sql.Composable, list[Any]]:
     branches: list[sql.Composable] = []
     params: list[Any] = []
     for scope in TABLES:
-        if scope == "weather":
+        if scope in ("weather", "weather_centres"):
             continue
         branch, branch_params = _scope_counts(scope, checks[scope], window)
         branches.append(branch)
@@ -1002,6 +990,7 @@ def _weather_conditions(window: Window) -> dict[str, Q]:
 
 def _counts(window: Window) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
     counts: dict[str, int] = weather_counts(_weather_conditions(window), window.now)
+    counts["weather_centre_silent"] = len(silent_weather_sources(window.now))
     # One aggregate row per scope, including empty tables. UNION ALL keeps the counts
     # independent of other scopes while reading them in one statement.
     statement, params = _counts_query(window)

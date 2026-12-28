@@ -3,9 +3,8 @@ from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from functools import lru_cache, reduce
-from operator import and_
+from operator import and_, or_
 
-from django.db import connection
 from django.db.models import Max, Q, QuerySet
 
 from pyracast.forecast_method.contract import Member, Site
@@ -43,10 +42,14 @@ MIN_ELEVATION_M = -12000
 MAX_ELEVATION_M = 44331
 
 
-def admissible_runs(
-    mode: Mode, cutoff: datetime, *, earliest: datetime | None = None
+def _eligible_runs(
+    mode: Mode,
+    cutoff: datetime,
+    *,
+    earliest: datetime | None = None,
+    published: bool = True,
 ) -> QuerySet[HostedRun]:
-    return HostedRun.objects.filter(
+    rows = HostedRun.objects.filter(
         active_contracts(mode),
         Q(withdrawal__isnull=True) | Q(withdrawal__withdrawn_at__gt=earliest or cutoff),
         Q(evidence__legacy=True)
@@ -58,8 +61,16 @@ def admissible_runs(
         ),
         mode=mode,
         evidence__contract_version=CONTRACT_VERSION,
-        availability__available_at__lte=cutoff,
     )
+    if published:
+        return rows.filter(availability__available_at__lte=cutoff)
+    return rows.filter(availability__isnull=True)
+
+
+def admissible_runs(
+    mode: Mode, cutoff: datetime, *, earliest: datetime | None = None
+) -> QuerySet[HostedRun]:
+    return _eligible_runs(mode, cutoff, earliest=earliest, published=True)
 
 
 def at_point(rows: QuerySet[HostedRun], point: Point) -> QuerySet[HostedRun]:
@@ -422,73 +433,69 @@ def strict_coverage_gain(candidate: HostedRun, incumbent: HostedRun) -> bool:
     )
 
 
-def covered_points(
-    model: Model,
-    first_hour: datetime,
-    points: Collection[Point],
+def held_named_runs(
+    runs: Collection[tuple[Model, datetime]],
+    points: Collection[Point] | None,
     now: datetime,
     *,
     mode: Mode = Mode.PAID,
-) -> set[Point]:
-    """Points among `points` that already hold an eligible, complete named run at `now`."""
-    if not points:
-        return set()
-    lats = [coordinate_decimal(p.latitude) for p in points]
-    lons = [coordinate_decimal(p.longitude) for p in points]
-    contract = contract_sha256(mode, model, "single_run")
-    covered: set[Point] = set()
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT r.latitude, r.longitude, r.hour_count, r.elevation_m,
-                   e.ghi_mask, e.dni_mask, e.dhi_mask, e.temperature_2m_mask
-            FROM UNNEST(%s::numeric[], %s::numeric[]) AS p(lat, lon)
-            JOIN hosted_weather_hostedrun r
-              ON r.latitude = p.lat
-             AND r.longitude = p.lon
-             AND r.mode = %s
-             AND r.model = %s
-             AND r.kind = 'single_run'
-             AND r.first_hour = %s
-            JOIN hosted_weather_hostedrunevidence e
-              ON e.run_id = r.id
-             AND e.contract_version = %s
-             AND e.contract_sha256 = %s
-            JOIN hosted_weather_hostedrunavailability a
-              ON a.run_id = r.id
-             AND a.available_at <= %s
-            LEFT JOIN hosted_weather_hostedrunwithdrawal w
-              ON w.run_id = r.id
-            WHERE (e.legacy
-                   OR (r.cell_latitude BETWEEN -90 AND 90
-                       AND r.cell_longitude BETWEEN -180 AND 180
-                       AND r.elevation_m >= %s
-                       AND r.elevation_m < %s))
-              AND (w.run_id IS NULL OR w.withdrawn_at > %s)
-            """,
-            [
-                lats,
-                lons,
-                mode.value,
-                model.value,
-                first_hour,
-                CONTRACT_VERSION,
-                contract,
-                now,
-                MIN_ELEVATION_M,
-                MAX_ELEVATION_M,
-                now,
-            ],
+    published: bool = True,
+) -> dict[tuple[Model, datetime], dict[Point, int]]:
+    """Which of `runs` each point holds completely at `now`, mapped to newest run id."""
+    wanted = set(runs)
+    if not wanted or (points is not None and not points):
+        return {}
+    run_filter = reduce(or_, (Q(model=model.value, first_hour=hour) for model, hour in wanted))
+    rows = _eligible_runs(mode, now, published=published).filter(run_filter, kind="single_run")
+    if points is not None:
+        point_filter = reduce(
+            or_,
+            (
+                Q(
+                    latitude=coordinate_decimal(p.latitude),
+                    longitude=coordinate_decimal(p.longitude),
+                )
+                for p in points
+            ),
         )
-        for lat, lon, hour_count, elev, g_mask, n_mask, d_mask, t_mask in cursor.fetchall():
-            pair = (float(lat), float(lon))
-            if hosted_mask_complete(
-                pair,
-                model,
-                first_hour,
-                int(hour_count),
-                float(elev),
-                (g_mask, n_mask, d_mask, t_mask),
-            ):
-                covered.add(Point(*pair))
-    return covered
+        rows = rows.filter(point_filter)
+    rows = (
+        rows.select_related("evidence")
+        .only(
+            "id",
+            "model",
+            "first_hour",
+            "hour_count",
+            "latitude",
+            "longitude",
+            "elevation_m",
+            "version",
+            "evidence__ghi_mask",
+            "evidence__dni_mask",
+            "evidence__dhi_mask",
+            "evidence__temperature_2m_mask",
+        )
+        .order_by("-version")
+    )
+    held: dict[tuple[Model, datetime], dict[Point, int]] = {}
+    for row in rows:
+        key = (Model(row.model), row.first_hour)
+        pair = (float(row.latitude), float(row.longitude))
+        point = Point(*pair)
+        if point in held.get(key, ()):
+            continue
+        if hosted_mask_complete(
+            pair,
+            key[0],
+            row.first_hour,
+            row.hour_count,
+            row.elevation_m,
+            (
+                row.evidence.ghi_mask,
+                row.evidence.dni_mask,
+                row.evidence.dhi_mask,
+                row.evidence.temperature_2m_mask,
+            ),
+        ):
+            held.setdefault(key, {})[point] = row.id
+    return held

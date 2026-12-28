@@ -200,11 +200,6 @@ def test_refresh_slots_admit_18_utc_before_dawn_and_00_utc_ifs_aifs_by_day() -> 
         assert target_candidates(member, daytime, tomorrow).gate == run_00
         # T+2 never takes 00 UTC on refresh.
         assert target_candidates(member, daytime, after).gate == run_18_prev
-        # Replay of old pre-WX5 refresh issue with refresh_hosted=False keeps morning candidates.
-        assert target_candidates(member, daytime, today, refresh_hosted=False).gate == run_18_prev
-        assert (
-            target_candidates(member, daytime, tomorrow, refresh_hosted=False).gate == run_18_prev
-        )
     # GFS and ICON do not gain 06/12 UTC runs on refresh.
     assert target_candidates(Member.GFS, daytime, today).gate == run_00
     assert target_candidates(Member.ICON_GLOBAL, daytime, today).gate == run_00
@@ -214,7 +209,6 @@ def test_refresh_slots_admit_18_utc_before_dawn_and_00_utc_ifs_aifs_by_day() -> 
     run_18 = datetime(2026, 12, 24, 18, tzinfo=UTC)
     for member in (Member.IFS025, Member.AIFS025, Member.GFS):
         assert target_candidates(member, dawn, tomorrow).gate == run_18
-        assert target_candidates(member, dawn, tomorrow, refresh_hosted=False).gate < run_18
         # T+2 (Dec 26) never gains 18 UTC before dawn.
         assert run_18 not in target_candidates(member, dawn, after).ordered
     assert run_18 not in target_candidates(Member.ICON_GLOBAL, dawn, tomorrow).ordered

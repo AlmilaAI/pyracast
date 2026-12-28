@@ -87,13 +87,9 @@ def _refresh_cycles(member: Member, slot: datetime, target: date) -> tuple[datet
     return tuple(runs)
 
 
-def target_candidates(
-    member: Member, slot: datetime, target: date, *, refresh_hosted: bool = True
-) -> TargetRuns:
+def target_candidates(member: Member, slot: datetime, target: date) -> TargetRuns:
     if is_refresh_slot(slot):
         base = target_candidates(member, morning_reference(slot), target)
-        if not refresh_hosted:
-            return base
         extra = tuple(run for run in _refresh_cycles(member, slot, target) if run > base.gate)
         if not extra:
             return base

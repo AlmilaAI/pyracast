@@ -4,20 +4,16 @@ import json
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from functools import reduce
+from operator import or_
 
 from django.db import connection
-from django.db.models import Value
+from django.db.models import Q, Value
 from django.db.models.functions import Coalesce, Greatest
 
-from pyracast.hosted_weather.contracts import CONTRACT_VERSION, contract_sha256
+from pyracast.hosted_weather.contracts import contract_sha256
 from pyracast.hosted_weather.models import HostedRunRecheck, WeatherService
 from pyracast.hosted_weather.points import coordinate_decimal
-from pyracast.hosted_weather.selection import (
-    MAX_ELEVATION_M,
-    MIN_ELEVATION_M,
-    hosted_mask_complete,
-)
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.access import Road as OpenMeteoRoad
 
@@ -96,46 +92,13 @@ def _parse_box_refusals(raw: object) -> frozenset[WeatherPoint]:
     return frozenset(points)
 
 
-def _hosted_model_params() -> tuple[list[str], list[int], list[str]]:
-    models = [model.value for model in HOSTED_MODELS.values()]
-    sources = [int(source) for source in HOSTED_MODELS]
-    contracts = [
-        contract_sha256(Mode.PAID, model, "single_run") for model in HOSTED_MODELS.values()
-    ]
-    return models, sources, contracts
-
-
-def _record_hosted_coverage(
-    covered: dict[Run, set[WeatherPoint]],
-    source: Source,
-    starts_at: datetime,
-    meta: str,
-    raw_masks: object,
-) -> None:
-    payload = _as_dict(raw_masks)
-    lat_text, lon_text, count_text, elev_text = meta.split("|", 3)
-    point: WeatherPoint = (float(lat_text), float(lon_text))
-    masks = (str(payload["g"]), str(payload["n"]), str(payload["d"]), str(payload["t"]))
-    if hosted_mask_complete(
-        point, HOSTED_MODELS[source], starts_at, int(count_text), float(elev_text), masks
-    ):
-        covered.setdefault(Run(source, starts_at), set()).add(point)
-
-
-def load_boxes_and_states(
-    since: datetime,
-    *,
-    now: datetime,
-    hosted_hours: Collection[datetime],
-    points: Collection[WeatherPoint],
-) -> tuple[set[datetime], dict[Run, RunState], dict[Run, set[WeatherPoint]], bool]:
-    """Loads WeatherNext boxes, run states, and (only when hosted runs may start) hosted state."""
+def load_boxes_and_states(since: datetime) -> tuple[set[datetime], dict[Run, RunState]]:
+    """Loads WeatherNext boxes and run states from `since` onward in one statement."""
     boxes: set[datetime] = set()
     states: dict[Run, RunState] = {}
-    hosted_covered: dict[Run, set[WeatherPoint]] = {}
-    store_open = True
-    hours = list(hosted_hours)
-    query = """
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
             SELECT 0, NULL::smallint, starts_at, NULL::timestamptz, NULL::timestamptz,
                    NULL::timestamptz, NULL::text, NULL::jsonb
             FROM weather_centres_weathernextbox
@@ -145,74 +108,9 @@ def load_boxes_and_states(
                    point_refusals
             FROM weather_centres_centrerunstate
             WHERE starts_at >= %s
-            """
-    params: list[Any] = [since, since]
-    if hours and points:
-        models, sources, contracts = _hosted_model_params()
-        lats = [coordinate_decimal(lat) for lat, _lon in points]
-        lons = [coordinate_decimal(lon) for _lat, lon in points]
-        query += """
-            UNION ALL
-            SELECT 2, m.source, r.first_hour, NULL::timestamptz, NULL::timestamptz,
-                   NULL::timestamptz,
-                   r.latitude::text || '|' || r.longitude::text || '|'
-                       || r.hour_count::text || '|' || r.elevation_m::text,
-                   jsonb_build_object(
-                       'g', e.ghi_mask,
-                       'n', e.dni_mask,
-                       'd', e.dhi_mask,
-                       't', e.temperature_2m_mask
-                   )
-            FROM UNNEST(%s::numeric[], %s::numeric[]) AS p(lat, lon)
-            JOIN hosted_weather_hostedrun r
-              ON r.latitude = p.lat
-             AND r.longitude = p.lon
-             AND r.mode = %s
-             AND r.kind = 'single_run'
-             AND r.first_hour = ANY(%s::timestamptz[])
-            JOIN UNNEST(%s::text[], %s::smallint[], %s::text[]) AS m(model, source, sha)
-              ON m.model = r.model
-            JOIN hosted_weather_hostedrunevidence e
-              ON e.run_id = r.id
-             AND e.contract_version = %s
-             AND e.contract_sha256 = m.sha
-            JOIN hosted_weather_hostedrunavailability a
-              ON a.run_id = r.id
-             AND a.available_at <= %s
-            LEFT JOIN hosted_weather_hostedrunwithdrawal w
-              ON w.run_id = r.id
-            WHERE (e.legacy
-                   OR (r.cell_latitude BETWEEN -90 AND 90
-                       AND r.cell_longitude BETWEEN -180 AND 180
-                       AND r.elevation_m >= %s
-                       AND r.elevation_m < %s))
-              AND (w.run_id IS NULL OR w.withdrawn_at > %s)
-            UNION ALL
-            SELECT 3, NULL::smallint, NULL::timestamptz, NULL::timestamptz, NULL::timestamptz,
-                   NULL::timestamptz, NULL::text, NULL::jsonb
-            FROM hosted_weather_weatherservice
-            WHERE mode = %s AND (in_use = FALSE OR rate_limited_until > %s)
-            """
-        params.extend(
-            [
-                lats,
-                lons,
-                Mode.PAID.value,
-                hours,
-                models,
-                sources,
-                contracts,
-                CONTRACT_VERSION,
-                now,
-                MIN_ELEVATION_M,
-                MAX_ELEVATION_M,
-                now,
-                OpenMeteoRoad.STORE.value,
-                now,
-            ]
+            """,
+            [since, since],
         )
-    with connection.cursor() as cursor:
-        cursor.execute(query, params)
         for (
             kind,
             source,
@@ -225,7 +123,7 @@ def load_boxes_and_states(
         ) in cursor.fetchall():
             if kind == 0:
                 boxes.add(starts_at)
-            elif kind == 1:
+            else:
                 states[Run(Source(source), starts_at)] = RunState(
                     next_ask_at=next_ask,
                     dispatched_at=dispatched,
@@ -235,90 +133,33 @@ def load_boxes_and_states(
                     if point_refusals
                     else frozenset(),
                 )
-            elif kind == 2:
-                _record_hosted_coverage(
-                    hosted_covered, Source(source), starts_at, last_error or "", point_refusals
-                )
-            else:
-                store_open = False
-    return boxes, states, hosted_covered, store_open
+    return boxes, states
 
 
-def load_unpublished_hosted(
-    run: Run, points: Collection[WeatherPoint], now: datetime
-) -> dict[WeatherPoint, int]:
-    """Newest complete, eligible, non-withdrawn HostedRun id per point missing availability."""
-    if not points:
-        return {}
-    model = HOSTED_MODELS[run.source]
-    contract = contract_sha256(Mode.PAID, model, "single_run")
-    lats = [coordinate_decimal(lat) for lat, _lon in points]
-    lons = [coordinate_decimal(lon) for _lat, lon in points]
-    found: dict[WeatherPoint, int] = {}
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT r.id, r.latitude, r.longitude, r.hour_count, r.elevation_m,
-                   e.ghi_mask, e.dni_mask, e.dhi_mask, e.temperature_2m_mask
-            FROM UNNEST(%s::numeric[], %s::numeric[]) AS p(lat, lon)
-            JOIN hosted_weather_hostedrun r
-              ON r.latitude = p.lat
-             AND r.longitude = p.lon
-             AND r.mode = %s
-             AND r.model = %s
-             AND r.kind = 'single_run'
-             AND r.first_hour = %s
-            JOIN hosted_weather_hostedrunevidence e
-              ON e.run_id = r.id
-             AND e.contract_version = %s
-             AND e.contract_sha256 = %s
-            LEFT JOIN hosted_weather_hostedrunavailability a
-              ON a.run_id = r.id
-            LEFT JOIN hosted_weather_hostedrunwithdrawal w
-              ON w.run_id = r.id
-            WHERE a.run_id IS NULL
-              AND (e.legacy
-                   OR (r.cell_latitude BETWEEN -90 AND 90
-                       AND r.cell_longitude BETWEEN -180 AND 180
-                       AND r.elevation_m >= %s
-                       AND r.elevation_m < %s))
-              AND (w.run_id IS NULL OR w.withdrawn_at > %s)
-            ORDER BY r.version DESC
-            """,
-            [
-                lats,
-                lons,
-                Mode.PAID.value,
-                model.value,
-                run.starts_at,
-                CONTRACT_VERSION,
-                contract,
-                MIN_ELEVATION_M,
-                MAX_ELEVATION_M,
-                now,
-            ],
-        )
-        for row_id, lat, lon, hour_count, elev, g_m, n_m, d_m, t_m in cursor.fetchall():
-            pt: WeatherPoint = (float(lat), float(lon))
-            if pt in found:
-                continue
-            if hosted_mask_complete(
-                pt, model, run.starts_at, int(hour_count), float(elev), (g_m, n_m, d_m, t_m)
-            ):
-                found[pt] = int(row_id)
-    return found
+def store_is_open(now: datetime) -> bool:
+    """Whether the public store road is enabled and not paused by a 429/503 wait."""
+    return (
+        WeatherService.objects.filter(mode=OpenMeteoRoad.STORE.value, in_use=True)
+        .filter(Q(rate_limited_until__isnull=True) | Q(rate_limited_until__lte=now))
+        .exists()
+    )
 
 
 def load_active_hosted_claims(
     run: Run, points: Collection[WeatherPoint], now: datetime
 ) -> dict[WeatherPoint, datetime]:
     """Points whose HostedRunRecheck currently has a live morning or history claim."""
-    if not points:
-        return {}
     model = HOSTED_MODELS[run.source]
     contract = contract_sha256(Mode.PAID, model, "single_run")
-    point_set = {(coordinate_decimal(lat), coordinate_decimal(lon)) for lat, lon in points}
+    point_filter = reduce(
+        or_,
+        (
+            Q(latitude=coordinate_decimal(lat), longitude=coordinate_decimal(lon))
+            for lat, lon in points
+        ),
+    )
     rows = HostedRunRecheck.objects.filter(
+        point_filter,
         mode=Mode.PAID.value,
         model=model.value,
         kind="single_run",
@@ -328,8 +169,6 @@ def load_active_hosted_claims(
     ).values_list("latitude", "longitude", "active_claim_expires_at")
     active: dict[WeatherPoint, datetime] = {}
     for lat, lon, expires_at in rows:
-        if (lat, lon) not in point_set:
-            continue
         if expires_at is None or expires_at > now:
             active[(float(lat), float(lon))] = expires_at or (now + timedelta(seconds=60))
     return active
@@ -340,80 +179,6 @@ def record_store_wait(until: datetime) -> None:
     WeatherService.objects.filter(mode=OpenMeteoRoad.STORE.value).update(
         rate_limited_until=Greatest(Coalesce("rate_limited_until", Value(until)), Value(until))
     )
-
-
-def load_hosted_coverage(
-    runs: Collection[Run], points: Collection[WeatherPoint], now: datetime
-) -> dict[Run, set[WeatherPoint]]:
-    """Loads daylight-complete paid single_run coverage for the requested hosted runs and points."""
-    if not runs or not points:
-        return {}
-    covered: dict[Run, set[WeatherPoint]] = {}
-    lats = [coordinate_decimal(lat) for lat, _lon in points]
-    lons = [coordinate_decimal(lon) for _lat, lon in points]
-    run_models = [HOSTED_MODELS[run.source].value for run in runs]
-    run_sources = [int(run.source) for run in runs]
-    run_hours = [run.starts_at for run in runs]
-    run_contracts = [
-        contract_sha256(Mode.PAID, HOSTED_MODELS[run.source], "single_run") for run in runs
-    ]
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT m.source,
-                   r.first_hour,
-                   r.latitude::text || '|' || r.longitude::text || '|'
-                       || r.hour_count::text || '|' || r.elevation_m::text,
-                   jsonb_build_object(
-                       'g', e.ghi_mask,
-                       'n', e.dni_mask,
-                       'd', e.dhi_mask,
-                       't', e.temperature_2m_mask
-                   )
-            FROM UNNEST(%s::numeric[], %s::numeric[]) AS p(lat, lon)
-            CROSS JOIN UNNEST(%s::text[], %s::smallint[], %s::timestamptz[], %s::text[])
-                AS m(model, source, starts_at, sha)
-            JOIN hosted_weather_hostedrun r
-              ON r.latitude = p.lat
-             AND r.longitude = p.lon
-             AND r.mode = %s
-             AND r.kind = 'single_run'
-             AND r.model = m.model
-             AND r.first_hour = m.starts_at
-            JOIN hosted_weather_hostedrunevidence e
-              ON e.run_id = r.id
-             AND e.contract_version = %s
-             AND e.contract_sha256 = m.sha
-            JOIN hosted_weather_hostedrunavailability a
-              ON a.run_id = r.id
-             AND a.available_at <= %s
-            LEFT JOIN hosted_weather_hostedrunwithdrawal w
-              ON w.run_id = r.id
-            WHERE (e.legacy
-                   OR (r.cell_latitude BETWEEN -90 AND 90
-                       AND r.cell_longitude BETWEEN -180 AND 180
-                       AND r.elevation_m >= %s
-                       AND r.elevation_m < %s))
-              AND (w.run_id IS NULL OR w.withdrawn_at > %s)
-            """,
-            [
-                lats,
-                lons,
-                run_models,
-                run_sources,
-                run_hours,
-                run_contracts,
-                Mode.PAID.value,
-                CONTRACT_VERSION,
-                now,
-                MIN_ELEVATION_M,
-                MAX_ELEVATION_M,
-                now,
-            ],
-        )
-        for source_id, starts_at, meta, raw_masks in cursor.fetchall():
-            _record_hosted_coverage(covered, Source(source_id), starts_at, meta, raw_masks)
-    return covered
 
 
 def save_box_refusals(run: Run, points: set[WeatherPoint]) -> None:

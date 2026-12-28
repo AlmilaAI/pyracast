@@ -3,7 +3,7 @@ from datetime import datetime
 from functools import lru_cache
 from threading import Thread, current_thread
 
-from pyracast.hosted_weather.selection import covered_points
+from pyracast.hosted_weather.selection import held_named_runs
 from pyracast.openmeteo.client import OpenMeteoError
 from pyracast.openmeteo.public_store.child import point_answer, read_runs_apart
 from pyracast.openmeteo.series import Model, Point
@@ -34,7 +34,11 @@ def read_waiting_run(
         sampled = now()
         others = waiting_store_points(reference, check, sampled, point)
         candidates = tuple(other for other in others if other not in held)
-        already = covered_points(model, run, candidates, sampled) if candidates else set()
+        already = (
+            held_named_runs(((model, run),), candidates, sampled).get((model, run), ())
+            if candidates
+            else ()
+        )
         points = (point, *(other for other in candidates if other not in already))
         seconds = remaining() * (2 / 3 if len(points) > 1 else 1 / 2)
         if seconds <= 0:

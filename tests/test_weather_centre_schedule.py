@@ -610,14 +610,15 @@ def test_first_start_on_thirteen_months_of_rows_asks_nothing_held_and_stays_fast
     )
     assert not CentreRunState.objects.exists()
 
-    # Warm query plan once, then assert next_run takes 3 queries (< 4), dispatch <= 5, < 50 ms.
+    # Warm query plan once: next_run takes 5 queries (3 + store check + held_named_runs),
+    # dispatch takes 7, and stays well under 50 ms.
     assert collection.next_run(now) is None
     started = monotonic()
-    with django_assert_num_queries(3):
+    with django_assert_num_queries(5):
         assert collection.next_run(now) is None
     elapsed_ms = (monotonic() - started) * 1000
     assert elapsed_ms < 50.0
-    with django_assert_num_queries(5):
+    with django_assert_num_queries(7):
         assert collection.dispatch_centre_run(MagicMock(), now=now) == 0
 
 

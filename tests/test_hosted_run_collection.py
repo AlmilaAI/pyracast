@@ -624,12 +624,10 @@ def test_hosted_renewals_before_dawn_and_by_day_with_guard_and_exact_replay(
 
     # Byte-exact replay of the NEW post-WX5 refresh issue:
     call_new = inputs.recorded_call(new_tomorrow)
-    assert call_new.refresh_hosted is True
     assert inputs.recorded_inputs_match(new_tomorrow, call_new.prepare())
 
-    # 2. Byte-exact replay of an OLD pre-WX5 refresh issue:
-    #    (a) Exact pre-WX5 issue (18Z pinned while 00Z rows exist in HostedRun) replays to the byte;
-    #    (b) Even if 00Z IDs are present in weather_ids, replay still pins 18Z (never switches).
+    # 2. Byte-exact replay of an OLD pre-WX5 refresh issue through its pinned weather_ids
+    #    (even though 00Z rows exist in HostedRun, replay reads only pinned weather_ids).
     old_slot = datetime(2026, 12, 3, 10, 0, tzinfo=UTC)
     morning_tomorrow = morning.rows().get(reference_at=REFERENCE, target_date=day_tomorrow)
     old_issue = MethodIssue.objects.get(pk=morning_tomorrow.pk)
@@ -639,38 +637,16 @@ def test_hosted_renewals_before_dawn_and_by_day_with_guard_and_exact_replay(
     old_issue.issued_at = old_slot
     old_issue.save()
     call_old = inputs.recorded_call(old_issue)
-    assert call_old.refresh_hosted is False
     replayed_old = call_old.prepare()
     assert inputs.recorded_inputs_match(old_issue, replayed_old)
-
-    extra_ids = list(
-        HostedRun.objects.filter(
-            model__in=[Model.ECMWF_IFS025.value, Model.ECMWF_AIFS025_SINGLE.value],
-            first_hour=ifs_00,
-        ).values_list("id", flat=True)
-    )
-    assert len(extra_ids) == 2
-    old_inputs_with_00 = deepcopy(morning_tomorrow.inputs)
-    old_inputs_with_00["weather_ids"] = sorted({*old_inputs_with_00["weather_ids"], *extra_ids})
-    old_with_00 = MethodIssue.objects.get(pk=morning_tomorrow.pk)
-    old_with_00.pk = None
-    old_with_00.slot_at = old_slot + MINUTE
-    old_with_00.reference_at = old_slot + MINUTE
-    old_with_00.issued_at = old_slot + MINUTE
-    old_with_00.inputs = old_inputs_with_00
-    old_with_00.save()
-    call_old_with_00 = inputs.recorded_call(old_with_00)
-    assert call_old_with_00.refresh_hosted is False
-    replayed_with_00 = call_old_with_00.prepare()
     assert (
-        replayed_with_00.target_runs[day_tomorrow.isoformat()][Member.IFS025]["initialised_at"]
+        replayed_old.target_runs[day_tomorrow.isoformat()][Member.IFS025]["initialised_at"]
         == GATE_IFS.isoformat()
     )
     assert (
-        replayed_with_00.target_runs[day_tomorrow.isoformat()][Member.AIFS025]["initialised_at"]
+        replayed_old.target_runs[day_tomorrow.isoformat()][Member.AIFS025]["initialised_at"]
         == GATE_AIFS.isoformat()
     )
-    assert replayed_with_00.manifest["history_sha256"] == old_with_00.inputs["history_sha256"]
 
     # 3. #531 guard: when ICON or correction is lost while IFS 00 & AIFS 00 arrive for tomorrow,
     #    publish-time newer_for_day refuses with reason="knows_less".
@@ -742,7 +718,6 @@ def test_hosted_renewals_before_dawn_and_by_day_with_guard_and_exact_replay(
         assert dawn_issue.inputs["target_runs"][member]["initialised_at"] == run_18.isoformat()
     # Replay of the pre-dawn issue also matches to the byte!
     call_dawn = inputs.recorded_call(dawn_issue)
-    assert call_dawn.refresh_hosted is True
     assert inputs.recorded_inputs_match(dawn_issue, call_dawn.prepare())
 
 
@@ -822,6 +797,19 @@ def test_hosted_edge_cases_partial_upgrade_dedup_road_wait_and_two_workers(
     with pytest.raises(SeriesMismatchError):
         store_named_run(item, series, Point(40.0, 36.0))
 
+    # 6. held_named_runs empty-argument guards and child-process 429 + Retry-After propagation.
+    from pyracast.hosted_weather.selection import held_named_runs
+    from pyracast.openmeteo.client import OpenMeteoError
+    from pyracast.openmeteo.public_store.child import read_runs_apart
+
+    assert held_named_runs((), [POINT], now) == {}
+    assert held_named_runs(((Model.ECMWF_IFS025, run_at),), (), now) == {}
+    with served(lambda _req: httpx.Response(429, headers={"Retry-After": "120"})) as address:
+        monkeypatch.setattr(store_child, "PROGRAM", reader_of(address))
+        with pytest.raises(OpenMeteoError) as raised:
+            read_runs_apart(Model.ECMWF_IFS025, (POINT,), run_at, 73, 15.0)
+    assert (raised.value.status_code, raised.value.retry_after_seconds) == (429, 120)
+
 
 def test_met_office_dispatch_never_touches_locked_hosted_table_at_0846(
     monkeypatch: pytest.MonkeyPatch,
@@ -844,6 +832,7 @@ def test_met_office_dispatch_never_touches_locked_hosted_table_at_0846(
         started = monotonic()
         sent = collection.dispatch_centre_run(actor, now=at)
         elapsed_ms = (monotonic() - started) * 1000
+        assert collection.next_run(at, past_only=True) is None
 
     assert sent == 1
     assert Run.of_job(actor.send.call_args.args[0]) == morning_run(day)
@@ -1149,6 +1138,20 @@ def test_store_429_wait_survives_handoff_to_morning_and_wins_across_batch(
     assert WeatherService.objects.get(mode=OpenMeteoRoad.STORE.value).rate_limited_until == (
         at_0835 + timedelta(seconds=1200)
     )
+    # Direct delivery during a shared store wait skips S3 reads without clearing the wait.
+    CentreRunState.objects.filter(source=Source.IFS, starts_at=GATE_IFS).update(
+        next_ask_at=at_0835 - MINUTE
+    )
+    store_calls = 0
+
+    def _unexpected_read(*_a: object) -> list[dict[str, object]]:
+        nonlocal store_calls
+        store_calls += 1
+        return []
+
+    morning.monkeypatch.setattr(collection, "read_runs_apart", _unexpected_read)
+    deliver(Run(Source.IFS, GATE_IFS))
+    assert store_calls == 0
 
     morning.received.clear()
     morning.cycle(REFERENCE + TICK)
