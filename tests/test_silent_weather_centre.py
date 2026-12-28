@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from time import monotonic
 
 import pytest
+from django.db import connection
 from django.utils import timezone
 
 from pyracast.hosted_weather.contracts import CONTRACT_VERSION, contract_sha256
@@ -502,6 +503,7 @@ def _keep_hosted_row(run: Run, available_at: datetime) -> HostedRun:
     return hosted
 
 
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     ("source", "missing_days"),
     [
@@ -579,6 +581,7 @@ def test_hosted_00_utc_missing_past_pre_bid_deadline_alarms_independently_and_cl
     assert KEY not in delivery_health(pre_bid + 25 * MINUTE).alarms
 
 
+@pytest.mark.django_db(transaction=True)
 def test_unusable_and_partial_hosted_runs_never_clear_silence_until_complete(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -596,6 +599,10 @@ def test_unusable_and_partial_hosted_runs_never_clear_silence_until_complete(
     from pyracast.openmeteo.fetch import fetch_from_files, weather_parameters
     from pyracast.openmeteo.series import HourWindow, Point
     from tests.support.morning import weather as morning_weather
+
+    with connection.cursor() as cursor:
+        cursor.execute("SHOW statement_timeout")
+        report_limit = cursor.fetchone()
 
     WeatherService.objects.filter(mode__in=("paid", "store", "dwd")).update(in_use=False)
     delay = timedelta(hours=5)
@@ -668,9 +675,13 @@ def test_unusable_and_partial_hosted_runs_never_clear_silence_until_complete(
 
     # 3. Complete eligible response: closes CentreRunState and clears silence immediately.
     _deliver_payload(Point(37.0, 33.0), check_at + 3 * MINUTE)
+    with connection.cursor() as cursor:
+        cursor.execute("SHOW statement_timeout")
+        assert cursor.fetchone() == report_limit
     assert KEY not in delivery_health(check_at + 4 * MINUTE).alarms
 
 
+@pytest.mark.django_db(transaction=True)
 def test_complete_hosted_icon_arrival_clears_icon_silence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
