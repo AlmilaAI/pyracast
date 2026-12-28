@@ -7,6 +7,7 @@ be read from its front, and says neither its hour nor its place.
 import re
 from collections.abc import Sequence
 from compression.zstd import ZstdDecompressor, ZstdError, get_frame_info
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 
 import numpy as np
@@ -20,7 +21,7 @@ from pyracast.openmeteo.public_store.hours import rounded
 from pyracast.openmeteo.public_store.objects import ObjectMissingError, StoreObjects, unreadable
 
 from ..runs import HOUR, Run, last_use
-from .content import Content, axis
+from .content import Content, RenewalSlice, axis
 
 HOURS = 24
 _LEADS, _ROWS, _COLUMNS = 360, 1801, 3600
@@ -187,7 +188,14 @@ def _check_note(objects: StoreObjects, folder: str, run: Run) -> None:
     _check_init_time(objects, folder, run)
 
 
-def _packed_bytes(objects: StoreObjects, path: str, count: int) -> int:
+@dataclass(frozen=True, slots=True)
+class _Header:
+    size: int
+    head: bytes
+    version: str
+
+
+def _packed_bytes(objects: StoreObjects, path: str, count: int) -> _Header:
     """The size of an object that unpacks to so many bytes; it fixes the version that is read."""
     size, head = objects.opened(path, _HEAD_BYTES)
     try:
@@ -196,15 +204,20 @@ def _packed_bytes(objects: StoreObjects, path: str, count: int) -> int:
         raise unreadable() from error
     if whole != count:
         raise unreadable()
-    return size
+    version = objects.version(path)
+    if not re.fullmatch(r'"[!#-~\x80-\xff]*"', version):
+        raise unreadable()
+    return _Header(size, head, version)
 
 
-def _front(objects: StoreObjects, path: str, size: int, count: int) -> bytearray:
+def _front(objects: StoreObjects, path: str, header: _Header, count: int) -> bytearray:
     """The first bytes of an object once they are unpacked."""
-    front, reader, at = bytearray(), ZstdDecompressor(), 0
+    reader = ZstdDecompressor()
+    at = len(header.head)
     try:
+        front = bytearray(reader.decompress(header.head, count))
         while len(front) < count:
-            body = objects.part(path, at, min(PART_BYTES, size - at))
+            body = objects.part(path, at, min(PART_BYTES, header.size - at))
             at += len(body)
             front += reader.decompress(body, count - len(front))
     except ZstdError as error:
@@ -258,12 +271,47 @@ def _follows_the_sun(
     ).all(axis=1)
 
 
+def _point_content(
+    light: npt.NDArray[np.float32],
+    day: date,
+    points: Sequence[tuple[float, float]],
+    published: datetime,
+    renewal: RenewalSlice | None = None,
+) -> Content:
+    follows_sun = _follows_the_sun(light, day, points)
+    if renewal is None and not follows_sun.any():
+        raise unreadable()
+    light[~follows_sun] = np.nan
+    return Content(
+        np.where(light < 0, light, rounded(light, 1)),
+        {"points": [list(p) for p in points], "hours_end_utc": list(range(1, HOURS + 1))},
+        published,
+        per_unit=1,
+        renewal=renewal,
+    )
+
+
+def renewal_points(
+    renewal: RenewalSlice,
+    day: date,
+    points: Sequence[tuple[float, float]],
+    published: datetime,
+) -> Content:
+    cells = [box_cell(*point) for point in points]
+    if None in cells:
+        raise unreadable()
+    rows, columns = np.array(cells).T
+    box = np.frombuffer(renewal.values, "<f4").reshape(BOX_SHAPE)
+    return _point_content(box[:, rows, columns].T, day, points, published, renewal)
+
+
 def read_weathernext_files(
     objects: StoreObjects,
     run: Run,
     points: Sequence[tuple[float, float]],
     *,
     day: date | None = None,
+    cached: RenewalSlice | None = None,
 ) -> Content:
     """The mean of each hour of the target UTC day in whole W/m², as the paid service gives it."""
     target = run.day if day is None else day
@@ -272,9 +320,9 @@ def read_weathernext_files(
     ends = range(1, HOURS + 1)
     paths = [f"{folder}/{_FIELD}/c/{run.hours_to(end, day=target) - 1}/0/0" for end in ends]
     size = _ROWS * _COLUMNS * _VALUE_BYTES
-    sizes, written = [], []
+    headers, written = [], []
     for hour, path in enumerate(paths):
-        sizes.append(_packed_bytes(objects, path, size))
+        headers.append(_packed_bytes(objects, path, size))
         written.append(_publication(run, objects.generation(path), _now(UTC), day=day))
         if hour == 0:
             _check_note(objects, folder, run)
@@ -282,32 +330,48 @@ def read_weathernext_files(
         max(value for value in written if value is not None) if None not in written else None
     )
 
-    layout: dict[str, object] = {"hours_end_utc": list(ends)}
+    renewal = day is not None and run.starts_at.hour in (18, 0)
     places = points or ((35.8, 25.6), (39.0, 35.0), (42.3, 45.0))
     rows, columns = np.array([_cell(*point) for point in places]).T
-    count = (int(rows.max()) + 1) * _COLUMNS * _VALUE_BYTES
+    box = np.empty(BOX_SHAPE, "<f4") if renewal or not points else None
+    previous = np.frombuffer(cached.values, "<f4").reshape(BOX_SHAPE) if cached else None
+    count = (
+        (max(int(rows.max()), _LAST_ROW if box is not None else 0) + 1) * _COLUMNS * _VALUE_BYTES
+    )
     light = np.empty((len(places), HOURS), np.float32)
-    box = np.empty(BOX_SHAPE, np.float32) if not points else None
-    for hour, (path, size) in enumerate(zip(paths, sizes, strict=True)):
-        globe = np.frombuffer(_front(objects, path, size, count), "<f4").reshape(-1, _COLUMNS)
-        light[:, hour] = globe[rows, columns] / np.float32(HOUR.total_seconds())
+    for hour, (path, header) in enumerate(zip(paths, headers, strict=True)):
+        if (
+            renewal
+            and box is not None
+            and previous is not None
+            and cached is not None
+            and cached.versions[hour] == header.version
+        ):
+            box[hour] = previous[hour]
+            continue
+        globe = np.frombuffer(_front(objects, path, header, count), "<f4").reshape(-1, _COLUMNS)
+        if not renewal:
+            light[:, hour] = globe[rows, columns] / np.float32(HOUR.total_seconds())
         if box is not None:
             box[hour] = globe[
                 _FIRST_ROW : _LAST_ROW + 1, _FIRST_COLUMN : _LAST_COLUMN + 1
             ] / np.float32(HOUR.total_seconds())
-    follows_sun = _follows_the_sun(light, target, places)
-    if not follows_sun.any():
+    stamp = published or _now(UTC)
+    if box is None:
+        return _point_content(light, target, places, stamp)
+    if renewal:
+        return renewal_points(
+            RenewalSlice(tuple(h.version for h in headers), box.tobytes()), target, points, stamp
+        )
+    if not _follows_the_sun(light, target, places).any():
         raise unreadable()
-    if points:
-        light[~follows_sun] = np.nan
-        layout["points"] = [list(point) for point in points]
-    else:
-        layout["latitudes"] = axis(35.8, 0.1, BOX_SHAPE[1])
-        layout["longitudes"] = axis(25.6, 0.1, BOX_SHAPE[2])
-    values = light if box is None else box
     return Content(
-        np.where(values < 0, values, rounded(values, 1)),
-        layout,
-        published or _now(UTC),
+        np.where(box < 0, box, rounded(box, 1)),
+        {
+            "hours_end_utc": list(ends),
+            "latitudes": axis(35.8, 0.1, BOX_SHAPE[1]),
+            "longitudes": axis(25.6, 0.1, BOX_SHAPE[2]),
+        },
+        stamp,
         per_unit=1,
     )

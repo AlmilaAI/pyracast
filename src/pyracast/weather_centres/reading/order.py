@@ -9,6 +9,7 @@ from pyracast.openmeteo.client import OpenMeteoError
 
 from ..runs import Road, Run
 from ..values import packed
+from .content import RenewalSlice
 from .light import RefusedLightError
 from .roads import read_run
 
@@ -47,8 +48,10 @@ def _read(order: dict[str, Any], seconds: float) -> dict[str, object]:
         [(latitude, longitude) for latitude, longitude in order["points"]],
         seconds=seconds,
         day=day,
+        **({"cached": RenewalSlice.decode(**order["cached"])} if "cached" in order else {}),
     )
     return {
+        **({"renewal": content.renewal.encoded()} if content.renewal else {}),
         "published_at": str(content.published_at),
         "first_seen_at": first_seen_at.isoformat(),
         "downloaded_bytes": downloaded_bytes,

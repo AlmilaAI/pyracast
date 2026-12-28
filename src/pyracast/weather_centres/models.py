@@ -80,6 +80,22 @@ class WeatherNextBox(models.Model):
     content = models.BinaryField()
 
 
+class WeatherNextRenewal(models.Model):
+    starts_at = models.DateTimeField()
+    day = models.DateField()
+    published_at = models.DateTimeField()
+    first_seen_at = models.DateTimeField()
+    versions = models.JSONField()
+    content = models.BinaryField()
+
+    class Meta:
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.UniqueConstraint(
+                fields=("starts_at", "day"), name="weathernextrenewal_start_day_uniq"
+            ),
+        ]
+
+
 class CentreRunState(models.Model):
     """Per-run asking schedule, failure backoff, road waits and renewal refusals.
 
@@ -91,6 +107,8 @@ class CentreRunState(models.Model):
     )
     starts_at = models.DateTimeField()
     next_ask_at = models.DateTimeField(null=True)
+    renewal_next_ask_at = models.DateTimeField(null=True)
+    renewal_broken_answers = models.PositiveIntegerField(default=0, db_default=0)
     dispatched_at = models.DateTimeField(null=True)
     last_asked_at = models.DateTimeField(null=True)
     broken_answers = models.PositiveIntegerField(default=0, db_default=0)
