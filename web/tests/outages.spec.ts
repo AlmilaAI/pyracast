@@ -544,7 +544,7 @@ test("the reason follows what is out until a person chooses one", async ({
         await expect(reason).toHaveValue("grid");
     }
     await form.getByLabel("Panel capacity still in service (MWp)").fill("4");
-    await form.getByLabel("Start", { exact: true }).fill("2026-11-03");
+    await form.getByLabel("Start", { exact: true }).fill("2026-11-03T00:00");
     await save.click();
     const record = page.locator("article.provenance");
     await expect(record.getByRole("heading")).toHaveText("Grid");
@@ -570,7 +570,7 @@ test("a report of some panels out without a title is named after the panels", as
     await effectChoice(page, "reduced_capacity").check();
     await endChoice(page, "unknown").check();
     await page.getByLabel("Panel capacity still in service (MWp)").fill("4");
-    await page.getByLabel("Start", { exact: true }).fill("2026-11-03");
+    await page.getByLabel("Start", { exact: true }).fill("2026-11-03T00:00");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
         page.locator("article.provenance").getByRole("heading"),
@@ -1229,7 +1229,7 @@ test("less panel capacity needs the panel capacity still in service", async ({
     await writeTitle(page, "Inverter disconnected");
     await effectChoice(page, "reduced_capacity").check();
     await endChoice(page, "unknown").check();
-    await page.getByLabel("Start", { exact: true }).fill("2026-11-11");
+    await page.getByLabel("Start", { exact: true }).fill("2026-11-11T00:00");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(
         page.getByRole("alert").filter({
@@ -2361,26 +2361,24 @@ const stationWords = {
         report: "Report outage",
         station: (number: number) => `Station ${number}`,
         firstDay: "Start",
-        lastDay: "Last day",
+        endTime: "End day and time",
         save: "Save",
         card: (numbers: string) => `Stations out: ${numbers}`,
         end: "Back in service",
         saveReturn: "Save",
-        backDay: "Back in service on",
-        earlier: "An earlier day",
+        backAt: "Day and time back in service",
     },
     tr: {
         outages: "Kesintiler",
         report: "Kesinti bildir",
         station: (number: number) => `İstasyon ${number}`,
         firstDay: "Başlangıç",
-        lastDay: "Son gün",
+        endTime: "Bitiş günü ve saati",
         save: "Kaydet",
         card: (numbers: string) => `Devre dışı istasyonlar: ${numbers}`,
         end: "Yeniden devrede",
         saveReturn: "Kaydet",
-        backDay: "Devreye girdiği gün",
-        earlier: "Daha önceki bir gün",
+        backAt: "Devreye girdiği gün ve saat",
     },
 };
 
@@ -2400,7 +2398,9 @@ async function reportStations(
     words = stationWords.en,
 ) {
     await openStationsForm(page, words);
-    await page.getByLabel(words.firstDay, { exact: true }).fill("2026-11-03");
+    await page
+        .getByLabel(words.firstDay, { exact: true })
+        .fill("2026-11-03T00:00");
     for (const number of numbers)
         await page
             .getByRole("checkbox", { name: words.station(number), exact: true })
@@ -2420,7 +2420,7 @@ const overflows = (page: Page) =>
 
 for (const language of ["en", "tr"] as const)
     for (const width of [360, 1280])
-        test(`stations out are chosen by number and entered and ended as plant days (${language}, ${width} px)`, async ({
+        test(`stations out are chosen by number and entered and ended with plant hours (${language}, ${width} px)`, async ({
             page,
         }) => {
             await page.setViewportSize({ width, height: 900 });
@@ -2433,10 +2433,10 @@ for (const language of ["en", "tr"] as const)
                 }),
             ).toHaveCount(28);
             await endChoice(page, "given").check();
-            for (const label of [words.firstDay, words.lastDay])
+            for (const label of [words.firstDay, words.endTime])
                 await expect(
                     page.getByLabel(label, { exact: true }),
-                ).toHaveAttribute("type", "date");
+                ).toHaveAttribute("type", "datetime-local");
             await endChoice(page, "unknown").check();
             const target = await page
                 .locator("label")
@@ -2452,7 +2452,7 @@ for (const language of ["en", "tr"] as const)
             expect(await overflows(page)).toBe(false);
             await page
                 .getByLabel(words.firstDay, { exact: true })
-                .fill("2026-11-03");
+                .fill("2026-11-03T00:00");
             for (const number of [10, 12])
                 await page
                     .getByRole("checkbox", {
@@ -2476,19 +2476,16 @@ for (const language of ["en", "tr"] as const)
             await page
                 .getByRole("button", { name: words.end, exact: true })
                 .click();
-            await page
-                .getByRole("radio", { name: words.earlier, exact: true })
-                .check();
-            const back = page.getByLabel(words.backDay, { exact: true });
-            await expect(back).toHaveAttribute("type", "date");
-            await expect(back).toHaveAttribute("min", "2026-11-04");
-            await back.fill("2026-11-08");
+            const back = page.getByLabel(words.backAt, { exact: true });
+            await expect(back).toHaveAttribute("type", "datetime-local");
+            await expect(back).toHaveValue("2026-11-11T15:00");
+            await back.fill("2026-11-08T10:30");
             await page
                 .getByRole("button", { name: words.saveReturn, exact: true })
                 .click();
             await expect
                 .poll(() => state.incident()?.ends_at)
-                .toBe("2026-11-07T21:00:00.000Z");
+                .toBe("2026-11-08T07:30:00.000Z");
         });
 
 test("a hundred stations stay usable on a 360 px screen", async ({ page }) => {
@@ -2565,24 +2562,6 @@ test("a stations record needs at least one station before it is sent", async ({
     expect(state.incident()).toBeNull();
 });
 
-test("a job can be entered up to fourteen days ahead", async ({ page }) => {
-    const state = await workspace(page);
-    await openStationsForm(page);
-    const firstDay = page.getByLabel("Start", { exact: true });
-    await expect(firstDay).toHaveAttribute("max", "2026-11-25");
-    await firstDay.fill("2026-11-26");
-    await page
-        .getByRole("checkbox", { name: "Station 1", exact: true })
-        .check();
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    expect(
-        await firstDay.evaluate(
-            (input: HTMLInputElement) => input.validity.rangeOverflow,
-        ),
-    ).toBe(true);
-    expect(state.incident()).toBeNull();
-});
-
 test("a fault under an earlier capacity row is entered while a later row is planned", async ({
     page,
 }) => {
@@ -2610,14 +2589,15 @@ test("a fault under an earlier capacity row is entered while a later row is plan
     await openStationsForm(page);
     const stations = page.getByRole("checkbox", { name: /^Station \d+$/ });
     const firstDay = page.getByLabel("Start", { exact: true });
-    await expect(firstDay).toHaveAttribute("min", "2026-01-01");
     await expect(stations).toHaveCount(30);
-    await firstDay.fill("2025-12-31");
+    await firstDay.fill("2025-12-31T00:00");
     await expect(stations).toHaveCount(0);
-    await firstDay.fill("2026-11-03");
+    await firstDay.fill("2026-11-03T00:00");
     await expect(stations).toHaveCount(28);
     await endChoice(page, "given").check();
-    await page.getByLabel("Last day", { exact: true }).fill("2026-11-04");
+    await page
+        .getByLabel("End day and time", { exact: true })
+        .fill("2026-11-05T00:00");
     await page
         .getByRole("checkbox", { name: "Station 28", exact: true })
         .check();
@@ -2651,7 +2631,7 @@ test("the station help shows only with the stations effect", async ({
     await effectChoice(page, "stations_out").check();
     await expect(stationsHelp).toBeVisible();
     await writeTitle(page, "Inverter disconnected");
-    await page.getByLabel("Start", { exact: true }).fill("2026-11-03");
+    await page.getByLabel("Start", { exact: true }).fill("2026-11-03T00:00");
     await page
         .getByRole("checkbox", { name: "Station 2", exact: true })
         .check();
@@ -2714,17 +2694,14 @@ test("changing what is out keeps the period that was entered", async ({
     const start = page.getByLabel("Start", { exact: true });
     const end = page.getByLabel("End day and time", { exact: true });
     await effectChoice(page, "plant_stopped").check();
-    await start.fill("2026-11-03T09:30");
+    await start.fill("2026-11-03T00:00");
     await endChoice(page, "given").check();
     await end.fill("2026-11-05T10:00");
     await effectChoice(page, "stations_out").check();
-    await expect(start).toHaveValue("2026-11-03");
-    await expect(start).toHaveAttribute("min", "2026-01-01");
-    await expect(page.getByLabel("Last day", { exact: true })).toHaveValue(
-        "2026-11-05",
-    );
+    await expect(start).toHaveValue("2026-11-03T00:00");
+    await expect(end).toHaveValue("2026-11-05T10:00");
     await effectChoice(page, "plant_stopped").check();
-    await expect(start).toHaveValue("2026-11-03T09:30");
+    await expect(start).toHaveValue("2026-11-03T00:00");
     await expect(end).toHaveValue("2026-11-05T10:00");
     await effectChoice(page, "stations_out").check();
     await page
@@ -2736,7 +2713,7 @@ test("changing what is out keeps the period that was entered", async ({
     ).toBeVisible();
     expect(state.incident()).toMatchObject({
         starts_at: PARTIAL_START,
-        ends_at: "2026-11-05T21:00:00.000Z",
+        ends_at: "2026-11-05T07:00:00.000Z",
     });
 });
 
@@ -2761,12 +2738,12 @@ test("a stations record without a station names the station group", async ({
     ).toBeFocused();
 });
 
-test("a viewer's stations record is sent as a proposal with plant days", async ({
+test("a viewer's stations record is sent as a proposal with plant hours", async ({
     page,
 }) => {
     const state = await workspace(page, false, { role: "viewer" });
     await openStationsForm(page);
-    await page.getByLabel("Start", { exact: true }).fill("2026-11-03");
+    await page.getByLabel("Start", { exact: true }).fill("2026-11-03T00:00");
     await page
         .getByRole("checkbox", { name: "Station 3", exact: true })
         .check();
@@ -2788,23 +2765,22 @@ test("a viewer's stations record is sent as a proposal with plant days", async (
 });
 
 for (const language of ["en", "tr"] as const)
-    test(`stations out take their last day as an estimate that can move (${language})`, async ({
+    test(`stations out take an end time as an estimate that can move (${language})`, async ({
         page,
     }) => {
         const en = language === "en";
         const state = await workspace(page, false, { language });
         const words = stationWords[language];
         await openStationsForm(page, words);
-        const last = page.getByLabel(words.lastDay, { exact: true });
-        await expect(last).toHaveCount(0);
+        const end = page.getByLabel(words.endTime, { exact: true });
+        await expect(end).toHaveCount(0);
         await page
             .getByLabel(words.firstDay, { exact: true })
-            .fill("2026-11-03");
+            .fill("2026-11-03T00:00");
         await endChoice(page, "given").check();
-        // It began a week ago, so it may be over: no day is suggested.
-        await expect(last).toHaveValue("");
-        await expect(last).toHaveAttribute("min", "2026-11-03");
-        await last.fill("2026-11-20");
+        // It began a week ago, so it may be over: no end is suggested.
+        await expect(end).toHaveValue("");
+        await end.fill("2026-11-20T11:00");
         await page
             .getByRole("checkbox", { name: words.station(4), exact: true })
             .check();
@@ -2812,12 +2788,14 @@ for (const language of ["en", "tr"] as const)
             .getByRole("button", { name: words.save, exact: true })
             .click();
         await expect(page.locator("article.provenance")).toContainText(
-            en ? "Last day: 20 Nov 2026" : "Son gün: 20 Kasım 2026",
+            en
+                ? "3 Nov 2026, 00:00 – 20 Nov 2026, 11:00"
+                : "3 Kasım 2026, 00:00 – 20 Kasım 2026, 11:00",
         );
         expect(state.incident()).toMatchObject({
             stations_out: [4],
             starts_at: PARTIAL_START,
-            ends_at: "2026-11-20T21:00:00.000Z",
+            ends_at: "2026-11-20T08:00:00.000Z",
         });
 
         const edit = page.getByRole("button", {
@@ -2826,7 +2804,7 @@ for (const language of ["en", "tr"] as const)
         });
         await edit.click();
         await expect(endChoice(page, "given")).toBeChecked();
-        await expect(last).toHaveValue("2026-11-20");
+        await expect(end).toHaveValue("2026-11-20T11:00");
         await endChoice(page, "unknown").check();
         await page
             .getByRole("button", { name: words.save, exact: true })

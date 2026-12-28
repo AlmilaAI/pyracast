@@ -1,26 +1,13 @@
 "use client";
 import { useTranslations } from "next-intl";
 import { useState } from "react";
-import { toPlantInput } from "@/lib/format/time";
-import { useFormat } from "@/lib/format/use-format";
-import {
-    firstEnd,
-    isAhead,
-    MS_PER_HOUR,
-    PLANNING_DAYS,
-} from "@/lib/outage-days";
-import { clockPeriods } from "@/lib/outages";
-import { plantDay } from "@/lib/format/time";
-import { Field, formText } from "@/ui/form";
 import { DisplayError } from "@/lib/api/errors";
+import { fromPlantDay, plantDay, toPlantInput } from "@/lib/format/time";
+import { useFormat } from "@/lib/format/use-format";
+import { dayAfter, firstEnd, isAhead, MS_PER_HOUR } from "@/lib/outage-days";
+import { clockPeriods } from "@/lib/outages";
 import type { Period } from "./model";
-import {
-    EndFields,
-    plantMidnight,
-    statedEnd,
-    toInstant,
-    type EndChoice,
-} from "./outage-end";
+import { EndFields, statedEnd, toInstant, type EndChoice } from "./outage-end";
 import {
     OutageTimeField,
     plantInstant,
@@ -97,7 +84,6 @@ export function usePeriods(
 export function currentPeriod(
     { known, draft }: Entry,
     { timezone, openedAt }: Pick<PeriodState, "timezone" | "openedAt">,
-    partial: boolean,
 ): KnownPeriod {
     const dayOf = (moment: string | number) =>
         toPlantInput(moment, timezone).slice(0, 10);
@@ -110,17 +96,12 @@ export function currentPeriod(
             ? toInstant(draft.ends, timezone)
             : known.ends_at ||
               (dayOf(starts_at) >= dayOf(openedAt)
-                  ? firstEnd(starts_at, partial, timezone, openedAt)
+                  ? firstEnd(starts_at, timezone, openedAt)
                   : "");
     return { starts_at, ends_at };
 }
 
-function movedStart(
-    entry: Entry,
-    starts: string,
-    partial: boolean,
-    timezone: string,
-): Draft {
+function movedStart(entry: Entry, starts: string, timezone: string): Draft {
     const { known, draft } = entry;
     const length =
         draft.length ??
@@ -130,15 +111,15 @@ function movedStart(
     const at = toInstant(starts, timezone);
     if (length === undefined || !at || !isAhead(at))
         return { ...draft, starts };
-    const end = Date.parse(at) + length;
     return {
         starts,
         length,
-        // Whole days stay whole over a clock change.
-        ends: partial
-            ? `${toPlantInput(end + 12 * MS_PER_HOUR, timezone).slice(0, 10)}T00:00`
-            : toPlantInput(end, timezone),
+        ends: toPlantInput(Date.parse(at) + length, timezone),
     };
+}
+
+function dayStartInput(day: string, timezone: string): string {
+    return toPlantInput(fromPlantDay(day, timezone), timezone);
 }
 
 function PeriodFields({
@@ -146,14 +127,14 @@ function PeriodFields({
     entry,
     state,
     partial,
-    firstDay,
+    several,
     backdated,
 }: {
     index: number;
     entry: Entry;
     state: PeriodState;
     partial: boolean;
-    firstDay?: string;
+    several: boolean;
     backdated: boolean;
 }) {
     const t = useTranslations("Outages");
@@ -161,49 +142,65 @@ function PeriodFields({
     const { known, draft } = entry;
     const name = (field: "starts_at" | "ends_at"): PeriodFieldName =>
         index ? `${field}_${index}` : field;
-    const current = currentPeriod(entry, state, partial);
+    const current = currentPeriod(entry, state);
     const startText = draft.starts ?? toPlantInput(known.starts_at, timezone);
+    const endText = draft.ends ?? toPlantInput(current.ends_at, timezone);
     const ahead =
         index > 0 || (!!current.starts_at && isAhead(current.starts_at));
     const start = (text: string) =>
-        state.change(index, movedStart(entry, text, partial, timezone));
+        state.change(index, movedStart(entry, text, timezone));
+    const wholeDay = () => {
+        const startDay = startText.slice(0, 10) || plantDay(timezone);
+        const startAt = dayStartInput(startDay, timezone);
+        if (!startAt) return;
+        const endDay =
+            (ahead || state.choice === "given") && endText
+                ? endText.slice(0, 10)
+                : "";
+        const alreadyDayStart =
+            !!endDay &&
+            endText === dayStartInput(endDay, timezone) &&
+            endText > startAt;
+        const endAt = alreadyDayStart
+            ? endText
+            : dayStartInput(
+                  dayAfter(endDay >= startDay ? endDay : startDay),
+                  timezone,
+              );
+        if (!endAt) return;
+        if (!ahead) state.choose("given");
+        state.change(index, {
+            starts: startAt,
+            ends: endAt,
+            length: lengthOf({
+                starts_at: toInstant(startAt, timezone),
+                ends_at: toInstant(endAt, timezone),
+            }),
+        });
+    };
     return (
         <div className={styles.period}>
-            {partial ? (
-                <Field
-                    label={t("startedAt")}
-                    name={name("starts_at")}
-                    type="date"
-                    value={startText.slice(0, 10)}
-                    min={firstDay}
-                    max={plantDay(timezone, PLANNING_DAYS)}
-                    hint={backdated && !ahead ? t("backdateHelp") : undefined}
-                    onChange={(event) => {
-                        const day = event.currentTarget.value;
-                        start(day && `${day}T00:00`);
-                    }}
-                    required
-                />
-            ) : (
-                <OutageTimeField
-                    label={t("startedAt")}
-                    name={name("starts_at")}
-                    timezone={timezone}
-                    value={startText}
-                    original={known.starts_at}
-                    onEdit={start}
-                    required
-                />
-            )}
+            <OutageTimeField
+                label={t("startedAt")}
+                name={name("starts_at")}
+                timezone={timezone}
+                value={startText}
+                original={known.starts_at}
+                hint={
+                    backdated && !ahead && partial
+                        ? t("backdateHelp")
+                        : undefined
+                }
+                onEdit={start}
+                required
+            />
             <EndFields
                 name={name("ends_at")}
-                partial={partial}
                 // A job ahead has a planned end.
                 required={ahead}
                 timezone={timezone}
-                starts={current.starts_at}
                 ends={current.ends_at}
-                text={draft.ends ?? toPlantInput(current.ends_at, timezone)}
+                text={endText}
                 original={known.ends_at}
                 choice={state.choice}
                 onChoice={state.choose}
@@ -222,6 +219,17 @@ function PeriodFields({
                     })
                 }
             />
+            {index === 0 && !several && (
+                <div className={`button-group ${styles.periods}`}>
+                    <button
+                        className="button secondary"
+                        type="button"
+                        onClick={wholeDay}
+                    >
+                        {t("wholeDay")}
+                    </button>
+                </div>
+            )}
         </div>
     );
 }
@@ -231,7 +239,6 @@ export function OutagePeriods({
     partial,
     several,
     leftOut = [],
-    firstDay,
     backdated,
 }: {
     state: PeriodState;
@@ -239,7 +246,6 @@ export function OutagePeriods({
     // Whether one press may record several stops ahead.
     several: boolean;
     leftOut?: readonly Period[];
-    firstDay?: string;
     backdated: boolean;
 }) {
     const t = useTranslations("Outages");
@@ -247,7 +253,7 @@ export function OutagePeriods({
     const { timezone, entries } = state;
     const shown = several ? entries : entries.slice(0, 1);
     const last = shown.at(-1);
-    const next = last && currentPeriod(last, state, partial).ends_at;
+    const next = last && currentPeriod(last, state).ends_at;
     return (
         <>
             {shown.map((entry, index) => (
@@ -257,7 +263,7 @@ export function OutagePeriods({
                     entry={entry}
                     state={state}
                     partial={partial}
-                    firstDay={firstDay}
+                    several={several}
                     backdated={backdated}
                 />
             ))}
@@ -307,47 +313,33 @@ export function OutagePeriods({
 function statedPeriod(
     data: FormData,
     suffix: "" | `_${number}`,
-    partial: boolean,
     timezone: string,
     t: Translate,
 ): { starts_at: string; ends_at: string | null } {
     const name = `starts_at${suffix}` as const;
-    const starts_at = partial
-        ? formText(data, name) &&
-          plantMidnight(formText(data, name), timezone, t)
-        : plantInstant(data, name, timezone, t);
-    if (!starts_at)
-        throw new DisplayError(
-            t(partial ? "chooseFirstDay" : "enterTheOutageStart"),
-        );
+    const starts_at = plantInstant(data, name, timezone, t);
+    if (!starts_at) throw new DisplayError(t("enterTheOutageStart"));
     return {
         starts_at,
         ends_at: statedEnd(data, t, {
             name: `ends_at${suffix}`,
             starts: starts_at,
-            partial,
             timezone,
         }),
     };
 }
 
-export function statedPeriods(
-    data: FormData,
-    partial: boolean,
-    timezone: string,
-    t: Translate,
-) {
+export function statedPeriods(data: FormData, timezone: string, t: Translate) {
     const further: Period[] = [];
     const startName = (index: number) => `starts_at_${index}`;
     for (let index = 1; data.has(startName(index)); index += 1) {
         const { starts_at, ends_at } = statedPeriod(
             data,
             `_${index}`,
-            partial,
             timezone,
             t,
         );
         if (ends_at) further.push({ starts_at, ends_at });
     }
-    return { ...statedPeriod(data, "", partial, timezone, t), further };
+    return { ...statedPeriod(data, "", timezone, t), further };
 }

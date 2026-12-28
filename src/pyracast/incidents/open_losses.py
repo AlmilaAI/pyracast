@@ -1,7 +1,7 @@
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from functools import cache
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -713,7 +713,9 @@ def _recorded_loss_prompts(
                 since=started.date(),
                 question=state.kind,
                 since_clock=(
-                    started.strftime("%H:%M") if loss.effect == OutageEffect.PLANT_STOPPED else None
+                    started.strftime("%H:%M")
+                    if loss.effect == OutageEffect.PLANT_STOPPED or started.time() != time.min
+                    else None
                 ),
                 panels_mwp=loss.panels_mwp,
                 stations_out_count=len(stations) or None,

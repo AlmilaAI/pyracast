@@ -10145,12 +10145,6 @@
                         "format": "date-time",
                         "nullable": true
                     },
-                    "starts_by_day": {
-                        "type": "boolean"
-                    },
-                    "ends_by_day": {
-                        "type": "boolean"
-                    },
                     "available_mw": {
                         "type": "number",
                         "format": "double",
@@ -10165,9 +10159,7 @@
                 "required": [
                     "available_mw",
                     "ends_at",
-                    "ends_by_day",
                     "starts_at",
-                    "starts_by_day",
                     "unavailable_mw"
                 ]
             },
@@ -13028,10 +13020,6 @@
                     "recorded_stations_out_count": {
                         "type": "integer",
                         "nullable": true
-                    },
-                    "suggested_return_on": {
-                        "type": "string",
-                        "format": "date"
                     }
                 },
                 "required": [
@@ -13039,8 +13027,7 @@
                     "peak_mw",
                     "recorded_stations_out_count",
                     "remaining_cap_mw",
-                    "starts_at",
-                    "suggested_return_on"
+                    "starts_at"
                 ]
             },
             "OpenLossQuestionKindEnum": {

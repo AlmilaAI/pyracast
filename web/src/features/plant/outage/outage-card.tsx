@@ -11,7 +11,6 @@ import { usePlantUnits } from "@/ui/plant-units";
 import { Notice } from "@/ui/ui";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
 import { useOutageTitle } from "./outage-title";
-import { endsAhead, lastDayOf } from "@/lib/outage-days";
 import { isPartial } from "@/lib/outages";
 import type { Outage, OutageChange, OutageRow, Workflow } from "./model";
 import {
@@ -20,11 +19,7 @@ import {
     startOfCurrentMinute,
 } from "./outage-time";
 import styles from "./outage-editor.module.css";
-import {
-    RETURN_DAY_FIELD,
-    PartialReturnFields,
-    partialReturn,
-} from "./return-fields";
+import { PartialReturnFields, partialReturn } from "./return-fields";
 import {
     OutageWorkflowForm,
     type OutageFormState,
@@ -32,7 +27,6 @@ import {
 
 type Submit = (change: OutageChange) => Promise<Submitted>;
 
-// A partial record covers whole plant days, so it reads as days; the others keep their start and end times.
 function OutagePeriod({
     outage,
     timezone,
@@ -48,24 +42,7 @@ function OutagePeriod({
     const lines = [];
     // The heading of a record without a title names its kind.
     if (outage.title) lines.push(label("IncidentKind", outage.kind));
-    if (ends_at && endsAhead(outage, timezone)) {
-        const last = lastDayOf(ends_at, timezone);
-        lines.push(
-            t(status === "active" ? "sinceLine" : "firstDayLine", {
-                day: format.date(starts_at, timezone),
-            }),
-            t("lastDayLine", { day: format.day(last) }),
-        );
-    } else if (isPartial(outage.effect)) {
-        const day = format.date(starts_at, timezone);
-        lines.push(
-            t(status === "active" ? "sinceLine" : "startedOnLine", { day }),
-        );
-        if (ends_at)
-            lines.push(
-                t("backInServiceLine", { day: format.date(ends_at, timezone) }),
-            );
-    } else if (ends_at) {
+    if (ends_at) {
         const period = format.period(starts_at, ends_at, timezone);
         lines.push(
             outage.ended_from_production
@@ -298,7 +275,7 @@ function ResolveOutageForm({
     const { timezone, direct } = form;
     const partial = isPartial(outage.effect);
     const changeOf = (data: FormData): OutageChange => {
-        if (partial) return partialReturn(data, outage, timezone, losses);
+        if (partial) return partialReturn(data, outage, timezone, losses, t);
         const ends = pastInstant(data, timezone, t);
         if (!ends) throw new DisplayError(t("chooseEndTime"));
         if (Date.parse(ends) <= Date.parse(outage.starts_at))
@@ -314,7 +291,7 @@ function ResolveOutageForm({
             {...form}
             stale={stale}
             saveLabel={t("save")}
-            dateField={partial ? RETURN_DAY_FIELD : 'input[name="ends_at"]'}
+            dateField='input[name="ends_at"]'
             changeOf={changeOf}
             onSubmit={(data) => onSubmit(changeOf(data))}
             onDiscard={onClose}

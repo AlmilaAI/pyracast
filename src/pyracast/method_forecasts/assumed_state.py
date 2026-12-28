@@ -2,7 +2,7 @@ import logging
 from collections import Counter
 from collections.abc import Hashable, Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Self
 from zoneinfo import ZoneInfo
 
@@ -21,6 +21,7 @@ from pyracast.incidents.open_losses import (
     OpenLossQuestionKind,
     decode_optional_day,
 )
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assemble import facts_digest
 from pyracast.method_forecasts.inputs import pinned_ids, pins_reads, recorded_capacity_until
 from pyracast.method_forecasts.production_record import READ_LIMIT
@@ -238,7 +239,10 @@ class _RecordedCapacity:
     def _stations_back_on(self, day: date) -> int:
         if day == self.start:
             return 0
-        return len(self.timeline.on(day - DAY).stations_out - self.timeline.on(day).stations_out)
+        day_start = local_day_bounds(day, self.zone)[0]
+        before = self.timeline.at(day_start - timedelta(microseconds=1)).capacity.stations_out
+        at_start = self.timeline.at(day_start).capacity.stations_out
+        return len(before - at_start)
 
 
 def _recorded_capacity(

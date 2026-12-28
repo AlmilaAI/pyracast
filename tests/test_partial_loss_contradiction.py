@@ -302,7 +302,6 @@ def test_forgotten_return_asked_on_api_list_and_mail_without_auto_closing(
         "peak_mw": pytest.approx(9.8),
         "remaining_cap_mw": pytest.approx(6.78),
         "recorded_stations_out_count": 4,
-        "suggested_return_on": YESTERDAY.isoformat(),
     }
 
     # Plant list marks has_open_question for administrator.
@@ -881,7 +880,7 @@ def test_detector_edge_cases_and_runtime_update_and_concurrency(
 ) -> None:
     from pyracast.incidents.open_losses import ContradictionEvidence, OpenLossPrompt
     from pyracast.incidents.partial_contradictions import (
-        _detect,
+        _detect_by_hour,
         detect_partial_contradictions,
     )
 
@@ -933,10 +932,55 @@ def test_detector_edge_cases_and_runtime_update_and_concurrency(
             inverter_capacity_mw=11.3,
             inverter_station_count=count,
         )
+        whole_cap = remaining_capacity_mw(
+            installed, CapacityInService(YESTERDAY, installed, ()), MeasurementBasis.NET_EXPORT
+        )
         assert (
-            _detect(YESTERDAY, installed, [outage_all4], hourly, MeasurementBasis.NET_EXPORT)
+            _detect_by_hour(
+                YESTERDAY,
+                installed,
+                outage_all4,
+                [outage_all4],
+                _midnight(START_DAY),
+                hourly,
+                MeasurementBasis.NET_EXPORT,
+                whole_cap,
+                {},
+            )
             is None
         )
+
+    # A gap between two contradicting runs commits the first and keeps the higher-peak run.
+    installed_10 = Row(
+        entry=1,
+        first_day=date(2026, 1, 1),
+        export_limit_mw=11.3,
+        dc_capacity_mw=14.6,
+        inverter_capacity_mw=11.3,
+        inverter_station_count=10,
+    )
+    whole_cap_10 = remaining_capacity_mw(
+        installed_10, CapacityInService(YESTERDAY, installed_10, ()), MeasurementBasis.NET_EXPORT
+    )
+    gapped = _detect_by_hour(
+        YESTERDAY,
+        installed_10,
+        outage_all4,
+        [outage_all4],
+        _midnight(START_DAY),
+        [
+            (_at(YESTERDAY, 10), 10.5),
+            (_at(YESTERDAY, 11), 10.2),
+            (_at(YESTERDAY, 14), 8.2),
+            (_at(YESTERDAY, 15), 8.4),
+        ],
+        MeasurementBasis.NET_EXPORT,
+        whole_cap_10,
+        {},
+    )
+    assert gapped is not None
+    assert (gapped.starts_at, gapped.ends_at) == (_at(YESTERDAY, 10), _at(YESTERDAY, 12))
+    assert gapped.peak_mw == pytest.approx(10.5)
 
     # The first contradicting day stays the evidence, so the question and its return day hold.
     older_day = YESTERDAY - timedelta(days=1)

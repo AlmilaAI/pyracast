@@ -21,7 +21,6 @@ from pyracast.plants.production import slot_value
 from pyracast.shared_correction.part_out import PartInService
 
 _HOUR = timedelta(hours=1)
-_DAY = timedelta(days=1)
 # Real outdoor AC peak of panels stays below STC nameplate (44-plant check, Jan 2025-Mar 2026).
 DC_PEAK_FACTOR = 0.90
 CONTRADICTION_MULTIPLIER = 1.05
@@ -122,33 +121,89 @@ def _hourly_daylight_energy(
     return result
 
 
-def _detect(
+def _state_limit(
     day: date,
     installed: Row,
     rows: Sequence[PlantIncident],
-    hourly: Sequence[tuple[datetime, float | None]],
     measurement_basis: str,
-) -> DetectedContradiction | None:
+    whole_cap: float,
+) -> tuple[float, int | None] | None:
     in_service = CapacityInService(day, installed, tuple(partial_outage(row) for row in rows))
     if in_service.every_station_out:
         return None
-    whole = CapacityInService(day, installed, ())
     try:
         cap = remaining_capacity_mw(installed, in_service, measurement_basis)
     except CapacityInServiceError, ValueError:
         return None
     # Where the loss does not lower the limit, its return would not explain the output either.
-    if cap >= remaining_capacity_mw(installed, whole, measurement_basis):
+    if not isfinite(cap) or cap <= 0 or cap >= whole_cap:
         return None
-    if (run := find_contradicting_run(hourly, cap)) is None:
-        return None
-    return DetectedContradiction(
-        starts_at=run.starts_at,
-        ends_at=run.ends_at,
-        peak_mw=run.peak_mw,
-        remaining_cap_mw=run.remaining_cap_mw,
-        recorded_stations_out_count=len(in_service.stations_out) or None,
-    )
+    return cap, len(in_service.stations_out) or None
+
+
+def _detect_by_hour(
+    day: date,
+    installed: Row,
+    row: PlantIncident,
+    open_partials: Sequence[PlantIncident],
+    since: datetime,
+    hourly: Sequence[tuple[datetime, float | None]],
+    measurement_basis: str,
+    whole_cap: float,
+    limits_cache: dict[tuple[int, ...], tuple[float, int | None] | None],
+) -> DetectedContradiction | None:
+    best: DetectedContradiction | None = None
+    run: list[tuple[datetime, float, float, int | None]] = []
+
+    def commit() -> None:
+        nonlocal best
+        if len(run) < MIN_CONSECUTIVE_HOURS:
+            return
+        counts = [count for _, _, _, count in run if count is not None]
+        candidate = DetectedContradiction(
+            starts_at=run[0][0],
+            ends_at=run[-1][0] + _HOUR,
+            peak_mw=max(energy for _, energy, _, _ in run),
+            remaining_cap_mw=max(cap for _, _, cap, _ in run),
+            recorded_stations_out_count=min(counts) if counts else None,
+        )
+        if best is None or (candidate.peak_mw, candidate.ends_at) > (best.peak_mw, best.ends_at):
+            best = candidate
+
+    for starts_at, energy in hourly:
+        if starts_at < since or energy is None or not isfinite(energy):
+            commit()
+            run = []
+            continue
+        together = (
+            [
+                item
+                for item in open_partials
+                if item.effect == OutageEffect.STATIONS_OUT and item.starts_at <= starts_at
+            ]
+            if row.effect == OutageEffect.STATIONS_OUT
+            else [row]
+        )
+        key = tuple(item.pk for item in together)
+        if key not in limits_cache:
+            limits_cache[key] = _state_limit(day, installed, together, measurement_basis, whole_cap)
+        limit = limits_cache[key]
+        if limit is None:
+            commit()
+            run = []
+            continue
+        cap, station_count = limit
+        threshold = CONTRADICTION_MULTIPLIER * cap
+        if energy > threshold and not isclose(energy, threshold):
+            if run and starts_at - run[-1][0] != _HOUR:
+                commit()
+                run = []
+            run.append((starts_at, energy, cap, station_count))
+        else:
+            commit()
+            run = []
+    commit()
+    return best
 
 
 def detect_partial_contradictions(
@@ -160,16 +215,13 @@ def detect_partial_contradictions(
 ) -> dict[int, DetectedContradiction]:
     """First completed day whose readings contradict each open partial loss on `plant`.
 
-    Only days after the loss began and after a person last stated it count: a record covers its
-    first day whole although the fault may have come at noon, and earlier output was known then.
+    Only daylight hours wholly covered by the record and starting at or after it was last stated
+    count: earlier output was already known then.
     """
     zone = ZoneInfo(configuration.timezone)
     today = now.astimezone(zone).date()
-    asked_from = {
-        row.pk: max(row.starts_at, stated_at[row.pk]).astimezone(zone).date() + _DAY
-        for row in open_partials
-    }
-    first_day = min(asked_from.values(), default=today)
+    since = {row.pk: max(row.starts_at, stated_at[row.pk]) for row in open_partials}
+    first_day = min((moment.astimezone(zone).date() for moment in since.values()), default=today)
     if first_day >= today:
         return {}
     today_start = local_day_bounds(today, zone.key)[0]
@@ -190,14 +242,24 @@ def detect_partial_contradictions(
         if installed is None or not meters_only_panels(installed):
             continue
         hourly = _hourly_daylight_energy(configuration, day, readings_by_day[day])
-        day_start = local_day_bounds(day, zone.key)[0]
-        active = [row for row in open_partials if row.starts_at <= day_start]
-        stations = [row for row in active if row.effect == OutageEffect.STATIONS_OUT]
-        for row in active:
-            if row.pk in found or day < asked_from[row.pk]:
+        whole_cap = remaining_capacity_mw(
+            installed, CapacityInService(day, installed, ()), configuration.measurement_basis
+        )
+        limits_cache: dict[tuple[int, ...], tuple[float, int | None] | None] = {}
+        for row in open_partials:
+            if row.pk in found or day < since[row.pk].astimezone(zone).date():
                 continue
-            together = stations if row.effect == OutageEffect.STATIONS_OUT else [row]
-            detected = _detect(day, installed, together, hourly, configuration.measurement_basis)
+            detected = _detect_by_hour(
+                day,
+                installed,
+                row,
+                open_partials,
+                since[row.pk],
+                hourly,
+                configuration.measurement_basis,
+                whole_cap,
+                limits_cache,
+            )
             if detected is not None:
                 found[row.pk] = detected
     return found

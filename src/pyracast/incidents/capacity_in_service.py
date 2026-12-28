@@ -28,7 +28,6 @@ from pyracast.plants.layout import method_cap_mw
 if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
 
-WHOLE_DAYS = gettext_lazy("Choose whole days for stations out or less panel capacity.")
 WHOLE_HOUR = gettext_lazy("Choose a whole hour.")
 
 
@@ -74,17 +73,6 @@ def _refuse(message: StrOrPromise, field: str) -> DomainError:
 def is_whole_plant_hour(moment: datetime, zone: str) -> bool:
     local = moment.astimezone(ZoneInfo(zone))
     return (local.minute, local.second, local.microsecond) == (0, 0, 0)
-
-
-def _is_midnight(moment: datetime, zone: str) -> bool:
-    return local_day_bounds(local_day(moment, zone), zone)[0] == moment
-
-
-def check_whole_days(outage: PartialOutage, zone: str) -> None:
-    """The forecast method reads whole days, so no record of single hours is accepted yet."""
-    for field, moment in (("starts_at", outage.starts_at), ("ends_at", outage.ends_at)):
-        if moment is not None and not _is_midnight(moment, zone):
-            raise _refuse(WHOLE_DAYS, field)
 
 
 def _rows_during(rows: Sequence[Row], outage: PartialOutage, zone: str) -> list[Row]:
@@ -138,11 +126,8 @@ def check_partial_outage(
     *,
     units: DisplayUnits | None = None,
 ) -> None:
-    """The record's own rules: whole plant hours from the first capacity row, a panel total below
-    the panels of its first day, and stations named within one station count."""
-    for field, moment in (("starts_at", outage.starts_at), ("ends_at", outage.back_at)):
-        if moment is not None and not is_whole_plant_hour(moment, zone):
-            raise _refuse(WHOLE_HOUR, field)
+    """The record's own rules: from the first capacity row, a panel total below the panels of its
+    first day, and stations named within one station count."""
     first = local_day(outage.starts_at, zone)
     if first < rows[0].first_day:
         raise _refuse(
