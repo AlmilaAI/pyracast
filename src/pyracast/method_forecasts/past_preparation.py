@@ -218,9 +218,10 @@ def _claim(pk: int, now: datetime) -> KeptPast | None:
 
 
 def _release(claimed: KeptPast) -> None:
+    """The lease ends now, from which the next turn of the plant is counted."""
     with storage():
         KeptPast.objects.filter(pk=claimed.pk, lease_expires_at=claimed.lease_expires_at).update(
-            lease_expires_at=None, dispatched_at=None
+            lease_expires_at=timezone.now(), dispatched_at=None
         )
 
 
