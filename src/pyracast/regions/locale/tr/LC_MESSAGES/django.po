@@ -5042,6 +5042,14 @@ msgstr "Sağlayıcı ızgara veya rakım değişikliği incelendi"
 msgid "Provider response changed"
 msgstr "Sağlayıcı yanıtı değişti"
 
+msgid "Provisional hours out of step"
+msgstr "Geçici üretimde saat kayması"
+
+#, python-format
+msgid "Provisional readings excluded since %(day)s."
+msgstr ""
+"%(day)s tarihinden beri geçici üretim verileri tahminde kullanılmıyor."
+
 msgid "Public record"
 msgstr "Kamusal kayıt"
 

@@ -38,6 +38,7 @@ from .inputs import (
     Prepared,
     SharedWork,
     WeatherSite,
+    for_target,
     latest_site_facts,
     prepare,
     undated_plant_facts,
@@ -161,8 +162,9 @@ def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple
             )
             for day, members in group.items():
                 source = PastInputs(site, day, now, renewal or site.slot)
-                prepared.centre(day, OPEN_BLEND_V7)
-                days.append((Candidate.of(source, prepared), prepared, members))
+                selected = for_target(prepared, day)
+                selected.centre(day, OPEN_BLEND_V7)
+                days.append((Candidate.of(source, selected), selected, members))
         return days
 
 

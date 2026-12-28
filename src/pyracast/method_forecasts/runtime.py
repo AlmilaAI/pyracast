@@ -679,6 +679,19 @@ def _publish(
     plan: RefreshPlan | None = None,
 ) -> str:
     """Recheck the visible issues while lease.current still holds the plant lock."""
+    if lease.configuration and any("meter_state" in row.inputs for row in rows):
+        meter = _meter_at(
+            lease, lease.configuration.measurement_basis, lease.started_at if plan else job.slot_at
+        )
+        for row in rows:
+            if (
+                "meter_state" in row.inputs
+                and meter.through(row.target_date - METER_LAG_DAYS * DAY)
+                != row.inputs["meter_state"]
+            ):
+                if plan:
+                    raise ComputationError
+                raise PastChangedError
     current = newest_shown_issues([job.plant_id], [r.target_date for r in rows])
     ids = [p.get("id") for r in current.values() for p in (r.inputs["target_runs"] or {}).values()]
     withdrawn = withdrawn_runs(ids, now) if plan else set()
@@ -750,12 +763,16 @@ def _compute_start(elapsed: Callable[[], float]) -> float:
 
 
 def _meter(lease: Lease, site: WeatherSite) -> Meter:
+    return _meter_at(lease, site.measurement_basis, lease.job.slot_at)
+
+
+def _meter_at(lease: Lease, basis: str | None, cutoff: datetime) -> Meter:
     pk = lease.job.plant_id
     return meter_states(
         {pk: history_start(lease.facts.history_from, lease.capacity)},
-        lease.job.slot_at.date(),
-        lease.job.slot_at,
-        {pk: site.measurement_basis},
+        morning_reference(lease.job.slot_at).date(),
+        cutoff,
+        {pk: basis},
     )[pk]
 
 
@@ -864,9 +881,10 @@ def _finish(
         job, now = current
         now = max(now, lease.started_at, attempt.started_at)
         lease.trial.verify()
-        check.progress.add(rows)
+        computed = rows.copy()
         if rows:
             _publish(lease, job, rows, now)
+        check.progress.add(computed)
         if not MethodCheck.objects.filter(job=job, check_at=lease.check_at).exists():
             committed = _committed_issues(job, lease.check_at, attempt.label(job.slot_at))
             MethodCheck.objects.create(
@@ -1296,6 +1314,7 @@ def _compute_refresh(
     shared: SharedWork,
 ) -> RefreshResult:
     claim_now = lease.started_at
+    shared.follow_meter(plan.days[day].meter)
     _compute_start(elapsed)
     prepare_inputs = prepare_evidence if lease.trial.may_serve(lease.job.plant_id) else prepare
     prepared = prepare_inputs(

@@ -54,6 +54,7 @@ type _MeterScopeKey = tuple[
     str,
     str,
     tuple[Span, ...],
+    frozenset[tuple[datetime, int]],
 ]
 type _WeatherScopeKey = tuple[
     float, float, str, datetime, datetime, tuple[int, ...], tuple[Member, ...]
@@ -156,6 +157,9 @@ def _meter_hours_in_window(
         call.meter_policy.value,
         call.measurement_selection_policy,
         call.left_out.spans,
+        call.left_out.clock.suspect
+        if call.left_out.clock and not call.left_out.clock.pin["fallback"]
+        else frozenset(),
     )
     day_cache = cache.meter_by_day.setdefault(key, {})
     span_days = (win_last - win_first).days + 1
@@ -182,7 +186,7 @@ def _meter_hours_in_window(
             policy=call.measurement_selection_policy,
         )
         grouped: defaultdict[date, set[datetime]] = defaultdict(set)
-        for row in without_hours(rows, call.left_out.spans):
+        for row in call.left_out.learning(without_hours(rows, call.left_out.spans)):
             utc_start = row.starts_at.astimezone(UTC)
             grouped[local_day(utc_start, zone)].add(utc_start)
         fill_days = (hi_day - lo_day).days + 1

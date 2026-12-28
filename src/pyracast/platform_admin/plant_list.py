@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, TypedDict
 
 from django.core.paginator import Paginator
@@ -15,7 +15,7 @@ from django.utils.translation import gettext_lazy, ngettext
 
 from pyracast.db import read_snapshot
 from pyracast.metering.code_state import reviewed_market_code
-from pyracast.metering.models import PlantCodeProposal
+from pyracast.metering.models import EpiasConnection, EpiasConnectionRevision, PlantCodeProposal
 from pyracast.method_forecasts.scheduler import missing_tomorrow_reference
 from pyracast.orchestration.delivery_health import DISPATCH_LAG, Scope, Window, listed
 from pyracast.orchestration.waiting_steps import (
@@ -25,7 +25,10 @@ from pyracast.orchestration.waiting_steps import (
     waiting_steps,
 )
 from pyracast.plants.capacity import plant_capacity, with_latest_capacity
-from pyracast.plants.issued_forecasts import latest_current_issue_at
+from pyracast.plants.issued_forecasts import (
+    current_clock_pin,
+    latest_current_issue_at,
+)
 from pyracast.plants.known_plants.review import compare_public_record
 from pyracast.plants.models import Plant
 from pyracast.plants.parameters import declaration
@@ -289,7 +292,47 @@ class ListedPlants:
     actions: Mapping[int, tuple[IssueAction, ...]] = field(default_factory=dict)
 
 
+def _clock_reasons(now: datetime) -> dict[int, tuple[str, ...]]:
+    regions = Region.objects.active().filter(
+        status=RegionStatus.APPROVED, tenant__is_internal=False
+    )
+    period = EpiasConnectionRevision.objects.filter(
+        connection_id=OuterRef("pk"), revision=OuterRef("revision")
+    )
+    connections = EpiasConnection.objects.filter(
+        plant__region__in=regions, enabled=True
+    ).values_list(
+        "plant__region_id",
+        "pk",
+        "provider_plant_id",
+        "settlement_plant_id",
+        Subquery(period.values("meter_period_start")[:1]),
+        current_clock_pin(OuterRef("plant_id"), now),
+    )
+    reasons: dict[int, tuple[str, ...]] = {}
+    for region, connection, rt, settlement, start, pins in connections:
+        pin = pins and pins["clock"]
+        if not pin or not pin.get("since") or not start or not settlement:
+            continue
+        if (pin["connection"], pin["period"], pin["rt"], pin["settlement"]) == (
+            connection,
+            start,
+            rt,
+            settlement,
+        ):
+            reasons[region] = (
+                _("Provisional readings excluded since %(day)s.")
+                % {"day": date_format(date.fromisoformat(pin["since"]), "j M Y")},
+            )
+    return reasons
+
+
 def _listed_plants(issue: str, now: datetime) -> ListedPlants | None:
+    if issue == "provisional_clock":
+        details = _clock_reasons(now)
+        return ListedPlants(
+            issue, _("Provisional hours out of step"), details.keys(), details=details
+        )
     if issue == PLAN_STEPS:
         actions = plan_step_actions(now)
         return ListedPlants(issue, _("Plant schedule (KGÜP)"), actions.keys(), actions=actions)

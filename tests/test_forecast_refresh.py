@@ -1245,6 +1245,49 @@ def test_commit_rechecks_shown_weather(
         assert [row.reference_at for row in _day_issues(p, TOMORROW)] == [REFERENCE, PROTECTION_END]
 
 
+def test_refresh_retries_when_meter_readings_commit_after_calculation(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from tests.support.concurrency import committed_elsewhere
+
+    owner, plant = _setup_morning(
+        monkeypatch, settings, with_met_office_morning=False, last_read=TODAY - 2 * DAY
+    )
+    (morning,) = _day_issues(plant, TOMORROW)
+    _keep_at(morning_run(TOMORROW), at=UPLOAD_1000)
+    _dispatch_method(BID_TIME, monkeypatch)
+    (job,) = _refresh_jobs(plant)
+    compute = method_runtime._compute_refresh
+
+    def late_reading(*args: object, **kwargs: object) -> method_runtime.RefreshResult:
+        result = compute(*args, **kwargs)  # type: ignore[arg-type]
+        with monkeypatch.context() as clock:
+            clock.setattr(timezone, "now", lambda: BID_TIME - 2 * MINUTE)
+            committed_elsewhere(
+                lambda: seed_meter_days(
+                    plant, owner, TODAY - DAY, TODAY - DAY, share=share_of_light
+                )
+            )
+        return result
+
+    with patch.object(method_runtime, "_compute_refresh", side_effect=late_reading):
+        assert deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert (job.status, job.last_error) == (SlotStatus.RETRY, "method_error")
+    assert _day_issues(plant, TOMORROW) == [morning]
+
+    monkeypatch.setattr(timezone, "now", lambda: job.available_at)
+    assert deliver_method_issue(job.pk)
+    job.refresh_from_db()
+    assert job.status == SlotStatus.SUCCEEDED
+    _, refreshed = _day_issues(plant, TOMORROW)
+    assert refreshed.inputs["meter_sha256"] != morning.inputs["meter_sha256"]
+    assert (
+        refreshed.diagnostics["method"]["meter_days"]
+        == morning.diagnostics["method"]["meter_days"] + 1
+    )
+
+
 def test_damaged_point_stays_closed_after_meter_publication(
     monkeypatch: pytest.MonkeyPatch, settings: LazySettings
 ) -> None:
@@ -1504,6 +1547,73 @@ def test_a_market_reading_older_than_a_week_waits_for_the_next_weather(
     (job,) = _refresh_jobs(plant)
     assert deliver_method_issue(job.pk)
     assert len(_meters_used(plant)) == 2
+
+
+@pytest.mark.parametrize("offset", [None, 0, 1, 2])
+def test_only_a_changed_clock_exclusion_can_renew_on_an_old_market_arrival(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings, offset: int | None
+) -> None:
+    from tests.support.plant_operations import replace_capacity_rows
+    from tests.support.provisional_measurements import acquisition
+
+    owner, plant = _market_plant(monkeypatch, settings)
+    (row,) = capacity_rows(capacity_of(plant))
+    solar = replace(
+        row,
+        storage=replace(row.storage, present=False),
+        other_generation=replace(row.other_generation, present=False),
+    )
+    replace_capacity_rows(plant, (solar,))
+    source = meter_source(plant, owner)
+    configuration = plant.current_configuration
+    assert configuration is not None
+    feed = configuration, source
+    settled: list[str | None] = [*["0"] * 9, "2", "5", "8", "9", "8", "5", "2", *["0"] * 8]
+    shift = offset or 0
+    rt = settled[shift:] + ["0"] * shift
+    old = TODAY - 8 * DAY
+    if offset is not None:
+        for age in range(11, 18):
+            day = TODAY - age * DAY
+            acquisition(feed, day=day, values=rt)
+            if age != 11 or offset == 0:
+                acquisition(feed, "settlement_injection", day=day, values=settled)
+        if offset:
+            acquisition(feed, day=old, values=rt)
+    run_morning_schedule(plant, monkeypatch)
+    (morning,) = _day_issues(plant, TOMORROW)
+    assert "provisional_clock" not in morning.inputs
+
+    monkeypatch.setattr(timezone, "now", lambda: UPLOAD_1000)
+    if not offset:
+        _market_reading(plant, source, old, UPLOAD_1000)
+    else:
+        acquisition(
+            feed,
+            "settlement_injection",
+            day=TODAY - 11 * DAY,
+            values=settled,
+            available_at=UPLOAD_1000,
+            collected_at=UPLOAD_1000,
+        )
+    _dispatch_method(UPLOAD_1000 + 3 * MINUTE, monkeypatch)
+    jobs = _refresh_jobs(plant)
+    if offset is None:
+        assert not jobs
+    else:
+        (job,) = jobs
+        assert deliver_method_issue(job.pk)
+        job.refresh_from_db()
+        if offset:
+            assert job.status == SlotStatus.SUCCEEDED
+            _, renewed = _day_issues(plant, TOMORROW)
+            assert renewed.inputs["provisional_clock"]["since"] == old.isoformat()
+            assert renewed.inputs["meter_sha256"] != morning.inputs["meter_sha256"]
+        else:
+            assert job.status == SlotStatus.NO_NEW_RUN
+            assert _day_issues(plant, TOMORROW) == [morning]
+    _dispatch_method(UPLOAD_1000 + 10 * MINUTE, monkeypatch)
+    assert _refresh_jobs(plant) == jobs
 
 
 def test_an_old_market_reading_is_in_the_next_morning(
