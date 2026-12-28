@@ -16,11 +16,12 @@ from pyracast.hosted_weather.models import HostedRunRecheck, WeatherService
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.access import Road as OpenMeteoRoad
+from pyracast.openmeteo.series import Model
 
 from .models import CentreRunState
 from .point_history import WeatherPoint
 from .runs import HOSTED_MODELS, Road, Run, Source
-from .schedule import BROKEN_WAITS
+from .schedule import BROKEN_WAITS, GAP_AFTER
 
 # How long a dispatcher's queued claim holds before another dispatcher may re-queue a lost message.
 DISPATCH_COOL = timedelta(seconds=30)
@@ -179,6 +180,37 @@ def record_store_wait(until: datetime) -> None:
     WeatherService.objects.filter(mode=OpenMeteoRoad.STORE.value).update(
         rate_limited_until=Greatest(Coalesce("rate_limited_until", Value(until)), Value(until))
     )
+
+
+_HOSTED_ARRIVAL_SOURCES: Mapping[Model, Source] = {
+    Model.ICON_GLOBAL: Source.ICON,
+    **{model: source for source, model in HOSTED_MODELS.items()},
+}
+
+
+def record_hosted_arrival(model: Model, starts_at: datetime, at: datetime) -> None:
+    """Marks a complete live hosted run held in CentreRunState so silence clears."""
+    if at - starts_at >= GAP_AFTER:
+        return
+    source = _HOSTED_ARRIVAL_SOURCES[model]
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO weather_centres_centrerunstate (
+                source, starts_at, first_seen_at, held_at, broken_answers,
+                road_waits, point_refusals, last_error
+            )
+            VALUES (%s, %s, %s, %s, 0, '{}'::jsonb, '{}'::jsonb, '')
+            ON CONFLICT (source, starts_at) DO UPDATE SET
+                first_seen_at = COALESCE(
+                    weather_centres_centrerunstate.first_seen_at, EXCLUDED.first_seen_at
+                ),
+                held_at = COALESCE(
+                    weather_centres_centrerunstate.held_at, EXCLUDED.held_at
+                )
+            """,
+            [int(source), starts_at, at, at],
+        )
 
 
 def save_box_refusals(run: Run, points: set[WeatherPoint]) -> None:

@@ -115,16 +115,18 @@ def test_a_normal_morning_raises_no_delivery_alarm_at_any_minute(
     NotificationDelivery.objects.filter(status="skipped").delete()
     # Overnight collection holds the 18 UTC runs before the 08:30 morning window begins.
     from pyracast.openmeteo.series import Model
+    from pyracast.weather_centres.state import record_hosted_arrival
 
     overnight_start = datetime(2026, 12, 2, 18, tzinfo=morning.now.tzinfo)
+    overnight_models = (Model.ECMWF_IFS025, Model.ECMWF_AIFS025_SINGLE, Model.GFS_GLOBAL)
+    overnight_at = WALK_START - timedelta(hours=4)
     seed_held(
         morning.plant,
-        {
-            WeatherKey(model, overnight_start)
-            for model in (Model.ECMWF_IFS025, Model.ECMWF_AIFS025_SINGLE, Model.GFS_GLOBAL)
-        },
-        fetched_at=WALK_START - timedelta(hours=4),
+        {WeatherKey(model, overnight_start) for model in overnight_models},
+        fetched_at=overnight_at,
     )
+    for model in overnight_models:
+        record_hosted_arrival(model, overnight_start, overnight_at)
     if weather_run == "late_run":
         morning.transport(late_icon_gate(morning))
 

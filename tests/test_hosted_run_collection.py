@@ -587,6 +587,13 @@ def test_hosted_renewals_before_dawn_and_by_day_with_guard_and_exact_replay(
         morning.now = daytime - MINUTE
         deliver(Run(source, run_at))
 
+    # A closed refresh job without check_retry (e.g. superseded/stale) is ignored by attempts().
+    MethodSlotJob.objects.create(
+        plant=plant,
+        slot_at=daytime - MINUTE,
+        status=SlotStatus.STALE,
+        available_at=daytime - MINUTE,
+    )
     plans = refresh_plans(REFERENCE, daytime)
     plan = plans[plant.pk]
     assert plan.days[day_today].reason == ""
@@ -809,6 +816,60 @@ def test_hosted_edge_cases_partial_upgrade_dedup_road_wait_and_two_workers(
         with pytest.raises(OpenMeteoError) as raised:
             read_runs_apart(Model.ECMWF_IFS025, (POINT,), run_at, 73, 15.0)
     assert (raised.value.status_code, raised.value.retry_after_seconds) == (429, 120)
+
+    # 7. Store disabled -> _prepare_primary_work returns None; mid-flight claim -> busy backoff;
+    #    exhausted turn budget breaks cleanly before the batch read.
+    gfs_run = Run(Source.GFS, run_at)
+    WeatherService.objects.filter(mode=OpenMeteoRoad.STORE.value).update(in_use=False)
+    deliver(gfs_run)
+    assert not HostedRun.objects.filter(model=Model.GFS_GLOBAL.value, first_hour=run_at).exists()
+    WeatherService.objects.filter(mode=OpenMeteoRoad.STORE.value).update(in_use=True)
+
+    gfs_payload = _store_payload_for(Model.GFS_GLOBAL, POINT, run_at)
+    gfs_item = HistoryItem(Model.GFS_GLOBAL, "single_run", run_at, window)
+
+    def _arm_mid_flight(*_a: object) -> list[dict[str, object]]:
+        from django.db import transaction
+
+        from pyracast.hosted_weather.models import AttemptStatus
+
+        with transaction.atomic():
+            rec = lock_item(POINT, Mode.PAID, gfs_item)
+            att = reserve_attempt(
+                rec,
+                1,
+                now,
+                purpose=AttemptPurpose.INITIAL,
+                opportunity=now,
+                month=date(2026, 12, 1),
+            )
+            att.status = AttemptStatus.ARMED
+            att.armed_at = now
+            att.claim_expires_at = now + timedelta(minutes=2)
+            att.save(update_fields=("status", "armed_at", "claim_expires_at"))
+            rec.active_claim_expires_at = att.claim_expires_at
+            rec.save(update_fields=("active_claim_expires_at",))
+        return [deepcopy(gfs_payload)]
+
+    monkeypatch.setattr(collection, "read_runs_apart", _arm_mid_flight)
+    deliver(gfs_run)
+    assert not HostedRun.objects.filter(model=Model.GFS_GLOBAL.value, first_hour=run_at).exists()
+    gfs_state = CentreRunState.objects.get(source=Source.GFS, starts_at=run_at)
+    assert gfs_state.next_ask_at == now + timedelta(seconds=15)
+
+    # Exhausted turn budget inside _read_hosted breaks cleanly before calling read_runs_apart.
+    aifs_run = Run(Source.AIFS, run_at)
+    monkeypatch.setattr(
+        collection,
+        "read_runs_apart",
+        lambda *_a: pytest.fail("must break when left < LEAST_SECONDS"),
+    )
+    assert (
+        collection._read_hosted(
+            aifs_run, [(POINT.latitude, POINT.longitude)], now, 5.0, collection._Attempt(0, {}, {})
+        )
+        is False
+    )
 
 
 def test_met_office_dispatch_never_touches_locked_hosted_table_at_0846(

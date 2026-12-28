@@ -496,6 +496,9 @@ def _keep_hosted_row(run: Run, available_at: datetime) -> HostedRun:
         wind_speed_10m_mask=full_mask,
     )
     HostedRunAvailability.objects.create(run=hosted, available_at=available_at)
+    from pyracast.weather_centres.state import record_hosted_arrival
+
+    record_hosted_arrival(model, run.starts_at, available_at)
     return hosted
 
 
@@ -576,120 +579,158 @@ def test_hosted_00_utc_missing_past_pre_bid_deadline_alarms_independently_and_cl
     assert KEY not in delivery_health(pre_bid + 25 * MINUTE).alarms
 
 
-def test_unusable_and_partial_hosted_runs_never_clear_silence_until_complete() -> None:
-    """Finding 7: a stored_unusable row (all temperatures missing) or partial daylight HostedRun
-    must never clear silence; only an eligible complete run clears it."""
+def test_unusable_and_partial_hosted_runs_never_clear_silence_until_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding 7: a stored_unusable row (all temperatures missing) or partial daylight response
+    never closes CentreRunState or clears silence; only a complete one does."""
+    from collections.abc import Callable
+    from typing import Any
+
+    import httpx
+
+    from pyracast.hosted_weather.models import WeatherService
+    from pyracast.hosted_weather.plan import HistoryItem
+    from pyracast.method_forecasts import fetching
+    from pyracast.openmeteo.access import Access
+    from pyracast.openmeteo.fetch import fetch_from_files, weather_parameters
+    from pyracast.openmeteo.series import HourWindow, Point
+    from tests.support.morning import weather as morning_weather
+
+    WeatherService.objects.filter(mode__in=("paid", "store", "dwd")).update(in_use=False)
     delay = timedelta(hours=5)
     for back in range(1, 15):
         _keep_hosted_state(ifs_runs(TOMORROW - back * DAY)[0], delay)
-        _keep_hosted_state(ifs_runs(TOMORROW - back * DAY)[1], delay)
+        _keep_hosted_state(ifs_runs(TOMORROW - back * DAY)[1], timedelta(hours=7))
     check_at = datetime.combine(TOMORROW - DAY, time(5, 40), UTC)
     assert delivery_health(check_at).alarms[KEY] == 1
 
     target = ifs_runs(TOMORROW)[0]
     model = HOSTED_MODELS[Source.IFS]
-    zeros = [0.0] * 72
-    full_mask = "f" * 18
+    window = HourWindow(target.starts_at, target.starts_at + 3 * DAY)
+    item = HistoryItem(model, "single_run", target.starts_at, window)
 
-    def _insert_version(version: int, temp_mask: str, ghi_mask: str = full_mask) -> None:
-        hosted = HostedRun.objects.create(
-            latitude=coordinate_decimal(SITE.latitude),
-            longitude=coordinate_decimal(SITE.longitude),
-            mode=Mode.PAID.value,
-            model=model.value,
-            kind="single_run",
-            first_hour=target.starts_at,
-            hour_count=72,
-            version=version,
-            cell_latitude=SITE.latitude,
-            cell_longitude=SITE.longitude,
-            elevation_m=SITE.altitude_m,
-            run_time=target.starts_at,
-            ghi=zeros,
-            dni=zeros,
-            dhi=zeros,
-            temperature_2m=zeros,
-            wind_speed_10m=zeros,
-            request={},
-            fetched_at=check_at + MINUTE,
-            sha256=f"{version:064x}",
+    def _deliver_payload(
+        point: Point, at: datetime, mutate: Callable[[dict[str, Any]], None] | None = None
+    ) -> None:
+        _, params = weather_parameters(model, point, window, run=target.starts_at, suffix="")
+        req = httpx.Request(
+            "GET", "https://previous-runs-api.open-meteo.com/v1/forecast", params=params
         )
-        HostedRunEvidence.objects.create(
-            run=hosted,
-            contract_version=CONTRACT_VERSION,
-            contract_sha256=contract_sha256(Mode.PAID, model, "single_run"),
-            contract={},
-            domain_evidence={},
-            provenance_sha256=f"{version:064x}",
-            received_at=check_at + MINUTE,
-            ghi_mask=ghi_mask,
-            dni_mask=full_mask,
-            dhi_mask=full_mask,
-            temperature_2m_mask=temp_mask,
-            wind_speed_10m_mask=full_mask,
+        payload: dict[str, Any] = morning_weather(req).json()
+        if mutate is not None:
+            mutate(payload)
+        access = Access(key="", production=True)
+        monkeypatch.setattr(
+            fetching,
+            "fetch_run",
+            lambda road_access, *_a, before_send=None, **_k: fetch_from_files(
+                lambda *_b: payload,
+                road_access,
+                model,
+                point,
+                target.starts_at,
+                window,
+                now=lambda: at,
+                before_send=before_send,
+            ),
         )
-        HostedRunAvailability.objects.create(run=hosted, available_at=check_at + MINUTE)
+        fetches = fetching.Fetches(
+            access=access,
+            point=point,
+            zone="Europe/Istanbul",
+            slot=check_at,
+            check_at=at,
+            next_at=None,
+            elapsed=lambda: 0.0,
+            lease_deadline=lambda: at + timedelta(minutes=5),
+            clock=lambda: at,
+            wait=lambda _s: None,
+            read_store=lambda *_a: {},
+        )
+        obs = fetches._purchase(item, (TOMORROW - DAY, TOMORROW), join=False)
+        assert obs is not None
+        assert obs.requested is True
 
     # 1. stored_unusable (all temperatures missing): silence stays open.
-    _insert_version(1, temp_mask="0" * 18)
+    def _drop_temps(payload: dict[str, Any]) -> None:
+        payload["hourly"]["temperature_2m"] = [None] * len(payload["hourly"]["temperature_2m"])
+
+    _deliver_payload(Point(SITE.latitude, SITE.longitude), check_at + MINUTE, _drop_temps)
     assert delivery_health(check_at + 2 * MINUTE).alarms[KEY] == 1
 
-    # 2. Partial daylight row (missing midday hour): silence stays open.
-    partial_bits = ((1 << 72) - 1) ^ (1 << 16)
-    _insert_version(2, temp_mask=full_mask, ghi_mask=f"{partial_bits:018x}")
+    # 2. Partial daylight response (missing midday hour): silence stays open.
+    def _drop_midday(payload: dict[str, Any]) -> None:
+        payload["hourly"]["shortwave_radiation"][16] = None
+
+    _deliver_payload(Point(38.0, 34.0), check_at + 2 * MINUTE, _drop_midday)
     assert delivery_health(check_at + 3 * MINUTE).alarms[KEY] == 1
 
-    # 3. Complete eligible row: silence clears immediately.
-    _insert_version(3, temp_mask=full_mask, ghi_mask=full_mask)
+    # 3. Complete eligible response: closes CentreRunState and clears silence immediately.
+    _deliver_payload(Point(37.0, 33.0), check_at + 3 * MINUTE)
     assert KEY not in delivery_health(check_at + 4 * MINUTE).alarms
 
 
-def test_complete_hosted_icon_arrival_clears_icon_silence() -> None:
-    """Finding 8: complete HostedRun for ICON_GLOBAL clears ICON silence when DWD missed."""
-    from pyracast.openmeteo.series import Model
+def test_complete_hosted_icon_arrival_clears_icon_silence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Finding 8: complete hosted ICON_GLOBAL arrival clears ICON silence when DWD missed."""
+    from typing import Any
 
+    import httpx
+
+    from pyracast.hosted_weather.models import WeatherService
+    from pyracast.hosted_weather.plan import HistoryItem
+    from pyracast.method_forecasts import fetching
+    from pyracast.openmeteo.access import Access
+    from pyracast.openmeteo.fetch import fetch_from_files, weather_parameters
+    from pyracast.openmeteo.series import HourWindow, Model, Point
+    from tests.support.morning import weather as morning_weather
+
+    WeatherService.objects.filter(mode__in=("paid", "store", "dwd")).update(in_use=False)
     _keep_at_delay(icon_run(TOMORROW - DAY), timedelta(hours=4))
     check_at = datetime.combine(TOMORROW - DAY, time(5, 40), UTC)
     assert delivery_health(check_at).alarms[KEY] == 1
 
     target = icon_run(TOMORROW)
-    zeros = [0.0] * 72
-    full_mask = "f" * 18
-    hosted = HostedRun.objects.create(
-        latitude=coordinate_decimal(SITE.latitude),
-        longitude=coordinate_decimal(SITE.longitude),
-        mode=Mode.PAID.value,
-        model=Model.ICON_GLOBAL.value,
-        kind="single_run",
-        first_hour=target.starts_at,
-        hour_count=72,
-        version=1,
-        cell_latitude=SITE.latitude,
-        cell_longitude=SITE.longitude,
-        elevation_m=SITE.altitude_m,
-        run_time=target.starts_at,
-        ghi=zeros,
-        dni=zeros,
-        dhi=zeros,
-        temperature_2m=zeros,
-        wind_speed_10m=zeros,
-        request={},
-        fetched_at=check_at + MINUTE,
-        sha256="1" * 64,
+    point = Point(SITE.latitude, SITE.longitude)
+    window = HourWindow(target.starts_at, target.starts_at + 3 * DAY)
+    item = HistoryItem(Model.ICON_GLOBAL, "single_run", target.starts_at, window)
+    _, params = weather_parameters(
+        Model.ICON_GLOBAL, point, window, run=target.starts_at, suffix=""
     )
-    HostedRunEvidence.objects.create(
-        run=hosted,
-        contract_version=CONTRACT_VERSION,
-        contract_sha256=contract_sha256(Mode.PAID, Model.ICON_GLOBAL, "single_run"),
-        contract={},
-        domain_evidence={},
-        provenance_sha256="1" * 64,
-        received_at=check_at + MINUTE,
-        ghi_mask=full_mask,
-        dni_mask=full_mask,
-        dhi_mask=full_mask,
-        temperature_2m_mask=full_mask,
-        wind_speed_10m_mask=full_mask,
+    req = httpx.Request(
+        "GET", "https://previous-runs-api.open-meteo.com/v1/forecast", params=params
     )
-    HostedRunAvailability.objects.create(run=hosted, available_at=check_at + MINUTE)
+    payload: dict[str, Any] = morning_weather(req).json()
+    access = Access(key="", production=True)
+    at = check_at + MINUTE
+    monkeypatch.setattr(
+        fetching,
+        "fetch_run",
+        lambda road_access, *_a, before_send=None, **_k: fetch_from_files(
+            lambda *_b: payload,
+            road_access,
+            Model.ICON_GLOBAL,
+            point,
+            target.starts_at,
+            window,
+            now=lambda: at,
+            before_send=before_send,
+        ),
+    )
+    fetches = fetching.Fetches(
+        access=access,
+        point=point,
+        zone="Europe/Istanbul",
+        slot=check_at,
+        check_at=at,
+        next_at=None,
+        elapsed=lambda: 0.0,
+        lease_deadline=lambda: at + timedelta(minutes=5),
+        clock=lambda: at,
+        wait=lambda _s: None,
+        read_store=lambda *_a: {},
+    )
+    fetches._purchase(item, (TOMORROW - DAY, TOMORROW), join=False)
     assert KEY not in delivery_health(check_at + 2 * MINUTE).alarms
