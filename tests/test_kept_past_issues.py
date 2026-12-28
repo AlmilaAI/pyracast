@@ -791,14 +791,27 @@ def test_committed_difference_cannot_precede_publication_of_kept_figures(
     _clear_issues()
     kept_past.approve(plant.pk)
 
+    from threading import Event
+
     issues_when_difference_committed: list[int] = []
+    difference_committed = Event()
 
     def write_difference() -> str:
         first = DayForecast(TOMORROW, "issued", (), (), DayDiagnostics({}, {}, 0.0, 0, 0), None)
         other = DayForecast(TOMORROW, "issued", (), (), DayDiagnostics({}, {}, -0.0, 0, 0), None)
         diff = kept_past.compare(plant.pk + 1, first, other, morning=TODAY)
         issues_when_difference_committed.append(MethodIssue.objects.filter(plant=plant).count())
+        difference_committed.set()
         return diff
+
+    real_compute = runtime._compute
+
+    def compute_today_after_difference(*args: object, **kwargs: object) -> object:
+        if args[3] == (TODAY,):
+            assert difference_committed.wait(timeout=5)
+        return real_compute(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(runtime, "_compute", compute_today_after_difference)
 
     _, diff = paused_in(
         monkeypatch,

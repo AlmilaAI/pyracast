@@ -547,16 +547,20 @@ class Trial:
     _state: str | None = field(default=None, init=False, repr=False)
 
     def may_serve(self) -> bool:
-        """Whether a kept past may serve this call, caching the approval state for `begin`."""
+        """Whether a kept past may serve this call, caching non-ready states for `begin`."""
         if not enabled() or self.changed or issue.SERVED[0].version != OPEN_BLEND_V7:
             return False
         try:
             with storage():
-                self._state = _approval_state()
+                state = _approval_state()
         except Exception:
             self._state = None
             return False
-        return self._state == "ready"
+        if state == "ready":
+            self._state = None
+            return True
+        self._state = state
+        return False
 
     def _resolve_state(self) -> str:
         if self.changed:
