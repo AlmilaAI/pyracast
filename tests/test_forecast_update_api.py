@@ -146,7 +146,8 @@ def test_forecast_api_and_saved_days_withhold_unadjustable_partial_losses(
     past_current = _client_get(rp, "forecast/", {"date": FIRST.isoformat()})
     assert past_current["forecast_update"]["state"] == "updating"
     assert past_current["result"]["energy_mwh"] is None
-    assert all(row["energy_mwh"] is None for row in past_current["result"]["intervals"])
+    hours = [item["energy_mwh"] for item in past_current["result"]["intervals"]]
+    assert hours == [0] * 9 + [None] * 6 + [0] * 9
 
 
 def test_empty_capacity_revision_preserves_dirty_debt_until_a_valid_revision(

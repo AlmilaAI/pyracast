@@ -3,6 +3,7 @@ import json
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from functools import cache
 from typing import Any, Protocol, cast
 from zoneinfo import ZoneInfo
 
@@ -21,10 +22,7 @@ from pyracast.plants.forecasting import missing_forecast, require_resolution
 from pyracast.plants.incident_forecasts import KnownOutages
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days
-from pyracast.plants.issued_forecasts import (
-    call_key_tuple,
-    call_update_status,
-)
+from pyracast.plants.issued_forecasts import call_updates
 from pyracast.plants.method_outlook import (
     DayOutagesReader,
     OtherFigureReader,
@@ -35,13 +33,7 @@ from pyracast.plants.method_outlook import (
     method_outlook,
     result_to_act_on,
 )
-from pyracast.plants.models import (
-    ForecastUpdateStatus,
-    MethodIssueOrigin,
-    Plant,
-    PlantConfiguration,
-    plant_is_update_eligible,
-)
+from pyracast.plants.models import MethodIssueOrigin, Plant
 from pyracast.plants.plan_source import OfficialPlanRead
 from pyracast.plants.production import plant_today
 from pyracast.plants.regime import with_latest_regime
@@ -71,6 +63,18 @@ class PendingCallsReader(Protocol):
     ) -> Collection[tuple[datetime, datetime, str]]: ...
 
 
+def pending_for(
+    plant: Plant, now: datetime, days: Sequence[date], reader: PendingCallsReader | None
+) -> Callable[[], Collection[tuple[datetime, datetime, str]]]:
+    @cache
+    def read() -> Collection[tuple[datetime, datetime, str]]:
+        if reader is None or plant.forecast_updates_dirty_since is None:
+            return ()
+        return reader(plant, now, target_dates=days)
+
+    return read
+
+
 @dataclass(frozen=True, slots=True)
 class OutlookReadings:
     """What a forecast day tells from the plant's readings; `unavailable` while they cannot be
@@ -98,7 +102,7 @@ def _forecast_update_payload(
     target_date: date,
     today: date,
     resolution_minutes: int,
-    extra_pending: Collection[tuple[datetime, datetime, str]],
+    pending: Callable[[], Collection[tuple[datetime, datetime, str]]],
     failed_replacements: FailedReplacements | None,
     withheld: bool = False,
 ) -> dict[str, object]:
@@ -121,50 +125,15 @@ def _forecast_update_payload(
     elif target_date < today and not withheld:
         state = "updated" if updated else "none"
     else:
-        zone = cast(PlantConfiguration, chosen.issue.configuration).timezone
-        key = call_key_tuple(chosen.issue, zone)
-        stored = call_update_status(plant.pk, key)
-        status = stored[0] if stored else None
-        suspended = not plant_is_update_eligible(plant)
-        if isinstance(extra_pending, Mapping) and not suspended:
-            status = extra_pending.get(key)
-        if suspended and (status is not None or plant.forecast_updates_dirty_since is not None):
+        update = call_updates(plant, [chosen.issue], pending())[chosen.issue.pk]
+        retry_at = update.retry_at
+        waiting_since = update.waiting_since
+        if update.failed:
             state = "failed"
-        elif status in (
-            ForecastUpdateStatus.PENDING,
-            ForecastUpdateStatus.RUNNING,
-        ):
+        elif withheld or waiting_since is not None:
             state = "updating"
-            waiting_since = max(
-                (
-                    value
-                    for value in (
-                        stored[2]
-                        if stored
-                        and stored[0]
-                        in (ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RUNNING)
-                        else None,
-                        plant.forecast_updates_dirty_since,
-                    )
-                    if value is not None
-                ),
-                default=None,
-            )
-        elif status == ForecastUpdateStatus.RETRY and stored:
-            retry_at = stored[1]
-            state = "failed"
-        elif status in (
-            ForecastUpdateStatus.FAILED,
-            ForecastUpdateStatus.REFUSED,
-            "unassessable",
-        ):
-            state = "failed"
-        elif withheld:
-            state = "updating"
-        elif updated:
-            state = "updated"
         else:
-            state = "none"
+            state = "updated" if updated else "none"
     if state == "failed":
         updated_at = chosen.version.committed_at if chosen.version else chosen.issue.issued_at
     late = (
@@ -230,23 +199,7 @@ def plant_outlook(
         if shown_through is not None and target_date > shown_through:
             return _closed_day(plant, target_date, now, expected_stamp=expected_stamp)
         with stored_data("plant", plant.pk, target_date, "outlook"):
-            extra_pending: Collection[tuple[datetime, datetime, str]] = (
-                pending_calls(plant, now, target_dates=(target_date,))
-                if target_date >= today
-                and pending_calls is not None
-                and plant.forecast_updates_dirty_since is not None
-                else set()
-            )
-            lazy_pending: (
-                Collection[tuple[datetime, datetime, str]]
-                | Callable[[], Collection[tuple[datetime, datetime, str]]]
-            ) = (
-                extra_pending
-                if target_date >= today
-                or pending_calls is None
-                or plant.forecast_updates_dirty_since is None
-                else (lambda: pending_calls(plant, now, target_dates=(target_date,)))
-            )
+            lazy_pending = pending_for(plant, now, (target_date,), pending_calls)
             selections = chosen_days(
                 plant,
                 target_date,
@@ -354,7 +307,7 @@ def plant_outlook(
                     target_date=target_date,
                     today=today,
                     resolution_minutes=requested,
-                    extra_pending=extra_pending,
+                    pending=lazy_pending,
                     withheld=withheld,
                     failed_replacements=failed_replacements,
                 ),

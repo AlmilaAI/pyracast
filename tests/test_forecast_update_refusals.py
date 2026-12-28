@@ -121,7 +121,9 @@ def test_weather_withdrawal_withholds_unreplayable_loss_after_the_day_passes(
     past = client.get(url, {"date": FIRST.isoformat()}).json()
     assert past["forecast_update"]["state"] == "failed"
     assert past["result"]["energy_mwh"] is None
-    assert all(row["energy_mwh"] is None for row in past["result"]["intervals"])
+    assert [item["energy_mwh"] for item in past["result"]["intervals"]] == [0] * 9 + [None] * 6 + [
+        0
+    ] * 9
 
 
 def test_transient_failure_retries_with_backoff_then_settles_failed(
@@ -400,3 +402,139 @@ def test_incomplete_meter_pin_falls_back_to_exclusion_union_and_applies_partial_
     assert history_hours(replayed, stop_day) == set()
     target_fact = next(f for f in reversed(replayed.plant.facts_by_date) if f.first_day <= FIRST)
     assert target_fact.dc_mw == pytest.approx(60.0)
+
+
+def test_comparison_tracks_the_failed_live_call_and_its_replacement(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from io import BytesIO
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+    from openpyxl import load_workbook
+
+    from pyracast.accounts.authorization import Member
+    from pyracast.forecast_method.contract import DayForecast
+    from pyracast.forecast_method.contract import Member as WeatherMember
+    from pyracast.incidents.models import PlantIncident
+    from pyracast.incidents.operations import save_incident
+    from pyracast.method_forecasts import issue
+    from pyracast.method_forecasts.forecast_update_reconcile import reconcile_forecast_updates
+    from pyracast.method_forecasts.forecast_update_runtime import (
+        MAX_ATTEMPTS,
+        deliver_forecast_update,
+    )
+    from pyracast.plants.models import ForecastUpdateState
+    from tests.support.forecast_replay import SECOND, hourly_method, local_hour
+    from tests.support.method_issues import VERSION, accept_any_record, for_days
+
+    rp = replay_plant(monkeypatch, settings)
+    accept_any_record(monkeypatch)
+    base = hourly_method(VERSION, None)
+
+    def whole_day(calculation: Calculation, prepared: Prepared, day: date) -> DayForecast:
+        return base(for_days(prepared, (day,))).days[0]
+
+    monkeypatch.setattr(issue, "_whole_plant_day", whole_day)
+    for day in HISTORY_DAYS:
+        rp.meters(day, kind="realtime_generation", value="20")
+
+    rp.named_runs(
+        SECOND, (WeatherMember.ICON_GLOBAL, WeatherMember.GFS), LIVE_SLOT + timedelta(hours=23)
+    )
+    rp.morning()
+    rp.morning(LIVE_SLOT + timedelta(days=1))
+    now = LIVE_SLOT + timedelta(days=4)
+    rp.at(now)
+    client = Client()
+    client.force_login(rp.system.member)
+    root = f"/api/tenants/{rp.system.tenant.pk}/regions/{rp.system.region.pk}/plants/{rp.plant.pk}/"
+    dates = {"start_date": FIRST.isoformat(), "end_date": SECOND.isoformat()}
+    for day in (FIRST, SECOND):
+        rp.meters(day, collected_at=now)
+    baseline = client.get(root + "performance/", dates).json()["days"]
+    counts = [row["compared_intervals"] for row in baseline]
+    assert min(counts) > 1
+
+    def statuses() -> list[str]:
+        download = client.get(
+            root + "performance/export/", dates, headers={"Accept-Language": "en"}
+        )
+        book = load_workbook(BytesIO(download.content))
+        try:
+            return [str(row[-1]) for row in list(book["Days"].values)[1:]]
+        finally:
+            book.close()
+
+    def check(state: str, label: str) -> None:
+        for day in (FIRST, SECOND):
+            page = client.get(root + "forecast/", {"date": day.isoformat()}).json()
+            assert page["forecast_update"]["state"] == state
+        with CaptureQueriesContext(connection) as one:
+            first = client.get(root + "performance/", dict(dates, end_date=FIRST.isoformat()))
+        with CaptureQueriesContext(connection) as both:
+            rows = client.get(root + "performance/", dates).json()["days"]
+        assert len(both) == len(one)
+        assert first.json()["days"] == rows[:1]
+        assert [row["forecast_update_state"] for row in rows] == [state, state]
+        assert [row["compared_intervals"] for row in rows] == [0, counts[1] - 1]
+        assert rows[0]["reason"] == (
+            "forecast_update_failed" if state == "failed" else "forecast_updating"
+        )
+        assert rows[1]["reason"] is None
+        assert statuses() == [f"Outage · {label}", f"{label} · Outage"]
+
+    def limit(day: date, start: int, end: int, mw: int) -> PlantIncident:
+        return save_incident(
+            Member(rp.system.member),
+            rp.system.tenant.pk,
+            rp.system.region.pk,
+            rp.plant.pk,
+            kind="maintenance",
+            title="",
+            notes="",
+            starts_at=local_hour(day, start),
+            ends_at=local_hour(day, end),
+            effect="grid_limit",
+            grid_limit_mw=mw,
+            stations_out=[],
+            available_dc_mw=None,
+        )
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("forecast unavailable")
+
+    full = limit(FIRST, 0, 24, 5)
+    partial = limit(SECOND, 12, 13, 5)
+    reconcile_forecast_updates(now)
+    states = ForecastUpdateState.objects.filter(plant=rp.plant)
+    assert states.exists()
+    with monkeypatch.context() as broken:
+        broken.setattr(issue, "forecast", fail)
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            for state in states.order_by("available_at"):
+                now = state.available_at
+                rp.at(now)
+                deliver_forecast_update(state.pk, bypass_admission=True)
+                state.refresh_from_db()
+                assert state.attempts == attempt
+    assert set(states.values_list("status", flat=True)) == {"failed"}
+    check("failed", "Forecast update failed.")
+    now += timedelta(minutes=1)
+    rp.cancel(full, now)
+    rp.cancel(partial, now)
+    limit(FIRST, 0, 24, 6)
+    limit(SECOND, 12, 13, 6)
+    reconcile_forecast_updates(now)
+    check("updating", "Updating")
+    for state in states.order_by("available_at"):
+        rp.at(state.available_at)
+        deliver_forecast_update(state.pk, bypass_admission=True)
+    recovered = client.get(root + "performance/", dates).json()["days"]
+    assert [row["compared_intervals"] for row in recovered] == counts
+    assert all("forecast_update_state" not in row for row in recovered)
+    assert statuses() == ["Outage", "Outage"]
+    for day in (FIRST, SECOND):
+        page = client.get(root + "forecast/", {"date": day.isoformat()}).json()
+        assert page["forecast_update"]["state"] == "updated"
+        assert page["result"]["intervals"][12]["energy_mwh"] == 6

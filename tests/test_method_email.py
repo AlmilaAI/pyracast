@@ -86,7 +86,8 @@ def test_method_email_uses_issued_figures_and_only_applies_known_outage_limits(
         if partial:
             assert row["normal"]["quality_flags"] == ["outage_update_pending"]
             assert row["normal"]["energy_mwh"] is None
-            assert [item["energy_mwh"] for item in row["normal"]["intervals"]] == [None] * 24
+            hours = [item["energy_mwh"] for item in row["normal"]["intervals"]]
+            assert hours == [0] * 9 + [None] * 2 + [0] * 13
         else:
             assert row["normal"] == source.payloads["60"]
         assert row["issue_id"] == source.pk

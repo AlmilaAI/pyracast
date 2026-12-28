@@ -24,12 +24,12 @@
   Fall back to older live issues.
 - Read the latest coherent committed refresh of each eligible issue, including corrections after filing.
   Apply current full stops to both origins. Unknown effects warn and preserve the usable estimate.
-  Replay changed losses from stored whole power with compatible capacity. Without it, a zero export
-  limit still zeros an available quarter if it covers all its daylight. Keep fully dark quarters
-  unchanged. Withhold only uncertain intervals, including partial clips without enough detail.
-  A download stamp covers the resulting energy, so a capacity edit can invalidate it before renewal.
-- Forecast and Comparison show a failed estimate replacement only while its refusal matches the
-  current inputs and no matching retry is active. Other hours stay comparable.
+  Replay losses from stored whole power with compatible capacity. Otherwise withhold uncertain
+  intervals. New equipment losses preserve previously unrestricted zero hours. A zero export
+  limit covering a quarter’s daylight zeros it. Dark quarters keep their energy under grid limits.
+  Download stamps track the resulting energy even before renewal.
+- Forecast and Comparison share the selected live call’s update status. Estimate failures apply
+  only to matching inputs until a fresh attempt. Unaffected hours stay comparable.
 - Page, mail, saved days and files share one alternative at most
   (`src/pyracast/method_forecasts/other_figure.py`). Show “If the outage ends” for open outages,
   “If the outage goes on” for those ending by day's end, otherwise “Without an outage”.

@@ -65,6 +65,7 @@ from .models import (
     MethodIssueVersion,
     Plant,
     PlantConfiguration,
+    plant_is_update_eligible,
 )
 
 ISSUE_STALE_AFTER = timedelta(days=1, minutes=15)
@@ -73,6 +74,7 @@ _COMPARISON_FIGURE_FIELDS = (
     "version",
     "target_date",
     "origin",
+    "reference_at",
     "slot_at",
     "issued_at",
     "payloads",
@@ -184,20 +186,54 @@ def call_key_tuple(issue: MethodIssue, zone: str) -> tuple[datetime, datetime, s
     return (issue.reference_at, issue.slot_at, scope)
 
 
-def call_update_status(
-    plant_id: int, call_key: tuple[datetime, datetime, str]
-) -> tuple[str, datetime, datetime] | None:
-    reference_at, slot_at, call_scope = call_key
-    return (
-        ForecastUpdateState.objects.filter(
-            plant_id=plant_id,
-            reference_at=reference_at,
-            slot_at=slot_at,
-            call_scope=call_scope,
-        )
-        .values_list("status", "available_at", "due_since")
-        .first()
-    )
+@dataclass(frozen=True, slots=True)
+class CallUpdate:
+    failed: bool = False
+    retry_at: datetime | None = None
+    waiting_since: datetime | None = None
+
+
+def call_updates(
+    plant: Plant,
+    issues: Sequence[MethodIssue],
+    extra_pending: Collection[tuple[datetime, datetime, str]],
+) -> dict[int, CallUpdate]:
+    stored = {
+        (row.reference_at, row.slot_at, row.call_scope): row
+        for row in ForecastUpdateState.objects.filter(
+            plant_id=plant.pk, slot_at__in={issue.slot_at for issue in issues}
+        ).only("reference_at", "slot_at", "call_scope", "status", "available_at", "due_since")
+    }
+    suspended = not plant_is_update_eligible(plant)
+    updates = {}
+    active = (ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RUNNING)
+    for issue in issues:
+        key = call_key_tuple(issue, cast(PlantConfiguration, issue.configuration).timezone)
+        row = stored.get(key)
+        status = row.status if row else None
+        if isinstance(extra_pending, Mapping) and not suspended:
+            status = extra_pending.get(key)
+        if suspended and (status is not None or plant.forecast_updates_dirty_since is not None):
+            update = CallUpdate(failed=True)
+        elif status in active:
+            since = max(
+                t
+                for t in (
+                    row.due_since if row and row.status in active else None,
+                    plant.forecast_updates_dirty_since,
+                )
+                if t is not None
+            )
+            update = CallUpdate(waiting_since=since)
+        elif status == ForecastUpdateStatus.RETRY and row:
+            update = CallUpdate(failed=True, retry_at=row.available_at)
+        else:
+            update = CallUpdate(
+                failed=status
+                in (ForecastUpdateStatus.FAILED, ForecastUpdateStatus.REFUSED, "unassessable")
+            )
+        updates[issue.pk] = update
+    return updates
 
 
 def issue_at_current_location() -> Q:
@@ -874,7 +910,7 @@ def live_issues_with_versions(
         _eligible_issues(plant_id, known_by)
         .filter(issue_at_current_location(), target_date__range=(first, last))
         .annotate(is_morning=of_the_morning())
-        .only(*_COMPARISON_FIGURE_FIELDS, "reference_at")
+        .only(*_COMPARISON_FIGURE_FIELDS)
         .order_by("-reference_at", "-slot_at", "-issued_at", "-pk")
     )
     versions = _version_rows(plant_id, [issue.pk for issue in issues], known_by, whole=True)

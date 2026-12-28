@@ -383,20 +383,22 @@ def _apply_known_limits(
     windows: tuple[Span, ...],
     zeros: list[Span],
     quarters: Mapping[datetime, float | None],
+    daylight_hours: Sequence[Span],
 ) -> None:
     pending = False
-    missing = False
+    missing: list[Span] = []
     removed = []
     for row in result["intervals"]:
         start, end = datetime.fromisoformat(row["start"]), datetime.fromisoformat(row["end"])
         if not overlaps_any(spans, start, end):
             continue
         if row["energy_mwh"] is None or not row.get("complete", True):
-            missing = True
+            missing.append((start, end))
             continue
         energy = _limited_energy(start, end, windows, zeros, spans, quarters)
         if energy is None:
             pending = True
+            missing.append((start, end))
             row.update(
                 energy_mwh=None,
                 partial_energy_mwh=None,
@@ -414,7 +416,7 @@ def _apply_known_limits(
     for summary in (result, result.get("daylight")):
         if not summary:
             continue
-        if pending or missing:
+        if missing and (summary is result or _intersections(missing, daylight_hours)):
             summary.update(
                 energy_mwh=None, partial_energy_mwh=None, coverage_fraction=None, complete=False
             )
@@ -494,8 +496,21 @@ def current_outage_figure(
         )
         if "windows" not in result.get("daylight", {}):
             windows = ((start, end),)
-        # Only grid limits have a daylight gate. Changes in equipment use the full power steps.
-        changed = merge_spans([*equipment, *_intersections(grid, windows)])
+        # A new equipment loss cannot reduce a whole zero hour. A previously reduced
+        # zero, or a dark quarter of a nonzero hour, gives no such guarantee.
+        uncertain = [
+            (step.start, step.end)
+            for step in steps
+            if step.power_mw != 0
+            or step.end - step.start != timedelta(hours=1)
+            or any(
+                loss.starts_at < step.end and (loss.back_at is None or loss.back_at > step.start)
+                for loss in counted
+            )
+        ]
+        changed = merge_spans(
+            [*_intersections(equipment, uncertain), *_intersections(grid, windows)]
+        )
         if not changed:
             return result, scenario
         zeros = merge_spans(
@@ -508,7 +523,10 @@ def current_outage_figure(
                 datetime.fromisoformat(row["start"]): row["energy_mwh"]
                 for row in quarter_result["intervals"]
             }
-        _apply_known_limits(result, changed, windows, zeros, quarters)
+        daylight_hours = [
+            (step.start, step.end) for step in steps if overlaps_any(windows, step.start, step.end)
+        ]
+        _apply_known_limits(result, changed, windows, zeros, quarters, daylight_hours)
         if scenario:
             unresolved = changed
             for stop in stops:
@@ -527,7 +545,9 @@ def current_outage_figure(
                 for q, value in quarters.items()
                 if not any(stop.stops_plant and stop.overlaps(q, q + _QUARTER) for stop in stops)
             }
-            _apply_known_limits(scenario["result"], unresolved, windows, zeros, unaffected)
+            _apply_known_limits(
+                scenario["result"], unresolved, windows, zeros, unaffected, daylight_hours
+            )
             if scenario["status"] != "unknown_impact":
                 result = scenario["result"]
     return result, scenario

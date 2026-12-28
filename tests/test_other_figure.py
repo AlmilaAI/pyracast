@@ -435,7 +435,9 @@ def test_a_loss_that_the_forecast_does_not_hold_yet_gives_no_figure(morning: Mor
     page = _page(morning)
 
     assert page["result"]["energy_mwh"] is None
-    assert all(interval["energy_mwh"] is None for interval in page["result"]["intervals"])
+    assert [item["energy_mwh"] for item in page["result"]["intervals"]] == [0] * 9 + [None] * 2 + [
+        0
+    ] * 13
     assert page["forecast_update"]["state"] == "updating"
     assert page["other_figure"] is None
 
@@ -2064,3 +2066,69 @@ def test_a_legacy_day_without_daylight_metadata_cannot_ignore_a_changed_limit(
     assert [item["energy_mwh"] for item in shown["intervals"][9:11]] == [None, 50]
     assert shown["energy_mwh"] is None
     assert "outage_update_pending" in shown["quality_flags"]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("minutes", [15, 60])
+def test_station_out_at_night_keeps_the_forecast_and_tomorrows_mail(
+    morning: Morning, minutes: int
+) -> None:
+    morning.configure(SLOT - 3 * HOUR)
+    issue = _publish(morning, quarters=True)
+    before = _page(morning, resolution_minutes=str(minutes))["result"]
+    _record(issue, out(START + HOUR, START + 3 * HOUR, 1))
+    shown = _page(morning, resolution_minutes=str(minutes))["result"]
+    assert shown["intervals"] == before["intervals"]
+    assert shown["daylight"] == before["daylight"]
+    assert shown["energy_mwh"] == 100
+    morning.sent()
+    message = mail.outbox[0]
+    assert "100.00 MWh" in message.body
+    assert attached_sheet(message)["C7"].value == 100
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("minutes", [15, 60])
+def test_a_cancelled_loss_cannot_restore_an_unknown_night_hour(
+    morning: Morning, minutes: int
+) -> None:
+    issue = _publish(morning, quarters=True)
+    loss = _record(issue, out(START + HOUR, START + 2 * HOUR, 1))
+    revision = loss.revisions.get().pk
+    stored_again(issue, inputs={**issue.inputs, "incident_revision_ids": [revision]})
+    loss.cancelled_at = SLOT
+    loss.revision += 1
+    loss.save()
+    _revise(loss)
+    result = _page(morning, resolution_minutes=str(minutes))["result"]
+    count = 60 // minutes
+    assert [item["energy_mwh"] for item in result["intervals"][count : 2 * count]] == [None] * count
+    assert result["energy_mwh"] is None
+    assert result["daylight"]["energy_mwh"] == 100
+    assert result["daylight"]["complete"]
+
+    _record(
+        issue,
+        PartialOutage(START + 9 * HOUR, START + 10 * HOUR, frozenset(), None, grid_limit_mw=0),
+    )
+    capped = _page(morning, resolution_minutes=str(minutes))["result"]
+    assert capped["energy_mwh"] is None
+    assert capped["daylight"]["energy_mwh"] == 50
+    assert capped["daylight"]["complete"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_equipment_affects_a_dark_quarter_with_energy_in_a_partly_lit_hour(
+    morning: Morning,
+) -> None:
+    issue = _publish(morning, quarters=True)
+    assert issue.payloads
+    sunrise = START + 9 * HOUR + timedelta(minutes=20)
+    for payload in issue.payloads.values():
+        payload["daylight"]["windows"][0]["start"] = sunrise.isoformat()
+        payload["daylight"]["sunrise"] = sunrise.isoformat()
+    stored_again(issue)
+    _record(issue, out(START + 9 * HOUR, START + 9 * HOUR + timedelta(minutes=15), 1))
+    result = _page(morning, resolution_minutes="15")["result"]
+    assert [item["energy_mwh"] for item in result["intervals"][36:40]] == [None, 12.5, 12.5, 12.5]
+    assert result["daylight"]["energy_mwh"] is None

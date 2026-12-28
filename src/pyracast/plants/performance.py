@@ -34,7 +34,7 @@ from pyracast.plants.forecast_selection import (
     update_time,
     update_times,
 )
-from pyracast.plants.history import FailedReplacements, PendingCallsReader
+from pyracast.plants.history import FailedReplacements, PendingCallsReader, pending_for
 from pyracast.plants.incident_forecasts import load_counted_losses
 from pyracast.plants.intervals import (
     DEFAULT_FORECAST_INTERVAL_MINUTES,
@@ -49,6 +49,7 @@ from pyracast.plants.issue_choice import (
     scored_day_actuals,
 )
 from pyracast.plants.issued_forecasts import (
+    call_updates,
     comparison_issues_by_id,
     issue_options,
     record_start,
@@ -435,11 +436,7 @@ def production_comparison(
     plans = PlanDays(plant, now, official_plan_read)
 
     with stored_data("plant", plant.pk, first, "comparison"):
-        lazy_pending = (
-            (lambda: pending_calls(plant, now, target_dates=all_dates))
-            if pending_calls is not None and plant.forecast_updates_dirty_since is not None
-            else ()
-        )
+        lazy_pending = pending_for(plant, now, all_dates, pending_calls)
         found = issue_options(
             plant.pk,
             all_dates,
@@ -531,6 +528,15 @@ def production_comparison(
     failed = (
         failed_replacements(plant, now, estimates) if estimates and failed_replacements else set()
     )
+
+    live = [
+        issues[f.forecast_id]
+        for f in figures.values()
+        if f.updating and not f.calculated_afterwards and f.forecast_id is not None
+    ]
+    if live:
+        updates = call_updates(plant, live, lazy_pending())
+        failed.update(pk for pk, update in updates.items() if update.failed)
 
     def compared(day: date, resolution_minutes: int) -> ComparedDay:
         return _build_compared_day(
@@ -1019,7 +1025,7 @@ def _build_compared_day(
         forecast_slot_at=figure.forecast_slot_at if figure is not None else None,
         forecast_updated_at=None,
         forecast_update_state=("failed" if figure.forecast_id in failed else "updating")
-        if figure and figure.updating and figure.calculated_afterwards
+        if figure and figure.updating
         else None,
         forecast_calculated_afterwards=figure is not None and figure.calculated_afterwards,
         assumed_state=None,
