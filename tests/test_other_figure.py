@@ -983,7 +983,7 @@ def test_rounded_zero_sunlit_hour_remains_in_return_hour_choices() -> None:
     assert sheet["A7"].value == "Inverter station 1 (2)"
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_return_hour_states_defensive_branches_and_subhour_helpers(
     morning: Morning, monkeypatch: pytest.MonkeyPatch
 ) -> None:

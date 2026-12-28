@@ -40,6 +40,7 @@ from pyracast.metering.requirements import (
     admitted_requirement,
     fully_withdrawn_editions_for_feed,
     reopen_collection,
+    schedule_night,
     seed_collection,
 )
 from pyracast.plants.measurements import meter_days
@@ -168,6 +169,7 @@ def _open_feed(kind: str, eic: str, provider_id: int, now: datetime) -> MeterCol
     )
     if created:
         seed_collection(feed, now)
+        schedule_night(feed.pk, now)
     elif feed.status == CollectionState.STOPPED:
         reopen_collection(feed, now)
     return feed

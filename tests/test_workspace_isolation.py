@@ -28,6 +28,8 @@ from django.urls import get_resolver, reverse
 from django.urls.resolvers import RoutePattern
 from django.utils import timezone
 from django.utils.functional import cached_property
+from dramatiq import Message
+from dramatiq.brokers.stub import StubBroker
 from openpyxl import load_workbook
 from rest_framework import serializers
 from rest_framework.parsers import JSONParser
@@ -78,6 +80,8 @@ from pyracast.orchestration.delivery_health import (
     delivery_health,
     listed,
 )
+from pyracast.orchestration.dispatcher import dispatch_epias
+from pyracast.orchestration.kinds import register_actors
 from pyracast.orchestration.waiting_steps import CHECK_KEY, WaitingStep, waiting_steps
 from pyracast.plants.approval import decide_review
 from pyracast.plants.capacity import Values as CapacityValues
@@ -849,9 +853,16 @@ PENDING_HISTORIES = {
 
 
 def _directory_ticks(moment: datetime) -> None:
-    from tests.support.workspace_isolation import reconcile_directory_at
-
-    reconcile_directory_at(moment)
+    broker = StubBroker()
+    actors = register_actors(broker)
+    for _ in range(6):
+        if not dispatch_epias(actors, now=moment):
+            return
+        queue = broker.queues["epias"]
+        message = Message.decode(queue.get_nowait())
+        actors[message.actor_name](*message.args)
+        queue.task_done()
+    pytest.fail("Directory work did not drain")
 
 
 def _pending_confirmation(
@@ -903,7 +914,9 @@ def _pending_confirmation(
                     if step == "a":
                         admin, path, stale = client, url, initial["version"]
                         answers.append(_answer(response))
-        _directory_ticks(moment)
+        from tests.support.workspace_isolation import reconcile_directory_at
+
+        reconcile_directory_at(moment)
         if "a" in history[: index + 1]:
             answers.append(_answer(admin.get(path)))
     state = admin.get(path).json()

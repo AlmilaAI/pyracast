@@ -153,7 +153,6 @@ def _schedule_market(now: datetime, sweep_turn: int | None = None) -> None:
     failed = 0
     for schedule in (
         publish_market_rules,
-        reconcile_production,
         partial(reconcile_pending_meter_publications, now),
         partial(reconcile_completed_meter_jobs, now),
         partial(enqueue_due_epias_jobs, now=now, turn=sweep_turn),
@@ -163,6 +162,7 @@ def _schedule_market(now: datetime, sweep_turn: int | None = None) -> None:
         partial(expire_meter_jobs, now),
         partial(reconcile_market_directory, now),
         partial(watch_market_prices, now),
+        reconcile_production,
     ):
         try:
             schedule()
