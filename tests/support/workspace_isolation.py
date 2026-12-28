@@ -108,6 +108,7 @@ from pyracast.metering.directory_models import (
 )
 from pyracast.metering.jobs import pending_epias_ids
 from pyracast.metering.market_admission import OUTAGE_PAUSE, reserve
+from pyracast.metering.market_priority import METER, leading_unpaused
 from pyracast.metering.models import (
     EpiasCollectionJob,
     EpiasConnection,
@@ -3395,11 +3396,18 @@ def _run_queued(
             MarketAccount.objects.filter(
                 provider_pause_until=clock.now.astimezone(UTC) + OUTAGE_PAUSE
             ).update(provider_pause_until=None)
-            if message.actor_name == METER_ACQUISITION.actor and (
-                chosen := reserve(clock.now, extra_live_due=morning_opportunity_open)
-            ):
-                kind, work_id = chosen
-                actors[kind].send(work_id)
+            if message.actor_name == METER_ACQUISITION.actor:
+                finished_bg = MeterRequirement.objects.filter(
+                    pk=message.args[0], background=True
+                ).exists()
+                next_work = leading_unpaused(clock.now, extra_live_due=morning_opportunity_open)
+                if (
+                    next_work is not None
+                    and (finished_bg or next_work.kind != METER or next_work.priority < 5)
+                    and (chosen := reserve(clock.now, extra_live_due=morning_opportunity_open))
+                ):
+                    kind, work_id = chosen
+                    actors[kind].send(work_id)
             queue.task_done()
             work.append(message.actor_name)
             if queue.empty() and message.actor_name in (METERING.actor, METER_ACQUISITION.actor):
