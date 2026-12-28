@@ -22,7 +22,7 @@ from pyracast.forecast_method.contract import (
     TimeArray,
 )
 
-from .base_record import BaseRecord, InverterAcInService
+from .base_record import BaseRecord, InverterAcInService, PanelDcInService
 from .centre_base import CentreBase
 from .centre_light import DAY_HOURS, CentreWeather
 from .correction_file import SharedCorrection, packaged_correction
@@ -403,9 +403,10 @@ def apply_day(
     at_issue: DayAtIssue,
     plant: PlantFacts,
     inverter_ac: tuple[InverterAcInService, ...] = (),
+    panel_dc: tuple[PanelDcInService, ...] = (),
 ) -> DayForecast:
     inputs = MethodInput(plant, at_issue.slot, (past.day,), at_issue.runs, (), ())
-    record = BaseRecord(inputs, inverter_ac)
+    record = BaseRecord(inputs, inverter_ac, panel_dc=panel_dc)
     if record.site != past.site or not np.array_equal(record.world.starts, past.starts):
         raise ValueError("Expected the same site and target hours")
     asked = _AskedDay(

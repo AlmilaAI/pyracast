@@ -16,6 +16,13 @@ def report(morning: date, lines: Iterable[str]) -> Iterator[str]:
     differences: list[str] = []
     seen_diffs: set[tuple[str, str]] = set()
     day_text = morning.isoformat()
+
+    def note_difference(event: str, details: str, fields: dict[str, str]) -> None:
+        key = fields.get("plant", ""), fields.get("day", "")
+        if key not in seen_diffs:
+            seen_diffs.add(key)
+            differences.append(f"{event} {details}")
+
     for line in lines:
         if " past_" not in line:
             continue
@@ -23,21 +30,13 @@ def report(morning: date, lines: Iterable[str]) -> Iterator[str]:
         event, _, details = entry.partition(" ")
         fields = dict(part.split("=", 1) for part in details.split() if "=" in part)
         if event == "difference":
-            if fields.get("morning") not in (None, day_text):
-                continue
-            key = fields.get("plant", ""), fields.get("day", "")
-            if key not in seen_diffs:
-                seen_diffs.add(key)
-                differences.append(f"{event} {details}")
+            note_difference(event, details, fields)
             continue
         if fields.get("morning") != day_text:
             continue
         if event == "judge":
             if fields.get("comparison") not in (None, "equal"):
-                key = fields.get("plant", ""), fields.get("day", "")
-                if key not in seen_diffs:
-                    seen_diffs.add(key)
-                    differences.append(f"{event} {details}")
+                note_difference(event, details, fields)
         elif event == "issue" and fields.get("call", "morning") == "morning":
             state = fields.get("state", "unknown")
             seconds = float(fields.get("seconds", "0"))

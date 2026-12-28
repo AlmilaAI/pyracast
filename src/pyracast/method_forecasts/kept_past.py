@@ -331,7 +331,9 @@ class Candidate:
         )
         if not weather.runs:
             raise WithheldError("no_target_weather")
-        result = apply_day(past, weather, *prepared.plant_for(day))
+        result = apply_day(
+            past, weather, *prepared.plant_for(day), panel_dc=prepared.panel_dc_for(day)
+        )
         if result.status != "issued" or issue.stands_above_level(result):
             raise WithheldError("full_record_required")
         self.reason = "ready"
