@@ -1,8 +1,6 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from django.db.models import Case, OuterRef, QuerySet, Subquery, Value, When
-
 from pyracast.hosted_weather.contracts import feed_contract_sha256
 from pyracast.hosted_weather.models import (
     WeatherFeed,
@@ -12,6 +10,7 @@ from pyracast.hosted_weather.models import (
 )
 from pyracast.hosted_weather.plan import forward_boundary
 from pyracast.hosted_weather.points import coordinate_decimal
+from pyracast.hosted_weather.selection import current_point_feeds as current_point_feeds
 from pyracast.openmeteo.access import Mode
 from pyracast.plants.models import Plant
 from pyracast.regions.models import Region
@@ -28,23 +27,6 @@ from .weather_history_state import PointFields as PointFields
 from .weather_history_state import active_feeds as active_feeds
 from .weather_history_state import point_fields as point_fields
 lazy from .weather_extension_discovery import admit_plant
-
-
-def current_point_feeds() -> QuerySet[WeatherFeed]:
-    newest = (
-        WeatherFeed.objects.filter(
-            latitude=OuterRef("latitude"), longitude=OuterRef("longitude"), mode=Mode.PAID
-        )
-        .alias(
-            priority=Case(
-                When(contract_sha256=feed_contract_sha256(Mode.PAID), then=Value(0)),
-                default=Value(1),
-            )
-        )
-        .order_by("priority", "-pk")
-        .values("pk")[:1]
-    )
-    return WeatherFeed.objects.filter(mode=Mode.PAID, pk=Subquery(newest))
 
 
 def qualifying_feed_site(plant: Plant, now: datetime) -> bool:

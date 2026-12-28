@@ -11,23 +11,27 @@ import httpx
 import numpy as np
 import pytest
 from django.conf import LazySettings
-from django.db import close_old_connections, connections
+from django.db import close_old_connections, connections, transaction
 from django.utils import timezone
 from pytest_django import DjangoAssertNumQueries
 
 from pyracast.accounts.models import Tenant
 from pyracast.hosted_weather.contracts import CONTRACT_VERSION, contract_sha256
 from pyracast.hosted_weather.models import (
+    AttemptStatus,
     HostedRun,
     HostedRunAvailability,
     HostedRunEvidence,
+    WeatherFeed,
     WeatherFeedStatus,
     WeatherHistoryStop,
     WeatherPointSpend,
     WeatherReceipt,
+    WeatherService,
 )
 from pyracast.hosted_weather.points import coordinate_decimal
 from pyracast.method_forecasts import weather_history_delivery
+from pyracast.method_forecasts.weather_feeds import ensure_weather_feed
 from pyracast.notifications.jobs import process_notification
 from pyracast.notifications.models import NotificationDelivery
 from pyracast.notifications.scheduler import enqueue_due
@@ -74,6 +78,7 @@ from tests.support.weather_centres import (
     opened,
 )
 from tests.support.weather_loads import weather_feed
+from tests.support.weathernext import WeatherNextService, note_of, serve
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -1855,4 +1860,136 @@ def test_history_stop_during_paid_429_cancels_the_free_fallback(
     host = "single-runs" if clouds else "ensemble"
     assert requests == [f"customer-{host}-api.open-meteo.com"]
     assert WeatherReceipt.objects.get().service.mode == Mode.PAID
+    assert not CentreRun.objects.exists()
+
+
+def _stop_on_another_connection(lease: weather_history_delivery.DeliveryLease) -> None:
+    def stop() -> None:
+        try:
+            with connections["default"].cursor() as cursor:
+                cursor.execute("SET lock_timeout = '3s'")
+            weather_history_delivery._stop(
+                lease, timezone.now, WeatherHistoryStop.PROVIDER_UNAVAILABLE
+            )
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(stop).result(timeout=5)
+    assert WeatherFeed.objects.get(pk=lease.feed.pk).status == WeatherFeedStatus.STOPPED
+
+
+def test_stopped_successor_outranks_active_history_for_dispatch_archive_and_reserve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 12, 24, 4, 10, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    WeatherService.objects.filter(mode=Mode.PAID).update(in_use=False)
+    old = weather_feed(live_plant(39.05, 35.05))
+    WeatherFeed.objects.filter(pk=old.pk).update(contract_sha256="c" * 64)
+    with transaction.atomic():
+        feed = ensure_weather_feed(39.05, 35.05, "Europe/Istanbul", now)
+    assert collection.next_run(now, past_only=True) is not None
+    lease = weather_history_delivery._claim_after_expiry(feed.pk, timezone.now)
+    assert lease is not None
+    _stop_on_another_connection(lease)
+    assert WeatherFeed.objects.get(pk=old.pk).status == WeatherFeedStatus.ACTIVE
+    assert collection.next_run(now, past_only=True) is None
+    run = weathernext_runs(DAY)[0]
+    reader = MagicMock(side_effect=OpenMeteoError(NOT_READY, retryable=True))
+    monkeypatch.setattr(collection, "read_apart", reader)
+    service = serve(monkeypatch, WeatherNextService([note_of(run)]))
+    deliver(cloud_run(DAY - 5 * ONE_DAY))
+    reader.assert_not_called()
+    monkeypatch.setattr(collection, "_wanted", lambda *args, **kwargs: iter([run]))
+    actor = MagicMock()
+    assert collection.dispatch_centre_run(actor, now=now) == 1
+    actor.send.assert_called_once_with(run.job)
+    deliver(run)
+    reader.assert_called_once()
+    assert reader.call_args.args[:2] == (run, Road.GOOGLE)
+    assert not service.requests
+    assert not WeatherReceipt.objects.exists()
+
+
+@pytest.mark.parametrize(("stop_after", "mixed"), [(1, False), (1, True), (2, False)])
+def test_stop_during_successful_exchange_cancels_the_next_and_retries_only_eligible_points(
+    stop_after: int,
+    mixed: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = datetime(2026, 12, 24, 4, 10, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    WeatherService.objects.filter(mode=Mode.PAID).update(in_use=False)
+    run = weathernext_runs(DAY)[0]
+    feed = weather_feed(live_plant(39.05, 35.05))
+    lease = weather_history_delivery._claim_after_expiry(feed.pk, timezone.now)
+    assert lease is not None
+    if mixed:
+        live_point_feed(41.27, 32.68, "Europe/Istanbul", now)
+    monkeypatch.setattr(
+        collection, "read_apart", MagicMock(side_effect=OpenMeteoError(NOT_READY, retryable=True))
+    )
+    service = serve(monkeypatch, WeatherNextService([note_of(run)]))
+
+    def stop_before_response() -> None:
+        assert not connections["default"].in_atomic_block
+        if len(service.requests) == stop_after:
+            _stop_on_another_connection(lease)
+
+    service.before_answer = stop_before_response
+    deliver(run)
+    assert len(service.requests) == stop_after
+    assert service.requests[0].url.path.endswith("/meta.json")
+    assert WeatherReceipt.objects.count() == stop_after
+    assert WeatherReceipt.objects.filter(possible_transmission=True).count() == stop_after
+    if stop_after == 2:
+        ensemble_receipt = WeatherReceipt.objects.get(exchange_kind="ensemble")
+        assert ensemble_receipt.reported_weight == 1
+        assert not ensemble_receipt.charge_refunded
+    assert not CentreRun.objects.exists()
+    now += 10 * MINUTE
+    deliver(run)
+    if mixed:
+        assert len(service.requests) == 4
+        ensemble = service.requests[2].url
+        assert ensemble.path == "/v1/ensemble"
+        assert ensemble.params["latitude"] == "41.27"
+        assert ensemble.params["longitude"] == "32.68"
+        assert CentreRun.objects.get().layout["points"] == [[41.27, 32.68]]
+    else:
+        assert len(service.requests) == stop_after
+        assert WeatherReceipt.objects.count() == stop_after
+
+
+@pytest.mark.parametrize("run", [cloud_run(DAY - 5 * ONE_DAY), weathernext_runs(DAY)[0]])
+def test_stop_before_arming_refunds_unsent_centre_request(
+    run: Run, monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    now = datetime(2026, 12, 24, 4, 10, tzinfo=UTC)
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    settings.PYRACAST_OPENMETEO_API_KEY = "test-fallback"
+    feed = weather_feed(live_plant(39.05, 35.05))
+    lease = weather_history_delivery._claim_after_expiry(feed.pk, timezone.now)
+    assert lease is not None
+    monkeypatch.setattr(
+        collection, "read_apart", MagicMock(side_effect=OpenMeteoError(NOT_READY, retryable=True))
+    )
+    transport = MagicMock(return_value=httpx.Response(429))
+    monkeypatch.setattr(
+        paid_clouds if run.source == Source.CLOUD_LAYERS else weathernext,
+        "open_client",
+        lambda _, **hooks: open_client(
+            httpx.MockTransport(transport),
+            before_send=lambda: _stop_on_another_connection(lease),
+            **hooks,
+        ),
+    )
+    deliver(run)
+    transport.assert_not_called()
+    receipt = WeatherReceipt.objects.get()
+    assert receipt.status == AttemptStatus.CANCELLED_UNSENT
+    assert not receipt.possible_transmission
+    assert receipt.charge_refunded
+    assert receipt.billed_weight == 0
     assert not CentreRun.objects.exists()

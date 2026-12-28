@@ -6,8 +6,9 @@ Met Office, WeatherNext, plus live open-store IFS/AIFS (18/00 UTC) and GFS (18 U
 
 - Live public runs serve approved external plants with a computable target, even during a
   delivery pause or history stop. A shared point needs only one eligible plant.
-  Only non-stopped paid feeds authorize history. The hosted WeatherNext reserve, including
-  its free route, requires both permissions at the missing point.
+  Only the governing paid feed at each point can authorize history. A stop overrides older feeds.
+  Each hosted fallback checks authority before reservation and send. WeatherNext also requires
+  live demand, including on the free route.
 - ICON often reaches its public store before the hosted service.
 - Clouds and WeatherNext add immutable parts for newly approved points. The forecast selects
   the newest eligible run covering its point and pins the lowest-numbered usable part for replay.

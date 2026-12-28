@@ -6,7 +6,7 @@ No forecast waits for it: a failure leaves a line in the log and the run is aske
 import json
 import logging
 from abc import abstractmethod
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
@@ -39,7 +39,12 @@ from pyracast.hosted_weather.models import (
 from pyracast.hosted_weather.plan import HistoryItem
 from pyracast.hosted_weather.points import coordinate_decimal_sql
 from pyracast.hosted_weather.roads import ROAD_CLOSED, ask_open_road, roads_in_use
-from pyracast.hosted_weather.selection import complete_store_response, held_named_runs
+from pyracast.hosted_weather.selection import (
+    at_points,
+    complete_store_response,
+    current_point_feeds,
+    held_named_runs,
+)
 from pyracast.hosted_weather.store import SeriesMismatch, publish_availability, store_named_run
 from pyracast.openmeteo.access import OPEN_FILES, Access, Mode, configured_access
 from pyracast.openmeteo.access import Road as OpenMeteoRoad
@@ -203,12 +208,18 @@ def _demand_statement(now: datetime) -> tuple[sql.Composed, tuple[Any, ...]]:
         .distinct()
     )
     live_sql, params = candidates.query.sql_with_params()
+    history_sql, history_params = (
+        current_point_feeds()
+        .exclude(status=WeatherFeedStatus.STOPPED)
+        .order_by()
+        .values_list("latitude", "longitude")
+        .query.sql_with_params()
+    )
     query = sql.SQL(
         "SELECT true, lat, lon FROM ({}) AS live "
-        "UNION ALL SELECT DISTINCT false, latitude, longitude FROM hosted_weather_weatherfeed "
-        "WHERE mode = {} AND status <> {}"
-    ).format(sql.SQL(live_sql), sql.Literal(Mode.PAID), sql.Literal(WeatherFeedStatus.STOPPED))
-    return query, params
+        "UNION ALL SELECT false, latitude, longitude FROM ({}) AS history"
+    ).format(sql.SQL(live_sql), sql.SQL(history_sql))
+    return query, (*params, *history_params)
 
 
 # Compile the layout predicates once. Bind the clock anew and read both sets on every call.
@@ -237,10 +248,31 @@ def _points(now: datetime, *, dispatch: bool = False) -> _Demand:
     return demand
 
 
+def _lock_authority(points: Points, *, live: bool) -> bool:
+    # Lock feeds before the service and receipt, then read demand again after any wait.
+    feeds = (
+        current_point_feeds()
+        .filter(at_points([Point(*p) for p in points]))
+        .exclude(status=WeatherFeedStatus.STOPPED)
+        .order_by("latitude", "longitude")
+        .select_for_update()
+        .values_list("pk", flat=True)
+    )
+    if len(feeds) != len(points):
+        return False
+    demand = _points(timezone.now())
+    return demand.history.issuperset(points) and (not live or demand.live.issuperset(points))
+
+
 class PaidMeter(Protocol):
     @abstractmethod
     def __call__(
-        self, access: Access, *, purpose: str = "centre_run", points: Points | None = None
+        self,
+        access: Access,
+        *,
+        lock_authority: Callable[[], bool],
+        purpose: str = "centre_run",
+        points: Points | None = None,
     ) -> ExchangeMeter:
         """Meter paid requests, retaining the purpose and any points for recovery."""
 
@@ -1578,7 +1610,12 @@ def _buy_clouds(
             run,
             authorized,
             by_road,
-            paid_meter(by_road, purpose=_cloud_purpose(purpose, by_road.road), points=authorized),
+            paid_meter(
+                by_road,
+                purpose=_cloud_purpose(purpose, by_road.road),
+                points=authorized,
+                lock_authority=partial(_lock_authority, authorized, live=False),
+            ),
             timezone.now,
         )
         rows, _ = _point_rows(run, authorized, Road.PAID, answer)
@@ -1596,6 +1633,8 @@ def _buy_clouds(
             exclude=OPEN_FILES,
         )
     except OpenMeteoError as error:
+        if error.code == "centre_demand_changed":
+            return []
         _record_road_error(attempt, run, Road.PAID, error, timezone.now())
         if error.code in _RETRYABLE_CLOUD_OUTCOMES:
             return []
@@ -1721,6 +1760,8 @@ def _try_reserve(
         if run == bid_run(run.day):
             rows.append(_gap(run, Gap.MISSING, authorized))
     except OpenMeteoError as error:
+        if error.code == "centre_demand_changed":
+            return (eligible if _reserve_points(authorized, timezone.now()) else public), None
         _record_road_error(attempt, run, Road.PAID, error, timezone.now())
     if _all_points_covered(authorized, rows):
         return public, None
@@ -1749,7 +1790,13 @@ def _from_the_paid_service(run: Run, points: Points, paid_meter: PaidMeter) -> l
         ):
             return None
         return read_weathernext(
-            run, points, by_road, paid_meter(by_road, purpose=purpose), timezone.now
+            run,
+            points,
+            by_road,
+            paid_meter(
+                by_road, purpose=purpose, lock_authority=partial(_lock_authority, points, live=True)
+            ),
+            timezone.now,
         )
 
     access = configured_access()

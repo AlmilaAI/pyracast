@@ -5,7 +5,7 @@ from datetime import date, datetime
 from functools import lru_cache, reduce
 from operator import and_, or_
 
-from django.db.models import BooleanField, Max, Q, QuerySet
+from django.db.models import BooleanField, Case, Max, OuterRef, Q, QuerySet, Subquery, Value, When
 from django.db.models.expressions import RawSQL
 
 from pyracast.forecast_method.contract import Member, Site
@@ -19,12 +19,35 @@ from pyracast.openmeteo.access import Mode
 from pyracast.openmeteo.series import HOUR, REQUIRED_VARIABLES, Model, ModelSeries, Point
 
 from .completeness import LEADING_GAP, can_complete
-from .contracts import CONTRACT_VERSION, STORED_COLUMNS, VALUE_ARRAYS, contract_sha256
-from .models import HostedRun, HostedRunRecheck, WeatherPurchaseAttempt
+from .contracts import (
+    CONTRACT_VERSION,
+    STORED_COLUMNS,
+    VALUE_ARRAYS,
+    contract_sha256,
+    feed_contract_sha256,
+)
+from .models import HostedRun, HostedRunRecheck, WeatherFeed, WeatherPurchaseAttempt
 from .plan import KINDS, HistoryItem
 from .points import coordinate_decimal
 
 type ItemKey = tuple[str, str, datetime]
+
+
+def current_point_feeds() -> QuerySet[WeatherFeed]:
+    newest = (
+        WeatherFeed.objects.filter(
+            latitude=OuterRef("latitude"), longitude=OuterRef("longitude"), mode=Mode.PAID
+        )
+        .alias(
+            priority=Case(
+                When(contract_sha256=feed_contract_sha256(Mode.PAID), then=Value(0)),
+                default=Value(1),
+            )
+        )
+        .order_by("priority", "-pk")
+        .values("pk")[:1]
+    )
+    return WeatherFeed.objects.filter(mode=Mode.PAID, pk=Subquery(newest))
 
 
 def active_contracts(mode: Mode, prefix: str = "evidence__") -> Q:
@@ -434,6 +457,17 @@ def strict_coverage_gain(candidate: HostedRun, incumbent: HostedRun) -> bool:
     )
 
 
+def at_points(points: Collection[Point]) -> RawSQL:
+    # Keep both coordinates paired without planning an OR branch for every plant.
+    pairs = [(coordinate_decimal(p.latitude), coordinate_decimal(p.longitude)) for p in points]
+    latitudes, longitudes = zip(*pairs, strict=True)
+    return RawSQL(
+        "(latitude, longitude) IN (SELECT * FROM unnest(%s::numeric[], %s::numeric[]))",
+        (list(latitudes), list(longitudes)),
+        output_field=BooleanField(),
+    )
+
+
 def held_named_runs(
     runs: Collection[tuple[Model, datetime]],
     points: Collection[Point],
@@ -447,17 +481,9 @@ def held_named_runs(
     if not wanted or not points:
         return {}
     run_filter = reduce(or_, (Q(model=model.value, first_hour=hour) for model, hour in wanted))
-    # Keep both coordinates paired without planning an OR branch for every plant.
-    pairs = [(coordinate_decimal(p.latitude), coordinate_decimal(p.longitude)) for p in points]
-    latitudes, longitudes = zip(*pairs, strict=True)
-    point_filter = RawSQL(
-        "(latitude, longitude) IN (SELECT * FROM unnest(%s::numeric[], %s::numeric[]))",
-        (list(latitudes), list(longitudes)),
-        output_field=BooleanField(),
-    )
     rows = (
         _eligible_runs(mode, now, published=published)
-        .filter(run_filter, point_filter, kind="single_run")
+        .filter(run_filter, at_points(points), kind="single_run")
         .select_related("evidence")
         .only(
             "id",
