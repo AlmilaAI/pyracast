@@ -1696,6 +1696,30 @@ def test_interrupted_judgement_blocks_its_plant_while_another_reuses_and_judges(
     assert health_count("past_difference", now + DAY) == 0
 
 
+def test_replacing_a_judgement_quarantines_its_plant_and_ignores_the_old_difference(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE)
+    kept_past.approve(kept_past.begin_judge(plant.pk))
+    abandoned = kept_past.begin_judge(plant.pk)
+    replacement = kept_past.begin_judge(plant.pk)
+
+    assert health_count("past_difference", REFERENCE) == 1
+    assert not kept_past.approved(plant.pk)
+
+    next_day = REFERENCE + DAY
+    monkeypatch.setattr(timezone, "now", lambda: next_day)
+    kept_past.approve(replacement)
+    assert kept_past.approved(plant.pk)
+    assert health_count("past_difference", next_day) == 0
+
+    full = DayForecast(TOMORROW, "issued", (), (), DayDiagnostics({}, {}, 0.0, 0, 0), None)
+    different = replace(full, diagnostics=replace(full.diagnostics, blend_mwh=-0.0))
+    assert kept_past.compare(abandoned, full, different) == "day.diagnostics.blend_mwh"
+    assert kept_past.approved(plant.pk)
+    assert health_count("past_difference", next_day) == 0
+
+
 def test_failed_judgement_write_and_matching_variant_publish_pinned_outage_in_full(
     plant: Plant, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
