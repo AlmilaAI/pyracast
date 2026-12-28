@@ -997,6 +997,14 @@ def test_a_reopened_stop_is_asked_about_until_a_person_speaks(site: Site, answer
     site.clock(site.at(TUESDAY, 9))
     assert site.question(row) == "reopened"
 
+    sites = f"/api/tenants/{site.system.tenant.pk}/sites/"
+    client = site.client()
+    assert client.get(sites).json()["results"][0]["open_question"] == {
+        "kind": "reopened",
+        "id": row.pk,
+        "effect": "plant_stopped",
+    }
+
     if answer == "edit":
         site.edit(row, ends_at=site.at(TUESDAY, 15))
     else:
@@ -1010,6 +1018,7 @@ def test_a_reopened_stop_is_asked_about_until_a_person_speaks(site: Site, answer
             question="reopened",
             previous_answer_id=OpenLossAnswer.objects.get().pk,
         )
+    assert client.get(sites).json()["results"][0]["open_question"] is None
     assert site.question(row) is None
 
 

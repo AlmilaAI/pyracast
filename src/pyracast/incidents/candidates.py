@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import QuerySet
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -20,10 +20,10 @@ from pyracast.incidents.models import (
     PlantIncident,
 )
 from pyracast.incidents.operations import create_incident, lock_incident_plant
-from pyracast.incidents.stop_decisions import stop_refused
+from pyracast.incidents.stop_decisions import question_cutoff, stop_refused, visible_candidates
 from pyracast.plants.forecast_update_wakes import request_forward_forecast_update
 from pyracast.plants.models import Plant
-from pyracast.plants.stop_checks import on_seen_evidence, request_stop_judgement
+from pyracast.plants.stop_checks import request_stop_judgement
 
 type Interval = tuple[datetime, datetime]
 
@@ -42,9 +42,7 @@ def _current_support(row: OutageCandidate) -> tuple[Interval, ...]:
 
 
 def available_candidates(plant: Plant) -> QuerySet[OutageCandidate]:
-    return OutageCandidate.objects.filter(plant=plant, retired_at__isnull=True).filter(
-        ~Q(kind=OutageCandidateKind.FULL_STOP) | on_seen_evidence("observed_through")
-    )
+    return visible_candidates(timezone.now()).filter(plant=plant)
 
 
 @dataclass(frozen=True)
@@ -149,12 +147,16 @@ def take_back_refusal(
     )
     if row.revision != expected_revision or row.review_status != OutageReviewStatus.REJECTED:
         raise StaleCandidateError(row)
+    now = timezone.now()
+    if row.observed_through <= question_cutoff(now):
+        row.retired_at = now
     row.review_status = OutageReviewStatus.PENDING
     row.decision_reason = ""
     row.reviewed_at = row.reviewed_by = None
     row.revision += 1
     row.save(
         update_fields=(
+            "retired_at",
             "decision_reason",
             "review_status",
             "reviewed_at",
@@ -162,7 +164,6 @@ def take_back_refusal(
             "revision",
         )
     )
-    now = timezone.now()
     request_stop_judgement(plant.pk, row.starts_at, now)
     _learn_again(plant.pk, now)
     return row

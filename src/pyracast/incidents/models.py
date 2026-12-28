@@ -300,7 +300,7 @@ class OutageCandidate(models.Model):
         settings.AUTH_USER_MODEL, null=True, on_delete=models.PROTECT, related_name="+"
     )
     incident = models.ForeignKey(PlantIncident, null=True, on_delete=models.PROTECT)
-    # Retired once the detector no longer stands behind it.
+    # A held question can be retired while its evidence remains valid.
     retired_at = models.DateTimeField(null=True)
 
     class Meta:
@@ -400,7 +400,7 @@ class StopVerdict(models.TextChoices):
     OPEN_QUESTION = "open_question", "Another card asks already"
     PRICE = "price", "The market price was zero"
     SHARED_METER = "shared_meter", "A battery or another source feeds the meter"
-    OLDER = "older", "Older and smaller than those asked"
+    OLDER = "older", "Outside the question period"
     LIGHT_MISSING = "light_missing", "Not proven: too few satellites"
     LIGHT_DISPUTED = "light_disputed", "Not proven: the satellites disagree"
     CLOCK_DOUBTED = "clock_doubted", "Not proven: the readings are shifted"

@@ -18181,19 +18181,24 @@
                         "nullable": true,
                         "readOnly": true
                     },
-                    "has_open_question": {
-                        "type": "boolean",
+                    "open_question": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/SiteQuestionOutput"
+                            }
+                        ],
+                        "nullable": true,
                         "readOnly": true
                     }
                 },
                 "required": [
                     "attention",
                     "edit_blocked_reason",
-                    "has_open_question",
                     "id",
                     "latitude",
                     "longitude",
                     "name",
+                    "open_question",
                     "plant",
                     "reminder",
                     "review_reason",
@@ -18340,6 +18345,40 @@
                     "production_start",
                     "site_equipment"
                 ]
+            },
+            "SiteQuestionOutput": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "$ref": "#/components/schemas/SiteQuestionOutputKindEnum"
+                    },
+                    "id": {
+                        "type": "integer"
+                    },
+                    "effect": {
+                        "nullable": true,
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/OutageEffectEnum"
+                            },
+                            {
+                                "$ref": "#/components/schemas/NullEnum"
+                            }
+                        ]
+                    }
+                },
+                "required": ["effect", "id", "kind"]
+            },
+            "SiteQuestionOutputKindEnum": {
+                "enum": [
+                    "candidate",
+                    "still_so",
+                    "ran_over",
+                    "reopened",
+                    "meter_contradiction"
+                ],
+                "type": "string",
+                "description": "* `candidate` - candidate\n* `still_so` - still_so\n* `ran_over` - ran_over\n* `reopened` - reopened\n* `meter_contradiction` - meter_contradiction"
             },
             "SiteRegistrationInput": {
                 "type": "object",

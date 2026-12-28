@@ -321,9 +321,13 @@ def test_forgotten_return_asked_on_api_list_and_mail_without_auto_closing(
         "recorded_stations_out_count": 4,
     }
 
-    # Plant list marks has_open_question for administrator.
+    # Plant list marks open_question for administrator.
     sites = client.get(_sites_url(system)).json()["results"]
-    assert sites[0]["has_open_question"] is True
+    assert sites[0]["open_question"] == {
+        "kind": "meter_contradiction",
+        "id": row["id"],
+        "effect": "stations_out",
+    }
 
     # Mail prompt carries exact design wording in Turkish and clear English.
     prompts = open_loss_prompts_known_at(plant.pk, _at(TODAY, 9), ISTANBUL)
@@ -399,7 +403,7 @@ def test_contradiction_overrides_seven_day_rest_and_none_suppresses_same_state(
     )
     monkeypatch.setattr(timezone, "now", lambda: _at(TODAY, 8))
     assert open_loss_states_for_incidents(plant, [outage], _at(TODAY, 8))[outage.pk].kind is None
-    assert client.get(_sites_url(system)).json()["results"][0]["has_open_question"] is False
+    assert client.get(_sites_url(system)).json()["results"][0]["open_question"] is None
 
     # Yesterday's readings contradict -> overrides the 7-day rest immediately.
     _write_hours(
@@ -414,7 +418,10 @@ def test_contradiction_overrides_seven_day_rest_and_none_suppresses_same_state(
     check_open_stops(_at(TODAY, 9))
     state = open_loss_states_for_incidents(plant, [outage], _at(TODAY, 9))[outage.pk]
     assert state.kind == OpenLossQuestionKind.METER_CONTRADICTION
-    assert client.get(_sites_url(system)).json()["results"][0]["has_open_question"] is True
+    assert (
+        client.get(_sites_url(system)).json()["results"][0]["open_question"]["kind"]
+        == "meter_contradiction"
+    )
 
     # Admin clicks "Hiçbiri" (POST .../still-open/ with question=meter_contradiction).
     resp = client.post(
@@ -434,7 +441,7 @@ def test_contradiction_overrides_seven_day_rest_and_none_suppresses_same_state(
     row = PartialLossContradiction.objects.get(incident=outage)
     assert row.resolution == ContradictionResolution.DISMISSED
     assert row.resolved_by_id == system.member.pk
-    assert client.get(_sites_url(system)).json()["results"][0]["has_open_question"] is False
+    assert client.get(_sites_url(system)).json()["results"][0]["open_question"] is None
 
     # New higher readings the next day do NOT re-ask for the same state.
     _write_hours(
@@ -542,7 +549,7 @@ def test_hepsi_and_istasyon_sec_answers_update_records_and_resolve_contradiction
     resolved = PartialLossContradiction.objects.get(incident=outage_all)
     assert resolved.resolution == ContradictionResolution.STATE_CHANGED
     assert resolved.resolved_by_id == system.member.pk
-    assert client.get(_sites_url(system)).json()["results"][0]["has_open_question"] is False
+    assert client.get(_sites_url(system)).json()["results"][0]["open_question"] is None
 
     # (2) "İstasyon seç": returns subset [1, 2], leaves [3, 4] open and resolves old contradiction.
     system2, plant2, client2 = _make_site(monkeypatch, label="part")
@@ -720,7 +727,7 @@ def test_role_and_tenant_boundaries_and_viewer_proposal_approval(
     viewer_outages = viewer_client.get(_outages_url(system, plant), {"scope": "open_loss"})
     assert viewer_outages.status_code == 200
     assert viewer_outages.json()["results"][0]["open_loss_question"] == "meter_contradiction"
-    assert viewer_client.get(_sites_url(system)).json()["results"][0]["has_open_question"] is False
+    assert viewer_client.get(_sites_url(system)).json()["results"][0]["open_question"] is None
     assert (
         viewer_client.post(
             f"{_outages_url(system, plant)}{outage.pk}/still-open/",
@@ -764,7 +771,7 @@ def test_role_and_tenant_boundaries_and_viewer_proposal_approval(
         PartialLossContradiction.objects.get(incident=outage).resolution
         == ContradictionResolution.STATE_CHANGED
     )
-    assert admin_client.get(_sites_url(system)).json()["results"][0]["has_open_question"] is False
+    assert admin_client.get(_sites_url(system)).json()["results"][0]["open_question"] is None
 
 
 def test_query_count_stays_bounded_as_plants_grow(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -847,17 +854,23 @@ def test_query_count_stays_bounded_as_plants_grow(monkeypatch: pytest.MonkeyPatc
     with CaptureQueriesContext(connection) as small_sites:
         resp_small = client.get(_sites_url(system))
     assert resp_small.status_code == 200
-    assert all(row["has_open_question"] is True for row in resp_small.json()["results"])
+    assert all(
+        row["open_question"]["kind"] == "meter_contradiction"
+        for row in resp_small.json()["results"]
+    )
 
-    # Grow to 12 plants (6x) and verify sites list query count does NOT scale with plant count.
-    for idx in range(2, 12):
+    # Grow to 20 plants (10x) and verify sites list query count does NOT scale with plant count.
+    for idx in range(2, 20):
         add_plant_with_contradiction(idx)
 
     with CaptureQueriesContext(connection) as large_sites:
         resp_large = client.get(_sites_url(system))
     assert resp_large.status_code == 200
-    assert len(resp_large.json()["results"]) == 12
-    assert all(row["has_open_question"] is True for row in resp_large.json()["results"])
+    assert len(resp_large.json()["results"]) == 20
+    assert all(
+        row["open_question"]["kind"] == "meter_contradiction"
+        for row in resp_large.json()["results"]
+    )
     assert len(large_sites) <= len(small_sites) + 2
 
     # Also verify outages list query count stays bounded with multiple open losses on one plant.

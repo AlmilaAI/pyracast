@@ -27,7 +27,12 @@ pytestmark = pytest.mark.django_db(transaction=True)
 
 DAY = timedelta(days=1)
 HOUR = timedelta(hours=1)
-START = NOW - 120 * DAY
+START = NOW - 2 * DAY
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(timezone, "now", lambda: NOW)
 
 
 def create(system: System) -> Plant:

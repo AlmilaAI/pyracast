@@ -20,10 +20,8 @@ from pyracast.accounts.authorization import (
 from pyracast.api.schema import LOCATION_REFUSAL
 from pyracast.api.serializers import LocationInput, RegionInput
 from pyracast.background.failures import limited_read
-from pyracast.incidents.open_losses import (
-    plants_with_open_question,
-    plants_with_pending_candidate,
-)
+from pyracast.incidents.models import OutageEffect
+from pyracast.incidents.open_losses import OpenLossQuestionKind, SiteQuestion, site_questions
 from pyracast.metering.plant_codes import plant_code_state, propose_code, workspace_code_state
 from pyracast.method_forecasts.production_record import READ_LIMIT
 from pyracast.method_forecasts.readiness import (
@@ -104,6 +102,12 @@ class SitePreviewInput(SiteRegistrationInput):
     pass
 
 
+class SiteQuestionOutput(serializers.Serializer[SiteQuestion]):
+    kind = serializers.ChoiceField(choices=["candidate", *OpenLossQuestionKind.values])
+    id = serializers.IntegerField()
+    effect = serializers.ChoiceField(choices=OutageEffect.choices, allow_null=True)
+
+
 class SiteOutput(serializers.Serializer[Site]):
     id = serializers.IntegerField(source="region.id", read_only=True)
     name = serializers.CharField(source="region.name", read_only=True)
@@ -134,19 +138,24 @@ class SiteOutput(serializers.Serializer[Site]):
         help_text="Why the plant's technical details cannot change now; none when they can.",
     )
     reminder = serializers.SerializerMethodField()
-    has_open_question = serializers.SerializerMethodField()
+    open_question = serializers.SerializerMethodField()
 
     @extend_schema_field(ReminderSummaryOutput(allow_null=True))
     def get_reminder(self, site: Site) -> dict[str, Any] | None:
         summary = self.context.get("reminders", {}).get(site.region.pk)
         return None if summary is None else dict(ReminderSummaryOutput(summary).data)
 
-    @extend_schema_field(serializers.BooleanField())
-    def get_has_open_question(self, site: Site) -> bool:
-        return site.plant is not None and site.plant.pk in self.context.get("open_questions", ())
+    @extend_schema_field(SiteQuestionOutput(allow_null=True))
+    def get_open_question(self, site: Site) -> dict[str, Any] | None:
+        if site.plant is None:
+            return None
+        question = self.context.get("open_questions", {}).get(site.plant.pk)
+        return None if question is None else dict(SiteQuestionOutput(question).data)
 
 
-type SitesWithReasons = tuple[list[Site], dict[int, tuple[ForecastReason, ...]], frozenset[int]]
+type SitesWithReasons = tuple[
+    list[Site], dict[int, tuple[ForecastReason, ...]], dict[int, SiteQuestion]
+]
 
 
 def _with_forecast_reasons(
@@ -159,10 +168,7 @@ def _with_forecast_reasons(
     return (
         records,
         plants_notices(loaded, now=now),
-        # A member can propose a found outage but cannot answer a question about a recorded one.
-        plants_with_open_question(loaded, now)
-        if administrator
-        else plants_with_pending_candidate(loaded),
+        site_questions(loaded, now, administrator=administrator),
     )
 
 
@@ -174,7 +180,7 @@ def _without_readings(regions: Sequence[Region]) -> SitesWithReasons:
             readings_unavailable=Value(True)
         ),
     )
-    return records, {s.plant.pk: () for s in records if s.plant}, frozenset()
+    return records, {s.plant.pk: () for s in records if s.plant}, {}
 
 
 class SitesView(GenericAPIView[Region]):

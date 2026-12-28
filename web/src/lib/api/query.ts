@@ -99,6 +99,7 @@ export type Loaded<T> = {
     // A refused read keeps the answer it last stored, so its figures can outlive the refusal.
     invalidFields: string[];
     loading: boolean;
+    fetching: boolean;
     // True while a post-invalidation refetch is in flight over cached data.
     refreshing: boolean;
     // True once a read of the current request has answered since this view mounted.
@@ -280,6 +281,10 @@ function useLoaded<T>(
         ...shownAnswer<T>(query),
         invalidFields: invalidFields(query.error),
         loading: query.isPending,
+        // Only readers of this flag need to subscribe to the start of every poll.
+        get fetching() {
+            return query.isFetching;
+        },
         refreshing: invalidated && query.isFetching,
         answered: query.isFetchedAfterMount,
         updatedAt: query.dataUpdatedAt,

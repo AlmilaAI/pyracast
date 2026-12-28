@@ -10,7 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useAnnounce } from "@/ui/live-region";
-import { isCheckedLoss, isPartial } from "@/lib/outages";
+import { isCheckedLoss, isPartial, questionId } from "@/lib/outages";
 import { OutageApproval } from "./outage/outage-approval";
 import {
     isAskedAbout,
@@ -1055,7 +1055,15 @@ export function OpenLossCheck({
                     </h4>
                 )}
                 {text && (
-                    <p className={question ? "notice warning" : undefined}>
+                    <p
+                        className={question ? "notice warning" : undefined}
+                        id={
+                            inline && due
+                                ? questionId({ kind: due, id: row.id })
+                                : undefined
+                        }
+                        tabIndex={inline && due ? -1 : undefined}
+                    >
                         {text}
                     </p>
                 )}

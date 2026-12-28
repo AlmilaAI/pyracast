@@ -3313,7 +3313,11 @@
             {
               "attention": null,
               "edit_blocked_reason": null,
-              "has_open_question": true,
+              "open_question": {
+                "effect": null,
+                "id": 1,
+                "kind": "candidate"
+              },
               "id": 1,
               "latitude": 40.0,
               "longitude": 29.0,
@@ -3447,7 +3451,7 @@
             {
               "attention": null,
               "edit_blocked_reason": null,
-              "has_open_question": false,
+              "open_question": null,
               "id": 2,
               "latitude": 41.0,
               "longitude": 29.0,
@@ -6681,7 +6685,11 @@
             {
               "attention": null,
               "edit_blocked_reason": null,
-              "has_open_question": true,
+              "open_question": {
+                "effect": null,
+                "id": 1,
+                "kind": "candidate"
+              },
               "id": 1,
               "latitude": 40.0,
               "longitude": 29.0,
@@ -6815,7 +6823,7 @@
             {
               "attention": null,
               "edit_blocked_reason": null,
-              "has_open_question": false,
+              "open_question": null,
               "id": 2,
               "latitude": 41.0,
               "longitude": 29.0,

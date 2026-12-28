@@ -1152,6 +1152,7 @@ def test_a_withdrawn_hour_holds_back_the_question_about_its_stop(
     assert collect(job, daily(job, "0"))
     edition = MeterEdition.objects.get()
     stop = edition.period_start + 14 * HOUR
+    monkeypatch.setattr(timezone, "now", lambda: stop + 24 * HOUR)
     card = asked_stop(plant, stop, stop + 3 * HOUR)
     assert list(available_candidates(plant)) == [card]
     withdraw(system.admin.pk, edition, NOW + HOUR, stop + 2 * HOUR)

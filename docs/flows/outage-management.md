@@ -46,9 +46,12 @@ Record and review outages in `src/pyracast/incidents/`. See [stop detection](ful
   suggested return. Open station losses count together per hour; limits the loss does not lower,
   shared meters and invalid readings do not. “None” holds until the loss changes.
 - Every write adds an immutable revision.
-- An outage without an end is asked about from the day after recording or change until its return,
-  by day and hour (proposing now). Without a question due, Forecast still offers the return and a
-  stated end to move. The plant list marks questions for administrators only.
+- Open losses prompt for a return from the day after entry or change. Forecast offers returns
+  and end changes even between questions.
+- The plant list links to the newest pending [full stop](full-stops.md), otherwise for administrators
+  to the newest recorded question due, by start then id. [Support](support-visit.md) needs editing
+  to answer. Viewers can propose an outage. Administrators can record one, link one (settling only
+  the question) or say the plant was running.
 - Reporting only some stations back (`stations_back`) atomically gives those an ended record from the
   same start and leaves the rest open, answered. A proposed return covers all.
 - “Still so” appends an `OpenLossAnswer` without changing the forecast, resting the question seven plant days. Any
@@ -61,4 +64,3 @@ Record and review outages in `src/pyracast/incidents/`. See [stop detection](ful
   affecting over 31 eligible live forecast days require atomic confirmation
   (`409 outage_update_confirmation_required`, repeated with `confirm_large_update=true`); pending
   proposals show `forecast_update_impact`.
-- A [full stop](full-stops.md) question takes a new outage, one already recorded or `The plant was running`.
