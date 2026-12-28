@@ -2,9 +2,8 @@
 import { useTranslations } from "next-intl";
 import type { PlantScope } from "@/lib/api";
 import { cadence, useApiList } from "@/lib/api/query";
-import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
-import { routes } from "@/lib/routes";
+import { questionLink } from "@/lib/outages";
 import type { components } from "@/lib/schema";
 import { AppLink } from "@/ui/app-link";
 import { Notice } from "@/ui/ui";
@@ -15,12 +14,6 @@ type Stop = Pick<
     "starts_at" | "ends_at" | "observed_through"
 >;
 type Hours = readonly { start: string; end: string }[];
-
-const RECENT_DAYS = 7;
-
-const isRecent = (stop: Stop, timezone: string) =>
-    plantDay(timezone, 0, new Date(stop.observed_through)) >=
-    plantDay(timezone, -RECENT_DAYS);
 
 function overlaps(stop: Stop, hours: Hours) {
     const start = Date.parse(stop.starts_at);
@@ -52,9 +45,7 @@ export function StopNotice({
         (row) =>
             row.kind === "full_stop" &&
             row.review_status === "pending" &&
-            (comparedHours
-                ? overlaps(row, comparedHours)
-                : isRecent(row, timezone)),
+            (!comparedHours || overlaps(row, comparedHours)),
     );
     if (!stop) return null;
     return (
@@ -72,7 +63,10 @@ export function StopNotice({
                   })}{" "}
             {comparedHours && <>{t("stopNotCountedIfRecorded")} </>}
             <AppLink
-                href={routes.plant(scope.tenant_id, scope.region_id, "outages")}
+                href={questionLink(scope.tenant_id, scope.region_id, {
+                    kind: "candidate",
+                    id: stop.id,
+                })}
             >
                 {t(canAnswer ? "answerInOutages" : "viewInOutages")}
             </AppLink>

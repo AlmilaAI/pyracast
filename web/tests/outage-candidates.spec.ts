@@ -1736,6 +1736,7 @@ test("a proven stop leads from the forecast to a question with its hours filled 
     await openPlant(page);
     await expect(page.getByText(/^No production since/)).toBeVisible();
     await page.getByRole("link", { name: "Answer in Outages" }).click();
+    await expect(page.locator("h4#candidate-3")).toBeFocused();
 
     const card = article(page, "The plant produced nothing");
     await expect(
@@ -2026,7 +2027,9 @@ test("a viewer reads on the forecast when the plant stood still and who answers"
     ).toHaveCount(0);
 });
 
-test("the forecast keeps quiet about an older stop", async ({ page }) => {
+test("the forecast trusts the server period even with a later browser clock", async ({
+    page,
+}) => {
     await signIn(page);
     await page.clock.setFixedTime(now);
     const older = {
@@ -2039,11 +2042,11 @@ test("the forecast keeps quiet about an older stop", async ({ page }) => {
     await openPlant(page);
     await answered;
     await expect(page.getByLabel("Day", { exact: true })).toBeVisible();
-    await expect(page.getByText(/^No production since/)).toHaveCount(0);
+    await expect(page.getByText(/^No production since/)).toBeVisible();
 });
 
 for (const language of ["en", "tr"] as const) {
-    test(`an opened day of the comparison asks about the stop in its hours, however old, in ${language}`, async ({
+    test(`an opened day of the comparison asks about the stop in its hours in ${language}`, async ({
         page,
     }) => {
         const tr = language === "tr";
@@ -2091,6 +2094,10 @@ for (const language of ["en", "tr"] as const) {
             tr
                 ? "20 Ekim 2026, 10:00–14:00 arasında üretim yok. Kesinti miydi? Kesinti olarak kaydedilirse bu saatler hataya sayılmaz. Kesintilerde yanıtla"
                 : "No production on 20 Oct 2026, 10:00–14:00. Was it an outage? If recorded as an outage, these hours do not count as error. Answer in Outages",
+        );
+        await expect(notice.getByRole("link")).toHaveAttribute(
+            "href",
+            /outages\/#candidate-3$/,
         );
         await page
             .getByRole("button", { name: tr ? "Sonraki gün" : "Next day" })
@@ -2177,6 +2184,42 @@ for (const [language, words] of [
         expect(revisions).toEqual([1, 2]);
     });
 }
+
+test("taking back a day six answer on day eight never inserts an expired question", async ({
+    page,
+}) => {
+    await signIn(page);
+    await page.clock.setFixedTime(new Date("2026-11-17T14:00:00Z"));
+    await serveOutages(page, []);
+    let undone = false;
+    await serveCandidates(page, () =>
+        candidatePage(
+            undone
+                ? [recovered]
+                : [
+                      {
+                          ...stopped,
+                          review_status: "rejected",
+                          revision: 2,
+                          reviewed_at: "2026-11-15T14:00:00Z",
+                      },
+                  ],
+        ),
+    );
+    await page.route("**/plants/21/outage-candidates/3/take-back/", (route) => {
+        undone = true;
+        return route.fulfill({
+            json: answer("OutageCandidate", { ...stopped, revision: 3 }),
+        });
+    });
+    await openPlant(page, "Outages");
+    await page
+        .getByRole("button", { name: "Take back the answer" })
+        .press("Enter");
+    await expect(page.getByText("Answer taken back.")).toBeVisible();
+    await expect(page.locator("#candidate-1")).toBeVisible();
+    await expect(article(page, "The plant produced nothing")).toHaveCount(0);
+});
 
 test("an answer about a stop leaves the list after a week", async ({
     page,

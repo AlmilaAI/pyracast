@@ -114,7 +114,7 @@ def test_one_good_request_opens_the_satellites_and_the_missed_days_are_judged(
     assert not HostedRun.objects.exists()
 
     site.judge()
-    assert site.verdicts() == [*["asked"] * 5, *["older"] * 2, *["asked"] * 7]
+    assert site.verdicts() == [*["older"] * 7, *["asked"] * 7]
     assert _turn(site, now + 2 * PACE) == 0
 
 

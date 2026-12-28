@@ -941,6 +941,8 @@ def test_grid_limit_question_agrees_on_page_and_in_saved_mail(
     [row] = read.read("outages")["results"]
     expected = "ran_over" if ended else "still_so"
     assert row["open_loss_question"] == expected
+    [site] = read.client.get(f"/api/tenants/{read.system.tenant.pk}/sites/").json()["results"]
+    assert site["open_question"] == {"kind": expected, "id": row["id"], "effect": "grid_limit"}
     [prompt] = open_loss_prompts_known_at(read.plant.pk, morning, ZONE)
     stored = serialize_open_loss_prompt(prompt)
     assert stored["question"] == expected

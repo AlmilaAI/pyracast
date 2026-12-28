@@ -504,6 +504,7 @@
         "editsKept": "Your edits are kept."
     },
     "Outages": {
+        "questionGone": "This question no longer needs an answer.",
         "plantOutages": "Outages",
         "configurationRequired": "You can report outages after Pyracast approves the technical details.",
         "proposalUnavailable": "You cannot report outages right now.",
@@ -628,6 +629,7 @@
             "running": "Save"
         },
         "decisions": {
+            "takenBack": "Answer taken back.",
             "confirmed": "Outage recorded.",
             "linked": "Added to the recorded outage.",
             "running": "Answer: the plant was running."

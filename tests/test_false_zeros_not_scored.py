@@ -17,6 +17,7 @@ from pyracast.incidents.candidates import RejectCandidate, review_candidate, tak
 from pyracast.incidents.evidence import FalseZeros
 from pyracast.incidents.models import OutageCandidate, StopDecision
 from pyracast.incidents.operations import save_incident
+from pyracast.incidents.stop_decisions import settle_unseen_stop_questions
 from pyracast.plants.capacity import with_latest_capacity
 from pyracast.plants.false_zeros import without_false_zeros
 from pyracast.plants.history import plant_outlook
@@ -144,6 +145,19 @@ def test_false_zeros_leave_every_error_figure_until_the_answer_is_taken_back(
         expected_revision=card.revision,
     )
     assert read.compare(-1, -1) == [counted]
+
+
+def test_unanswered_stop_stays_scorable_after_retirement(series_reads: SeriesReads) -> None:
+    read = series_reads
+    read.meter(-1, 70, by_hour=dict.fromkeys(ZEROS, 0))
+    _issued(read, -1, time(9, 50))
+    card = asked_stop(read.plant, _at(read, -1, 10), _at(read, -1, 13))
+    [day] = read.compare(-1, -1)
+    assert day["forecast_error_total_mwh"] == 210
+    settle_unseen_stop_questions(card.observed_through + timedelta(days=7))
+    card.refresh_from_db()
+    assert card.retired_at is not None
+    assert read.compare(-1, -1) == [day]
 
 
 def test_the_excel_file_shows_no_production_and_no_error_in_false_zeros(

@@ -2,6 +2,7 @@ import { useTranslations } from "next-intl";
 import { dayTotal } from "@/features/forecast/day-forecast";
 import type { Site } from "@/lib/api";
 import { useFormat } from "@/lib/format/use-format";
+import { questionLink } from "@/lib/outages";
 import { routes } from "@/lib/routes";
 import { AppLink } from "@/ui/app-link";
 import { StatusTag, useLabel } from "@/ui/vocabulary";
@@ -9,6 +10,7 @@ import { useCanManageWorkspace } from "@/ui/workspace-access";
 import { siteName } from "./portfolio-search";
 import type { TomorrowReads } from "./tomorrow";
 import { TomorrowLine } from "./tomorrow-line";
+import "./plant-list.css";
 
 const unsent = new Set(["failed", "skipped", "cancelled"]);
 
@@ -52,6 +54,28 @@ function useProblem() {
             return t(canManage ? "completeSetup" : "awaitingSetup");
         return emailProblem(site);
     };
+}
+
+function PlantQuestion({ tenant, site }: { tenant: number; site: Site }) {
+    const t = useTranslations("Dashboard");
+    const losses = useTranslations("OpenLosses");
+    const question = site.open_question;
+    if (!question) return null;
+    const text = () => {
+        if (question.kind === "candidate") return t("wasOutage");
+        if (question.effect === "grid_limit") return t("gridLimitLifted");
+        if (question.effect === "stations_out") return t("stationsBack");
+        if (question.effect === "reduced_capacity") return t("panelsBack");
+        return losses("resumedQuestion");
+    };
+    return (
+        <AppLink
+            className="plant-question"
+            href={questionLink(tenant, site.id, question)}
+        >
+            {text()} <span className="sr-only">{siteName(site)}</span>
+        </AppLink>
+    );
 }
 
 export function PlantList({
@@ -114,7 +138,6 @@ export function PlantList({
                         );
                     }
                 }
-                if (site.has_open_question) marks.push(t("needsReply"));
                 return (
                     <li key={site.id}>
                         <AppLink
@@ -169,6 +192,7 @@ export function PlantList({
                                 </>
                             )}
                         </AppLink>
+                        <PlantQuestion tenant={tenant} site={site} />
                     </li>
                 );
             })}

@@ -5443,6 +5443,9 @@ msgstr "Güncellemeyi sürdür"
 msgid "Retention"
 msgstr "Saklama"
 
+msgid "Retired"
+msgstr "Kapatıldı"
+
 msgid "Retry"
 msgstr "Yeniden denenecek"
 

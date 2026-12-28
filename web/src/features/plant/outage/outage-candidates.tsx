@@ -6,6 +6,7 @@ import { api } from "@/lib/api/client";
 import { cadence, useApiList } from "@/lib/api/query";
 import { plantDay } from "@/lib/format/time";
 import { useFormat } from "@/lib/format/use-format";
+import { questionId } from "@/lib/outages";
 import type { components } from "@/lib/schema";
 import { AsyncButton } from "@/ui/form";
 import { Notice } from "@/ui/ui";
@@ -17,10 +18,12 @@ import {
     type CandidateDecision,
 } from "./candidate-review";
 import type { FoundStop, OutageRow } from "./model";
+import { useQuestionFocus } from "./question-focus";
 import type { Ceilings } from "./outage-fields";
 
 type Candidate = components["schemas"]["OutageCandidate"];
-type Receipt = Exclude<Candidate["review_status"], "pending" | "rejected">;
+type Receipt =
+    Exclude<Candidate["review_status"], "pending" | "rejected"> | "takenBack";
 
 const ANSWER_SHOWN_DAYS = 7;
 
@@ -65,7 +68,7 @@ function CandidateCard({
     const t = useTranslations("OutageCandidates");
     const outagesText = useTranslations("Outages");
     const format = useFormat();
-    const title = useId();
+    const title = questionId({ kind: "candidate", id: candidate.id });
     const heading = useRef<HTMLHeadingElement>(null);
     const focusedAction = useRef<CandidateDecision | null>(null);
     useEffect(() => {
@@ -214,6 +217,7 @@ export function OutageCandidates({
     onChanged,
     onOutagesReload,
     onVisibleChange,
+    onMissingQuestion,
 }: {
     scope: PlantScope;
     timezone: string;
@@ -228,6 +232,7 @@ export function OutageCandidates({
     onReport?: (stop: FoundStop) => void;
     onChanged: () => Promise<unknown>;
     onOutagesReload: () => Promise<unknown>;
+    onMissingQuestion: () => void;
     onVisibleChange?: (shown: boolean) => void;
 }) {
     const t = useTranslations("OutageCandidates");
@@ -256,6 +261,17 @@ export function OutageCandidates({
             (row.review_status === "pending" ||
                 row.id === reviewId ||
                 answeredRecently(row, timezone)),
+    );
+    useQuestionFocus(
+        "candidate",
+        resource,
+        (id) =>
+            !!visible?.some(
+                (row) =>
+                    row.review_status === "pending" &&
+                    questionId({ kind: "candidate", id: row.id }) === id,
+            ),
+        onMissingQuestion,
     );
     const canHide =
         reviewId === null &&
@@ -337,24 +353,18 @@ export function OutageCandidates({
 
     async function takeBack(candidate: Candidate) {
         try {
-            replace(
-                await api.post(
-                    "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/{candidate_id}/take-back/",
-                    {
-                        path: { ...scope, candidate_id: candidate.id },
-                        body: { expected_revision: candidate.revision },
-                    },
-                ),
+            await api.post(
+                "/api/tenants/{tenant_id}/regions/{region_id}/plants/{plant_id}/outage-candidates/{candidate_id}/take-back/",
+                {
+                    path: { ...scope, candidate_id: candidate.id },
+                    body: { expected_revision: candidate.revision },
+                },
             );
         } catch (error) {
             void resource.reload().catch(() => {});
             throw error;
         }
-        section.current
-            ?.querySelector<HTMLElement>(
-                `[data-candidate-heading="${candidate.id}"]`,
-            )
-            ?.focus();
+        setReceipt("takenBack");
         await onChanged();
     }
 

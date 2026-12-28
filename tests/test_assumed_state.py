@@ -805,18 +805,14 @@ def test_sites_list_marks_open_questions_without_per_plant_queries(
     read.client.force_login(system.member)
     url = f"/api/tenants/{system.tenant.pk}/sites/"
 
-    from pyracast.incidents.open_losses import (
-        plants_with_open_question,
-        plants_with_pending_candidate,
-    )
+    from pyracast.incidents.open_losses import site_questions
 
-    assert plants_with_open_question([], NOW) == frozenset()
-    assert plants_with_pending_candidate([]) == frozenset()
+    assert site_questions([], NOW, administrator=True) == {}
 
     # Healthy plant has no open question.
     initial = read.client.get(url)
     assert initial.status_code == 200
-    assert initial.json()["results"][0]["has_open_question"] is False
+    assert initial.json()["results"][0]["open_question"] is None
 
     # Midnight-ended station job triggers RAN_OVER; superseded midnight-ended stop stays quiet.
     enrol_capacity(plant, system.admin, NOW - 2 * DAY, (Row(1, HISTORY_FROM, 50, 60.0, 20),))
@@ -850,7 +846,7 @@ def test_sites_list_marks_open_questions_without_per_plant_queries(
         available_dc_mw=None,
     )
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    assert read.client.get(url).json()["results"][0]["has_open_question"] is False
+    assert read.client.get(url).json()["results"][0]["open_question"] is None
     for row in (ended_stop, later_stop):
         finish_incident(
             Member(system.member),
@@ -877,7 +873,11 @@ def test_sites_list_marks_open_questions_without_per_plant_queries(
         available_dc_mw=None,
     )
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    assert read.client.get(url).json()["results"][0]["has_open_question"] is True
+    assert read.client.get(url).json()["results"][0]["open_question"] == {
+        "kind": "ran_over",
+        "id": ended_job.pk,
+        "effect": "stations_out",
+    }
     finish_incident(
         Member(system.member),
         system.tenant.pk,
@@ -888,11 +888,15 @@ def test_sites_list_marks_open_questions_without_per_plant_queries(
         cancel=True,
     )
 
-    # Open station loss recorded yesterday triggers has_open_question until answered (resting).
+    # Open station loss recorded yesterday triggers open_question until answered (resting).
     monkeypatch.setattr(timezone, "now", lambda: NOW - DAY)
     opened = loss(system, plant, NOW.date() - DAY, station=4)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
-    assert read.client.get(url).json()["results"][0]["has_open_question"] is True
+    assert read.client.get(url).json()["results"][0]["open_question"] == {
+        "kind": "still_so",
+        "id": opened.pk,
+        "effect": "stations_out",
+    }
     record_open_loss_answer(
         Member(system.member),
         system.tenant.pk,
@@ -903,9 +907,9 @@ def test_sites_list_marks_open_questions_without_per_plant_queries(
         question=OpenLossQuestionKind.STILL_SO,
         previous_answer_id=None,
     )
-    assert read.client.get(url).json()["results"][0]["has_open_question"] is False
+    assert read.client.get(url).json()["results"][0]["open_question"] is None
 
-    # Pending outage candidate also triggers has_open_question.
+    # Pending outage candidate also triggers open_question.
     outage_card(
         plant,
         (
@@ -913,7 +917,7 @@ def test_sites_list_marks_open_questions_without_per_plant_queries(
             midnight(NOW.date() - DAY) + timedelta(hours=14),
         ),
     )
-    assert read.client.get(url).json()["results"][0]["has_open_question"] is True
+    assert read.client.get(url).json()["results"][0]["open_question"] is not None
 
     # Query count stays scale-invariant across many plants with open losses.
     added = 0
@@ -967,9 +971,9 @@ def test_sites_list_marks_open_questions_without_per_plant_queries(
         assert response.status_code == 200
         rows = response.json()["results"]
         assert len(rows) == 1 + added
-        assert all(row["has_open_question"] is True for row in rows)
+        assert all(row["open_question"] is not None for row in rows)
 
-    assert_scale_invariant(seed, read_sites, small=2, large=6)
+    assert_scale_invariant(seed, read_sites, small=2, large=20)
 
 
 def test_station_basis_matches_counted_station_ids_not_start_day_and_count(
@@ -1095,7 +1099,7 @@ def test_station_loss_recorded_today_asks_tomorrow_across_page_list_and_mail(
         assert row["id"] == opened.pk
         assert row["open_loss_question"] is None
         assert row["open_loss_next_ask_on"] == (NOW.date() + DAY).isoformat()
-    assert read.client.get(sites_url).json()["results"][0]["has_open_question"] is False
+    assert read.client.get(sites_url).json()["results"][0]["open_question"] is None
     assert open_loss_prompts_known_at(plant.pk, NOW, ZONE) == ()
     stale = read.client.post(
         read.path(f"outages/{opened.pk}/still-open"),
@@ -1110,7 +1114,7 @@ def test_station_loss_recorded_today_asks_tomorrow_across_page_list_and_mail(
         [row] = read.read("outages", **params)["results"]
         assert row["open_loss_question"] == "still_so"
         assert row["open_loss_next_ask_on"] is None
-    assert read.client.get(sites_url).json()["results"][0]["has_open_question"] is True
+    assert read.client.get(sites_url).json()["results"][0]["open_question"] is not None
     assert [prompt.question for prompt in open_loss_prompts_known_at(plant.pk, tomorrow, ZONE)] == [
         OpenLossQuestionKind.STILL_SO
     ]
@@ -1125,7 +1129,11 @@ def test_member_plant_list_marks_only_pending_candidates_not_loss_questions(
     enrol_capacity(plant, system.admin, NOW - 2 * DAY, (Row(1, HISTORY_FROM, 50, 60.0, 20),))
     monkeypatch.setattr(timezone, "now", lambda: NOW - DAY)
     loss(system, plant, NOW.date() - DAY, station=4)
+    latest = loss(system, plant, NOW.date() - DAY, station=5)
+    loss(system, plant, NOW.date() - 2 * DAY, station=6)
     monkeypatch.setattr(timezone, "now", lambda: NOW)
+    outage_card(plant, (NOW - DAY, NOW - timedelta(hours=1)), kind="persistent_derating")
+    outage_card(plant, (NOW - 8 * DAY, NOW - 7 * DAY))
 
     viewer = User.objects.create_user("plant-viewer")
     Membership.objects.create(user=viewer, tenant=system.tenant, role=WorkspaceRole.VIEWER)
@@ -1141,16 +1149,31 @@ def test_member_plant_list_marks_only_pending_candidates_not_loss_questions(
         "results"
     ]
 
-    assert admin_rows[0]["has_open_question"] is True
-    assert support_rows[0]["has_open_question"] is True
-    assert viewer_rows[0]["has_open_question"] is False
-
-    outage_card(
-        plant,
-        (
-            midnight(NOW.date() - DAY) + timedelta(hours=10),
-            midnight(NOW.date() - DAY) + timedelta(hours=14),
-        ),
+    assert (
+        admin_rows[0]["open_question"]
+        == support_rows[0]["open_question"]
+        == {"kind": "still_so", "id": latest.pk, "effect": "stations_out"}
     )
-    assert read.client.get(url).json()["results"][0]["has_open_question"] is True
-    assert viewer_client.get(url).json()["results"][0]["has_open_question"] is True
+    assert viewer_rows[0]["open_question"] is None
+
+    first = outage_card(plant, (NOW - 3 * DAY, NOW - 2 * DAY))
+    second = outage_card(plant, (NOW - 3 * DAY, NOW - DAY))
+    outage_card(plant, (NOW - 4 * DAY, NOW - DAY))
+    target = {"kind": "candidate", "id": second.pk, "effect": None}
+    assert read.client.get(url).json()["results"][0]["open_question"] == target
+    assert viewer_client.get(url).json()["results"][0]["open_question"] == target
+
+    def reject() -> int:
+        return int(
+            operator_client.post(
+                read.path(f"outage-candidates/{second.pk}/reject"),
+                {"expected_revision": 1, "reason": ""},
+                content_type="application/json",
+                headers=support_headers(operator_client, visit),
+            ).status_code
+        )
+
+    assert reject() == 403
+    editing_on(operator_client, visit)
+    assert reject() == 200
+    assert read.client.get(url).json()["results"][0]["open_question"] == {**target, "id": first.pk}

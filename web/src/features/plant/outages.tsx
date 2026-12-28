@@ -15,7 +15,12 @@ import { outagesExport } from "@/lib/exports";
 import { plantDay } from "@/lib/format/time";
 import { useLeaveGuard } from "@/lib/leave-guard";
 import { focusFragmentTarget, revealElement } from "@/lib/on-demand";
-import { isCheckedLoss, isPartial, stopHoursFragment } from "@/lib/outages";
+import {
+    isCheckedLoss,
+    isPartial,
+    questionId,
+    stopHoursFragment,
+} from "@/lib/outages";
 import { ExportDownload } from "@/ui/export-download";
 import { routes } from "@/lib/routes";
 import { useExportPlant } from "@/ui/export-plant";
@@ -56,6 +61,7 @@ import {
 } from "@/ui/forecast-update-feedback";
 import { LossQuestions } from "./loss-questions";
 import { OutageCandidates } from "./outage/outage-candidates";
+import { useQuestionFocus } from "./outage/question-focus";
 import { OutageCard } from "./outage/outage-card";
 import { OutageEditor } from "./outage/outage-editor";
 import type { Ceilings } from "./outage/outage-fields";
@@ -190,9 +196,36 @@ export function Outages({
         returnFocus(section.current, closed);
     }, [workflow, returnOutcome]);
 
+    const [questionGone, setQuestionGone] = useState(false);
+    function missingQuestion() {
+        setQuestionGone(true);
+        if (document.activeElement === document.body)
+            revealElement(section.current?.querySelector("h2") ?? null);
+    }
+    useQuestionFocus(
+        "question",
+        resource,
+        (id) =>
+            direct &&
+            !!offer?.results.some(
+                (row) =>
+                    row.open_loss_question &&
+                    isAskedAbout(row) &&
+                    questionId({ kind: row.open_loss_question, id: row.id }) ===
+                        id,
+            ),
+        missingQuestion,
+    );
+    const recordFocused = useRef(false);
     useEffect(() => {
-        if (!resource.loading && /^#outage-\d+$/.test(window.location.hash))
-            focusFragmentTarget(window.location.hash.slice(1));
+        if (
+            !recordFocused.current &&
+            !resource.loading &&
+            /^#outage-\d+$/.test(window.location.hash)
+        )
+            recordFocused.current = focusFragmentTarget(
+                window.location.hash.slice(1),
+            );
     }, [resource.loading, offer]);
 
     async function reload() {
@@ -437,6 +470,7 @@ export function Outages({
                 </div>
             )}
             <div data-screen-status tabIndex={-1}>
+                {questionGone && <Notice>{t("questionGone")}</Notice>}
                 {screen.receipt && <Notice>{receipt(screen.receipt)}</Notice>}
                 {updateReceipt && (
                     <ForecastUpdatingReceipt
@@ -529,6 +563,7 @@ export function Outages({
                     }
                     onChanged={onChanged}
                     onOutagesReload={resource.reload}
+                    onMissingQuestion={missingQuestion}
                     onVisibleChange={setCandidatesShown}
                 />
                 <Resource resource={resource} loading={t("loadingOutages")}>
