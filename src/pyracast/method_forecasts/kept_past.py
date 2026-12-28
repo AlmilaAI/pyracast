@@ -2,10 +2,11 @@
 
 import logging
 import struct
-from collections.abc import Iterator, Mapping
+from bisect import bisect_right
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, is_dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from typing import Any, cast, overload
 from zoneinfo import ZoneInfo
@@ -18,11 +19,12 @@ from django.utils import timezone
 from pyracast.accounts.fairness import advance_discovery_cursor, read_discovery_cursor
 from pyracast.accounts.models import ServiceCursor
 from pyracast.background.deadlines import LEASE
-from pyracast.forecast_method.contract import DayForecast
+from pyracast.forecast_method.contract import DatedFacts, DayForecast
 from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_METER_DAYS
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant
 from pyracast.plants.morning_work import issuable_plant
+from pyracast.shared_correction.base_record import InverterAcInService, PanelDcInService
 from pyracast.shared_correction.centre_version import (
     OPEN_BLEND_V7,
     DayAtIssue,
@@ -116,9 +118,58 @@ def kept_weather_for(prepared: Prepared, day: date) -> KeptWeather:
     return KeptWeather(selection.first_history_day, tuple(digests))
 
 
+def _effective_power(
+    facts: Sequence[DatedFacts],
+    inverter_ac: Sequence[InverterAcInService],
+    panel_dc: Sequence[PanelDcInService],
+    last: date,
+    zone: str,
+) -> tuple[tuple[tuple[datetime, float], ...], tuple[tuple[datetime, float], ...]]:
+    """Effective panel DC and power cap by the minute up to the end of `last`, so an empty
+    `panel_dc` and one filled by a future partial loss compare equal on the learnt period."""
+    _, end = local_day_bounds(last, zone)
+    base = [
+        (local_day_bounds(fact.first_day, zone)[0], fact.dc_mw, fact.export_limit_mw)
+        for fact in facts
+        if fact.first_day <= last
+    ]
+    ac_changes = [
+        (entry.starts_at.astimezone(UTC), entry.ac_mw)
+        for entry in inverter_ac
+        if entry.starts_at < end
+    ]
+    dc_changes = [
+        (entry.starts_at.astimezone(UTC), entry.dc_mw)
+        for entry in panel_dc
+        if entry.starts_at < end
+    ]
+    base_keys = [moment for moment, _, _ in base]
+    ac_keys = [moment for moment, _ in ac_changes]
+    dc_keys = [moment for moment, _ in dc_changes]
+    eff_dc: list[tuple[datetime, float]] = []
+    eff_ac: list[tuple[datetime, float]] = []
+    for moment in sorted({*base_keys, *ac_keys, *dc_keys}):
+        bi = bisect_right(base_keys, moment) - 1
+        if bi < 0:
+            continue
+        _, base_dc, base_cap = base[bi]
+        ai = bisect_right(ac_keys, moment) - 1
+        ac_override = ac_changes[ai][1] if ai >= 0 else None
+        ac = base_cap if ac_override is None else min(base_cap, ac_override)
+        di = bisect_right(dc_keys, moment) - 1
+        dc_override = dc_changes[di][1] if di >= 0 else None
+        dc = base_dc if dc_override is None else dc_override
+        if not eff_dc or eff_dc[-1][1] != dc:
+            eff_dc.append((moment, dc))
+        if not eff_ac or eff_ac[-1][1] != ac:
+            eff_ac.append((moment, ac))
+    return tuple(eff_dc), tuple(eff_ac)
+
+
 def _selection(prepared: PreparedCall, day: date) -> bytes:
     # A replay can be pinned to a subset of the rows now visible. Compare the actual
-    # selection as well, including the hours read but excluded from learning.
+    # effect on the learnt period, including dated facts, layout, effective AC/DC by the
+    # minute, learnt readings, hours left out, weather and weather centres.
     plant, inverter_ac = prepared.plant_for(day)
     panel_dc = prepared.panel_dc_for(day)
     last = day - timedelta(days=METER_LAG_DAYS)
@@ -135,13 +186,17 @@ def _selection(prepared: PreparedCall, day: date) -> bytes:
     meter = prepared.manifest["meter_sha256"]
     if prepared.meter and prepared.meter[-1].start >= end:
         meter = meter_digest(tuple(hour for hour in prepared.meter if hour.start < end))
+    eff_dc, eff_ac = _effective_power(
+        plant.facts_by_date, inverter_ac, panel_dc, last, plant.timezone
+    )
     evidence = (
         plant.site,
         plant.timezone,
+        prepared.history_start,
         tuple(f for f in plant.facts_by_date if f.first_day <= last),
         tuple(f for f in plant.layouts_by_date if f.first_day <= last),
-        tuple(ac for ac in inverter_ac if ac.starts_at < end),
-        tuple(dc for dc in panel_dc if dc.starts_at < end),
+        eff_dc,
+        eff_ac,
         sorted(hour for hour in prepared.unlearnt_hours if hour < end),
         meter,
         weather,

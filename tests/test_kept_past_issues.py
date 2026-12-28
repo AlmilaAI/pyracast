@@ -7,7 +7,7 @@ import psycopg
 import pytest
 from django.conf import LazySettings
 from django.contrib.auth.models import User
-from django.db import connection
+from django.db import connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from dramatiq.brokers.stub import StubBroker
@@ -25,7 +25,12 @@ from pyracast.hosted_weather.models import (
 from pyracast.incidents import capacity_in_service
 from pyracast.incidents import operations as incident_operations
 from pyracast.incidents.models import OutageEffect
-from pyracast.incidents.operations import create_incidents
+from pyracast.incidents.operations import (
+    create_incidents,
+    finish_incident,
+    move_end_from_production,
+    save_incident,
+)
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import (
     centre_weather,
@@ -975,3 +980,378 @@ def test_unserved_damaged_or_older_kept_past_prepares_group_in_full(
     run_morning_schedule(plant, monkeypatch)
     assert _past_sources(plant) == {TODAY: "damaged", TOMORROW: "kept", AFTER: "kept"}
     assert _figures(plant) == expected
+
+
+def _with_stations(plant: Plant, member: User, count: int) -> None:
+    from dataclasses import replace
+
+    from pyracast.plants.capacity import (
+        CapacityStation,
+        capacity_rows,
+        latest_capacity,
+        record_capacity,
+    )
+    from pyracast.plants.models import CapacityOrigin
+
+    current = latest_capacity(plant.pk)
+    assert current is not None
+    stations = tuple(CapacityStation(number=i) for i in range(1, count + 1))
+    rows = [
+        replace(row, inverter_station_count=count, stations=stations)
+        for row in capacity_rows(current)
+    ]
+    record_capacity(
+        plant,
+        rows,
+        actor=member,
+        origin=CapacityOrigin(current.origin),
+        revision=current.revision + 1,
+        recorded_at=REFERENCE - 2 * HOUR,
+    )
+
+
+def test_tomorrow_station_loss_reuses_kept_past_while_yesterday_station_loss_recomputes(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """First failing tests of WARM4B:
+    - Tomorrow's partial loss of stations 3 and 4 (first partial loss of the plant, panel_dc
+      from empty to filled) reuses the kept past and equals the full calculation to the bit.
+    - Yesterday's partial loss of stations 3 and 4 leaves weather and meter digests equal yet
+      changes the learnt past, so the kept past must not be reused.
+    """
+    member = User.objects.get(username="member-tomorrow")
+    _with_stations(plant, member, 10)
+    run_morning_schedule(plant, monkeypatch)
+    kept_past.approve(plant.pk)
+    _clear_issues()
+
+    # Tomorrow 10:00-13:00 stations 3 and 4 out (first partial loss -> panel_dc empty -> filled).
+    t_start, _ = local_day_bounds(TOMORROW, plant.region.timezone)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 20 * MINUTE)
+    (tomorrow_loss,) = create_incidents(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        periods=((t_start + 10 * HOUR, t_start + 13 * HOUR),),
+        kind="maintenance",
+        title="",
+        notes="",
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[3, 4],
+        available_dc_mw=None,
+    )
+    run_morning_schedule(plant, monkeypatch)
+    tomorrow_kept_figures = _figures(plant)
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "kept", AFTER: "kept"}
+
+    # Compare against fresh full calculation (bit-equal).
+    _clear_issues()
+    KeptPast.objects.all().delete()
+    run_morning_schedule(plant, monkeypatch)
+    assert _past_sources(plant) == {TODAY: "missing", TOMORROW: "missing", AFTER: "missing"}
+    assert tomorrow_kept_figures == _figures(plant)
+
+    # Cancel tomorrow's loss, prepare a clean kept past, then enter yesterday's loss.
+    _clear_issues()
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 15 * MINUTE)
+    finish_incident(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        incident_id=tomorrow_loss.pk,
+        expected_revision=tomorrow_loss.revision,
+        cancel=True,
+    )
+    KeptPast.objects.all().delete()
+    run_morning_schedule(plant, monkeypatch)
+    clean_tomorrow = MethodIssue.objects.get(plant=plant, target_date=TOMORROW)
+    _clear_issues()
+
+    y_start, _ = local_day_bounds(TODAY - DAY, plant.region.timezone)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 10 * MINUTE)
+    create_incidents(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        periods=((y_start + 10 * HOUR, y_start + 15 * HOUR),),
+        kind="maintenance",
+        title="",
+        notes="",
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[3, 4],
+        available_dc_mw=None,
+    )
+    run_morning_schedule(plant, monkeypatch)
+    with_yesterday_loss = _figures(plant)
+    recomputed_tomorrow = MethodIssue.objects.get(plant=plant, target_date=TOMORROW)
+    # Weather and meter digests are equal, yet TOMORROW and AFTER learned from yesterday so must
+    # NOT reuse the old past (TODAY learns only up to TODAY - 2 days, so TODAY still reuses).
+    assert recomputed_tomorrow.inputs["history_sha256"] == clean_tomorrow.inputs["history_sha256"]
+    assert recomputed_tomorrow.inputs["meter_sha256"] == clean_tomorrow.inputs["meter_sha256"]
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "selection", AFTER: "selection"}
+
+    _clear_issues()
+    KeptPast.objects.all().delete()
+    run_morning_schedule(plant, monkeypatch)
+    assert with_yesterday_loss == _figures(plant)
+
+
+def test_partial_loss_spanning_yesterday_to_tomorrow_and_record_lifecycle(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spanning yesterday->tomorrow, withdrawal, end move, meter-ended full stop, and reopen."""
+    _with_stations(plant, User.objects.get(username="member-tomorrow"), 10)
+    member = User.objects.get(username="member-tomorrow")
+    run_morning_schedule(plant, monkeypatch)
+    kept_past.approve(plant.pk)
+
+    # 1. Partial loss beginning yesterday 14:00 and ending tomorrow 12:00 (#547).
+    _clear_issues()
+    y_start, _ = local_day_bounds(TODAY - DAY, plant.region.timezone)
+    t_start, _ = local_day_bounds(TOMORROW, plant.region.timezone)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 25 * MINUTE)
+    (spanning,) = create_incidents(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        periods=((y_start + 14 * HOUR, t_start + 12 * HOUR),),
+        kind="maintenance",
+        title="",
+        notes="",
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[3, 4],
+        available_dc_mw=None,
+    )
+    run_morning_schedule(plant, monkeypatch)
+    spanning_figures = _figures(plant)
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "selection", AFTER: "selection"}
+    _clear_issues()
+    KeptPast.objects.all().delete()
+    run_morning_schedule(plant, monkeypatch)
+    assert spanning_figures == _figures(plant)
+
+    # 2. Moving the end within tomorrow leaves yesterday's effect unchanged for TOMORROW and
+    # today's effect unchanged for AFTER -> both reuse the kept past, equal to the bit.
+    _clear_issues()
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 20 * MINUTE)
+    moved_tomorrow = save_incident(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        incident_id=spanning.pk,
+        expected_revision=spanning.revision,
+        starts_at=y_start + 14 * HOUR,
+        ends_at=t_start + 15 * HOUR,
+        kind="maintenance",
+        title="",
+        notes="",
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[3, 4],
+        available_dc_mw=None,
+    )
+    run_morning_schedule(plant, monkeypatch)
+    moved_figures = _figures(plant)
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "kept", AFTER: "kept"}
+    _clear_issues()
+    KeptPast.objects.all().delete()
+    run_morning_schedule(plant, monkeypatch)
+    assert moved_figures == _figures(plant)
+
+    # 3. Moving the end back into yesterday (16:00) changes yesterday's past -> recomputes.
+    _clear_issues()
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 18 * MINUTE)
+    shortened = save_incident(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        incident_id=moved_tomorrow.pk,
+        expected_revision=moved_tomorrow.revision,
+        starts_at=y_start + 14 * HOUR,
+        ends_at=y_start + 16 * HOUR,
+        kind="maintenance",
+        title="",
+        notes="",
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[3, 4],
+        available_dc_mw=None,
+    )
+    run_morning_schedule(plant, monkeypatch)
+    shortened_figures = _figures(plant)
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "selection", AFTER: "selection"}
+    _clear_issues()
+    KeptPast.objects.all().delete()
+    run_morning_schedule(plant, monkeypatch)
+    assert shortened_figures == _figures(plant)
+
+    # 4. Reopening the shortened loss (ends_at=None) extends it past yesterday 16:00 -> recomputes.
+    _clear_issues()
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 16 * MINUTE)
+    reopened = save_incident(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        incident_id=shortened.pk,
+        expected_revision=shortened.revision,
+        starts_at=y_start + 14 * HOUR,
+        ends_at=None,
+        kind="maintenance",
+        title="",
+        notes="",
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[3, 4],
+        available_dc_mw=None,
+    )
+    run_morning_schedule(plant, monkeypatch)
+    reopened_figures = _figures(plant)
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "selection", AFTER: "selection"}
+    _clear_issues()
+    KeptPast.objects.all().delete()
+    run_morning_schedule(plant, monkeypatch)
+    assert reopened_figures == _figures(plant)
+
+    # 5. Withdrawing (cancelling) the loss removes yesterday's effect -> recomputes.
+    _clear_issues()
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 14 * MINUTE)
+    finish_incident(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        incident_id=reopened.pk,
+        expected_revision=reopened.revision,
+        cancel=True,
+    )
+    run_morning_schedule(plant, monkeypatch)
+    cancelled_figures = _figures(plant)
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "selection", AFTER: "selection"}
+    _clear_issues()
+    KeptPast.objects.all().delete()
+    run_morning_schedule(plant, monkeypatch)
+    assert cancelled_figures == _figures(plant)
+
+    # 6. Full stop on yesterday ended by the meter changes excluded meter hours -> recomputes.
+    _clear_issues()
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 12 * MINUTE)
+    (full_stop,) = create_incidents(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        periods=((y_start + 10 * HOUR, y_start + 15 * HOUR),),
+        kind="fault",
+        title="",
+        notes="",
+        effect=OutageEffect.PLANT_STOPPED,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    run_morning_schedule(plant, monkeypatch)
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "selection", AFTER: "selection"}
+
+    _clear_issues()
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 10 * MINUTE)
+    with transaction.atomic():
+        move_end_from_production(plant, full_stop, y_start + 13 * HOUR)
+    run_morning_schedule(plant, monkeypatch)
+    ended_figures = _figures(plant)
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "selection", AFTER: "selection"}
+    _clear_issues()
+    KeptPast.objects.all().delete()
+    run_morning_schedule(plant, monkeypatch)
+    assert ended_figures == _figures(plant)
+
+
+def test_capacity_row_starting_tomorrow_reuses_kept_past(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from pyracast.plants.capacity import capacity_rows, latest_capacity, record_capacity
+    from pyracast.plants.models import CapacityOrigin
+
+    member = User.objects.get(username="member-tomorrow")
+    run_morning_schedule(plant, monkeypatch)
+    kept_past.approve(plant.pk)
+    _clear_issues()
+
+    current = latest_capacity(plant.pk)
+    assert current is not None
+    existing = list(capacity_rows(current))
+    expanded = replace(
+        existing[-1],
+        entry=existing[-1].entry + 1,
+        first_day=TOMORROW,
+        dc_capacity_mw=120.0,
+        export_limit_mw=95.0,
+    )
+    record_capacity(
+        plant,
+        [*existing, expanded],
+        actor=member,
+        origin=CapacityOrigin(current.origin),
+        revision=current.revision + 1,
+        recorded_at=REFERENCE - 10 * MINUTE,
+    )
+    run_morning_schedule(plant, monkeypatch)
+    kept_figures = _figures(plant)
+    assert _past_sources(plant) == {TODAY: "kept", TOMORROW: "kept", AFTER: "kept"}
+
+    _clear_issues()
+    KeptPast.objects.all().delete()
+    run_morning_schedule(plant, monkeypatch)
+    assert kept_figures == _figures(plant)
+
+
+def test_cancellation_arriving_between_calculation_and_publication_recalculates_in_full(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _with_stations(plant, User.objects.get(username="member-tomorrow"), 10)
+    member = User.objects.get(username="member-tomorrow")
+    t_start, _ = local_day_bounds(TOMORROW, plant.region.timezone)
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 20 * MINUTE)
+    (loss,) = create_incidents(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        periods=((t_start + 10 * HOUR, t_start + 13 * HOUR),),
+        kind="maintenance",
+        title="",
+        notes="",
+        effect=OutageEffect.STATIONS_OUT,
+        stations_out=[3, 4],
+        available_dc_mw=None,
+    )
+    run_morning_schedule(plant, monkeypatch)
+    kept_past.approve(plant.pk)
+    _clear_issues()
+
+    verify = kept_past.Trial.verify
+    cancelled = False
+
+    def cancel_before_publish(trial: kept_past.Trial) -> None:
+        nonlocal cancelled
+        if not cancelled and any(one.used for one in trial.candidates.values()):
+            cancelled = True
+            finish_incident(
+                WorkspaceMember(member),
+                plant.region.tenant_id,
+                plant.region_id,
+                plant.pk,
+                incident_id=loss.pk,
+                expected_revision=loss.revision,
+                cancel=True,
+            )
+        verify(trial)
+
+    monkeypatch.setattr(kept_past.Trial, "verify", cancel_before_publish)
+    run_morning_schedule(plant, monkeypatch)
+    assert cancelled
+    assert _past_sources(plant) == {TODAY: "changed", TOMORROW: "changed", AFTER: "changed"}

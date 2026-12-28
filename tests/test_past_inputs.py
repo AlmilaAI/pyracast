@@ -14,6 +14,7 @@ from django.utils import timezone
 from pyracast import slow_statements
 from pyracast.forecast_method.contract import Member
 from pyracast.incidents.models import StopDecision, StopVerdict
+from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts import inputs, issue, kept_past, past_build
 from pyracast.method_forecasts.gate import gate_run
 from pyracast.method_forecasts.past_build import BUILD, calculation_build, calculation_files
@@ -116,8 +117,59 @@ def _newer_reading(morning: Morning) -> None:
     morning.meter_day(TODAY - timedelta(days=1))
 
 
+def _tomorrow_outage(morning: Morning) -> None:
+    from pyracast.incidents.models import IncidentKind, OutageEffect, PlantIncident
+
+    config = morning.plant.current_configuration
+    assert config is not None
+    start, _ = local_day_bounds(TOMORROW, morning.plant.region.timezone)
+    PlantIncident.objects.create(
+        plant=morning.plant,
+        kind=IncidentKind.MAINTENANCE,
+        effect=OutageEffect.PLANT_STOPPED,
+        starts_at=start + timedelta(hours=10),
+        ends_at=start + timedelta(hours=13),
+        created_by=morning.system.member,
+        declared_configuration=config,
+    )
+
+
+def _tomorrow_capacity(morning: Morning) -> None:
+    from dataclasses import replace
+
+    from pyracast.plants.capacity import capacity_rows, latest_capacity, record_capacity
+    from pyracast.plants.models import CapacityOrigin
+
+    current = latest_capacity(morning.plant.pk)
+    assert current is not None
+    existing = list(capacity_rows(current))
+    record_capacity(
+        morning.plant,
+        [
+            *existing,
+            replace(
+                existing[-1],
+                entry=existing[-1].entry + 1,
+                first_day=TOMORROW,
+                dc_capacity_mw=120.0,
+            ),
+        ],
+        actor=morning.system.member,
+        origin=CapacityOrigin(current.origin),
+        revision=current.revision + 1,
+        recorded_at=REFERENCE,
+    )
+
+
 @pytest.mark.parametrize(
-    "change", [_stop_judged_later, _market_connection_ended_later, _newer_reading]
+    "change",
+    [
+        _stop_judged_later,
+        _market_connection_ended_later,
+        _newer_reading,
+        _tomorrow_outage,
+        _tomorrow_capacity,
+    ],
 )
 def test_what_the_calculation_reads_past_its_moment_stops_the_publication(
     morning: Morning, change: Callable[[Morning], None]
@@ -129,8 +181,11 @@ def test_what_the_calculation_reads_past_its_moment_stops_the_publication(
     change(morning)
     after = question.fingerprint()
     assert after != before
-    # A reading after the last one learnt from leaves the kept past as it is.
-    assert (after.past == before.past) == (change is _newer_reading)
+    # Readings after the learning window, outages and capacity rows leave Fingerprint.past
+    # equal (judged by effect on the learnt period) while always stopping publication.
+    assert (after.past == before.past) == (
+        change in (_newer_reading, _tomorrow_outage, _tomorrow_capacity)
+    )
 
 
 def test_one_question_covers_the_columns_read_to_make_the_forecast(morning: Morning) -> None:
