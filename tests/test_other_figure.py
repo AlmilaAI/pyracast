@@ -1451,3 +1451,58 @@ def test_return_hours_available_and_day_outages_error_fallbacks(
     )
     monkeypatch.setattr(module, "day_outages", boom)
     assert safe_day_outages(row, None, known, START, END, scenario=None) == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_hourly_fallback_stamp_matches_return_hours_and_export(morning: Morning) -> None:
+    morning.configure(SLOT - 3 * HOUR, language="tr")
+    morning.at(SLOT)
+    row = _publish(morning)
+    Plant.objects.filter(pk=row.plant_id).update(forecast_interval_minutes=15)
+    configuration = row.plant.current_configuration
+    assert configuration is not None
+    stop = PlantIncident.objects.create(
+        plant_id=row.plant_id,
+        declared_configuration=configuration,
+        kind="fault",
+        effect=OutageEffect.PLANT_STOPPED,
+        starts_at=MORNING,
+        ends_at=None,
+        created_by=configuration.created_by,
+        updated_by=configuration.created_by,
+    )
+    _revise(stop)
+
+    client = Client()
+    client.force_login(morning.system.member)
+    base = (
+        f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
+        f"/plants/{row.plant_id}/forecast"
+    )
+    # Plant defaults to 15-minute reads, but this day only has hourly data -> falls back to 60 min.
+    fc_resp = client.get(f"{base}/?date={TOMORROW.isoformat()}")
+    assert fc_resp.status_code == 200
+    fc = fc_resp.json()
+    assert fc["result"]["resolution_minutes"] == 60
+    assert fc["return_hours_available"] is True
+    stamp = fc["figure_stamp"]
+    assert stamp
+
+    # Both 60-minute and 15-minute requests against the unchanged fallback day accept the stamp.
+    rh_60 = client.get(
+        f"{base}/return-hours/?date={TOMORROW.isoformat()}&resolution_minutes=60"
+        f"&expected_stamp={stamp}"
+    )
+    assert rh_60.status_code == 200, rh_60.content
+    assert rh_60.json()["return_hours"] is not None
+
+    rh_15 = client.get(
+        f"{base}/return-hours/?date={TOMORROW.isoformat()}&resolution_minutes=15"
+        f"&expected_stamp={stamp}"
+    )
+    assert rh_15.status_code == 200, rh_15.content
+
+    export_60 = client.get(
+        f"{base}/export/?date={TOMORROW.isoformat()}&resolution_minutes=60&expected_stamp={stamp}"
+    )
+    assert export_60.status_code == 200, export_60.content

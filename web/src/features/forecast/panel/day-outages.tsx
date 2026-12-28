@@ -356,7 +356,7 @@ export function DayOutages({
     outages: readonly DayOutageItem[];
     date: string;
     timezone: string;
-    asOf: string;
+    asOf?: string;
 }) {
     const t = useTranslations("Forecast");
     const locale = useLocale();
@@ -365,7 +365,7 @@ export function DayOutages({
     const lines = formatDayOutageLines(outages, {
         date,
         timezone,
-        asOf,
+        asOf: asOf ?? new Date().toISOString(),
         units,
         locale,
         t,

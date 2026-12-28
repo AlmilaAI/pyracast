@@ -48,11 +48,13 @@ function ForecastExport({
     result,
     disabled,
     onRefresh,
+    onConflict,
 }: {
     forecast: Forecast;
     result: ForecastResult;
     disabled: boolean;
     onRefresh?: () => void;
+    onConflict?: () => void;
 }) {
     const t = useTranslations("Forecast");
     const dl = useTranslations("ExportDownload");
@@ -115,6 +117,7 @@ function ForecastExport({
         } catch (error) {
             if (error instanceof ApiError && error.status === 409) {
                 setStatus({ scopeKey, kind: "changed" });
+                onConflict?.();
                 onRefresh?.();
             } else {
                 setStatus({ scopeKey, kind: "failed" });
@@ -194,6 +197,7 @@ export function ForecastSummary({
     pastDay,
     onToggleAsIssued,
     onRefresh,
+    onTrialConflict,
 }: {
     forecast: Forecast;
     retrying?: boolean;
@@ -206,6 +210,7 @@ export function ForecastSummary({
     pastDay?: PastDayComparison;
     onToggleAsIssued?: () => void;
     onRefresh?: () => void;
+    onTrialConflict?: () => void;
 }) {
     const t = useTranslations("Forecast");
     const freshness = useTranslations("Enums.Freshness");
@@ -334,6 +339,7 @@ export function ForecastSummary({
                             result={result}
                             disabled={exportsWaiting}
                             onRefresh={onRefresh}
+                            onConflict={onTrialConflict}
                         />
                     </div>
                 }
@@ -433,7 +439,6 @@ export function ForecastSummary({
                     outages={dayOutages}
                     date={forecast.date}
                     timezone={forecast.timezone}
-                    asOf={forecast.as_of}
                 />
             )}
             {state && !hasPartialDayOutage && (

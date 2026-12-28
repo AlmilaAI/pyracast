@@ -1451,6 +1451,7 @@ class ForecastDayOutput(ForecastEnvelope):
     updated_at = serializers.DateTimeField(allow_null=True)
     calculated_afterwards = serializers.BooleanField()
     outage_unknown = serializers.BooleanField(default=False)
+    full_stop = serializers.BooleanField(default=False)
     daylight_windows = DaylightWindowOutput(many=True, allow_null=True, required=False)
     unavailable_reason = serializers.ChoiceField(
         choices=DayUnavailableReason.choices, allow_null=True

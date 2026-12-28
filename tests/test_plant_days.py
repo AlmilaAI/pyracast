@@ -105,6 +105,7 @@ FORECAST_DAY = {
     "partial",
     "affected",
     "outage_unknown",
+    "full_stop",
     "rows",
     "updated_at",
 }
@@ -223,6 +224,11 @@ def reduced_forecast(read: dict[str, Any]) -> dict[str, Any]:
         "partial": partial,
         "affected": affected,
         "outage_unknown": outage_unknown,
+        "full_stop": bool(
+            scenario is not None
+            and scenario["status"] in {"estimated", "planned"}
+            and acted is scenario["result"]
+        ),
         "rows": rows
         if any(row["mwh"] is not None or row["affected_mwh"] is not None for row in rows)
         else [],
@@ -489,9 +495,11 @@ def test_an_outage_day_carries_its_affected_figures(
         assert outage["affected"]["total_mwh"] > outage["total_mwh"]
         assert affected[9] > outage["rows"][9]["mwh"]
         assert outage["outage_unknown"] is False
+        assert outage["full_stop"] is True
     else:
         assert outage["affected"]["total_mwh"] is None
         assert outage["outage_unknown"] is True
+        assert outage["full_stop"] is False
         assert affected[10] is None
     assert days[TODAY - timedelta(days=2)]["affected"] is None
     assert {row["affected_mwh"] for row in days[TODAY - timedelta(days=2)]["rows"]} == {None}
@@ -528,6 +536,7 @@ def test_a_refused_or_empty_day_carries_its_reason_without_rows(
         "partial": False,
         "affected": None,
         "outage_unknown": False,
+        "full_stop": False,
         "rows": [],
         "updated_at": None,
     }

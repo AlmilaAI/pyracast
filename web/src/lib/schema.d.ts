@@ -2129,6 +2129,8 @@ export interface components {
             calculated_afterwards: boolean;
             /** @default false */
             outage_unknown?: boolean;
+            /** @default false */
+            full_stop?: boolean;
             daylight_windows?:
                 components["schemas"]["DaylightWindowOutput"][] | null;
             issue?: components["schemas"]["IssueOutput"] | null;

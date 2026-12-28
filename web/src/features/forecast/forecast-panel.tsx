@@ -242,6 +242,7 @@ export function ForecastPanel({
                     pastDay={pastDay}
                     onToggleAsIssued={onToggleAsIssued}
                     onRefresh={onRefresh}
+                    onTrialConflict={trial.invalidate}
                 />
             ) : (
                 <RetrospectiveSummary

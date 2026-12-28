@@ -10,6 +10,7 @@ import {
     type ReturnHourStates,
 } from "../src/features/forecast/panel/return-hour-trial";
 import type { Forecast } from "../src/lib/api";
+import { formatSummaryQuantity } from "../src/lib/format/number";
 import { accessibilityViolations } from "./support/accessibility";
 import { test as browserTest } from "./support/test";
 import * as ws from "./support/workspace";
@@ -696,3 +697,233 @@ test("formatDayOutageLines keeps empty input empty", () => {
         }),
     ).toEqual([]);
 });
+
+test("trialDayTotal sums exact decimals at half-way rounding boundaries (7 * 10.035 = 70.25 MWh)", () => {
+    const hrs = Array.from({ length: 7 }, (_, i) =>
+        iso(Date.parse(`${DAY}T00:00:00+03:00`) + (8 + i) * HOUR),
+    );
+    const states: ReturnHourStates = {
+        outages: [
+            {
+                effect: "plant_stopped",
+                stations_out: [],
+                available_dc_mw: null,
+            },
+        ],
+        hours: hrs,
+        hourly_states: [
+            Object.fromEntries(hrs.map((h) => [h, 10.035])),
+            Object.fromEntries(hrs.map((h) => [h, 0])),
+        ],
+        quarter_states: [],
+    };
+    const total = trialDayTotal(states, [0]);
+    expect(total).toBe(70.245);
+    expect(formatSummaryQuantity("en", total, ws.licensed100MwUnits)).toBe(
+        "70.25\u00a0MWh",
+    );
+});
+
+browserTest(
+    "excel 409 invalidates active trial even if refresh fails, persistent 409 shows error, and as-issued toggle never restores a discarded trial",
+    async ({ page }) => {
+        const hrs = Array.from({ length: 8 }, (_, i) =>
+            iso(Date.parse(`${DAY}T00:00:00+03:00`) + (8 + i) * HOUR),
+        );
+        const states: ReturnHourStates = {
+            outages: [
+                {
+                    effect: "plant_stopped",
+                    stations_out: [],
+                    available_dc_mw: null,
+                },
+            ],
+            hours: hrs,
+            hourly_states: [
+                Object.fromEntries(hrs.map((h) => [h, 5])),
+                Object.fromEntries(hrs.map((h) => [h, 0])),
+            ],
+            quarter_states: [],
+        };
+        const baseForecast = dayForecast(DAY, {
+            normalAt: () => 5,
+            stoppedAt: () => 0,
+            otherAt: () => 5,
+            otherAssumption: "outage_over",
+            returnHoursAvailable: true,
+            figureStamp: "6666666666666666",
+        });
+        baseForecast.issue = {
+            slot_at: "2026-11-14T06:00:00Z",
+            issued_at: "2026-11-14T06:00:00Z",
+        };
+        baseForecast.forecast_update = {
+            state: "updated",
+            updated_at: "2026-11-14T08:30:00Z",
+            as_issued_available: true,
+            showing_as_issued: false,
+        };
+
+        // 1. Open trial, select 11:00, switch to as-issued and back -> trial stays discarded (not restored).
+        let rhCalls = 0;
+        let failForecast = false;
+        let forceConflict = false;
+        await page.clock.setFixedTime(new Date(NOW_ISO));
+        await ws.mockApi(page);
+        const session = {
+            ...ws.sessionIdentity(ws.firstAccount),
+            language: "en",
+        };
+        const site = {
+            ...ws.region,
+            plant: { ...ws.plant, display_units: ws.licensed100MwUnits },
+            reminder: null,
+        };
+        await page.route("**/api/session/", (r) =>
+            r.fulfill({ json: session }),
+        );
+        await page.route("**/api/tenants/1/sites/", (r) =>
+            r.fulfill({ json: ws.paged([site]) }),
+        );
+        await page.route("**/plants/21/forecast/return-hours/**", (r) => {
+            rhCalls += 1;
+            if (forceConflict)
+                return r.fulfill({ status: 409, json: { code: "conflict" } });
+            return r.fulfill({
+                status: 200,
+                json: {
+                    figure_stamp: "6666666666666666",
+                    return_hours: states,
+                },
+            });
+        });
+        await page.route("**/plants/21/forecast/export/**", (r) =>
+            r.fulfill({ status: 409, json: { code: "conflict" } }),
+        );
+        await page.route("**/plants/21/forecast/?*", (r) => {
+            if (failForecast)
+                return r.fulfill({ status: 500, json: { code: "error" } });
+            const asIssued = r.request().url().includes("as_issued=true");
+            return r.fulfill({
+                json: asIssued
+                    ? {
+                          ...baseForecast,
+                          return_hours_available: false,
+                          forecast_update: {
+                              ...baseForecast.forecast_update,
+                              showing_as_issued: true,
+                          },
+                      }
+                    : baseForecast,
+            });
+        });
+        await page.goto(`/app/w/1/plants/11/forecast/?date=${DAY}`);
+        const toggle = page.getByRole("button", { name: /Try another hour/ });
+        await toggle.click();
+        const select = page.getByRole("combobox", { name: "Return hour" });
+        await select.selectOption({ label: "11:00" });
+        await expect(
+            page.getByText("Trial 25.00 MWh · Only you see this."),
+        ).toBeVisible();
+        await page
+            .getByRole("button", { name: /Show the .* forecast/ })
+            .click();
+        await expect(toggle).toHaveCount(0);
+        await page
+            .getByRole("button", { name: "Show current forecast" })
+            .click();
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await expect(
+            page.getByRole("button", { name: "Copy 24 hours (MWh)" }),
+        ).toBeVisible();
+
+        // 2. Re-open trial (fresh request), then Excel returns 409 while forecast refresh fails (500) -> trial drops immediately!
+        await toggle.click();
+        expect(rhCalls).toBe(2);
+        await expect(
+            page.getByRole("button", { name: "Copy trial (24 hours, MWh)" }),
+        ).toBeVisible();
+        failForecast = true;
+        await page.getByRole("button", { name: "Download Excel" }).click();
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await expect(
+            page.getByRole("button", { name: "Copy 24 hours (MWh)" }),
+        ).toBeVisible();
+
+        // 3. Persistent 409 on same figure_stamp exposes failure after one refresh instead of silently closing forever.
+        failForecast = false;
+        forceConflict = true;
+        await toggle.click();
+        await expect(toggle).toHaveAttribute("aria-expanded", "false");
+        await toggle.click();
+        await expect(
+            page.getByText("Could not load return hours."),
+        ).toBeVisible();
+    },
+);
+
+browserTest(
+    "archived yesterday outage uses reading time (past tense) and overlapping panel limits do not contradict each other",
+    async ({ page }) => {
+        // 1. Yesterday (2026-11-13) viewed on 2026-11-14 with stale as_of from yesterday morning -> past tense "dün ... durdu."
+        const yesterday = "2026-11-13";
+        const archived = dayForecast(yesterday, {
+            normalAt: () => 4,
+            stoppedAt: (h) => (h >= 9 && h < 11 ? 0 : 4),
+            otherAt: () => 4,
+            otherAssumption: "no_outage",
+            dayOutages: [
+                {
+                    effect: "plant_stopped",
+                    starts_at: `${yesterday}T06:00:00Z`,
+                    ends_at: `${yesterday}T08:00:00Z`,
+                    stations_out: [],
+                    available_dc_mw: null,
+                },
+            ],
+        });
+        archived.as_of = `${yesterday}T05:00:00Z`;
+        archived.freshness = "archived";
+        await setupPage(page, {
+            lang: "tr",
+            date: yesterday,
+            forecastBody: () => archived,
+        });
+        await expect(
+            page.getByText("Santralin tamamı dün 09:00–11:00 arası durdu."),
+        ).toBeVisible();
+
+        // 2. Overlapping panel limits (70 MWp and 80 MWp) both describe caps rather than contradictory working capacities.
+        const limitsForecast = dayForecast(DAY, {
+            normalAt: () => 3,
+            otherAt: () => 5,
+            otherAssumption: "outage_goes_on",
+            dayOutages: [
+                {
+                    effect: "reduced_capacity",
+                    starts_at: `${TODAY}T04:30:00Z`,
+                    ends_at: `${DAY}T08:00:00Z`,
+                    stations_out: [],
+                    available_dc_mw: 70,
+                },
+                {
+                    effect: "reduced_capacity",
+                    starts_at: `${TODAY}T04:30:00Z`,
+                    ends_at: `${DAY}T12:00:00Z`,
+                    stations_out: [],
+                    available_dc_mw: 80,
+                },
+            ],
+        });
+        await setupPage(page, {
+            lang: "tr",
+            forecastBody: () => limitsForecast,
+        });
+        await expect(
+            page.getByText("Panel gücü yarın 11:00'e kadar en fazla 70 MWp."),
+        ).toBeVisible();
+        await expect(
+            page.getByText("Panel gücü yarın 15:00'e kadar en fazla 80 MWp."),
+        ).toBeVisible();
+    },
+);

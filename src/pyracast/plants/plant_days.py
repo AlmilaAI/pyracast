@@ -87,6 +87,7 @@ class ForecastDay:
     updated_at: datetime | None = None
     calculated_afterwards: bool = False
     outage_unknown: bool = False
+    full_stop: bool = False
 
 
 @dataclass(frozen=True)
@@ -323,6 +324,11 @@ def _projected(
             or UNKNOWN_IMPACT_FLAG in (scenario["result"].get("quality_flags") or ())
         )
     )
+    full_stop = bool(
+        scenario is not None
+        and scenario.get("status") in {"estimated", "planned"}
+        and acted is scenario["result"]
+    )
     return ForecastDay(
         date=day,
         timezone=outlook["timezone"],
@@ -343,6 +349,7 @@ def _projected(
         updated_at=updated_at,
         calculated_afterwards=calculated_afterwards,
         outage_unknown=outage_unknown,
+        full_stop=full_stop,
     )
 
 

@@ -293,12 +293,17 @@ def plant_outlook(
                 as_issued=as_issued,
                 overlays=tuple(row for row in known.stops if row.overlaps(*day_bounds)),
             )
+            served_resolution = (
+                int(outlook["result"]["resolution_minutes"])
+                if isinstance(outlook["result"], Mapping)
+                else requested
+            )
             outlook["figure_stamp"] = _checked_figure_stamp(
                 chosen,
                 effective_chosen,
                 known,
                 as_issued=as_issued,
-                resolution_minutes=requested,
+                resolution_minutes=served_resolution,
                 expected_stamp=expected_stamp,
             )
             acted = (

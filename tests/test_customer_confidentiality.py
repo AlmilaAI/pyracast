@@ -137,6 +137,7 @@ CUSTOMER_FIELDS = {
     "day_outages",
     "expected_stamp",
     "figure_stamp",
+    "full_stop",
     "hourly_states",
     "outage_unknown",
     "outages",

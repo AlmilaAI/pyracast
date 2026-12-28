@@ -1,6 +1,6 @@
 "use client";
 import { useLocale, useTranslations } from "next-intl";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import type { Forecast } from "@/lib/api";
@@ -109,6 +109,7 @@ export type ReturnHourTrialView = {
     toggle: () => void;
     select: (index: number, value: string) => void;
     retry: () => void;
+    invalidate: () => void;
 };
 
 export function useReturnHourTrial({
@@ -137,8 +138,24 @@ export function useReturnHourTrial({
     );
     const scopeKey = `${forecast.plant_id ?? plant.id}|${forecast.date}|${forecast.figure_stamp ?? ""}|${forecast.forecast_update?.state ?? ""}|${forecast.other_figure?.assumption ?? ""}|${allowed ? "1" : "0"}`;
     const [state, setState] = useState<TrialState>(() => closedTrial(scopeKey));
+    if (state.scopeKey !== scopeKey) {
+        setState(closedTrial(scopeKey));
+    }
     const current = state.scopeKey === scopeKey ? state : closedTrial(scopeKey);
     const requestSeq = useRef(0);
+    const conflictStamp = useRef<string | null>(null);
+
+    useEffect(() => {
+        conflictStamp.current = null;
+        return () => {
+            requestSeq.current += 1;
+        };
+    }, [scopeKey]);
+
+    function invalidate() {
+        requestSeq.current += 1;
+        setState(closedTrial(scopeKey));
+    }
 
     async function load() {
         const seq = ++requestSeq.current;
@@ -166,6 +183,7 @@ export function useReturnHourTrial({
                     : import("./return-hour-trial-panel"),
             ]);
             if (requestSeq.current !== seq) return;
+            conflictStamp.current = null;
             if (!answer.return_hours) {
                 setState(closedTrial(scopeKey));
                 onRefresh?.();
@@ -183,9 +201,13 @@ export function useReturnHourTrial({
         } catch (error) {
             if (requestSeq.current !== seq) return;
             if (error instanceof ApiError && error.status === 409) {
-                setState(closedTrial(scopeKey));
-                onRefresh?.();
-                return;
+                const stamp = forecast.figure_stamp ?? "";
+                if (conflictStamp.current !== stamp) {
+                    conflictStamp.current = stamp;
+                    setState(closedTrial(scopeKey));
+                    onRefresh?.();
+                    return;
+                }
             }
             setState({
                 scopeKey,
@@ -243,6 +265,7 @@ export function useReturnHourTrial({
             toggle,
             select,
             retry: () => void load(),
+            invalidate,
         };
     }
 
@@ -316,5 +339,6 @@ export function useReturnHourTrial({
         toggle,
         select,
         retry: () => void load(),
+        invalidate,
     };
 }

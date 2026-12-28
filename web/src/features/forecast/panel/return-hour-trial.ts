@@ -89,18 +89,56 @@ function maskForInstant(
     return 0;
 }
 
-/** Exact sum of sunlit hourly trial energies (MWh), matching Excel's `SUM` over daylight hours. */
+function parseDecimalParts(value: number): { digits: bigint; scale: number } {
+    if (!Number.isFinite(value) || value === 0) return { digits: 0n, scale: 0 };
+    const text = String(value);
+    const sign = text.startsWith("-") ? -1n : 1n;
+    const body = sign < 0n ? text.slice(1) : text;
+    const [mantissa = "0", expPart] = body.split(/[eE]/);
+    const exp = expPart ? Number(expPart) : 0;
+    const [whole = "0", frac = ""] = mantissa.split(".");
+    const raw = BigInt(`${whole}${frac}`);
+    const scale = frac.length - exp;
+    if (scale < 0)
+        return { digits: sign * raw * 10n ** BigInt(-scale), scale: 0 };
+    return { digits: sign * raw, scale };
+}
+
+function sumExactDecimals(values: readonly number[]): number {
+    let maxScale = 0;
+    const parsed = values.map((value) => {
+        const part = parseDecimalParts(value);
+        if (part.scale > maxScale) maxScale = part.scale;
+        return part;
+    });
+    let total = 0n;
+    for (const { digits, scale } of parsed) {
+        total += digits * 10n ** BigInt(maxScale - scale);
+    }
+    if (total === 0n) return 0;
+    if (maxScale === 0) return Number(total);
+    const negative = total < 0n;
+    const abs = (negative ? -total : total)
+        .toString()
+        .padStart(maxScale + 1, "0");
+    const split = abs.length - maxScale;
+    return Number(
+        `${negative ? "-" : ""}${abs.slice(0, split)}.${abs.slice(split)}`,
+    );
+}
+
+/** Exact decimal sum of sunlit hourly trial energies (MWh), matching Excel's `SUM` and `ROUND` at half-way boundaries. */
 export function trialDayTotal(
     states: ReturnHourStates,
     thresholds: readonly number[],
 ): number {
-    let total = 0;
+    const terms: number[] = [];
     for (let index = 0; index < states.hours.length; index++) {
         const key = states.hours[index]!;
         const mask = trialMask(thresholds, index);
-        total += states.hourly_states[mask]?.[key] ?? 0;
+        terms.push(states.hourly_states[mask]?.[key] ?? 0);
     }
-    return total;
+    return sumExactDecimals(terms);
 }
 
 /** Replace the second column (`other_energy_mwh` & `other_mean_power_mw`) with trial values. */

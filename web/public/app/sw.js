@@ -1026,6 +1026,7 @@ const FORECAST_DAY = {
         value === undefined || value === null || isInstant(value),
     calculated_afterwards: (value) => value === undefined || isFlag(value),
     outage_unknown: (value) => value === undefined || isFlag(value),
+    full_stop: (value) => value === undefined || isFlag(value),
     total_mwh: isFigure,
     partial: isFlag,
     affected: orNull((affected) =>
@@ -1396,6 +1397,7 @@ function normalizeSavedDay(day) {
         return day;
     return {
         ...day,
+        full_stop: true,
         total_mwh: day.affected.total_mwh,
         partial: day.affected.partial,
         affected: {
@@ -1478,6 +1480,13 @@ function forecastMark(message) {
     return `<p class="mark">${escape(message)}</p>`;
 }
 
+function isFullStop(day) {
+    return (
+        day.full_stop === true ||
+        (day.affected !== null && LEGACY_FULL_OUTAGE.has(day.affected.status))
+    );
+}
+
 function forecastNotes(text, day, format, language, units) {
     const number = new Intl.NumberFormat(language, {
         maximumFractionDigits: Math.max(units.summary_decimals, 2),
@@ -1487,14 +1496,13 @@ function forecastNotes(text, day, format, language, units) {
     const state = day.assumed_state;
     const basis = day.forecast_basis;
     const parts = [];
+    const stopped = isFullStop(day);
     const showState =
         Number.isFinite(state?.panels_mwp) &&
         state.panels_mwp >= 0 &&
-        isFlag(state.whole_plant);
+        isFlag(state.whole_plant) &&
+        !(stopped && state.whole_plant);
     if (showState) {
-        const stopped =
-            day.affected !== null &&
-            LEGACY_FULL_OUTAGE.has(day.affected.status);
         const panels = power(state.panels_mwp, units.dc_power);
         const count =
             Number.isInteger(state.station_count) &&
@@ -1610,11 +1618,12 @@ function forecastDayNotes(text, day, zone, format) {
 }
 
 function resolveSecondFigure(text, day) {
+    if (day.affected === null || day.affected.status === "unknown_impact")
+        return { affected: null, scenario: null };
     const hasSecond =
-        day.affected !== null &&
-        (OTHER_ASSUMPTIONS.has(day.affected.status) ||
-            day.affected.total_mwh !== null ||
-            day.rows.some((row) => row.affected_mwh !== null));
+        OTHER_ASSUMPTIONS.has(day.affected.status) ||
+        day.affected.total_mwh !== null ||
+        day.rows.some((row) => row.affected_mwh !== null);
     if (!hasSecond) return { affected: null, scenario: null };
     const affected = day.affected;
     const key = OTHER_ASSUMPTIONS.has(affected.status)
@@ -1864,6 +1873,7 @@ function charts(text, plant, day, format, language, scenario, unitFormat) {
     const rows = day.rows.map((row) => ({
         ...row,
         mwh: invalid(row) ? null : row.mwh,
+        affected_mwh: scenario ? row.affected_mwh : null,
         start: Date.parse(row.start),
         end: Date.parse(row.end),
     }));

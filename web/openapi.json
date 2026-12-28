@@ -11016,6 +11016,10 @@
                         "type": "boolean",
                         "default": false
                     },
+                    "full_stop": {
+                        "type": "boolean",
+                        "default": false
+                    },
                     "daylight_windows": {
                         "type": "array",
                         "items": {

@@ -183,3 +183,112 @@ test("sw.js offline forecast texts match web/messages/{en,tr}/forecast.json and 
         expect(statusHtml).toContain(msg.latestUsableProductionStale!);
     }
 });
+
+test("legacy unknown_impact record does not mislabel incomplete production as uninterrupted", async () => {
+    for (const language of ["en", "tr"] as const) {
+        const msg = MESSAGES[language];
+        const html = await renderOfflineDay(language, {
+            total_mwh: 836,
+            affected: {
+                status: "unknown_impact",
+                total_mwh: 684,
+                partial: true,
+            },
+            rows: [
+                {
+                    start: "2026-11-11T09:00:00Z",
+                    end: "2026-11-11T10:00:00Z",
+                    mwh: 418,
+                    affected_mwh: 342,
+                },
+                {
+                    start: "2026-11-11T10:00:00Z",
+                    end: "2026-11-11T11:00:00Z",
+                    mwh: 418,
+                    affected_mwh: 342,
+                },
+            ],
+        });
+        expect(html).toContain(msg.unknownImpact!);
+        expect(html).not.toContain("684");
+        expect(html).not.toContain(msg.withoutOutage!);
+        expect(html).not.toContain(
+            `<th scope="col">${msg.forecast!} (MWh)</th>`,
+        );
+    }
+});
+
+test("fresh full-stop offline record suppresses whole-plant-in-service assumption and keeps partial note outside stop", async () => {
+    const fullStopWhole = await renderOfflineDay("en", {
+        total_mwh: 0,
+        full_stop: true,
+        affected: { status: "outage_over", total_mwh: 836, partial: false },
+        assumed_state: {
+            whole_plant: true,
+            panels_mwp: 92,
+            station_count: 10,
+            stations_in_service: 10,
+            since: null,
+        },
+        forecast_basis: {
+            panel_capacity_mwp: 92,
+            limit_mw: 80,
+            limit_kind: "export_limit",
+            measurement_basis: "net_export",
+            history_from: "2026-10-01",
+            history_through: "2026-11-10",
+            meter_days: 40,
+            configuration_assumed: false,
+            simulated: false,
+            latest_usable_production_day: "2026-11-10",
+        },
+        rows: [
+            {
+                start: "2026-11-11T09:00:00Z",
+                end: "2026-11-11T10:00:00Z",
+                mwh: 0,
+                affected_mwh: 418,
+            },
+            {
+                start: "2026-11-11T10:00:00Z",
+                end: "2026-11-11T11:00:00Z",
+                mwh: 0,
+                affected_mwh: 418,
+            },
+        ],
+    });
+    expect(fullStopWhole).toContain("<strong>0.00 <span>MWh</span></strong>");
+    expect(fullStopWhole).toContain("<strong>836.00 <span>MWh</span></strong>");
+    expect(fullStopWhole).toContain("If the outage ends");
+    expect(fullStopWhole).not.toContain("whole plant in service");
+    expect(fullStopWhole).toContain("Panel capacity: 92 MWp");
+
+    const fullStopPartial = await renderOfflineDay("en", {
+        total_mwh: 0,
+        full_stop: true,
+        affected: { status: "outage_over", total_mwh: 500, partial: false },
+        assumed_state: {
+            whole_plant: false,
+            panels_mwp: 60,
+            station_count: 10,
+            stations_in_service: 6,
+            since: null,
+        },
+        rows: [
+            {
+                start: "2026-11-11T09:00:00Z",
+                end: "2026-11-11T10:00:00Z",
+                mwh: 0,
+                affected_mwh: 250,
+            },
+            {
+                start: "2026-11-11T10:00:00Z",
+                end: "2026-11-11T11:00:00Z",
+                mwh: 0,
+                affected_mwh: 250,
+            },
+        ],
+    });
+    expect(fullStopPartial).toContain("Apart from the recorded full outage");
+    expect(fullStopPartial).toContain("60 MWp of panel capacity in service");
+});
