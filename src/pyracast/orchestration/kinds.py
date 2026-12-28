@@ -1,11 +1,15 @@
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 
+from django.db.models import Q, Value
 from dramatiq import Actor, Broker
 
 from pyracast.background.actor import job_actor
-from pyracast.metering.acquisition import acquire_meter_period
+from pyracast.background.deadlines import DISPATCH_RESERVATION
+from pyracast.background.lease import claimable
+from pyracast.metering.acquisition import deliver_meter_period
 from pyracast.metering.market_directory import deliver_market_directory
 from pyracast.metering.market_prices import deliver_market_price
 from pyracast.metering.market_priority import DIRECTORY, PRICE, ExtraLiveDue
@@ -19,23 +23,34 @@ from pyracast.metering.runtime import deliver_epias
 from pyracast.method_forecasts.access_probe import deliver_access_probe
 from pyracast.method_forecasts.background_admission import (
     admit_background_projection,
-    admit_production,
     admit_production_import,
     mark_background_served,
 )
 from pyracast.method_forecasts.forecast_update_runtime import deliver_forecast_update
-from pyracast.method_forecasts.morning_schedule import morning_opportunity_open
+from pyracast.method_forecasts.morning_schedule import (
+    morning_opportunity_open,
+    open_morning_opportunities,
+)
 from pyracast.method_forecasts.morning_turns import deliver_in_turn
 from pyracast.method_forecasts.past_preparation import deliver_past
 from pyracast.method_forecasts.projection_priority import projection_priorities
 from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+from pyracast.method_forecasts.retrospective_throttle import foreground_projection_ready
+from pyracast.method_forecasts.slots import open_method_slots
 from pyracast.method_forecasts.stop_judgement_runtime import deliver_stop_judgement
 from pyracast.method_forecasts.weather_history_delivery import deliver_weather_feed
 from pyracast.method_forecasts.weather_requests import centre_run_meter
 from pyracast.notifications.issue_mail_status import forget_forecasts
 from pyracast.notifications.runtime import deliver_notification, deliver_outbound_mail
 from pyracast.outreach.runtime import deliver_outreach_mail
-from pyracast.plants.models import ForecastUpdateLane
+from pyracast.plants.models import (
+    ForecastUpdateLane,
+    ForecastUpdateState,
+    ForecastUpdateStatus,
+    Plant,
+    active_plant,
+    eligible_update_plant,
+)
 from pyracast.plants.production_import_runtime import deliver_production_import
 from pyracast.weather_centres.collection import deliver_centre_run
 
@@ -58,6 +73,40 @@ REMINDER = JobKind("send_forecast_reminder", MAIL_QUEUE, deliver_notification, p
 OUTBOUND_MAIL = JobKind("send_outbound_mail", MAIL_QUEUE, deliver_outbound_mail, priority=50)
 
 
+def _worker_turn_waiting(now: datetime) -> bool:
+    """Whether a forecast, morning weather look, outage check or forward update needs this run."""
+    forward = ForecastUpdateState.objects.filter(
+        eligible_update_plant("plant__"),
+        (
+            Q(
+                status__in=(ForecastUpdateStatus.PENDING, ForecastUpdateStatus.RETRY),
+                available_at__lte=now,
+            )
+            | claimable(ForecastUpdateStatus.RUNNING, now)
+        ),
+        lane=ForecastUpdateLane.FORWARD,
+    )
+    stops = Plant.objects.filter(
+        active_plant(),
+        current_configuration__isnull=False,
+    ).filter(
+        Q(stop_judgement_due_at__lte=now)
+        | Q(stop_judgement_dispatched_at__gt=now - DISPATCH_RESERVATION)
+    )
+    return (
+        open_method_slots(now, now)
+        .order_by()
+        .values(hit=Value(1))[:1]
+        .union(
+            open_morning_opportunities(now, now).order_by().values(hit=Value(1))[:1],
+            forward.order_by().values(hit=Value(1))[:1],
+            stops.order_by().values(hit=Value(1))[:1],
+            all=True,
+        )
+        .exists()
+    )
+
+
 def _market_kinds(
     extra_live_due: ExtraLiveDue = morning_opportunity_open,
 ) -> tuple[JobKind, ...]:
@@ -77,7 +126,12 @@ def _market_kinds(
         ),
         market_kind(
             "acquire_meter_period",
-            partial(acquire_meter_period, admit=admit_production, extra_live_due=extra_live_due),
+            partial(
+                deliver_meter_period,
+                extra_live_due=extra_live_due,
+                yield_turn=_worker_turn_waiting,
+                yield_history=foreground_projection_ready,
+            ),
         ),
         market_kind(DIRECTORY, partial(deliver_market_directory, extra_live_due=extra_live_due)),
         market_kind(ACTOR, partial(deliver_official_schedule, extra_live_due=extra_live_due)),

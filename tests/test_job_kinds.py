@@ -141,7 +141,6 @@ def test_the_dispatcher_routes_actors_through_their_stored_phases(
         "dispatch_background": [
             "import_production_history",
             "deliver_weather_feed",
-            "acquire_meter_period",
             "update_forecast_background",
             "compute_retrospective_unit",
             "prepare_forecast_past",

@@ -31,8 +31,6 @@ from pyracast.metering.models import (
     MeterRequirement,
     MeterSend,
 )
-from pyracast.method_forecasts.background_admission import Resource
-from pyracast.method_forecasts.background_candidates import ranked_background_candidates
 from pyracast.orchestration import dispatcher
 from pyracast.orchestration.dispatcher import _publish_between_cycles, _publish_market_turn
 from tests.support.account_sessions import elsewhere
@@ -135,7 +133,7 @@ class Source:
         return self.answer(request)
 
     def ask(self, piece: MeterRequirement, now: datetime = AT) -> MeterRequirement:
-        acquisition.acquire_meter_period(piece.pk, admit=lambda *_: True, now=now)
+        acquisition.acquire_meter_period(piece.pk, now=now)
         piece.refresh_from_db()
         return piece
 
@@ -218,26 +216,31 @@ def history_pause() -> datetime | None:
     return MarketAccount.objects.get().history_paused_until
 
 
-def test_the_last_calls_of_the_minute_are_left_to_live_work(
-    monkeypatch: pytest.MonkeyPatch,
+def test_the_last_calls_of_the_minute_are_left_to_console_work(
+    operator: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = Source(monkeypatch, published_with(allowance(9, 40)))
     first, past = days(2)
 
     assert source.ask(first).status == "completed"
 
-    live = reading(AT.date() - timedelta(days=1), background=False)
+    nightly = reading(AT.date() - timedelta(days=1), background=False)
     paused = history_pause()
     assert paused is not None
     assert timedelta(seconds=41) <= paused - AT < timedelta(seconds=45)
     assert MarketAccount.objects.get().provider_pause_until is None
     within = paused - timedelta(seconds=1)
-    assert reserve(within, METER, background_meter_id=past.pk) is None
+    assert reserve(within, METER) is None
     assert source.ask(past, within).attempts == 0
-    assert source.ask(live, within).status == "completed"
+    assert source.ask(nightly, within).attempts == 0
+    monkeypatch.setattr(timezone, "now", lambda: within)
+    with manual_request(operator.pk) as (token, _):
+        assert MarketAccount.objects.get().lease_token == token
+    assert reserve(paused, METER) == (METER, nightly.pk)
+    assert source.ask(nightly, paused).status == "completed"
     resumed = history_pause()
     assert resumed is not None
-    assert reserve(resumed, METER, background_meter_id=past.pk) == (METER, past.pk)
+    assert reserve(resumed, METER) == (METER, past.pk)
 
 
 def test_a_spent_minute_costs_only_its_own_rest_however_often_it_comes(
@@ -307,10 +310,8 @@ def test_an_hour_behind_a_block_leaves_the_queue_whole(monkeypatch: pytest.Monke
     pieces = days(8)
 
     def turn(now: datetime) -> None:
-        for candidate in ranked_background_candidates(now, Resource.MARKET):
-            if reserve(now, METER, background_meter_id=candidate.job_id):
-                source.ask(MeterRequirement.objects.get(pk=candidate.job_id), now)
-                return
+        if chosen := reserve(now, METER):
+            source.ask(MeterRequirement.objects.get(pk=chosen[1]), now)
 
     for minute in range(60):
         turn(AT + minute * MINUTE)

@@ -30,6 +30,7 @@ from pyracast.metering.models import (
     MarketAccount,
     MarketDispatchCleanup,
     MarketDispatchKind,
+    MeterRequirement,
     OfficialEdition,
     OfficialRequest,
     OfficialResource,
@@ -113,6 +114,9 @@ def test_a_schedule_job_observes_its_own_pause_on_dispatch_and_worker_delivery(
         EpiasCollectionJob.objects.filter(connection=meter).update(
             available_at=deadline + timedelta(days=1)
         )
+        MeterRequirement.objects.filter(
+            period__collection__metersubscription__connection=meter
+        ).update(available_at=deadline + timedelta(days=1))
         enqueue_discovery(NOW)
         job = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
         run = run_official_schedule_discovery
@@ -819,6 +823,16 @@ def test_dispatcher_serves_pending_discovery_after_foreground_meter_work_finishe
     )
     enqueue_discovery(at)
     discovery = ScheduleDiscoveryJob.objects.get(connection_revision__connection=meter)
+    from pyracast.epias import TIMEZONE
+    from pyracast.metering.market_price_models import MarketPrice, PriceSeries
+
+    MarketPrice.objects.create(
+        series=PriceSeries.DAY_AHEAD,
+        starts_at=at.astimezone(TIMEZONE).replace(hour=0, minute=0, second=0, microsecond=0),
+        publication=1,
+        price=0,
+        first_seen_at=at - timedelta(hours=11),
+    )
     DirectoryRefresh.objects.all().delete()
 
     broker = StubBroker()

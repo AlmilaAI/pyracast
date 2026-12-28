@@ -693,8 +693,14 @@ def test_quiet_cycle_evaluates_live_work_once_and_flips_on_update_window_boundar
     with captured_statements() as boundary_stmts:
         assert admission.withdrawn_editions() is first_withdrawn
         assert admission.quiet_for_planning(datetime(2026, 11, 10, 5, 25, 0, tzinfo=UTC)) is False
-        assert admission.live_priority(datetime(2026, 11, 10, 5, 29, 59, tzinfo=UTC)) is False
-        assert admission.live_priority(datetime(2026, 11, 10, 5, 30, 0, tzinfo=UTC)) is True
+        assert (
+            admission.live_priority(datetime(2026, 11, 10, 5, 29, 59, tzinfo=UTC), market=False)
+            is False
+        )
+        assert (
+            admission.live_priority(datetime(2026, 11, 10, 5, 30, 0, tzinfo=UTC), market=False)
+            is True
+        )
     assert boundary_stmts == []
 
 
@@ -1095,7 +1101,7 @@ def test_same_cycle_live_work_and_retention_writes_reach_later_phases(
     queued2 = [Message.decode(raw).actor_name for raw in broker2.queues[METERING.queue].queue]
     assert METERING.actor not in queued2
     broker2.close()
-    assert live_calls == 2
+    assert live_calls == 1
 
     # Expired ProductionImportJob purged by retention unblocks the background phase. The
     # method phase stays out: the morning look it opens would be live work of its own.

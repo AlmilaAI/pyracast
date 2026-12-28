@@ -914,7 +914,9 @@ def _pending_confirmation(
                     if step == "a":
                         admin, path, stale = client, url, initial["version"]
                         answers.append(_answer(response))
-        _directory_ticks(moment)
+        from tests.support.workspace_isolation import reconcile_directory_at
+
+        reconcile_directory_at(moment)
         if "a" in history[: index + 1]:
             answers.append(_answer(admin.get(path)))
     state = admin.get(path).json()
@@ -2641,7 +2643,7 @@ def test_a_new_workspace_projects_public_hours_without_the_previous_holders_reco
     night = NEXT_NIGHT + 2 * RETENTION + timedelta(days=1)
     due = schedule_night(MeterCollection.objects.get().pk, night)
     monkeypatch.setattr(acquisition, "get_epias_client", lambda: FixtureMeter(day_data))
-    acquisition.acquire_meter_period(due[0], now=night, admit=lambda *_: True)
+    acquisition.acquire_meter_period(due[0], now=night)
     assert MeterRequirement.objects.get(pk=due[0]).status == "completed"
     assert MeterTransmission.objects.filter(requirement_id=due[0], status="settled").count() == 1
     assert len(store.receipts) == 2
@@ -3308,6 +3310,12 @@ def _plan_twins(cases: tuple[tuple[str, bool], ...]) -> dict[tuple[str, bool], d
         }
         # The changed market catalogue is first available on a new catalogue day.
         clock.advance(timedelta(days=1))
+        from pyracast.metering.market_admission import reserve
+        from pyracast.metering.market_prices import collect_market_price
+        from pyracast.metering.market_priority import PRICE
+
+        while (price_work := reserve(clock.now, PRICE)) is not None:
+            collect_market_price(price_work[1], now=clock.now)
         results: dict[tuple[str, bool], dict[str, Any]] = {}
         for index, (order, purge) in enumerate(cases):
             fork = index + 1 < len(cases)
@@ -3524,6 +3532,12 @@ def _meter_twin(together: bool) -> dict[str, Any]:
         archived_realtime(a.plant, clock.now, 72)
         drain(clock)
         clock.advance(timedelta(days=1, hours=17))
+        from pyracast.metering.market_admission import reserve
+        from pyracast.metering.market_prices import collect_market_price
+        from pyracast.metering.market_priority import PRICE
+
+        while (price_work := reserve(clock.now, PRICE)) is not None:
+            collect_market_price(price_work[1], now=clock.now)
         publish_realtime()
         reconcile_directory_at(clock.now)
         for job in EpiasCollectionJob.objects.filter(
