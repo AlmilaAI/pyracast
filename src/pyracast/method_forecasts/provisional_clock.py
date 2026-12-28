@@ -9,7 +9,7 @@ from statistics import median
 
 # Admit an offset only after independent settled delivery days prove its benefit.
 PROVEN_OFFSETS: frozenset[int] = frozenset()
-RULE = "paired-solar-v1"
+RULE = "paired-solar-v2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,9 +135,12 @@ def decision(
             last_vote = row.vote
         if row.lead is not None:
             recent.append((day, row.lead))
-            if len(recent) == 3 and all(abs(value) < 0.5 for _, value in recent):
-                for aligned, _ in recent:
-                    suspect.pop(aligned, None)
+            if len(recent) == 3 and all(
+                abs(value) < 0.5 and observations[d].vote in (None, 0) for d, value in recent
+            ):
+                # Incomplete days cast no vote but belong to the same recovery interval.
+                while suspect and next(reversed(suspect)) >= recent[0][0]:
+                    suspect.popitem()
                 since = shifted = None
                 recovered = day
         if (

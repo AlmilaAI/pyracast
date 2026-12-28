@@ -480,17 +480,17 @@ class _Issuance:
         )
         self.unanswered.setdefault(day, why)
 
-    def counted_days(self, first: Calculation) -> dict[date, int]:
+    def counted_days(self, first: Calculation, days: tuple[date, ...]) -> dict[date, int]:
         """Of the record behind each target day; empty where the count fails."""
         work = self.prepared.days
-        if work and work.applied.keys() == set(self.prepared.target_days):
+        if work and work.applied.keys() >= set(days):
             return dict.fromkeys(work.applied, MIN_METER_DAYS)
         try:
-            return record_days(_full(self.prepared).record_for(max(self.prepared.target_days)))
+            return record_days(_full(self.prepared).record_for(max(days)))
         except OperationalError:
             raise
         except Exception as error:
-            self.note_failure(first, self.prepared.target_days, error)
+            self.note_failure(first, days, error)
             return {}
 
     def rows_in_turn(self, days: tuple[date, ...]) -> list[MethodIssue]:
@@ -508,9 +508,10 @@ class _Issuance:
             for calculation in SERVED
             if not self.of_a_past_day or calculation in (SERVED[0], SERVED[-1])
         )
-        counted = self.counted_days(corrections[0]) if corrections else {}
+        counted = self.counted_days(corrections[0], days) if corrections else {}
         rows: dict[date, MethodIssue] = {}
-        ordinary: Prepared | None = None
+        fallback: _Issuance | None = None
+        ordinary_counts: dict[date, int] = {}
         for calculation in corrections:
             for day in days:
                 if day in rows:
@@ -519,18 +520,33 @@ class _Issuance:
                     self.unanswered.setdefault(day, _Unanswered("short_record", False))
                 elif row := self.answer(calculation, day):
                     rows[day] = row
-                if (
-                    calculation == SERVED[0]
-                    and self.prepared.ordinary
-                    and day not in rows
-                    and day not in self.failed
+                    continue
+                # A refusal may be unrelated to the meter. Each lower tier starts masked.
+                if not self.prepared.ordinary or day in self.failed:
+                    continue
+                if fallback is None:
+                    fallback = replace(self, prepared=ordinary_history(self.prepared))
+                if day not in ordinary_counts:
+                    ordinary_counts[day] = fallback.counted_days(calculation, (day,)).get(day, 0)
+                if ordinary_counts[day] >= MIN_METER_DAYS and (
+                    row := fallback.answer(calculation, day)
                 ):
-                    ordinary = ordinary or ordinary_history(self.prepared)
-                    self.unanswered.pop(day, None)
-                    fallback = replace(self, prepared=ordinary)
-                    rows[day] = fallback.rows_in_turn((day,))[0]
+                    if calculation == SERVED[0]:
+                        self.unanswered.pop(day, None)
+                    rows[day] = row
         left = tuple(day for day in days if day not in rows)
-        return [*rows.values(), *self.last_rows(last, left)]
+        for row in self.last_rows(last, left):
+            day = row.target_date
+            if (
+                fallback is not None
+                and day not in self.failed
+                and row.status not in (MethodIssueStatus.ISSUED, MethodIssueStatus.METHOD_ERROR)
+            ):
+                retry = fallback.last_rows(last, (day,))[0]
+                if retry.status in (MethodIssueStatus.ISSUED, MethodIssueStatus.METHOD_ERROR):
+                    row = retry
+            rows[day] = row
+        return list(rows.values())
 
     def _applied(self, calculation: Calculation, day: date) -> bool:
         return (

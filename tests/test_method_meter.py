@@ -10,6 +10,7 @@ from pyracast.epias import EpiasPlant
 from pyracast.forecast_method.contract import MeterHour, PlantFacts, Site
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
+from pyracast.metering.models import EpiasConnection
 from pyracast.method_forecasts.assemble import meter_digest
 from pyracast.method_forecasts.capacity_save import save_capacity
 from pyracast.method_forecasts.checking import meter_day_complete
@@ -27,6 +28,7 @@ from pyracast.plants.measurements import (
     select_production_measurements,
 )
 from pyracast.plants.models import (
+    FAILED_VERSIONS,
     MeasurementBasis,
     MethodIssueOrigin,
     PlantConfiguration,
@@ -1036,23 +1038,9 @@ def test_a_code_switch_straddling_the_cutoff_keeps_the_last_known_run_on_replay(
     assert recorded_inputs_match(issued, replay)
 
 
-def test_provisional_clock_only_removes_surviving_rt_and_replays_the_winning_history(
-    monkeypatch: pytest.MonkeyPatch,
-    method_meter: tuple[System, PlantConfiguration, WeatherSite],
-) -> None:
-    from pyracast.method_forecasts import provisional_clock
-    from pyracast.method_forecasts.inputs import (
-        for_target,
-        ordinary_history,
-        prepare_evidence,
-        recorded_call,
-    )
-    from tests.support.plant_operations import replace_capacity_rows
-    from tests.support.provisional_measurements import hourly_readings
-
-    system, configuration, site = method_meter
-    connection = provider(system, configuration.plant)
-    source = configuration, connection
+def _shifted_week(
+    source: tuple[PlantConfiguration, EpiasConnection],
+) -> tuple[list[str | None], list[str | None]]:
     settled: list[str | None] = ["0"] * 8
     settled.extend(["2", "6", "7", "9", "10", "9", "7", "6", "2"])
     settled.extend(["0"] * 7)
@@ -1062,6 +1050,45 @@ def test_provisional_clock_only_removes_surviving_rt_and_replays_the_winning_his
         acquisition(source, day=day, values=early)
         acquisition(source, "settlement_injection", day=day, values=settled)
     acquisition(source, values=early)
+    return early, settled
+
+
+def _solar_only(site: WeatherSite) -> WeatherSite:
+    from tests.support.plant_operations import replace_capacity_rows
+
+    solar = tuple(
+        replace(
+            row,
+            storage=replace(row.storage, present=False),
+            other_generation=replace(row.other_generation, present=False),
+        )
+        for row in capacity_rows(site.capacity)
+    )
+    replace_capacity_rows(site.facts.plant, solar)
+    return replace(site, capacity=capacity_of(site.facts.plant))
+
+
+def test_provisional_clock_only_removes_surviving_rt_and_replays_the_winning_history(
+    monkeypatch: pytest.MonkeyPatch,
+    method_meter: tuple[System, PlantConfiguration, WeatherSite],
+) -> None:
+    from unittest.mock import patch
+
+    from pyracast.method_forecasts import inputs, provisional_clock
+    from pyracast.method_forecasts.assemble import ZERO_HISTORY_THRESHOLDS
+    from pyracast.method_forecasts.clock_evidence import clock_mask
+    from pyracast.method_forecasts.inputs import (
+        for_target,
+        ordinary_history,
+        prepare_evidence,
+        recorded_call,
+    )
+    from tests.support.provisional_measurements import hourly_readings
+
+    system, configuration, site = method_meter
+    connection = provider(system, configuration.plant)
+    source = configuration, connection
+    early, settled = _shifted_week(source)
     acquisition(source, "settlement_injection", values=["0"] * 9)
     start = local_day_bounds(DAY, configuration.timezone)[0]
     manual = start + 10 * HOUR
@@ -1071,56 +1098,40 @@ def test_provisional_clock_only_removes_surviving_rt_and_replays_the_winning_his
     original = prepare(site, SLOT, {})
     assert len(original.meter) == 8 * 24
     monkeypatch.setattr(provisional_clock, "PROVEN_OFFSETS", frozenset({1}))
-    assert prepare(site, SLOT, {}).meter == original.meter
-    solar = tuple(
-        replace(
-            row,
-            storage=replace(row.storage, present=False),
-            other_generation=replace(row.other_generation, present=False),
-        )
-        for row in capacity_rows(site.capacity)
+    clean = prepare(site, SLOT, {})
+    assert clean.meter == original.meter
+    clean_issue = held_issue(
+        site.facts,
+        day=clean.target_days[-1],
+        slot=SLOT,
+        origin=MethodIssueOrigin.LIVE,
+        issued_at=SLOT,
+        inputs=clean.manifest,
     )
-    replace_capacity_rows(configuration.plant, solar)
-    site = replace(site, capacity=capacity_of(configuration.plant))
+    revised = recorded_call(clean_issue).prepare_evidence(stops_known_at=SLOT)
+    assert revised.manifest["age_hours_sha256"] == clean.manifest["age_hours_sha256"]
+    site = _solar_only(site)
     yesterday = DAY - timedelta(days=1)
     supplied = hourly_readings(early, yesterday)
     acquisition(source, day=yesterday, minute=1, readings=[*supplied, supplied[8]])
     assert prepare(site, SLOT, {}).meter == original.meter
     acquisition(source, day=yesterday, minute=2, values=early)
-    chosen = prepare(site, SLOT, {})
+    shared = inputs.SharedWork()
+    with patch.object(inputs, "clock_mask", wraps=clock_mask) as detect:
+        assert (
+            inputs.history_refusal(
+                site, original.target_days, ZERO_HISTORY_THRESHOLDS, as_of=SLOT, shared=shared
+            )
+            is None
+        )
+        detect.assert_not_called()
+        chosen = prepare(site, SLOT, {}, shared=shared)
+        detect.assert_called_once()
     assert len(chosen.meter) == 7 * 24 + 10
     assert chosen.meter[-1] == MeterHour(manual, 4.0)
     assert chosen.meter[-2] == MeterHour(start + 8 * HOUR, 0.0)
     assert not chosen.unlearnt_hours
     assert ordinary_history(chosen).meter == original.meter
-    from pyracast.method_forecasts import issue
-    from tests.support.forecast_replay import hourly_method
-
-    with monkeypatch.context() as limited:
-        limited.setattr(
-            issue,
-            "record_days",
-            lambda record: dict.fromkeys(
-                chosen.target_days, 7 if record.inputs.meter == original.meter else 6
-            ),
-        )
-        limited.setattr(issue, "at_the_age_of_the_readings", lambda calculation, *_: calculation)
-        limited.setattr(
-            issue,
-            "forecast",
-            lambda calculation, prepared, days: hourly_method(
-                calculation.version, None, status_on=dict.fromkeys(days, "issued")
-            )(replace(prepared.inputs, target_days=days)),
-        )
-        issued = issue.compute_rows(site, configuration, chosen, lambda: 0.0)
-        assert len(issued) == 2
-        for result in issued:
-            assert result.status == "issued"
-            assert result.version == issue.SERVED[0].version
-            assert result.inputs["calculation"]["corrected"]
-            assert result.inputs["provisional_clock"]["fallback"]
-            assert not result.inputs["provisional_clock"]["applied"]
-            assert result.inputs["meter_sha256"] == original.manifest["meter_sha256"]
     day = chosen.target_days[0]
     held = held_issue(
         site.facts,
@@ -1144,8 +1155,9 @@ def test_provisional_clock_only_removes_surviving_rt_and_replays_the_winning_his
         acquisition(source, day=DAY + timedelta(days=n), values=settled)
     today = SLOT.date()
     tomorrow = today + timedelta(days=1)
+    prepared = prepare(site, SLOT, {}, target_days=(today, tomorrow))
     for mixed in (
-        prepare(site, SLOT, {}, target_days=(today, tomorrow)),
+        prepared,
         prepare_evidence(site, SLOT, {}, target_days=(today, tomorrow)),
     ):
         earlier = for_target(mixed, today)
@@ -1155,6 +1167,83 @@ def test_provisional_clock_only_removes_surviving_rt_and_replays_the_winning_his
         assert len(later.meter) - len(earlier.meter) == 24
         assert len(earlier.unlearnt_hours) == len(later.unlearnt_hours) == 0
         assert len(ordinary_history(earlier).meter) == 13 * 24
+
+    from pyracast.method_forecasts import issue
+    from tests.support.forecast_replay import hourly_method
+
+    monkeypatch.setattr(issue, "at_the_age_of_the_readings", lambda calculation, *_: calculation)
+    monkeypatch.setattr(
+        issue,
+        "forecast",
+        lambda calculation, selected, days: hourly_method(
+            calculation.version, None, status_on=dict.fromkeys(days, "issued")
+        )(replace(selected.inputs, target_days=days)),
+    )
+    with patch.object(
+        issue, "record_days", side_effect=[ValueError(), {tomorrow: 6}, {tomorrow: 7}]
+    ):
+        first, second = issue.compute_rows(site, configuration, prepared, lambda: 0.0)
+    assert FAILED_VERSIONS in first.diagnostics
+    assert FAILED_VERSIONS not in second.diagnostics
+    assert second.inputs["provisional_clock"]["fallback"]
+
+
+@pytest.mark.parametrize(
+    ("tier", "fallback"), [(0, True), (1, False), (1, True), (2, False), (2, True)]
+)
+def test_each_tier_uses_ordinary_readings_only_if_the_mask_costs_the_issue(
+    monkeypatch: pytest.MonkeyPatch,
+    method_meter: tuple[System, PlantConfiguration, WeatherSite],
+    tier: int,
+    fallback: bool,
+) -> None:
+    from pyracast.method_forecasts import issue, provisional_clock
+    from pyracast.method_forecasts.inputs import ordinary_history
+    from tests.support.forecast_replay import hourly_method
+
+    system, configuration, site = method_meter
+    source = configuration, provider(system, configuration.plant)
+    _shifted_week(source)
+    monkeypatch.setattr(provisional_clock, "PROVEN_OFFSETS", frozenset({1}))
+    site = _solar_only(site)
+    chosen = prepare(site, SLOT, {})
+    ordinary = ordinary_history(chosen)
+    assert len(ordinary.meter) - len(chosen.meter) == 24
+    winner = issue.SERVED[tier]
+    monkeypatch.setattr(
+        issue,
+        "record_days",
+        lambda record: dict.fromkeys(
+            chosen.target_days, 6 if tier == 0 and record.inputs.meter == chosen.meter else 7
+        ),
+    )
+    monkeypatch.setattr(issue, "at_the_age_of_the_readings", lambda calculation, *_: calculation)
+    monkeypatch.setattr(
+        issue,
+        "forecast",
+        lambda calculation, prepared, days: hourly_method(
+            calculation.version,
+            None,
+            status_on=dict.fromkeys(
+                days,
+                "issued"
+                if calculation == winner and not (fallback and prepared.ordinary)
+                else "too_few_members",
+            ),
+        )(replace(prepared.inputs, target_days=days)),
+    )
+    issued = issue.compute_rows(site, configuration, chosen, lambda: 0.0)
+    assert len(issued) == 2
+    for result in issued:
+        assert result.status == "issued"
+        assert result.version == winner.version
+        assert result.inputs["calculation"]["corrected"] == winner.corrected
+        pin = result.inputs["provisional_clock"]
+        assert pin["fallback"] == fallback
+        assert bool(pin["applied"]) != fallback
+        assert pin["since"] == (None if fallback else DAY.isoformat())
+        expected = ordinary if fallback else chosen
+        assert result.inputs["meter_sha256"] == expected.manifest["meter_sha256"]
 
 
 def test_clock_list_uses_latest_live_issue_and_current_connection(
@@ -1180,13 +1269,30 @@ def test_clock_list_uses_latest_live_issue_and_current_connection(
         "settlement": connection.settlement_plant_id,
         "since": DAY.isoformat(),
     }
+    held_issue(
+        site.facts,
+        day=day + timedelta(days=1),
+        origin=MethodIssueOrigin.LIVE,
+        slot=SLOT,
+        issued_at=SLOT,
+        inputs={},
+    )
     issue = held_issue(
         site.facts,
         day=day,
         origin=MethodIssueOrigin.LIVE,
-        slot=SLOT,
-        issued_at=SLOT,
+        reference_at=SLOT,
+        slot=SLOT + timedelta(minutes=1),
+        issued_at=SLOT + timedelta(minutes=1),
         inputs={"provisional_clock": pin},
+    )
+    held_issue(
+        site.facts,
+        day=day - timedelta(days=1),
+        origin=MethodIssueOrigin.LIVE,
+        slot=SLOT + HALF,
+        issued_at=SLOT + HALF,
+        inputs={},
     )
     url = "/admin/plants/?issue=provisional_clock"
     assert Client().get(url).status_code == 302
@@ -1239,11 +1345,31 @@ def test_older_meter_revision_changes_clock_state_and_new_evidence_cannot_leak(
             {pk: site.facts.history_from}, SLOT.date(), SLOT, {pk: site.measurement_basis}
         )[pk].values
 
+    ineligible = state()
+    acquisition(source, day=DAY)
+    assert state() == ineligible
+    monkeypatch.setattr(timezone, "now", lambda: SLOT - HOUR)
+    site = _solar_only(site)
     before = state()
+    other, neighbour = neutral_plant(monkeypatch, label="another-clock")
+    assert neighbour.current_configuration is not None
+    acquisition((neighbour.current_configuration, provider(other, neighbour)), day=DAY)
+    assert state() == before
     acquisition(source, "settlement_injection", day=DAY)
     updated = state()
     assert updated != before
     acquisition(source, "settlement_injection", day=DAY, minute=1, available_at=SLOT + HOUR)
     assert state() == updated
-    acquisition(source, "settlement_injection", day=DAY, minute=2)
+    acquisition(
+        source,
+        "settlement_injection",
+        day=DAY,
+        minute=2,
+        collected_at=SLOT,
+        available_at=SLOT - HOUR,
+    )
     assert state() != updated
+    current = meter_states(
+        {pk: site.facts.history_from}, SLOT.date(), SLOT, {pk: site.measurement_basis}
+    )[pk]
+    assert max(current.arrivals.values()) == SLOT

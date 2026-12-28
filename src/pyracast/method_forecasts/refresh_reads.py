@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 from hashlib import sha256
 
 from django.contrib.postgres.expressions import ArraySubquery
+from django.db import connection
 from django.db import models as db
 from django.db.models import F, OuterRef, Q, QuerySet
 from django.db.models.aggregates import BitXor
@@ -21,7 +22,6 @@ from pyracast.metering.models import (
     EpiasConnection,
     EpiasConnectionRevision,
     EpiasMeterEvidence,
-    EpiasSnapshot,
     MeterWithdrawal,
 )
 from pyracast.openmeteo.access import Mode
@@ -206,40 +206,23 @@ def _clock_state(
     now: datetime,
     key: str,
 ) -> None:
-    # A late edition can replace a pair anywhere in learning history. Invalidate on
-    # arrival, leaving identity checks and the hourly arrays to preparation.
-    scopes: dict[date, list[int]] = defaultdict(list)
-    for pk in plants:
-        scopes[history[pk]].append(pk)
-    included = Q()
-    for start, ids in scopes.items():
-        included |= Q(configuration__plant_id__in=ids, target_date__gte=start)
-    signature = db.Func(
-        "content_sha256", "pk", function="hashtextextended", output_field=db.BigIntegerField()
-    )
-    older = (
-        EpiasSnapshot.objects.filter(
-            included,
-            target_date__lt=recent,
-            available_at__lte=now,
-            collected_at__lte=now,
-            configuration__measurement_basis=MeasurementBasis.NET_EXPORT,
-        )
-        .values("configuration__plant_id")
-        .annotate(value=BitXor(signature), arrival=db.Max("available_at"))
-    )
-    for group in older:
-        meter = result[group["configuration__plant_id"]]
-        meter.values[key] ^= group["value"]
-        meter.arrivals[key] = max(meter.arrivals.get(key, group["arrival"]), group["arrival"])
     facts = EpiasMeterEvidence.objects.filter(
         connection__plant_id=OuterRef("pk"), effective_at__lte=now, known_at__lte=now
     ).order_by("-effective_at", "-known_at", "-pk")
     capacity = PlantCapacity.objects.filter(plant_id=OuterRef("pk"), recorded_at__lte=now).order_by(
         "-revision"
     )
-    for pk, *identity in Plant.objects.filter(pk__in=plants).values_list(
+    solar = capacity.annotate(
+        first=db.Min(
+            "rows__first_day",
+            filter=Q(rows__storage_present=False, rows__other_generation_present=False),
+        )
+    )
+    starts: dict[int, date] = {}
+    for pk, since, enabled, *identity in Plant.objects.filter(pk__in=plants).values_list(
         "pk",
+        db.Subquery(solar.values("first")[:1]),
+        "epiasconnection__enabled",
         "current_configuration_id",
         "region__latitude",
         "region__longitude",
@@ -249,6 +232,30 @@ def _clock_state(
         result[pk].values[key] ^= _digest(
             (provisional_clock.RULE, sorted(provisional_clock.PROVEN_OFFSETS), identity)
         )
+        if enabled and since and max(since, history[pk]) < recent:
+            starts[pk] = max(since, history[pk])
+    if not starts:
+        return
+    # Bound each eligible plant separately. Equal stamps and out-of-order commits
+    # make a latest timestamp or ID alone insufficient.
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT f.plant_id, bit_xor(hashtextextended(s.content_sha256, s.id)),
+                   max(greatest(s.available_at, s.collected_at))
+            FROM metering_epiassnapshot s
+            JOIN plants_plantconfiguration f ON f.id = s.configuration_id
+            JOIN unnest(%s::bigint[], %s::date[]) AS h(plant, first_day) ON h.plant = f.plant_id
+            WHERE s.target_date >= h.first_day AND s.target_date < %s
+                AND f.measurement_basis = %s AND s.available_at <= %s AND s.collected_at <= %s
+            GROUP BY f.plant_id
+            """,
+            (list(starts), list(starts.values()), recent, MeasurementBasis.NET_EXPORT, now, now),
+        )
+        for plant, value, arrival in cursor.fetchall():
+            meter = result[plant]
+            meter.values[key] ^= value
+            meter.arrivals[key] = max(meter.arrivals.get(key, arrival), arrival)
 
 
 def meter_states(

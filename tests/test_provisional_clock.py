@@ -141,3 +141,22 @@ def test_a_meter_renewal_must_compare_age_even_when_the_learnt_hours_match() -> 
 
     assert changed("new")
     assert not changed("old")
+
+
+def test_recovery_releases_intervening_partial_days_only_after_confirmation() -> None:
+    days = {START + n * DAY: assess(early(1), PROFILE, (7, 19)) for n in range(31)}
+    days[APRIL] = assess(early(1), (), (7, 19))
+    for n in (1, 3, 4):
+        days[APRIL + n * DAY] = assess(PROFILE, (), (7, 19))
+    days[APRIL + 2 * DAY] = assess(PROFILE[:12], (), (7, 19))
+    assert APRIL + 2 * DAY in decision(days, APRIL + 3 * DAY, frozenset({1})).suspect
+    assert decision(days, APRIL + 4 * DAY, frozenset({1})).suspect == {APRIL: 1}
+
+
+def test_shifted_pairs_near_solar_noon_cannot_confirm_repair() -> None:
+    days = {START + n * DAY: assess(early(1), PROFILE, (7, 19)) for n in range(28)}
+    for n in range(28, 31):
+        days[START + n * DAY] = assess(PROFILE, early(-1), (7, 19))
+    for n in range(2):
+        days[APRIL + n * DAY] = assess(early(1), (), (7, 19))
+    assert decision(days, APRIL + DAY, frozenset({1})).since == APRIL + DAY

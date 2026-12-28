@@ -814,7 +814,7 @@ def history_refusal(
     configurations, watermark = meter_configuration_snapshot(site.facts.plant, window.cutoff)
     plain = meter_configurations_at(site.facts.plant, window.cutoff)
     same_configs = [row.pk for row in plain] == [row.pk for row in configurations]
-    rows, _, evidence = work.select_meter(
+    rows, _, _ = work.select_meter(
         configurations if same_configs else plain,
         window,
         measurement_basis=site.measurement_basis,
@@ -826,9 +826,9 @@ def history_refusal(
         meter_policy=MeterHourPolicy.COMPLETE_HOURS,
         policy=MEASUREMENT_POLICY,
     )
-    selection = _learning(site, work, window, rows, evidence, target_days, None, None, None)
     # Early refusal must hold even with all the ordinary readings available for fallback.
-    meter_starts = tuple(row.starts_at for row in selection.ordinary or selection.learnt)
+    _, ordinary = _ordinary_learning(site, window, rows, None, window.cutoff)
+    meter_starts = tuple(row.starts_at for row in ordinary)
     weather = (
         work.visible_weather_snapshot(site, as_of=as_of, weather_ids=weather_ids)
         if meter_starts
@@ -867,6 +867,17 @@ class _Learning:
     clock_by_day: Mapping[date, ClockMask | None]
 
 
+def _ordinary_learning(
+    site: WeatherSite,
+    window: MeterWindow,
+    rows: Sequence[Measurement],
+    recorded: LeftOut | None,
+    known_at: datetime,
+) -> tuple[LeftOut, tuple[Measurement, ...]]:
+    left = recorded or _left_out(site, window, rows, known_at)
+    return left, tuple(without_hours(rows, left.spans))
+
+
 def _learning(
     site: WeatherSite,
     work: SharedWork,
@@ -878,8 +889,9 @@ def _learning(
     pinned_clock: ClockMask | None,
     stops_known_at: datetime | None,
 ) -> _Learning:
-    left = recorded or _left_out(site, window, rows, stops_known_at or window.cutoff)
-    ordinary = tuple(without_hours(rows, left.spans))
+    left, ordinary = _ordinary_learning(
+        site, window, rows, recorded, stops_known_at or window.cutoff
+    )
     unlearnt = frozenset(evidence.outage_hours | _starts(rows) - _starts(ordinary))
     masks: dict[date, ClockMask | None] = {}
     mask = pinned_clock or left.clock
@@ -984,7 +996,11 @@ def _meter_history(
         pins["meter_policy"] = meter_policy.value
     if left_out.clock:
         pins["provisional_clock"] = left_out.clock.applied(selection.ordinary or selection.learnt)
-    if evidence.paired or pinned_clock:
+    if pinned_clock or (
+        provisional_clock.PROVEN_OFFSETS
+        and site.measurement_basis == MeasurementBasis.NET_EXPORT
+        and measurement_selection_policy == MEASUREMENT_POLICY
+    ):
         pins["age_hours_sha256"] = sha256(
             canonical_json(sorted(selection.unlearnt)).encode()
         ).hexdigest()

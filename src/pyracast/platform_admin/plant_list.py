@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, TypedDict
 
 from django.core.paginator import Paginator
-from django.db.models import OuterRef, Q, QuerySet, Subquery
-from django.db.models.functions import Coalesce, JSONObject
+from django.db.models import F, OuterRef, Q, QuerySet, Subquery
+from django.db.models.functions import Coalesce, JSONObject, Least, TruncDate
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -318,7 +318,14 @@ def _clock_reasons(now: datetime) -> dict[int, tuple[str, ...]]:
             issued_at__lte=now,
             target_date__gte=now.astimezone(TIMEZONE).date(),
         )
-        .order_by("plant_id", "-reference_at", "-target_date", "-slot_at", "-issued_at", "-pk")
+        # Match last_meter_day even on an issue with no exclusion pin.
+        .alias(
+            readable=Least(
+                F("target_date") - timedelta(days=2),
+                TruncDate("reference_at", tzinfo=TIMEZONE) - timedelta(days=1),
+            )
+        )
+        .order_by("plant_id", "-readable", "-slot_at", "-issued_at", "target_date", "-pk")
         .distinct("plant_id")
     )
     version = MethodIssueVersion.objects.filter(
