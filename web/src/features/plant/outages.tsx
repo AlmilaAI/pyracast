@@ -199,7 +199,8 @@ export function Outages({
     const [questionGone, setQuestionGone] = useState(false);
     function missingQuestion() {
         setQuestionGone(true);
-        revealElement(section.current?.querySelector("h2") ?? null);
+        if (document.activeElement === document.body)
+            revealElement(section.current?.querySelector("h2") ?? null);
     }
     useQuestionFocus(
         "question",

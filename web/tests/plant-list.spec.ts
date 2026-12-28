@@ -413,6 +413,81 @@ for (const locale of ["en", "tr"] as const) {
     });
 }
 
+for (const outcome of ["answered", "pending", "user moved on"]) {
+    test(`a cached stop waits for the current list after Back (${outcome})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.clock.install({ time: new Date("2026-11-10T10:00:00Z") });
+        await serve(page, [
+            siteNamed(11, "Solar", {
+                open_question: { kind: "candidate", id: 52, effect: null },
+            }),
+        ]);
+        const stop = (id: number, day: string) => ({
+            id,
+            revision: 1,
+            kind: "full_stop",
+            status: "recovered",
+            review_status: "pending",
+            priority: "red",
+            starts_at: `${day}T08:00:00Z`,
+            ends_at: `${day}T12:00:00Z`,
+            observed_through: `${day}T12:00:00Z`,
+        });
+        const latest = stop(52, "2026-11-09");
+        const earlier = stop(51, "2026-11-08");
+        const refresh = Promise.withResolvers<void>();
+        let reads = 0;
+        await page.route("**/plants/21/outage-candidates/", async (route) => {
+            if (++reads === 1)
+                return route.fulfill({ json: paged([latest, earlier]) });
+            await refresh.promise;
+            return route.fulfill({
+                json: paged([outcome === "answered" ? earlier : latest]),
+            });
+        });
+        const link = page.getByRole("link", {
+            name: "Was it an outage? Solar",
+        });
+        const target = page.locator("h4#candidate-52");
+        const other = page.locator("h4#candidate-51");
+        await link.press("Enter");
+        await expect(target).toBeFocused();
+        await page.goBack();
+        await expect(link).toBeVisible();
+        await page.clock.runFor(3_100);
+        await link.press("Enter");
+        await expect.poll(() => reads).toBe(2);
+        await expect(target).toBeVisible();
+        await expect(target).not.toBeFocused();
+        const action = page
+            .getByRole("article")
+            .filter({ has: target })
+            .getByRole("button", {
+                name: "The plant was running",
+                exact: true,
+            });
+        if (outcome === "user moved on") await action.focus();
+        refresh.resolve();
+        if (outcome === "answered") {
+            await expect(target).toHaveCount(0);
+            await expect(other).toBeVisible();
+            await expect(
+                page.getByText("This question no longer needs an answer."),
+            ).toBeVisible();
+            await expect(
+                page.getByRole("heading", { name: "Outages", level: 2 }),
+            ).toBeFocused();
+        } else {
+            await expect(other).toHaveCount(0);
+            await expect(outcome === "pending" ? target : action).toBeFocused();
+        }
+        await expect(page).toHaveURL(/outages\/#candidate-52$/);
+        expect(reads).toBe(2);
+    });
+}
+
 for (const locale of ["en", "tr"] as const) {
     test(`administrator plant list names missing EIC code as the reader list does (${locale})`, async ({
         page,

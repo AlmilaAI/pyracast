@@ -448,10 +448,15 @@ for (const language of ["tr", "en"] as const) {
         page,
     }) => {
         await page.setViewportSize({ width: 390, height: 844 });
-        await mountSite(page, { language, effect: "reduced_capacity" });
+        const state = await mountSite(page, {
+            language,
+            effect: "reduced_capacity",
+        });
         const wait = Promise.withResolvers<void>();
+        const refresh = Promise.withResolvers<void>();
+        let reads = 0;
         await page.route("**/plants/21/outages/", async (route) => {
-            await wait.promise;
+            await (++reads === 1 ? wait : refresh).promise;
             return route.fallback();
         });
         await page.goto(PLANTS_PATH);
@@ -473,5 +478,26 @@ for (const language of ["tr", "en"] as const) {
         await expect(target).not.toBeFocused();
         await page.goBack();
         await expect(link).toBeVisible();
+        await page.clock.setFixedTime(new Date("2026-12-25T08:00:04Z"));
+        state.dismissed = true;
+        await link.press("Enter");
+        await expect.poll(() => reads).toBe(2);
+        await expect(target).toBeVisible();
+        refresh.resolve();
+        await expect(target).toHaveCount(0);
+        await expect(
+            page.getByRole("heading", {
+                name: language === "tr" ? "Kesintiler" : "Outages",
+                level: 2,
+            }),
+        ).toBeFocused();
+        await expect(
+            page.getByText(
+                language === "tr"
+                    ? "Bu soru artık yanıt beklemiyor."
+                    : "This question no longer needs an answer.",
+            ),
+        ).toBeVisible();
+        expect(reads).toBe(2);
     });
 }
