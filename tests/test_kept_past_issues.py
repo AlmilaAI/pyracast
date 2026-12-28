@@ -47,6 +47,7 @@ from pyracast.method_forecasts.background_candidates import (
     ranked_background_candidates,
     reserve_background_candidate,
 )
+from pyracast.method_forecasts.inputs import Prepared
 from pyracast.method_forecasts.models import KeptPast, MethodCheck, MethodSlotJob
 from pyracast.method_forecasts.past_build import BUILD
 from pyracast.method_forecasts.past_codec import KeptWeather
@@ -1616,18 +1617,11 @@ def test_overlapping_partial_outage_intra_hour_boundary_stays_bit_equal(
     assert with_kept == _version_figures(plant)
 
 
-def test_background_preparation_refreshes_weather_evidence_when_full_selection_changes(
-    plant: Plant, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _late_icon_for_today(plant: Plant, arrival: datetime) -> None:
     from pyracast.openmeteo.series import Model
     from tests.support.morning_history import seed_weather_history
 
-    _prepare_at_night(monkeypatch)
-    kept_past.approve(kept_past.begin_judge(plant.pk))
-
-    # A late ICON run arrives for TODAY (after TOMORROW's learning limit TODAY - 1): tomorrow's
-    # learnt period is unchanged, but the full history selection digest changes.
-    arrival = NIGHT + 20 * MINUTE
+    # Today's ICON changes the full selection without changing tomorrow's learnt period.
     seed_weather_history(
         float(plant.region.latitude),
         float(plant.region.longitude),
@@ -1636,6 +1630,14 @@ def test_background_preparation_refreshes_weather_evidence_when_full_selection_c
         models=(Model.ICON_GLOBAL,),
         fetched_at=arrival,
     )
+
+
+def test_background_preparation_refreshes_weather_evidence_when_full_selection_changes(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_at_night(monkeypatch)
+    kept_past.approve(kept_past.begin_judge(plant.pk))
+    _late_icon_for_today(plant, NIGHT + 20 * MINUTE)
 
     # Second preparation runs before morning without deleting the existing KeptPast rows.
     second_run = NIGHT + 30 * MINUTE
@@ -1651,6 +1653,31 @@ def test_background_preparation_refreshes_weather_evidence_when_full_selection_c
     KeptPast.objects.all().delete()
     run_morning_schedule(plant, monkeypatch)
     assert kept_figures == _figures(plant)
+
+
+def test_background_preparation_recomputes_a_past_invalidated_during_weather_refresh(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _prepare_at_night(monkeypatch)
+    kept_past.approve(kept_past.begin_judge(plant.pk))
+    _late_icon_for_today(plant, NIGHT + 20 * MINUTE)
+    second_run = NIGHT + 30 * MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: second_run)
+    full = DayForecast(TOMORROW, "issued", (), (), DayDiagnostics({}, {}, 0.0, 0, 0), None)
+    different = replace(full, diagnostics=replace(full.diagnostics, blend_mwh=-0.0))
+
+    def invalidate_during_refresh(prepared: Prepared, day: date) -> KeptWeather:
+        if day == TOMORROW:
+            judgement = kept_past.begin_judge(plant.pk)
+            assert committed_elsewhere(lambda: kept_past.compare(judgement, full, different))
+        return kept_past.kept_weather_for(prepared, day)
+
+    monkeypatch.setattr(past_preparation, "kept_weather_for", invalidate_during_refresh)
+    assert past_preparation.prepare_plant(plant.pk, second_run)
+
+    assert not kept_past.approved(plant.pk)
+    rows = KeptPast.objects.filter(plant=plant, target_date=TOMORROW)
+    assert set(rows.values_list("prepared_at", flat=True)) == {second_run}
 
 
 def test_weather_evidence_cannot_restore_a_past_invalidated_by_a_judgement(
