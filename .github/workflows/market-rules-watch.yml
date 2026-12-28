@@ -1,4 +1,5 @@
 name: Market rules watch
+run-name: ${{ inputs.dry_run && 'Gazette preview' || 'Gazette coverage' }}
 
 on:
   schedule:
@@ -11,6 +12,9 @@ on:
         description: Print findings without creating GitHub issues
         type: boolean
         default: false
+      recover_from:
+        description: Rebuild lost coverage from this Istanbul date (YYYY-MM-DD)
+        type: string
 
 permissions:
   contents: read
@@ -22,11 +26,13 @@ concurrency:
 jobs:
   watch:
     name: Watch Turkish market rules
+    if: github.ref == 'refs/heads/main' || inputs.dry_run
     runs-on: ubuntu-slim
     timeout-minutes: 10
     permissions:
       contents: read
       issues: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,6 +48,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          RECOVER_FROM: ${{ inputs.recover_from }}
+          SCHEDULE: ${{ github.event.schedule }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           if [ "$DRY_RUN" = "true" ]; then
@@ -49,3 +57,11 @@ jobs:
           else
             python3 scripts/watch_market_rules.py
           fi
+      - name: Preserve complete and pending dates even on failure
+        if: ${{ !cancelled() && !inputs.dry_run && hashFiles('gazette.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gazette-${{ github.run_id }}-${{ github.run_attempt }}
+          path: gazette.json
+          if-no-files-found: error
+          retention-days: 30

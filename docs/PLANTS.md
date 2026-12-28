@@ -8,7 +8,7 @@ It decides whether the plant stops at a price of zero, and what a forecast is wo
 | Way of selling | One more MWh earns | Stops at price zero |
 |---|---|---|
 | Market, also after support ends | Day-ahead price (PTF) if sold; unsold, the imbalance price | Yes, in hours it did not sell |
-| YEKDEM, chosen by 30 November for a whole year; EPDK's yearly list names each plant's last calendar year | The fixed YEK price + 2 % of PTF: it sells at PTF, pays 0.98 × PTF back and gets the YEK price, except above the plan in some hours: [MARKET.md](MARKET.md) [YEK] 4, 5, 18, 23, [7667] | No |
+| YEKDEM, chosen by 30 November for a whole year; check participation in the [final list for that year](https://epdk.gov.tr/Detay/Icerik/4-16511/2027-yili-nihai-yek-listesi-yayinlanmistir) | The fixed YEK price + 2 % of PTF: it sells at PTF, pays 0.98 × PTF back and gets the YEK price, except above the plan in some hours: [MARKET.md](MARKET.md) [YEK] 4, 5, 18, 23, [7667] | No |
 | YEKA tender | GES-4: bid price, indexed quarterly, for 23 GWh per MW, no floor in market hours; tenders since 2024 give PTF with a floor for 60 months, then the bid price for 20 years [YEKA] | No |
 | Private contract | By contract; hourly amounts are notified | If tied to PTF |
 | Through an aggregator | As its own scheme; how they share it is private | As its scheme |
@@ -17,6 +17,8 @@ It decides whether the plant stops at a price of zero, and what a forecast is wo
 
 - When a plant paid a fixed price stands at a price of zero, look for an instruction or a fault first: stopping for the price would cost it money. Where support is on no public record, ask the office: "Piyasa fiyatı sıfırken santrali durdurursanız gelir kaybeder misiniz?"
 - Show the cost of an error as the plant's own only where the plant carries it. Promise an unlicensed owner neither market savings nor that an error is free.
+- For 2027 distinguish the 300 kWh supplier-choice limit (RG 2026/12/20261227-4.pdf, 15162 arts. 1–2) from last-resort supply thresholds (RG 2026/10/20261031-9.pdf, 15005 art. 1). In an industrial zone check its own distribution table (RG 2026/12/20261227-3.pdf, 15143).
+- For unlicensed netting ask which consumption sites are grouped. Standalone consumption can count alongside 5(1)(ç) and (h). Cogeneration surplus normally stays onsite. Check call-letter eligibility before 2 April 2026 for the exception (RG 2026/12/20261223-12.pdf, 15129 arts. 1–3).
 
 ## Who uses the forecast, by when (?)
 | Person | Decides | Needs |

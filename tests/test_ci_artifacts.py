@@ -1,7 +1,11 @@
+import json
 import re
 from typing import Any
 
+import pytest
+
 from deploy import release_authorization
+from scripts import gazette_checkpoint
 from tests.support.workflows import WORKFLOWS, ci_jobs, release_jobs, step, workflow
 
 SONAR = WORKFLOWS.parents[1] / "sonar-project.properties"
@@ -91,12 +95,42 @@ def outputs_read_by_downloads() -> set[tuple[str, str]]:
     return read
 
 
-def test_every_uploaded_artifact_has_a_consumer_or_is_a_report() -> None:
+def assert_watch_restores_upload(upload: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    job = workflow("market-rules-watch.yml")["jobs"]["watch"]
+    assert upload == step(job, gazette_checkpoint.UPLOAD_STEP)
+    assert upload["with"]["path"] == str(gazette_checkpoint.CHECKPOINT)
+    assert job["permissions"]["actions"] == "read"
+    watch = step(job, "Check watched public sources and register expiries")
+    assert "python3 scripts/watch_market_rules.py" in {
+        line.strip() for line in watch["run"].splitlines()
+    }
+
+    name = (
+        upload["with"]["name"]
+        .replace("${{ github.run_id }}", "73")
+        .replace("${{ github.run_attempt }}", "2")
+    )
+    artifact = {"id": 19, "name": name}
+
+    def artifacts(path: str) -> bytes:
+        assert path == "runs/73/artifacts?per_page=100"
+        return json.dumps({"artifacts": [artifact]}).encode()
+
+    monkeypatch.setattr(gazette_checkpoint, "api", artifacts)
+    run = {"id": 73, "run_attempt": 2, "conclusion": "failure"}
+    assert gazette_checkpoint.run_checkpoint(run) == artifact
+
+
+def test_every_uploaded_artifact_has_a_consumer_or_is_a_report(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     read = outputs_read_by_downloads()
 
     for source, identifier, upload in uploads():
         name = upload["with"]["name"]
-        if name.startswith(REPORTS):
+        if (source, identifier) == ("market-rules-watch.yml", "watch"):
+            assert_watch_restores_upload(upload, monkeypatch)
+        elif name.startswith(REPORTS):
             producer = workflow(source)["jobs"][identifier]
             if "id" in upload:
                 assert all(
