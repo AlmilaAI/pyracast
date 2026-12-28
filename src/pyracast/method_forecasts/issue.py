@@ -127,7 +127,7 @@ def _whole_plant_day(calculation: Calculation, prepared: Prepared, day: date) ->
     work = prepared.days if version == OPEN_BLEND_V7 else None
     if work and day in work.applied:
         return work.applied[day][1]
-    result = centre_forecast(
+    return centre_forecast(
         version,
         prepared.record_for(day),
         prepared.centre(day, version),
@@ -135,11 +135,8 @@ def _whole_plant_day(calculation: Calculation, prepared: Prepared, day: date) ->
         fit=calculation.fit_on(day),
         needs_a_run=version != OPEN_BLEND_V7 or day != after_tomorrow,
         old_readings=calculation.old_readings,
-        **({"keep": work.made} if work else {}),
+        **({"keep": work.made} if work and work.keep else {}),
     )
-    if work:
-        work.full[day] = result
-    return result
 
 
 def at_the_age_of_the_readings(
@@ -421,6 +418,12 @@ class _Issuance:
         compute_seconds = self.elapsed()
         for row in rows:
             row.diagnostics["compute_seconds"] = compute_seconds
+            if (
+                version == OPEN_BLEND_V7
+                and prepared.days is not None
+                and (past := prepared.days.source.get(row.target_date))
+            ):
+                row.diagnostics["past"] = past
         return rows
 
     def log_failure(self, version: str, error: Exception) -> None:
@@ -495,10 +498,21 @@ class _Issuance:
         left = tuple(day for day in days if day not in rows)
         return [*rows.values(), *self.last_rows(last, left)]
 
+    def _applied(self, calculation: Calculation, day: date) -> bool:
+        return (
+            calculation.version == OPEN_BLEND_V7
+            and self.prepared.days is not None
+            and day in self.prepared.days.applied
+        )
+
     def answer(self, calculation: Calculation, day: date) -> MethodIssue | None:
         """None where the next calculation is to answer. A past day waits for no mail: a fault
         fails it, so that it is computed again instead of kept with less."""
-        if not self.of_a_past_day and not self.centres_read(calculation, day):
+        if (
+            not self.of_a_past_day
+            and not self._applied(calculation, day)
+            and not self.centres_read(calculation, day)
+        ):
             return None
         try:
             asked = at_the_age_of_the_readings(calculation, self.prepared, day)

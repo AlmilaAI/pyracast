@@ -14,15 +14,8 @@ from pyracast.forecast_method.contract import (
     Member,
     MethodInput,
 )
-from pyracast.method_forecasts.outage_forecasts import (
-    OutageForecast,
-    OutageState,
-    Withheld,
-    forecast_outage_states,
-)
-from pyracast.plants.operating_limits import OperatingLimit
 from pyracast.shared_correction import centre_version, version
-from pyracast.shared_correction.base_record import BaseRecord
+from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
 from pyracast.shared_correction.centre_base import ENSEMBLE, MET_OFFICE, WEATHERNEXT
 from pyracast.shared_correction.centre_light import CentreWeather
 from pyracast.shared_correction.centre_version import (
@@ -48,7 +41,6 @@ from tests.support.last_days import CENTRE_CASES, TOMORROW, without_readings_sin
 from tests.support.shared_correction import (
     DAY,
     invented_plant,
-    midnight,
     with_meter,
     with_stations_out,
     without_runs,
@@ -326,42 +318,38 @@ def test_one_past_answers_changes_to_the_days_power_and_weather() -> None:
     inputs, centre, old = _record(14).inputs, _centre(), _old(14)
     day = past.day
     loss = with_stations_out(inputs, day, day + DAY, 0.25)
-    whole = OutageState(inputs.plant)
-    partial = OutageState(loss.inputs.plant, loss.inverter_ac)
-    start = midnight(inputs, day)
-    stop = OperatingLimit(start.replace(hour=10), start.replace(hour=13), True)
-    open_end = OperatingLimit(start.replace(hour=15), None, True)
     (facts,) = inputs.plant.facts_by_date
     capped = replace(facts, first_day=day, export_limit_mw=facts.export_limit_mw * 0.9)
-    changed = OutageState(replace(inputs.plant, facts_by_date=(facts, capped)))
-    states = [whole, partial, replace(partial, limits=(stop, open_end)), changed, whole]
-    answers = forecast_outage_states(past, at_issue, states)
-    for state, answer in zip(states, answers, strict=True):
+    empty_ac: tuple[InverterAcInService, ...] = ()
+    states = [
+        (inputs.plant, empty_ac),
+        (loss.inputs.plant, loss.inverter_ac),
+        (replace(inputs.plant, facts_by_date=(facts, capped)), empty_ac),
+        (inputs.plant, empty_ac),
+    ]
+    answers = [apply_day(past, at_issue, plant, ac) for plant, ac in states]
+    for (plant, ac), answer in zip(states, answers, strict=True):
         full = centre_forecast(
             OPEN_BLEND_V7,
-            BaseRecord(replace(inputs, plant=state.plant), state.inverter_ac),
+            BaseRecord(replace(inputs, plant=plant), ac),
             centre,
             day,
             old_readings=old,
         )
-        assert isinstance(answer, OutageForecast)
-        assert answer.day == full
-        for hour, interval in enumerate(answer.intervals):
-            stopped = state.limits and (10 <= hour < 13 or hour >= 15)
-            assert interval.power_mw == (0 if stopped else full.hours[hour].power_mw)
+        assert answer == full
     assert answers[0] == answers[-1]
     assert answers[0] != answers[1]
-    assert answers[0] != answers[3]
+    assert answers[0] != answers[2]
     fewer = replace(at_issue, runs=at_issue.runs[:-1])
-    assert forecast_outage_states(past, fewer, [whole]) == (Withheld("different_weather_models"),)
+    with pytest.raises(WithheldError, match="different_weather_models"):
+        apply_day(past, fewer, inputs.plant)
     warmer = tuple(
         replace(run, hours=tuple(replace(hour, temperature_c=26.0) for hour in run.hours))
         for run in inputs.runs
     )
-    (changed_weather,) = forecast_outage_states(past, replace(at_issue, runs=warmer), [whole])
-    assert isinstance(changed_weather, OutageForecast)
+    changed_weather = apply_day(past, replace(at_issue, runs=warmer), inputs.plant)
     assert changed_weather != answers[0]
-    assert changed_weather.day == centre_forecast(
+    assert changed_weather == centre_forecast(
         OPEN_BLEND_V7, BaseRecord(replace(inputs, runs=warmer)), centre, day, old_readings=old
     )
     rebuilt = prepare_day_past(

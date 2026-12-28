@@ -4,25 +4,33 @@ Most of a forecast's work is the plant's past, which rarely changes during the d
 and a background preparation keep it (`src/pyracast/method_forecasts/kept_past.py`); an issue then adds only
 the weather, the power in service and the age of the readings.
 
-- `PYRACAST_KEPT_PAST` in the runtime secret: `shadow` (the default) compares and always issues the full
-  calculation, `on` issues from a kept past, `off` neither keeps nor reads one.
+- Every issue uses a kept past once one plant of the release has been judged equal; until then, or when no
+  matching past stands, the full calculation runs and keeps what it made.
 - A kept past counts only while one question over every row it is made from (`past_inputs.py`), the rows the
-  issue chose and the code of the release give the same answer; with `on` it is asked again inside the
-  transaction that publishes. A column the calculation reads anew belongs in that question:
-  `tests/test_past_inputs.py` fails without it. A filter in the question must not be narrower than the
-  calculation's own.
+  issue chose and the code of the release give the same answer, and is asked again inside the transaction
+  that publishes. A column the calculation reads anew belongs in that question: `tests/test_past_inputs.py`
+  fails without it. A filter in the question must not be narrower than the calculation's own.
 - Missing, damaged, locked or different: the full calculation runs, without an error or a spent attempt.
 - Each release prepares every plant anew, one plant judged first. Five plants a day are compared to the
-  bit. One difference stops reuse for all plants and stands as `past_difference` until the row of that name
-  in `accounts_servicecursor` is deleted; the log names the first field that differs.
+  bit. While a judgement is open, reuse waits (`past_judging`); if cut off, the same plant or any plant
+  after the lease settles it, and a judgement still open after an hour raises the `past_difference` alarm.
+  One difference — or a row named `past_difference` written to `accounts_servicecursor` — stops reuse for
+  all plants at once, without a release, until that row is deleted; the log names the first field that
+  differs.
 - Preparation starts once a plant's yesterday is complete, looks at all plants at 05:00 and 08:00, and gives
   way to live forecasts, outage updates, the morning and the closing of the bids. It comes before the past
-  days to calculate again; between the two looks a plant has its turn once an hour, however often it changes.
+  days to calculate again; between the two looks a plant has its turn once an hour from when its last turn
+  finished, however often it changes.
 - The table is unlogged and left out of archives: it may be emptied at any time.
 
-What a morning gave, on the [server](../DEPLOYMENT.md), before the next release replaces the containers:
+What a morning gave, in the database (kept, full by reason, and seconds of both):
 
-```sh
-compose logs --no-color dispatcher background worker |
-  compose exec -T worker python -m pyracast.method_forecasts.past_morning 2026-12-24
+```sql
+SELECT coalesce(diagnostics->>'past', 'unrecorded') AS past,
+       count(*) AS issues,
+       round(sum((diagnostics->>'compute_seconds')::numeric), 2) AS seconds
+FROM plants_methodissue
+WHERE origin = 'live' AND reference_at = '2026-12-24 05:40+00' AND status = 'issued'
+GROUP BY 1
+ORDER BY 2 DESC, 1;
 ```

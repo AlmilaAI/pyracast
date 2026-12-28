@@ -1,7 +1,6 @@
 from datetime import timedelta
 
 import pytest
-from django.conf import settings
 from django.db import OperationalError, connection
 from django.test.utils import CaptureQueriesContext
 
@@ -30,8 +29,8 @@ AFTERNOON = REFERENCE + timedelta(hours=8)
 
 
 @pytest.fixture(autouse=True)
-def shadow(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "PYRACAST_KEPT_PAST", "shadow")
+def silent_kept_past(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(past_schedule, "_last", None)
 
 
 def _due(morning: Morning) -> KeptPast:
@@ -58,21 +57,56 @@ def test_a_failed_preparation_gives_its_place_to_the_other_plants(morning: Morni
 def test_a_change_during_the_preparation_keeps_the_plant_due(morning: Morning) -> None:
     morning.now = AFTERNOON
     row = _due(morning)
-    changed = AFTERNOON + timedelta(minutes=1)
+    changed = AFTERNOON + timedelta(seconds=1)
+    ended = AFTERNOON + timedelta(seconds=2)
 
     def change(*_: object) -> bool:
         KeptPast.objects.update(due_at=changed)
+        morning.now = ended
         return True
 
     morning.monkeypatch.setattr(past_preparation, "prepare_plant", change)
     past_preparation.deliver_past(row.pk)
     row.refresh_from_db()
-    assert (row.due_at, row.lease_expires_at) == (changed, AFTERNOON)
-    morning.now = changed
+    throttled = ended + past_schedule.BETWEEN
+    assert (row.due_at, row.lease_expires_at, row.finished_at) == (throttled, None, ended)
+    assert not past_schedule.waiting(throttled - timedelta(seconds=1)).exists()
+    assert past_schedule.waiting(throttled).get() == row
+    morning.now = throttled
     morning.monkeypatch.setattr(past_preparation, "prepare_plant", lambda *_: True)
     past_preparation.deliver_past(row.pk)
     row.refresh_from_db()
-    assert row.due_at is None
+    assert (row.due_at, row.lease_expires_at, row.finished_at) == (None, None, throttled)
+
+
+def test_a_full_look_during_preparation_keeps_the_plant_immediately_due(morning: Morning) -> None:
+    full_look = REFERENCE.replace(hour=5, minute=0)
+    started = full_look - timedelta(seconds=10)
+    ended = full_look + timedelta(seconds=5)
+    morning.now = started
+    row = KeptPast.objects.create(
+        plant=morning.plant, target_date=TOMORROW, members=b"members", due_at=started
+    )
+
+    def wake_at_full_look(*_: object) -> bool:
+        KeptPast.objects.update(due_at=full_look)
+        morning.now = ended
+        return True
+
+    morning.monkeypatch.setattr(past_preparation, "prepare_plant", wake_at_full_look)
+    past_preparation.deliver_past(row.pk)
+    row.refresh_from_db()
+    assert (row.due_at, row.lease_expires_at, row.finished_at) == (full_look, None, ended)
+    assert past_schedule.waiting(ended).get() == row
+
+
+def test_an_interrupted_preparation_does_not_mark_a_turn_finished(morning: Morning) -> None:
+    morning.now = AFTERNOON
+    row = _due(morning)
+    morning.monkeypatch.setattr(past_preparation, "prepare_plant", lambda *_: False)
+    past_preparation.deliver_past(row.pk)
+    row.refresh_from_db()
+    assert (row.due_at, row.lease_expires_at, row.finished_at) == (AFTERNOON, None, None)
 
 
 def test_a_plant_in_other_hands_or_in_the_morning_is_left(morning: Morning) -> None:
@@ -90,17 +124,14 @@ def test_a_plant_in_other_hands_or_in_the_morning_is_left(morning: Morning) -> N
     assert row.due_at == REFERENCE
 
 
-def test_a_plant_that_cannot_be_forecast_has_nothing_to_prepare(
-    morning: Morning, caplog: pytest.LogCaptureFixture
-) -> None:
-    caplog.set_level("INFO")
+def test_a_plant_that_cannot_be_forecast_has_nothing_to_prepare(morning: Morning) -> None:
     morning.hold_previous()
     morning.now = AFTERNOON
     row = _due(morning)
     past_preparation.deliver_past(row.pk)
     row.refresh_from_db()
     assert row.due_at is None
-    assert any(message.startswith("past_withheld ") for message in caplog.messages)
+    assert row.finished_at == AFTERNOON
     PlantMethodFacts.objects.all().delete()
     assert past_preparation.prepare_plant(morning.plant.pk, AFTERNOON)
     assert not KeptPast.objects.filter(prepared_at__isnull=False).exists()
@@ -141,16 +172,15 @@ def test_after_the_morning_the_past_is_made_from_the_records_a_renewal_reads(
         assert candidate.source.cutoff == REFERENCE
 
 
-def test_in_shadow_the_publication_asks_nothing(morning: Morning) -> None:
+def test_verification_asks_nothing_when_no_past_was_used(morning: Morning) -> None:
     morning.hold_previous()
     candidate, _, _ = past_preparation._read(morning.plant.pk, AFTERNOON)[0]
     assert isinstance(candidate.source, PastInputs)
-    candidate.used = KeptPast(plant=morning.plant)
     trial = kept_past.Trial({TOMORROW: candidate})
     with CaptureQueriesContext(connection) as queries:
         trial.verify()
     assert not queries.captured_queries
-    morning.monkeypatch.setattr(settings, "PYRACAST_KEPT_PAST", "on")
+    candidate.used = KeptPast(plant=morning.plant)
     trial = kept_past.Trial({TOMORROW: candidate})
     with pytest.raises(kept_past.PastChangedError):
         trial.verify()

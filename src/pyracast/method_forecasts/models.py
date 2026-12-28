@@ -253,6 +253,7 @@ class KeptPast(models.Model):
     due_at = models.DateTimeField(null=True)
     dispatched_at = models.DateTimeField(null=True)
     lease_expires_at = models.DateTimeField(null=True)
+    finished_at = models.DateTimeField(null=True)
 
     class Meta:
         constraints = (

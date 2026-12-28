@@ -3,28 +3,26 @@
 import logging
 import struct
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import date, datetime, timedelta
 from hashlib import sha256
-from time import monotonic
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import numpy as np
-from django.conf import settings
 from django.db import connection, transaction
-from django.db.models import Case, QuerySet, When
+from django.db.models import Case, Q, QuerySet, When
 from django.utils import timezone
 
 from pyracast.accounts.fairness import advance_discovery_cursor, read_discovery_cursor
 from pyracast.accounts.models import ServiceCursor
+from pyracast.background.deadlines import LEASE
 from pyracast.forecast_method.contract import DayForecast
 from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_METER_DAYS
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant
 from pyracast.plants.morning_work import issuable_plant
-from pyracast.shared_correction.centre_light import CentreWeather
 from pyracast.shared_correction.centre_version import (
     OPEN_BLEND_V7,
     DayAtIssue,
@@ -34,7 +32,6 @@ from pyracast.shared_correction.centre_version import (
     apply_day,
 )
 from pyracast.shared_correction.old_readings import at_age, last_reading
-from pyracast.update_clock import is_morning
 
 from . import issue, past_codec
 from .assemble import history_digest, meter_digest
@@ -48,6 +45,8 @@ from .past_inputs import Fingerprint, PastInputs
 logger = logging.getLogger(__name__)
 _JUDGED = "past:" + BUILD.hex()[:48]
 PAST_DIFFERENCE = "past_difference"
+PAST_JUDGING = "past_judging"
+PAST_JUDGING_ALARM = timedelta(hours=1)
 ZONE = ZoneInfo("Europe/Istanbul")
 FULL_LOOKS = (5, 8)
 _SAMPLES = tuple(f"past_sample_{i}" for i in range(5))
@@ -60,12 +59,8 @@ def _reason(error: Exception) -> str:
     )
 
 
-def _morning(slot: datetime) -> date:
-    return slot.astimezone(ZONE).date()
-
-
 def enabled() -> bool:
-    return bool(BUILD) and settings.PYRACAST_KEPT_PAST != "off"
+    return bool(BUILD)
 
 
 @contextmanager
@@ -152,18 +147,74 @@ def first_difference(left: Any, right: Any, path: str = "day") -> str:
     return ""
 
 
+def _lock_judged() -> None:
+    list(ServiceCursor.objects.select_for_update().filter(scope=_JUDGED, workspace_id=0))
+
+
+def _approval_state(*, lock: bool = False) -> str:
+    if lock:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT last_item_id FROM accounts_servicecursor"
+                " WHERE scope = %s AND workspace_id = 0 FOR SHARE",
+                [_JUDGED],
+            )
+            judged = cursor.fetchone()
+        if judged is None or judged[0] <= 0:
+            return "not_approved"
+    rows = dict(
+        ServiceCursor.objects.filter(
+            scope__in=(_JUDGED, PAST_DIFFERENCE, PAST_JUDGING), workspace_id=0
+        ).values_list("scope", "last_item_id")
+    )
+    if PAST_DIFFERENCE in rows:
+        return PAST_DIFFERENCE
+    if PAST_JUDGING in rows:
+        return PAST_JUDGING
+    return "ready" if rows.get(_JUDGED, 0) > 0 else "not_approved"
+
+
 def approved() -> bool:
-    states = ServiceCursor.objects.filter(
-        scope__in=(_JUDGED, PAST_DIFFERENCE), workspace_id=0, last_item_id__gt=0
-    ).values_list("scope", flat=True)
-    return list(states) == [_JUDGED]
+    return _approval_state() == "ready"
 
 
-def compare(plant: int, full: DayForecast, applied: DayForecast) -> str:
+def begin_judge(plant: int) -> None:
+    now = timezone.now()
+    with transaction.atomic():
+        _lock_judged()
+        ServiceCursor.objects.bulk_create(
+            [
+                ServiceCursor(
+                    scope=PAST_JUDGING,
+                    workspace_id=0,
+                    last_item_id=plant,
+                    updated_at=now,
+                )
+            ],
+            ignore_conflicts=True,
+        )
+
+
+def compare(
+    plant: int,
+    full: DayForecast,
+    applied: DayForecast,
+    *,
+    morning: date | None = None,
+) -> str:
     difference = first_difference(full, applied)
     if difference:
-        logger.critical("past_difference plant=%s day=%s field=%s", plant, full.day, difference)
-        advance_discovery_cursor(PAST_DIFFERENCE, plant, timezone.now())
+        logger.critical(
+            "past_difference morning=%s plant=%s day=%s field=%s",
+            morning or full.day,
+            plant,
+            full.day,
+            difference,
+        )
+        with transaction.atomic():
+            _lock_judged()
+            advance_discovery_cursor(PAST_DIFFERENCE, plant, timezone.now())
+            ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0).delete()
     return difference
 
 
@@ -177,6 +228,15 @@ def _samples(now: datetime) -> dict[str, int]:
 
 
 def judge_due(plant: int, now: datetime) -> bool:
+    judging = (
+        ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0)
+        .values_list("last_item_id", "updated_at")
+        .first()
+    )
+    if judging is not None:
+        named, started = judging
+        if named == plant or started <= now - LEASE:
+            return True
     last = read_discovery_cursor(_JUDGED)
     if not last:
         return True
@@ -204,8 +264,14 @@ def last_judged() -> int:
 def approve(plant: int) -> None:
     now = timezone.now()
     with transaction.atomic():
+        _lock_judged()
         advance_discovery_cursor(_JUDGED, plant, now)
         advance_discovery_cursor("past_rotation", plant, now)
+        ServiceCursor.objects.filter(
+            Q(last_item_id=plant) | Q(updated_at__lte=now - LEASE),
+            scope=PAST_JUDGING,
+            workspace_id=0,
+        ).delete()
         checked = _samples(now)
         if plant not in checked.values():
             for scope in _SAMPLES:
@@ -267,13 +333,9 @@ class Candidate:
                 update_fields=["prepared_at", "last_read", "build", "inputs", "selection", "body"],
             )
 
-    def applied(
-        self, prepared: Prepared, expected: DayMembers | None = None
-    ) -> tuple[Calculation, DayForecast] | None:
+    def applied(self, prepared: Prepared) -> tuple[Calculation, DayForecast] | None:
         with storage():
             choices = self.rows().filter(prepared_at__isnull=False)
-            if expected:
-                choices = choices.filter(members=members_key(expected))
             # The preparation begins with the weather models that a day normally has.
             rows = list(
                 choices.filter(
@@ -292,8 +354,7 @@ class Candidate:
     def _why_none(self, choices: QuerySet[KeptPast]) -> str:
         newest = choices.order_by("-prepared_at").values_list("build", "inputs").first()
         if newest is None:
-            others = self.rows().filter(prepared_at__isnull=False)
-            return "different_weather_models" if others.exists() else "missing"
+            return "missing"
         build, inputs = newest
         if build != BUILD:
             return "build"
@@ -308,27 +369,19 @@ class Candidate:
         data = prepared.inputs
         after = horizons(data.slot_at, data.plant.timezone)[1]
         old = at_age(row.last_read, issue.last_readable(prepared, day))
-        centre = prepared.centre(day, first.version)
         dates = set(past.starts.astype("datetime64[D]").astype(object))
-
-        def target[T](held: Mapping[date, T]) -> dict[date, T]:
-            return {d: held[d] for d in dates if d in held}
-
         weather = DayAtIssue(
             data.slot_at,
             tuple(r for r in data.runs if r.day == day),
-            CentreWeather(
-                target(centre.ensemble),
-                target(centre.met_office),
-                target(centre.clouds),
-                target(centre.weathernext),
-            ),
+            prepared.centre_on(day, first.version, dates),
             old,
             day != after,
         )
         if not weather.runs:
             raise WithheldError("no_target_weather")
-        result = apply_day(past, weather, *prepared.plant_for(day))
+        result = apply_day(
+            past, weather, *prepared.plant_for(day), panel_dc=prepared.panel_dc_for(day)
+        )
         if result.status != "issued" or issue.stands_above_level(result):
             raise WithheldError("full_record_required")
         self.reason = "ready"
@@ -341,7 +394,7 @@ class Candidate:
             if self.fingerprint != self.source.fingerprint():
                 self.reason = "inputs"
                 return False
-            if self.used is None or not approved():
+            if self.used is None or _approval_state(lock=True) != "ready":
                 self.reason = "not_approved"
                 return False
             current = self.rows().filter(pk=self.used.pk, prepared_at=self.ready).first()
@@ -363,122 +416,68 @@ class PastChangedError(Exception):
 @dataclass
 class Trial:
     candidates: dict[date, Candidate] = field(default_factory=dict)
-    full_only: bool = False
-
-    def _call(self, slot: datetime) -> str:
-        if self.full_only:
-            return "full"
-        return "morning" if is_morning(slot) else "refresh"
-
-    def _miss(self, site: WeatherSite, day: date, reason: str) -> None:
-        logger.info(
-            "past_issue morning=%s plant=%s day=%s call=%s state=%s comparison=miss",
-            _morning(site.slot),
-            site.facts.plant_id,
-            day,
-            self._call(site.slot),
-            reason,
-        )
+    full_reason: str | None = None
 
     def begin(self, site: WeatherSite, prepared: Prepared, cutoff: datetime) -> Prepared:
+        self.candidates.clear()
         if not enabled() or issue.SERVED[0].version != OPEN_BLEND_V7:
             return prepared
         work = DayCalculations()
         group = {}
         try:
             known = datetime.fromisoformat(cast(str, prepared.manifest["as_of"]))
-            use = settings.PYRACAST_KEPT_PAST == "on" and not self.full_only
-            if use:
+            if self.full_reason is not None:
+                state = self.full_reason
+            else:
                 with storage():
-                    use = approved()
+                    state = _approval_state()
+            use = state == "ready"
             for day in prepared.inputs.target_days:
                 source = PastInputs(site, day, known, cutoff)
                 candidate = Candidate.of(source, prepared)
                 group[day] = candidate
-                if use and (answer := candidate.applied(prepared)):
-                    work.applied[day] = answer
-            self.candidates.update(group)
+                if use:
+                    if answer := candidate.applied(prepared):
+                        work.applied[day] = answer
+                        work.source[day] = "kept"
+                    else:
+                        work.source[day] = candidate.reason
+                else:
+                    work.source[day] = state
+            self.candidates = group
         except Exception as error:
-            for day in prepared.inputs.target_days:
-                self._miss(site, day, _reason(error))
-            return prepared
+            reason = _reason(error)
+            return replace(
+                prepared,
+                days=DayCalculations(
+                    source={day: reason for day in prepared.inputs.target_days},
+                    keep=False,
+                ),
+            )
         return replace(prepared, days=work)
 
-    def finish(self, prepared: Prepared, seconds: float) -> None:
+    def finish(self, prepared: Prepared) -> None:
         work = prepared.days
-        if not work:
+        if not work or not self.candidates:
             return
-        for day in prepared.inputs.target_days:
-            if day not in work.made and day not in work.applied:
-                self._miss(self.candidates[day].source.site, day, "no_day_past")
         for day, past in work.made.items():
             candidate = self.candidates[day]
-            try:
-                self._keep(candidate, prepared, past, work.full[day], seconds)
-            except Exception as error:
-                self._miss(candidate.source.site, day, _reason(error))
-
-    def _keep(
-        self,
-        candidate: Candidate,
-        prepared: Prepared,
-        past: DayPast,
-        full: DayForecast,
-        seconds: float,
-    ) -> None:
-        start = monotonic()
-        outcome = "miss"
-        if (
-            not self.full_only
-            and settings.PYRACAST_KEPT_PAST == "shadow"
-            and (answer := candidate.applied(prepared, past.members))
-        ):
-            outcome = compare(candidate.plant, full, answer[1]) or "equal"
-
-        apply_seconds = monotonic() - start
-        if not candidate.ready:
-            last = last_reading(prepared.record_for(past.day), past.day, prepared.unlearnt_hours)
-            candidate.keep(past, last)
-        logger.info(
-            "past_issue morning=%s plant=%s day=%s call=%s state=%s ready_at=%s "
-            "comparison=%s apply_s=%.4f full_group_s=%.4f",
-            _morning(prepared.inputs.slot_at),
-            candidate.plant,
-            past.day,
-            self._call(prepared.inputs.slot_at),
-            candidate.reason,
-            candidate.ready.isoformat() if candidate.ready else None,
-            outcome,
-            apply_seconds,
-            seconds,
-        )
+            with suppress(Exception):
+                last = last_reading(prepared.record_for(day), day, prepared.unlearnt_hours)
+                candidate.keep(past, last)
 
     def verify(self) -> None:
-        if settings.PYRACAST_KEPT_PAST != "on":
-            # Nothing kept is published, and the caller holds the job's lock.
-            self.candidates.clear()
-            return
         valid = True
         for candidate in self.candidates.values():
             if candidate.used is None:
                 continue
-            try:
-                if candidate.current():
-                    continue
-                reason = candidate.reason
-            except Exception as error:
-                reason = _reason(error)
-            valid = False
-            slot = candidate.source.site.slot
-            logger.warning(
-                "past_changed morning=%s plant=%s day=%s call=%s reason=%s",
-                _morning(slot),
-                candidate.plant,
-                candidate.source.day,
-                self._call(slot),
-                reason,
-            )
+            ok = False
+            with suppress(Exception):
+                ok = candidate.current()
+            if not ok:
+                valid = False
+                break
         self.candidates.clear()
         if not valid:
-            self.full_only = True
+            self.full_reason = "changed"
             raise PastChangedError
