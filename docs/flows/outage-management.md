@@ -16,13 +16,13 @@ Recorded outages and the review of possible ones (`src/pyracast/incidents/`); fi
 - A full outage stated before its end is `planned`. Once an hour passes, it leaves the forecast when the plant
   averaged above 2 % of that day's AC capacity (`standing.py`); such an hour is scored against the forecast
   without it. The platform notice (`incidents/dbp_notice.py`) ignores this flag (its “Planlı” means entered before
-  it began) and counts one plant, not a portfolio.
+  it began).
 - Without a station count or total inverter power (when station sizes are unrecorded), the outage form
   asks for what is missing and saves it atomically (`with_stated_stations`) from that capacity row's
-  first day on; earlier days without station outages do not change. It marks stations held out by a
-  running record; only a job ahead or an earlier period reuses them.
+  first day on; earlier days without station outages do not change. Stations a running
+  record holds are marked; only a job ahead or an earlier period reuses them.
 - Once a stated end has come, mail, Forecast and Outages ask that day and the next whether it is over. Silence
-  counts as over. One press confirms, moves or takes away the end. Not asked: the planned end of a full outage
+  counts as over. Not asked: the planned end of a full outage
   entered ahead, stations another record holds, a plant that stood since.
 - Daily capacity in service loses the panels behind each station out by its inverter-power share (else
   equal shares), capped by the lowest panel total; every station out is refused. Capacity edits keep
@@ -33,11 +33,11 @@ Recorded outages and the review of possible ones (`src/pyracast/incidents/`); fi
   (`src/pyracast/method_forecasts/open_stop_runtime.py`). Two consecutive daylight producing hours end one
   without an end, or before its estimated end, at the first of them. After a stated end that has come, two
   zero hours (or one repeated value below 0.5 % of AC capacity) reopen it, within seven days, and
-  screens and mail say so. Zeros under a sun lower than 15 degrees do not: healthy plants read two such hours on
-  4 % of winter days, higher up on 0.4 %. Nor do hours of a later plan, or any where a recorded outage lasts
-  beyond the start. A gap, invalid values, values corrected to production, and shared meters (battery or other
-  source) prove nothing; a stop for the price is never reopened. What a person says afterwards outweighs earlier
-  readings. A measured standstill rests the question below, measured production after a stated end the one above.
+  screens and mail say so; not under a sun below 15 degrees, where healthy plants read two such hours on 4 % of
+  winter days (higher up on 0.4 %), nor where another outage explains them. A gap, invalid values, values corrected
+  to production, and shared meters (battery or other source) prove nothing; a stop for the price is never reopened.
+  What a person says afterwards outweighs earlier readings. A measured standstill rests the question below,
+  measured production after a stated end the one above.
 - The meter never ends a partial outage; it raises a question despite the seven-day rest
   (`partial_contradictions.py`): two consecutive daylight hours above 1.05 times what is left, on a
   completed day after the loss began and was last stated. The first is the suggested return.
@@ -46,7 +46,7 @@ Recorded outages and the review of possible ones (`src/pyracast/incidents/`); fi
 - Every write adds an immutable revision.
 - An outage without an end is asked about from the day after recording or change until its return: full outages
   by day and hour, partial losses by first whole day in service. Without a question due, Forecast still offers
-  return. The plant list marks questions for administrators only.
+  the return and a stated end to move. The plant list marks questions for administrators only.
 - Reporting only some stations back (`stations_back`) atomically gives those an ended record from the
   same start and leaves the rest open, answered. A proposed return covers all.
 - “Still so” appends an `OpenLossAnswer` without changing the forecast, resting the question seven plant days. Any

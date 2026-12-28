@@ -322,12 +322,11 @@ function statedPeriod(
         );
     return {
         starts_at,
-        ends_at: statedEnd(data, {
+        ends_at: statedEnd(data, t, {
             name: `ends_at${suffix}`,
             starts: starts_at,
             partial,
             timezone,
-            t,
         }),
     };
 }
@@ -339,7 +338,8 @@ export function statedPeriods(
     t: Translate,
 ) {
     const further: Period[] = [];
-    for (let index = 1; data.has(`starts_at_${index}`); index += 1) {
+    const startName = (index: number) => `starts_at_${index}`;
+    for (let index = 1; data.has(startName(index)); index += 1) {
         const { starts_at, ends_at } = statedPeriod(
             data,
             `_${index}`,

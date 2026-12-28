@@ -204,11 +204,10 @@ function LossForm({
                 outage: row,
                 values: {
                     ...recordedValues(row),
-                    ends_at: statedEnd(data, {
+                    ends_at: statedEnd(data, outages, {
                         starts: row.starts_at,
                         partial: byDay,
                         timezone,
-                        t: outages,
                     }),
                 },
             };

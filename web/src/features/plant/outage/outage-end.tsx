@@ -115,18 +115,17 @@ function refuseEnd(message: string, name: PeriodFieldName) {
 // Null when the person said that the end is not known.
 export function statedEnd(
     data: FormData,
+    t: Translate,
     {
         name = "ends_at",
         starts,
         partial,
         timezone,
-        t,
     }: {
         name?: PeriodFieldName;
         starts: string;
         partial: boolean;
         timezone: string;
-        t: Translate;
     },
 ): string | null {
     // Only the first of several periods may go on without an end.
