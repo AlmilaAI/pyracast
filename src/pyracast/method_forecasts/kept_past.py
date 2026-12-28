@@ -6,14 +6,15 @@ from bisect import bisect_right
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, fields, is_dataclass, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
+from time import sleep
 from typing import Any, cast, overload
 from zoneinfo import ZoneInfo
 
 import numpy as np
-from django.db import connection, transaction
-from django.db.models import Case, Q, QuerySet, When
+from django.db import DatabaseError, connection, transaction
+from django.db.models import Case, QuerySet, When
 from django.utils import timezone
 
 from pyracast.accounts.fairness import advance_discovery_cursor, read_discovery_cursor
@@ -24,7 +25,12 @@ from pyracast.forecast_method.levels import METER_LAG_DAYS, MIN_METER_DAYS
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.models import Plant
 from pyracast.plants.morning_work import issuable_plant
-from pyracast.shared_correction.base_record import InverterAcInService, PanelDcInService
+from pyracast.shared_correction.base_record import (
+    InverterAcInService,
+    PanelDcInService,
+    cap_in_service,
+    dc_in_service,
+)
 from pyracast.shared_correction.centre_version import (
     OPEN_BLEND_V7,
     DayAtIssue,
@@ -60,6 +66,8 @@ PAST_JUDGING_ALARM = timedelta(hours=1)
 ZONE = ZoneInfo("Europe/Istanbul")
 FULL_LOOKS = (5, 8)
 _SAMPLES = tuple(f"past_sample_{i}" for i in range(5))
+_DIFFERENCE_RETRIES = 3
+_DIFFERENCE_RETRY_DELAY = 0.05
 
 
 def _reason(error: Exception) -> str:
@@ -120,45 +128,40 @@ def _effective_power(
     facts: Sequence[DatedFacts],
     inverter_ac: Sequence[InverterAcInService],
     panel_dc: Sequence[PanelDcInService],
+    first: date,
     last: date,
     zone: str,
-) -> tuple[tuple[tuple[datetime, float], ...], tuple[tuple[datetime, float], ...]]:
-    """Effective panel DC and power cap by the minute up to the end of `last`, so an empty
-    `panel_dc` and one filled by a future partial loss compare equal on the learnt period."""
-    _, end = local_day_bounds(last, zone)
-    base = [
-        (local_day_bounds(fact.first_day, zone)[0], fact.dc_mw, fact.export_limit_mw)
-        for fact in facts
-        if fact.first_day <= last
-    ]
-    ac_changes = [
-        (entry.starts_at.astimezone(UTC), entry.ac_mw)
-        for entry in inverter_ac
-        if entry.starts_at < end
-    ]
-    dc_changes = [
-        (entry.starts_at.astimezone(UTC), entry.dc_mw)
-        for entry in panel_dc
-        if entry.starts_at < end
-    ]
-    base_keys = [moment for moment, _, _ in base]
-    ac_keys = [moment for moment, _ in ac_changes]
-    dc_keys = [moment for moment, _ in dc_changes]
-    eff_dc: list[tuple[datetime, float]] = []
-    eff_ac: list[tuple[datetime, float]] = []
-    for moment in sorted({*base_keys, *ac_keys, *dc_keys}):
-        _, base_dc, base_cap = base[bisect_right(base_keys, moment) - 1]
-        ai = bisect_right(ac_keys, moment) - 1
-        ac_override = ac_changes[ai][1] if ai >= 0 else None
-        ac = base_cap if ac_override is None else min(base_cap, ac_override)
-        di = bisect_right(dc_keys, moment) - 1
-        dc_override = dc_changes[di][1] if di >= 0 else None
-        dc = base_dc if dc_override is None else dc_override
-        if not eff_dc or eff_dc[-1][1] != dc:
-            eff_dc.append((moment, dc))
-        if not eff_ac or eff_ac[-1][1] != ac:
-            eff_ac.append((moment, ac))
-    return tuple(eff_dc), tuple(eff_ac)
+) -> tuple[bytes, bytes]:
+    """Hourly effective panel DC and power cap on `[first, last]` as BaseRecord computes them,
+    preserving intra-hour segment arithmetic while ignoring changes after `last`."""
+    if first > last:
+        return b"", b""
+    tz = ZoneInfo(zone)
+    days = tuple(first + timedelta(days=offset) for offset in range((last - first).days + 1))
+    day_starts = np.array(
+        [
+            np.datetime64(
+                datetime.combine(d, time.min, tz).astimezone(UTC).replace(tzinfo=None), "s"
+            )
+            for d in days
+        ],
+        dtype="datetime64[s]",
+    )
+    end_s = np.datetime64(
+        datetime.combine(last + timedelta(days=1), time.min, tz)
+        .astimezone(UTC)
+        .replace(tzinfo=None),
+        "s",
+    )
+    starts = np.arange(day_starts[0], end_s, np.timedelta64(1, "h"), dtype="datetime64[s]")
+    day_index = np.searchsorted(day_starts[1:], starts, side="right")
+    changes = tuple(fact.first_day for fact in facts)
+    by_day = [facts[max(0, bisect_right(changes, d) - 1)] for d in days]
+    base_dc = np.array([fact.dc_mw for fact in by_day], dtype=np.float64)[day_index]
+    base_cap = np.array([fact.export_limit_mw for fact in by_day], dtype=np.float64)[day_index]
+    eff_dc = dc_in_service(base_dc, starts, panel_dc)
+    eff_ac = cap_in_service(base_cap, starts, inverter_ac)
+    return sha256(eff_dc.tobytes()).digest(), sha256(eff_ac.tobytes()).digest()
 
 
 def _selection(prepared: PreparedCall, day: date) -> bytes:
@@ -172,8 +175,14 @@ def _selection(prepared: PreparedCall, day: date) -> bytes:
     _, end = local_day_bounds(last, plant.timezone)
     weather = selection.digest(plant.timezone, up_to=last)
     meter = prepared.meter_digest_before(end)
+    tz = ZoneInfo(plant.timezone)
+    first = min(
+        day,
+        prepared.first_weather_day or day,
+        prepared.meter[0].start.astimezone(tz).date() if prepared.meter else day,
+    )
     eff_dc, eff_ac = _effective_power(
-        plant.facts_by_date, inverter_ac, panel_dc, last, plant.timezone
+        plant.facts_by_date, inverter_ac, panel_dc, first, last, plant.timezone
     )
     evidence = (
         plant.site,
@@ -266,6 +275,35 @@ def begin_judge(plant: int) -> None:
         )
 
 
+def _write_difference(plant: int) -> None:
+    with transaction.atomic():
+        _lock_judged()
+        advance_discovery_cursor(PAST_DIFFERENCE, plant, timezone.now())
+        ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0).delete()
+
+
+def _record_difference(plant: int) -> None:
+    for _ in range(_DIFFERENCE_RETRIES - 1):
+        try:
+            _write_difference(plant)
+            return
+        except DatabaseError:
+            sleep(_DIFFERENCE_RETRY_DELAY)
+    _write_difference(plant)
+
+
+def judging_plant() -> int | None:
+    return (
+        ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0)
+        .values_list("last_item_id", flat=True)
+        .first()
+    )
+
+
+def _can_take_over(named: int, started: datetime, now: datetime) -> bool:
+    return started <= now - LEASE and not Plant.objects.filter(issuable_plant(), pk=named).exists()
+
+
 def compare(
     plant: int,
     full: DayForecast,
@@ -282,10 +320,7 @@ def compare(
             full.day,
             difference,
         )
-        with transaction.atomic():
-            _lock_judged()
-            advance_discovery_cursor(PAST_DIFFERENCE, plant, timezone.now())
-            ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0).delete()
+        _record_difference(plant)
     return difference
 
 
@@ -306,7 +341,7 @@ def judge_due(plant: int, now: datetime) -> bool:
     )
     if judging is not None:
         named, started = judging
-        if named == plant or started <= now - LEASE:
+        if named == plant or _can_take_over(named, started, now):
             return True
     last = read_discovery_cursor(_JUDGED)
     if not last:
@@ -338,11 +373,15 @@ def approve(plant: int) -> None:
         _lock_judged()
         advance_discovery_cursor(_JUDGED, plant, now)
         advance_discovery_cursor("past_rotation", plant, now)
-        ServiceCursor.objects.filter(
-            Q(last_item_id=plant) | Q(updated_at__lte=now - LEASE),
-            scope=PAST_JUDGING,
-            workspace_id=0,
-        ).delete()
+        judging = (
+            ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0)
+            .values_list("last_item_id", "updated_at")
+            .first()
+        )
+        if judging is not None:
+            named, started = judging
+            if named == plant or _can_take_over(named, started, now):
+                ServiceCursor.objects.filter(scope=PAST_JUDGING, workspace_id=0).delete()
         checked = _samples(now)
         if plant not in checked.values():
             for scope in _SAMPLES:

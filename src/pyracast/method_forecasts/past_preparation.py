@@ -3,6 +3,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from time import monotonic
+from typing import cast
 
 from django.db.models import Case, F, Q, Value, When
 from django.db.models.functions import Greatest
@@ -29,6 +30,7 @@ from pyracast.shared_correction.old_readings import last_reading
 from pyracast.update_clock import MORNING_UTC
 
 from . import issue, kept_past
+from .assemble import WeatherSelection
 from .background_admission import BackgroundKind, may_claim_background, may_prepare_past
 from .gate import horizons
 from .inputs import (
@@ -43,13 +45,14 @@ from .inputs import (
 from .kept_past import ZONE, Candidate, kept_weather_for, members_key, storage
 from .models import KeptPast
 from .past_build import BUILD
-from .past_codec import DamagedPastError, KeptWeather
+from .past_codec import DamagedPastError, KeptWeather, StoredPast
 from .past_inputs import PastInputs
 from .past_schedule import BETWEEN, DAY, ORDINARY, WITH_CENTRES, crossed_full_look
 
 logger = logging.getLogger(__name__)
 # A preparation that fails or is cut off leaves the place to the other plants meanwhile.
 _RETRY_AFTER = timedelta(minutes=30)
+_JUDGE_RETRY = timedelta(minutes=1)
 
 
 def _without(absent: Member, members: DayMembers) -> DayMembers:
@@ -121,7 +124,7 @@ def _judge(candidate: Candidate, prepared: Prepared) -> bool | None:
     return not difference
 
 
-def _has_valid(candidate: Candidate, members: DayMembers) -> bool:
+def _existing(candidate: Candidate, members: DayMembers) -> tuple[KeptPast, StoredPast] | None:
     with storage():
         row = candidate.rows().filter(members=members_key(members)).first()
     if not (
@@ -131,12 +134,12 @@ def _has_valid(candidate: Candidate, members: DayMembers) -> bool:
         and row.inputs == candidate.fingerprint.past
         and row.selection == candidate.selection
     ):
-        return False
+        return None
     try:
-        kept_past.restore(row, candidate.tenant)
+        stored = kept_past.restore(row, candidate.tenant)
     except DamagedPastError:
-        return False
-    return True
+        return None
+    return row, stored
 
 
 def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple[DayMembers, ...]]]:
@@ -167,16 +170,28 @@ def _read(plant_id: int, now: datetime) -> list[tuple[Candidate, Prepared, tuple
 def prepare_plant(plant_id: int, now: datetime) -> bool:
     judge = kept_past.judge_due(plant_id, now)
     for candidate, prepared, members in _read(plant_id, now):
+        day = candidate.source.day
+        selection = cast(WeatherSelection, prepared.weather_selection)
+        selection_digest = selection.digest(prepared.plant.timezone)
         make: Callable[[DayMembers], DayPast] | None = None
         last: date | None = None
         weather: KeptWeather | None = None
         for variant in members:
             if not may_prepare_past(timezone.now()):
                 return False
-            if _has_valid(candidate, variant):
+            existing = _existing(candidate, variant)
+            if existing is not None:
+                row, stored = existing
+                if (
+                    stored.weather.history_sha256(selection_digest, prepared.first_weather_day)
+                    is not None
+                ):
+                    continue
+                if weather is None:
+                    weather = kept_weather_for(prepared, day)
+                candidate.keep(stored.past, row.last_read, weather)
                 continue
             if make is None or weather is None:
-                day = candidate.source.day
                 record = prepared.record_for(day)
                 if record.base.record_days(record.world.days.index(day)) < MIN_METER_DAYS:
                     raise WithheldError("short_record")
@@ -255,11 +270,22 @@ def _settle(claimed: KeptPast, now: datetime, *, done: bool) -> None:
             KeptPast.objects.filter(pk=claimed.pk, due_at=claimed.due_at).update(due_at=now)
 
 
+def _retry_judgement(claimed: KeptPast) -> None:
+    with storage():
+        KeptPast.objects.filter(pk=claimed.pk, due_at=claimed.due_at).update(
+            due_at=timezone.now() + _JUDGE_RETRY
+        )
+
+
 def _prepare_claimed(claimed: KeptPast, now: datetime) -> None:
     try:
         done = prepare_plant(claimed.plant_id, now)
     except WithheldError:
         done = True
+    except Exception:
+        if kept_past.judging_plant() == claimed.plant_id:
+            _retry_judgement(claimed)
+        raise
     _settle(claimed, now, done=done)
 
 

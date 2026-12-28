@@ -1636,3 +1636,224 @@ def test_outage_update_keeps_pinned_older_fit_and_recorded_reading_age(
         }
         older_meter = updated([row], row.capacity)[row.pk]
         assert older_meter.diagnostics.get("past") == "selection"
+
+
+def test_overlapping_partial_outage_intra_hour_boundary_stays_bit_equal(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.method_forecasts import forecast_update_reconcile, forecast_update_runtime
+    from pyracast.plants.models import ForecastUpdateState, MethodIssueVersion
+
+    member = User.objects.get(username="member-tomorrow")
+    y_start, _ = local_day_bounds(TODAY - DAY, plant.region.timezone)
+
+    # First partial outage yesterday: 72.82 MWp across 10:00..15:00 before the morning issue.
+    monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 20 * MINUTE)
+    create_incidents(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        periods=((y_start + 10 * HOUR, y_start + 15 * HOUR),),
+        kind="maintenance",
+        title="",
+        notes="",
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=72.82,
+    )
+    run_morning_schedule(plant, monkeypatch)
+    kept_past.approve(plant.pk)
+
+    # Add an overlapping looser limit (88 MWp) from 12:10 to 13:00 yesterday. Combined effective
+    # DC stays 72.82 MWp, yet base_record splits [12:00, 13:00) at 12:10 (1 ULP rounding shift).
+    entry_time = REFERENCE + 40 * MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: entry_time)
+    create_incidents(
+        WorkspaceMember(member),
+        plant.region.tenant_id,
+        plant.region_id,
+        plant.pk,
+        periods=((y_start + 12 * HOUR + 10 * MINUTE, y_start + 13 * HOUR),),
+        kind="maintenance",
+        title="",
+        notes="",
+        effect=OutageEffect.REDUCED_CAPACITY,
+        stations_out=[],
+        available_dc_mw=88.0,
+    )
+    forecast_update_reconcile.reconcile_forecast_updates(entry_time)
+    for state in ForecastUpdateState.objects.filter(plant=plant).order_by("pk"):
+        forecast_update_runtime.deliver_forecast_update(state.pk, bypass_admission=True)
+    with_kept = _version_figures(plant)
+    kept_sources = {
+        row.issue.target_date: row.diagnostics.get("past")
+        for row in MethodIssueVersion.objects.filter(plant=plant).select_related("issue")
+    }
+
+    MethodIssueVersion.objects.filter(plant=plant).delete()
+    ForecastUpdateState.objects.filter(plant=plant).delete()
+    KeptPast.objects.all().delete()
+    Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=entry_time)
+    forecast_update_reconcile.reconcile_forecast_updates(entry_time)
+    for state in ForecastUpdateState.objects.filter(plant=plant).order_by("pk"):
+        forecast_update_runtime.deliver_forecast_update(state.pk, bypass_admission=True)
+
+    assert kept_sources[TOMORROW] == "selection"
+    assert kept_sources[AFTER] == "selection"
+    assert with_kept == _version_figures(plant)
+
+
+def test_unresolved_difference_survives_other_plant_approval_and_retries_promptly(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.support.morning_history import make_tracker_site
+
+    prepared_row = _prepare_at_night(monkeypatch)
+    run_morning_schedule(plant, monkeypatch)
+    expected = _figures(plant)
+    _clear_issues()
+
+    # A second active issuable plant exists in the fleet.
+    _, _, _, _, other_plant = make_tracker_site(
+        label="other-active", first_day=TODAY - RECORD_DAYS * DAY
+    )
+
+    real_compare = kept_past.compare
+
+    def locked_difference(
+        plant_id: int,
+        full: DayForecast,
+        applied: DayForecast,
+        *,
+        morning: date | None = None,
+    ) -> str:
+        other = DayForecast(applied.day, "issued", (), (), DayDiagnostics({}, {}, -0.0, 0, 0), None)
+        with (
+            psycopg.connect(**connection.get_connection_params()) as holder,
+            short_lock_timeout(),
+        ):
+            table = sql.Identifier(ServiceCursor._meta.db_table)
+            holder.execute(sql.SQL("LOCK TABLE {} IN SHARE MODE").format(table))
+            try:
+                return real_compare(plant_id, full, other, morning=morning)
+            finally:
+                holder.rollback()
+
+    now = REFERENCE + HOUR
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    monkeypatch.setattr(kept_past, "compare", locked_difference)
+    KeptPast.objects.filter(pk=prepared_row.pk).update(due_at=now)
+    past_preparation.deliver_past(prepared_row.pk)
+
+    prepared_row.refresh_from_db()
+    assert not kept_past.approved()
+    assert prepared_row.due_at is not None
+    assert prepared_row.due_at <= now + 2 * MINUTE
+
+    # Fill today's five samples so another plant would only judge via stale-judgement takeover.
+    for sample_id in range(other_plant.pk + 1, other_plant.pk + 6):
+        kept_past.approve(sample_id)
+
+    # Five minutes later, another issuable plant passes its comparison; it must NOT clear the
+    # active plant's unresolved past_judging row.
+    after_lease = now + LEASE
+    monkeypatch.setattr(timezone, "now", lambda: after_lease)
+    assert not kept_past.judge_due(other_plant.pk, after_lease)
+    kept_past.begin_judge(other_plant.pk)
+    kept_past.approve(other_plant.pk)
+
+    assert not kept_past.approved()
+    assert ServiceCursor.objects.filter(
+        scope=kept_past.PAST_JUDGING, workspace_id=0, last_item_id=plant.pk
+    ).exists()
+
+    run_morning_schedule(plant, monkeypatch)
+    MethodSlotJob.objects.filter(plant=other_plant).delete()
+    assert _past_sources(plant) == {
+        TODAY: "past_judging",
+        TOMORROW: "past_judging",
+        AFTER: "past_judging",
+    }
+    assert _figures(plant) == expected
+
+    # Prompt retry (with a transient SHARE lock that clears mid-retry) writes past_difference.
+    def transient_lock_difference(
+        plant_id: int,
+        full: DayForecast,
+        applied: DayForecast,
+        *,
+        morning: date | None = None,
+    ) -> str:
+        from threading import Event, Thread
+
+        other = DayForecast(applied.day, "issued", (), (), DayDiagnostics({}, {}, -0.0, 0, 0), None)
+        held = Event()
+
+        def hold_briefly() -> None:
+            with psycopg.connect(**connection.get_connection_params()) as holder:
+                table = sql.Identifier(ServiceCursor._meta.db_table)
+                holder.execute(sql.SQL("LOCK TABLE {} IN SHARE MODE").format(table))
+                held.set()
+                from time import sleep
+
+                sleep(0.15)
+                holder.rollback()
+
+        thread = Thread(target=hold_briefly)
+        thread.start()
+        held.wait(timeout=5)
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SET lock_timeout = '80ms'")
+            try:
+                return real_compare(plant_id, full, other, morning=morning)
+            finally:
+                with connection.cursor() as cursor:
+                    cursor.execute("RESET lock_timeout")
+        finally:
+            thread.join(timeout=5)
+
+    retry_at = prepared_row.due_at
+    monkeypatch.setattr(timezone, "now", lambda: retry_at)
+    monkeypatch.setattr(kept_past, "compare", transient_lock_difference)
+    past_preparation.deliver_past(prepared_row.pk)
+    assert ServiceCursor.objects.filter(scope=kept_past.PAST_DIFFERENCE).exists()
+    assert not ServiceCursor.objects.filter(scope=kept_past.PAST_JUDGING).exists()
+
+
+def test_background_preparation_refreshes_weather_evidence_when_full_selection_changes(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyracast.openmeteo.series import Model
+    from tests.support.morning_history import seed_weather_history
+
+    _prepare_at_night(monkeypatch)
+    kept_past.approve(plant.pk)
+
+    # A late ICON run arrives for TODAY (after TOMORROW's learning limit TODAY - 1): tomorrow's
+    # learnt period is unchanged, but the full history selection digest changes.
+    arrival = NIGHT + 20 * MINUTE
+    seed_weather_history(
+        float(plant.region.latitude),
+        float(plant.region.longitude),
+        TODAY,
+        TODAY,
+        models=(Model.ICON_GLOBAL,),
+        fetched_at=arrival,
+    )
+
+    # Second preparation runs before morning without deleting the existing KeptPast rows.
+    second_run = NIGHT + 30 * MINUTE
+    monkeypatch.setattr(timezone, "now", lambda: second_run)
+    assert past_preparation.prepare_plant(plant.pk, second_run)
+
+    run_morning_schedule(plant, monkeypatch)
+    kept_sources = _past_sources(plant)
+    kept_figures = _figures(plant)
+    assert kept_sources[TOMORROW] == "kept"
+
+    _clear_issues()
+    KeptPast.objects.all().delete()
+    run_morning_schedule(plant, monkeypatch)
+    assert kept_figures == _figures(plant)
