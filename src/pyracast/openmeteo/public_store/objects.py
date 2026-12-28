@@ -20,6 +20,7 @@ from pyracast.background.deadlines import (
     HTTP_READ_SECONDS,
 )
 from pyracast.outbound import TIMEOUT, UnboundedResponseError, read_bounded
+from pyracast.provider_retry import retry_after_within_a_day
 
 from ..access import Road
 from ..client import HOSTS, Endpoint, OpenMeteoError
@@ -41,8 +42,15 @@ def unreadable() -> OpenMeteoError:
     return OpenMeteoError("invalid_provider_schema", retryable=False)
 
 
-def _unreachable(status: int | None = None) -> OpenMeteoError:
-    return OpenMeteoError("provider_request_failed", retryable=True, status_code=status)
+def _unreachable(
+    status: int | None = None, *, retry_after_seconds: int | None = None
+) -> OpenMeteoError:
+    return OpenMeteoError(
+        "provider_request_failed",
+        retryable=True,
+        status_code=status,
+        retry_after_seconds=retry_after_seconds,
+    )
 
 
 def store_client(
@@ -86,6 +94,10 @@ class _Part:
     size: int
     version: str
     generation: datetime | None
+
+
+# Cap inner 5xx retries so a persistent 503 returns promptly to the scheduler with its status.
+_MAX_SERVER_RETRIES = 3
 
 
 class StoreObjects:
@@ -168,14 +180,22 @@ class StoreObjects:
     def _read(self, path: str, span: str, version: str = "") -> _Part:
         attempt = 0
         asked = monotonic()
+        last_error: OpenMeteoError | None = None
         while True:
             attempt += 1
-            self._count_request()
+            try:
+                self._count_request()
+            except OpenMeteoError:
+                if last_error is not None and last_error.status_code is not None:
+                    raise last_error from None
+                raise
             try:
                 return self._read_once(path, span, version, attempt)
             except OpenMeteoError as error:
+                last_error = error
                 if (
                     not self._may_pass(error)
+                    or (error.status_code is not None and attempt > _MAX_SERVER_RETRIES)
                     or monotonic() - asked > self._limits.part_seconds
                     or (self._limits.pause is None and attempt > 1)
                 ):
@@ -186,7 +206,11 @@ class StoreObjects:
     def _may_pass(self, error: OpenMeteoError) -> bool:
         if error.status_code is None:
             return error.retryable and self._limits.stalled_after_seconds is not None
-        return error.status_code >= 500 and self._limits.pause is not None
+        return (
+            error.status_code >= 500
+            and error.retry_after_seconds is None
+            and self._limits.pause is not None
+        )
 
     def _count_request(self) -> None:
         with self._counting:
@@ -215,7 +239,14 @@ class StoreObjects:
                 if response.status_code == 404:
                     raise ObjectMissingError(path)
                 if response.status_code != 206:
-                    raise _unreachable(response.status_code)
+                    retry_after = (
+                        retry_after_within_a_day(
+                            response.headers.get("Retry-After"), "weather_store"
+                        )
+                        if response.status_code in {429, 503}
+                        else None
+                    )
+                    raise _unreachable(response.status_code, retry_after_seconds=retry_after)
                 body = read_bounded(
                     response,
                     until - HTTP_BODY_SECONDS,

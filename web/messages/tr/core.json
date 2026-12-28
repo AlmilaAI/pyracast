@@ -330,7 +330,7 @@
             "actual_kwh": "Gerçekleşen (kWh)",
             "status": "Durum",
             "source": "Kaynak",
-            "type": "Tür",
+            "type": "Neden",
             "title": "Başlık",
             "effect": "Etki",
             "stations_out": "Devre dışı istasyonlar",
@@ -467,6 +467,7 @@
             "withdrawn": "Geri çekildi"
         },
         "IncidentKind": {
+            "fault": "Arıza",
             "inverter": "İnverter",
             "panels": "Panel",
             "grid": "Şebeke",

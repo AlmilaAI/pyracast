@@ -8,6 +8,9 @@ import {
     serveOutages,
     serveProduction,
     signIn,
+    effectChoice,
+    endChoice,
+    writeTitle,
 } from "./support/plant-screens";
 import { answer, paged } from "./support/workspace";
 
@@ -44,12 +47,11 @@ test("an outage the server asks to confirm still asks before the page is left", 
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
     const editor = page.getByRole("region", { name: "Report outage" });
-    await editor
-        .getByLabel("Title (optional)", { exact: true })
-        .fill("Grid fault");
-    await editor.getByLabel("Effect").selectOption("reduced_capacity");
+    await effectChoice(editor, "reduced_capacity").check();
+    await writeTitle(editor, "Grid fault");
+    await endChoice(editor, "unknown").check();
     await editor.getByLabel("Panel capacity still in service (MWp)").fill("4");
-    await editor.getByLabel("Started on").fill("2026-10-01");
+    await editor.getByLabel("Start", { exact: true }).fill("2026-10-01");
     expect(await asksBeforeLeaving(page)).toBe(true);
     await editor
         .locator("form")
@@ -58,15 +60,15 @@ test("an outage the server asks to confirm still asks before the page is left", 
     await expect(
         editor.getByText(/updates the forecasts of 40 days/),
     ).toBeVisible();
-    await expect(
-        editor.getByLabel("Title (optional)", { exact: true }),
-    ).toHaveValue("Grid fault");
+    await expect(editor.getByLabel("Title", { exact: true })).toHaveValue(
+        "Grid fault",
+    );
     expect.soft(await asksBeforeLeaving(page)).toBe(true);
     await page.getByRole("button", { name: "Production", exact: true }).click();
     await expect.soft.poll(() => asked).toEqual(["beforeunload"]);
-    await expect(
-        editor.getByLabel("Title (optional)", { exact: true }),
-    ).toHaveValue("Grid fault");
+    await expect(editor.getByLabel("Title", { exact: true })).toHaveValue(
+        "Grid fault",
+    );
 });
 
 for (const [language, role, text] of [
@@ -163,7 +165,8 @@ for (const [language, role, text] of [
             .getByRole("button", { name: text.report, exact: true })
             .click();
         const editor = page.getByRole("region", { name: text.report });
-        await editor.locator('[name="effect"]').selectOption("plant_stopped");
+        await effectChoice(editor, "plant_stopped").check();
+        await endChoice(editor, "unknown").check();
         await editor.locator('[name="kind"]').selectOption("grid");
         const start = editor.locator('input[name="starts_at"]');
         await start.fill("2026-10-01T08:00");

@@ -186,7 +186,6 @@ def _create_outage(
     notes: str = "",
     stations_out: list[int] | None = None,
     available_dc_mw: float | None = None,
-    expected_return_on: str | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "kind": kind,
@@ -198,8 +197,6 @@ def _create_outage(
         "stations_out": stations_out or [],
         "available_dc_mw": available_dc_mw,
     }
-    if expected_return_on is not None:
-        payload["expected_return_on"] = expected_return_on
     response = fixture.client.post(fixture.url(), payload, content_type="application/json")
     assert response.status_code == 201, response.content
     return cast(dict[str, Any], response.json())
@@ -332,29 +329,26 @@ def test_overlapping_losses_are_told_by_time_to_each_of_their_records(
     assert [row.unavailable_mw for row in alone.rows] == [30.0, 60.0, 30.0]
 
 
-def test_an_expected_day_of_return_closes_what_is_told_until_it_has_passed(
+def test_the_estimated_end_of_a_running_loss_closes_what_is_told(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = DAY_2027
     monkeypatch.setattr(timezone, "now", lambda: now)
-    f = _six_stations("dbp_return_day")
+    f = _six_stations("dbp_estimated_end")
     loss = _create_outage(
-        f,
-        effect="stations_out",
-        starts_at=_day(5),
-        stations_out=[1, 2, 3],
-        expected_return_on="2027-01-07",
+        f, effect="stations_out", starts_at=_day(5), ends_at=_day(8), stations_out=[1, 2, 3]
     )
-    _create_outage(f, kind="maintenance", starts_at=_day(9, 10), ends_at=_day(9, 13))
+    job = _create_outage(f, kind="maintenance", starts_at=_day(9, 10), ends_at=_day(9, 13))
 
     notice = _notice(f, loss)
-    assert (notice["return_on"], notice["overlaps"]) == ("2027-01-07", False)
-    assert _rows(notice["rows"]) == [(_day(5), None, True, False, 30.0, 30.0)]
+    assert (notice["planned"], notice["overlaps"]) == (False, False)
+    assert _rows(notice["rows"]) == [(_day(5), _day(8), True, True, 30.0, 30.0)]
 
+    # The day passed and nobody said that it goes on.
     now = _day(8, 9)
-    notice = _notice(f, loss)
-    assert (notice["return_on"], notice["overlaps"]) == (None, True)
-    assert [row[4:] for row in _rows(notice["rows"])] == [(30.0, 30.0), (0.0, 60.0), (30.0, 30.0)]
+    listed = _list_by_id(f)
+    assert "dbp_notice" not in listed[loss["id"]]
+    assert _peak(listed[job["id"]]["dbp_notice"]) == 60.0
 
 
 def test_hours_in_which_the_grid_limit_takes_up_a_loss_get_no_row(
@@ -392,58 +386,6 @@ def test_a_loss_just_under_the_threshold_is_not_rounded_up_to_it(
     )
     loss = _create_outage(f, effect="stations_out", starts_at=_day(5), stations_out=[1, 2, 3])
     assert "dbp_notice" not in _list_by_id(f)[loss["id"]]
-
-
-def test_a_loss_is_not_counted_beside_others_after_the_day_it_is_expected_back(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    now = DAY_2027
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    f = _six_stations("dbp_back_beside")
-    _create_outage(
-        f,
-        effect="stations_out",
-        starts_at=_day(5),
-        stations_out=[1, 2],
-        expected_return_on="2027-01-07",
-    )
-    job = _create_outage(
-        f,
-        kind="maintenance",
-        effect="stations_out",
-        starts_at=_day(8),
-        ends_at=_day(9),
-        stations_out=[3],
-    )
-    assert "dbp_notice" not in _list_by_id(f)[job["id"]]
-
-    # The day passed and nobody said it is back.
-    now = _day(8, 9)
-    assert _peak(_notice(f, job)) == 30.0
-
-
-def test_a_day_of_return_answered_not_yet_is_no_longer_offered(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    now = DAY_2027
-    monkeypatch.setattr(timezone, "now", lambda: now)
-    f = _six_stations("dbp_not_yet")
-    loss = _create_outage(
-        f,
-        effect="stations_out",
-        starts_at=_day(5),
-        stations_out=[1, 2, 3],
-        expected_return_on="2027-01-07",
-    )
-    now = _day(7, 13)
-    assert _notice(f, loss)["return_on"] == "2027-01-07"
-    answered = f.client.post(
-        f.url(f"{loss['id']}/still-open/"),
-        {"expected_revision": 1, "question": "expected_return", "previous_answer_id": None},
-        content_type="application/json",
-    )
-    assert answered.status_code == 200, answered.content
-    assert _notice(f, loss)["return_on"] is None
 
 
 def test_the_filer_is_the_seller_of_the_time_still_ahead(
@@ -564,7 +506,6 @@ def test_writes_omit_dbp_notice_and_list_shows_it_for_open_licensed_outage(
         "facility": "ORNEK GES",
         "eic": "40W000005013701Q",
         "uevcb": "40W000005013702O",
-        "return_on": None,
     }
 
     # Update, resolve, cancel answers stay untouched (no dbp_notice on write answers).
@@ -918,7 +859,6 @@ def test_unknown_effect_and_uncertain_power_never_look_below_threshold(
         "facility": "Plant dbp_unk_big",
         "eic": None,
         "uevcb": None,
-        "return_on": None,
     }
     f_small = _make_plant(
         "dbp_unk_small",

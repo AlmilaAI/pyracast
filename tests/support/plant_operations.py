@@ -162,4 +162,4 @@ def record_answered_partial_loss(
             expected_revision=1,
             question="still_so",
         )
-    return recorded.incident, recorded.answer
+    return recorded.incident, OpenLossAnswer.objects.get(revision__incident=incident)

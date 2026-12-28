@@ -19,6 +19,7 @@ from pyracast.change_requests.queries import request_detail
 from pyracast.incidents.capacity_timeline import CapacityInService, PartialOutage
 from pyracast.incidents.models import (
     ContradictionResolution,
+    OpenLossAnswer,
     OutageEffect,
     PartialLossContradiction,
     PlantIncident,
@@ -132,6 +133,7 @@ def _record_partial(
     plant: Plant,
     *,
     starts_on: date = START_DAY,
+    ends_on: date | None = None,
     effect: str = OutageEffect.STATIONS_OUT,
     stations_out: list[int] | None = None,
     available_dc_mw: float | None = None,
@@ -146,7 +148,7 @@ def _record_partial(
         title=title,
         notes="",
         starts_at=_midnight(starts_on),
-        ends_at=None,
+        ends_at=ends_on and _midnight(ends_on),
         effect=effect,
         stations_out=[1, 2, 3, 4]
         if (effect == OutageEffect.STATIONS_OUT and stations_out is None)
@@ -1027,6 +1029,30 @@ def test_detector_edge_cases_and_runtime_update_and_concurrency(
         format_open_loss_prompt((bad_effect,), units, mail_links)
 
 
+def test_none_of_a_loss_with_an_end_ahead_leaves_its_end_unconfirmed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = _make_site(monkeypatch)
+    end = TOMORROW + timedelta(days=3)
+    outage = _record_partial(system, plant, ends_on=end)
+    _write_hours(
+        system,
+        plant,
+        YESTERDAY,
+        {12: 9.5, 13: 9.8},
+        now=_at(YESTERDAY, 18),
+        monkeypatch=monkeypatch,
+    )
+    monkeypatch.setattr(timezone, "now", lambda: _at(TODAY, 9))
+    check_open_stops(_at(TODAY, 9))
+    assert _open_contradictions(plant) == {outage.pk}
+    _answer_none(system, plant, outage)
+    assert _open_contradictions(plant) == set()
+    outage.refresh_from_db()
+    assert outage.ends_at == _midnight(end)
+    assert not OpenLossAnswer.objects.exists()
+
+
 def _answer_none(system: System, plant: Plant, outage: PlantIncident) -> None:
     record_open_loss_answer(
         Member(system.member),
@@ -1137,6 +1163,21 @@ def test_same_day_readings_are_compared_in_time_for_the_next_morning_mail(
     assert plant.next_stop_check_at == _midnight(TOMORROW)
     monkeypatch.setattr(timezone, "now", lambda: _midnight(TOMORROW))
     check_open_stops(_midnight(TOMORROW))
+    assert _open_contradictions(plant) == {outage.pk}
+
+
+def test_a_loss_entered_ahead_is_compared_once_it_has_begun(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant, _ = _make_site(monkeypatch)
+    after = YESTERDAY + timedelta(days=5)
+    began = YESTERDAY - timedelta(days=1)
+    outage = _record_partial(system, plant, starts_on=began, ends_on=after)
+    monkeypatch.setattr(timezone, "now", lambda: _at(START_DAY + timedelta(days=1), 9))
+    check_open_stops(timezone.now())
+    _write_hours(
+        system, plant, YESTERDAY, {12: 9.5, 13: 9.8}, now=_at(TODAY, 8), monkeypatch=monkeypatch
+    )
     assert _open_contradictions(plant) == {outage.pk}
 
 

@@ -23,6 +23,9 @@ import {
     serveOutageWrites,
     serveProduction,
     signIn,
+    effectChoice,
+    endChoice,
+    writeTitle,
 } from "./support/plant-screens";
 
 test.use({ timezoneId: "Europe/Istanbul" });
@@ -312,7 +315,8 @@ test("an outage form asks until it is closed, and a resolution time until it is 
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
-    await page.getByLabel("Title").fill("Grid fault");
+    await effectChoice(page, "plant_stopped").check();
+    await writeTitle(page, "Grid fault");
     expect(await asks(page)).toBe(true);
     await page.getByRole("button", { name: "Close" }).click();
     expect(await asks(page)).toBe(false);
@@ -655,13 +659,11 @@ test("an outage report whose answer was lost keeps asking while another report i
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
     const form = page.getByRole("region", { name: "Report outage" });
-    await form.getByLabel("Effect").selectOption("plant_stopped");
-    await page
-        .getByRole("radio", { name: "Yes, the end is not known" })
-        .check();
-    await form.getByLabel("Type", { exact: true }).selectOption("grid");
-    const title = form.getByLabel("Title (optional)", { exact: true });
-    await title.fill("Grid fault");
+    await effectChoice(form, "plant_stopped").check();
+    await endChoice(page, "unknown").check();
+    await form.getByLabel("Reason", { exact: true }).selectOption("grid");
+    const title = form.getByLabel("Title", { exact: true });
+    await writeTitle(form, "Grid fault");
     const save = form.getByRole("button", { name: "Save", exact: true });
     const lossRead = answeredWorkspaceRead(page);
     await save.click();
@@ -697,7 +699,7 @@ test("an outage edit repeated after its lost answer, whose conflict shows the ed
     await page
         .getByRole("button", { name: "Edit outage", exact: true })
         .click();
-    await page.getByLabel("Title").fill("Inverter replaced");
+    await writeTitle(page, "Inverter replaced");
     const save = page.getByRole("button", { name: "Save", exact: true });
     const lossRead = answeredWorkspaceRead(page);
     await save.click();

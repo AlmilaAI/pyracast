@@ -299,13 +299,12 @@ test("a customer manages one plant site through the real API", async ({
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
-    await page.getByLabel("Effect").selectOption("plant_stopped");
+    await page.getByRole("radio", { name: "The whole plant" }).check();
+    await page.getByRole("radio", { name: "Not known yet" }).check();
+    await page.getByLabel("Reason", { exact: true }).selectOption("inverter");
+    await page.getByText("Add a title or notes", { exact: true }).click();
     await page
-        .getByRole("radio", { name: "Yes, the end is not known" })
-        .check();
-    await page.getByLabel("Type", { exact: true }).selectOption("inverter");
-    await page
-        .getByLabel("Title (optional)", { exact: true })
+        .getByLabel("Title", { exact: true })
         .fill("Browser inverter outage");
     await page.getByLabel("Start", { exact: true }).fill(outageTimes.starts);
     await page.getByRole("button", { name: "Save", exact: true }).click();

@@ -14,7 +14,8 @@ import {
     stationCount,
     type CapacityRow,
 } from "../workspace/capacity-rows";
-import type { Ceilings } from "./outage-editor";
+import type { OutageRow } from "./model";
+import type { Ceilings } from "./outage-fields";
 import { StationGrid, type StationOut } from "./station-grid";
 
 export type StatedStations = components["schemas"]["StatedStationsInput"];
@@ -73,21 +74,19 @@ export function StationChoice({
     units,
     chosen,
     hint,
-    openSince,
+    holders,
     timezone,
-    refuses = () => false,
-    panelsOffered = false,
+    refuses,
 }: {
     capacity: CapacityRow;
     ceilings: Ceilings;
     units: DisplayUnits;
     chosen: readonly number[];
     hint: string;
-    openSince: ReadonlyMap<number, string>;
+    holders: ReadonlyMap<number, OutageRow>;
     timezone: string;
-    // Whether the entered period repeats an open record that began then.
-    refuses?: (since: string) => boolean;
-    panelsOffered?: boolean;
+    // Whether the entered period repeats that running record.
+    refuses: (holder: OutageRow) => boolean;
 }) {
     const t = useTranslations("Outages");
     const onboarding = useTranslations("PlantOnboarding");
@@ -99,8 +98,7 @@ export function StationChoice({
     if (!recorded && !ceilings.direct)
         return (
             <Notice>
-                {t("stationCountMissing")}
-                {panelsOffered && ` ${t("reportPanelsInstead")}`}
+                {t("stationCountMissing")} {t("reportPanelsInstead")}
             </Notice>
         );
     const needsInverterPower =
@@ -119,11 +117,11 @@ export function StationChoice({
     );
     const count = recorded ?? stationCount(answer) ?? 0;
     const out = new Map(
-        [...openSince].map(([number, since]): [number, StationOut] => [
+        [...holders].map(([number, holder]): [number, StationOut] => [
             number,
             {
-                day: format.date(since, timezone),
-                refused: refuses(since) && !chosen.includes(number),
+                day: format.date(holder.starts_at, timezone),
+                refused: refuses(holder) && !chosen.includes(number),
             },
         ]),
     );

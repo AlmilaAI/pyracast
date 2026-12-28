@@ -24,7 +24,7 @@ const ISTANBUL = new Intl.DateTimeFormat("en-GB", {
     second: "2-digit",
     hour12: false,
 });
-const FAULT_KINDS = new Set(["inverter", "panels", "multiple"]);
+const FAULT_KINDS = new Set(["fault", "inverter", "panels", "multiple"]);
 
 // The platform form's fields, in its order.
 type Field =
@@ -87,13 +87,7 @@ export function DbpNoticeNote({ outage }: { outage: OutageRow }) {
     };
     // A day's edge is the midnight that closes it: the date is the last day out.
     const endValue = (iso: string | null, byDay: boolean) => {
-        if (iso === null) {
-            return notice.return_on
-                ? t("enterReturnHourOnDbp", {
-                      date: notice.return_on.split("-").reverse().join("/"),
-                  })
-                : t("enterEndHourOnDbp");
-        }
+        if (iso === null) return t("enterEndHourOnDbp");
         return startValue(
             byDay ? new Date(Date.parse(iso) - 1).toISOString() : iso,
             byDay,

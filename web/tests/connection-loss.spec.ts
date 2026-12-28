@@ -10,6 +10,8 @@ import {
     serveOutages,
     serveProduction,
     signIn,
+    effectChoice,
+    writeTitle,
 } from "./support/plant-screens";
 
 test.use({ timezoneId: "Europe/Istanbul" });
@@ -125,7 +127,8 @@ test("without a poll the outage list reports a dropped connection at focus and o
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
-    await page.getByLabel("Title").fill("Grid fault");
+    await effectChoice(page, "plant_stopped").check();
+    await writeTitle(page, "Grid fault");
     const reconnect = await loseConnection(page);
     const notice = outageSection(page)
         .getByRole("alert")
@@ -349,7 +352,8 @@ test("a language change while reads fail keeps the earlier outages with the time
     await page
         .getByRole("button", { name: "Report outage", exact: true })
         .click();
-    await page.getByLabel("Title").fill("Grid fault");
+    await effectChoice(page, "plant_stopped").check();
+    await writeTitle(page, "Grid fault");
     await page.route("**/plants/21/outages/", (route) =>
         route.request().method() === "GET"
             ? route.abort("internetdisconnected")

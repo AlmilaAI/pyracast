@@ -8,6 +8,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from pyracast.accounts.authorization import Member
+from pyracast.incidents.models import OpenLossAnswer, PartialLossContradiction
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
 from pyracast.notifications.jobs import process_notification
@@ -404,7 +405,6 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
             "panels_mwp": None,
             "stations_out_count": 1,
             "stations_out": [17],
-            "expected_return_on": None,
         },
         {
             "effect": "stations_out",
@@ -413,7 +413,6 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
             "panels_mwp": None,
             "stations_out_count": 1,
             "stations_out": [18],
-            "expected_return_on": None,
         },
         {
             "effect": "reduced_capacity",
@@ -421,7 +420,6 @@ def test_open_loss_mail_isolation_freeze_preview_damage_and_no_forecast(
             "question": "still_so",
             "panels_mwp": 80.0,
             "stations_out_count": None,
-            "expected_return_on": None,
         },
     ]
     message = build_message(delivery)
@@ -727,7 +725,6 @@ def test_rendered_mail_matrix_en_and_tr(
                         assert text.index(station) < text.index(panels) < text.index(label)
         for invalid in (
             {**station_prompt, "stations_out_count": None},
-            {**panel_prompt, "question": "ran_over"},
             {**panel_prompt, "panels_mwp": None},
         ):
             with pytest.raises(ValueError, match=r"Invalid .*open-loss prompt"):
@@ -1090,7 +1087,6 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
             "panels_mwp": None,
             "stations_out_count": 1,
             "stations_out": [23],
-            "expected_return_on": None,
         },
         {
             "effect": "stations_out",
@@ -1099,7 +1095,6 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
             "panels_mwp": None,
             "stations_out_count": 2,
             "stations_out": [24, 27],
-            "expected_return_on": None,
         },
         {
             "effect": "reduced_capacity",
@@ -1107,7 +1102,6 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
             "question": "still_so",
             "panels_mwp": 122.0,
             "stations_out_count": None,
-            "expected_return_on": None,
         },
     ]
     for prompt_row in stored_losses:
@@ -1117,7 +1111,6 @@ def test_mail_names_one_and_three_open_losses_truthfully_for_all_recipients(
             "question",
             "panels_mwp",
             "stations_out_count",
-            "expected_return_on",
         }
         if prompt_row["effect"] == "stations_out":
             expected_keys.add("stations_out")
@@ -1588,14 +1581,19 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     deferred_loss = save_incident(
         *scope,
         kind="inverter",
-        title="Return day later",
+        title="Panels",
         notes="",
         starts_at=local_day_bounds(TODAY - timedelta(days=1), zone)[0],
         ends_at=None,
-        expected_return_on=TOMORROW,
         effect="reduced_capacity",
         stations_out=[],
         available_dc_mw=110.0,
+    )
+    OpenLossAnswer.objects.create(
+        revision=deferred_loss.revisions.get(),
+        actor=system.member,
+        answered_at=timezone.now(),
+        answered_on=TODAY - timedelta(days=6),
     )
     _pin_issue_with_losses(
         issue(facts, TODAY, MORNING - timedelta(days=1), 55),
@@ -1654,19 +1652,16 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     # (without altering effective plant capacity or overlay) reaches _refresh_open_losses
     # through a real retry claim and leaves transmitted bodies and payload byte-identical.
     monkeypatch.setattr(timezone, "now", lambda: SLOT + timedelta(minutes=2))
-    save_incident(
-        *scope,
-        incident_id=deferred_loss.pk,
-        expected_revision=deferred_loss.revision,
-        kind="inverter",
-        title="Return day later",
-        notes="",
-        starts_at=local_day_bounds(TODAY - timedelta(days=1), zone)[0],
-        ends_at=None,
-        expected_return_on=TODAY,
-        effect="reduced_capacity",
-        stations_out=[],
-        available_dc_mw=110.0,
+    noon = local_day_bounds(TODAY - timedelta(days=1), zone)[0] + timedelta(hours=12)
+    PartialLossContradiction.objects.create(
+        plant=plant,
+        incident=deferred_loss,
+        revision=deferred_loss.revisions.get(),
+        detected_at=timezone.now(),
+        starts_at=noon,
+        ends_at=noon + timedelta(hours=2),
+        peak_mw=120.0,
+        remaining_cap_mw=99.0,
     )
     retry_add_at = max(delivery.available_at, SLOT + timedelta(minutes=3))
     with (
@@ -1685,8 +1680,7 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert str(addition_attempt.body) == frozen_body
     assert str(addition_attempt.alternatives[0][0]) == frozen_html
     assert addition_attempt.attachments == seen[0].attachments
-    assert "110 MWp of panel capacity in service" not in str(addition_attempt.body)
-    assert "was given as the expected return" not in str(addition_attempt.body)
+    assert "110 MWp of panels in service" not in str(addition_attempt.body)
 
     # Variant C + Variant D + E1: answer ONE of the two identical station losses, ALSO rename the
     # workspace, and move preparation_deadline past scheduled_for + PREPARATION_GRACE (would make
@@ -1722,8 +1716,7 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     assert sent.body == frozen_body.replace(f"{station_17_line}\n", "", 1)
     assert sent.body.count(station_17_line) == 0
     assert sent.body.count(station_18_line) == 1
-    assert "110 MWp of panel capacity in service" not in sent.body
-    assert "was given as the expected return" not in sent.body
+    assert "110 MWp of panels in service" not in sent.body
     assert "/outages/" in sent.body
     assert delivery.prepared_message is not None
     assert delivery.prepared_message["attachment_name"] == frozen_attachment_name
@@ -1764,7 +1757,7 @@ def test_frozen_delivery_drops_only_answered_or_closed_open_losses_without_drift
     finish_incident(
         *scope,
         incident_id=deferred_loss.pk,
-        expected_revision=2,
+        expected_revision=1,
         ends_at=local_day_bounds(TODAY, zone)[0],
     )
     assert process_notification(next_delivery.pk, next_slot + timedelta(minutes=3))

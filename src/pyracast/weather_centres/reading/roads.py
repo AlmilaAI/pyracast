@@ -22,6 +22,7 @@ from pyracast.openmeteo.public_store.objects import (
     unreadable,
 )
 from pyracast.outbound import UnboundedResponseError, read_bounded
+from pyracast.provider_retry import retry_after_within_a_day
 
 from ..runs import Road, Run, Source
 from .cloud_layers import read_cloud_layers
@@ -106,6 +107,16 @@ def _public_token(address: str, seconds: float) -> httpx.QueryParams:
             httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client,
             client.stream("GET", address, headers={"Accept-Encoding": "identity"}) as response,
         ):
+            if response.status_code in {429, 503}:
+                retry_after = retry_after_within_a_day(
+                    response.headers.get("Retry-After"), "weather_store"
+                )
+                raise OpenMeteoError(
+                    "provider_request_failed",
+                    retryable=True,
+                    status_code=response.status_code,
+                    retry_after_seconds=retry_after,
+                )
             if response.status_code != 200 or monotonic() > deadline:
                 raise ValueError
             body = read_bounded(response, deadline - HTTP_BODY_SECONDS, limit=_TOKEN_BYTES)

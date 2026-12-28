@@ -21,7 +21,7 @@ export function partialReturn(
     outage: Outage,
     timezone: string,
     t: ReturnTranslate,
-): OutageChange {
+): Extract<OutageChange, { action: "resolve" }> {
     const chosen = formText(data, "ends_at");
     // Counted when it is sent: a form may stay open past midnight.
     const day =

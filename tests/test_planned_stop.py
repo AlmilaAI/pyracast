@@ -173,11 +173,11 @@ def test_overlapping_intervals_record_nothing(series_reads: SeriesReads) -> None
         (24, None, {}, "ends_at"),
         (24.5, 26, {}, "starts_at"),
         (24, 26.25, {}, "ends_at"),
-        (15 * 24 - 1, 15 * 24 + 1, {}, "ends_at"),
-        (24, 26, {"effect": "unknown", "title": "Loss"}, "starts_at"),
-        (1, 26, {"effect": "unknown", "title": "Loss"}, "ends_at"),
+        (15 * 24 + 1, 15 * 24 + 3, {}, "starts_at"),
+        (24, 370 * 24, {}, "ends_at"),
+        (24, 26, {"effect": "unknown", "title": "Loss"}, "effect"),
     ],
-    ids=["no end", "half hour", "quarter hour", "fifteenth day", "not a stop", "running loss"],
+    ids=["no end", "half hour", "quarter hour", "fifteenth day", "over a year", "not a stop"],
 )
 def test_a_plan_outside_its_limits_is_refused_at_its_field(
     series_reads: SeriesReads,

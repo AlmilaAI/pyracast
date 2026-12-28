@@ -1954,7 +1954,6 @@ INCIDENT_VALUES = (
     "/notes",
     "/starts_at",
     "/ends_at",
-    "/expected_return_on",
     "/stations_out/*",
 )
 PLANT_VALUES = (

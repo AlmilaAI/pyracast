@@ -178,7 +178,6 @@
   "tests/test_error_pages.py": 0.741,
   "tests/test_error_raise_sites.py": 11.097,
   "tests/test_excel_standard.py": 32.548,
-  "tests/test_expected_return_day.py": 31.05,
   "tests/test_fair_scheduling.py": 16.595,
   "tests/test_false_refusal_resolved.py": 24.273,
   "tests/test_false_zeros_not_scored.py": 7.6,

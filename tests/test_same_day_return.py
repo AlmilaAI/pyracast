@@ -79,22 +79,26 @@ def test_a_station_back_on_its_first_day_is_out_today_and_counted_tomorrow(
     )
 
 
-@pytest.mark.parametrize("write", ["resolve", "resolve some", "edit", "create"])
-def test_a_partial_return_is_stated_for_tomorrow_at_the_latest(
+@pytest.mark.parametrize("some", [{"stations_back": [4]}, {}], ids=["some", "all"])
+def test_a_partial_return_is_reported_for_tomorrow_at_the_latest(
+    plant_day: SeriesReads, some: dict[str, list[int]]
+) -> None:
+    row = out(plant_day, TODAY, 4, 5)
+    answered = resolve(plant_day, row, TODAY + 2 * DAY, **some)
+    assert answered.status_code == 400
+    assert answered.json()["code"] == "incident_ends_in_future"
+    assert answered.json()["fields"] == {"ends_at": "Choose tomorrow or an earlier day."}
+
+
+@pytest.mark.parametrize("write", ["edit", "create"])
+def test_a_running_partial_loss_is_counted_until_its_estimated_end(
     plant_day: SeriesReads, write: str
 ) -> None:
     after_tomorrow = TODAY + 2 * DAY
     if write == "create":
-        with pytest.raises(DomainError) as refused:
-            out(plant_day, TODAY - DAY, 4, ends_at=midnight(after_tomorrow))
-        assert refused.value.code == ErrorCode.INCIDENT_ENDS_IN_FUTURE
-        assert out(plant_day, TODAY, 4, ends_at=midnight(TODAY + DAY)).ends_at
-        return
-    row = out(plant_day, TODAY, 4, 5)
-    if write.startswith("resolve"):
-        some = {"stations_back": [4]} if write == "resolve some" else {}
-        answered = resolve(plant_day, row, after_tomorrow, **some)
+        out(plant_day, TODAY - DAY, 4, 5, ends_at=midnight(after_tomorrow))
     else:
+        row = out(plant_day, TODAY, 4, 5)
         answered = plant_day.client.put(
             plant_day.path(f"outages/{row.pk}"),
             {
@@ -108,9 +112,11 @@ def test_a_partial_return_is_stated_for_tomorrow_at_the_latest(
             },
             content_type="application/json",
         )
-    assert answered.status_code == 400
-    assert answered.json()["code"] == "incident_ends_in_future"
-    assert answered.json()["fields"] == {"ends_at": "Choose tomorrow or an earlier day."}
+        assert answered.status_code == 200, answered.json()
+    assert stations_out(plant_day, TODAY + DAY) == {4, 5}
+    assert stations_out(plant_day, after_tomorrow) == set()
+    [listed] = plant_day.read("outages", scope="open_loss")["results"]
+    assert (listed["status"], listed["open_loss_question"]) == ("active", None)
 
 
 @pytest.mark.parametrize("back_on", [TODAY, TODAY + DAY, TODAY - 2 * DAY])
@@ -118,7 +124,7 @@ def test_two_of_five_stations_return_and_the_past_days_keep_all_five(
     plant_day: SeriesReads, back_on: date
 ) -> None:
     first = TODAY - 7 * DAY
-    row = out(plant_day, first, 3, 4, 9, 10, 17, expected_return_on=TODAY + 4 * DAY)
+    row = out(plant_day, first, 3, 4, 9, 10, 17)
 
     answered = resolve(plant_day, row, back_on, stations_back=[4, 3])
 
@@ -131,7 +137,6 @@ def test_two_of_five_stations_return_and_the_past_days_keep_all_five(
     row.refresh_from_db()
     back = PlantIncident.objects.exclude(pk=row.pk).get()
     assert (row.stations_out, row.starts_at, row.ends_at) == ([9, 10, 17], midnight(first), None)
-    assert row.expected_return_on == TODAY + 4 * DAY
     assert (back.stations_out, back.starts_at, back.ends_at) == (
         [3, 4],
         midnight(first),
@@ -187,35 +192,12 @@ def test_a_return_reported_after_the_morning_forecast_reaches_tomorrows_figure_a
     assert "26/28" in line
 
 
-def test_the_day_a_return_was_expected_is_answered_by_a_partial_return(
-    plant_day: SeriesReads, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(timezone, "now", lambda: ELEVEN - 2 * DAY)
-    row = out(plant_day, TODAY - 2 * DAY, 3, 4, expected_return_on=TODAY)
-    monkeypatch.setattr(timezone, "now", lambda: ELEVEN)
-    assert resolve(plant_day, row, TODAY, stations_back=[3]).status_code == 200
-    row.refresh_from_db()
-    assert row.expected_return_on is None
-
-
-@pytest.mark.parametrize(
-    ("expected", "asked_on", "question"),
-    [
-        (TODAY + 4 * DAY, TODAY + 4 * DAY, "expected_return"),
-        (TODAY + 20 * DAY, TODAY + 7 * DAY, "still_so"),
-        (TODAY, TODAY + 7 * DAY, "still_so"),
-        (None, TODAY + 7 * DAY, "still_so"),
-    ],
-    ids=["soon", "far", "today", "not given"],
-)
 def test_the_stations_still_out_keep_their_recorder_and_rest_their_question(
     plant_day: SeriesReads,
     monkeypatch: pytest.MonkeyPatch,
     django_user_model: type[User],
-    expected: date | None,
-    asked_on: date,
-    question: str,
 ) -> None:
+    asked_on = TODAY + 7 * DAY
     system = plant_day.system
     User.objects.filter(pk=system.member.pk).update(first_name="Ay\u015fe", last_name="Kaya")
     successor = django_user_model.objects.create_user("successor", first_name="Can")
@@ -230,7 +212,7 @@ def test_the_stations_still_out_keep_their_recorder_and_rest_their_question(
         return dict(row)
 
     monkeypatch.setattr(timezone, "now", lambda: ELEVEN - 9 * DAY)
-    row = out(plant_day, TODAY - 9 * DAY, 3, 4, 9, expected_return_on=expected)
+    row = out(plant_day, TODAY - 9 * DAY, 3, 4, 9)
     monkeypatch.setattr(timezone, "now", lambda: ELEVEN)
     Membership.objects.filter(user=system.member).update(user=successor)
     plant_day.client.force_login(successor)
@@ -245,7 +227,7 @@ def test_the_stations_still_out_keep_their_recorder_and_rest_their_question(
         asked_on.isoformat(),
     )
     assert shown(midnight(asked_on) - timedelta(minutes=1))["open_loss_question"] is None
-    assert shown(midnight(asked_on))["open_loss_question"] == question
+    assert shown(midnight(asked_on))["open_loss_question"] == "still_so"
 
 
 @pytest.mark.parametrize("stations_back", [[3, 4], [5], [3, 5]])
@@ -267,14 +249,14 @@ def test_an_empty_list_of_returned_stations_ends_nothing(plant_day: SeriesReads)
 
 
 @pytest.mark.parametrize("some", [{"stations_back": [3]}, {}], ids=["some", "all"])
-def test_a_stated_return_is_not_stated_again(
+def test_a_loss_that_is_over_does_not_end_again(
     plant_day: SeriesReads, some: dict[str, list[int]]
 ) -> None:
-    row = out(plant_day, TODAY - DAY, 3, 4, ends_at=midnight(TODAY + DAY))
+    row = out(plant_day, TODAY - 2 * DAY, 3, 4, ends_at=midnight(TODAY - DAY))
     answered = resolve(plant_day, row, TODAY, **some)
     assert (answered.status_code, answered.json()["code"]) == (400, "incident_closed")
     row.refresh_from_db()
-    assert row.ends_at == midnight(TODAY + DAY)
+    assert row.ends_at == midnight(TODAY - DAY)
 
 
 def test_the_same_partial_return_sent_twice_is_recorded_once(plant_day: SeriesReads) -> None:
