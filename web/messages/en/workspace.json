@@ -371,7 +371,9 @@
             "melt": "Natural melting or sliding only",
             "tracker": "Trackers turned steep",
             "robot": "Robot",
-            "crew": "Crew"
+            "crew": "Crew",
+            "conflict": "Someone changed the saved panel care answers. Load those answers before editing again.",
+            "loadSaved": "Load saved answers"
         },
         "forecastInterval": "Forecast period",
         "forecastIntervalHourly": "Hourly",

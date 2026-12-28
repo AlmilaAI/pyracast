@@ -1,3 +1,6 @@
+from dataclasses import replace
+from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -8,6 +11,7 @@ from pyracast.accounts.authorization import Member
 from pyracast.accounts.models import Membership, SupportChange, Tenant, WorkspaceRole
 from pyracast.errors import ConflictError, ForbiddenError
 from pyracast.plants.approval import ReviewDecision, decide_review
+from pyracast.plants.capacity import assumed_array_for_mounting, capacity_rows, current_capacity
 from pyracast.plants.models import PanelWashing, Plant, PlantEvent, PlantEventAction
 from pyracast.plants.panel_care import save
 from pyracast.regions.models import Region
@@ -18,7 +22,7 @@ from tests.support.domain import System
 from tests.support.market_directory import UNRELATED
 from tests.support.meter_periods import Meter
 from tests.support.metering import connect, disconnect
-from tests.support.plant_operations import make_plant
+from tests.support.plant_operations import make_plant, replace_capacity_rows, set_plant_mounting
 from tests.support.support_visits import editing_on, operator_in_visit, support_headers
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "auth_cache"])
@@ -60,18 +64,18 @@ def test_panel_care_survives_meter_changes_and_stays_private(
     assert empty == {"parameters_revision": revision, "panel_washing": None, "snow_clearing": None}
     assert _put(client, url, revision, "dry", "crew").status_code == 400
     assert _put(client, url, revision, "robot", "unknown").status_code == 400
-    saved = _put(client, url, revision, "tractor", "tracker").json()
+    saved = _put(client, url, revision, "tractor", "crew").json()
     assert saved == {
         "parameters_revision": revision + 1,
         "panel_washing": "tractor",
-        "snow_clearing": "tracker",
+        "snow_clearing": "crew",
     }
-    assert _put(client, url, revision, "tractor", "tracker").json() == saved
+    assert _put(client, url, revision, "tractor", "crew").json() == saved
     event = PlantEvent.objects.get(plant=plant, action=PlantEventAction.PANEL_CARE_CHANGED)
     assert event.actor == system.member
     assert event.details == {
         "panel_washing": "tractor",
-        "snow_clearing": "tracker",
+        "snow_clearing": "crew",
         "revision": revision + 1,
     }
     assert connect(plant, system.admin).eic == connect(twin, other.admin).eic
@@ -85,12 +89,48 @@ def test_panel_care_survives_meter_changes_and_stays_private(
     connect(plant, system.admin, switched, identity=switched.identity)
     current = client.get(url).json()
     assert current["panel_washing"] == "tractor"
-    assert current["snow_clearing"] == "tracker"
+    assert current["snow_clearing"] == "crew"
     cleared = _put(client, url, current["parameters_revision"], None, None).json()
     assert cleared["panel_washing"] is cleared["snow_clearing"] is None
     trash_region(Member(system.member), system.tenant.pk, plant.region_id)
     assert client.get(url).status_code == 404
     assert _put(client, url, revision, None, None).status_code == 404
+
+
+def test_tracker_care_requires_tracking_in_the_effective_layout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    system, plant = make_plant(monkeypatch)
+    client, url = _settings(system, plant)
+    revision = plant.parameters_revision
+    (fixed,) = capacity_rows(current_capacity(plant.pk))
+    track = assumed_array_for_mounting("tracking")
+    replace_capacity_rows(
+        plant,
+        (
+            fixed,
+            replace(
+                fixed,
+                entry=fixed.entry + 1,
+                first_day=fixed.first_day + timedelta(days=3650),
+                arrays=(track,),
+            ),
+        ),
+    )
+    refused = _put(client, url, revision, "robot", "tracker")
+    assert refused.status_code == 400
+    assert "snow_clearing" in refused.json()["fields"]
+
+    mixed = (
+        replace(fixed.arrays[0], dc_share=Decimal("0.5")),
+        replace(track, dc_share=Decimal("0.5")),
+    )
+    replace_capacity_rows(plant, (replace(fixed, arrays=mixed),))
+    assert _put(client, url, revision, "robot", "tracker").status_code == 200
+    set_plant_mounting(plant, "fixed")
+    assert _put(client, url, revision + 1, "rain", "tracker").status_code == 200
+    assert _put(client, url, revision + 2, "rain", "melt").status_code == 200
+    assert _put(client, url, revision + 3, "rain", "tracker").status_code == 400
 
 
 def test_panel_care_shares_the_technical_details_guard(monkeypatch: pytest.MonkeyPatch) -> None:

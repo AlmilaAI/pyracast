@@ -155,8 +155,18 @@ export function SettingsSection({
                         )}
                         {canManage && (
                             <PanelCare
+                                key={plant.id}
                                 scope={scope}
                                 editable={editable}
+                                tracking={
+                                    plant.capacity.rows
+                                        .find((row) => row.state === "current")
+                                        ?.arrays.some(
+                                            (array) =>
+                                                array.mount === "single_axis" ||
+                                                array.mount === "dual_axis",
+                                        ) ?? false
+                                }
                                 onChanged={onChanged}
                             />
                         )}

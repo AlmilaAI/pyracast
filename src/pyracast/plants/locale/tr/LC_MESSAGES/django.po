@@ -1061,6 +1061,9 @@ msgstr "Bu alan yalnızca lisanssız bir santral için geçerlidir."
 msgid "This field applies only when seller is Other."
 msgstr "Bu alan yalnızca satıcı Diğer seçildiğinde geçerlidir."
 
+msgid "This plant has no tracking arrays in its current layout."
+msgstr "Santralin yürürlükteki diziliminde takip sistemi yok."
+
 msgid ""
 "This plant's layout is managed on the platform record and cannot be replaced"
 " from this form."

@@ -371,7 +371,9 @@
             "melt": "Kendiliğinden erir veya kayar",
             "tracker": "Takip sistemi dik konuma alınır",
             "robot": "Robot",
-            "crew": "Ekip"
+            "crew": "Ekip",
+            "conflict": "Kaydedilmiş panel bakımı yanıtları değişti. Yeniden düzenlemeden önce bu yanıtları yükleyin.",
+            "loadSaved": "Kayıtlı yanıtları yükle"
         },
         "forecastInterval": "Tahmin periyodu",
         "forecastIntervalHourly": "Saatlik",
