@@ -504,6 +504,7 @@
         "editsKept": "Düzenlemeleriniz duruyor."
     },
     "Outages": {
+        "questionGone": "Bu soru artık yanıt beklemiyor.",
         "plantOutages": "Kesintiler",
         "configurationRequired": "Pyracast teknik bilgileri onayladıktan sonra kesinti bildirebilirsiniz.",
         "proposalUnavailable": "Şu anda kesinti bildiremezsiniz.",
@@ -618,6 +619,7 @@
             "running": "Kaydet"
         },
         "decisions": {
+            "takenBack": "Yanıt geri alındı.",
             "confirmed": "Kesinti kaydedildi.",
             "linked": "Kayıtlı kesintiye eklendi.",
             "running": "Yanıt: Santral çalışıyordu."

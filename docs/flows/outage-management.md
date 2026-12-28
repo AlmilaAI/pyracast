@@ -8,11 +8,9 @@ Recorded outages and the review of possible ones (`src/pyracast/incidents/`); fi
   follows the effect until a person chooses it. Periods are half-open, from the production start date on. Full and
   unknown-effect outages cannot overlap each other, except a planned and a recorded one; partial ones carry their
   own start and end times and may overlap anything.
-- One form records them all with one end: day and hour, or not known; a single press sets a whole plant day.
-  Nothing is preselected. Without an end it goes on; the forecast follows the end that stands.
-- An outage may start up to 14 days ahead; it then needs an end and a known effect. Future times are whole plant
-  hours, the end at most a year ahead. The end of an outage already running is an estimate, that of a job entered
-  ahead a plan; `stated_as_estimate` tells them apart by the time of recording.
+- Without an end the outage continues. Starts up to 14 days
+  ahead need a known effect and an end within a year. Future times are whole plant hours.
+  An end entered while the loss is running is an estimate, one entered ahead a plan (`stated_as_estimate`).
 - A full outage stated before its end is `planned`. Once an hour passes, it leaves the forecast when the plant
   averaged above 2 % of that day's AC capacity (`standing.py`); such an hour is scored against the forecast
   without it. The platform notice (`incidents/dbp_notice.py`) ignores this flag (its “Planlı” means entered before
@@ -44,9 +42,12 @@ Recorded outages and the review of possible ones (`src/pyracast/incidents/`); fi
   suggested return. Open station losses count together per hour; limits the loss does not lower,
   shared meters and invalid readings do not. “None” holds until the loss changes.
 - Every write adds an immutable revision.
-- An outage without an end is asked about from the day after recording or change until its return,
-  by day and hour (proposing now). Without a question due, Forecast still offers the return and a
-  stated end to move. The plant list marks questions for administrators only.
+- Open losses prompt for a return from the day after entry or change. Forecast offers returns
+  and end changes even between questions.
+- The plant list links to the newest pending [full stop](full-stops.md), otherwise for administrators
+  to the newest recorded question due, by start then id. [Support](support-visit.md) needs editing
+  to answer. Viewers can propose an outage. Administrators can record one, link one (settling only
+  the question) or say the plant was running.
 - Reporting only some stations back (`stations_back`) atomically gives those an ended record from the
   same start and leaves the rest open, answered. A proposed return covers all.
 - “Still so” appends an `OpenLossAnswer` without changing the forecast, resting the question seven plant days. Any
@@ -59,4 +60,3 @@ Recorded outages and the review of possible ones (`src/pyracast/incidents/`); fi
   affecting over 31 eligible live forecast days require atomic confirmation
   (`409 outage_update_confirmation_required`, repeated with `confirm_large_update=true`); pending
   proposals show `forecast_update_impact`.
-- A [full stop](full-stops.md) question takes a new outage, one already recorded or `The plant was running`.

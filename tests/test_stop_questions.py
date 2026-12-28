@@ -1,6 +1,7 @@
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
@@ -10,7 +11,9 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from django.contrib.auth.models import User
-from django.db import OperationalError
+from django.db import OperationalError, connection
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 from django.utils import timezone, translation
 from dramatiq.brokers.stub import StubBroker
 
@@ -60,13 +63,21 @@ from pyracast.plants.capacity import (
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.measurements import select_production_measurements
 from pyracast.plants.models import LicenceKind, Plant, SchemeKind
+from pyracast.plants.production_changes import ObservationInput
 from pyracast.retention import RETENTION
-from tests.support.concurrency import row_locked_elsewhere, short_lock_timeout
+from tests.support.api import verified_admin
+from tests.support.concurrency import (
+    behind_open_transaction,
+    row_locked_elsewhere,
+    short_lock_timeout,
+)
 from tests.support.customer_ranks import only_pyracast_looks
 from tests.support.delivery_health import alarm_count
 from tests.support.domain import make_system
 from tests.support.method_issues import enrol_capacity
 from tests.support.outage_cards import outage_card
+from tests.support.outage_records import record_outage
+from tests.support.production_files import import_file
 from tests.support.stop_questions import ANATOLIA, DAY, HOUR, ISTANBUL, LIT, StandingPlant
 from tests.support.workspace_screens import client_for
 
@@ -831,46 +842,202 @@ def test_a_day_already_held_is_not_replaced_by_the_answer_for_its_neighbours(
     assert [row.fetched_at.hour for row in rows] == [1, 0, 1]
 
 
-def test_a_file_over_many_months_asks_about_its_five_largest_older_stops(
+def test_a_file_over_many_months_asks_only_about_recent_stops(
     site: StandingPlant,
 ) -> None:
     now = site.at(TUESDAY, 12)
     site.clock(now)
     older = [date(2026, 8, 3) + 7 * index * DAY for index in range(7)]
-    for index, day in enumerate(older):
-        site.measure(day, range(9, 11 + index % 6))
-    site.measure(date(2026, 4, 6), range(9, 16))
-    site.measure(MONDAY, range(10, 13))
+    stops = {day: range(9, 11 + index % 6) for index, day in enumerate(older)}
+    stops[date(2026, 4, 6)] = range(9, 16)
+    stops[MONDAY] = range(10, 13)
+    readings = [
+        ObservationInput(
+            site.at(day, hour),
+            site.at(day, hour) + HOUR,
+            Decimal("0.09") if hour in stops[day] else Decimal(30),
+        )
+        for day in sorted(stops)
+        for hour in LIT
+    ]
+    import_file(site.system, site.plant, readings)
     site.judge()
 
-    assert site.verdicts() == ["older", *["asked"] * 5, "older", "asked"]
+    assert site.verdicts() == [*["older"] * 7, "asked"]
     # The day in April lies before the light that is kept.
     assert min(card.starts_at for card in site.questions()).date() > date(2026, 4, 6)
     assert len(site.requests) == 13
-    asked = len(site.questions())
-    site.measure(older[0], range(9, 11))
+    assert len(site.questions()) == 1
+    site.correct_capacity(replace(site.installed(), dc_capacity_mw=135))
     site.judge()
-    assert len(site.questions()) == asked
+    assert len(site.questions()) == 1
+    corrected = StopDecision.objects.get(starts_at=site.at(older[0], 9))
+    assert (corrected.evidence["actual_mwh"], corrected.evidence["expected_mwh"]) == (0.18, 108)
+    import_file(site.system, site.plant, readings)
+    site.judge()
+    assert OutageCandidate.objects.count() == 1
+    assert (
+        StopDecision.objects.filter(
+            verdict="older", candidate=None, evidence__expected_mwh__gt=0
+        ).count()
+        == 7
+    )
 
 
-def test_questions_closed_because_nobody_sees_the_plant_keep_their_place_among_the_five(
-    site: StandingPlant,
-) -> None:
-    now = site.at(TUESDAY, 12)
-    site.clock(now)
-    older = [date(2026, 8, 3) + 7 * index * DAY for index in range(7)]
-    for day in older:
-        site.measure(day, range(9, 12))
+@pytest.mark.parametrize("last", [13, 17])
+def test_pending_stop_expires_even_while_the_plant_is_busy(site: StandingPlant, last: int) -> None:
+    site.measure(MONDAY, range(10, last))
     site.judge()
-    only_pyracast_looks(site.system)
-    settle_unseen_stop_questions(now)
+    [card] = site.questions()
+    before = StopDecision.objects.values().get()
+    expiry = card.observed_through + 7 * DAY
+    site.clock(expiry - timedelta(microseconds=1))
+    assert available_candidates(site.plant).get() == card
+    site.clock(expiry)
+    client = client_for(site.system.member)
+    root = (
+        f"/api/tenants/{site.system.tenant.pk}/regions/{site.system.region.pk}/plants/"
+        f"{site.plant.pk}/outage-candidates/"
+    )
+    assert client.get(root).json()["results"] == []
+    stale = client.post(
+        f"{root}{card.pk}/reject/",
+        {"expected_revision": card.revision, "reason": ""},
+        content_type="application/json",
+    )
+    assert stale.status_code == 404
+    with row_locked_elsewhere(Plant, site.plant.pk):
+        settle_unseen_stop_questions(expiry)
+    assert site.questions() == [card]
+    with CaptureQueriesContext(connection) as changed:
+        settle_unseen_stop_questions(expiry)
+    assert len(changed) <= 6
+    assert site.questions() == []
+    card.refresh_from_db()
+    assert (card.retired_at, card.revision) == (expiry, 1)
+    assert StopDecision.objects.values().get() == before
+    with CaptureQueriesContext(connection) as idle:
+        settle_unseen_stop_questions(expiry + DAY)
+    assert len(idle) == 1
     assert site.questions() == []
 
-    site.measure(older[0], range(9, 11))
-    site.judge()
-    settle_unseen_stop_questions(now)
 
-    assert site.verdicts().count("asked") == 5
+def test_a_review_holding_the_plant_at_expiry_keeps_its_answer(site: StandingPlant) -> None:
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    [card] = site.questions()
+    expiry = card.observed_through + 7 * DAY
+    site.clock(expiry - timedelta(microseconds=1))
+    behind_open_transaction(
+        lambda: site.review(card, RejectCandidate("")),
+        lambda: settle_unseen_stop_questions(expiry),
+        expect_waiter="returns",
+    )
+    site.clock(expiry)
+    settle_unseen_stop_questions(expiry)
+    answer = available_candidates(site.plant).get()
+    assert (answer.pk, answer.review_status, answer.revision) == (card.pk, "rejected", 2)
+
+
+def test_settlement_updates_many_questions_together_and_the_console_shows_retirement(
+    site: StandingPlant,
+) -> None:
+    site.measure(MONDAY, [8, 9, 12, 13, 15, 16])
+    site.judge()
+    assert len(site.questions()) == 3
+    site.clock(site.at(MONDAY + 8 * DAY, 3))
+    client, _ = verified_admin()
+    path = reverse("admin:incidents_stopdecision_changelist")
+    assert b"Pending" in client.get(path).content
+    with CaptureQueriesContext(connection) as changed:
+        settle_unseen_stop_questions(timezone.now())
+    assert len(changed) <= 6
+    assert site.questions() == []
+    assert client.get(path).content.count(b"Retired") == 3
+
+
+@pytest.mark.parametrize(("delay", "verdict"), [(-1, "asked"), (0, "older"), (1, "older")])
+def test_a_partial_record_does_not_explain_a_late_full_stop(
+    site: StandingPlant, delay: int, verdict: str
+) -> None:
+    start, end = site.at(MONDAY, 10), site.at(MONDAY, 13)
+    site.clock(end + 7 * DAY + timedelta(microseconds=delay))
+    record_outage(site.system, site.plant, start, end, "reduced_capacity", panels_mw=80)
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    assert site.verdicts() == [verdict]
+    assert len(site.questions()) == int(verdict == "asked")
+
+
+def test_visibility_and_replay_cannot_reopen_an_expired_question(site: StandingPlant) -> None:
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    [card] = site.questions()
+    before = StopDecision.objects.values().get()
+    address = site.system.member.email
+    only_pyracast_looks(site.system)
+    settle_unseen_stop_questions(timezone.now())
+    site.clock(card.observed_through + 8 * DAY)
+    User.objects.filter(pk=site.system.member.pk).update(email=address)
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    settle_unseen_stop_questions(timezone.now())
+    assert site.questions() == []
+    assert StopDecision.objects.values().get() == before
+
+
+def test_correcting_the_last_hour_moves_a_stop_out_of_the_period(site: StandingPlant) -> None:
+    site.measure(MONDAY, range(10, 15))
+    site.judge()
+    [card] = site.questions()
+    site.clock(site.at(MONDAY + 7 * DAY, 13))
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    decision = StopDecision.objects.get()
+    assert (decision.verdict, decision.candidate_id) == ("older", None)
+    assert decision.evidence["expected_mwh"] == 156
+    card.refresh_from_db()
+    assert (card.retired_at, card.revision) == (timezone.now(), 1)
+    site.measure(MONDAY)
+    site.judge()
+    decision.refresh_from_db()
+    assert decision.withdrawn_at == timezone.now()
+
+
+def test_a_long_stop_needs_new_standing_readings_to_be_asked_again(site: StandingPlant) -> None:
+    site.measure(MONDAY, LIT)
+    site.judge()
+    [card] = site.questions()
+    site.clock(site.at(MONDAY + 9 * DAY, 3))
+    settle_unseen_stop_questions(timezone.now())
+    assert site.questions() == []
+    for index in range(1, 9):
+        site.measure(MONDAY + index * DAY, LIT)
+    site.judge()
+    [extended] = site.questions()
+    assert (extended.pk, extended.starts_at, extended.revision) == (card.pk, card.starts_at, 2)
+    assert extended.observed_through == site.at(MONDAY + 8 * DAY, 17)
+
+
+def test_taking_back_a_day_six_answer_on_day_eight_retires_the_question(
+    site: StandingPlant,
+) -> None:
+    site.measure(MONDAY, range(10, 13))
+    site.judge()
+    [card] = site.questions()
+    site.clock(card.observed_through + 6 * DAY)
+    site.review(card, RejectCandidate(""))
+    site.clock(card.observed_through + 8 * DAY)
+    settle_unseen_stop_questions(timezone.now())
+    assert available_candidates(site.plant).get().review_status == "rejected"
+    undone = site.take_back(card)
+    assert (undone.review_status, undone.retired_at, undone.revision) == (
+        "pending",
+        timezone.now(),
+        3,
+    )
+    assert site.questions() == []
+    site.judge()
     assert site.questions() == []
 
 

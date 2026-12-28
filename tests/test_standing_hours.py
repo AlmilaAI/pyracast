@@ -11,6 +11,7 @@ from django.utils import timezone
 from pyracast.accounts.authorization import Member
 from pyracast.incidents.candidates import RejectCandidate, review_candidate, take_back_refusal
 from pyracast.incidents.models import OutageCandidate, StopDecision, StopVerdict
+from pyracast.incidents.stop_decisions import settle_unseen_stop_questions
 from pyracast.method_forecasts import stop_judgement_runtime
 from pyracast.method_forecasts.assemble import HistoryThresholds
 from pyracast.method_forecasts.forecast_update_observation import observe
@@ -165,6 +166,27 @@ def test_nothing_is_left_out_until_the_plant_produces_again(site: StandingPlant)
     ]
 
 
+@pytest.mark.parametrize("later_stop", [True, False])
+def test_retirement_keeps_forecast_inputs_and_learning_hours(
+    site: StandingPlant, later_stop: bool
+) -> None:
+    site.measure(MONDAY, range(9, 11))
+    site.judge()
+    if later_stop:
+        next_day(site, TUESDAY, range(14, 17))
+    site.clock(site.at(MONDAY + 10 * DAY, 3))
+    before = prepared_now(site)
+    observed = observe(site.plant, timezone.now())
+    assert bool(before.manifest["stood_hours"]) != later_stop
+    assert len(site.questions()) == 1 + int(later_stop)
+    settle_unseen_stop_questions(timezone.now())
+    assert site.questions() == []
+    after = prepared_now(site)
+    assert after.manifest == before.manifest
+    assert after.inputs == before.inputs
+    assert observe(site.plant, timezone.now()) == observed
+
+
 def test_silence_after_a_stop_is_no_return(site: StandingPlant) -> None:
     site.measure(MONDAY, range(11, 14), missing=range(14, 24))
     site.judge()
@@ -230,14 +252,16 @@ def test_a_doubted_clock_beside_a_record_proves_nothing(site: StandingPlant) -> 
     assert left_out(site, MONDAY) == hours(MONDAY, 10)
 
 
-@pytest.mark.parametrize("cause", ["price", "refused"])
+@pytest.mark.parametrize("cause", ["price", "refused", "older"])
 def test_the_cause_of_a_stop_does_not_matter(site: StandingPlant, cause: str) -> None:
+    if cause == "older":
+        site.clock(site.at(MONDAY + 8 * DAY, 3))
     if cause == "price":
         site.pay(SchemeKind.MARKET)
         site.prices(MONDAY, range(10, 13))
     site.measure(MONDAY, range(10, 13))
     site.judge()
-    assert site.verdicts() == ["price" if cause == "price" else "asked"]
+    assert site.verdicts() == ["asked" if cause == "refused" else cause]
     if cause == "refused":
         site.review(site.questions()[0], RejectCandidate("no"))
     assert left_out(site, MONDAY) == hours(MONDAY, 10, 11, 12)

@@ -19,6 +19,7 @@ from tests.support.forecast_replay import (
 from tests.support.method_issues import LIVE_SLOT
 from tests.support.refused_tables import application_role as application_role
 from tests.support.refused_tables import locked, revoked
+from tests.support.stop_questions import asked_stop
 
 pytestmark = [
     pytest.mark.django_db(transaction=True),
@@ -98,7 +99,9 @@ def test_the_forecast_and_its_basis_open_while_readings_cannot_be_read(
     screens: Screens, fault: Fault
 ) -> None:
     issued(screens)
+    card = asked_stop(screens.replay.plant, LIVE_SLOT - DAY, LIVE_SLOT - DAY + HOUR)
     site, forecast = screens.site(), screens.forecast(FIRST)
+    assert site["open_question"] == {"kind": "candidate", "id": card.pk, "effect": None}
     assert forecast["result"]["daylight"]["energy_mwh"] > 0
     assert forecast["forecast_basis"]["latest_usable_production_day"] == "2026-11-25"
     assert forecast["readings_unavailable"] is site["plant"]["readings_unavailable"] is False
@@ -109,7 +112,7 @@ def test_the_forecast_and_its_basis_open_while_readings_cannot_be_read(
 
     assert meanwhile == without_readings(forecast)
     plant = {**site["plant"], "market_code": None, "readings_unavailable": True}
-    assert site_meanwhile == {**site, "plant": plant}
+    assert site_meanwhile == {**site, "plant": plant, "open_question": None}
     assert (screens.site(), screens.forecast(FIRST)) == (site, forecast)
 
 

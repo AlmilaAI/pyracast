@@ -172,16 +172,20 @@ for (const locale of ["en", "tr"] as const) {
                     "PaginatedSiteOutputList",
                     paged([
                         siteNamed(11, "Healthy Plant", {
-                            has_open_question: false,
+                            open_question: null,
                         }),
                         siteNamed(12, "Boztepe 2 GES", {
-                            has_open_question: true,
+                            open_question: {
+                                kind: "still_so",
+                                id: 71,
+                                effect: "stations_out",
+                            },
                         }),
                         siteNamed(13, "Stopped Plant", {
-                            has_open_question: false,
+                            open_question: null,
                         }),
                         siteNamed(14, "Panels Reduced GES", {
-                            has_open_question: false,
+                            open_question: null,
                         }),
                     ]),
                 ),
@@ -264,9 +268,130 @@ for (const locale of ["en", "tr"] as const) {
         );
         await expect(impairedRow.locator(".plant-row-marks")).toHaveText(
             locale === "tr"
-                ? "16/20 istasyon devrede · yanıt bekliyor"
-                : "16/20 stations in service · needs reply",
+                ? "16/20 istasyon devrede"
+                : "16/20 stations in service",
         );
+        const question = page.getByRole("link", {
+            name:
+                locale === "tr"
+                    ? "İstasyonlar devreye girdi mi? Boztepe 2 GES"
+                    : "Are the stations back in service? Boztepe 2 GES",
+        });
+        await expect(question).toHaveAttribute(
+            "href",
+            "/app/w/1/plants/12/outages/#question-71-still_so",
+        );
+        await impairedRow.focus();
+        await page.keyboard.press("Tab");
+        await expect(question).toBeFocused();
+    });
+
+    test(`keyboard opens the exact pending stop and a stale link explains its absence (${locale})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        const account = await mockApi(page);
+        account.current = accountWith({ language_preference: locale });
+        await page.route("**/api/session/", (route) =>
+            route.fulfill({
+                json: { ...sessionIdentity(account.current), language: locale },
+            }),
+        );
+        const tr = locale === "tr";
+        await page.clock.install({ time: new Date("2026-11-10T10:00:00Z") });
+        let id = 52;
+        await page.route("**/api/tenants/1/sites/", (route) =>
+            route.fulfill({
+                json: paged([
+                    siteNamed(11, "Solar", {
+                        open_question: { kind: "candidate", id, effect: null },
+                    }),
+                ]),
+            }),
+        );
+        const card = (id: number) => ({
+            id,
+            revision: 1,
+            kind: "full_stop",
+            status: "ongoing",
+            review_status: "pending",
+            priority: "red",
+            starts_at: "2026-11-09T08:00:00Z",
+            ends_at: null,
+            observed_through: "2026-11-09T12:00:00Z",
+        });
+        const wait = Promise.withResolvers<void>();
+        let reads = 0;
+        await page.route("**/plants/21/outage-candidates/", async (route) => {
+            reads++;
+            await wait.promise;
+            return route.fulfill({
+                json: paged(id === 52 ? [card(51), card(52)] : [card(51)]),
+            });
+        });
+        await page.route(
+            "**/plants/21/outage-candidates/52/reject/",
+            (route) => {
+                id = 51;
+                return route.fulfill({
+                    json: {
+                        ...card(52),
+                        review_status: "rejected",
+                        reviewed_at: "2026-11-10T10:02:00Z",
+                        revision: 2,
+                    },
+                });
+            },
+        );
+        await page.goto("/app/w/1/");
+        const link = page.getByRole("link", {
+            name: tr ? "Kesinti miydi? Solar" : "Was it an outage? Solar",
+        });
+        await link.press("Enter");
+        await expect(page).toHaveURL(/outages\/#candidate-52$/);
+        await expect.poll(() => reads).toBe(1);
+        const gone = page.getByText(
+            tr
+                ? "Bu soru artık yanıt beklemiyor."
+                : "This question no longer needs an answer.",
+        );
+        await expect(gone).toHaveCount(0);
+        wait.resolve();
+        await expect(page.locator("h4#candidate-52")).toBeFocused();
+        expect(reads).toBe(1);
+        const selected = page
+            .getByRole("article")
+            .filter({ has: page.locator("h4#candidate-52") });
+        const running = selected.getByRole("button", {
+            name: tr ? "Santral çalışıyordu" : "The plant was running",
+            exact: true,
+        });
+        await running.focus();
+        await page.clock.runFor(125_000);
+        await expect.poll(() => reads).toBeGreaterThan(1);
+        await expect(running).toBeFocused();
+        await running.press("Enter");
+        await selected
+            .getByRole("button", { name: tr ? "Kaydet" : "Save", exact: true })
+            .press("Enter");
+        await expect(selected).toHaveCount(0);
+        await page.goBack();
+        await expect(link).toHaveAttribute("href", /#candidate-51$/);
+        await link.press("Enter");
+        await expect(page.locator("h4#candidate-51")).toBeFocused();
+        id = 53;
+        await page.clock.runFor(3_000);
+        await page.goBack();
+        await expect(link).toHaveAttribute("href", /#candidate-53$/);
+        await link.press("Enter");
+        await expect(gone).toBeVisible();
+        await expect(
+            page.getByRole("heading", {
+                name: tr ? "Kesintiler" : "Outages",
+                exact: true,
+                level: 2,
+            }),
+        ).toBeFocused();
     });
 }
 

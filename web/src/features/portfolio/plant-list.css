@@ -1,0 +1,55 @@
+.plant-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.plant-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: var(--space-0-5) var(--space-2);
+    min-height: 52px;
+    padding: var(--space-2-5) var(--space-1);
+    color: var(--ink);
+    text-decoration: none;
+}
+.plant-list li + li {
+    border-top: 1px solid var(--line);
+}
+.plant-question {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: var(--space-1);
+    font-weight: 600;
+}
+.plant-row:hover {
+    background: var(--neutral-12);
+}
+.plant-row-name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-3);
+    overflow-wrap: anywhere;
+}
+.plant-row-name strong {
+    font-size: 15px;
+    font-weight: 600;
+}
+.plant-row .capacity-chevron {
+    grid-column: 3;
+    grid-row: 1;
+}
+.plant-row-tomorrow {
+    grid-column: 1 / 3;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+}
+.plant-row-problem,
+.plant-row-marks {
+    grid-column: 1 / 3;
+    color: var(--amber-755);
+    font-size: 13px;
+    overflow-wrap: anywhere;
+}

@@ -4913,7 +4913,8 @@ export interface components {
                 | null;
             readonly reminder:
                 components["schemas"]["ReminderSummaryOutput"] | null;
-            readonly has_open_question: boolean;
+            readonly open_question:
+                components["schemas"]["SiteQuestionOutput"] | null;
         };
         SitePreviewInput: {
             /** Format: double */
@@ -4968,6 +4969,30 @@ export interface components {
             site_equipment: components["schemas"]["SiteEquipmentChoiceEnum"];
             array_overrides?: components["schemas"]["ArrayOverrideInput"][];
         };
+        SiteQuestionOutput: {
+            kind: components["schemas"]["SiteQuestionOutputKindEnum"];
+            id: number;
+            effect:
+                | (
+                      | components["schemas"]["OutageEffectEnum"]
+                      | components["schemas"]["NullEnum"]
+                  )
+                | null;
+        };
+        /**
+         * @description * `candidate` - candidate
+         *     * `still_so` - still_so
+         *     * `ran_over` - ran_over
+         *     * `reopened` - reopened
+         *     * `meter_contradiction` - meter_contradiction
+         * @enum {string}
+         */
+        SiteQuestionOutputKindEnum:
+            | "candidate"
+            | "still_so"
+            | "ran_over"
+            | "reopened"
+            | "meter_contradiction";
         SiteRegistrationInput: {
             /** Format: double */
             latitude: number;

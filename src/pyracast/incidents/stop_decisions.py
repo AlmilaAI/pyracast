@@ -1,6 +1,6 @@
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from django.db import transaction
 from django.db.models import Exists, Min, OuterRef, Q, QuerySet
@@ -44,7 +44,6 @@ from pyracast.regions.customer_order import customer_regions, region_ids
 DAY = timedelta(days=1)
 # Older stops, which a file of past production brings, no longer change a plan.
 RECENT = timedelta(days=7)
-OLDER_QUESTIONS = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,9 +157,21 @@ def plants_with_readings_missing() -> QuerySet[StopDecision, int]:
     )
 
 
-def visible_candidates() -> QuerySet[OutageCandidate]:
+def question_cutoff(now: datetime) -> datetime:
+    return now.astimezone(UTC) - RECENT
+
+
+def _recent(now: datetime) -> Q:
+    return Q(observed_through__gt=question_cutoff(now))
+
+
+def visible_candidates(now: datetime) -> QuerySet[OutageCandidate]:
     return OutageCandidate.objects.filter(
-        ~Q(kind=OutageCandidateKind.FULL_STOP) | on_seen_evidence("observed_through"),
+        ~Q(kind=OutageCandidateKind.FULL_STOP)
+        | (
+            on_seen_evidence("observed_through")
+            & (~Q(review_status=OutageReviewStatus.PENDING) | _recent(now))
+        ),
         retired_at__isnull=True,
     )
 
@@ -170,15 +181,13 @@ _STILL_HELD = Q(stop_decision__isnull=False, stop_decision__withdrawn_at__isnull
 
 
 def settle_unseen_stop_questions(now: datetime) -> None:
-    """Nobody answers for a plant nobody outside Pyracast sees: once it runs again, its question
-    is no longer asked. It is asked again where somebody has come to see the plant since.
-    """
     seen = Q(plant__region__in=region_ids(customer_regions()))
+    eligible = _recent(now) & (~Q(status=OutageCandidateStatus.RECOVERED) | seen)
     moved = OutageCandidate.objects.filter(
-        Q(~seen, retired_at=None) | Q(seen, retired_at__isnull=False),
+        Q(~eligible, retired_at=None)
+        | Q(eligible, on_seen_evidence("observed_through"), retired_at__isnull=False),
         _STILL_HELD,
         kind=OutageCandidateKind.FULL_STOP,
-        status=OutageCandidateStatus.RECOVERED,
         review_status=OutageReviewStatus.PENDING,
     )
     for plant_id in moved.values_list("plant_id", flat=True).distinct().order_by("plant_id"):
@@ -256,7 +265,6 @@ def decide_stops(plant_id: int, measured: PlantReadings, now: datetime) -> None:
             # A paused market takes every reading away; that says nothing about the stop.
             if any(_overlap((row.starts_at, row.ends_at), span) for span in measured.known):
                 _withdraw(row, now)
-    _limit_older_questions(plant_id, judged, measured, now)
     for item in judged:
         _store(plant_id, item, measured, now)
 
@@ -383,28 +391,6 @@ def _priced_at_zero(stop: Stop) -> bool:
     return unpaid * 2 > len(stop.proven)
 
 
-def _limit_older_questions(
-    plant_id: int, judged: Sequence[_Judged], measured: PlantReadings, now: datetime
-) -> None:
-    older = [
-        item
-        for item in judged
-        if item.verdict is StopVerdict.ASKED and item.stop.ends_at <= now - RECENT
-    ]
-    fresh = [item for item in older if item.decision is None or item.decision.candidate is None]
-    # A question closed only because nobody sees the plant keeps its place among the open ones.
-    already_open = OutageCandidate.objects.filter(
-        Q(retired_at__isnull=True) | _STILL_HELD,
-        plant_id=plant_id,
-        kind=OutageCandidateKind.FULL_STOP,
-        review_status=OutageReviewStatus.PENDING,
-        observed_through__lte=now - RECENT,
-    ).count()
-    fresh.sort(key=lambda item: _energy(item.stop, measured)[1], reverse=True)
-    for item in fresh[max(OLDER_QUESTIONS - already_open, 0) :]:
-        item.verdict = StopVerdict.OLDER
-
-
 def _energy(stop: Stop, measured: PlantReadings) -> tuple[float, float]:
     pairs = [measured.energy_mwh[reading.starts_at] for reading in stop.standing]
     return max(sum(pair[0] for pair in pairs), 0.0), sum(pair[1] for pair in pairs)
@@ -430,9 +416,15 @@ def _store(plant_id: int, judged: _Judged, measured: PlantReadings, now: datetim
         },
     }
     card = row.candidate
-    if verdict is StopVerdict.ASKED:
+    if verdict is StopVerdict.ASKED and stop.ends_at <= question_cutoff(now):
+        # A replay of unchanged evidence preserves the original decision and its question.
+        if card is not None and all(getattr(row, name) == value for name, value in values.items()):
+            _retire(card, now)
+            return
+        values["verdict"] = StopVerdict.OLDER
+    elif verdict is StopVerdict.ASKED:
         row.candidate = _ask(plant_id, card, stop, actual_mwh, expected_mwh, now)
-    elif card is not None:
+    if values["verdict"] != StopVerdict.ASKED and card is not None:
         _retire(card, now)
         row.candidate = None
     if row.pk is None or any(getattr(row, name) != value for name, value in values.items()):
@@ -494,5 +486,7 @@ def _withdraw(row: StopDecision, now: datetime) -> None:
 
 
 def _retire(card: OutageCandidate, now: datetime) -> None:
+    if card.retired_at is not None:
+        return
     card.retired_at = now
     card.save(update_fields=("retired_at",))

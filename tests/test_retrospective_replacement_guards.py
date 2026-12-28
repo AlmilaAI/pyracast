@@ -115,11 +115,12 @@ def test_shortened_history_refuses_an_older_estimate_once(pending: Morning) -> N
 
 
 def test_an_answer_about_false_zeros_recomputes_the_days_after_them(pending: Morning) -> None:
+    pending.now = SLOT + 3 * STEP
     plant = pending.plant
     facts, capacity = pending.facts, capacity_of(plant)
     slots = [Slot(DAY, SLOT)]
     MethodIssue.objects.all().delete()
-    held_issue(facts)
+    held_issue(facts, issued_at=pending.now)
 
     def state() -> SlotAssessment:
         [assessment] = classify_slots(plant, facts, capacity, slots, timezone.now())
@@ -140,7 +141,12 @@ def test_an_answer_about_false_zeros_recomputes_the_days_after_them(pending: Mor
     issue.delete()
     asked_hours = [card.starts_at.isoformat(), card.observed_through.isoformat()]
     held_issue(
-        facts, inputs={**held_inputs(), "false_zeros": [{"asked": asked_hours, "left_out": []}]}
+        facts,
+        issued_at=pending.now,
+        inputs={
+            **held_inputs(pending.now),
+            "false_zeros": [{"asked": asked_hours, "left_out": []}],
+        },
     )
     assert state().state == SlotState.CURRENT
     take_back_refusal(*scope, plant.pk, candidate_id=card.pk, expected_revision=2)

@@ -3,7 +3,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from functools import cache
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from django.db import models
@@ -26,6 +26,7 @@ from pyracast.incidents.models import (
     IncidentKind,
     IncidentRevision,
     OpenLossAnswer,
+    OutageCandidateKind,
     OutageEffect,
     OutageReviewStatus,
     PartialLossContradiction,
@@ -516,28 +517,35 @@ def ongoing_or_asked(
     return [row for row in losses if row.pk in states], states
 
 
-def plants_with_pending_candidate(plants: Sequence[Plant]) -> frozenset[int]:
-    """Plant ids with a found outage that waits for a decision."""
-    if not plants:
-        return frozenset()
-    return frozenset(
-        visible_candidates()
+@dataclass(frozen=True, slots=True)
+class SiteQuestion:
+    kind: Literal["candidate"] | OpenLossQuestionKind
+    id: int
+    effect: OutageEffect | None
+
+
+def site_questions(
+    plants: Sequence[Plant], now: datetime, *, administrator: bool
+) -> dict[int, SiteQuestion]:
+    candidates = (
+        visible_candidates(now)
         .filter(
             plant_id__in=[plant.pk for plant in plants],
+            kind=OutageCandidateKind.FULL_STOP,
             review_status=OutageReviewStatus.PENDING,
         )
-        .values_list("plant_id", flat=True)
+        .order_by("plant_id", "-starts_at", "-pk")
+        .distinct("plant_id")
+        .values_list("plant_id", "pk")
     )
-
-
-def plants_with_open_question(plants: Sequence[Plant], now: datetime) -> frozenset[int]:
-    """Plant ids that have a pending outage candidate or an unanswered open-loss question."""
-    flagged = set(plants_with_pending_candidate(plants))
+    questions = {plant_id: SiteQuestion("candidate", pk, None) for plant_id, pk in candidates}
+    if not administrator:
+        return questions
     remaining = {
-        plant.pk: ZoneInfo(plant.region.timezone) for plant in plants if plant.pk not in flagged
+        plant.pk: ZoneInfo(plant.region.timezone) for plant in plants if plant.pk not in questions
     }
     if not remaining:
-        return frozenset(flagged)
+        return questions
     since = min(_asked_since(now, zone) for zone in remaining.values())
     rows = list(
         PlantIncident.objects.filter(
@@ -546,11 +554,14 @@ def plants_with_open_question(plants: Sequence[Plant], now: datetime) -> frozens
             cancelled_at__isnull=True,
             starts_at__lte=now,
             effect__in=OPEN_LOSS_EFFECTS,
-        )
+        ).order_by("-starts_at", "-pk")
     )
     states = _open_loss_states(remaining, rows, now)
-    flagged.update(row.plant_id for row in rows if row.pk in states and states[row.pk].kind)
-    return frozenset(flagged)
+    for row in rows:
+        state = states.get(row.pk)
+        if row.plant_id not in questions and state and state.kind:
+            questions[row.plant_id] = SiteQuestion(state.kind, row.pk, OutageEffect(row.effect))
+    return questions
 
 
 @dataclass(frozen=True)

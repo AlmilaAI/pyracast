@@ -135,8 +135,10 @@ async function mountSite(
                     name: "Güney GES",
                     plant: pv,
                     reminder: null,
-                    has_open_question:
-                        role === "admin" && !state.closed && !state.dismissed,
+                    open_question:
+                        role === "admin" && currentRow().open_loss_question
+                            ? { kind: "meter_contradiction", id: 71, effect }
+                            : null,
                 },
             ]),
         }),
@@ -239,11 +241,12 @@ test("admin sees contradiction on forecast, outages and plant list and answers H
 }) => {
     const state = await mountSite(page, { role: "admin", language: "tr" });
 
-    // 1. Plant list marks waiting reply.
     await page.goto(PLANTS_PATH);
-    await expect(page.getByRole("link", { name: /Güney GES/ })).toContainText(
-        "yanıt bekliyor",
-    );
+    await expect(
+        page.getByRole("link", {
+            name: "İstasyonlar devreye girdi mi? Güney GES",
+        }),
+    ).toBeVisible();
 
     // 2. Forecast page shows exact design words and buttons; keyboard focus & 390px fit.
     await page.setViewportSize({ width: 390, height: 844 });
@@ -439,3 +442,36 @@ test("a record names its own stations where another record holds more out", asyn
         "6 istasyon devre dışıyken bu olamaz. 1, 2, 3, 4 numaralı istasyonlardan hangileri döndü?",
     );
 });
+
+for (const language of ["tr", "en"] as const) {
+    test(`the plant link focuses the inline panel question after loading (${language})`, async ({
+        page,
+    }) => {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await mountSite(page, { language, effect: "reduced_capacity" });
+        const wait = Promise.withResolvers<void>();
+        await page.route("**/plants/21/outages/", async (route) => {
+            await wait.promise;
+            return route.fallback();
+        });
+        await page.goto(PLANTS_PATH);
+        const link = page.getByRole("link", {
+            name:
+                language === "tr"
+                    ? "Panel gücü normale döndü mü? Güney GES"
+                    : "Is panel capacity back to normal? Güney GES",
+        });
+        await link.press("Enter");
+        await expect(page).toHaveURL(
+            /outages\/#question-71-meter_contradiction$/,
+        );
+        wait.resolve();
+        const target = page.locator("p#question-71-meter_contradiction");
+        await expect(target).toBeFocused();
+        await expect(target).toContainText(language === "tr" ? "8,6" : "8.6");
+        await page.keyboard.press("Tab");
+        await expect(target).not.toBeFocused();
+        await page.goBack();
+        await expect(link).toBeVisible();
+    });
+}

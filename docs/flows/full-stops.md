@@ -26,19 +26,25 @@ Asks a person about hours in which the whole plant stood in daylight and nobody 
   a battery or second source feeds the meter, or the price explains it: zero or less for most of its proven
   hours, at a plant recorded as paid the market price on each day it stood (`paid_market_price`). A plant at a
   fixed price, unlicensed or with its scheme not recorded has no known reason to stand, so it is asked.
-- A question is a card under Possible outages; Forecast points to one of the last seven days, an opened day of
-  Comparison to one within its hours. Of older stops at most five are open at once, the largest first. The
-  question records nothing. Later readings move or withdraw it until a person answers; an answered one stays
-  as asked, and hours after the record may be asked about. Nobody answers for a plant that nobody outside
-  Pyracast sees, so its questions about ended stops close by themselves and open again once somebody does. A member answers with `Report outage`, which opens
-  the outage form filled from the card and sends it for approval.
+- Ask only while the last standing interval ended less than seven elapsed days ago, matching the
+  [nightly refresh](epias-collection.md). An import, correction or new judgement starts no new clock.
+  A long stop stays current with fresh evidence. Silence proves neither continuation nor return.
+  Older stops keep their proof without a new question, regardless of size.
+- The dispatcher retires pending questions at expiry, even without new readings. Reads and reviews
+  enforce the same cutoff while a plant is busy. A recovered stop at a plant nobody outside Pyracast
+  sees can reopen on visibility only within that period. Retirement leaves the judgement and the
+  readings used by forecasts and scores intact.
+- Forecast links to the latest pending stop and Comparison to one overlapping the displayed hours.
+  The card in [Outages](outage-management.md) records nothing. Later readings can move or withdraw
+  it until answered. An answered question stays as asked and later hours can raise another one.
 - The answer `The plant was running` (stored as a refusal) means that the readings are missing or wrong. It
   holds for the whole run of zeros, over dim and silent days, until production returns: nobody is asked
   about the run again, [the forecast](../FORECAST_METHOD.md) learns from none of its zeros and no error
   figure counts them (`src/pyracast/plants/false_zeros.py`). Meanwhile
   the plant is among the [steps waiting for us](delivery-health-check.md). A recorded outage outweighs it.
-- That answer can be taken back; the card offers it for seven days. Giving it and taking it back both
-  recompute the forecasts and the past days, by the path that an outage record uses.
+- The card offers undo for seven plant days from the answer, even if the stop has since expired.
+  Undo never reopens an expired question. Both actions request recomputation of forecasts and past
+  days, as recording an outage does.
 - The hours of every other proven stop are left out of what the forecast learns from once the plant
   produces again, whatever its reason, unless a battery or second source feeds the meter.
 - The one regular daily email asks about a plant that stood until yesterday's dusk; an update never does.

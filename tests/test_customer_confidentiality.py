@@ -424,7 +424,7 @@ CUSTOMER_FIELDS = {
     "freshness",
     "further_periods",
     "has_usable_password",
-    "has_open_question",
+    "open_question",
     "hide_recipients",
     "hours",
     "id",
@@ -1132,6 +1132,7 @@ def test_customer_surfaces_never_name_a_provider(series_reads: SeriesReads) -> N
                         assert [plant["name"] for plant in data["plants"]] == ["Solar Plain"]
                     elif route.endswith("/sites/"):
                         [site] = [row for row in data["results"] if row["id"] == system.region.pk]
+                        assert set(site["open_question"]) == {"kind", "id", "effect"}
                         assert site["reminder"]["last_delivery"]["status"] == "sent"
                     content = response.content.decode()
                     keys = set(_keys(data))

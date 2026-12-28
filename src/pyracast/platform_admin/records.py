@@ -434,7 +434,11 @@ class StopDecisionAdmin(ReadOnlyAdmin):
 
     @admin.display(description=gettext_lazy("Answer"))
     def answer(self, decision: StopDecision) -> str:
-        return decision.candidate.get_review_status_display() if decision.candidate else "-"
+        if decision.candidate is None:
+            return "-"
+        if decision.candidate.retired_at is not None:
+            return _("Retired")
+        return decision.candidate.get_review_status_display()
 
 
 class PlantAdmin(ReadOnlyAdmin):
