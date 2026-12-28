@@ -308,6 +308,56 @@ def test_hosted_source_silence_clears_only_on_qualifying_arrival(
     assert "Silent" not in done_settings
     assert "HTTP 503" not in done_settings
 
+    # A second claim for another point (clearing held_at before any provider response) and a
+    # subsequent refusal at that point must keep both console surfaces clear and keep 28 Dec
+    # 00:00 UTC as the last run, while preserving the watchdog's machine report count.
+    t_second = t_done + timedelta(minutes=15)
+    assert claim_try(ifs_00, t_second) is not None
+    _dispatched(t_second)
+    monkeypatch.setattr(timezone, "now", lambda: t_second)
+    assert delivery_health(t_second).counts["weather_centre_silent"] == 1
+    for url in ("/admin/", "/admin/operations/"):
+        after_claim = client.get(url)
+        assert after_claim.context["health_summary"].tone == "healthy"
+        assert after_claim.context["health_summary"].checks == ()
+    claim_settings = client.get(page_path)
+    ifs_after_claim = next(
+        row["state"]
+        for row in claim_settings.context["collected_sources"]
+        if row["state"].source == Source.IFS
+    )
+    assert ifs_after_claim.silent is False
+    assert ifs_after_claim.last_starts_at == ifs_00.starts_at
+    assert "Silent" not in claim_settings.content.decode()
+
+    t_refused = t_second + MINUTE
+    record_outcome(
+        ifs_00,
+        now=t_refused,
+        next_ask=t_refused + timedelta(minutes=5),
+        broken_answers=1,
+        last_error="provider_refused",
+        first_seen_at=None,
+        held_at=None,
+        road_waits={},
+        point_refusals={},
+    )
+    _dispatched(t_refused)
+    monkeypatch.setattr(timezone, "now", lambda: t_refused)
+    for url in ("/admin/", "/admin/operations/"):
+        after_refusal = client.get(url)
+        assert after_refusal.context["health_summary"].tone == "healthy"
+        assert after_refusal.context["health_summary"].checks == ()
+    refusal_settings = client.get(page_path)
+    ifs_after_refusal = next(
+        row["state"]
+        for row in refusal_settings.context["collected_sources"]
+        if row["state"].source == Source.IFS
+    )
+    assert ifs_after_refusal.silent is False
+    assert ifs_after_refusal.last_starts_at == ifs_00.starts_at
+    assert "Silent" not in refusal_settings.content.decode()
+
 
 def test_history_and_claimable_lease_churn_leave_blocker_tone_and_onset_alone_until_recovery(
     monkeypatch: pytest.MonkeyPatch,
@@ -854,3 +904,55 @@ def test_watched_source_states_uses_single_snapshot_and_keeps_active_hold_over_q
     assert wn_settled.pending_starts_at is None
     assert wn_settled.last_error == ""
     assert wn_settled.road_waits == ()
+
+
+def test_past_heavy_statement_sample_appears_in_operations_diagnostics_with_sample_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zoneinfo import ZoneInfo
+
+    from django.utils.formats import date_format
+
+    from pyracast.orchestration import statement_share
+
+    system, plant = neutral_plant(monkeypatch)
+    facts = enroll(system, plant, monkeypatch, at=REFERENCE - timedelta(days=20))
+    issue(facts, TOMORROW, REFERENCE, 10.0)
+    answering_broker(monkeypatch)
+
+    t0 = REFERENCE
+    t1 = t0 + HOUR
+    samples = iter([{"1": 0.0, "2": 0.0}, {"1": 700.0, "2": 200.0}])
+    monkeypatch.setattr(statement_share, "_read_totals", lambda: next(samples))
+    statement_share.measure_statements(t0)
+    statement_share.measure_statements(t1)
+
+    t_later = t1 + timedelta(hours=12)
+    _dispatched(t_later)
+    monkeypatch.setattr(timezone, "now", lambda: t_later)
+    assert delivery_health(t_later).heavy_statement is not None
+
+    client, _ = verified_admin()
+    overview = client.get("/admin/")
+    assert overview.context["health_summary"].tone == "healthy"
+    assert overview.context["health_summary"].checks == ()
+
+    ops = client.get("/admin/operations/")
+    assert ops.context["health_summary"].tone == "healthy"
+    assert ops.context["health_summary"].checks == ()
+    diag = {c.key: c for c in ops.context["diagnostic_checks"]}
+    assert "heavy_statement" in diag
+    assert diag["heavy_statement"].since is None
+    expected_stamp = date_format(t1.astimezone(ZoneInfo("Europe/Istanbul")), "j M Y, H:i")
+    assert expected_stamp in diag["heavy_statement"].detail
+    assert expected_stamp in ops.content.decode()
+
+    # Without a recorded sample time, heavy_statement still stays in diagnostics with empty detail.
+    from dataclasses import replace
+
+    from pyracast.platform_admin.health import operations_diagnostics
+
+    no_time_report = replace(delivery_health(t_later), heavy_statement_taken_at=None)
+    diag_no_time = {c.key: c for c in operations_diagnostics(no_time_report)}
+    assert diag_no_time["heavy_statement"].detail == ""
+    assert diag_no_time["heavy_statement"].since is None

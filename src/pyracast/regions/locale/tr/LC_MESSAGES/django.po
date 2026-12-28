@@ -5647,6 +5647,10 @@ msgstr ""
 msgid "Same value repeated for hours"
 msgstr "Saatlerce tekrarlanan aynı değer"
 
+#, python-format
+msgid "Sampled %(when)s"
+msgstr "Örnek zamanı: %(when)s"
+
 msgid "Save"
 msgstr "Kaydet"
 

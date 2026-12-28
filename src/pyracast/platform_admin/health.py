@@ -4,6 +4,8 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
 from django.urls import reverse
+from django.utils import timezone
+from django.utils.formats import date_format
 from django.utils.text import Truncator
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy, ngettext, override
@@ -706,13 +708,21 @@ MACHINERY: Mapping[str, Machinery] = {
         ),
         None,
         "review",
-        "warning",
+        "diagnostic",
     ),
 }
 _SECTION_LINKS = {
     "dispatch": gettext_lazy("Review dispatcher"),
     "queues": gettext_lazy("Review queues"),
 }
+
+
+def _heavy_statement_detail(report: HealthReport) -> str:
+    if report.heavy_statement_taken_at is None:
+        return ""
+    return _("Sampled %(when)s") % {
+        "when": date_format(timezone.localtime(report.heavy_statement_taken_at), "j M Y, H:i")
+    }
 
 
 def _machinery_checks(report: HealthReport, placement: ConsolePlacement) -> list[HealthCheck]:
@@ -736,6 +746,7 @@ def _machinery_checks(report: HealthReport, placement: ConsolePlacement) -> list
             action_url=f"{operations}#{found.section}-title" if found.section else "",
             action_label=str(_SECTION_LINKS[found.section]) if found.section else "",
             category=found.category,
+            detail=_heavy_statement_detail(report) if key == "heavy_statement" else "",
         )
         for key, found in MACHINERY.items()
         if found.placement == placement and counts[key]
@@ -770,6 +781,8 @@ def _console_seen(report: HealthReport, key: str) -> int:
     seen = report.counts[key]
     if key == "weather_history_stopped":
         return max(0, seen - report.closed_weather_refusals)
+    if key == "weather_centre_silent" and report.console_weather_centre_silent is not None:
+        return report.console_weather_centre_silent
     return seen
 
 
@@ -784,6 +797,8 @@ def _check_detail(report: HealthReport, key: str) -> str:
 def _check_since(report: HealthReport, key: str) -> datetime | None:
     if key == "weather_history_stopped":
         return report.weather_stopped_since
+    if key == "heavy_statement":
+        return None
     return report.since.get(key)
 
 

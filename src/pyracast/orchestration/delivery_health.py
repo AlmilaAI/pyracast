@@ -130,7 +130,7 @@ from pyracast.orchestration.kinds import QUEUES
 from pyracast.orchestration.models import DispatcherPhase, DispatcherStatus, RestoreHold
 from pyracast.orchestration.restore_hold import standing_hold
 from pyracast.orchestration.standing_faults import LASTING, standing_since
-from pyracast.orchestration.statement_share import heavy_share
+from pyracast.orchestration.statement_share import heavy_sample
 from pyracast.outreach.models import SenderDetails
 from pyracast.plants import production_import_jobs as import_jobs
 from pyracast.plants.models import (
@@ -922,17 +922,18 @@ def _scope_counts(
     scope: Scope, checks: Sequence[Check], window: Window
 ) -> tuple[sql.Composable, tuple[Any, ...]]:
     if scope == "weather_centres":
-        silent_sql, silent_params = silent_sources_sql(
-            window.now, watched_sources(sources_of(PRESENT_VERSION))
-        )
+        watched = watched_sources(sources_of(PRESENT_VERSION))
+        watchdog_sql, watchdog_params = silent_sources_sql(window.now, watched)
+        console_sql, console_params = silent_sources_sql(window.now, watched, durable_hosted=True)
         return (
             sql.SQL(
                 "SELECT jsonb_build_object("
-                "'weather_centre_silent', COUNT(*), "
-                "'silent_weather_sources', COALESCE(jsonb_agg(source ORDER BY source), '[]'::jsonb)"
-                ") FROM ({}) AS _s"
-            ).format(silent_sql),
-            tuple(silent_params),
+                "'weather_centre_silent', (SELECT COUNT(*) FROM ({}) AS _w), "
+                "'silent_weather_sources', COALESCE("
+                "(SELECT jsonb_agg(source ORDER BY source) FROM ({}) AS _c), '[]'::jsonb)"
+                ")"
+            ).format(watchdog_sql, console_sql),
+            (*watchdog_params, *console_params),
         )
     conditions = [item.condition(window) for item in checks]
     annotations: dict[str, Any] = {
@@ -1122,6 +1123,8 @@ class HealthReport:
     silent_counts: Mapping[str, int] = field(default_factory=dict)
     # The part of the last hour's database time that one statement took, when it was too much.
     heavy_statement: float | None = None
+    # When that database timing sample was recorded, shown in Operations diagnostics.
+    heavy_statement_taken_at: datetime | None = None
     # When each fault that still stands was first seen.
     since: Mapping[str, datetime] = field(default_factory=dict)
     # Console-only split from the same weather aggregate: recently closed refusals stay in
@@ -1130,8 +1133,9 @@ class HealthReport:
     # Earliest known onset from an open weather incident or stopped point feed, never from closed
     # refusals recorded in HealthFault.
     weather_stopped_since: datetime | None = None
-    # Watched sources currently silent, read in the same weather_centres aggregate.
+    # Watched sources currently silent by durable arrival evidence, read in the same aggregate.
     silent_weather_sources: tuple[Source, ...] = ()
+    console_weather_centre_silent: int | None = None
 
     @property
     def unhealthy_phases(self) -> list[str]:
@@ -1231,6 +1235,7 @@ def delivery_health(
     counts, internal, silent, closed_weather_refusals, weather_stopped_since, silent_weather = (
         _counts_with_details(window)
     )
+    heavy_statement, heavy_taken_at = heavy_sample()
     return HealthReport(
         checked_at=now,
         phases=_phases(window),
@@ -1239,9 +1244,11 @@ def delivery_health(
         silent_counts=silent,
         broker=broker,
         restore_hold=window.restore_hold,
-        heavy_statement=heavy_share(),
+        heavy_statement=heavy_statement,
+        heavy_statement_taken_at=heavy_taken_at,
         since=standing_since(),
         closed_weather_refusals=closed_weather_refusals,
         weather_stopped_since=weather_stopped_since,
         silent_weather_sources=silent_weather,
+        console_weather_centre_silent=len(silent_weather),
     )

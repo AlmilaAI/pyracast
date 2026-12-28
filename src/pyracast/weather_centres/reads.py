@@ -144,7 +144,9 @@ def watched_sources(centre_sources: Collection[Source] = CENTRE_SOURCES) -> tupl
     return tuple(dict.fromkeys((*centre_sources, Source.ICON, *HOSTED_SOURCES)))
 
 
-def _arrival_runs_sql(sources: Collection[Source]) -> tuple[sql.Composable, list[Any]]:
+def _arrival_runs_sql(
+    sources: Collection[Source], *, durable_hosted: bool = False
+) -> tuple[sql.Composable, list[Any]]:
     """Compiles the arrival-runs CTE from `PRIMARY_ARRIVAL` and `CentreRunState`."""
     centre = [s for s in sources if s in CENTRE_SOURCES]
     hosted = [s for s in sources if s in HOSTED_SOURCES]
@@ -164,6 +166,7 @@ def _arrival_runs_sql(sources: Collection[Source]) -> tuple[sql.Composable, list
         branches.append(sql.SQL(centre_sql))
         params.extend(centre_params)
     if hosted:
+        held_clause = sql.SQL("") if durable_hosted else sql.SQL(" AND held_at IS NOT NULL")
         branches.append(
             sql.SQL(
                 """
@@ -175,9 +178,9 @@ def _arrival_runs_sql(sources: Collection[Source]) -> tuple[sql.Composable, list
                 FROM weather_centres_centrerunstate
                 WHERE source = ANY(%s::smallint[])
                   AND first_seen_at IS NOT NULL
-                  AND held_at IS NOT NULL
+                  {held_clause}
                 """
-            )
+            ).format(held_clause=held_clause)
         )
         params.append([int(source) for source in hosted])
     return sql.SQL(" UNION ALL ").join(branches), params
@@ -286,11 +289,16 @@ def _expected_columns(now: datetime, sources: Collection[Source]) -> _ExpectedCo
 
 
 def _silence_ctes_sql(
-    now: datetime, sources: Collection[Source]
+    now: datetime, sources: Collection[Source], *, durable_hosted: bool = False
 ) -> tuple[sql.Composable, list[Any]]:
     """Shared CTEs computing arrival runs, silence thresholds, and silent sources in one read."""
     expected = _expected_columns(now, sources)
-    runs_sql, runs_params = _arrival_runs_sql(sources)
+    runs_sql, runs_params = _arrival_runs_sql(sources, durable_hosted=durable_hosted)
+    icon_pred = (
+        sql.SQL("(s.first_seen_at IS NOT NULL OR s.held_at IS NOT NULL)")
+        if durable_hosted
+        else sql.SQL("s.held_at IS NOT NULL")
+    )
     icon_branch = (
         sql.SQL(
             """
@@ -298,11 +306,11 @@ def _silence_ctes_sql(
             SELECT s.source, MAX(s.starts_at) AS latest_at
             FROM weather_centres_centrerunstate s
             WHERE s.source = %s
-              AND s.held_at IS NOT NULL
+              AND {icon_pred}
               AND EXISTS (SELECT 1 FROM runs r WHERE r.source = %s)
             GROUP BY s.source
             """
-        )
+        ).format(icon_pred=icon_pred)
         if Source.ICON in sources
         else sql.SQL("")
     )
@@ -383,12 +391,12 @@ def _silence_ctes_sql(
 
 
 def silent_sources_sql(
-    now: datetime, sources: Collection[Source] = tuple(Source)
+    now: datetime, sources: Collection[Source] = tuple(Source), *, durable_hosted: bool = False
 ) -> tuple[sql.Composable, list[Any]]:
     """Pure-SQL query returning one `source` row for each silent source among `sources`."""
     if not sources:
         return sql.SQL("SELECT NULL::smallint AS source WHERE FALSE"), []
-    ctes_sql, params = _silence_ctes_sql(now, sources)
+    ctes_sql, params = _silence_ctes_sql(now, sources, durable_hosted=durable_hosted)
     return sql.SQL("WITH {ctes} SELECT source FROM silent_src").format(ctes=ctes_sql), params
 
 
@@ -467,7 +475,7 @@ def _pick_pending_evidence(
         starts_at = datetime.fromisoformat(row["starts_at"]).astimezone(UTC)
         last_error = str(row["last_error"] or "")
         waits = _active_road_waits(row["road_waits"] or {}, now)
-        if not waits and (not last_error or (last_starts is not None and starts_at < last_starts)):
+        if not waits and (not last_error or (last_starts is not None and starts_at <= last_starts)):
             continue
         asked_raw = row["last_asked_at"]
         last_asked_at = (
@@ -486,7 +494,7 @@ def watched_source_states(
     ordered = tuple(dict.fromkeys(sources))
     if not ordered:
         return []
-    ctes_sql, ctes_params = _silence_ctes_sql(now, ordered)
+    ctes_sql, ctes_params = _silence_ctes_sql(now, ordered, durable_hosted=True)
     icon_latest_branch = (
         sql.SQL(
             """
@@ -499,7 +507,7 @@ def watched_source_states(
                     1 AS priority
                 FROM weather_centres_centrerunstate s
                 WHERE s.source = %s
-                  AND s.held_at IS NOT NULL
+                  AND (s.first_seen_at IS NOT NULL OR s.held_at IS NOT NULL)
                 ORDER BY s.starts_at DESC
                 LIMIT 1
             )
