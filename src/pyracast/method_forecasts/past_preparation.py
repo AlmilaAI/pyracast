@@ -184,6 +184,20 @@ def _day_maker(
     return make, last, weather
 
 
+def _refresh_weather(
+    candidate: Candidate,
+    prepared: Prepared,
+    existing: tuple[KeptPast, StoredPast],
+    selection_digest: str,
+    weather: KeptWeather | None,
+) -> KeptWeather | None:
+    row, stored = existing
+    if stored.weather.history_sha256(selection_digest, prepared.first_weather_day) is None:
+        weather = weather or kept_weather_for(prepared, candidate.source.day)
+        candidate.keep(stored.past, row.last_read, weather)
+    return weather
+
+
 def _prepare_day(candidate: Candidate, prepared: Prepared, members: tuple[DayMembers, ...]) -> bool:
     day = candidate.source.day
     selection = cast(WeatherSelection, prepared.weather_selection)
@@ -196,10 +210,7 @@ def _prepare_day(candidate: Candidate, prepared: Prepared, members: tuple[DayMem
             return False
         existing = _existing(candidate, variant)
         if existing is not None:
-            row, stored = existing
-            if stored.weather.history_sha256(selection_digest, prepared.first_weather_day) is None:
-                weather = weather or kept_weather_for(prepared, day)
-                candidate.keep(stored.past, row.last_read, weather)
+            weather = _refresh_weather(candidate, prepared, existing, selection_digest, weather)
             continue
         if make is None or weather is None:
             make, last, weather = _day_maker(prepared, day)

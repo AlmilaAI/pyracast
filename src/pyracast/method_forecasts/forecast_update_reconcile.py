@@ -399,13 +399,8 @@ def _reconcile_one_plant(plant: Plant, now: datetime, *, deadline: float | None 
         return False
 
 
-def reconcile_forward_plant(
-    plant_id: int,
-    now: datetime | None = None,
-) -> bool:
-    """Assess only today and tomorrow after a person's commit; older days wait for the round."""
-    moment = timezone.now() if now is None else now
-    deadline = time.monotonic() + FAST_RECONCILE_SECONDS
+def _reconcile_forward_once(plant_id: int, moment: datetime, deadline: float) -> bool | None:
+    """Assess today and tomorrow once; return None when a concurrent edit changed the plant."""
     try:
         with _bounded(deadline):
             plant = (
@@ -432,16 +427,28 @@ def reconcile_forward_plant(
             locked = lock_plant_for_forecast(
                 plant.region.tenant_id, plant.region_id, plant.pk, nowait=True
             )
-            if (
-                locked is None
-                or not plant_is_update_eligible(locked)
-                or observe(locked, moment) != seen
-            ):
+            if locked is None or not plant_is_update_eligible(locked):
                 return False
+            if observe(locked, moment) != seen:
+                return None
             _apply_page(locked, moment, keys, result)
             return bool(result.due)
     except OperationalError, _BudgetSpentError:
         return False
+
+
+def reconcile_forward_plant(
+    plant_id: int,
+    now: datetime | None = None,
+) -> bool:
+    """Assess only today and tomorrow after a person's commit; older days wait for the round."""
+    moment = timezone.now() if now is None else now
+    deadline = time.monotonic() + FAST_RECONCILE_SECONDS
+    for _ in range(2):
+        outcome = _reconcile_forward_once(plant_id, moment, deadline)
+        if outcome is not None:
+            return outcome
+    return False
 
 
 def _visits(now: datetime, admission: CycleAdmission | None, deadline: float) -> list[int]:

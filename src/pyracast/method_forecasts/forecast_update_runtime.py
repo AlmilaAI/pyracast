@@ -782,7 +782,7 @@ def _recalculate(
     valid = {row.pk: _still_valid(row, due, zone) for row in group}
     changed = [row for row in group if valid[row.pk] is None]
     active_trial = kept_past.Trial() if trial is None else trial
-    prepared: PreparedCall = evidence
+    prepared: PreparedCall
     if _can_use_kept_past(changed, evidence, known_at):
         cutoff = (
             max(call.window.cutoff, evidence.stops_known_at)

@@ -4,7 +4,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from functools import cached_property
-from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack, cast
+from typing import TYPE_CHECKING, Any, Literal, Required, TypedDict, Unpack, cast
 
 from django.db.models import Exists, F, OuterRef, Q, QuerySet, Subquery, Value
 from django.db.models.functions import Coalesce
@@ -1379,14 +1379,20 @@ def original_stop_revision_ids(row: MethodIssue, call: RecordedCall) -> list[int
     return [record.revision_id for record in records if excludes_meter_hours(record)]
 
 
-def _counterfactual_inputs(
-    row: MethodIssue,
-    *,
-    capacity: PlantCapacity,
-    incident_revision_ids: list[int],
-    stops_known_at: datetime | None,
-) -> tuple[RecordedCall, list[int] | None, datetime | None]:
-    changed = recorded_call(row, capacity=capacity)
+class _CounterfactualOptions(TypedDict, total=False):
+    capacity: Required[PlantCapacity]
+    incident_revision_ids: Required[list[int]]
+    max_meter_end: datetime | None
+    stops_known_at: datetime | None
+    shared: SharedWork | None
+
+
+def _counterfactual_options(
+    row: MethodIssue, options: _CounterfactualOptions
+) -> tuple[RecordedCall, _RecordedPrepareOptions]:
+    incident_revision_ids = options["incident_revision_ids"]
+    stops_known_at = options.get("stops_known_at")
+    changed = recorded_call(row, capacity=options["capacity"])
     meter_revision_ids: list[int] | None = None
     if not has_complete_pre_exclusion_meter_pin(row):
         original_stops = original_stop_revision_ids(row, recorded_call(row))
@@ -1396,61 +1402,31 @@ def _counterfactual_inputs(
         if stops_known_at is not None and _answered_since(row, changed, stops_known_at)
         else None
     )
-    return changed, meter_revision_ids, effective_stops
+    return changed, {
+        "incident_revision_ids": incident_revision_ids,
+        "meter_incident_revision_ids": meter_revision_ids,
+        "max_meter_end": options.get("max_meter_end"),
+        "stops_known_at": effective_stops,
+        "shared": options.get("shared"),
+    }
 
 
 def prepare_counterfactual_evidence(
-    row: MethodIssue,
-    *,
-    capacity: PlantCapacity,
-    incident_revision_ids: list[int],
-    max_meter_end: datetime | None = None,
-    stops_known_at: datetime | None = None,
-    shared: SharedWork | None = None,
+    row: MethodIssue, **options: Unpack[_CounterfactualOptions]
 ) -> tuple[RecordedCall, PreparedEvidence]:
     """Prepare counterfactual weather evidence using current records, falling back to the union
     of original and current meter exclusions whenever the issue lacks a complete pre-exclusion
     pin. The stops are read again only where a person has since answered about other zeros."""
-    changed, meter_revision_ids, effective_stops = _counterfactual_inputs(
-        row,
-        capacity=capacity,
-        incident_revision_ids=incident_revision_ids,
-        stops_known_at=stops_known_at,
-    )
-    evidence = changed.prepare_evidence(
-        incident_revision_ids=incident_revision_ids,
-        meter_incident_revision_ids=meter_revision_ids,
-        max_meter_end=max_meter_end,
-        stops_known_at=effective_stops,
-        shared=shared,
-    )
-    return changed, evidence
+    changed, prepare_options = _counterfactual_options(row, options)
+    return changed, changed.prepare_evidence(**prepare_options)
 
 
 def prepare_counterfactual_call(
-    row: MethodIssue,
-    *,
-    capacity: PlantCapacity,
-    incident_revision_ids: list[int],
-    max_meter_end: datetime | None = None,
-    stops_known_at: datetime | None = None,
-    shared: SharedWork | None = None,
+    row: MethodIssue, **options: Unpack[_CounterfactualOptions]
 ) -> tuple[RecordedCall, Prepared]:
     """Prepare a full counterfactual replay using current records."""
-    changed, meter_revision_ids, effective_stops = _counterfactual_inputs(
-        row,
-        capacity=capacity,
-        incident_revision_ids=incident_revision_ids,
-        stops_known_at=stops_known_at,
-    )
-    prepared = changed.prepare(
-        incident_revision_ids=incident_revision_ids,
-        meter_incident_revision_ids=meter_revision_ids,
-        max_meter_end=max_meter_end,
-        stops_known_at=effective_stops,
-        shared=shared,
-    )
-    return changed, prepared
+    changed, prepare_options = _counterfactual_options(row, options)
+    return changed, changed.prepare(**prepare_options)
 
 
 def _answered_since(row: MethodIssue, call: RecordedCall, known_at: datetime) -> bool:

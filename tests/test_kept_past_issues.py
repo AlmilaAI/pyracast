@@ -84,6 +84,8 @@ RECORD_DAYS = 31
 MINUTE = timedelta(minutes=1)
 # After the recorded weather of the seeded days has come.
 NIGHT = REFERENCE - 90 * MINUTE
+_SHARE_LOCK_SQL = "LOCK TABLE {} IN SHARE MODE"
+_MEMBER_TOMORROW = "member-tomorrow"
 
 
 @pytest.fixture(autouse=True)
@@ -401,7 +403,7 @@ def test_judge_matches_full_calculation_with_a_partial_loss_ending_within_an_hou
     run_morning_schedule(plant, monkeypatch)
     KeptPast.objects.all().delete()
     _clear_issues()
-    member = User.objects.get(username="member-tomorrow")
+    member = User.objects.get(username=_MEMBER_TOMORROW)
     start, _ = local_day_bounds(TOMORROW, plant.region.timezone)
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 30 * MINUTE)
     create_incidents(
@@ -468,7 +470,7 @@ def test_judge_matches_full_calculation_with_a_partial_loss_ending_within_an_hou
 def test_reading_arriving_between_preparation_and_publication_matches_full_calculation(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    member = User.objects.get(username="member-tomorrow")
+    member = User.objects.get(username=_MEMBER_TOMORROW)
     yesterday = TODAY - DAY
     y_start, y_end = local_day_bounds(yesterday, plant.region.timezone)
     ProductionObservation.objects.filter(
@@ -662,7 +664,7 @@ def test_failed_judge_write_stops_reuse_even_after_another_plant_matches(
             short_lock_timeout(),
         ):
             table = sql.Identifier(ServiceCursor._meta.db_table)
-            holder.execute(sql.SQL("LOCK TABLE {} IN SHARE MODE").format(table))
+            holder.execute(sql.SQL(_SHARE_LOCK_SQL).format(table))
             try:
                 return real_compare(plant_id, full, other, morning=morning)
             finally:
@@ -1067,7 +1069,7 @@ def test_tomorrow_station_loss_reuses_kept_past_while_yesterday_station_loss_rec
     - Yesterday's partial loss of stations 3 and 4 leaves weather and meter digests equal yet
       changes the learnt past, so the kept past must not be reused.
     """
-    member = User.objects.get(username="member-tomorrow")
+    member = User.objects.get(username=_MEMBER_TOMORROW)
     _with_stations(plant, member, 10)
     run_morning_schedule(plant, monkeypatch)
     kept_past.approve(plant.pk)
@@ -1151,8 +1153,8 @@ def test_partial_loss_spanning_yesterday_to_tomorrow_and_record_lifecycle(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Spanning yesterday->tomorrow, withdrawal, end move, meter-ended full stop, and reopen."""
-    _with_stations(plant, User.objects.get(username="member-tomorrow"), 10)
-    member = User.objects.get(username="member-tomorrow")
+    _with_stations(plant, User.objects.get(username=_MEMBER_TOMORROW), 10)
+    member = User.objects.get(username=_MEMBER_TOMORROW)
     run_morning_schedule(plant, monkeypatch)
     kept_past.approve(plant.pk)
 
@@ -1324,7 +1326,7 @@ def test_capacity_row_starting_tomorrow_reuses_kept_past(
     from pyracast.plants.capacity import capacity_rows, latest_capacity, record_capacity
     from pyracast.plants.models import CapacityOrigin
 
-    member = User.objects.get(username="member-tomorrow")
+    member = User.objects.get(username=_MEMBER_TOMORROW)
     run_morning_schedule(plant, monkeypatch)
     kept_past.approve(plant.pk)
     _clear_issues()
@@ -1360,8 +1362,8 @@ def test_capacity_row_starting_tomorrow_reuses_kept_past(
 def test_cancellation_arriving_between_calculation_and_publication_recalculates_in_full(
     plant: Plant, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _with_stations(plant, User.objects.get(username="member-tomorrow"), 10)
-    member = User.objects.get(username="member-tomorrow")
+    _with_stations(plant, User.objects.get(username=_MEMBER_TOMORROW), 10)
+    member = User.objects.get(username=_MEMBER_TOMORROW)
     t_start, _ = local_day_bounds(TOMORROW, plant.region.timezone)
     monkeypatch.setattr(timezone, "now", lambda: REFERENCE - 20 * MINUTE)
     (loss,) = create_incidents(
@@ -1441,7 +1443,7 @@ def test_outage_update_takes_kept_past_without_reading_weather_history(
     )
     from pyracast.plants.models import ForecastUpdateState, MethodIssueVersion
 
-    member = User.objects.get(username="member-tomorrow")
+    member = User.objects.get(username=_MEMBER_TOMORROW)
     _with_stations(plant, member, 10)
     run_morning_schedule(plant, monkeypatch)
     kept_past.approve(plant.pk)
@@ -1546,7 +1548,7 @@ def test_outage_update_rolls_back_before_first_version_and_recalculates_in_full_
     from pyracast.method_forecasts import forecast_update_reconcile, forecast_update_runtime
     from pyracast.plants.models import ForecastUpdateState, MethodIssueVersion
 
-    member = User.objects.get(username="member-tomorrow")
+    member = User.objects.get(username=_MEMBER_TOMORROW)
     _with_stations(plant, member, 10)
     run_morning_schedule(plant, monkeypatch)
     kept_past.approve(plant.pk)
@@ -1668,7 +1670,7 @@ def test_overlapping_partial_outage_intra_hour_boundary_stays_bit_equal(
     from pyracast.method_forecasts import forecast_update_reconcile, forecast_update_runtime
     from pyracast.plants.models import ForecastUpdateState, MethodIssueVersion
 
-    member = User.objects.get(username="member-tomorrow")
+    member = User.objects.get(username=_MEMBER_TOMORROW)
     y_start, _ = local_day_bounds(TODAY - DAY, plant.region.timezone)
 
     # First partial outage yesterday: 72.82 MWp across 10:00..15:00 before the morning issue.
@@ -1758,7 +1760,7 @@ def test_unresolved_difference_survives_other_plant_approval_and_retries_promptl
             short_lock_timeout(),
         ):
             table = sql.Identifier(ServiceCursor._meta.db_table)
-            holder.execute(sql.SQL("LOCK TABLE {} IN SHARE MODE").format(table))
+            holder.execute(sql.SQL(_SHARE_LOCK_SQL).format(table))
             try:
                 return real_compare(plant_id, full, other, morning=morning)
             finally:
@@ -1817,7 +1819,7 @@ def test_unresolved_difference_survives_other_plant_approval_and_retries_promptl
         def hold_briefly() -> None:
             with psycopg.connect(**connection.get_connection_params()) as holder:
                 table = sql.Identifier(ServiceCursor._meta.db_table)
-                holder.execute(sql.SQL("LOCK TABLE {} IN SHARE MODE").format(table))
+                holder.execute(sql.SQL(_SHARE_LOCK_SQL).format(table))
                 held.set()
                 from time import sleep
 
@@ -1962,7 +1964,7 @@ def test_open_judgement_requires_ownership_and_transfers_only_from_inactive_owne
             short_lock_timeout(),
         ):
             table = sql.Identifier(ServiceCursor._meta.db_table)
-            holder.execute(sql.SQL("LOCK TABLE {} IN SHARE MODE").format(table))
+            holder.execute(sql.SQL(_SHARE_LOCK_SQL).format(table))
             try:
                 return real_compare(plant_id, full, other, morning=morning)
             finally:

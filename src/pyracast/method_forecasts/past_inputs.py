@@ -96,12 +96,12 @@ _PAST_SOURCES = (
 _EFFECT_SOURCES = (
     """c.*, r.* FROM plants_plantcapacity c
        LEFT JOIN plants_plantcapacityrow r ON r.capacity_id=c.id WHERE c.plant_id=%(plant)s""",
-    *(
-        f"""a.* FROM plants_plantcapacity{kind} a
-            JOIN plants_plantcapacityrow r ON r.id=a.row_id
-            JOIN plants_plantcapacity c ON c.id=r.capacity_id WHERE c.plant_id=%(plant)s"""
-        for kind in ("array", "station")
-    ),
+    """a.* FROM plants_plantcapacityarray a
+       JOIN plants_plantcapacityrow r ON r.id=a.row_id
+       JOIN plants_plantcapacity c ON c.id=r.capacity_id WHERE c.plant_id=%(plant)s""",
+    """a.* FROM plants_plantcapacitystation a
+       JOIN plants_plantcapacityrow r ON r.id=a.row_id
+       JOIN plants_plantcapacity c ON c.id=r.capacity_id WHERE c.plant_id=%(plant)s""",
     """i.*, r.*, r.created_at<=%(cutoff)s FROM incidents_plantincident i
        LEFT JOIN incidents_incidentrevision r ON r.incident_id=i.id WHERE i.plant_id=%(plant)s""",
 )
