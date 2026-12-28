@@ -52,6 +52,9 @@ jobs:
         name: Check out the source
         id: checkout
         timeout-minutes: 3
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1'
+          GIT_HTTP_LOW_SPEED_TIME: '20'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -112,7 +115,35 @@ jobs:
         part: ${{ fromJSON(needs.changed_tests.outputs.python-parts) }}
     env: *test-database
     steps:
-      - *checkout
+      - &fetch-deadline
+        name: Bound each checkout fetch
+        id: fetch_deadline
+        timeout-minutes: 1
+        run: |
+          bin=$(mktemp -d "$RUNNER_TEMP/checkout.XXXXXXXX")
+          git=$(command -v git)
+          cat > "$bin/git" <<'EOF'
+          #!/bin/sh
+          # Three fetches including termination and two 20s backoffs must fit in 120s.
+          if [ "$1" = fetch ] || [ "${3:-}" = fetch ]; then
+            exec timeout --verbose --kill-after=2s 22s "$CHECKOUT_GIT" "$@"
+          fi
+          exec "$CHECKOUT_GIT" "$@"
+          EOF
+          chmod +x "$bin/git"
+          printf 'path=%s:%s\ngit=%s\n' "$bin" "$PATH" "$git" >> "$GITHUB_OUTPUT"
+      - &checkout-part
+        name: Check out the source
+        id: checkout
+        timeout-minutes: 3
+        env:
+          GIT_HTTP_LOW_SPEED_LIMIT: '1'
+          GIT_HTTP_LOW_SPEED_TIME: '20'
+          PATH: ${{ steps.fetch_deadline.outputs.path }}
+          CHECKOUT_GIT: ${{ steps.fetch_deadline.outputs.git }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - *cached-uv
       - *sync-project
       - name: Fetch the released recovery helper the mixed-version control runs
@@ -182,7 +213,8 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
-      - *checkout
+      - *fetch-deadline
+      - *checkout-part
       - *node-release
       - *cached-node
       - &web-dependencies

@@ -400,6 +400,17 @@ def not_run(name: str) -> str:
             id="sonar skipped while on",
         ),
         pytest.param(
+            needs(web_part="failure", web_coverage="failure", sonar="skipped"),
+            "merge_group",
+            "true",
+            [
+                not_run("sonar"),
+                "| `web_coverage` | Web coverage | Failed |",
+                "| `web_part` | Web tests | Failed |",
+            ],
+            id="failed web coverage blocks required queue analysis",
+        ),
+        pytest.param(
             needs(sonar="skipped"),
             "pull_request",
             "true",

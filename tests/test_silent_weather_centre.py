@@ -306,6 +306,13 @@ def test_silence_query_stays_fast_with_thousands_of_centre_runs() -> None:
     assert elapsed_ms < 1000.0
 
 
+def _statement_timeout() -> str:
+    with connection.cursor() as cursor:
+        cursor.execute("SHOW statement_timeout")
+        return str(cursor.fetchone()[0])
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("claimed", [False, True])
 def test_first_watched_gfs_run_warns_until_an_arrival(
     claimed: bool,
@@ -351,7 +358,9 @@ def test_first_watched_gfs_run_warns_until_an_arrival(
     check(following.starts_at + MINUTE, silent=True, notices=[])
     assert silent_sources(following.starts_at, (Source.ICON,)) == []
     arrived = following.starts_at + 6 * HOUR
+    report_limit = _statement_timeout()
     record_hosted_arrival(HOSTED_MODELS[Source.GFS], following.starts_at, arrived)
+    assert _statement_timeout() == report_limit
     check(arrived, silent=False, notices=[True])
     check(arrived + MINUTE, silent=False, notices=[])
 
@@ -683,9 +692,7 @@ def test_unusable_and_partial_hosted_runs_never_clear_silence_until_complete(
     from pyracast.openmeteo.series import HourWindow, Point
     from tests.support.morning import weather as morning_weather
 
-    with connection.cursor() as cursor:
-        cursor.execute("SHOW statement_timeout")
-        report_limit = cursor.fetchone()
+    report_limit = _statement_timeout()
 
     WeatherService.objects.filter(mode__in=("paid", "store", "dwd")).update(in_use=False)
     delay = timedelta(hours=5)
@@ -758,9 +765,7 @@ def test_unusable_and_partial_hosted_runs_never_clear_silence_until_complete(
 
     # 3. Complete eligible response: closes CentreRunState and clears silence immediately.
     _deliver_payload(Point(37.0, 33.0), check_at + 3 * MINUTE)
-    with connection.cursor() as cursor:
-        cursor.execute("SHOW statement_timeout")
-        assert cursor.fetchone() == report_limit
+    assert _statement_timeout() == report_limit
     assert KEY not in delivery_health(check_at + 4 * MINUTE).alarms
 
 
