@@ -100,7 +100,12 @@ export function ForecastSection({
     const query: ForecastQuery = { ...read, forecastId, best };
     const current = useForecastRead(query, inRange && !asIssued);
     const issued = useForecastRead(
-        { ...query, asIssued: true, issueKey: asIssuedTarget?.issueKey },
+        {
+            ...query,
+            poll: false,
+            asIssued: true,
+            issueKey: asIssuedTarget?.issueKey,
+        },
         inRange && asIssued,
     );
     const shown = !asIssued

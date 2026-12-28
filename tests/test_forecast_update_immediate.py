@@ -394,7 +394,8 @@ def test_burst_of_five_edits_runs_one_calculation_and_never_publishes_intermedia
     t0 = LIVE_SLOT + timedelta(hours=1)
     start, end = local_day_bounds(FIRST, ZONE)
 
-    # Part A: 5 rapid edits before worker claims -> 1 message, 1 calculation, last edit wins.
+    # Part A: 5 rapid edits before worker claims -> 1 calculation across all queued messages,
+    # last edit wins.
     inc = rp.outage(start, end, recorded_at=t0, effect="reduced_capacity", panels_mw=80.0)
     for idx, mw in enumerate((75.0, 70.0, 65.0, 50.0), start=1):
         rp.at(t0 + timedelta(seconds=idx * 5))
@@ -417,7 +418,7 @@ def test_burst_of_five_edits_runs_one_calculation_and_never_publishes_intermedia
         )
 
     sent = _pop_method_state_ids(server)
-    assert len(sent) == 1
+    assert sent
     calc_calls = 0
     original_recalc = runtime_mod._recalculate
 
@@ -427,7 +428,8 @@ def test_burst_of_five_edits_runs_one_calculation_and_never_publishes_intermedia
         return original_recalc(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(runtime_mod, "_recalculate", counting_recalc)
-    deliver_forecast_update(sent[0], lane=ForecastUpdateLane.FORWARD)
+    for state_id in sent:
+        deliver_forecast_update(state_id, lane=ForecastUpdateLane.FORWARD)
     assert calc_calls == 1
     ver = (
         MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST))
@@ -738,14 +740,17 @@ def test_priority_yields_to_due_morning_and_internal_yields_to_refresh_and_holds
         deliver_forecast_update(state.pk, lane=ForecastUpdateLane.FORWARD)
     _pop_method_state_ids(server)
 
-    # 4. Internal plant's forward update yields to a customer's due pre-bid/ordinary refresh,
+    # 4. Internal plant's forward update yields to ANY customer's due refresh across ranks
+    # (even when the internal plant has daily mail enabled and the customer is only VISIBLE),
     # whereas a customer's forward update leads refreshes (post ONE_REFERENCE_FROM).
+    mail_to(internal.plant)
+    visible = _seed_plant(monkeypatch, settings, label="imm_visible_refresh")
     refresh_slot = datetime(2026, 12, 10, 8, 40, tzinfo=UTC)
     refresh_at = refresh_slot + timedelta(minutes=1)
-    MethodSlotJob.objects.create(plant=mailed.plant, slot_at=refresh_slot, available_at=refresh_at)
-    assert customer_work_held(refresh_at, CustomerRank.VISIBLE, include_refreshes=False) is False
-    assert customer_work_held(refresh_at, CustomerRank.SILENT, include_refreshes=True) is True
-    # Seed a forward state on the internal plant and prove dispatch and claim yield to the refresh.
+    MethodSlotJob.objects.create(plant=visible.plant, slot_at=refresh_slot, available_at=refresh_at)
+    assert customer_work_held(refresh_at, CustomerRank.VISIBLE, is_internal=False) is False
+    assert customer_work_held(refresh_at, CustomerRank.MAILED, is_internal=True) is True
+    # Seed a forward state on the mailed internal plant; both dispatch and claim must yield.
     internal_state = ForecastUpdateState.objects.create(
         plant=internal.plant,
         reference_at=LIVE_SLOT,
@@ -766,6 +771,7 @@ def test_priority_yields_to_due_morning_and_internal_yields_to_refresh_and_holds
         dispatch_forward_forecast_updates(actors[FORECAST_UPDATE_FORWARD.actor], now=refresh_at)
         == 0
     )
+    internal.at(refresh_at)
     assert _claim_state(internal_state.pk, ForecastUpdateLane.FORWARD) is None
 
 
@@ -906,3 +912,250 @@ def test_reconcile_forward_plant_edge_branches_and_deploy_recovery(
     )
     deliver_forecast_update(state.pk, lane=ForecastUpdateLane.FORWARD)
     assert MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST)).count() == 1
+
+
+def test_consumed_message_during_second_edit_lock_never_stalls_forward_dispatch(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    import psycopg
+    from django.db import connection
+
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_lock_consume")
+    t0 = LIVE_SLOT + timedelta(hours=1)
+    start, end = local_day_bounds(FIRST, ZONE)
+
+    # Edit #1 commits and dispatches message M1.
+    inc = rp.outage(start, end, recorded_at=t0, effect="reduced_capacity", panels_mw=75.0)
+    first_sent = _pop_method_state_ids(server)
+    assert len(first_sent) == 1
+    state_id = first_sent[0]
+
+    # Edit #2 updates the row; simulate M1 arriving at the worker while Edit #2 holds the row lock
+    # (worker hits skip_locked and drops M1). Edit #2 must clear dispatched_at and send M2 at once.
+    t1 = t0 + timedelta(seconds=5)
+    rp.at(t1)
+    original_apply = reconcile_mod._apply_page
+    worker_skipped = False
+
+    def apply_while_worker_races(*args: object, **kwargs: object) -> None:
+        nonlocal worker_skipped
+        original_apply(*args, **kwargs)  # type: ignore[arg-type]
+        if not worker_skipped:
+            worker_skipped = True
+            params = connection.get_connection_params()
+            with psycopg.connect(**params, autocommit=False) as other, other.cursor() as cur:
+                cur.execute(
+                    "SELECT id FROM plants_forecastupdatestate "
+                    "WHERE id = %s FOR UPDATE SKIP LOCKED",
+                    (state_id,),
+                )
+                assert cur.fetchone() is None
+
+    monkeypatch.setattr(reconcile_mod, "_apply_page", apply_while_worker_races)
+    inc.refresh_from_db()
+    save_incident(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        incident_id=inc.pk,
+        expected_revision=inc.revision,
+        kind="grid",
+        title="Export restricted",
+        notes="",
+        starts_at=start,
+        ends_at=end,
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=55.0,
+    )
+    assert worker_skipped is True
+    # Must have published a fresh message immediately rather than stalling 300 s!
+    second_sent = _pop_method_state_ids(server)
+    assert second_sent == [state_id]
+    deliver_forecast_update(second_sent[0], lane=ForecastUpdateLane.FORWARD)
+    assert MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST)).count() == 1
+
+
+def test_table_lock_during_publish_never_fails_committed_edit(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    import psycopg
+    from django.db import connection
+
+    install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_table_lock")
+    t0 = LIVE_SLOT + timedelta(hours=1)
+    start, end = local_day_bounds(FIRST, ZONE)
+    params = connection.get_connection_params()
+
+    original_publish = bg_mod.publish_forward_forecast_updates
+
+    def publish_under_table_lock(now: datetime | None = None) -> int:
+        with psycopg.connect(**params, autocommit=False) as blocker:
+            with blocker.cursor() as cur:
+                cur.execute("LOCK TABLE plants_forecastupdatestate IN ACCESS EXCLUSIVE MODE")
+            with connection.cursor() as main_cur:
+                main_cur.execute("SET lock_timeout = '50ms'")
+            try:
+                return original_publish(now)
+            finally:
+                with connection.cursor() as main_cur:
+                    main_cur.execute("SET lock_timeout = '0'")
+                blocker.rollback()
+
+    monkeypatch.setattr(bg_mod, "publish_forward_forecast_updates", publish_under_table_lock)
+
+    # Save must succeed without raising OperationalError despite table lock during publish probes.
+    inc = rp.outage(start, end, recorded_at=t0, effect="reduced_capacity", panels_mw=60.0)
+    assert inc.pk is not None
+    state = ForecastUpdateState.objects.get(plant=rp.plant, call_scope="ahead")
+    assert state.dispatched_at is None
+
+    # Once the lock is gone, the dispatcher round delivers normally.
+    broker = StubBroker()
+    actors = register_actors(broker)
+    assert (
+        dispatch_forward_forecast_updates(
+            actors[FORECAST_UPDATE_FORWARD.actor], now=t0 + timedelta(seconds=30)
+        )
+        == 1
+    )
+
+
+def test_withdrawing_outage_during_calculation_defers_instead_of_looping(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from pyracast.background.deadlines import DISPATCH_POLL_SECONDS
+    from pyracast.method_forecasts import issue as issue_mod
+
+    server = install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_withdraw_loop")
+    t1 = LIVE_SLOT + timedelta(hours=1)
+    start, end = local_day_bounds(FIRST, ZONE)
+    loss = rp.outage(start, end, recorded_at=t1, effect="reduced_capacity", panels_mw=55.0)
+    sent = _pop_method_state_ids(server)
+    assert len(sent) == 1
+    state_id = sent[0]
+
+    t2 = t1 + timedelta(seconds=10)
+    real_forecast = issue_mod.forecast
+
+    def cancel_during_fit(*args: object, **kwargs: object) -> object:
+        result = real_forecast(*args, **kwargs)  # type: ignore[arg-type]
+        rp.cancel(loss, t2)
+        return result
+
+    with monkeypatch.context() as mp:
+        mp.setattr(issue_mod, "forecast", cancel_during_fit)
+        deliver_forecast_update(state_id, lane=ForecastUpdateLane.FORWARD)
+
+    # Must commit nothing AND publish ZERO follow-up messages (no immediate retry loop!).
+    assert not MethodIssueVersion.objects.filter(plant=rp.plant).exists()
+    assert _pop_method_state_ids(server) == []
+    state = ForecastUpdateState.objects.get(pk=state_id)
+    assert state.status == ForecastUpdateStatus.PENDING
+    assert state.attempts == 0
+    assert state.available_at >= t2 + timedelta(seconds=DISPATCH_POLL_SECONDS)
+
+    # A new edit before the sweep still resets available_at and dispatches immediately.
+    t3 = t2 + timedelta(seconds=5)
+    rp.outage(start, end, recorded_at=t3, effect="reduced_capacity", panels_mw=45.0)
+    resumed = _pop_method_state_ids(server)
+    assert resumed == [state_id]
+    deliver_forecast_update(resumed[0], lane=ForecastUpdateLane.FORWARD)
+    assert MethodIssueVersion.objects.filter(issue=rp.issue_on(FIRST)).count() == 1
+
+
+def test_multi_period_submission_and_partial_return_wake_once(
+    monkeypatch: pytest.MonkeyPatch, settings: LazySettings
+) -> None:
+    from uuid import uuid4
+
+    from pyracast.incidents.operations import create_incidents, return_stations
+    from tests.support.method_issues import count_stations
+
+    install_fake_rabbitmq(monkeypatch)
+    rp = _seed_plant(monkeypatch, settings, label="imm_multiperiod")
+    t0 = LIVE_SLOT + timedelta(hours=1)
+    rp.at(t0)
+
+    # 12 periods in one submission -> exactly 1 wake (1 reconcile + 1 broker publish).
+    day_start, _ = local_day_bounds(FIRST, ZONE)
+    periods = [(day_start + idx * HOUR, day_start + (idx + 1) * HOUR) for idx in range(6, 18)]
+    idem_key = uuid4()
+    reconcile_calls = 0
+    original_reconcile = reconcile_forward_plant
+
+    def count_reconcile(plant_id: int) -> bool:
+        nonlocal reconcile_calls
+        reconcile_calls += 1
+        return original_reconcile(plant_id)
+
+    monkeypatch.setattr(bg_mod, "reconcile_forward_plant", count_reconcile)
+    rows = create_incidents(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        periods=periods,
+        idempotency_key=idem_key,
+        kind="grid",
+        title="Scheduled hours",
+        notes="",
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=60.0,
+    )
+    assert len(rows) == 12
+    assert reconcile_calls == 1
+
+    # Idempotent replay of the same key triggers zero additional wakes.
+    replayed = create_incidents(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        periods=periods,
+        idempotency_key=idem_key,
+        kind="grid",
+        title="Scheduled hours",
+        notes="",
+        effect="reduced_capacity",
+        stations_out=[],
+        available_dc_mw=60.0,
+    )
+    assert len(replayed) == 12
+    assert reconcile_calls == 1
+
+    # Partial station return writes 2 revisions in one transaction -> still wakes only ONCE.
+    t1 = t0 + timedelta(minutes=5)
+    rp.at(t1)
+    count_stations(rp.plant, rp.system.member, t1, count=4)
+    open_partial = save_incident(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        kind="inverter",
+        title="Stations out",
+        notes="",
+        starts_at=t1 - timedelta(hours=1),
+        ends_at=None,
+        effect="stations_out",
+        stations_out=[1, 2],
+        available_dc_mw=None,
+    )
+    reconcile_calls = 0
+    return_stations(
+        WorkspaceMember(rp.system.member),
+        rp.system.tenant.pk,
+        rp.system.region.pk,
+        rp.plant.pk,
+        incident_id=open_partial.pk,
+        expected_revision=open_partial.revision,
+        stations_back=[1],
+        ends_at=t1,
+    )
+    assert reconcile_calls == 1

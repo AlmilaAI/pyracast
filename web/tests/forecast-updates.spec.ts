@@ -1736,6 +1736,12 @@ test.describe("Forecast update copy and offline contracts", () => {
             });
         });
 
+        let nowMs = Date.parse("2026-11-11T12:00:00Z");
+        const advance = async (ms: number) => {
+            nowMs += ms;
+            await page.clock.setFixedTime(new Date(nowMs));
+            await page.clock.fastForward(ms);
+        };
         await page.goto(`${plantPath}/forecast/?date=2026-11-12`);
         await expect(
             page.getByText(
@@ -1747,7 +1753,7 @@ test.describe("Forecast update copy and offline contracts", () => {
 
         // First 6 s: fast 2 s cadence produces 3 polls.
         for (let step = 1; step <= 3; step += 1) {
-            await page.clock.fastForward(2_000);
+            await advance(2_000);
             await expect.poll(() => forecastCalls - afterLoad).toBe(step);
         }
 
@@ -1760,7 +1766,7 @@ test.describe("Forecast update copy and offline contracts", () => {
             document.dispatchEvent(new Event("visibilitychange"));
         });
         const beforeHidden = forecastCalls;
-        await page.clock.fastForward(10_000);
+        await advance(10_000);
         expect(forecastCalls).toBe(beforeHidden);
 
         // Return to visible tab and advance past 30 s into the 10 s medium step.
@@ -1772,36 +1778,112 @@ test.describe("Forecast update copy and offline contracts", () => {
             document.dispatchEvent(new Event("visibilitychange"));
         });
         await expect.poll(() => forecastCalls).toBeGreaterThan(beforeHidden);
-        await page.clock.fastForward(20_000);
+        await advance(20_000);
         await expect
             .poll(() => forecastCalls)
             .toBeGreaterThan(beforeHidden + 1);
         const at36s = forecastCalls;
-        await page.clock.fastForward(2_000);
+        await advance(2_000);
         expect(forecastCalls).toBe(at36s);
-        await page.clock.fastForward(8_000);
+        await advance(8_000);
         await expect.poll(() => forecastCalls - at36s).toBe(1);
 
         // Advance past 2 min into the 30 s slow step.
         phase = "late";
-        await page.clock.fastForward(90_000);
+        await advance(90_000);
         await expect.poll(() => forecastCalls).toBeGreaterThan(at36s + 1);
         const after2m = forecastCalls;
-        await page.clock.fastForward(10_000);
+        await advance(10_000);
         expect(forecastCalls).toBe(after2m);
-        await page.clock.fastForward(20_000);
+        await advance(20_000);
         await expect.poll(() => forecastCalls - after2m).toBe(1);
 
         // Past 10 min total wait: polling stops completely (never asks forever).
-        await page.clock.fastForward(480_000);
+        await advance(480_000);
         await expect.poll(() => forecastCalls).toBeGreaterThan(after2m + 1);
         const after10m = forecastCalls;
-        await page.clock.fastForward(180_000);
+        await advance(180_000);
         expect(forecastCalls).toBe(after10m);
 
         // Switching to a fresh day / new renewal resets the fast cadence and picks up the new figure.
         phase = "updated";
         await page.getByRole("button", { name: "Bugün" }).click();
         await expect(page.getByText("Güncellendi 15:01")).toBeVisible();
+    });
+
+    test("disabled as-issued query never resets the wait timer across fourteen minutes of responses", async ({
+        page,
+    }) => {
+        await setupPlantApp(page, { role: "admin", language: "tr" });
+        let forecastCalls = 0;
+        let nowMs = Date.parse("2026-11-11T12:00:00Z");
+        const advance = async (ms: number) => {
+            nowMs += ms;
+            await page.clock.setFixedTime(new Date(nowMs));
+            await page.clock.fastForward(ms);
+        };
+        await page.route("**/api/**/plants/*/forecast/**", (route) => {
+            forecastCalls += 1;
+            const date =
+                new URL(route.request().url()).searchParams.get("date") ??
+                "2026-11-12";
+            // Vary energy on every response so ForecastSection re-renders alongside the disabled as-issued query.
+            return route.fulfill({
+                json: fullDayForecast(
+                    date,
+                    50 + forecastCalls,
+                    "updating",
+                    null,
+                    false,
+                ),
+            });
+        });
+
+        await page.goto(`${plantPath}/forecast/?date=2026-11-12`);
+        await expect(
+            page.getByText(
+                "Yeni tahmin hesaplanıyor; hazır olunca kopyalama ve Excel açılır.",
+                { exact: true },
+            ),
+        ).toBeVisible();
+        const waitForRender = (call: number) =>
+            expect(page.getByText(`${50 + call},000`).first()).toBeVisible();
+        const initialCalls = forecastCalls;
+        await waitForRender(initialCalls);
+
+        // 0-30 s: 15 fast polls at 2 s each, every response fully rendered.
+        for (let step = 1; step <= 15; step += 1) {
+            await advance(2_000);
+            await waitForRender(initialCalls + step);
+        }
+        const at30s = forecastCalls;
+
+        // 30-40 s: slowed to 10 s (zero requests at 32 s, 34 s, 36 s, 38 s; one at 40 s).
+        for (let step = 0; step < 4; step += 1) {
+            await advance(2_000);
+            expect(forecastCalls).toBe(at30s);
+        }
+        await advance(2_000);
+        await waitForRender(at30s + 1);
+
+        // 40-120 s: 8 medium polls at 10 s each, then 120-600 s: 16 slow polls at 30 s each.
+        let expected = at30s + 1;
+        for (let step = 0; step < 8; step += 1) {
+            await advance(10_000);
+            expected += 1;
+            await waitForRender(expected);
+        }
+        for (let step = 0; step < 16; step += 1) {
+            await advance(30_000);
+            expected += 1;
+            await waitForRender(expected);
+        }
+        const at10m = forecastCalls;
+
+        // 10-14 min: polling stopped completely (zero requests across four more minutes).
+        for (let step = 0; step < 4; step += 1) {
+            await advance(60_000);
+        }
+        expect(forecastCalls).toBe(at10m);
     });
 });

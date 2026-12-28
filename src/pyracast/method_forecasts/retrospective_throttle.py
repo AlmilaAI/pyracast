@@ -239,22 +239,30 @@ def live_priority_beside_requests(now: datetime) -> bool:
     return False
 
 
-def customer_work_held(now: datetime, rank: int, *, include_refreshes: bool = False) -> bool:
+def customer_work_held(now: datetime, rank: int, *, is_internal: bool = False) -> bool:
     """For a forward update or a customer's file: only forecasts and weather looks that are due for
     plants of this rank or before it go first. An update recalculates from the weather and readings
-    its forecast recorded, so nothing collected later changes it. Internal workspaces also wait for
-    any customer's due refresh."""
+    its forecast recorded, so nothing collected later changes it. Internal workspaces yield to any
+    customer's due morning issue, refresh or weather look regardless of rank."""
     if in_pre_morning_quiet(now):
         return True
     slots = open_method_slots(now, now)
-    if not include_refreshes:
-        slots = slots.exclude(at_a_refresh_slot())
-    forecasts = slots.alias(rank=plant_rank("plant"))
-    looks = open_morning_opportunities(now, now).alias(
-        rank=point_rank(MorningOpportunity.objects.all())
-    )
+    looks = open_morning_opportunities(now, now)
+    if is_internal:
+        forecasts = slots.alias(rank=plant_rank("plant")).filter(
+            Q(plant__region__tenant__is_internal=False) | (~at_a_refresh_slot() & Q(rank__lte=rank))
+        )
+        return _probe(forecasts).union(_probe(looks), all=True).exists()
+    forecasts = slots.exclude(at_a_refresh_slot()).alias(rank=plant_rank("plant"))
     return (
         _probe(forecasts.filter(rank__lte=rank))
-        .union(_probe(looks.filter(rank__lte=rank)), all=True)
+        .union(
+            _probe(
+                looks.alias(rank=point_rank(MorningOpportunity.objects.all())).filter(
+                    rank__lte=rank
+                )
+            ),
+            all=True,
+        )
         .exists()
     )

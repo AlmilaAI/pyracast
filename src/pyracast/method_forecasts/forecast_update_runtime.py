@@ -15,7 +15,7 @@ from django.utils import timezone
 from pyracast.accounts.fairness import advance_turn, band
 from pyracast.background.admission import lock_admission, try_forward_update_lock
 from pyracast.background.claims import claim_unless_contended
-from pyracast.background.deadlines import LEASE
+from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, LEASE
 from pyracast.background.failures import log_failure
 from pyracast.background.lease import holding, owns, release, take
 from pyracast.forecast_method.contract import DayForecast
@@ -72,6 +72,7 @@ from .retrospective_throttle import customer_work_held
 from .runtime import lock_plant_for_forecast
 
 logger = logging.getLogger(__name__)
+_OBSOLETE_DEFER = timedelta(seconds=DISPATCH_POLL_SECONDS)
 
 MAX_ATTEMPTS = FORECAST_UPDATE_MAX_ATTEMPTS
 # Any other fault may pass, so the update is tried again.
@@ -151,7 +152,7 @@ def _claim_state(
                 if customer_work_held(
                     now,
                     row.customer_rank,
-                    include_refreshes=row.plant.region.tenant.is_internal,
+                    is_internal=row.plant.region.tenant.is_internal,
                 ):
                     if row.dispatched_at is not None and row.status in (
                         ForecastUpdateStatus.PENDING,
@@ -204,11 +205,13 @@ def _current_due_for_key(plant: Plant, key: CallKey, now: datetime) -> DueCall |
     return assess_single_call(plant, key, now)
 
 
-def _release_superseded(row: ForecastUpdateState, now: datetime) -> None:
+def _release_superseded(
+    row: ForecastUpdateState, now: datetime, *, available_at: datetime | None = None
+) -> None:
     release(row)
     row.status = ForecastUpdateStatus.PENDING
     row.attempts = max(0, row.attempts - 1)
-    row.available_at = now
+    row.available_at = now if available_at is None else available_at
     row.dispatched_at = None
     row.save(
         update_fields=(
@@ -417,14 +420,16 @@ def _completion(
                 or checked != observation
                 or row.target_issues != claimed.target_issues
             ):
-                _release_superseded(row, now)
+                _release_superseded(
+                    row, now, available_at=now + _OBSOLETE_DEFER if unknown else now
+                )
                 if locked.forecast_updates_dirty_since is None:
                     Plant.objects.filter(pk=locked.pk).update(forecast_updates_dirty_since=now)
             elif live_due is None:
                 if locked.forecast_updates_dirty_since is None:
                     row.delete()
                 else:
-                    _release_superseded(row, now)
+                    _release_superseded(row, now, available_at=now + _OBSOLETE_DEFER)
             elif (
                 clearing
                 or live_due.target_call_fingerprint != claimed_fp

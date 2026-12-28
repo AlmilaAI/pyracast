@@ -263,11 +263,12 @@ function useLoaded<T>(
             const stored = query.state.data;
             const value =
                 stored && "value" in stored ? stored.value : undefined;
-            const cadenceMs = pauseAutomaticRefresh
-                ? false
-                : typeof poll === "function"
-                  ? poll(value, { failed: query.state.error != null })
-                  : poll;
+            const cadenceMs =
+                !enabled || pauseAutomaticRefresh
+                    ? false
+                    : typeof poll === "function"
+                      ? poll(value, { failed: query.state.error != null })
+                      : poll;
             return pollInterval(
                 cadenceMs,
                 stored && "requests" in stored ? stored.requests : 1,

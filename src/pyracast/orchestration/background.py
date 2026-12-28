@@ -95,7 +95,7 @@ def dispatch_forward_forecast_updates(
             .select_for_update(of=("self",), skip_locked=True)
             .first()
         )
-        if row is None or customer_work_held(moment, row.customer_rank, include_refreshes=internal):
+        if row is None or customer_work_held(moment, row.customer_rank, is_internal=internal):
             return 0
         row.dispatched_at = moment
         row.save(update_fields=("dispatched_at",))
@@ -104,15 +104,15 @@ def dispatch_forward_forecast_updates(
 
 
 def publish_forward_forecast_updates(now: datetime | None = None) -> int:
-    """Publish one ready forward update; on broker failure the dispatcher round catches up."""
-    moment = timezone.now() if now is None else now
-    if (
-        not broker_url()
-        or forecast_updates_in_flight(moment, ForecastUpdateLane.FORWARD).exists()
-        or not ready_forecast_updates(moment, ForecastUpdateLane.FORWARD).exists()
-    ):
-        return 0
+    """Publish one ready forward update; on broker or DB failure the dispatcher round catches up."""
     try:
+        moment = timezone.now() if now is None else now
+        if (
+            not broker_url()
+            or forecast_updates_in_flight(moment, ForecastUpdateLane.FORWARD).exists()
+            or not ready_forecast_updates(moment, ForecastUpdateLane.FORWARD).exists()
+        ):
+            return 0
         broker = make_broker(
             socket_timeout=WAKE_BROKER_SOCKET_SECONDS,
             call_timeout=WAKE_BROKER_CALL_SECONDS,

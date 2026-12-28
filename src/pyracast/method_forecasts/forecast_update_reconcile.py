@@ -14,7 +14,6 @@ from django.utils import timezone
 from psycopg import sql
 
 from pyracast.accounts.fairness import advance_turn, rotation
-from pyracast.background.deadlines import DISPATCH_RESERVATION
 from pyracast.background.lease import claimable
 from pyracast.plants.models import (
     ForecastUpdateLane,
@@ -237,16 +236,9 @@ def _apply_target(
         row.last_error = ""
         row.settled_at = None
         if row.status != ForecastUpdateStatus.RUNNING:
-            already_queued = (
-                row.status == ForecastUpdateStatus.PENDING
-                and row.lane == item.lane
-                and row.dispatched_at is not None
-                and row.dispatched_at > now - DISPATCH_RESERVATION
-            )
             row.status = ForecastUpdateStatus.PENDING
             row.available_at = now
-            if not already_queued:
-                row.dispatched_at = None
+            row.dispatched_at = None
         if isinstance(item, RefusedCall):
             row.status = ForecastUpdateStatus.REFUSED
             row.lease_token = row.lease_expires_at = row.dispatched_at = None
