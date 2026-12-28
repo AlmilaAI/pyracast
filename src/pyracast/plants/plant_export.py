@@ -438,7 +438,7 @@ def plant_export_data(
     plant_id: int,
     *,
     official_plan_read: OfficialPlanRead | None = None,
-    replay: OutageReplay | None = None,
+    replay: OutageReplay,
     pending_calls: PendingCallsReader | None = None,
     outages_reader: OutagesReader | None = None,
     market_code_reader: MarketCodeReader | None = None,
@@ -475,7 +475,7 @@ def build_plant_export(
     *,
     configuration: PlantConfiguration | None = None,
     official_plan_read: OfficialPlanRead | None = None,
-    replay: OutageReplay | None = None,
+    replay: OutageReplay,
     pending_calls: PendingCallsReader | None = None,
     outages_reader: OutagesReader | None = None,
     market_code_reader: MarketCodeReader | None = None,
@@ -572,8 +572,6 @@ def build_plant_export(
                     plan_deadline=plans.deadline,
                     extra_pending_calls=lazy_pending,
                 )
-                if not found.has_incidents and outages:
-                    found = replace(found, has_incidents=True)
                 past_map = past_days(
                     plant,
                     past_dates,
@@ -594,15 +592,14 @@ def build_plant_export(
                 forward_chosen = current_forward_days(
                     plant.pk, forward_dates[0], forward_dates[-1], known_by=now
                 )
-                if replay and forward_records.losses is not None:
-                    load_counted_losses(
-                        plant.pk,
-                        (
-                            choice.version or choice.issue
-                            for choice in forward_chosen.values()
-                            if choice.issue is not None
-                        ),
-                    )
+                load_counted_losses(
+                    plant.pk,
+                    (
+                        choice.version or choice.issue
+                        for choice in forward_chosen.values()
+                        if choice.issue is not None
+                    ),
+                )
                 forward_plan_hours = plans.hours(forward_dates)
 
         for batch_start in range(0, len(past_dates), _ISSUE_BATCH):

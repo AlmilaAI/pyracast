@@ -218,12 +218,18 @@ def load_counted_losses(plant_id: int, sources: Iterable[MethodIssue | MethodIss
     revisions = pinned_revisions(plant_id, {key for _, ids in held for key in ids})
     for source, ids in held:
         steps = source.steps
+        # The per-day decoder reports bad steps. One unreadable day must not abort the batch.
         if not isinstance(steps, list) or not steps:
             continue
-        if not isinstance(steps[0], dict) or not isinstance(steps[-1], dict):
+        try:
+            start = stored_instant(steps[0]["start"])
+            end = stored_instant(steps[-1]["end"])
+        except LookupError, TypeError, ValueError, OverflowError:
+            continue
+        if start >= end:
             continue
         vars(source)["counted_losses"] = select_pinned_incidents_from_revisions(
-            revisions, ids, stored_instant(steps[0]["start"]), stored_instant(steps[-1]["end"])
+            revisions, ids, start, end
         )
 
 

@@ -564,6 +564,23 @@ def test_retrospective_outage_scoring_matches_across_solo_mixed_forecast_and_wor
     assert online["retrospective"] is not None
     assert online["retrospective"]["energy_mwh"] == pytest.approx(10.0)
 
+    download = read.client.get(
+        read.path("forecast/export"),
+        {"date": retro_day.isoformat(), "expected_stamp": online["figure_stamp"]},
+        headers={"Accept-Language": "en"},
+    )
+    assert download.status_code == 200
+    book = load_workbook(BytesIO(download.content), data_only=True)
+    try:
+        hourly = [
+            (start.hour, end.hour, energy)
+            for start, end, energy, *_ in book["Forecast"].values
+            if isinstance(start, (datetime, time)) and isinstance(end, (datetime, time))
+        ]
+        assert hourly == [(10, 11, 0), (11, 12, 10)]
+    finally:
+        book.close()
+
     solo_export = read.client.get(
         read.path("performance/export"),
         {"start_date": retro_day.isoformat(), "end_date": retro_day.isoformat()},

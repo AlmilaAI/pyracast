@@ -809,7 +809,6 @@ def test_fallback_never_masks_genuine_stored_data_damage(
         from pyracast.plants.method_outlook import (
             method_outlook,
             past_method_issue,
-            retrospective_value,
         )
         from pyracast.stored_data import DamagedStoredDataError
 
@@ -837,7 +836,7 @@ def test_fallback_never_masks_genuine_stored_data_damage(
             past_method_issue(issue, 15)
         assert past_damage.value.fault == fault
         with pytest.raises(DamagedStoredDataError) as retro_damage:
-            retrospective_value(issue, 15)
+            past_method_issue(issue, 15, include_frozen_scenario=False)
         assert retro_damage.value.fault == fault
         return
     assert response.status_code == 400
@@ -861,7 +860,6 @@ def test_interval_helpers_and_caller_validation_stay_outside_damage_decoding(
         issued_day,
         method_outlook,
         past_method_issue,
-        retrospective_value,
     )
     from pyracast.plants.plant_days import plant_days
 
@@ -889,7 +887,7 @@ def test_interval_helpers_and_caller_validation_stay_outside_damage_decoding(
     with pytest.raises(ValidationError):
         past_method_issue(issue, 30)
     with pytest.raises(ValidationError):
-        retrospective_value(issue, 30)
+        past_method_issue(issue, 30, include_frozen_scenario=False)
     with pytest.raises(ValidationError):
         issued_day(issue, None, 30)
     with pytest.raises(ValidationError):
@@ -959,7 +957,7 @@ def test_mismatched_stored_resolution_in_payload_or_frozen_scenario_is_damaged(
     expected_fault: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from pyracast.plants.method_outlook import retrospective_value
+    from pyracast.plants.method_outlook import past_method_issue
     from pyracast.stored_data import DamagedStoredDataError
 
     zone = series_reads.system.region.timezone
@@ -1009,8 +1007,6 @@ def test_mismatched_stored_resolution_in_payload_or_frozen_scenario_is_damaged(
             query,
         )
         if "scenario" in case:
-            from pyracast.plants.method_outlook import past_method_issue
-
             assert response.status_code == 200
             issue.refresh_from_db()
             with pytest.raises(DamagedStoredDataError) as damaged_scenario:
@@ -1033,10 +1029,10 @@ def test_mismatched_stored_resolution_in_payload_or_frozen_scenario_is_damaged(
         stored_again(retro, payloads={"60": bad_retro})
         retro.refresh_from_db()
         with pytest.raises(DamagedStoredDataError) as damage:
-            retrospective_value(retro, 60)
+            past_method_issue(retro, 60, include_frozen_scenario=False)
         assert damage.value.fault == "ValueError"
         with pytest.raises(DamagedStoredDataError) as fallback_damage:
-            retrospective_value(retro, 15)
+            past_method_issue(retro, 15, include_frozen_scenario=False)
         assert fallback_damage.value.fault == "ValueError"
 
 
@@ -1049,7 +1045,6 @@ def test_issue_without_valid_60_payload_is_damaged_at_both_15_and_60(
     from pyracast.plants.method_outlook import (
         method_outlook,
         past_method_issue,
-        retrospective_value,
     )
     from pyracast.stored_data import DamagedStoredDataError
 
@@ -1089,7 +1084,7 @@ def test_issue_without_valid_60_payload_is_damaged_at_both_15_and_60(
             )
         assert outlook_damage.value.fault == "KeyError"
         with pytest.raises(DamagedStoredDataError) as retro_damage:
-            retrospective_value(issue, asked)
+            past_method_issue(issue, asked, include_frozen_scenario=False)
         assert retro_damage.value.fault == "KeyError"
         caplog.clear()
         fig = comparison_figure(issue, context="performance", resolution_minutes=asked)

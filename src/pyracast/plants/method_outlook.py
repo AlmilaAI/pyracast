@@ -297,16 +297,6 @@ def _issue_result(
     )
 
 
-def retrospective_value(
-    issue: MethodIssue, resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
-) -> dict[str, Any]:
-    require_resolution(resolution_minutes)
-    source = issue_figure_source(issue, include_steps=False, include_outage_scenarios=False)
-    with decoding("method_issue", source.issue_id):
-        _, result = _decode_issue_result(source, resolution_minutes)
-        return result
-
-
 def _validated_result(raw: object, expected_minutes: int) -> dict[str, Any]:
     result = stored_result(raw)
     finite_numbers(result)
