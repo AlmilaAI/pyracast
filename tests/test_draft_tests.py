@@ -279,14 +279,13 @@ OWN_STEPS = {
 }
 
 
-CHECKOUT_RETRIES = {"checkout_first", "checkout_wait", "checkout_retry"}
 LEFT_OUT = {
     "static": {
         *("database", "migrate", "migration_check", "application_check"),
         *("wheel", "wheel_import", "summary"),
     },
-    "python_part": {*CHECKOUT_RETRIES, "evidence", "summary"},
-    "web_part": {*CHECKOUT_RETRIES, "build_and_test", "evidence", "summary"},
+    "python_part": {"evidence", "summary"},
+    "web_part": {"build_and_test", "evidence", "summary"},
     "browser_scenarios": {"summary"},
 }
 

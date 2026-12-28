@@ -32,6 +32,9 @@ jobs:
       run: ${{ steps.decision.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: &git-stall-limits
+          GIT_HTTP_LOW_SPEED_LIMIT: '1'
+          GIT_HTTP_LOW_SPEED_TIME: '20'
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -92,6 +95,7 @@ jobs:
         name: Check out the shipped source
         id: checkout
         timeout-minutes: 3
+        env: *git-stall-limits
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -297,11 +301,14 @@ jobs:
             echo "Attempt $attempt did not bring the whole archive." >&2
           done
           exit 1
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Install the verified Buildx plugin
         if: &not-taken steps.taken.outcome != 'success'
+        timeout-minutes: 2
+        run: bash .github/scripts/install_buildx.sh
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: *not-taken
         timeout-minutes: 3
         with: &pinned-builder
-          version: v0.39.0
           cache-binary: false
           driver-opts: image=moby/buildkit:v0.35.0@sha256:aa632b921ef07411d2cb77292cd34213d4f7b384001d6fceef1e1f25bf9752bb
       - run: mkdir -p "$RUNNER_TEMP/image"
@@ -450,6 +457,10 @@ jobs:
       - name: Abort a maintenance and restore the database of the production images
         if: matrix.check == 'smoke-restore'
         run: bash deploy/smoke.sh pyracast-backend:ci pyracast-web:ci pyracast-gateway:ci "$POSTGRES_IMAGE" "$RABBITMQ_IMAGE" restore
+      - name: Install the verified Buildx plugin
+        if: matrix.check == 'broker-rollback'
+        timeout-minutes: 2
+        run: bash .github/scripts/install_buildx.sh
       - name: Set up the pinned builder of the live release's broker
         if: matrix.check == 'broker-rollback'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -759,32 +770,14 @@ jobs:
         part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, &python-part-count 40]
     env: *test-database
     steps:
-      - &checkout-first
+      - &checkout-part
         name: Check out the source
-        id: checkout_first
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - &checkout-wait
-        name: Wait before retrying checkout
-        id: checkout_wait
-        if: ${{ !cancelled() && steps.checkout_first.outcome != 'success' }}
-        run: sleep 30
-      - &checkout-retry
-        name: Check out the source (retry)
-        id: checkout_retry
-        if: ${{ !cancelled() && steps.checkout_first.outcome != 'success' && steps.checkout_wait.outcome == 'success' }}
-        timeout-minutes: 2
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - &confirm-checkout
-        name: Confirm source checkout
         id: checkout
-        if: ${{ !cancelled() && (steps.checkout_first.outcome == 'success' || steps.checkout_retry.outcome == 'success') }}
-        run: ':'
+        timeout-minutes: 2
+        env: *git-stall-limits
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - *cached-uv
       - *sync-project
       - name: Fetch the released recovery helper the mixed-version control runs
@@ -853,9 +846,6 @@ jobs:
         shell: python
         env:
           MATRIX_PART: ${{ matrix.part }}
-          OUTCOME_checkout_first: ${{ steps.checkout_first.outcome }}
-          OUTCOME_checkout_wait: ${{ steps.checkout_wait.outcome }}
-          OUTCOME_checkout_retry: ${{ steps.checkout_retry.outcome }}
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_uv: ${{ steps.uv.outcome }}
           OUTCOME_sync: ${{ steps.sync.outcome }}
@@ -880,10 +870,7 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
-      - *checkout-first
-      - *checkout-wait
-      - *checkout-retry
-      - *confirm-checkout
+      - *checkout-part
       - *node-release
       - *cached-node
       - name: Install web dependencies
@@ -934,9 +921,6 @@ jobs:
         shell: python
         env:
           MATRIX_PART: ${{ matrix.part }}
-          OUTCOME_checkout_first: ${{ steps.checkout_first.outcome }}
-          OUTCOME_checkout_wait: ${{ steps.checkout_wait.outcome }}
-          OUTCOME_checkout_retry: ${{ steps.checkout_retry.outcome }}
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}
@@ -961,10 +945,7 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: '1'
     steps:
-      - *checkout-first
-      - *checkout-wait
-      - *checkout-retry
-      - *confirm-checkout
+      - *checkout-part
       - *node-release
       - *cached-node
       - name: Install web dependencies
@@ -1005,9 +986,6 @@ jobs:
         shell: python
         env:
           MATRIX_PART: ${{ matrix.part }}
-          OUTCOME_checkout_first: ${{ steps.checkout_first.outcome }}
-          OUTCOME_checkout_wait: ${{ steps.checkout_wait.outcome }}
-          OUTCOME_checkout_retry: ${{ steps.checkout_retry.outcome }}
           OUTCOME_checkout: ${{ steps.checkout.outcome }}
           OUTCOME_node_release: ${{ steps.node_release.outcome }}
           OUTCOME_node: ${{ steps.node.outcome }}
@@ -1311,9 +1289,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 6
     steps:
-      - *checkout-first
-      - *checkout-wait
-      - *checkout-retry
+      - *checkout-part
       - name: Require every CI job
         env:
           NEEDS: ${{ toJSON(needs) }}
