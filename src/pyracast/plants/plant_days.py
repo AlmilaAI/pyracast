@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, cast
@@ -11,18 +11,18 @@ from pyracast.db import read_snapshot
 from pyracast.errors import DomainError, ErrorCode
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import with_latest_capacity
-from pyracast.plants.day_overlays import Overlays, known_by_day
 from pyracast.plants.display_units import DisplayUnits, DisplayUnitsPayload, plant_display_units
 from pyracast.plants.forecast_selection import ForecastSelection, SelectionRule
 from pyracast.plants.forecasting import require_resolution, stored_figure
 from pyracast.plants.history import PendingCallsReader, day_outlook
-from pyracast.plants.incident_forecasts import UNKNOWN_IMPACT_FLAG, KnownOutages
+from pyracast.plants.incident_forecasts import UNKNOWN_IMPACT_FLAG
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES, plant_forecast_interval
 from pyracast.plants.issue_choice import Chosen, chosen_days
 from pyracast.plants.method_outlook import (
     DayOutagesReader,
     Issue,
     OtherFigureReader,
+    OutageReplay,
     display_changed,
     result_to_act_on,
 )
@@ -140,6 +140,7 @@ def plant_days(
     forecast_basis: Explanation | None = None,
     day_outages: DayOutagesReader | None = None,
     other_figure: OtherFigureReader | None = None,
+    replay: OutageReplay | None = None,
     pending_calls: PendingCallsReader | None = None,
     official_plan_read: OfficialPlanRead | None = None,
 ) -> PlantDays:
@@ -171,23 +172,17 @@ def plant_days(
                 if pending_calls is not None and plant.forecast_updates_dirty_since is not None
                 else ()
             )
-        has_incidents: list[bool] = []
-        selections = chosen_days(
-            plant,
-            first,
-            last,
-            now=now,
-            preloaded_production=native_by_day,
-            official_plan_read=official_plan_read,
-            extra_pending_calls=lazy_pending,
-            has_incidents_out=has_incidents,
-            include_retrospective=True,
-        )
-        overlays: dict[date, Overlays] = {}
-        all_known = KnownOutages()
-        if has_incidents and has_incidents[0]:
-            with stored_data("plant", plant.pk, today, "days"):
-                overlays, all_known = known_by_day(plant, selections, now, native_by_day)
+            selections = chosen_days(
+                plant,
+                first,
+                last,
+                now=now,
+                preloaded_production=native_by_day,
+                official_plan_read=official_plan_read,
+                extra_pending_calls=lazy_pending,
+                replay=replay,
+                include_retrospective=True,
+            )
         units = plant_display_units(plant, today=today)
         return PlantDays(
             tenant_id=tenant_id,
@@ -211,34 +206,12 @@ def plant_days(
                     day_outages=day_outages,
                     resolution_minutes=requested,
                     units=units,
-                    overlays=overlays.get(day, ()),
-                    known=_day_known(day, today, now, region.timezone, overlays, all_known),
+                    replay=replay,
                 )
                 for day, chosen in selections.items()
             ),
             production=production,
         )
-
-
-def _day_known(
-    day: date,
-    today: date,
-    now: datetime,
-    zone: str,
-    overlays: dict[date, Overlays],
-    all_known: KnownOutages,
-) -> KnownOutages:
-    if day < today:
-        return KnownOutages(overlays.get(day, ()))
-    start, end = local_day_bounds(day, zone)
-    window_start = min(now, start) if now < start else start
-    stops = tuple(row for row in all_known.stops if row.overlaps(window_start, end))
-    losses = (
-        None
-        if all_known.losses is None
-        else tuple(row for row in all_known.losses if row.overlaps(window_start, end))
-    )
-    return KnownOutages(stops, losses)
 
 
 def _forecast_day(
@@ -254,8 +227,7 @@ def _forecast_day(
     other_figure: OtherFigureReader | None = None,
     resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES,
     units: DisplayUnits | None = None,
-    overlays: Overlays | None = None,
-    known: KnownOutages | None = None,
+    replay: OutageReplay | None = None,
 ) -> ForecastDay:
     try:
         with stored_data("plant", plant.pk, day, "days"):
@@ -265,7 +237,7 @@ def _forecast_day(
                 now,
                 resolution_minutes=resolution_minutes,
                 chosen=chosen,
-                overlays=overlays,
+                replay=replay,
             )
     except DomainError as refusal:
         if refusal.code != ErrorCode.CALCULATION_OUT_OF_RANGE:
@@ -273,8 +245,7 @@ def _forecast_day(
         return _refused_day(plant, day)
     updated_at: datetime | None = None
     if (
-        day >= today
-        and chosen.issue is not None
+        chosen.issue is not None
         and chosen.version is not None
         and display_changed(
             plant,
@@ -287,23 +258,28 @@ def _forecast_day(
     ):
         updated_at = chosen.version.committed_at
     other: dict[str, Any] | None = None
-    if other_figure is not None and chosen.issue is not None and outlook["result"] is not None:
+    flags: Sequence[str] = ()
+    if chosen.issue is not None and outlook["result"] is not None:
         acted = result_to_act_on(
             cast(dict[str, Any], outlook["result"]),
             cast(dict[str, Any] | None, outlook["outage_scenario"]),
         )
-        other = other_figure(chosen.issue, chosen.version, acted, known or KnownOutages(), now)
+        flags = acted.get("quality_flags", ())
+        if other_figure is not None:
+            other = other_figure(chosen.issue, chosen.version, acted, chosen.known, now)
     return _projected(
         day,
         outlook,
-        assumed_state(chosen) if assumed_state else None,
+        assumed_state(chosen)
+        if assumed_state and not {"outage_update_pending", "outage_adjusted"}.intersection(flags)
+        else None,
         forecast_basis(chosen) if forecast_basis else None,
         other=other,
         counted=tuple(
             day_outages(
                 chosen.issue,
                 chosen.version,
-                known or KnownOutages(),
+                chosen.known,
                 *local_day_bounds(day, plant.region.timezone),
                 scenario=cast(Mapping[str, Any] | None, outlook["outage_scenario"]),
             )

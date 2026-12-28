@@ -246,7 +246,7 @@ def test_the_file_counts_each_hour_left_out_under_one_cause(
         available_dc_mw=None,
     )
     observed = ProductionObservation.objects.filter(plant=read.plant)
-    # The first limited hour lies in the stop and counts there.
+    # Curtailment excludes all three readings, including one inside the stop.
     limited = list(observed.filter(starts_at__gte=stop + 2 * HOUR, starts_at__lt=stop + 5 * HOUR))
     observed.filter(pk__in=[row.pk for row in limited]).delete()
     for row in limited:
@@ -263,25 +263,23 @@ def test_the_file_counts_each_hour_left_out_under_one_cause(
     missing = len(unplanned["hours"]) + 1 + without_values
     left_out = answer["daylight_intervals"] - answer["compared_intervals"]
     assert without_values > 0
-    assert left_out == 3 + 2 + missing
-    assert stopped["compared_intervals"] == len(stopped["hours"]) - 5
+    assert left_out == 3 + missing
+    assert stopped["compared_intervals"] == len(stopped["hours"]) - 3
     assert gap["compared_intervals"] == len(gap["hours"]) - 1
 
     said, days = _file(read, query, language)
     if language == "tr":
         assert said["Say\u0131lmayan"] == (
-            f"{left_out} saat (kesinti 3, k\u0131s\u0131tlama 2, veri eksik {missing})"
+            f"{left_out} saat (k\u0131s\u0131tlama 3, veri eksik {missing})"
         )
         assert said["Haz\u0131rland\u0131ğ\u0131 gün"] == datetime(2026, 11, 9)
         production = "Karş\u0131laşt\u0131r\u0131lan saatlerde üretim (MWh)"
     else:
-        assert said["Not counted"] == (
-            f"{left_out} hours (outage 3, curtailment 2, missing data {missing})"
-        )
+        assert said["Not counted"] == (f"{left_out} hours (curtailment 3, missing data {missing})")
         assert said["Prepared on"] == datetime(2026, 11, 9)
         production = "Production in compared hours (MWh)"
-    assert said[production] == 10 * (3 + 7 + 8)
-    assert [day[production] for day in days[1:]] == [30, 70, 80, None]
+    assert said[production] == 10 * (5 + 7 + 8)
+    assert [day[production] for day in days[1:]] == [50, 70, 80, None]
 
 
 def test_the_file_of_a_plant_without_a_plan_names_only_the_causes_that_occur(

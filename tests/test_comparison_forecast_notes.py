@@ -54,7 +54,7 @@ def _update(
         version_number=number,
         call_fingerprint=f"{number:064x}",
         day_fingerprint=f"{number + 16:064x}",
-        incident_revision_ids=[],
+        incident_revision_ids=inputs["incident_revision_ids"] if inputs else [],
         reason="outage_record",
         calculated_at=committed_at,
         committed_at=committed_at,
@@ -71,10 +71,11 @@ def _update(
     [
         (30, {"kind": "other", "forecast_time": "08:40"}),
         (28, {"kind": "other", "forecast_time": "11:05"}),
-        (25, {"kind": "compared", "forecast_time": None}),
-        (24, None),
+        (25, {"kind": "other", "forecast_time": "14:12"}),
+        (24, {"kind": "compared", "forecast_time": None}),
+        (23, None),
     ],
-    ids=["morning", "first update", "last update", "own plan"],
+    ids=["morning", "first update", "last before filing", "after filing", "own plan"],
 )
 def test_a_plan_copied_before_an_update_is_still_recognised_and_both_clocks_are_named(
     series_reads: SeriesReads, filed: int, match: dict[str, str | None] | None
@@ -91,8 +92,8 @@ def test_a_plan_copied_before_an_update_is_still_recognised_and_both_clocks_are_
 
     [day] = read.compare(-1, -1)
     assert datetime.fromisoformat(day["forecast_slot_at"]) == morning
-    assert datetime.fromisoformat(day["forecast_updated_at"]) == _clock(-2, 14, 12)
-    assert day["forecast_error_average_mwh"] == pytest.approx(1)
+    assert datetime.fromisoformat(day["forecast_updated_at"]) == _clock(-2, 15, 31)
+    assert day["forecast_error_average_mwh"] == pytest.approx(0)
     assert day["plan_matches_forecast"] == match
 
 
@@ -262,7 +263,7 @@ def _stopped_at_noon(read: SeriesReads) -> None:
     _outage(read, _clock(-1, 12, 0), _clock(-1, 13, 0), kind="grid", effect="plant_stopped")
 
 
-def test_the_file_names_no_source_of_an_hour_that_is_not_counted(series_reads: SeriesReads) -> None:
+def test_the_file_names_the_provisional_source_of_a_scored_stop(series_reads: SeriesReads) -> None:
     read = series_reads
     configuration = read.plant.current_configuration
     assert configuration is not None
@@ -282,7 +283,7 @@ def test_the_file_names_no_source_of_an_hour_that_is_not_counted(series_reads: S
         said = {row[0]: row[1] for row in book.worksheets[2].values}
     finally:
         book.close()
-    assert said["Production"] == "Settlement (UEVM)"
+    assert said["Production"] == "Settlement (UEVM); Provisional meter values"
 
 
 @pytest.mark.parametrize("language", ["en", "tr"])
@@ -297,7 +298,7 @@ def test_the_file_says_what_it_counts(series_reads: SeriesReads, language: str) 
     day = {"start_date": local_day(-1).isoformat(), "end_date": local_day(-1).isoformat()}
     answer = read.read("performance", **day)
     counted, daylight = answer["compared_intervals"], answer["daylight_intervals"]
-    assert counted == daylight - 1 == len(answer["days"][0]["hours"]) - 1
+    assert counted == daylight == len(answer["days"][0]["hours"]) == 11
 
     response = read.client.get(
         read.path("performance/export"), day, headers={"Accept-Language": language}
@@ -312,22 +313,22 @@ def test_the_file_says_what_it_counts(series_reads: SeriesReads, language: str) 
     header, only_day = day_rows[0], day_rows[1]
     if language == "tr":
         expected = {
-            "Kapsam": f"1 gün \u00b7 {counted}/{daylight} saat",
-            "\u0130lk KGÜP saatlik hata, ortalama (MWh)": 3,
+            "Kapsam": f"1 gün \u00b7 {counted} saat",
+            "\u0130lk KGÜP saatlik hata, ortalama (MWh)": (10 * 3 + 27) / 11,
             "Hata": "Her saatte üretimden fark\u0131n mutlak değeri",
             "Üretim": "Dosyadan yüklenen veya elle girilen",
             "KGÜP": "Gün için girilen ilk sürüm",
-            "Say\u0131lmayan": "1 saat (kesinti 1)",
+            "Say\u0131lmayan": None,
         }
         updated = "Güncellendi"
     else:
         expected = {
-            "Coverage": f"1 day \u00b7 {counted} of {daylight} hours",
-            "First KGÜP hourly error, average (MWh)": 3,
+            "Coverage": f"1 day \u00b7 {counted} hours",
+            "First KGÜP hourly error, average (MWh)": (10 * 3 + 27) / 11,
             "Error": "Absolute difference from production in every hour",
             "Production": "Uploaded or typed in",
             "KGÜP": "The first version filed for the day",
-            "Not counted": "1 hour (outage 1)",
+            "Not counted": None,
         }
         updated = "Updated"
     assert {key: said.get(key) for key in expected} == expected

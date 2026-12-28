@@ -243,7 +243,12 @@ def test_no_question_leaves_that_was_answered_after_composing(
     assert question not in _body(message)
     assert question not in unescape(str(message.alternatives[0][0])).replace("\xa0", " ")
     totals = [line for line in composed["body"].splitlines() if "MWh" in line]
-    assert [line for line in _body(message).splitlines() if "MWh" in line] == totals
+    if kind in (_stated_end_missed, _stated_end_moved):
+        assert "100.00 MWh" in composed["body"]
+        assert "100.00 MWh" not in _body(message)
+        assert "Data is missing for part of the day" in _body(message)
+    else:
+        assert [line for line in _body(message).splitlines() if "MWh" in line] == totals
 
 
 @pytest.mark.parametrize("kind", ["ended", "deleted", "changed"])
@@ -272,8 +277,12 @@ def test_a_record_just_ended_deleted_or_changed_is_not_asked_about(
     body = _body(message)
     assert question not in body
     assert "Still" not in body
-    # Without the stop tomorrow produces again; a partial loss is counted by the next issue.
-    assert "100.00 MWh" in body
+    if stops_plant and kind != "changed":
+        assert "100.00 MWh" in body
+    else:
+        assert "100.00 MWh" not in body
+        assert "Data is missing for part of the day" in body
+        assert message.attachments
 
 
 def test_the_zero_price_question_answered_after_composing_is_not_sent(morning: Morning) -> None:

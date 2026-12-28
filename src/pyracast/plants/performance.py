@@ -34,7 +34,8 @@ from pyracast.plants.forecast_selection import (
     update_time,
     update_times,
 )
-from pyracast.plants.history import PendingCallsReader
+from pyracast.plants.history import FailedReplacements, PendingCallsReader, pending_for
+from pyracast.plants.incident_forecasts import load_counted_losses
 from pyracast.plants.intervals import (
     DEFAULT_FORECAST_INTERVAL_MINUTES,
     overlaps_any,
@@ -48,12 +49,12 @@ from pyracast.plants.issue_choice import (
     scored_day_actuals,
 )
 from pyracast.plants.issued_forecasts import (
+    call_updates,
     comparison_issues_by_id,
-    counted_outage_ids,
     issue_options,
     record_start,
 )
-from pyracast.plants.method_outlook import display_changed
+from pyracast.plants.method_outlook import OutageReplay, display_changed
 from pyracast.plants.models import MethodIssue, MethodIssueVersion, Plant, PlantConfiguration
 from pyracast.plants.plan_comparison import (
     SHARE_QUANTUM,
@@ -67,7 +68,11 @@ from pyracast.plants.plan_comparison import (
     shown_difference,
     shows_a_copy,
 )
-from pyracast.plants.plan_source import PLAN_GATE_DEADLINE, OfficialPlanRead
+from pyracast.plants.plan_source import (
+    PLAN_GATE_DEADLINE,
+    OfficialPlanRead,
+    plan_submission_deadline,
+)
 from pyracast.plants.production import (
     NativeProductionDay,
     NativeSlot,
@@ -86,7 +91,7 @@ DEFAULT_WINDOW_DAYS = 7
 type ReducedStatesReader = Callable[
     [int, Mapping[int, int | None]], Mapping[int, Mapping[str, object]]
 ]
-type LeftOutCause = Literal["outage", "curtailed", "missing"]
+type LeftOutCause = Literal["curtailed", "missing"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +104,7 @@ class _Actual:
 
     @property
     def comparable(self) -> bool:
-        return self.energy_mwh is not None and not (self.outage or self.curtailed)
+        return self.energy_mwh is not None and not self.curtailed
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,11 +122,10 @@ class ComparedInterval:
     curtailed: bool
     scored: bool
     settled_production: bool = False
+    dispatch: bool = False
 
     @property
     def left_out_cause(self) -> LeftOutCause:
-        if self.outage:
-            return "outage"
         return "curtailed" if self.curtailed else "missing"
 
 
@@ -147,7 +151,7 @@ class ComparedDay:
     lower_error: ComparisonSide | None
     plan_matches_forecast: PlanForecastMatch | None
     hours: tuple[ComparedInterval, ...]
-    forecast_outage_revision_ids: tuple[int, ...] | None = None
+    forecast_update_state: Literal["updating", "failed"] | None = None
 
     @property
     def plan_is_compared_forecast(self) -> bool:
@@ -282,6 +286,11 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
             {
                 "date": day.date,
                 "reason": day.reason,
+                **(
+                    {"forecast_update_state": day.forecast_update_state}
+                    if day.forecast_update_state
+                    else {}
+                ),
                 "forecast_slot_at": day.forecast_slot_at,
                 "forecast_updated_at": day.forecast_updated_at,
                 "forecast_calculated_afterwards": day.forecast_calculated_afterwards,
@@ -352,7 +361,9 @@ def plant_production_comparison(
     plant_id: int,
     *,
     official_plan_read: OfficialPlanRead | None = None,
+    replay: OutageReplay | None = None,
     pending_calls: PendingCallsReader | None = None,
+    failed_replacements: FailedReplacements | None = None,
     reduced_states: ReducedStatesReader | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
@@ -373,6 +384,8 @@ def plant_production_comparison(
             configuration=plant.current_configuration,
             official_plan_read=official_plan_read,
             pending_calls=pending_calls,
+            failed_replacements=failed_replacements,
+            replay=replay,
             reduced_states=reduced_states,
             start_date=start_date,
             end_date=end_date,
@@ -388,12 +401,13 @@ def production_comparison(
     *,
     configuration: PlantConfiguration | None = None,
     official_plan_read: OfficialPlanRead | None = None,
+    replay: OutageReplay | None = None,
     pending_calls: PendingCallsReader | None = None,
+    failed_replacements: FailedReplacements | None = None,
     reduced_states: ReducedStatesReader | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
     forecast_time: time | None = None,
-    include_forecast_outage_pins: bool = False,
     tenant_id: int | None = None,
     workspace_name: str = "",
     region_id: int | None = None,
@@ -422,11 +436,7 @@ def production_comparison(
     plans = PlanDays(plant, now, official_plan_read)
 
     with stored_data("plant", plant.pk, first, "comparison"):
-        lazy_pending = (
-            (lambda: pending_calls(plant, now, target_dates=all_dates))
-            if pending_calls is not None and plant.forecast_updates_dirty_since is not None
-            else ()
-        )
+        lazy_pending = pending_for(plant, now, all_dates, pending_calls)
         found = issue_options(
             plant.pk,
             all_dates,
@@ -445,30 +455,54 @@ def production_comparison(
             found,
             plans,
             production=production_by_day,
+            replay=replay,
             with_plan_hours=not _is_late(forecast_time),
         )
     if forecast_time is not None:
         past = {day: _judged_at(row, forecast_time, zone) for day, row in past.items()}
 
     picks = {day: picked for day, row in past.items() if (picked := row.picked) is not None}
+    cached = {
+        day: past[day].figures[picked.forecast_id]
+        for day, picked in picks.items()
+        if picked.forecast_id in past[day].figures
+        and past[day].figures[picked.forecast_id].resolution_minutes
+        == (60 if past[day].plan_day else interval)
+    }
     issues = comparison_issues_by_id(
         plant.pk,
-        {picked.forecast_id for picked in picks.values()},
-        with_overlay_fields=any(row.overlays for row in past.values()),
+        {
+            picked.forecast_id
+            for day, picked in picks.items()
+            if picked.forecast_id not in past[day].sources
+        },
+        with_overlay_fields=any(
+            past[day].overlays or past[day].known.losses is not None
+            for day in picks
+            if day not in cached
+        ),
     )
-    pinned_outage_ids: dict[date, tuple[int, ...]] = {}
-    if include_forecast_outage_pins and picks:
-        for target_day, ids in counted_outage_ids(
-            [issues[picked.forecast_id] for picked in picks.values() if picked.version_id is None]
-        ).items():
-            pinned_outage_ids[target_day] = tuple(int(pk) for pk in ids)
-        for day, picked in picks.items():
-            if picked.version_id is not None:
-                pinned_outage_ids[day] = tuple(
-                    int(pk) for pk in found.versions[picked.version_id].incident_revision_ids
-                )
+    if replay and issues:
+        load_counted_losses(
+            plant.pk,
+            (
+                found.versions[picked.version_id]
+                if picked.version_id is not None
+                else issues[picked.forecast_id]
+                for day, picked in picks.items()
+                if picked.forecast_id in issues and past[day].known.losses is not None
+            ),
+        )
+    issues.update(
+        {
+            picked.forecast_id: past[day].sources[picked.forecast_id]
+            for day, picked in picks.items()
+            if picked.forecast_id in past[day].sources
+        }
+    )
     figures: dict[date, Figure] = {
-        day: comparison_figure(
+        day: cached.get(day)
+        or comparison_figure(
             issues[picked.forecast_id],
             context="performance",
             resolution_minutes=DEFAULT_FORECAST_INTERVAL_MINUTES
@@ -480,25 +514,50 @@ def production_comparison(
             plant=plant,
             now=now,
             overlays=past[day].overlays,
+            losses=past[day].known.losses,
+            replay=replay,
         )
         for day, picked in picks.items()
     }
+
+    estimates = {
+        f.forecast_id
+        for f in figures.values()
+        if f.calculated_afterwards and f.updating and f.forecast_id is not None
+    }
+    failed = (
+        failed_replacements(plant, now, estimates) if estimates and failed_replacements else set()
+    )
+
+    live = [
+        issues[f.forecast_id]
+        for f in figures.values()
+        if f.updating and not f.calculated_afterwards and f.forecast_id is not None
+    ]
+    if live:
+        updates = call_updates(plant, live, lazy_pending())
+        failed.update(pk for pk, update in updates.items() if update.failed)
 
     def compared(day: date, resolution_minutes: int) -> ComparedDay:
         return _build_compared_day(
             plant.pk,
             past[day],
             figures.get(day),
+            failed=failed,
             resolution_minutes=resolution_minutes,
             plan_day_forecasts=(
-                *found.before_deadline.get(day, ()),
+                *(
+                    option
+                    for option in found.before_deadline.get(day, ())
+                    if option.committed_at is not None
+                    and option.committed_at < plan_submission_deadline(day)
+                ),
                 *found.replaced.get(day, ()),
             ),
             forecast_time=forecast_time,
             waiting=day in waiting,
             zone=zone,
             units=units,
-            forecast_outage_revision_ids=pinned_outage_ids.get(day),
         )
 
     native_days = {day: compared(day, row.resolution_minutes) for day, row in past.items()}
@@ -679,7 +738,11 @@ def _with_forecast_notes(
     states = (
         reduced_states(
             plant.pk,
-            {issue_id: figure.forecast_version_id for issue_id, figure in judged.values()},
+            {
+                issue_id: figure.forecast_version_id
+                for issue_id, figure in judged.values()
+                if not figure.adjusted and not figure.updating
+            },
         )
         if reduced_states is not None
         else {}
@@ -773,13 +836,13 @@ def _build_compared_day(
     day: PastDay,
     figure: Figure | None,
     *,
+    failed: set[int],
     resolution_minutes: int,
     plan_day_forecasts: tuple[ForecastOption, ...],
     forecast_time: time | None,
     waiting: bool,
     zone: ZoneInfo,
     units: DisplayUnits,
-    forecast_outage_revision_ids: tuple[int, ...] | None = None,
 ) -> ComparedDay:
     production = day.production
     forecast_map = parse_figure_intervals(
@@ -799,7 +862,7 @@ def _build_compared_day(
     day_start, day_end = local_day_bounds(production.date, zone.key)
     step = timedelta(minutes=resolution_minutes)
     daylight_keys: list[IntervalKey] = []
-    curtailed_spans = curtailed_hours(norm_slots, day_start, day.limits)
+    curtailed_spans = curtailed_hours(norm_slots, day_start)
     actual_map: dict[IntervalKey, _Actual] = {}
     cursor = day_start.astimezone(UTC)
     end_utc = day_end.astimezone(UTC)
@@ -813,7 +876,7 @@ def _build_compared_day(
                 actual,
                 provisional,
                 settled,
-                outage=any(stop.overlaps(cursor, next_step) for stop in day.overlays),
+                outage=any(stop.overlaps(cursor, next_step) for stop in day.marks),
                 curtailed=overlaps_any(curtailed_spans, cursor, next_step),
             )
         cursor = next_step
@@ -834,10 +897,9 @@ def _build_compared_day(
     scored_keys = set(
         scored_day_actuals(
             production,
-            [(stop.starts_at, stop.ends_at) for stop in day.overlays],
+            day.updating if forecast_time is None else (),
             zone_name=zone.key,
             resolution_minutes=resolution_minutes,
-            limits=day.limits,
             compatible_plan_intervals=plan_map.keys() if plan_state == "paired" else None,
         )
     )
@@ -860,6 +922,8 @@ def _build_compared_day(
 
     has_any_value = any(
         actual_map[k].energy_mwh is not None
+        or actual_map[k].outage
+        or actual_map[k].curtailed
         or forecast_map.get(k) is not None
         or (plan_state in {"paired", "missing"} and k in plan_map)
         for k in daylight_keys
@@ -897,6 +961,7 @@ def _build_compared_day(
                     ),
                     provisional_production=measured.provisional,
                     outage=measured.outage,
+                    dispatch=any(record.overlaps(*key) for record in day.known.orders),
                     curtailed=measured.curtailed,
                     scored=scored,
                     settled_production=measured.settled,
@@ -935,6 +1000,12 @@ def _build_compared_day(
         reason = _uncompared_reason(
             day, actual_map, forecast_time=forecast_time, waiting=waiting, zone=zone
         )
+        if figure and figure.updating and reason == DayReason.INVALID_FORECAST_DATA:
+            reason = (
+                DayReason.FORECAST_UPDATE_FAILED
+                if figure.forecast_id in failed
+                else DayReason.FORECAST_UPDATING
+            )
         if (
             reason == DayReason.INVALID_FORECAST_DATA
             and day.picked is None
@@ -953,6 +1024,9 @@ def _build_compared_day(
         reason=reason,
         forecast_slot_at=figure.forecast_slot_at if figure is not None else None,
         forecast_updated_at=None,
+        forecast_update_state=("failed" if figure.forecast_id in failed else "updating")
+        if figure and figure.updating
+        else None,
         forecast_calculated_afterwards=figure is not None and figure.calculated_afterwards,
         assumed_state=None,
         provisional_production=production.provisional_production,
@@ -969,7 +1043,6 @@ def _build_compared_day(
         lower_error=day_lower,
         plan_matches_forecast=plan_match,
         hours=tuple(hours),
-        forecast_outage_revision_ids=forecast_outage_revision_ids,
     )
 
 
@@ -999,12 +1072,6 @@ def _uncompared_reason(
     if not measured:
         return DayReason.PRODUCTION_NOT_IN_YET if waiting else DayReason.INCOMPLETE_OR_INVALID_DAY
     if not any(actual.comparable for actual in measured.values()):
-        if any(
-            stop.effect_unknown and stop.overlaps(*key) for stop in day.overlays for key in measured
-        ):
-            return DayReason.OUTAGE_IMPACT_UNKNOWN
-        if all(actual.outage for actual in measured.values()):
-            return DayReason.FULL_OUTAGE
         return DayReason.CURTAILED
     if forecast_time is not None:
         if day.picked is not None:

@@ -245,7 +245,7 @@ test("past day with a full stop totals the compared hours with it and keeps the 
     ]);
 });
 
-test("chosen time, best and as-issued views keep the forecast table and total without requesting performance", async ({
+test("chosen time and best views keep the forecast table and total without requesting performance", async ({
     page,
 }) => {
     await page.clock.setFixedTime(clockNow);
@@ -269,7 +269,6 @@ test("chosen time, best and as-issued views keep the forecast table and total wi
     ];
     await routeHourlyForecast(page, (query) => {
         const chosenId = Number(query.get("forecast_id")) || 1;
-        const asIssued = query.get("as_issued") === "true";
         const base = publishedForecast(60);
         return {
             ...base,
@@ -286,8 +285,6 @@ test("chosen time, best and as-issued views keep the forecast table and total wi
             forecast_update: {
                 state: "updated" as const,
                 updated_at: "2026-11-10T10:00:00Z",
-                as_issued_available: true,
-                showing_as_issued: asIssued,
                 late: false,
             },
         };
@@ -317,7 +314,7 @@ test("chosen time, best and as-issued views keep the forecast table and total wi
     ]);
     expect(performanceRequests).toHaveLength(0);
 
-    // 3. Automatic -> then toggle "as issued"
+    // 3. Automatic
     await page.goto(`${forecastPath}?date=${methodDate}`);
     await expect(page.locator(".day-total")).toContainText("131,00");
     await expect(page.getByRole("table").locator("thead th")).toHaveText([
@@ -325,14 +322,6 @@ test("chosen time, best and as-issued views keep the forecast table and total wi
         "Gerçekleşen",
         "Pyracast",
         "Fark",
-    ]);
-    expect(performanceRequests).toHaveLength(1);
-
-    await page.locator("button.text-button").click();
-    await expect(page.locator(".day-total")).toContainText("12,00");
-    await expect(page.getByRole("table").locator("thead th")).toHaveText([
-        "Saat",
-        "Tahmin (MWh)",
     ]);
     expect(performanceRequests).toHaveLength(1);
 });

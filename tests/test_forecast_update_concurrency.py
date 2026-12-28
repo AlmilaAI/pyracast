@@ -680,11 +680,11 @@ def test_forward_lane_serializes_concurrent_worker_claims_across_connections(
 
     rp1 = _seed_plant(monkeypatch, settings, label="fwd_serial_1", seed_weather=True)
     rp1.morning(LIVE_SLOT)
-    rp1.outage(day0_start, None, recorded_at=t1, effect="reduced_capacity", panels_mw=60.0)
+    loss1 = rp1.outage(day0_start, None, recorded_at=t1, effect="reduced_capacity", panels_mw=60.0)
 
     rp2 = _seed_plant(monkeypatch, settings, label="fwd_serial_2", seed_weather=False)
     rp2.morning(LIVE_SLOT)
-    rp2.outage(day0_start, None, recorded_at=t1, effect="reduced_capacity", panels_mw=60.0)
+    loss2 = rp2.outage(day0_start, None, recorded_at=t1, effect="reduced_capacity", panels_mw=40.0)
 
     rp1.at(sweep_at)
     reconcile_forecast_updates(sweep_at)
@@ -753,7 +753,12 @@ def test_forward_lane_serializes_concurrent_worker_claims_across_connections(
     rp2.at(sweep_at + timedelta(seconds=20))
     deliver_forecast_update(st2.pk, bypass_admission=False)
     assert not ForecastUpdateState.objects.filter(pk=st2.pk).exists()
-    assert MethodIssueVersion.objects.filter(plant=rp2.plant).exists()
+    for owner, loss in ((rp1, loss1), (rp2, loss2)):
+        revision = IncidentRevision.objects.get(incident=loss)
+        pins = MethodIssueVersion.objects.filter(plant=owner.plant).values_list(
+            "incident_revision_ids", flat=True
+        )
+        assert {key for keys in pins for key in keys} == {revision.pk}
 
 
 def test_expired_running_lease_at_max_attempts_settles_failed_on_reclaim_and_claim(

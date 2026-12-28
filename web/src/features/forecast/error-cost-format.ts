@@ -33,24 +33,6 @@ export function wholeTl(value: string): number {
     return kurusToWholeTl(parseKurus(value));
 }
 
-/** Round the exact difference (forecast - plan) once to whole TL. */
-export function wholeTlDiff(
-    plan: string,
-    forecast: string,
-    exactDifference?: string | null,
-): number {
-    if (exactDifference != null) return wholeTl(exactDifference);
-    return kurusToWholeTl(parseKurus(forecast) - parseKurus(plan));
-}
-
-export function sumWholeTl(values: (string | null | undefined)[]): number {
-    let total = 0n;
-    for (const value of values) {
-        if (value != null) total += parseKurus(value);
-    }
-    return kurusToWholeTl(total);
-}
-
 export function formatWholeTl(amount: number, locale: string): string {
     const formatted = new Intl.NumberFormat(
         locale === "tr" ? "tr-TR" : "en-US",

@@ -83,8 +83,6 @@ const update = (
     forecast_update: {
         state,
         updated_at,
-        as_issued_available: false,
-        showing_as_issued: false,
         late,
     },
 });
@@ -646,8 +644,6 @@ test("all-plants tomorrow Excel stays disabled while a plant updates and marks a
                 forecast_update: {
                     state: "updating",
                     updated_at: null,
-                    as_issued_available: false,
-                    showing_as_issued: false,
                     late: false,
                 },
             }),
@@ -672,8 +668,6 @@ test("all-plants tomorrow Excel stays disabled while a plant updates and marks a
             forecast_update: {
                 state: "updating",
                 updated_at: null,
-                as_issued_available: false,
-                showing_as_issued: false,
                 late: true,
             },
         }),
@@ -703,8 +697,6 @@ test("all-plants tomorrow Excel stays disabled while a plant updates and marks a
             forecast_update: {
                 state: "updating",
                 updated_at: null,
-                as_issued_available: false,
-                showing_as_issued: false,
                 late: false,
             },
         }),

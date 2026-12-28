@@ -195,7 +195,7 @@ def test_a_calculation_defect_is_not_left_out_as_an_unavailable_day(
     def defect(*args: object, **kwargs: object) -> None:
         raise KeyError("energy_mwh")
 
-    monkeypatch.setattr("pyracast.plants.method_outlook.incident_scenario", defect)
+    monkeypatch.setattr("pyracast.notifications.report_data.current_outage_figure", defect)
     with pytest.raises(KeyError, match="energy_mwh"):
         compose(delivery, SLOT)
 
@@ -327,6 +327,8 @@ def test_mail_composition_falls_back_from_15_to_60_and_freezes_interval(
     days = published_days(delivery, plant.pk, SLOT)
     ctx_15 = report_context(delivery, days, plant=plant, known_at=SLOT, resolution_minutes=15)
     assert ctx_15 == prepared_15.context
+    without_plant = report_context(delivery, days, plant=None, known_at=SLOT, resolution_minutes=15)
+    assert without_plant["days"] == ctx_15["days"]
 
     report = present_report(prepared_15.context, prepared_at=SLOT, stale=False)
     assert report.resolution_minutes == 15

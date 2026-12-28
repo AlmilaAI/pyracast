@@ -760,7 +760,8 @@ type MeasuredDays = dict[str, set[object]]
 def _by_day(dates: Iterable[str], hours: Iterable[tuple[str, object]]) -> MeasuredDays:
     days: MeasuredDays = {day: set() for day in dates}
     for day, measured in hours:
-        days.setdefault(day, set()).add(measured)
+        if measured is not None:
+            days.setdefault(day, set()).add(measured)
     return days
 
 
@@ -806,9 +807,9 @@ def _measured_in_error_cost_workbook(workbook: Any) -> MeasuredDays:
     days = _by_day(
         day_dates,
         (
-            (row[0].date().isoformat(), row[5])
+            (row[0].date().isoformat(), row[6])
             for row in hourly[1:]
-            if row and row[0] is not None and row[5] is not None
+            if row and row[0] is not None and row[6] is not None
         ),
     )
     period = {local_day(METERED_DAY).isoformat(), local_day(METERED_DAY + 1).isoformat()}

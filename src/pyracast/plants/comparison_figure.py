@@ -18,10 +18,11 @@ from pyracast.plants.incident_forecasts import IncidentEvidence
 from pyracast.plants.intervals import DEFAULT_FORECAST_INTERVAL_MINUTES
 from pyracast.plants.method_outlook import (
     Issue,
+    OutageReplay,
     overlay_method_figure,
     past_method_issue,
     provisional_record_days,
-    retrospective_value,
+    result_to_act_on,
 )
 from pyracast.plants.models import MethodIssue, MethodIssueOrigin, MethodIssueVersion, Plant
 from pyracast.stored_data import CALCULATION_FAULTS, log_fault
@@ -41,10 +42,11 @@ class Figure:
     resolution_minutes: int | None = None
     forecast_version_id: int | None = None
     committed_at: datetime | None = None
-    has_outage_overlay: bool = False
     has_unknown_outage: bool = False
     provisional_record_days: int | None = None
     calculated_afterwards: bool = False
+    updating: bool = False
+    adjusted: bool = False
 
 
 def comparison_figure(
@@ -56,6 +58,8 @@ def comparison_figure(
     plant: Plant | None = None,
     now: datetime | None = None,
     overlays: tuple[IncidentEvidence, ...] = (),
+    losses: tuple[IncidentEvidence, ...] | None = None,
+    replay: OutageReplay | None = None,
 ) -> Figure:
     require_resolution(resolution_minutes)
     active_version = version if issue.origin == MethodIssueOrigin.LIVE else None
@@ -64,17 +68,18 @@ def comparison_figure(
     try:
         public_issue: Issue | None = None
         scenario: dict[str, Any] | None = None
-        if issue.origin == MethodIssueOrigin.RETROSPECTIVE:
-            result = retrospective_value(issue, resolution_minutes)
-        elif overlays and plant is not None and now is not None:
-            result, public_issue, scenario = overlay_method_figure(
+        if (overlays or losses is not None) and plant is not None and now is not None:
+            normal, public_issue, scenario = overlay_method_figure(
                 plant,
                 issue,
                 resolution_minutes,
                 now,
                 overlays,
                 version=active_version,
+                losses=losses,
+                replay=replay,
             )
+            result = dict(result_to_act_on(normal, scenario))
         else:
             result, public_issue, _ = past_method_issue(
                 issue,
@@ -82,33 +87,8 @@ def comparison_figure(
                 version=active_version,
                 include_frozen_scenario=False,
             )
-
-        if scenario is not None:
-            has_unknown = scenario["status"] == "unknown_impact"
-            scenario_result = cast(dict[str, Any], scenario["result"])
-            total = None if has_unknown else day_total(scenario_result)
-            if total is not None and total < 0:
-                raise ValueError("Stored forecast energy must be nonnegative.")
-            reason = (
-                DayReason.OUTAGE_IMPACT_UNKNOWN
-                if has_unknown
-                else (DayReason.INVALID_FORECAST_DATA if total is None else None)
-            )
-            return Figure(
-                total,
-                reason,
-                public_issue,
-                forecast_slot_at=issue.slot_at,
-                forecast_id=issue.pk,
-                intervals=tuple(scenario_result["intervals"]),
-                resolution_minutes=cast(int, scenario_result["resolution_minutes"]),
-                forecast_version_id=None if active_version is None else active_version.pk,
-                committed_at=committed_at,
-                has_outage_overlay=True,
-                has_unknown_outage=has_unknown,
-                provisional_record_days=few_record_days,
-            )
-
+        if issue.origin == MethodIssueOrigin.RETROSPECTIVE:
+            public_issue = None
         total = day_total(result)
         if total is not None and total < 0:
             raise ValueError("Stored forecast energy must be nonnegative.")
@@ -125,6 +105,9 @@ def comparison_figure(
         resolution_minutes=cast(int, result["resolution_minutes"]),
         forecast_version_id=None if active_version is None else active_version.pk,
         committed_at=committed_at,
+        has_unknown_outage=any(row.effect_unknown for row in overlays),
+        updating="outage_update_pending" in result["quality_flags"],
+        adjusted="outage_adjusted" in result["quality_flags"],
         provisional_record_days=few_record_days,
         calculated_afterwards=issue.origin == MethodIssueOrigin.RETROSPECTIVE,
     )

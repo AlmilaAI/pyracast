@@ -132,18 +132,15 @@ test("the chart's scale has two or three round values and holds the tallest bar"
 
 test("only the updated version has an update time", () => {
     const updatedAt = "2026-11-20T08:42:00Z";
-    const time = (showing: boolean, updated: string | null = updatedAt) =>
+    const time = (updated: string | null = updatedAt) =>
         shownUpdateTime({
             forecast_update: {
                 state: "updated",
                 updated_at: updated,
-                as_issued_available: updated !== null,
-                showing_as_issued: showing,
             },
         });
-    expect(time(false)).toBe(updatedAt);
-    expect(time(true)).toBeUndefined();
-    expect(time(false, null)).toBeUndefined();
+    expect(time()).toBe(updatedAt);
+    expect(time(null)).toBeUndefined();
 });
 
 test("the published issue gives its update time when no forecast time is offered", () => {
@@ -158,12 +155,11 @@ test("the published issue gives its update time when no forecast time is offered
     ).toBe("2026-11-20T06:00:00.000Z");
 });
 
-test("failed update owns the displayed time even when showing as-issued, and pending update keeps last committed time", () => {
+test("failed update owns the displayed time, and pending update keeps last committed time", () => {
     const slotAt = "2026-11-20T05:40:00Z";
     const issuedAt = "2026-11-20T05:45:00Z";
     const committedAt = "2026-11-20T07:15:00Z";
 
-    // Showing as-issued while a subsequent update failed: warning owns the time exclusively.
     expect(
         displayedForecastVersion(
             {
@@ -172,19 +168,15 @@ test("failed update owns the displayed time even when showing as-issued, and pen
                 forecast_update: {
                     state: "failed",
                     updated_at: issuedAt,
-                    as_issued_available: true,
-                    showing_as_issued: true,
                 },
             },
-            { isPast: false, retrying: false, canToggleAsIssued: true },
+            { retrying: false },
         ),
     ).toEqual({
         time: { kind: "warning", at: issuedAt, retrying: false },
         updating: false,
-        asIssuedToggle: { showingAsIssued: true, at: slotAt },
     });
 
-    // Pending second update with as-issued link available: last committed time stays displayed.
     expect(
         displayedForecastVersion(
             {
@@ -193,16 +185,13 @@ test("failed update owns the displayed time even when showing as-issued, and pen
                 forecast_update: {
                     state: "updating",
                     updated_at: committedAt,
-                    as_issued_available: true,
-                    showing_as_issued: false,
                 },
             },
-            { isPast: false, retrying: false, canToggleAsIssued: true },
+            { retrying: false },
         ),
     ).toEqual({
         time: { kind: "updated", at: committedAt },
         updating: true,
-        asIssuedToggle: { showingAsIssued: false, at: slotAt },
     });
 });
 

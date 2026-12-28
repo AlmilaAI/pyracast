@@ -13,8 +13,6 @@ async function openForecast(
         forecast_update?: {
             state: "updating" | "updated" | "failed";
             updated_at: string | null;
-            as_issued_available: boolean;
-            showing_as_issued: boolean;
         };
     },
     now = "2026-11-20T12:00:00Z",
@@ -84,8 +82,6 @@ test("tomorrow's heading names the relative day and weekday and never duplicates
             forecast_update: {
                 state: "updated",
                 updated_at: "2026-12-21T09:15:00Z",
-                as_issued_available: false,
-                showing_as_issued: false,
             },
         },
         "2026-12-21T10:00:00Z",

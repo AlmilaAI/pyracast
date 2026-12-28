@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Literal, Protocol, cast
+from typing import Any, Literal, cast
 
 from django.core.exceptions import ValidationError
 from django.http import Http404
@@ -27,6 +27,7 @@ from pyracast.plants.capacity import in_force, plant_capacity, with_latest_capac
 from pyracast.plants.compared_hours import rounded_mwh
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.history import PendingCallsReader
+from pyracast.plants.method_outlook import OutageReplay
 from pyracast.plants.models import (
     LicenceKind,
     Plant,
@@ -41,10 +42,9 @@ from pyracast.regions.models import Region
 ZERO = Decimal(0)
 KURUS = Decimal("0.01")
 MIN_MONTH_YEAR = 2020
-OUTAGE_GATE_CLOCK = time(9, 0)
 UNPUBLISHED_PLAN_YEAR = 2027
 
-type ErrorCostGroup = Literal["compared", "outage", "no_forecast", "not_calculated"]
+type ErrorCostGroup = Literal["compared", "no_forecast", "not_calculated"]
 type NotCalculatedReason = Literal[
     "quarter_hour",
     "rate_missing",
@@ -143,28 +143,6 @@ type PlanPublicationReader = Callable[[Plant, date, date, datetime], PlanPublica
 
 
 @dataclass(frozen=True, slots=True)
-class OutageRecord:
-    kind: str
-    effect: str
-    stations_out: tuple[int, ...]
-    available_dc_mw: float | None
-    grid_limit_mw: float | None = None
-
-
-class OutageHistory(Protocol):
-    def active_in(
-        self, start: datetime, end: datetime, known_at: datetime
-    ) -> tuple[OutageRecord, ...]: ...
-
-    def pinned_in(
-        self, start: datetime, end: datetime, revision_ids: Sequence[int]
-    ) -> tuple[OutageRecord, ...]: ...
-
-
-type OutageHistoryReader = Callable[[int, datetime], OutageHistory]
-
-
-@dataclass(frozen=True, slots=True)
 class CostPair:
     imbalance_tl: Decimal
     kupst_tl: Decimal
@@ -174,6 +152,7 @@ class CostPair:
 class HourErrorCost:
     start: datetime
     end: datetime
+    outage: bool
     group: ErrorCostGroup
     reason: NotCalculatedReason | None
     actual_mwh: Decimal | None
@@ -200,7 +179,6 @@ class DayErrorCost:
     not_calculated_by_reason: Mapping[NotCalculatedReason, int]
     compared_plan: CostPair | None
     compared_forecast: CostPair | None
-    outage_plan: CostPair | None
     no_forecast_plan: CostPair | None
     forecast_slot_at: datetime | None
     forecast_calculated_afterwards: bool
@@ -265,7 +243,6 @@ class MonthErrorCost:
     compared_plan: CostPair | None
     compared_forecast: CostPair | None
     outage_hours: int
-    outage_plan: CostPair | None
     no_forecast_hours: int
     no_forecast_plan: CostPair | None
     not_calculated_hours: int
@@ -313,20 +290,6 @@ def _eligible_on(
         return False
     active_capacity = in_force(capacity_rows, day)
     return active_capacity is None or active_capacity.storage.present is not True
-
-
-def _outage_signature(
-    records: Sequence[OutageRecord],
-) -> Counter[tuple[str, tuple[int, ...], float | None, float | None]]:
-    return Counter(
-        (row.effect, row.stations_out, row.available_dc_mw, row.grid_limit_mw) for row in records
-    )
-
-
-def _outage_gate_cutoff(market_day: date) -> datetime:
-    return datetime.combine(
-        market_day - timedelta(days=1), OUTAGE_GATE_CLOCK, MARKET_ZONE
-    ).astimezone(UTC)
 
 
 def _billing_seller(row: RegimeRow | None) -> tuple[BillingSeller, str | None]:
@@ -421,14 +384,10 @@ def _classify_hour(
     eligible: bool,
     day_rates: ErrorCostDayRates,
     market_price: MarketHourPrice | None,
-    outage_history: OutageHistory,
-    now: datetime,
     standalone_2027: bool,
-    forecast_revision_ids: tuple[int, ...] | None = None,
 ) -> HourErrorCost:
     start_utc = interval.start.astimezone(UTC)
     end_utc = interval.end.astimezone(UTC)
-    market_day = start_utc.astimezone(MARKET_ZONE).date()
     ptf = market_price.day_ahead if market_price is not None else None
     smf = market_price.balancing if market_price is not None else None
     direction = market_price.direction if market_price is not None else None
@@ -437,6 +396,7 @@ def _classify_hour(
         return HourErrorCost(
             start=start_utc,
             end=end_utc,
+            outage=interval.outage,
             group="not_calculated",
             reason=reason,
             actual_mwh=interval.actual_energy_mwh,
@@ -461,8 +421,7 @@ def _classify_hour(
         return not_calculated("rate_missing")
     if interval.curtailed:
         return not_calculated("curtailed")
-    now_incidents = outage_history.active_in(start_utc, end_utc, now)
-    if any(inc.kind == "grid" or inc.effect == "grid_limit" for inc in now_incidents):
+    if interval.dispatch:
         return not_calculated("grid_outage")
     if interval.actual_energy_mwh is None:
         return not_calculated("missing_output")
@@ -490,40 +449,11 @@ def _classify_hour(
         else None
     )
 
-    before_incidents = outage_history.active_in(start_utc, end_utc, _outage_gate_cutoff(market_day))
-    before_sig = _outage_signature(before_incidents)
-    forecast_differs = (
-        forecast_revision_ids is not None
-        and _outage_signature(outage_history.pinned_in(start_utc, end_utc, forecast_revision_ids))
-        != before_sig
-    )
-    is_outage_group = (
-        interval.outage or _outage_signature(now_incidents) != before_sig or forecast_differs
-    )
-    if is_outage_group:
-        return HourErrorCost(
-            start=start_utc,
-            end=end_utc,
-            group="outage",
-            reason=None,
-            actual_mwh=actual,
-            plan_mwh=plan,
-            forecast_mwh=forecast,
-            ptf=ptf,
-            smf=smf,
-            direction=direction,
-            plan_imbalance_tl=plan_imb,
-            plan_kupst_tl=plan_kupst,
-            forecast_imbalance_tl=None,
-            forecast_kupst_tl=None,
-            provisional_production=interval.provisional_production,
-            settled_production=interval.settled_production,
-        )
-
     if forecast is None:
         return HourErrorCost(
             start=start_utc,
             end=end_utc,
+            outage=interval.outage,
             group="no_forecast",
             reason=None,
             actual_mwh=actual,
@@ -545,6 +475,7 @@ def _classify_hour(
     return HourErrorCost(
         start=start_utc,
         end=end_utc,
+        outage=interval.outage,
         group="compared",
         reason=None,
         actual_mwh=actual,
@@ -568,10 +499,7 @@ def _build_day(
     eligible: bool,
     rates_on: DayRatesLookup,
     prices: Mapping[datetime, MarketHourPrice],
-    outage_history: OutageHistory,
-    now: datetime,
     standalone_2027: bool,
-    forecast_revision_ids: tuple[int, ...] | None = None,
 ) -> DayErrorCost:
     day_rate = rates_on(comp_day.date)
     if not comp_day.hours:
@@ -595,7 +523,6 @@ def _build_day(
             not_calculated_by_reason=reasons,
             compared_plan=None,
             compared_forecast=None,
-            outage_plan=None,
             no_forecast_plan=None,
             forecast_slot_at=comp_day.forecast_slot_at,
             forecast_calculated_afterwards=comp_day.forecast_calculated_afterwards,
@@ -609,7 +536,6 @@ def _build_day(
     compared_hours = outage_hours = no_forecast_hours = not_calculated_hours = 0
     cmp_plan_imb = cmp_plan_kupst = ZERO
     cmp_fc_imb = cmp_fc_kupst = ZERO
-    out_plan_imb = out_plan_kupst = ZERO
     nofc_plan_imb = nofc_plan_kupst = ZERO
     has_provisional = False
     all_settled = True
@@ -623,22 +549,13 @@ def _build_day(
             eligible=eligible,
             day_rates=hour_rate,
             market_price=prices.get(start_utc),
-            outage_history=outage_history,
-            now=now,
             standalone_2027=standalone_2027,
-            forecast_revision_ids=forecast_revision_ids,
         )
         hours.append(row)
+        outage_hours += int(row.outage)
         if row.group == "not_calculated":
             not_calculated_hours += 1
             reason_counts[cast(NotCalculatedReason, row.reason)] += 1
-        elif row.group == "outage":
-            outage_hours += 1
-            if row.plan_imbalance_tl is not None and row.plan_kupst_tl is not None:
-                out_plan_imb += row.plan_imbalance_tl
-                out_plan_kupst += row.plan_kupst_tl
-                has_provisional |= row.provisional_production
-                all_settled &= row.settled_production
         elif row.group == "no_forecast":
             no_forecast_hours += 1
             if row.plan_imbalance_tl is not None and row.plan_kupst_tl is not None:
@@ -673,11 +590,6 @@ def _build_day(
             else None
         ),
         compared_forecast=(CostPair(cmp_fc_imb, cmp_fc_kupst) if compared_hours > 0 else None),
-        outage_plan=(
-            CostPair(out_plan_imb, out_plan_kupst)
-            if outage_hours > 0 and not standalone_2027
-            else None
-        ),
         no_forecast_plan=(
             CostPair(nofc_plan_imb, nofc_plan_kupst)
             if no_forecast_hours > 0 and not standalone_2027
@@ -737,10 +649,10 @@ def plant_month_error_cost(
     *,
     month: str | None = None,
     official_plan_read: OfficialPlanRead,
+    replay: OutageReplay | None = None,
     pending_calls: PendingCallsReader | None,
     market_prices_read: MarketPricesReader,
     day_rates_read: DayRatesReader,
-    outage_history_read: OutageHistoryReader,
     plan_publication_read: PlanPublicationReader | None = None,
 ) -> MonthErrorCost:
     with read_snapshot():
@@ -758,9 +670,9 @@ def plant_month_error_cost(
             month=month,
             official_plan_read=official_plan_read,
             pending_calls=pending_calls,
+            replay=replay,
             market_prices_read=market_prices_read,
             day_rates_read=day_rates_read,
-            outage_history_read=outage_history_read,
             plan_publication_read=plan_publication_read,
             tenant_id=region.tenant_id,
             workspace_name=region.tenant.name,
@@ -773,10 +685,10 @@ def month_error_cost(
     *,
     month: str | None = None,
     official_plan_read: OfficialPlanRead,
+    replay: OutageReplay | None = None,
     pending_calls: PendingCallsReader | None,
     market_prices_read: MarketPricesReader,
     day_rates_read: DayRatesReader,
-    outage_history_read: OutageHistoryReader,
     plan_publication_read: PlanPublicationReader | None = None,
     tenant_id: int | None = None,
     workspace_name: str = "",
@@ -804,10 +716,10 @@ def month_error_cost(
         configuration=plant.current_configuration,
         official_plan_read=official_plan_read,
         pending_calls=pending_calls,
+        replay=replay,
         reduced_states=None,
         start_date=month_start,
         end_date=end_date,
-        include_forecast_outage_pins=True,
         tenant_id=tenant_id,
         workspace_name=workspace_name,
         region_id=region_id,
@@ -817,7 +729,6 @@ def month_error_cost(
     window_end = datetime.combine(end_date + timedelta(days=1), time(), MARKET_ZONE).astimezone(UTC)
     prices = market_prices_read(window_start, window_end)
     rates_on = day_rates_read()
-    outage_history = outage_history_read(plant.pk, now)
 
     rates_by_day = {day: rates_on(day) for day in span_days}
     quarter_hour_unsupported = all(rates_by_day[day].quarter_hour for day in span_days)
@@ -856,10 +767,7 @@ def month_error_cost(
             eligible=eligible_by_day[comp_day.date],
             rates_on=rates_on,
             prices=prices,
-            outage_history=outage_history,
-            now=now,
             standalone_2027=standalone_2027,
-            forecast_revision_ids=comp_day.forecast_outage_revision_ids,
         )
         for comp_day in comparison.days
     )
@@ -878,10 +786,7 @@ def month_error_cost(
                     eligible=eligible_by_day[comp_day.date],
                     rates_on=rates_on,
                     prices=prices,
-                    outage_history=outage_history,
-                    now=now,
                     standalone_2027=False,
-                    forecast_revision_ids=comp_day.forecast_outage_revision_ids,
                 )
                 for comp_day in comparison.days
             )
@@ -905,18 +810,14 @@ def month_error_cost(
 
     compared_plan = _sum_pairs([day.compared_plan for day in built_days])
     compared_forecast = _sum_pairs([day.compared_forecast for day in built_days])
-    outage_plan = _sum_pairs([day.outage_plan for day in built_days])
     no_forecast_plan = _sum_pairs([day.no_forecast_plan for day in built_days])
 
     is_partial_month = end_date < month_end
-    has_calculated = (compared_hours + outage_hours + no_forecast_hours) > 0
+    has_calculated = (compared_hours + no_forecast_hours) > 0
     if not has_calculated:
         production_basis: ProductionBasis = "none"
-    elif (
-        not is_partial_month
-        and not any(day.provisional_production for day in built_days)
-        and all(day.all_settled_production for day in built_days)
-        and reason_totals["missing_output"] == 0
+    elif not any(day.provisional_production for day in built_days) and all(
+        day.all_settled_production for day in built_days
     ):
         production_basis = "settled"
     else:
@@ -957,7 +858,6 @@ def month_error_cost(
         compared_plan=compared_plan,
         compared_forecast=compared_forecast,
         outage_hours=outage_hours,
-        outage_plan=outage_plan,
         no_forecast_hours=no_forecast_hours,
         no_forecast_plan=no_forecast_plan,
         not_calculated_hours=not_calculated_hours,
@@ -972,27 +872,36 @@ def month_error_cost(
     )
 
 
-def _pair_payload(pair: CostPair | None) -> dict[str, str] | None:
+def _amount(value: Decimal | None, whole_tl: bool) -> str | None:
+    if value is None or not whole_tl:
+        return format_kurus(value)
+    return str(int(value.to_integral_value(rounding=ROUND_HALF_UP)))
+
+
+def _pair_payload(pair: CostPair | None, whole_tl: bool) -> dict[str, str | None] | None:
     if pair is None:
         return None
     return {
-        "imbalance_tl": format_kurus(pair.imbalance_tl) or "0.00",
-        "kupst_tl": format_kurus(pair.kupst_tl) or "0.00",
+        "imbalance_tl": _amount(pair.imbalance_tl, whole_tl),
+        "kupst_tl": _amount(pair.kupst_tl, whole_tl),
     }
 
 
-def _diff_payload(plan: CostPair | None, forecast: CostPair | None) -> dict[str, str] | None:
+def _diff_payload(
+    plan: CostPair | None, forecast: CostPair | None, whole_tl: bool = False
+) -> dict[str, str | None] | None:
     if plan is None or forecast is None:
         return None
-    imb_diff = quantize_kurus(forecast.imbalance_tl - plan.imbalance_tl)
-    kupst_diff = quantize_kurus(forecast.kupst_tl - plan.kupst_tl)
-    return {
-        "imbalance_tl": format_kurus(imb_diff) or "0.00",
-        "kupst_tl": format_kurus(kupst_diff) or "0.00",
-    }
+    return _pair_payload(
+        CostPair(
+            forecast.imbalance_tl - plan.imbalance_tl,
+            forecast.kupst_tl - plan.kupst_tl,
+        ),
+        whole_tl,
+    )
 
 
-def error_cost_payload(result: MonthErrorCost) -> dict[str, Any]:
+def error_cost_payload(result: MonthErrorCost, *, whole_tl: bool = False) -> dict[str, Any]:
     hourly_quantum = result.display_units.hourly_quantum_mwh
     return {
         "tenant_id": result.tenant_id,
@@ -1014,13 +923,14 @@ def error_cost_payload(result: MonthErrorCost) -> dict[str, Any]:
         "compared_hours": result.compared_hours,
         "compared_days": result.compared_days,
         "calculated_afterwards_days": result.calculated_afterwards_days,
-        "compared_plan": _pair_payload(result.compared_plan),
-        "compared_forecast": _pair_payload(result.compared_forecast),
-        "compared_difference": _diff_payload(result.compared_plan, result.compared_forecast),
+        "compared_plan": _pair_payload(result.compared_plan, whole_tl),
+        "compared_forecast": _pair_payload(result.compared_forecast, whole_tl),
+        "compared_difference": _diff_payload(
+            result.compared_plan, result.compared_forecast, whole_tl
+        ),
         "outage_hours": result.outage_hours,
-        "outage_plan": _pair_payload(result.outage_plan),
         "no_forecast_hours": result.no_forecast_hours,
-        "no_forecast_plan": _pair_payload(result.no_forecast_plan),
+        "no_forecast_plan": _pair_payload(result.no_forecast_plan, whole_tl),
         "not_calculated_hours": result.not_calculated_hours,
         "not_calculated_by_reason": dict(result.not_calculated_by_reason),
         "billing_segments": [
@@ -1068,13 +978,12 @@ def error_cost_payload(result: MonthErrorCost) -> dict[str, Any]:
                 "no_forecast_hours": day_row.no_forecast_hours,
                 "not_calculated_hours": day_row.not_calculated_hours,
                 "not_calculated_by_reason": dict(day_row.not_calculated_by_reason),
-                "compared_plan": _pair_payload(day_row.compared_plan),
-                "compared_forecast": _pair_payload(day_row.compared_forecast),
+                "compared_plan": _pair_payload(day_row.compared_plan, whole_tl),
+                "compared_forecast": _pair_payload(day_row.compared_forecast, whole_tl),
                 "compared_difference": _diff_payload(
-                    day_row.compared_plan, day_row.compared_forecast
+                    day_row.compared_plan, day_row.compared_forecast, whole_tl
                 ),
-                "outage_plan": _pair_payload(day_row.outage_plan),
-                "no_forecast_plan": _pair_payload(day_row.no_forecast_plan),
+                "no_forecast_plan": _pair_payload(day_row.no_forecast_plan, whole_tl),
                 "forecast_slot_at": day_row.forecast_slot_at,
                 "forecast_calculated_afterwards": day_row.forecast_calculated_afterwards,
                 "provisional_production": day_row.provisional_production,
@@ -1082,6 +991,7 @@ def error_cost_payload(result: MonthErrorCost) -> dict[str, Any]:
                     {
                         "start": hour.start,
                         "end": hour.end,
+                        "outage": hour.outage,
                         "group": hour.group,
                         "reason": hour.reason,
                         "actual_energy_mwh": rounded_mwh(hour.actual_mwh, quantum=hourly_quantum),
@@ -1092,10 +1002,10 @@ def error_cost_payload(result: MonthErrorCost) -> dict[str, Any]:
                         "ptf": format_kurus(hour.ptf),
                         "smf": format_kurus(hour.smf),
                         "direction": hour.direction.value if hour.direction is not None else None,
-                        "plan_imbalance_tl": format_kurus(hour.plan_imbalance_tl),
-                        "plan_kupst_tl": format_kurus(hour.plan_kupst_tl),
-                        "forecast_imbalance_tl": format_kurus(hour.forecast_imbalance_tl),
-                        "forecast_kupst_tl": format_kurus(hour.forecast_kupst_tl),
+                        "plan_imbalance_tl": _amount(hour.plan_imbalance_tl, whole_tl),
+                        "plan_kupst_tl": _amount(hour.plan_kupst_tl, whole_tl),
+                        "forecast_imbalance_tl": _amount(hour.forecast_imbalance_tl, whole_tl),
+                        "forecast_kupst_tl": _amount(hour.forecast_kupst_tl, whole_tl),
                         "provisional_production": hour.provisional_production,
                     }
                     for hour in day_row.hours

@@ -147,7 +147,7 @@ def _with_losses(row: MethodIssue, *losses: PartialOutage) -> MethodIssue:
                 if per_hour == 4 and isinstance(part, GridHour)
                 else (left[hour] or 0) / per_hour
             )
-            interval.update(energy_mwh=energy)
+            interval.update(energy_mwh=energy, mean_power_mw=energy * per_hour)
         total = sum(value or 0 for value in left)
         payload.update(energy_mwh=total)
         payload["daylight"].update(energy_mwh=total)
@@ -434,7 +434,11 @@ def test_a_loss_that_the_forecast_does_not_hold_yet_gives_no_figure(morning: Mor
 
     page = _page(morning)
 
-    assert page["result"]["energy_mwh"] == 100
+    assert page["result"]["energy_mwh"] is None
+    assert [item["energy_mwh"] for item in page["result"]["intervals"]] == [0] * 9 + [None] * 2 + [
+        0
+    ] * 13
+    assert page["forecast_update"]["state"] == "updating"
     assert page["other_figure"] is None
 
 
@@ -1854,3 +1858,277 @@ def test_grid_instructions_retain_their_precision_in_mail_and_both_files(
         assert f"{label} {first} {unit}" in clean
         assert f"{label} {second} {unit}" in clean
         assert zero in clean
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("minutes", [15, 60])
+def test_a_changed_limit_replays_from_whole_power_until_renewed(
+    morning: Morning, minutes: int
+) -> None:
+    limit = PartialOutage(MORNING, None, frozenset(), None, grid_limit_mw=25)
+    issue = _publish(morning, limit, quarters=True)
+    stored = issue.payloads
+
+    def shown() -> list[float]:
+        answer = _page(morning, resolution_minutes=str(minutes))
+        return [item["energy_mwh"] for item in answer["result"]["intervals"]][
+            540 // minutes : 660 // minutes
+        ]
+
+    assert sum(shown()) == 50
+    incident = PlantIncident.objects.get()
+    for start, end, cap, expected in (
+        (9, 10, 0, 50),
+        (9.5, 10.5, 20, None),
+        (9, 11, 20, 40),
+        (10, 11, 20, 70),
+    ):
+        incident.starts_at = START + start * HOUR
+        incident.ends_at = START + end * HOUR
+        incident.grid_limit_mw = cap
+        incident.revision += 1
+        incident.save()
+        _revise(incident)
+        if expected is not None:
+            assert sum(shown()) == pytest.approx(expected)
+        else:
+            # The solar profile divides the hour unevenly around the half-hour boundary.
+            moved = replace(
+                limit, starts_at=incident.starts_at, ends_at=incident.ends_at, grid_limit_mw=cap
+            )
+            trial = module.forecast_under_outages(
+                issue, None, losses=(moved,), stops=(), resolution_minutes=minutes, now=SLOT
+            )
+            assert shown() == pytest.approx(
+                [row["energy_mwh"] for row in trial["intervals"][540 // minutes : 660 // minutes]]
+            )
+    incident.cancelled_at = SLOT
+    incident.revision += 1
+    incident.save()
+    _revise(incident)
+    assert sum(shown()) == 100
+    issue.refresh_from_db()
+    assert issue.payloads == stored
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cancelled_station_loss_does_not_describe_tomorrows_mail(morning: Morning) -> None:
+    from pyracast.method_forecasts.assumed_state import AssumedState
+    from pyracast.notifications.preparation import ProductionDays, compose
+
+    morning.configure(SLOT - 3 * HOUR)
+    row = _publish(morning, OPEN)
+    loss = PlantIncident.objects.get()
+    loss.cancelled_at = SLOT
+    loss.revision += 1
+    loss.save()
+    _revise(loss)
+    prepared = compose(
+        morning.regular(),
+        SLOT,
+        production=ProductionDays(
+            {(row.pk, None): None}, assumed_state=AssumedState(24, 28, 90, False)
+        ),
+    )
+    days = cast(list[dict[str, Any]], prepared.context["days"])
+    assert days[1]["normal"]["energy_mwh"] == 100
+    assert "assumed_state" not in prepared.context
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_stop_cannot_offer_cancelled_reduced_power_as_whole(morning: Morning) -> None:
+    morning.configure(SLOT - 3 * HOUR)
+    row = _publish(morning, PLANNED)
+    loss = PlantIncident.objects.get()
+    revision = IncidentRevision.objects.get(incident=loss).pk
+    stored_again(row, inputs={**row.inputs, "incident_revision_ids": [revision]}, stages={})
+    loss.cancelled_at = SLOT - 2 * HOUR
+    loss.revision += 1
+    loss.save()
+    _revise(loss)
+    _stop(morning, START + 9 * HOUR, START + 11 * HOUR)
+    page = _page(morning)
+    assert page["outage_scenario"]["result"]["energy_mwh"] == 0
+    assert page["other_figure"] is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_export_stamp_follows_capacity_used_for_replay(morning: Morning) -> None:
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from tests.support.plant_operations import set_plant_inverter
+
+    morning.configure(SLOT - 3 * HOUR)
+    row = _publish(morning, PLANNED)
+    loss = PlantIncident.objects.get()
+    loss.cancelled_at = SLOT
+    loss.revision += 1
+    loss.save()
+    _revise(loss)
+    before = _page(morning)
+    assert before["result"]["energy_mwh"] == 100
+    set_plant_inverter(row.plant, 91)
+    after = _page(morning)
+    assert after["result"]["intervals"][9]["energy_mwh"] is None
+    client = Client()
+    client.force_login(morning.system.member)
+    scope = f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
+    url = f"{scope}/plants/{row.plant_id}/forecast/export/"
+    query = {"date": TOMORROW.isoformat(), "expected_stamp": before["figure_stamp"]}
+    assert client.get(url, query).status_code == 409
+    download = client.get(url, {**query, "expected_stamp": after["figure_stamp"]})
+    assert download.status_code == 200
+    book = load_workbook(BytesIO(download.content), data_only=True)
+    assert book.active is not None
+    rows = list(book.active.values)
+    assert [r[-1] for r in rows if isinstance(r[1], datetime)] == [
+        hour["energy_mwh"] for hour in after["result"]["intervals"][9:11]
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("minutes", [15, 60])
+def test_night_limit_keeps_daylight_and_mail_attachment(morning: Morning, minutes: int) -> None:
+    morning.configure(SLOT - 3 * HOUR)
+    row = _publish(morning, quarters=True)
+    before = _page(morning, resolution_minutes=str(minutes))
+    _record(row, PartialOutage(START + HOUR, START + 3 * HOUR, frozenset(), None, grid_limit_mw=5))
+    after = _page(morning, resolution_minutes=str(minutes))
+    assert after["result"] == before["result"]
+    morning.sent()
+    assert len(mail.outbox[0].attachments) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("inset", [0, 1])
+def test_zero_limit_must_cover_the_lit_part_of_each_quarter(morning: Morning, inset: int) -> None:
+    row = _publish(morning, quarters=True)
+    sunrise = START + 9 * HOUR + timedelta(minutes=20)
+    sunset = START + 10 * HOUR + timedelta(minutes=40)
+    assert row.payloads
+    for payload in row.payloads.values():
+        payload["daylight"].update(
+            sunrise=sunrise.isoformat(),
+            sunset=sunset.isoformat(),
+            windows=[{"start": sunrise.isoformat(), "end": sunset.isoformat()}],
+        )
+    stored_again(row, payloads=row.payloads)
+    margin = timedelta(minutes=inset)
+    _record(
+        row, PartialOutage(sunrise + margin, sunset - margin, frozenset(), None, grid_limit_mw=0)
+    )
+    quarter = _page(morning, resolution_minutes="15")["result"]
+    hour = _page(morning)["result"]
+    edge = None if inset else 0
+    assert [r["energy_mwh"] for r in quarter["intervals"][36:44]] == [
+        12.5,
+        edge,
+        0,
+        0,
+        0,
+        0,
+        edge,
+        12.5,
+    ]
+    assert [r["energy_mwh"] for r in hour["intervals"][9:11]] == [None if inset else 12.5] * 2
+    for result in (hour, quarter):
+        assert result["daylight"]["energy_mwh"] == (None if inset else 25)
+        assert result["energy_mwh"] == (None if inset else 25)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_zero_limit_does_not_supply_an_absent_forecast(morning: Morning) -> None:
+    row = morning.publish(SLOT - HOUR, partial=True)
+    _record(
+        row, PartialOutage(START + 9 * HOUR, START + 11 * HOUR, frozenset(), None, grid_limit_mw=0)
+    )
+    result = _page(morning)["result"]
+    assert [r["energy_mwh"] for r in result["intervals"][9:11]] == [0, None]
+    assert result["energy_mwh"] is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_legacy_day_without_daylight_metadata_cannot_ignore_a_changed_limit(
+    morning: Morning,
+) -> None:
+    row = morning.publish(SLOT - HOUR)
+    assert row.payloads
+    normal, _, steps = issued_day(row, None, 60)
+    del normal["daylight"]
+    _record(
+        row, PartialOutage(START + 9 * HOUR, START + 10 * HOUR, frozenset(), None, grid_limit_mw=5)
+    )
+    known = known_outages(row.plant_id, START, END, SLOT)
+    shown, scenario = module.current_outage_figure(row.plant, row, None, normal, steps, known, SLOT)
+    assert scenario is None
+    assert [item["energy_mwh"] for item in shown["intervals"][9:11]] == [None, 50]
+    assert shown["energy_mwh"] is None
+    assert "outage_update_pending" in shown["quality_flags"]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("minutes", [15, 60])
+def test_station_out_at_night_keeps_the_forecast_and_tomorrows_mail(
+    morning: Morning, minutes: int
+) -> None:
+    morning.configure(SLOT - 3 * HOUR)
+    issue = _publish(morning, quarters=True)
+    before = _page(morning, resolution_minutes=str(minutes))["result"]
+    _record(issue, out(START + HOUR, START + 3 * HOUR, 1))
+    shown = _page(morning, resolution_minutes=str(minutes))["result"]
+    assert shown["intervals"] == before["intervals"]
+    assert shown["daylight"] == before["daylight"]
+    assert shown["energy_mwh"] == 100
+    morning.sent()
+    message = mail.outbox[0]
+    assert "100.00 MWh" in message.body
+    assert attached_sheet(message)["C7"].value == 100
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("minutes", [15, 60])
+def test_a_cancelled_loss_cannot_restore_an_unknown_night_hour(
+    morning: Morning, minutes: int
+) -> None:
+    issue = _publish(morning, quarters=True)
+    loss = _record(issue, out(START + HOUR, START + 2 * HOUR, 1))
+    revision = loss.revisions.get().pk
+    stored_again(issue, inputs={**issue.inputs, "incident_revision_ids": [revision]})
+    loss.cancelled_at = SLOT
+    loss.revision += 1
+    loss.save()
+    _revise(loss)
+    result = _page(morning, resolution_minutes=str(minutes))["result"]
+    count = 60 // minutes
+    assert [item["energy_mwh"] for item in result["intervals"][count : 2 * count]] == [None] * count
+    assert result["energy_mwh"] is None
+    assert result["daylight"]["energy_mwh"] == 100
+    assert result["daylight"]["complete"]
+
+    _record(
+        issue,
+        PartialOutage(START + 9 * HOUR, START + 10 * HOUR, frozenset(), None, grid_limit_mw=0),
+    )
+    capped = _page(morning, resolution_minutes=str(minutes))["result"]
+    assert capped["energy_mwh"] is None
+    assert capped["daylight"]["energy_mwh"] == 50
+    assert capped["daylight"]["complete"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_equipment_affects_a_dark_quarter_with_energy_in_a_partly_lit_hour(
+    morning: Morning,
+) -> None:
+    issue = _publish(morning, quarters=True)
+    assert issue.payloads
+    sunrise = START + 9 * HOUR + timedelta(minutes=20)
+    for payload in issue.payloads.values():
+        payload["daylight"]["windows"][0]["start"] = sunrise.isoformat()
+        payload["daylight"]["sunrise"] = sunrise.isoformat()
+    stored_again(issue)
+    _record(issue, out(START + 9 * HOUR, START + 9 * HOUR + timedelta(minutes=15), 1))
+    result = _page(morning, resolution_minutes="15")["result"]
+    assert [item["energy_mwh"] for item in result["intervals"][36:40]] == [None, 12.5, 12.5, 12.5]
+    assert result["daylight"]["energy_mwh"] is None

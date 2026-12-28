@@ -565,7 +565,7 @@ def test_body_workbook_and_forecast_page_agree_hour_by_hour(
             return KnownOutages((bounded,) if bounded.overlaps(start, end) else (), ())
 
         monkeypatch.setattr("pyracast.notifications.report_data.known_outages", bounded_outages)
-        monkeypatch.setattr("pyracast.plants.history.known_outages", bounded_outages)
+        monkeypatch.setattr("pyracast.plants.day_overlays.known_outages", bounded_outages)
     elif case == "full_stop_overlay":
         monkeypatch.setattr(timezone, "now", lambda: SLOT - timedelta(minutes=10))
         save_incident(

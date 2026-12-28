@@ -3488,6 +3488,14 @@
                             "type": "integer"
                         },
                         "required": true
+                    },
+                    {
+                        "in": "query",
+                        "name": "whole_tl",
+                        "schema": {
+                            "type": "boolean",
+                            "default": false
+                        }
                     }
                 ],
                 "tags": ["tenants"],
@@ -3820,14 +3828,6 @@
                 "parameters": [
                     {
                         "in": "query",
-                        "name": "as_issued",
-                        "schema": {
-                            "type": "boolean",
-                            "default": false
-                        }
-                    },
-                    {
-                        "in": "query",
                         "name": "date",
                         "schema": {
                             "type": "string",
@@ -4092,14 +4092,6 @@
                 "parameters": [
                     {
                         "in": "query",
-                        "name": "as_issued",
-                        "schema": {
-                            "type": "boolean",
-                            "default": false
-                        }
-                    },
-                    {
-                        "in": "query",
                         "name": "date",
                         "schema": {
                             "type": "string",
@@ -4263,14 +4255,6 @@
             "get": {
                 "operationId": "tenants_regions_plants_forecast_return_hours_retrieve",
                 "parameters": [
-                    {
-                        "in": "query",
-                        "name": "as_issued",
-                        "schema": {
-                            "type": "boolean",
-                            "default": false
-                        }
-                    },
                     {
                         "in": "query",
                         "name": "date",
@@ -10392,14 +10376,6 @@
                         ],
                         "nullable": true
                     },
-                    "outage_plan": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/ErrorCostPairOutput"
-                            }
-                        ],
-                        "nullable": true
-                    },
                     "no_forecast_plan": {
                         "allOf": [
                             {
@@ -10440,7 +10416,6 @@
                     "not_calculated_by_reason",
                     "not_calculated_hours",
                     "outage_hours",
-                    "outage_plan",
                     "provisional_production"
                 ]
             },
@@ -10943,14 +10918,6 @@
                     "outage_hours": {
                         "type": "integer"
                     },
-                    "outage_plan": {
-                        "allOf": [
-                            {
-                                "$ref": "#/components/schemas/ErrorCostPairOutput"
-                            }
-                        ],
-                        "nullable": true
-                    },
                     "no_forecast_hours": {
                         "type": "integer"
                     },
@@ -11030,7 +10997,6 @@
                     "not_calculated_by_reason",
                     "not_calculated_hours",
                     "outage_hours",
-                    "outage_plan",
                     "plan_mode",
                     "plant_id",
                     "production_basis",
@@ -11558,28 +11524,22 @@
                         "format": "date-time",
                         "nullable": true
                     },
-                    "as_issued_available": {
-                        "type": "boolean"
-                    },
-                    "showing_as_issued": {
-                        "type": "boolean"
-                    },
                     "late": {
                         "type": "boolean",
                         "default": false
                     }
                 },
-                "required": [
-                    "as_issued_available",
-                    "showing_as_issued",
-                    "state",
-                    "updated_at"
-                ]
+                "required": ["state", "updated_at"]
             },
             "ForecastUpdateOutputStateEnum": {
                 "enum": ["none", "updated", "updating", "failed"],
                 "type": "string",
                 "description": "* `none` - none\n* `updated` - updated\n* `updating` - updating\n* `failed` - failed"
+            },
+            "ForecastUpdateStateEnum": {
+                "enum": ["updating", "failed"],
+                "type": "string",
+                "description": "* `updating` - updating\n* `failed` - failed"
             },
             "ForecastUpdatesEnum": {
                 "enum": ["none", "plan", "day"],
@@ -11635,9 +11595,9 @@
                 "description": "* `transmission` - Transmission\n* `distribution` - Distribution"
             },
             "GroupEnum": {
-                "enum": ["compared", "outage", "no_forecast", "not_calculated"],
+                "enum": ["compared", "no_forecast", "not_calculated"],
                 "type": "string",
-                "description": "* `compared` - compared\n* `outage` - outage\n* `no_forecast` - no_forecast\n* `not_calculated` - not_calculated"
+                "description": "* `compared` - compared\n* `no_forecast` - no_forecast\n* `not_calculated` - not_calculated"
             },
             "HistoryProgressOutput": {
                 "type": "object",
@@ -11666,6 +11626,9 @@
                     "end": {
                         "type": "string",
                         "format": "date-time"
+                    },
+                    "outage": {
+                        "type": "boolean"
                     },
                     "group": {
                         "$ref": "#/components/schemas/GroupEnum"
@@ -11743,6 +11706,7 @@
                     "forecast_imbalance_tl",
                     "forecast_kupst_tl",
                     "group",
+                    "outage",
                     "plan_imbalance_tl",
                     "plan_kupst_tl",
                     "planned_energy_mwh",
@@ -14163,6 +14127,9 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "forecast_update_state": {
+                        "$ref": "#/components/schemas/ForecastUpdateStateEnum"
+                    },
                     "forecast_calculated_afterwards": {
                         "type": "boolean"
                     },
@@ -14267,12 +14234,12 @@
                     "invalid_forecast_data",
                     "incomplete_or_invalid_day",
                     "production_not_in_yet",
-                    "outage_impact_unknown",
-                    "full_outage",
+                    "forecast_update_failed",
+                    "forecast_updating",
                     "curtailed"
                 ],
                 "type": "string",
-                "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `no_forecast_before_1530` - No Forecast Before 1530\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `outage_impact_unknown` - Outage Impact Unknown\n* `full_outage` - Full Outage\n* `curtailed` - Curtailed"
+                "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `no_forecast_before_1530` - No Forecast Before 1530\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `forecast_update_failed` - Forecast Update Failed\n* `forecast_updating` - Forecast Updating\n* `curtailed` - Curtailed"
             },
             "PerformanceHour": {
                 "type": "object",

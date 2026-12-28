@@ -83,13 +83,7 @@ export function ForecastSection({
         resetWait();
         return onChanged();
     };
-    const [asIssuedTarget, setAsIssuedTarget] = useState<{
-        viewKey: string;
-        issueKey: string;
-    } | null>(null);
-    const asIssued = asIssuedTarget?.viewKey === viewKey;
-    const automaticPast =
-        isPast && inRange && chosen === undefined && !asIssued;
+    const automaticPast = isPast && inRange && chosen === undefined;
     const comparison = usePastDayComparison(
         scope,
         date,
@@ -98,27 +92,7 @@ export function ForecastSection({
         followsArrivals && cadence.slow,
     );
     const query: ForecastQuery = { ...read, forecastId, best };
-    const current = useForecastRead(query, inRange && !asIssued);
-    const issued = useForecastRead(
-        {
-            ...query,
-            poll: false,
-            asIssued: true,
-            issueKey: asIssuedTarget?.issueKey,
-        },
-        inRange && asIssued,
-    );
-    const shown = !asIssued
-        ? current
-        : issued.data || issued.denied
-          ? issued
-          : // The forecast on screen, and an hour being entered beside it, stay until the one as issued has arrived.
-            {
-                ...current,
-                error: issued.error,
-                invalidFields: issued.invalidFields,
-                retry: issued.retry,
-            };
+    const shown = useForecastRead(query, inRange);
     const refused = shown.invalidFields.some(
         (field) => field === "forecast_id" || field === "selection_mode",
     );
@@ -129,20 +103,6 @@ export function ForecastSection({
         inRange && recovering,
     );
     const answer = shown.data ?? automatic.data;
-    const displayedIssueKey =
-        answer?.date === date &&
-        (answer.selection?.forecast_id != null || answer.issue?.slot_at)
-            ? `${answer.selection?.forecast_id ?? ""}|${answer.issue?.slot_at ?? ""}`
-            : null;
-    if (
-        asIssuedTarget &&
-        (asIssuedTarget.viewKey !== viewKey ||
-            (shown.data?.date === date &&
-                displayedIssueKey !== null &&
-                displayedIssueKey !== asIssuedTarget.issueKey))
-    ) {
-        setAsIssuedTarget(null);
-    }
     const options = answer?.selection?.options;
     const offered = shown.data?.selection?.options.find(
         (option) => option.forecast_id === forecastId,
@@ -204,15 +164,6 @@ export function ForecastSection({
             label: format.updateTime(optionTime(option), timezone, today),
         })),
     ];
-    function toggleAsIssued() {
-        if (asIssued && shown !== issued) issued.retry();
-        else
-            setAsIssuedTarget(
-                asIssued || !displayedIssueKey
-                    ? null
-                    : { viewKey, issueKey: displayedIssueKey },
-            );
-    }
     function chooseTime(value: string) {
         const next =
             value === "best" ? value : value ? Number(value) : undefined;
@@ -270,7 +221,6 @@ export function ForecastSection({
                     timezone={timezone}
                     productionFromFiles={productionFromFiles}
                     onChanged={handleChanged}
-                    onToggleAsIssued={toggleAsIssued}
                     comparison={comparison}
                     key={`${date}-${forecastId}-${best}-${configurationId}-${forecastInterval}`}
                     resource={
@@ -292,7 +242,6 @@ function ForecastWithLosses({
     timezone,
     productionFromFiles,
     onChanged,
-    onToggleAsIssued,
     resource,
     comparison,
 }: {
@@ -301,7 +250,6 @@ function ForecastWithLosses({
     timezone: string;
     productionFromFiles: boolean;
     onChanged: () => Promise<unknown>;
-    onToggleAsIssued: () => void;
     resource?: Loaded<Forecast>;
     comparison?: Loaded<Performance>;
 }) {
@@ -316,7 +264,6 @@ function ForecastWithLosses({
             resource={resource}
             comparison={comparison}
             productionFromFiles={productionFromFiles}
-            onToggleAsIssued={onToggleAsIssued}
             afterTotal={
                 ask && (
                     <>

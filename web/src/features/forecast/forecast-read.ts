@@ -11,9 +11,6 @@ export type ForecastRequest = {
     forecastInterval: number;
     forecastId?: number;
     best?: boolean;
-    asIssued?: boolean;
-    // Keeps the answers for different issues of one day apart.
-    issueKey?: string;
 };
 
 export type ForecastQuery = ForecastRequest & { poll: PollCadence<Forecast> };
@@ -24,8 +21,6 @@ export function forecastRequest({
     forecastInterval,
     forecastId,
     best,
-    asIssued,
-    issueKey,
 }: ForecastRequest) {
     return {
         options: {
@@ -34,10 +29,9 @@ export function forecastRequest({
                 date,
                 forecast_id: forecastId,
                 selection_mode: best ? ("best" as const) : undefined,
-                as_issued: asIssued ? true : undefined,
             },
         },
-        cacheKey: [forecastInterval, issueKey],
+        cacheKey: [forecastInterval],
     };
 }
 

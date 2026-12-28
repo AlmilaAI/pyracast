@@ -448,7 +448,13 @@ def test_assumed_state_edge_cases_and_immutability(series_reads: SeriesReads) ->
         cancel=True,
     )
     after = read.forecast(1)
-    assert after["assumed_state"] == before
+    assert after["assumed_state"] is None
+    assert "outage_adjusted" in after["result"]["quality_flags"]
+    assert after["result"]["energy_mwh"] == 0
+    frozen = assumed_state_for_issue(latest)
+    assert frozen
+    assert {k: v for k, v in frozen.as_dict().items() if k != "losses"} == before
+    assert read.forecast(1, forecast_id=latest.pk)["assumed_state"] is None
 
 
 def test_pre_pin_silent_and_damaged_evidence_omits_line_and_logs_fault(
@@ -684,13 +690,26 @@ def test_station_return_question_names_stations_and_tomorrow_basis_once(
             for unwanted in forbidden:
                 assert unwanted not in body
 
-    # When tomorrow's forecast has not yet counted those stations as out, the mail says so.
-    pinned(tomorrow_issue)
+    # A new loss invalidates the basis until the day can be recalculated.
+    from pyracast.method_forecasts.assumed_state import assumed_state_for_issue
+
+    whole = assumed_state_for_issue(pinned(tomorrow_issue))
+    assert whole
     delivery.language = "en"
     delivery.prepared_message = None
     delivery.save(update_fields=("language", "prepared_message"))
     prepare_delivery(delivery, at)
     msg_in = build_message(delivery)
+    assert "Inverter stations 4\u20137 out since 3 Jan 2027. Still out?" in msg_in.body
+    assert "counted as out for tomorrow" not in msg_in.body
+    delivery = NotificationDelivery.objects.get(pk=delivery.pk)
+    assert delivery.prepared_message
+    # A previously composed email still explains the original basis.
+    frozen_context = {
+        **delivery.prepared_message["report_context"],
+        "assumed_state": whole.as_dict(),
+    }
+    msg_in = render_message(delivery, frozen_context, prepared_at=at, stale=False)
     expected_in = (
         "Inverter stations 4\u20137 out since 3 Jan 2027, not counted as out for tomorrow. "
         "Still out?"
@@ -995,7 +1014,10 @@ def test_station_basis_matches_counted_station_ids_not_start_day_and_count(
     # and station 4 is answered in the morning so only station 17 is asked.
     counted_4 = loss(system, plant, date(2027, 1, 3), station=4)
     offset = (at.date() + DAY - NOW.date()).days
-    pinned(read.issue(offset, issued_at=at), counted_4)
+    from pyracast.method_forecasts.assumed_state import assumed_state_for_issue
+
+    original = assumed_state_for_issue(pinned(read.issue(offset, issued_at=at), counted_4))
+    assert original
     late_17 = loss(system, plant, date(2027, 1, 3), station=17)
     monkeypatch.setattr(timezone, "now", lambda: at)
     record_open_loss_answer(
@@ -1030,7 +1052,17 @@ def test_station_basis_matches_counted_station_ids_not_start_day_and_count(
         delivery.prepared_message = None
         delivery.save(update_fields=("language", "prepared_message"))
         prepare_delivery(delivery, at)
-        message = build_message(delivery)
+        fresh = build_message(delivery)
+        assert "17" in fresh.body
+        assert expected_prompt not in fresh.body
+        assert expected_summary not in fresh.body
+        delivery = NotificationDelivery.objects.get(pk=delivery.pk)
+        assert delivery.prepared_message
+        frozen_context = {
+            **delivery.prepared_message["report_context"],
+            "assumed_state": original.as_dict(),
+        }
+        message = render_message(delivery, frozen_context, prepared_at=at, stale=False)
         html = unescape(str(message.alternatives[0][0])).replace("\xa0", " ")
         for body in (message.body, html):
             assert expected_prompt in body

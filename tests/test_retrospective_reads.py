@@ -377,9 +377,8 @@ def test_only_an_automatic_past_read_without_an_issue_fetches_an_estimate(
             assert '"payloads"' in columns
             assert '"inputs"' in columns
             assert '"diagnostics"' in columns
-            assert all(
-                f'"{name}"' not in columns for name in ("steps", "stages", "outage_scenarios")
-            )
+            assert '"steps"' in columns
+            assert '"stages"' in columns
 
 
 def test_retrospective_read_falls_back_from_15_to_60_without_logging_damage(
@@ -423,3 +422,83 @@ def test_retrospective_read_falls_back_from_15_to_60_without_logging_damage(
         assert len(retro["intervals"]) == 24
         assert retro["energy_mwh"] == pytest.approx(22)
         assert not [r for r in caplog.records if "forecast_read_fault" in r.getMessage()]
+
+
+def test_exhausted_replacement_applies_only_to_matching_inputs(series_reads: SeriesReads) -> None:
+    from pyracast.accounts.authorization import Member
+    from pyracast.incidents.operations import save_incident
+    from pyracast.method_forecasts import retrospective
+    from pyracast.method_forecasts.models import RetrospectiveRequest
+    from pyracast.method_forecasts.retrospective_freshness import Slot, classify_slots
+    from pyracast.method_forecasts.retrospective_runtime import deliver_retrospective_unit
+    from tests.support.incidents import incident
+
+    read = series_reads
+    slots = []
+    for offset in range(-12, -2):
+        read.meter(offset)
+        row = read.retrospective(offset, EARLY)
+        slots.append(Slot(row.target_date, row.slot_at))
+        noon = datetime.combine(row.target_date, time(12), ZoneInfo(read.system.region.timezone))
+
+        save_incident(
+            Member(read.system.member),
+            read.system.tenant.pk,
+            read.system.region.pk,
+            read.plant.pk,
+            kind="maintenance",
+            title="",
+            notes="",
+            starts_at=noon,
+            ends_at=noon + timedelta(hours=1),
+            effect="grid_limit",
+            grid_limit_mw=5,
+            stations_out=[],
+            available_dc_mw=None,
+        )
+    assert read.forecast(-3)["forecast_update"]["state"] == "updating"
+    inputs = retrospective.latest_inputs(read.plant, NOW, automatic=True)
+    assert inputs
+    facts, capacity = inputs
+    assessments = classify_slots(read.plant, facts, capacity, slots, NOW)
+    request = RetrospectiveRequest(
+        plant=read.plant,
+        facts=facts,
+        capacity=capacity,
+        origin="automatic",
+        first_day=slots[0].target_date,
+        last_day=slots[-1].target_date,
+        times=["08:50"],
+        created_at=NOW,
+    )
+    retrospective.create_locked_request(request, assessments)
+    request.units.update(attempts=3)
+    for key in request.units.values_list("pk", flat=True):
+        deliver_retrospective_unit(key)
+    assert request.units.filter(reason="attempts_exhausted").count() == 10
+    assert read.forecast(-3)["forecast_update"]["state"] == "failed"
+    with CaptureQueriesContext(connection) as one:
+        [single] = read.compare(-3, -3)
+    with CaptureQueriesContext(connection) as ten:
+        days = read.compare(-12, -3)
+    assert len(ten) == len(one)
+    assert single == days[-1]
+    assert all(day["forecast_update_state"] == "failed" for day in days)
+    assert all(day["compared_intervals"] > 0 for day in days)
+
+    retry = RetrospectiveRequest(
+        plant=read.plant,
+        facts=facts,
+        capacity=capacity,
+        actor=read.system.member,
+        first_day=slots[0].target_date,
+        last_day=slots[0].target_date,
+        times=["08:50"],
+        created_at=NOW,
+    )
+    retrospective.create_locked_request(retry, assessments[:1])
+    assert read.forecast(-12)["forecast_update"]["state"] == "updating"
+    assert read.forecast(-3)["forecast_update"]["state"] == "failed"
+    incident(read.system, read.plant, noon + timedelta(hours=2), noon + timedelta(hours=3))
+    assert read.forecast(-3)["forecast_update"]["state"] == "updating"
+    assert read.compare(-3, -3)[0]["forecast_update_state"] == "updating"

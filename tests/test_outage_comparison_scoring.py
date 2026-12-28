@@ -13,7 +13,6 @@ from openpyxl import load_workbook
 from pyracast.accounts.authorization import Member as WorkspaceMember
 from pyracast.incidents.operations import save_incident
 from pyracast.local_time import local_day_bounds
-from pyracast.plants.day_reason import DayReason
 from pyracast.plants.issue_choice import chosen_days
 from pyracast.plants.models import (
     MeasurementBasis,
@@ -52,7 +51,7 @@ def _save_stop(
     )
 
 
-def test_partly_stopped_hourly_day_excludes_stopped_hours_and_keeps_daily_in_force_error(
+def test_partly_stopped_hourly_day_scores_stopped_hours_and_keeps_daily_in_force_error(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -74,13 +73,12 @@ def test_partly_stopped_hourly_day_excludes_stopped_hours_and_keeps_daily_in_for
     for h in stopped:
         assert h["forecast_energy_mwh"] == 0.0
         assert h["outage"] is True
-        assert h["scored"] is False
-        assert h["forecast_error_mwh"] is None
-    assert compared["compared_intervals"] == len(compared["hours"]) - 2
+        assert h["scored"] is True
+        assert h["forecast_error_mwh"] == -20
+    assert compared["compared_intervals"] == len(compared["hours"])
     assert compared["reason"] is None
     assert compared["forecast_error_total_mwh"] is not None
 
-    # Excel workbook leaves difference cells empty on stopped hours while marking Outage status.
     export = read.client.get(
         f"/api/tenants/{read.system.tenant.pk}/regions/{read.system.region.pk}"
         f"/plants/{read.plant.pk}/performance/export/",
@@ -103,15 +101,14 @@ def test_partly_stopped_hourly_day_excludes_stopped_hours_and_keeps_daily_in_for
         assert len(outage_rows) == 2
         for row in outage_rows:
             assert row[fc_col] == 0
-            assert row[diff_col] is None
+            assert row[diff_col] == -20
     finally:
         wb.close()
 
 
-def test_unknown_effect_outage_day_scores_unaffected_hours_and_marks_full_unknown_day(
+def test_unknown_effect_outage_day_scores_all_hours_and_marks_full_unknown_day(
     series_reads: SeriesReads,
 ) -> None:
-    assert hasattr(DayReason, "OUTAGE_IMPACT_UNKNOWN"), "DayReason.OUTAGE_IMPACT_UNKNOWN missing"
     read = series_reads
     day = local_day(-1)
     start, _ = local_day_bounds(day, read.system.region.timezone)
@@ -121,13 +118,12 @@ def test_unknown_effect_outage_day_scores_unaffected_hours_and_marks_full_unknow
 
     [compared] = read.compare(-1, -1)
     assert compared["reason"] is None
-    assert compared["compared_intervals"] == len(compared["hours"]) - 2
+    assert compared["compared_intervals"] == len(compared["hours"])
     assert compared["forecast_error_total_mwh"] is not None
     affected = [h for h in compared["hours"] if h["outage"]]
     assert len(affected) == 2
-    assert all(h["scored"] is False and h["forecast_error_mwh"] is None for h in affected)
+    assert all(h["scored"] is True and h["forecast_error_mwh"] == 20 for h in affected)
 
-    # Full-day unknown-effect outage leaves zero scored hours -> outage_impact_unknown.
     day_full = local_day(-2)
     start_full, end_full = local_day_bounds(day_full, read.system.region.timezone)
     read.meter(-2, energy_mwh=20)
@@ -135,13 +131,15 @@ def test_unknown_effect_outage_day_scores_unaffected_hours_and_marks_full_unknow
     _save_stop(read, start_full, end_full, effect="unknown")
 
     [compared_full] = read.compare(-2, -2)
-    assert compared_full["reason"] == "outage_impact_unknown"
-    assert compared_full["compared_intervals"] == 0
-    assert compared_full["forecast_error_total_mwh"] is None
+    assert compared_full["reason"] is None
+    assert compared_full["compared_intervals"] == 11
+    assert compared_full["forecast_error_total_mwh"] == 220
 
 
-def test_quarter_plant_partial_hour_stop_excludes_only_the_overlapped_quarter_and_keeps_15m_mode(
+@pytest.mark.parametrize("whole_hour", [False, True])
+def test_quarter_plant_scores_stopped_quarters_and_keeps_15m_mode(
     series_reads: SeriesReads,
+    whole_hour: bool,
 ) -> None:
     read = series_reads
     read.plant.forecast_interval_minutes = 15
@@ -217,21 +215,23 @@ def test_quarter_plant_partial_hour_stop_excludes_only_the_overlapped_quarter_an
         diagnostics=issue.diagnostics,
     )
 
-    # Stop only 10:15-10:30 local (one quarter inside hour 10:00-11:00).
-    stop_start = start + 10 * HOUR + quarter
-    stop_end = stop_start + quarter
+    # A newer hourly-only candidate lacks the comparable quarters.
+    read.issue(-1, issued_at=start - timedelta(hours=14), power_mw=20)
+    stop_start = start + 10 * HOUR if whole_hour else start + 10 * HOUR + quarter
+    stop_end = stop_start + (HOUR if whole_hour else quarter)
     _save_stop(read, stop_start, stop_end, effect="plant_stopped")
 
     answer = read.read("performance", start_date=day.isoformat(), end_date=day.isoformat())
     assert answer["comparison_interval_minutes"] == 15
     [compared] = answer["days"]
-    unscored = [h for h in compared["hours"] if not h["scored"]]
-    assert len(unscored) == 1
-    assert datetime.fromisoformat(unscored[0]["start"]) == stop_start
-    assert unscored[0]["outage"] is True
-    assert unscored[0]["forecast_energy_mwh"] == 0.0
-    assert unscored[0]["forecast_error_mwh"] is None
-    assert compared["compared_intervals"] == len(compared["hours"]) - 1
+    marked = [h for h in compared["hours"] if h["outage"]]
+    assert len(marked) == (4 if whole_hour else 1)
+    for index, item in enumerate(marked):
+        assert datetime.fromisoformat(item["start"]) == stop_start + index * quarter
+        assert item["outage"] is True
+        assert item["forecast_energy_mwh"] == 0.0
+        assert item["forecast_error_mwh"] == -5
+    assert compared["compared_intervals"] == len(compared["hours"])
 
 
 def test_comparison_replays_split_equipment_without_fetching_full_stages(
@@ -302,7 +302,7 @@ def test_outage_day_candidate_and_version_scoring_stays_batched_as_days_grow(
     read = series_reads
     zone = read.system.region.timezone
     winners: dict[object, int] = {}
-    for offset in range(-6, 0):
+    for offset in range(-10, 0):
         day = local_day(offset)
         start, _ = local_day_bounds(day, zone)
         read.meter(offset, energy_mwh=20)
@@ -338,39 +338,39 @@ def test_outage_day_candidate_and_version_scoring_stays_batched_as_days_grow(
             )
         _save_stop(read, start + 10 * HOUR, start + 12 * HOUR, effect="plant_stopped")
     # Keep the real dirty flag set by _save_stop and warm up the test client session so
-    # chosen_q2/q6 and api_q2/q6 verify O(1) batching across the real dirty assessment path too.
+    # chosen_q1/q10 and api_q1/q10 verify O(1) batching across the real dirty assessment path too.
     read.plant.refresh_from_db()
     assert read.plant.forecast_updates_dirty_since is not None
     assert read.plant.region is not None
     assert read.plant.current_configuration is not None
 
-    with CaptureQueriesContext(connection) as chosen_q2:
-        picked_2 = chosen_days(read.plant, local_day(-2), local_day(-1), now=NOW)
-    with CaptureQueriesContext(connection) as chosen_q6:
-        picked_6 = chosen_days(read.plant, local_day(-6), local_day(-1), now=NOW)
+    with CaptureQueriesContext(connection) as chosen_q1:
+        picked_1 = chosen_days(read.plant, local_day(-1), local_day(-1), now=NOW)
+    with CaptureQueriesContext(connection) as chosen_q10:
+        picked_10 = chosen_days(read.plant, local_day(-10), local_day(-1), now=NOW)
 
-    assert len(picked_2) == 2
-    for offset in range(-6, 0):
+    assert len(picked_1) == 1
+    for offset in range(-10, 0):
         day = local_day(offset)
-        picked_issue = picked_6[day].issue
+        picked_issue = picked_10[day].issue
         assert picked_issue is not None
         assert picked_issue.pk == winners[day]
-        assert picked_6[day].version is not None
-    assert len(chosen_q6) == len(chosen_q2), (
-        f"chosen_days queries grew from {len(chosen_q2)} (2 outage days) "
-        f"to {len(chosen_q6)} (6 outage days)"
+        assert picked_10[day].version is not None
+    assert len(chosen_q10) == len(chosen_q1), (
+        f"chosen_days queries grew from {len(chosen_q1)} (1 outage day) "
+        f"to {len(chosen_q10)} (10 outage days)"
     )
 
     read.client.get("/api/session/")
-    with CaptureQueriesContext(connection) as api_q2:
-        compared_2 = read.compare(-2, -1)
-    with CaptureQueriesContext(connection) as api_q6:
-        compared_6 = read.compare(-6, -1)
-    assert len(compared_2) == 2
-    assert len(compared_6) == 6
-    assert len(api_q6) == len(api_q2), (
-        f"performance API queries grew from {len(api_q2)} (2 outage days) "
-        f"to {len(api_q6)} (6 outage days)"
+    with CaptureQueriesContext(connection) as api_q1:
+        compared_1 = read.compare(-1, -1)
+    with CaptureQueriesContext(connection) as api_q10:
+        compared_10 = read.compare(-10, -1)
+    assert len(compared_1) == 1
+    assert len(compared_10) == 10
+    assert len(api_q10) == len(api_q1), (
+        f"performance API queries grew from {len(api_q1)} (1 outage day) "
+        f"to {len(api_q10)} (10 outage days)"
     )
 
 
@@ -489,19 +489,19 @@ def test_settled_outage_updates_stay_batched_as_days_grow(
         )
 
 
-def test_an_outage_hour_does_not_decide_which_forecast_is_closest(
+def test_a_partial_stop_changes_which_forecast_is_closest(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
     day = local_day(-1)
     start, _ = local_day_bounds(day, read.system.region.timezone)
-    read.meter(-1, 0.0, by_hour={11: 10.0})
-    # With the outage hour counted, the later forecast would be closer: 2 MWh against 5 MWh.
+    read.meter(-1, 0.0, by_hour={10: 5.0, 11: 10.0})
+    # After a half-hour stop, 10 MW delivers the measured 5 MWh.
     closest = read.issue(
-        -1, issued_at=start - timedelta(hours=16), power_mw=0.0, by_hour={10: 5.0, 11: 10.0}
+        -1, issued_at=start - timedelta(hours=16), power_mw=0.0, by_hour={10: 10.0, 11: 10.0}
     )
-    read.issue(-1, issued_at=start - timedelta(hours=15), power_mw=0.0, by_hour={11: 12.0})
-    _save_stop(read, start + 10 * HOUR, start + 11 * HOUR, effect="unknown")
+    read.issue(-1, issued_at=start - timedelta(hours=15), power_mw=0.0, by_hour={10: 5.0, 11: 10.0})
+    _save_stop(read, start + 10 * HOUR, start + 10.5 * HOUR, effect="plant_stopped")
 
     [compared] = read.compare(-1, -1)
     assert datetime.fromisoformat(compared["forecast_slot_at"]) == closest.slot_at
@@ -545,27 +545,42 @@ def test_retrospective_outage_scoring_matches_across_solo_mixed_forecast_and_wor
     )
     _save_stop(read, retro_start + 10 * HOUR, retro_start + 11 * HOUR, effect="plant_stopped")
 
-    # The stopped hour keeps its stored 5 MWh and is not scored: the day's error is 0, not 5.
     [solo] = read.compare(-2, -2)
     assert datetime.fromisoformat(solo["forecast_slot_at"]) == estimate.slot_at
-    assert solo["compared_intervals"] == 1
+    assert solo["compared_intervals"] == 2
     assert solo["forecast_error_total_mwh"] == pytest.approx(0.0)
     solo_by_hour = {
         datetime.fromisoformat(h["start"]).astimezone(zone).hour: h for h in solo["hours"]
     }
     assert solo_by_hour[10]["outage"] is True
-    assert solo_by_hour[10]["scored"] is False
-    assert solo_by_hour[10]["forecast_energy_mwh"] == pytest.approx(5.0)
-    assert solo_by_hour[10]["forecast_error_mwh"] is None
+    assert solo_by_hour[10]["scored"] is True
+    assert solo_by_hour[10]["forecast_energy_mwh"] == 0
+    assert solo_by_hour[10]["forecast_error_mwh"] == 0
     assert solo_by_hour[11]["scored"] is True
     assert solo_by_hour[11]["forecast_error_mwh"] == pytest.approx(0.0)
 
     # The Forecast page shows the same estimate.
     online = read.forecast(-2)
     assert online["retrospective"] is not None
-    assert online["retrospective"]["energy_mwh"] == pytest.approx(15.0)
+    assert online["retrospective"]["energy_mwh"] == pytest.approx(10.0)
 
-    # Excel workbook for the solo retrospective range keeps stored 5 MWh on the stopped hour.
+    download = read.client.get(
+        read.path("forecast/export"),
+        {"date": retro_day.isoformat(), "expected_stamp": online["figure_stamp"]},
+        headers={"Accept-Language": "en"},
+    )
+    assert download.status_code == 200
+    book = load_workbook(BytesIO(download.content), data_only=True)
+    try:
+        hourly = [
+            (start.hour, end.hour, energy)
+            for start, end, energy, *_ in book["Forecast"].values
+            if isinstance(start, (datetime, time)) and isinstance(end, (datetime, time))
+        ]
+        assert hourly == [(10, 11, 0), (11, 12, 10)]
+    finally:
+        book.close()
+
     solo_export = read.client.get(
         read.path("performance/export"),
         {"start_date": retro_day.isoformat(), "end_date": retro_day.isoformat()},
@@ -585,8 +600,8 @@ def test_retrospective_outage_scoring_matches_across_solo_mixed_forecast_and_wor
             if row[status_col] == "Outage"
         ]
         assert len(outage_rows) == 1
-        assert outage_rows[0][fc_col] == pytest.approx(5.0)
-        assert outage_rows[0][diff_col] is None
+        assert outage_rows[0][fc_col] == 0
+        assert outage_rows[0][diff_col] == 0
     finally:
         wb.close()
 
@@ -596,7 +611,6 @@ def test_retrospective_outage_scoring_matches_across_solo_mixed_forecast_and_wor
     mixed_retro, _mixed_live = read.compare(-2, -1)
     assert mixed_retro == solo
 
-    # Unknown-effect outage on a retrospective-only day also excludes the affected hour.
     unk_day = local_day(-3)
     unk_start, _ = local_day_bounds(unk_day, read.system.region.timezone)
     read.meter(-3, 0.0, by_hour={11: 10.0})
@@ -609,11 +623,11 @@ def test_retrospective_outage_scoring_matches_across_solo_mixed_forecast_and_wor
     _save_stop(read, unk_start + 10 * HOUR, unk_start + 11 * HOUR, effect="unknown")
     [unk_solo] = read.compare(-3, -3)
     assert datetime.fromisoformat(unk_solo["forecast_slot_at"]) == unk_estimate.slot_at
-    assert unk_solo["compared_intervals"] == 1
-    assert unk_solo["forecast_error_total_mwh"] == pytest.approx(0.0)
+    assert unk_solo["compared_intervals"] == 2
+    assert unk_solo["forecast_error_total_mwh"] == pytest.approx(5.0)
 
 
-def test_outage_hour_and_missing_value_day_agreement_and_full_outage_reason(
+def test_outage_hour_and_missing_value_day_agreement_and_full_outage_score(
     series_reads: SeriesReads,
 ) -> None:
     read = series_reads
@@ -650,15 +664,15 @@ def test_outage_hour_and_missing_value_day_agreement_and_full_outage_reason(
     [comp1] = read.compare(-2, -2)
     assert comp1["reason"] is None
     assert comp1["plan_state"] == "paired"
-    assert comp1["compared_intervals"] == 2
-    assert comp1["forecast_error_total_mwh"] == pytest.approx(3.0)
-    assert comp1["forecast_error_average_mwh"] == pytest.approx(1.5)
+    assert comp1["compared_intervals"] == 3
+    assert comp1["forecast_error_total_mwh"] == pytest.approx(23.0)
+    assert comp1["forecast_error_average_mwh"] == pytest.approx(7.67)
     assert comp1["plan_error_total_mwh"] == pytest.approx(5.0)
-    assert comp1["plan_error_average_mwh"] == pytest.approx(2.5)
-    assert comp1["lower_error"] == "forecast"
+    assert comp1["plan_error_average_mwh"] == pytest.approx(1.67)
+    assert comp1["lower_error"] == "plan"
     by_hour = {datetime.fromisoformat(h["start"]).astimezone(zone).hour: h for h in comp1["hours"]}
     assert by_hour[12]["outage"] is True
-    assert by_hour[12]["scored"] is False
+    assert by_hour[12]["scored"] is True
     assert by_hour[13]["actual_energy_mwh"] is None
     assert by_hour[13]["scored"] is False
 
@@ -712,12 +726,101 @@ def test_outage_hour_and_missing_value_day_agreement_and_full_outage_reason(
     finally:
         wb.close()
 
-    # Day -4: full-day plant_stopped outage -> reason == "full_outage"
     day3 = local_day(-4)
     start3, end3 = local_day_bounds(day3, read.system.region.timezone)
     read.meter(-4, 0.0)
     read.issue(-4, issued_at=datetime.combine(local_day(-5), time(9, 50), zone), power_mw=20.0)
     _save_stop(read, start3, end3, effect="plant_stopped")
     [comp3] = read.compare(-4, -4)
-    assert comp3["reason"] == "full_outage"
-    assert comp3["compared_intervals"] == 0
+    assert comp3["reason"] is None
+    assert comp3["compared_intervals"] == 11
+    assert comp3["forecast_error_total_mwh"] == 0
+
+
+def test_disjoint_pending_hours_leave_the_common_morning_comparable(
+    series_reads: SeriesReads,
+) -> None:
+    from pyracast.incidents.models import IncidentRevision
+    from pyracast.incidents.operations import finish_incident
+    from tests.support.invariants import stored_again
+
+    read = series_reads
+    start, _ = local_day_bounds(local_day(-1), read.system.region.timezone)
+    read.meter(-1, energy_mwh=10)
+    first = read.issue(-1, issued_at=start - 16 * HOUR, power_mw=10)
+    second = read.issue(-1, issued_at=start - 15 * HOUR, power_mw=15)
+    scope = (
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+    )
+    losses = [
+        save_incident(
+            *scope,
+            kind="maintenance",
+            title="",
+            notes="",
+            starts_at=start + h * HOUR,
+            ends_at=start + (h + 1) * HOUR,
+            effect="grid_limit",
+            grid_limit_mw=20,
+            stations_out=[],
+            available_dc_mw=None,
+        )
+        for h in (11, 15)
+    ]
+    ids = [IncidentRevision.objects.get(incident=loss).pk for loss in losses]
+    stored_again(second, inputs={**second.inputs, "incident_revision_ids": ids})
+    finish_incident(
+        *scope, incident_id=losses[1].pk, expected_revision=losses[1].revision, cancel=True
+    )
+    [day] = read.compare(-1, -1)
+    assert datetime.fromisoformat(day["forecast_slot_at"]) == first.slot_at
+    assert day["compared_intervals"] == len(day["hours"]) - 2
+    assert sum(h["forecast_energy_mwh"] is None for h in day["hours"]) == 1
+
+    stored_again(second, inputs={**second.inputs, "incident_revision_ids": ids[:1]})
+    [complete] = read.compare(-1, -1)
+    assert datetime.fromisoformat(complete["forecast_slot_at"]) == second.slot_at
+    assert complete["compared_intervals"] == len(complete["hours"])
+
+
+def test_an_export_limit_still_marks_ac_generation_after_a_basis_change(
+    series_reads: SeriesReads,
+) -> None:
+    from copy import copy
+
+    from pyracast.plants.models import Plant
+
+    read = series_reads
+    start, _ = local_day_bounds(local_day(-1), read.system.region.timezone)
+    save_incident(
+        WorkspaceMember(read.system.member),
+        read.system.tenant.pk,
+        read.system.region.pk,
+        read.plant.pk,
+        kind="maintenance",
+        title="",
+        notes="",
+        starts_at=start + 11 * HOUR,
+        ends_at=start + 12 * HOUR,
+        effect="grid_limit",
+        grid_limit_mw=2,
+        stations_out=[],
+        available_dc_mw=None,
+    )
+    config = copy(read.plant.current_configuration)
+    assert config is not None
+    config.pk = None
+    config.revision += 1
+    config.measurement_basis = MeasurementBasis.AC_GENERATION
+    config.save(force_insert=True)
+    Plant.objects.filter(pk=read.plant.pk).update(current_configuration=config)
+    read.plant.current_configuration = config
+    read.meter(-1, energy_mwh=9)
+    read.issue(-1, issued_at=start - 16 * HOUR, power_mw=10)
+    [day] = read.compare(-1, -1)
+    [marked] = [h for h in day["hours"] if h["outage"]]
+    assert marked["forecast_energy_mwh"] == 10
+    assert marked["scored"]

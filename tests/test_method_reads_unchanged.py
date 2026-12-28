@@ -77,16 +77,18 @@ def _unexpected_forecast_reads(relative: Path, source: str) -> set[str]:
         "plants/history.py": {
             "issue_choice",
             "chosen_days",
-            "chosen_retrospective_day",
+            "MethodIssueOrigin",
             "issued_forecasts",
         },
         "plants/issue_choice.py": {
             "MethodIssue",
             "current_forward_days",
+            "comparison_issues_by_id",
             "issued_forecasts",
             "issue_options",
             "issues_by_id",
         },
+        "plants/incident_forecasts.py": {"MethodIssue"},
         "plants/method_outlook.py": {
             "issued_forecasts",
             "issue_is_stale",
@@ -278,13 +280,13 @@ def test_forecast_read_scans_detect_forbidden_references(
 
 
 def test_the_day_forecast_read_uses_the_shared_estimate_selector() -> None:
-    selector = re.compile(r"\bchosen_retrospective_day\b")
+    selector = re.compile(r"\bchosen_days\(")
     readers = {
         source.relative_to(PACKAGE).as_posix()
         for source in PACKAGE.rglob("*.py")
         if selector.search(source.read_text(encoding="utf-8"))
     }
-    assert readers == {"plants/issue_choice.py", "plants/history.py"}
+    assert readers == {"plants/issue_choice.py", "plants/history.py", "plants/plant_days.py"}
 
 
 FORECAST_EMAIL_COMPOSITION = {

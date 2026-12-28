@@ -44,7 +44,8 @@ from pyracast.stored_data import DamagedStoredDataError
 from tests.support.change_request_boundaries import approve, incident_values, make_request_case
 from tests.support.domain import NOW
 from tests.support.forecast_replay import without_reconcile_time_budget
-from tests.support.method_email import TOMORROW
+from tests.support.method_email import TODAY, TOMORROW
+from tests.support.method_email import issue as mail_issue
 from tests.support.method_email import local_mail as local_mail
 from tests.support.notifications import SLOT, attached_sheet
 from tests.support.series_reads import HOUR, SeriesReads, local_day
@@ -532,9 +533,11 @@ def test_a_planned_hour_that_produced_in_one_quarter_counts_as_a_whole(
 def test_a_planned_hour_that_produced_during_a_partial_loss_is_scored(
     series_reads: SeriesReads, at: Clock
 ) -> None:
+    from tests.support.invariants import stored_again
+
     read = series_reads
     start = stop_yesterday(read, at)
-    save_incident(
+    panels = save_incident(
         Member(read.system.member),
         read.system.tenant.pk,
         read.system.region.pk,
@@ -549,12 +552,20 @@ def test_a_planned_hour_that_produced_during_a_partial_loss_is_scored(
         available_dc_mw=10,
     )
     read.meter(-1, by_hour={10: 0}, energy_mwh=5)
-    read.issue(-1, issued_at=start - 5 * HOUR, power_mw=40)
+    issue = read.issue(-1, issued_at=start - 5 * HOUR, power_mw=7)
+    revision = IncidentRevision.objects.get(incident=panels).pk
+    stored_again(issue, inputs={**issue.inputs, "incident_revision_ids": [revision]})
 
     [day] = read.compare(-1, -1)
 
-    outages = [datetime.fromisoformat(row["start"]) for row in day["hours"] if row["outage"]]
-    assert outages == [start + 10 * HOUR]
+    hours = {
+        int((datetime.fromisoformat(hour["start"]) - start) / HOUR): hour for hour in day["hours"]
+    }
+    assert all(hour["outage"] for hour in hours.values())
+    assert hours[10]["forecast_energy_mwh"] == 0
+    for index in (11, 12, 13):
+        assert hours[index]["scored"]
+        assert hours[index]["forecast_energy_mwh"] == 7
 
 
 @pytest.mark.parametrize("recorded", ["running", "planned", "afterwards"])
@@ -681,6 +692,32 @@ def test_an_outage_recorded_inside_a_plan_changes_what_training_leaves_out(
         zone=series_reads.system.region.timezone,
     )
     assert changed == ([], [], [(local_day(1), local_day(1))])
+
+
+def test_the_mail_keeps_a_producing_hour_inside_todays_planned_stop(morning: Morning) -> None:
+    morning.configure(SLOT - 3 * HOUR)
+    today = mail_issue(morning.facts, TODAY, SLOT - 24 * HOUR, 30, daylight_hours=(8, 10))
+    morning.outage(SLOT - 2 * HOUR, since=SLOT - HOUR, until=SLOT + HOUR, kind="maintenance")
+    morning.publish(SLOT - 15 * MINUTE)
+    configuration = today.configuration
+    assert configuration is not None
+    ProductionObservation.objects.create(
+        plant_id=today.plant_id,
+        configuration=configuration,
+        measurement_basis=configuration.measurement_basis,
+        code_run=configuration.code_run,
+        starts_at=SLOT - HOUR,
+        ends_at=SLOT,
+        energy_mwh=20,
+        recorded_by=morning.system.member,
+        source="meter",
+    )
+
+    delivery = morning.sent()
+
+    assert delivery.prepared_message is not None
+    hours = delivery.prepared_message["report_context"]["days"][0]["outage"]["intervals"]
+    assert [hours[index]["energy_mwh"] for index in (8, 9)] == [30, 0]
 
 
 def plan_tomorrow(

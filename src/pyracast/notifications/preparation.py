@@ -8,14 +8,14 @@ from typing import Any, cast
 
 from django.core.mail import EmailMultiAlternatives
 from django.db import DatabaseError, close_old_connections, transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import translation
 from django.utils.translation import pgettext
 
 from pyracast.background.failures import limited_read, log_failure
 from pyracast.db import limited_savepoint, limited_transaction
 from pyracast.incidents.evidence import IncidentEvidence, pinned_incidents
-from pyracast.incidents.models import IncidentRevision
+from pyracast.incidents.models import IncidentRevision, PlantIncident
 from pyracast.incidents.open_losses import (
     ContradictionEvidence,
     open_contradictions_in,
@@ -101,6 +101,7 @@ from pyracast.notifications.report_notes import last_mail_text
 from pyracast.notifications.send_window import may_wait, next_check, overdue
 from pyracast.notifications.zero_price_question import question_for_update
 from pyracast.outreach.last_mail import LastMailLine, LastMailState, last_mail_line
+from pyracast.plants.day_overlays import answered_outages
 from pyracast.plants.display_units import DisplayUnits
 from pyracast.plants.incident_forecasts import known_outages, overlay_records
 from pyracast.plants.intervals import (
@@ -457,6 +458,8 @@ class LastMailRead:
 
 @dataclass(frozen=True, slots=True)
 class ContradictionRead:
+    plant_id: int | None = None
+    has_plans: bool = False
     items: Mapping[int, tuple[int, ContradictionEvidence]] = field(default_factory=dict)
     read: bool = True
 
@@ -477,6 +480,7 @@ class ProductionDays:
     last_mail: LastMailRead | None = None
     contradictions: ContradictionRead | None = None
     return_hours: PrecomputedReturnHours | None = None
+    plan_answers: Mapping[int, tuple[IncidentEvidence, ...]] = field(default_factory=dict)
 
 
 NOTHING_READ = ProductionDays({})
@@ -536,19 +540,54 @@ def _limited_return_hours(
     )
 
 
+def _plan_answers(
+    delivery: NotificationDelivery, plant_id: int, now: datetime
+) -> dict[int, tuple[IncidentEvidence, ...]]:
+    today, _ = slot_days(delivery)
+    start, _ = local_day_bounds(today, delivery.schedule.region.timezone)
+    known = known_outages(plant_id, start, now, now)
+    plans = [stop for stop in known.stops if stop.planned]
+    if not plans:
+        return {}
+    plant = Plant.objects.select_related("region", "current_configuration").get(pk=plant_id)
+    answered = answered_outages(plant, known, now, {})
+    return {
+        plan.revision_id: tuple(
+            row for row in answered.stops if row.revision_id == plan.revision_id
+        )
+        for plan in plans
+    }
+
+
 def precompute_production(
     delivery: NotificationDelivery, now: datetime, known: ProductionDays = NOTHING_READ
 ) -> ProductionDays:
     """Adds what tomorrow's issue counts on, or why there is none, to what this attempt knows;
     nothing is read twice."""
     _, day = slot_days(delivery)
-    plant_id = (
+    plant_id = (known.contradictions.plant_id if known.contradictions else None) or (
         Plant.objects.filter(region_id=delivery.schedule.region_id)
         .values_list("pk", flat=True)
         .first()
     )
     if plant_id is None:
         return known
+    # A failed short read of the outage tables must not lead to another optional wait.
+    can_check_outages = known.outages_read and (
+        known.contradictions is None or known.contradictions.read
+    )
+    if can_check_outages and (known.contradictions is None or known.contradictions.has_plans):
+        known = replace(
+            known,
+            plan_answers=limited_read(
+                lambda: _plan_answers(delivery, plant_id, now),
+                {},
+                limit=CONTRADICTION_LIMIT,
+                logger=logger,
+                event="planned_stop_read_failed",
+                delivery_id=delivery.pk,
+            ),
+        )
     selected = forward_identity(plant_id, day, now, reference_until=carries_until(delivery))
     if selected is None:
         if known.missing_forecast is not None:
@@ -572,12 +611,9 @@ def precompute_production(
         )
         close_old_connections()
         latest = None
-    can_precompute_return_hours = delivery.prepared_at is None and (
-        known.contradictions is None or known.contradictions.read
-    )
     return_hours = (
         _limited_return_hours(delivery, plant_id, pinned.issue, pinned.version, now)
-        if can_precompute_return_hours
+        if delivery.prepared_at is None and can_check_outages
         else None
     )
     return replace(
@@ -651,8 +687,25 @@ def limited_contradictions(
     """Read once, before the locks; a failed read costs the email only these lines."""
     if known is not None:
         return known
+
+    def read() -> ContradictionRead:
+        region_id = delivery.schedule.region_id
+        items = open_contradictions_in(region_id, now)
+        start, _ = local_day_bounds(slot_days(delivery)[0], delivery.schedule.region.timezone)
+        plans = PlantIncident.objects.filter(
+            Q(ends_at=None) | Q(ends_at__gt=start),
+            plant_id=OuterRef("pk"),
+            planned=True,
+            cancelled_at__isnull=True,
+            starts_at__lt=now,
+        )
+        plant_id, has_plans = Plant.objects.filter(region_id=region_id).values_list(
+            "pk", Exists(plans)
+        ).first() or (None, False)
+        return ContradictionRead(plant_id, has_plans, items)
+
     return limited_read(
-        lambda: ContradictionRead(open_contradictions_in(delivery.schedule.region_id, now)),
+        read,
         ContradictionRead(read=False),
         limit=CONTRADICTION_LIMIT,
         logger=logger,
@@ -814,6 +867,7 @@ def compose(
         update_statuses=update_statuses,
         outages_read=outages_read,
         contradictions=contradictions,
+        plan_answers=production.plan_answers if production else None,
         precomputed_return_hours=production.return_hours if production is not None else None,
     )
     if issue and not outages_read:
@@ -852,6 +906,10 @@ def compose(
         state
         and (state.stations_back or not state.whole_plant or context["open_losses"])
         and _has_data(tomorrow_payload)
+        and tomorrow_payload is not None
+        and not {"outage_adjusted", "outage_update_pending"}.intersection(
+            cast(Sequence[str], tomorrow_payload.get("quality_flags", ()))
+        )
     ):
         context["assumed_state"] = state.as_dict()
     unfinished = tomorrow_figures.get("energy_mwh") is None or not outages_read

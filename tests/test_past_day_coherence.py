@@ -285,7 +285,7 @@ def test_exhausted_target_leaves_the_settled_day_after_five_attempts(
     options = issue_options(rp.plant.pk, [target], known_by=now, today=now.date()).by_day[target]
     if both:
         assert {opt.forecast_id for opt in options} == {x.pk, y.pk}
-        assert all(opt.version_id is None for opt in options)
+        assert all(opt.version_id is not None for opt in options)
     else:
         assert [opt.forecast_id for opt in options] == [y.pk]
         assert options[0].version_id == MethodIssueVersion.objects.get(issue=y, version_number=2).pk

@@ -231,7 +231,7 @@ def test_a_recorded_outage_outweighs_the_answer(series_reads: SeriesReads) -> No
     [day] = read.compare(-1, -1)
     assert [
         (hour["outage"], hour["actual_energy_mwh"], hour["scored"]) for hour in _hours(day, ZEROS)
-    ] == [(True, 0, False), (True, 0, False), (False, None, False)]
+    ] == [(True, 0, True), (True, 0, True), (False, None, False)]
 
 
 def test_quarters_are_left_out_by_whole_hours_but_not_a_curtailed_one(

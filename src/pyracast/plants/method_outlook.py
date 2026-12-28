@@ -40,7 +40,6 @@ from pyracast.plants.issued_forecasts import (
 )
 from pyracast.plants.models import (
     MethodIssue,
-    MethodIssueOrigin,
     MethodIssueVersion,
     Plant,
     PlantConfiguration,
@@ -72,6 +71,19 @@ class IssueFigureSource:
     capacity_row: Row | None = None
     version_id: int | None = None
     weather_arrived_at: datetime | None = None
+
+
+class OutageReplay(Protocol):
+    def __call__(
+        self,
+        plant: Plant,
+        issue: MethodIssue,
+        version: MethodIssueVersion | None,
+        result: dict[str, Any],
+        steps: tuple[PowerInterval, ...],
+        known: KnownOutages,
+        now: datetime,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]: ...
 
 
 class OtherFigureReader(Protocol):
@@ -108,8 +120,6 @@ class ReturnHoursAvailableReader(Protocol):
         known: KnownOutages,
         other: Mapping[str, Any] | None,
         now: datetime,
-        *,
-        as_issued: bool = False,
     ) -> bool: ...
 
 
@@ -287,16 +297,6 @@ def _issue_result(
     )
 
 
-def retrospective_value(
-    issue: MethodIssue, resolution_minutes: int = DEFAULT_FORECAST_INTERVAL_MINUTES
-) -> dict[str, Any]:
-    require_resolution(resolution_minutes)
-    source = issue_figure_source(issue, include_steps=False, include_outage_scenarios=False)
-    with decoding("method_issue", source.issue_id):
-        _, result = _decode_issue_result(source, resolution_minutes)
-        return result
-
-
 def _validated_result(raw: object, expected_minutes: int) -> dict[str, Any]:
     result = stored_result(raw)
     finite_numbers(result)
@@ -429,8 +429,13 @@ def overlay_method_figure(
     *,
     version: MethodIssueVersion | None = None,
     extra_quality_flags: Sequence[str] = (),
+    replay: OutageReplay | None = None,
+    losses: tuple[IncidentEvidence, ...] | None = None,
 ) -> tuple[dict[str, Any], Issue, dict[str, Any] | None]:
     stored, public_issue, hourly_steps = issued_day(issue, version, resolution_minutes)
+    if stored["resolution_minutes"] == 15:
+        with decoding("method_issue", issue.pk):
+            issue_power_intervals(stored, 15)
     result = deepcopy(stored)
     if extra_quality_flags:
         result["quality_flags"].extend(extra_quality_flags)
@@ -439,7 +444,16 @@ def overlay_method_figure(
         if overlays is None
         else overlays
     )
-    scenario = stops_laid_on(issue, version, result, hourly_steps, incidents, now)
+    if replay is not None and losses is not None:
+        result, scenario = replay(
+            plant, issue, version, result, hourly_steps, KnownOutages(incidents, losses), now
+        )
+    else:
+        scenario = (
+            stops_laid_on(issue, version, result, hourly_steps, incidents, now)
+            if incidents
+            else None
+        )
     return result, public_issue, scenario
 
 
@@ -453,7 +467,8 @@ def method_outlook(
     past: bool,
     selection: ForecastSelection | None,
     version: MethodIssueVersion | None = None,
-    as_issued: bool = False,
+    replay: OutageReplay | None = None,
+    losses: tuple[IncidentEvidence, ...] | None = None,
     overlays: tuple[IncidentEvidence, ...] | None = None,
 ) -> dict[str, Any]:
     require_resolution(resolution_minutes)
@@ -467,22 +482,17 @@ def method_outlook(
         extra_flags.append("archived_forecast")
     if issue.configuration_id != plant.current_configuration_id:
         extra_flags.append("previous_configuration")
-    if as_issued or issue.origin == MethodIssueOrigin.RETROSPECTIVE:
-        stored, public_issue, scenario = past_method_issue(
-            issue, resolution_minutes, include_frozen_scenario=as_issued
-        )
-        result = deepcopy(stored)
-        result["quality_flags"].extend(extra_flags)
-    else:
-        result, public_issue, scenario = overlay_method_figure(
-            plant,
-            issue,
-            resolution_minutes,
-            now,
-            overlays,
-            version=version,
-            extra_quality_flags=extra_flags,
-        )
+    result, public_issue, scenario = overlay_method_figure(
+        plant,
+        issue,
+        resolution_minutes,
+        now,
+        overlays,
+        version=version,
+        extra_quality_flags=extra_flags,
+        replay=replay,
+        losses=losses,
+    )
     configuration = cast(PlantConfiguration, issue.configuration)
     stale = not past and issue_is_stale(issue, now)
     return {
@@ -498,7 +508,7 @@ def method_outlook(
         "selection": selection,
         "issue": public_issue,
         "outage_scenario": scenario,
-        "provisional_record_days": provisional_record_days(issue, None if as_issued else version),
+        "provisional_record_days": provisional_record_days(issue, version),
     }
 
 

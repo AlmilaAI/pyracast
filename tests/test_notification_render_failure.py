@@ -20,6 +20,7 @@ from tests.support.method_email import TODAY, TOMORROW, enroll_reminder, issue
 from tests.support.method_email import fixed_stop_token as fixed_stop_token
 from tests.support.notification_transmission import replying
 from tests.support.notifications import SLOT, configured, prepare_without_wait, ready
+from tests.support.pinned_losses import pinned
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -301,8 +302,8 @@ def test_open_loss_refresh_non_database_failure_keeps_frozen_forecast_and_logs(
         stations_out=[4],
         available_dc_mw=None,
     )
-    issue(facts, TODAY, SLOT - timedelta(days=1), 40)
-    issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    pinned(issue(facts, TODAY, SLOT - timedelta(days=1), 40), loss)
+    pinned(issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50), loss)
     Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
@@ -399,9 +400,9 @@ def test_open_loss_refresh_database_failure_aborts_preparation_and_is_tried_agai
     facts = enroll_reminder(system, monkeypatch)
     plant = facts.plant
     zone = system.region.timezone
-    count_stations(plant, system.admin, SLOT - timedelta(hours=2))
-    monkeypatch.setattr("django.utils.timezone.now", lambda: SLOT - timedelta(minutes=15))
-    save_incident(
+    count_stations(plant, system.admin, SLOT - timedelta(hours=27))
+    monkeypatch.setattr("django.utils.timezone.now", lambda: SLOT - timedelta(hours=26))
+    loss = save_incident(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -415,8 +416,8 @@ def test_open_loss_refresh_database_failure_aborts_preparation_and_is_tried_agai
         stations_out=[4],
         available_dc_mw=None,
     )
-    issue(facts, TODAY, SLOT - timedelta(days=1), 40)
-    issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    pinned(issue(facts, TODAY, SLOT - timedelta(days=1), 40), loss)
+    pinned(issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50), loss)
     from pyracast.plants.models import Plant
 
     Plant.objects.filter(pk=plant.pk).update(forecast_updates_dirty_since=None)
@@ -427,20 +428,18 @@ def test_open_loss_refresh_database_failure_aborts_preparation_and_is_tried_agai
     frozen = delivery.prepared_message
     assert frozen is not None
 
-    failures = [OperationalError("Database unavailable during open-loss refresh.")]
-    from pyracast.incidents.models import IncidentRevision
+    assert frozen["report_context"]["open_losses"]
 
-    original_filter = IncidentRevision.objects.filter
+    def unavailable(*args: object, **kwargs: object) -> None:
+        raise OperationalError("Database unavailable during open-loss refresh.")
 
-    def fail_once(*args: object, **kwargs: object) -> object:
-        if failures:
-            raise failures.pop()
-        return original_filter(*args, **kwargs)
-
-    monkeypatch.setattr(IncidentRevision.objects, "filter", fail_once)
     monkeypatch.setattr("pyracast.background.clock.time", SimpleNamespace(monotonic=lambda: 0.0))
     with replying(lambda _: None) as sent:
-        assert not jobs.process_notification(delivery.pk, SLOT + timedelta(minutes=1))
+        with monkeypatch.context() as fault:
+            fault.setattr(
+                "pyracast.notifications.preparation.open_loss_prompts_known_at", unavailable
+            )
+            assert not jobs.process_notification(delivery.pk, SLOT + timedelta(minutes=1))
         delivery.refresh_from_db()
         assert (delivery.status, delivery.attempts, delivery.prepared_message) == (
             "retry",
@@ -489,8 +488,8 @@ def test_open_loss_refresh_write_failure_before_sql_keeps_frozen_forecast(
         stations_out=[4],
         available_dc_mw=None,
     )
-    issue(facts, TODAY, earliest_issue_at, 40)
-    issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    pinned(issue(facts, TODAY, earliest_issue_at, 40), loss)
+    pinned(issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50), loss)
     (delivery_id,) = enqueue_due(SLOT)
     delivery = NotificationDelivery.objects.get(pk=delivery_id)
     prepare_without_wait(delivery, SLOT)
@@ -575,6 +574,7 @@ def test_first_preparation_open_loss_failure_sends_ordinary_forecast_and_logs(
     earliest_issue_at = SLOT - timedelta(days=1)
     count_stations(plant, system.admin, earliest_issue_at - timedelta(hours=2))
     monkeypatch.setattr("django.utils.timezone.now", lambda: earliest_issue_at - timedelta(hours=1))
+    panels = failure_target.endswith("._loss_state")
     loss = save_incident(
         Member(system.member),
         system.tenant.pk,
@@ -585,12 +585,12 @@ def test_first_preparation_open_loss_failure_sends_ordinary_forecast_and_logs(
         notes="",
         starts_at=local_day_bounds(TODAY - timedelta(days=2), zone)[0],
         ends_at=None,
-        effect="stations_out",
-        stations_out=[4],
-        available_dc_mw=None,
+        effect="reduced_capacity" if panels else "stations_out",
+        stations_out=[] if panels else [4],
+        available_dc_mw=80 if panels else None,
     )
-    issue(facts, TODAY, earliest_issue_at, 40)
-    issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    pinned(issue(facts, TODAY, earliest_issue_at, 40), loss)
+    pinned(issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50), loss)
 
     # Capture the exact no-question control of this delivery by delivering with the loss resting.
     monkeypatch.setattr("django.utils.timezone.now", lambda: SLOT - timedelta(minutes=5))
@@ -686,7 +686,7 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
         stations_out=[4],
         available_dc_mw=None,
     )
-    save_incident(
+    loss = save_incident(
         Member(system.member),
         system.tenant.pk,
         system.region.pk,
@@ -700,8 +700,8 @@ def test_open_loss_guard_preserves_db_errors_other_prep_failures_and_retry_d2(
         stations_out=[5],
         available_dc_mw=None,
     )
-    issue(facts, TODAY, earliest_issue_at, 40)
-    issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50)
+    pinned(issue(facts, TODAY, earliest_issue_at, 40), first_loss, loss)
+    pinned(issue(facts, TOMORROW, SLOT - timedelta(hours=1), 50), first_loss, loss)
 
     # 1. DatabaseError during first-preparation open-loss lookup costs only one attempt.
     (db_delivery_id,) = enqueue_due(SLOT)

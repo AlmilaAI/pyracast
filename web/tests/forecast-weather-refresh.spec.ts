@@ -14,7 +14,7 @@ const issuedAt = "2026-12-26T07:38:00Z";
 async function openForecast(
     page: Page,
     options: {
-        view?: "warning" | "as_issued";
+        view?: "warning";
         locale?: "en" | "tr";
         refreshState?: "none" | "calculating" | "failed";
         outageUpdatedAt?: string | null;
@@ -63,15 +63,11 @@ async function openForecast(
                           state:
                               options.view === "warning" ? "failed" : "updated",
                           updated_at: options.outageUpdatedAt,
-                          as_issued_available: true,
-                          showing_as_issued: options.view === "as_issued",
                           late: false,
                       }
                     : {
                           state: "none",
                           updated_at: null,
-                          as_issued_available: false,
-                          showing_as_issued: false,
                           late: false,
                       },
                 refresh_state: options.refreshState ?? "none",
@@ -153,32 +149,22 @@ test("shows Turkish weather and production line while calculating and keeps figu
     await expect(failTotals.getByText("42,5")).toBeVisible();
 });
 
-for (const view of ["as_issued", "warning"] as const) {
-    test(`${view} owns the forecast time without live status or empty totals`, async ({
-        page,
-    }) => {
-        await page.setViewportSize({ width: 390, height: 840 });
-        const totals = await openForecast(page, {
-            view,
-            refreshState: "calculating",
-            outageUpdatedAt: "2026-12-26T07:50:00Z",
-        });
-        if (view === "warning") {
-            await expect(
-                page.getByText(
-                    "Could not update; showing the 10:50 forecast.",
-                    { exact: true },
-                ),
-            ).toBeVisible();
-            await expect(totals).toHaveCount(0);
-        } else {
-            await expect(
-                totals.getByText("Forecast made at 10:38", { exact: true }),
-            ).toBeVisible();
-            await expect(totals).not.toContainText("Weather data");
-            await expect(totals).not.toContainText(
-                "Calculating with newer data",
-            );
-        }
+const view = "warning";
+test(`${view} owns the forecast time without live status or empty totals`, async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 390, height: 840 });
+    const totals = await openForecast(page, {
+        view,
+        refreshState: "calculating",
+        outageUpdatedAt: "2026-12-26T07:50:00Z",
     });
-}
+    {
+        await expect(
+            page.getByText("Could not update; showing the 10:50 forecast.", {
+                exact: true,
+            }),
+        ).toBeVisible();
+        await expect(totals).toHaveCount(0);
+    }
+});
