@@ -1,6 +1,6 @@
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -13,7 +13,11 @@ from django.db.models import Q
 from django.utils import timezone
 
 from pyracast.accounts.fairness import advance_turn, band
-from pyracast.background.admission import lock_admission, try_forward_update_lock
+from pyracast.background.admission import (
+    FORWARD_UPDATE_LOCK,
+    lock_admission,
+    try_forward_update_lock,
+)
 from pyracast.background.claims import claim_unless_contended
 from pyracast.background.deadlines import DISPATCH_POLL_SECONDS, LEASE
 from pyracast.background.failures import log_failure
@@ -99,6 +103,52 @@ def exhaust(row: ForecastUpdateState, cause: str, now: datetime) -> None:
     row.settled_at = now
 
 
+def _wait_for_dispatch_lock[T](
+    state_id: int, deadline: float, acquire: Callable[[], T]
+) -> T | None:
+    remaining = int((deadline - time.monotonic()) * 1000)
+    if remaining < 1:
+        return None
+
+    def wait() -> T:
+        # Roll back only the wait on timeout so the worker can release its reservation.
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("SHOW lock_timeout")
+            previous = cursor.fetchone()
+            cursor.execute("SELECT set_config('lock_timeout', %s, true)", [str(remaining)])
+            result = acquire()
+            cursor.execute("SELECT set_config('lock_timeout', %s, true)", previous)
+            return result
+
+    return claim_unless_contended("forecast_update", state_id, wait)
+
+
+def _lock_forward_lane() -> bool:
+    # Publishers holding this lock always skip locked rows. Only workers wait, row first.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [FORWARD_UPDATE_LOCK])
+    return True
+
+
+def _forward_claim_allowed(row: ForecastUpdateState, rank: int, deadline: float) -> bool:
+    if not try_forward_update_lock() and (
+        row.dispatched_at is None
+        or not _wait_for_dispatch_lock(row.pk, deadline, _lock_forward_lane)
+    ):
+        return False
+    now = timezone.now()
+    if customer_work_held(now, rank, is_internal=row.plant.region.tenant.is_internal):
+        return False
+    return not (
+        ForecastUpdateState.objects.filter(
+            eligible_update_plant("plant__"), lane=ForecastUpdateLane.FORWARD
+        )
+        .exclude(pk=row.pk)
+        .filter(holding(ForecastUpdateStatus.RUNNING, now))
+        .exists()
+    )
+
+
 def _claim_state(
     state_id: int, lane: ForecastUpdateLane | None = None, *, bypass_admission: bool = False
 ) -> tuple[ForecastUpdateState, UUID, Plant] | None:
@@ -116,20 +166,12 @@ def _claim_state(
                 pk=state_id,
             )
         )
+        deadline = time.monotonic() + 0.250
         row = target.select_for_update(of=("self",), skip_locked=True).first()
         if row is None and lane == ForecastUpdateLane.FORWARD:
-            # Reconciliation keeps the reservation on an unchanged target. Skipping its only
-            # message would block the entire forward lane until the reservation expires.
-            with connection.cursor() as cursor:
-                cursor.execute("SHOW lock_timeout")
-                previous = cursor.fetchone()
-                cursor.execute("SET LOCAL lock_timeout = '250ms'")
-                row = (
-                    target.filter(dispatched_at__isnull=False)
-                    .select_for_update(of=("self",))
-                    .first()
-                )
-                cursor.execute("SELECT set_config('lock_timeout', %s, true)", previous)
+            # Reconciliation keeps the reservation on an unchanged target.
+            reserved = target.filter(dispatched_at__isnull=False).select_for_update(of=("self",))
+            row = _wait_for_dispatch_lock(state_id, deadline, reserved.first)
         if row is None:
             return None
         now = timezone.now()
@@ -163,29 +205,12 @@ def _claim_state(
             return None
         if not bypass_admission:
             if row.lane == ForecastUpdateLane.FORWARD:
-                if customer_work_held(
-                    now,
-                    row.customer_rank,
-                    is_internal=row.plant.region.tenant.is_internal,
-                ):
-                    if row.dispatched_at is not None and row.status in (
-                        ForecastUpdateStatus.PENDING,
-                        ForecastUpdateStatus.RETRY,
-                    ):
+                if not _forward_claim_allowed(row, row.customer_rank, deadline):
+                    if row.dispatched_at is not None:
                         row.dispatched_at = None
                         row.save(update_fields=("dispatched_at",))
                     return None
-                if not try_forward_update_lock():
-                    return None
-                if (
-                    ForecastUpdateState.objects.filter(
-                        eligible_update_plant("plant__"), lane=ForecastUpdateLane.FORWARD
-                    )
-                    .exclude(pk=row.pk)
-                    .filter(holding(ForecastUpdateStatus.RUNNING, now))
-                    .exists()
-                ):
-                    return None
+                now = timezone.now()
             elif not may_claim_background(now, BackgroundKind.FORECAST_UPDATE, row.pk):
                 return None
         token = take(row, ForecastUpdateStatus.RUNNING, now, LEASE)
