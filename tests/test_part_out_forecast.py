@@ -214,10 +214,182 @@ def test_a_station_takes_its_part_of_the_limit_where_no_inverter_power_is_record
         day = forecast(plant, *losses, ac_mw=ac_mw)
         assert isinstance(day, PartOutDay)
         (part,) = set(day.parts)
-        assert part is not None
+        assert isinstance(part, PartInService)
         return part.limit_mw
 
     assert limit(out(SUMMER, 1, 2)) == pytest.approx(AC_MW * 26 / 28)
     assert limit(out(SUMMER, 1), out(SUMMER, 1, 2)) == pytest.approx(AC_MW * 26 / 28)
     assert limit(out(SUMMER, panels_mw=0.5 * DC_MW)) == AC_MW
     assert limit(out(SUMMER, 1), ac_mw=1.1 * AC_MW) == AC_MW
+
+
+def test_a_loss_ending_mid_hour_counts_by_the_minute_and_leaves_other_hours_bit_equal(
+    plant: MethodInput,
+) -> None:
+    day_start = local_day_bounds(SUMMER, "Europe/Istanbul")[0]
+    whole = mw(forecast(plant))
+    full_loss = mw(forecast(plant, out(SUMMER, 1, 2, 3, 4)))
+
+    # 4 of 28 stations out from 10:20 to 12:45.
+    partial = PartialOutage(
+        day_start + timedelta(hours=10, minutes=20),
+        day_start + timedelta(hours=12, minutes=45),
+        frozenset({1, 2, 3, 4}),
+        None,
+    )
+    left = mw(forecast(plant, partial))
+
+    assert left[:10].tobytes() == whole[:10].tobytes()
+    assert left[13:].tobytes() == whole[13:].tobytes()
+    assert left[10] == pytest.approx((20 * whole[10] + 40 * full_loss[10]) / 60, rel=1e-12)
+    assert left[11] == pytest.approx(full_loss[11], rel=1e-12)
+    assert left[12] == pytest.approx((45 * full_loss[12] + 15 * whole[12]) / 60, rel=1e-12)
+
+
+def test_overlapping_losses_each_count_for_their_own_hours_and_never_double_count_a_station(
+    plant: MethodInput,
+) -> None:
+    day_start = local_day_bounds(SUMMER, "Europe/Istanbul")[0]
+    whole = mw(forecast(plant))
+    out_12 = mw(forecast(plant, out(SUMMER, 1, 2)))
+    out_123 = mw(forecast(plant, out(SUMMER, 1, 2, 3)))
+    out_23 = mw(forecast(plant, out(SUMMER, 2, 3)))
+
+    first = PartialOutage(
+        day_start + timedelta(hours=9),
+        day_start + timedelta(hours=13),
+        frozenset({1, 2}),
+        None,
+    )
+    second = PartialOutage(
+        day_start + timedelta(hours=11, minutes=30),
+        day_start + timedelta(hours=15),
+        frozenset({2, 3}),
+        None,
+    )
+    left = mw(forecast(plant, first, second))
+
+    assert left[:9].tobytes() == whole[:9].tobytes()
+    assert left[15:].tobytes() == whole[15:].tobytes()
+    assert left[9] == pytest.approx(out_12[9], rel=1e-12)
+    assert left[10] == pytest.approx(out_12[10], rel=1e-12)
+    assert left[11] == pytest.approx(0.5 * out_12[11] + 0.5 * out_123[11], rel=1e-12)
+    assert left[12] == pytest.approx(out_123[12], rel=1e-12)
+    assert left[13] == pytest.approx(out_23[13], rel=1e-12)
+    assert left[14] == pytest.approx(out_23[14], rel=1e-12)
+
+
+def test_ten_overlapping_losses_with_shared_station_stay_bounded_and_count_each_station_once(
+    plant: MethodInput,
+) -> None:
+    day_start = local_day_bounds(SUMMER, "Europe/Istanbul")[0]
+    whole = mw(forecast(plant))
+    # Ten records; station 1 appears in three of them.
+    losses = tuple(
+        PartialOutage(
+            day_start + timedelta(hours=7 + idx),
+            day_start + timedelta(hours=10 + idx),
+            frozenset({1, idx + 2}) if idx < 3 else frozenset({idx + 2}),
+            None,
+        )
+        for idx in range(10)
+    )
+    left = mw(forecast(plant, *losses))
+
+    assert (left <= whole + 1e-12).all()
+    assert (left <= AC_MW + 1e-12).all()
+    assert left[:7].tobytes() == whole[:7].tobytes()
+    assert left[19:].tobytes() == whole[19:].tobytes()
+    # At hour 9, records 0 ({1,2}), 1 ({1,3}), 2 ({1,4}) are active -> 4 distinct stations out.
+    expected_h9 = mw(forecast(plant, out(SUMMER, 1, 2, 3, 4)))[9]
+    assert left[9] == pytest.approx(expected_h9, rel=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("dst_day", "expected_hours"),
+    [(date(2026, 3, 29), 23), (date(2026, 10, 25), 25)],
+    ids=["spring_23h", "autumn_25h"],
+)
+def test_partial_loss_hours_handle_23_and_25_hour_dst_days(
+    dst_day: date, expected_hours: int
+) -> None:
+    zone = "Europe/Berlin"
+    inputs = invented_plant((dst_day,), 69, timezone=zone)
+    start, _ = local_day_bounds(dst_day, zone)
+    whole_day = forecast(inputs)
+    whole = mw(whole_day)
+    assert len(whole) == expected_hours
+
+    loss = PartialOutage(
+        start + timedelta(hours=9),
+        start + timedelta(hours=11, minutes=30),
+        frozenset({1, 2, 3, 4}),
+        None,
+    )
+    full_loss = mw(forecast(inputs, PartialOutage(start, None, frozenset({1, 2, 3, 4}), None)))
+    left = mw(forecast(inputs, loss))
+
+    assert len(left) == expected_hours
+    assert left[:9].tobytes() == whole[:9].tobytes()
+    assert left[12:].tobytes() == whole[12:].tobytes()
+    assert left[9] == pytest.approx(full_loss[9], rel=1e-12)
+    assert left[10] == pytest.approx(full_loss[10], rel=1e-12)
+    assert left[11] == pytest.approx(0.5 * full_loss[11] + 0.5 * whole[11], rel=1e-12)
+
+
+def test_a_past_day_target_with_intraday_loss_is_calculated_by_the_minute(
+    plant: MethodInput,
+) -> None:
+    past_target = SUMMER - 5 * DAY
+    past_inputs = invented_plant((past_target,), 69)
+    day_start = local_day_bounds(past_target, past_inputs.plant.timezone)[0]
+    whole = mw(forecast(past_inputs))
+    full_day = mw(forecast(past_inputs, out(past_target, 1, 2, 3, 4)))
+    loss = PartialOutage(
+        day_start + timedelta(hours=10, minutes=15),
+        day_start + timedelta(hours=12, minutes=45),
+        frozenset({1, 2, 3, 4}),
+        None,
+    )
+    left = mw(forecast(past_inputs, loss))
+
+    assert left[:10].tobytes() == whole[:10].tobytes()
+    assert left[13:].tobytes() == whole[13:].tobytes()
+    assert left[10] == pytest.approx(0.25 * whole[10] + 0.75 * full_day[10], rel=1e-12)
+    assert left[11] == pytest.approx(full_day[11], rel=1e-12)
+    assert left[12] == pytest.approx(0.75 * full_day[12] + 0.25 * whole[12], rel=1e-12)
+
+
+def test_a_past_day_with_an_intraday_loss_adjusts_only_those_hours_in_history(
+    plant: MethodInput,
+) -> None:
+    past_day = SUMMER - 5 * DAY
+    past_start = local_day_bounds(past_day, plant.plant.timezone)[0]
+    loss = PartialOutage(
+        past_start + timedelta(hours=10),
+        past_start + timedelta(hours=12, minutes=30),
+        frozenset({1, 2, 3, 4}),
+        None,
+    )
+    held = prepared(plant, loss, ac_mw=AC_MW)
+    world = held.record_for(SUMMER).world
+    day_idx = world.days.index(past_day)
+    hours = world.day_index == day_idx
+    dc = world.dc_mw[hours]
+    cap = world.cap_mw[hours]
+
+    reduced_dc = DC_MW * 24 / 28
+    reduced_cap = AC_MW * 24 / 28
+    np.testing.assert_allclose(dc[:10], DC_MW)
+    np.testing.assert_allclose(dc[10:12], reduced_dc)
+    assert dc[12] == pytest.approx(0.5 * reduced_dc + 0.5 * DC_MW)
+    np.testing.assert_allclose(dc[13:], DC_MW)
+    np.testing.assert_allclose(cap[:10], AC_MW)
+    np.testing.assert_allclose(cap[10:12], reduced_cap)
+    assert cap[12] == pytest.approx(0.5 * reduced_cap + 0.5 * AC_MW)
+    np.testing.assert_allclose(cap[13:], AC_MW)
+
+    # Whole target day is unaffected by the past day's loss.
+    target_idx = world.days.index(SUMMER)
+    np.testing.assert_allclose(world.dc_mw[world.day_index == target_idx], DC_MW)
+    np.testing.assert_allclose(world.cap_mw[world.day_index == target_idx], AC_MW)

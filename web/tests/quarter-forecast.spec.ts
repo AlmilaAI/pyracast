@@ -147,7 +147,7 @@ async function openQuarterForecast(
     };
 
     const requests: URLSearchParams[] = [];
-    await page.route("**/plants/21/forecast/**", (route) => {
+    await page.route("**/plants/21/forecast/?**", (route) => {
         requests.push(new URL(route.request().url()).searchParams);
         return route.fulfill({
             json: answer("PlantForecastOutput", {
@@ -307,23 +307,23 @@ test("15-minute forecast renders gapless quarter chart, closed hour table with d
     );
     expect(overflow).toBe(false);
 
-    // The file holds one row per daylight quarter (06:00-17:00) in plant time and no subtotal rows.
+    // The server workbook export is requested for the 15-minute forecast day.
+    const exportQueries: string[] = [];
+    await page.route("**/plants/21/forecast/export/**", (route) => {
+        exportQueries.push(new URL(route.request().url()).search);
+        return route.fulfill({
+            status: 200,
+            contentType:
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            body: "forecast-workbook",
+        });
+    });
     const download = page.waitForEvent("download");
     await page
         .getByRole("button", { name: "Download Excel", exact: true })
         .click();
-    const parsed = await downloadedRecords(await download);
-    expect(parsed).toHaveLength(44);
-    expect(parsed[0]).toMatchObject({
-        Date: "2026-11-14",
-        Start: "06:00",
-        End: "06:15",
-    });
-    expect(parsed.at(-1)).toMatchObject({
-        Date: "2026-11-14",
-        Start: "16:45",
-        End: "17:00",
-    });
+    expect((await download).suggestedFilename()).toContain("-2026-11-14-");
+    expect(exportQueries).toEqual(["?date=2026-11-14&resolution_minutes=15"]);
 
     // Another day starts with every hour closed again.
     await page.getByLabel("Day", { exact: true }).fill("2026-11-15");
@@ -593,7 +593,7 @@ test("quarter forecast with mixed full-stop and unknown-impact outages preserves
         .getByRole("link", { name: /East array|Antalya solar park/ })
         .click();
 
-    await expect(page.locator(".day-total")).toHaveCount(0);
+    await expect(page.locator(".day-total")).toContainText("12.00");
     await expect(page.locator(".chart-legend")).toHaveCount(0);
     const section = page.locator(".interval-section");
     await expect(section.getByRole("columnheader")).toHaveText([
@@ -602,25 +602,10 @@ test("quarter forecast with mixed full-stop and unknown-impact outages preserves
     ]);
     await expect(
         section.locator("tr.forecast-hour-row .interval-value"),
-    ).toHaveText(["4.000", "0.000", "—"]);
-    for (const toggle of await section.locator("button[aria-expanded]").all())
-        await toggle.click();
+    ).toHaveText(["4.000", "4.000", "4.000"]);
     await expect(
-        section.locator("tr.forecast-quarter-row .interval-value"),
-    ).toHaveText([
-        "1.000",
-        "1.000",
-        "1.000",
-        "1.000",
-        "0.000",
-        "0.000",
-        "0.000",
-        "0.000",
-        "—",
-        "—",
-        "—",
-        "—",
-    ]);
+        page.getByText(/outage of unknown effect is not included/i),
+    ).toBeVisible();
 });
 
 test("quarter forecast handles all-zero days without explicit bounds and estimated outage scenarios with missing affected quarters", async ({
@@ -666,16 +651,16 @@ test("quarter forecast handles all-zero days without explicit bounds and estimat
                     result: {
                         start: nextDayStartIso,
                         end: "2026-11-15T21:00:00.000Z",
-                        complete: true,
+                        complete: false,
                         resolution_minutes: 15,
-                        energy_mwh: 2,
-                        coverage_fraction: 1,
+                        energy_mwh: null,
+                        coverage_fraction: 0.9,
                         quality_flags: [],
                         daylight: {
                             status: "normal",
-                            complete: true,
-                            energy_mwh: 2,
-                            coverage_fraction: 1,
+                            complete: false,
+                            energy_mwh: null,
+                            coverage_fraction: 0.9,
                             windows: [],
                         },
                         intervals: normalIntervals,

@@ -81,7 +81,7 @@ def _make_site(
     *,
     label: str = "",
     dc_mw: float = 14.6,
-    ac_mw: float = 11.3,
+    ac_mw: float | None = 11.3,
     export_mw: float = 11.3,
     stations: int = 10,
     storage: bool = False,
@@ -1210,3 +1210,38 @@ def test_losses_recorded_before_the_readings_were_compared_are_checked(
     whole.refresh_from_db()
     assert plant.next_stop_check_at is not None
     assert whole.next_stop_check_at is None
+
+
+def test_station_share_of_export_limit_binds_when_inverter_power_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = Row(
+        entry=1,
+        first_day=date(2026, 1, 1),
+        export_limit_mw=10.0,
+        dc_capacity_mw=15.0,
+        inverter_capacity_mw=None,
+        inverter_station_count=10,
+    )
+    loss_2 = PartialOutage(_midnight(START_DAY), None, frozenset({1, 2}), None)
+    # 0.90 * (15 * 8/10) = 10.8 > 10.0 * 8/10 = 8.0 -> stations shrink the limit to 8.0 MW.
+    assert remaining_capacity_mw(
+        row, CapacityInService(YESTERDAY, row, (loss_2,)), MeasurementBasis.NET_EXPORT
+    ) == pytest.approx(8.0)
+    # A panel-only loss without inverter power leaves the connection limit at 10.0 MW.
+    panel_loss = PartialOutage(_midnight(START_DAY), None, frozenset(), 12.0)
+    assert remaining_capacity_mw(
+        row, CapacityInService(YESTERDAY, row, (panel_loss,)), MeasurementBasis.NET_EXPORT
+    ) == pytest.approx(10.0)
+
+    # End-to-end: 2 of 10 stations out without inverter power -> 9.0 MW > 1.05 * 8.0 triggers.
+    system, plant, _ = _make_site(monkeypatch, dc_mw=15.0, ac_mw=None, export_mw=10.0)
+    outage = _record_partial(system, plant, stations_out=[1, 2])
+    _write_hours(
+        system, plant, YESTERDAY, {12: 9.0, 13: 9.2}, now=_at(TODAY, 8), monkeypatch=monkeypatch
+    )
+    monkeypatch.setattr(timezone, "now", lambda: _at(TODAY, 9))
+    check_open_stops(_at(TODAY, 9))
+    row_c = PartialLossContradiction.objects.get(incident=outage, resolved_at__isnull=True)
+    assert row_c.remaining_cap_mw == pytest.approx(8.0)
+    assert row_c.peak_mw == pytest.approx(9.2)

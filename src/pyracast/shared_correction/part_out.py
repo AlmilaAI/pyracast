@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from math import fsum
 from typing import Any, Self
 
 import numpy as np
@@ -18,6 +19,17 @@ class PartInService:
 
     panel_share: float
     limit_mw: float
+
+
+@dataclass(frozen=True, slots=True)
+class PartSlice:
+    """One constant-state piece of an hour; `seconds` is its duration."""
+
+    seconds: float
+    part: PartInService | None
+
+
+type HourPart = PartInService | tuple[PartSlice, ...] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +53,35 @@ class WholeHour:
         left = float(np.minimum(part.panel_share * steps, part.limit_mw).mean())
         if whole < _LEAST_BASE_SHARE * cap_mw or left <= part.panel_share * whole:
             return by_share
+        if left >= whole:
+            return min(part.limit_mw, self.power_mw)
         return min(part.limit_mw, self.power_mw * (left / whole))
+
+    def left_by_hour(self, part: HourPart, cap_mw: float) -> float | None:
+        """An hour with no loss keeps its figure to the last bit; one split by a loss starting or
+        ending within it takes the time-weighted mean of its pieces."""
+        if part is None:
+            return self.power_mw
+        if isinstance(part, PartInService):
+            return self.left_by(part, cap_mw)
+        if self.power_mw is None or not part or all(piece.part is None for piece in part):
+            return self.power_mw
+        if len(part) == 1:
+            only = part[0].part
+            return self.power_mw if only is None else self.left_by(only, cap_mw)
+        powers: list[float] = []
+        for piece in part:
+            value = self.power_mw if piece.part is None else self.left_by(piece.part, cap_mw)
+            if value is None:
+                return None
+            powers.append(value)
+        if all(value == self.power_mw for value in powers):
+            return self.power_mw
+        total = fsum(piece.seconds for piece in part)
+        weighted = (
+            fsum(piece.seconds * value for piece, value in zip(part, powers, strict=True)) / total
+        )
+        return min(cap_mw, max(powers), weighted)
 
 
 def _steps(uncapped: FloatArray) -> tuple[float, ...]:
@@ -69,10 +109,10 @@ class WholePlantDay:
             ),
         )
 
-    def left_by(self, parts: Sequence[PartInService | None]) -> tuple[float | None, ...]:
+    def left_by(self, parts: Sequence[HourPart]) -> tuple[float | None, ...]:
         """Per hour; one without a loss keeps its figure to the last bit."""
         return tuple(
-            hour.power_mw if part is None else hour.left_by(part, self.cap_mw)
+            hour.left_by_hour(part, self.cap_mw)
             for hour, part in zip(self.hours, parts, strict=True)
         )
 
@@ -94,9 +134,7 @@ class WholePlantDay:
         )
 
 
-def with_part_out(
-    day: DayForecast, whole: WholePlantDay, parts: Sequence[PartInService | None]
-) -> DayForecast:
+def with_part_out(day: DayForecast, whole: WholePlantDay, parts: Sequence[HourPart]) -> DayForecast:
     return replace(
         day,
         hours=tuple(

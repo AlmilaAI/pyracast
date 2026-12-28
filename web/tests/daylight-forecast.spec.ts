@@ -274,7 +274,7 @@ test("an unknown-impact outage without incident ids still links administrators t
     ).toHaveAttribute("href", "/app/w/1/plants/11/outages/");
 });
 
-test("mixed full-stop and unknown-impact outages keep known zero intervals in the single series and show an adjusted total only when complete", async ({
+test("mixed full-stop and unknown-impact outages keep full-stop zeros when complete and fall back to normal when incomplete", async ({
     page,
 }) => {
     const startMs = Date.parse("2026-11-13T21:00:00Z");
@@ -324,7 +324,8 @@ test("mixed full-stop and unknown-impact outages keep known zero intervals in th
             result: incompleteAffected,
         },
     });
-    await expect(page.locator(".day-total")).toHaveCount(0);
+    // An incomplete outage scenario over a complete forecast falls back to the normal figure, matching mail.
+    await expect(stat(page, /^Daily total/)).toContainText("22.00 MWh");
     await expect(page.locator(".chart-legend")).toHaveCount(0);
     await expect(
         page
@@ -335,12 +336,14 @@ test("mixed full-stop and unknown-impact outages keep known zero intervals in th
         page
             .getByRole("table", { name: "Hourly values" })
             .locator(".interval-value"),
-    ).toHaveText(["4.000", "0.000", "6.000", "—"]);
+    ).toHaveText(["4.000", "5.000", "6.000", "7.000"]);
     await expect(
-        page.getByText("— means no value.", { exact: true }),
-    ).toBeVisible();
+        page.locator("section.panel").getByRole("status"),
+    ).toContainText(
+        "An outage of unknown effect is not included in the forecast.",
+    );
 
-    // When the outage-adjusted daylight total is complete (e.g. unknown outage only at night), show that adjusted total.
+    // Live full stop alongside an unknown-effect outage keeps full-stop zeros and leaves unknown hours at their forecast.
     const completeAffected = {
         ...normal,
         energy_mwh: 17,
@@ -368,6 +371,11 @@ test("mixed full-stop and unknown-impact outages keep known zero intervals in th
             .getByRole("table", { name: "Hourly values" })
             .locator(".interval-value"),
     ).toHaveText(["4.000", "0.000", "6.000", "7.000"]);
+    await expect(
+        page.locator("section.panel").getByRole("status"),
+    ).toContainText(
+        "An outage of unknown effect is not included in the forecast.",
+    );
 });
 
 const rounded = {

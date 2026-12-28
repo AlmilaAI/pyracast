@@ -295,10 +295,17 @@ def issued_day(
 def result_to_act_on(
     result: Mapping[str, Any], scenario: Mapping[str, Any] | None
 ) -> Mapping[str, Any]:
-    """With the full stops of the day; an outage of unknown effect changes nothing."""
+    """With the full stops of the day; an outage of unknown effect or an incomplete scenario
+    over a complete forecast changes nothing."""
     if scenario is None or scenario["status"] == "unknown_impact":
         return result
-    return cast(Mapping[str, Any], scenario["result"])
+    affected = cast(Mapping[str, Any], scenario["result"])
+    if (
+        result.get("daylight", {}).get("energy_mwh") is not None
+        and affected.get("daylight", {}).get("energy_mwh") is None
+    ):
+        return result
+    return affected
 
 
 def stops_laid_on(

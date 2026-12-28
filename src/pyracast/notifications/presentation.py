@@ -17,7 +17,11 @@ from pyracast.incidents.open_losses import (
 )
 from pyracast.local_time import local_day_bounds
 from pyracast.method_forecasts.assumed_state import AssumedState
-from pyracast.method_forecasts.other_figure import Assumption
+from pyracast.method_forecasts.other_figure import (
+    Assumption,
+    OpenOutageItem,
+    ReturnHourStates,
+)
 from pyracast.notifications.event_messages import Step
 from pyracast.outreach.last_mail import LastMailState
 from pyracast.plants.display_units import DisplayUnits
@@ -76,6 +80,7 @@ class ReportDay:
     daylight: tuple[tuple[datetime, datetime], ...] = ()
     limit_mw: float | None = None
     other: OtherDay | None = None
+    return_hours: ReturnHourStates | None = None
 
     @property
     def listed_quarters(self) -> tuple[ReportInterval, ...]:
@@ -181,7 +186,7 @@ def figure(day: ReportDay) -> Figure:
     if day.outage_status == "unknown_impact":
         return Figure(day.total, "", "unknown", outage_unknown=True)
     if day.outage_total is None:
-        return Figure(day.total, "", "excluded")
+        return Figure(day.total, "", "excluded", outage_unknown=day.outage_unknown)
     return Figure(
         day.outage_total,
         "",
@@ -431,6 +436,40 @@ def day_from_payloads(
     )
 
 
+def _return_hour_states(raw: object) -> ReturnHourStates | None:
+    if not isinstance(raw, Mapping):
+        return None
+    raw_outages = raw.get("outages")
+    raw_hourly = raw.get("hourly_states")
+    if not isinstance(raw_outages, list) or not isinstance(raw_hourly, list) or not raw_outages:
+        return None
+    outages = tuple(
+        OpenOutageItem(
+            title=str(item.get("title") or ""),
+            effect=str(item["effect"]),
+            stations_out=tuple(int(s) for s in item.get("stations_out") or ()),
+            available_dc_mw=(
+                None if item.get("available_dc_mw") is None else float(item["available_dc_mw"])
+            ),
+        )
+        for item in raw_outages
+    )
+    hourly_states = tuple(
+        {str(key): float(value) for key, value in state.items()} for state in raw_hourly
+    )
+    raw_quarters = raw.get("quarter_states")
+    quarter_states = (
+        tuple({str(key): float(value) for key, value in state.items()} for state in raw_quarters)
+        if isinstance(raw_quarters, list)
+        else ()
+    )
+    return ReturnHourStates(
+        outages=outages,
+        hourly_states=hourly_states,
+        quarter_states=quarter_states,
+    )
+
+
 def _day(
     day: date,
     normal: dict[str, object] | None,
@@ -443,6 +482,7 @@ def _day(
     update_status: str = "",
     update_as_of: str | None = None,
     other: Mapping[str, Any] | None = None,
+    return_hours: Mapping[str, Any] | None = None,
 ) -> ReportDay:
     return replace(
         day_from_payloads(
@@ -466,6 +506,7 @@ def _day(
         )
         if other
         else None,
+        return_hours=_return_hour_states(return_hours),
         slot_at=datetime.fromisoformat(slot_at) if slot_at else None,
         update_status=update_status,
         update_as_of=datetime.fromisoformat(update_as_of) if update_as_of else None,
@@ -538,6 +579,7 @@ def report_days(context: Mapping[str, Any]) -> tuple[ReportDay, ...]:
             update_status=row.get("update_status") or "",
             update_as_of=row.get("update_as_of"),
             other=row.get("other"),
+            return_hours=row.get("return_hours"),
         )
         for row in context["days"]
     )

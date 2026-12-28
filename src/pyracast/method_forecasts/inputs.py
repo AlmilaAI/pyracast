@@ -67,7 +67,11 @@ from pyracast.plants.models import (
     PlantMethodFacts,
 )
 from pyracast.regions.models import LocationChangeStatus, Region, RegionLocationChangeRequest
-from pyracast.shared_correction.base_record import BaseRecord, InverterAcInService
+from pyracast.shared_correction.base_record import (
+    BaseRecord,
+    InverterAcInService,
+    PanelDcInService,
+)
 from pyracast.shared_correction.centre_light import CentreWeather
 from pyracast.shared_correction.repaired_base import SharedBase
 from pyracast.update_clock import is_morning, is_refresh_slot, morning_reference
@@ -195,6 +199,15 @@ class Prepared:
             for period in self.capacity_periods
         )
 
+    @property
+    def panel_dc(self) -> tuple[PanelDcInService, ...]:
+        if not any(period.capacity.losses for period in self.capacity_periods):
+            return ()
+        return tuple(
+            PanelDcInService(period.starts_at, period.capacity.dc_mw)
+            for period in self.capacity_periods
+        )
+
     @cached_property
     def losses(self) -> LossesOnDays:
         return LossesOnDays(
@@ -210,12 +223,16 @@ class Prepared:
         if whole_from is not None and self._is_read_from(whole_from, day):
             whole_from = day
         if whole_from not in self._records:
-            inputs, inverter_ac = self.inputs, self.inverter_ac
+            inputs, inverter_ac, panel_dc = self.inputs, self.inverter_ac, self.panel_dc
             if whole_from is not None:
                 inputs = replace(inputs, plant=self.losses.plant_whole_from(whole_from))
                 inverter_ac = self._inverter_ac_until(whole_from)
+                panel_dc = self._panel_dc_until(whole_from)
             self._records[whole_from] = BaseRecord(
-                inputs, inverter_ac, shared=None if self._shared is None else self._shared.base
+                inputs,
+                inverter_ac,
+                panel_dc=panel_dc,
+                shared=None if self._shared is None else self._shared.base,
             )
         return self._records[whole_from]
 
@@ -230,6 +247,13 @@ class Prepared:
         start, _ = local_day_bounds(day, self.inputs.plant.timezone)
         before = (entry for entry in self.inverter_ac if entry.starts_at < start)
         return (*before, InverterAcInService(start, None))
+
+    def _panel_dc_until(self, day: date) -> tuple[PanelDcInService, ...]:
+        if not self.panel_dc:
+            return ()
+        start, _ = local_day_bounds(day, self.inputs.plant.timezone)
+        before = (entry for entry in self.panel_dc if entry.starts_at < start)
+        return (*before, PanelDcInService(start, None))
 
 
 def site_changes(region_id: int | OuterRef) -> QuerySet[RegionLocationChangeRequest]:

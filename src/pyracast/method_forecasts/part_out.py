@@ -2,8 +2,9 @@
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, fields, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import cached_property
+from math import fsum
 from typing import Any, Self
 
 import numpy as np
@@ -19,10 +20,17 @@ from pyracast.incidents.evidence import (
 )
 from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import local_day
-from pyracast.shared_correction.part_out import PartInService, WholePlantDay, with_part_out
+from pyracast.shared_correction.part_out import (
+    HourPart,
+    PartInService,
+    PartSlice,
+    WholePlantDay,
+    with_part_out,
+)
 
 # In the stored stages of a forecast that a loss came near.
 WHOLE_PLANT = "whole_plant"
+_HOUR = timedelta(hours=1)
 
 
 @dataclass(frozen=True)
@@ -75,15 +83,32 @@ class PartOutDay(DayForecast):
     """Its hours hold the losses; `parts` says per hour what they leave of the plant."""
 
     without_losses: DayWithoutLosses = field(kw_only=True)
-    parts: tuple[PartInService | None, ...] = field(kw_only=True)
+    parts: tuple[HourPart, ...] = field(kw_only=True)
 
     @property
     def limits_mw(self) -> FloatArray:
         return limits_mw(self.parts, self.without_losses.whole.cap_mw)
 
 
-def limits_mw(parts: Iterable[PartInService | None], cap_mw: float) -> FloatArray:
-    return np.array([cap_mw if part is None else part.limit_mw for part in parts])
+def _hour_limit(part: HourPart, cap_mw: float) -> float:
+    if part is None:
+        return cap_mw
+    if isinstance(part, PartInService):
+        return part.limit_mw
+    if not part:
+        return cap_mw
+    total = fsum(piece.seconds for piece in part)
+    return (
+        fsum(
+            piece.seconds * (cap_mw if piece.part is None else piece.part.limit_mw)
+            for piece in part
+        )
+        / total
+    )
+
+
+def limits_mw(parts: Iterable[HourPart], cap_mw: float) -> FloatArray:
+    return np.array([_hour_limit(part, cap_mw) for part in parts])
 
 
 def recorded_stages(day: DayForecast) -> dict[str, object] | None:
@@ -158,5 +183,17 @@ class LossesOnDays:
 
 def parts_in_service(
     timeline: CapacityTimeline, hours: Sequence[datetime], cap_mw: float
-) -> tuple[PartInService | None, ...]:
-    return tuple(timeline.at(hour).capacity.part_in_service(cap_mw) for hour in hours)
+) -> tuple[HourPart, ...]:
+    result: list[HourPart] = []
+    for hour in hours:
+        spans = timeline.slices(hour, hour + _HOUR)
+        if len(spans) == 1:
+            result.append(spans[0][2].part_in_service(cap_mw))
+            continue
+        slices = tuple(
+            PartSlice((end - start).total_seconds(), capacity.part_in_service(cap_mw))
+            for start, end, capacity in spans
+        )
+        first = slices[0].part
+        result.append(first if all(piece.part == first for piece in slices) else slices)
+    return tuple(result)
