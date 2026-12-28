@@ -19,6 +19,7 @@ from pyracast.local_time import local_day_bounds
 from pyracast.plants.capacity import Row, in_force, plant_capacity
 from pyracast.plants.incident_forecasts import KnownOutages, counted_losses, issue_power_intervals
 from pyracast.plants.incident_policy import for_meter
+from pyracast.plants.intervals import Span, merge_spans, overlaps_any
 from pyracast.plants.issued_forecasts import capacity_for_source
 from pyracast.plants.layout import dated_layouts, method_cap_mw
 from pyracast.plants.method_outlook import issued_day, result_to_act_on, stops_laid_on
@@ -323,19 +324,79 @@ def _changed_spans(
     current: tuple[PartialOutage, ...],
     start: datetime,
     end: datetime,
-) -> list[tuple[datetime, datetime]]:
+) -> tuple[list[Span], list[Span]]:
     edges = {start, end}
     for row in (*counted, *current):
         for edge in (row.starts_at, row.back_at):
             if edge is not None and start < edge < end:
                 edges.add(edge)
-    return [(a, b) for a, b in pairwise(sorted(edges)) if _level(counted, a) != _level(current, a)]
+    equipment, grid = [], []
+    for a, b in pairwise(sorted(edges)):
+        before, after = _level(counted, a), _level(current, a)
+        if before[:2] != after[:2]:
+            equipment.append((a, b))
+        elif before[2] != after[2]:
+            grid.append((a, b))
+    return equipment, grid
 
 
-def _withhold(result: dict[str, Any], spans: list[tuple[datetime, datetime]]) -> None:
+_QUARTER = timedelta(minutes=15)
+
+
+def _intersections(changed: Sequence[Span], windows: Sequence[Span]) -> list[Span]:
+    return [
+        (max(left, start), min(right, end))
+        for left, right in changed
+        for start, end in windows
+        if left < end and start < right
+    ]
+
+
+def _limited_energy(
+    start: datetime,
+    end: datetime,
+    windows: tuple[Span, ...],
+    zeros: list[Span],
+    changed: list[Span],
+    quarters: Mapping[datetime, float | None],
+) -> float | None:
+    # As in _grid_hour, a boundary quarter carries its entire energy in its lit part.
+    # A wholly dark quarter adjacent to it retains the stored energy.
+    if not zeros:
+        return None
+    kept = []
+    while start < end:
+        stop = start + _QUARTER
+        lit = _intersections([(start, stop)], windows)
+        if not lit or _intersections(lit, zeros) != lit:
+            energy = quarters.get(start)
+            if energy is None or overlaps_any(changed, start, stop):
+                return None
+            kept.append(energy)
+        start = stop
+    return fsum(kept)
+
+
+def _apply_known_limits(
+    result: dict[str, Any],
+    spans: list[Span],
+    windows: tuple[Span, ...],
+    zeros: list[Span],
+    quarters: Mapping[datetime, float | None],
+) -> None:
+    pending = False
+    missing = False
+    removed = []
     for row in result["intervals"]:
         start, end = datetime.fromisoformat(row["start"]), datetime.fromisoformat(row["end"])
-        if any(a < end and b > start for a, b in spans):
+        if not overlaps_any(spans, start, end):
+            continue
+        if row["energy_mwh"] is None or not row.get("complete", True):
+            missing = True
+            continue
+        energy = _limited_energy(start, end, windows, zeros, spans, quarters)
+        if energy is None:
+            pending = True
             row.update(
                 energy_mwh=None,
                 partial_energy_mwh=None,
@@ -343,12 +404,25 @@ def _withhold(result: dict[str, Any], spans: list[tuple[datetime, datetime]]) ->
                 coverage_fraction=0.0,
                 complete=False,
             )
+        else:
+            removed.append(row["energy_mwh"] - energy)
+            row.update(
+                energy_mwh=energy,
+                partial_energy_mwh=energy,
+                mean_power_mw=energy * 3600 / (end - start).total_seconds(),
+            )
     for summary in (result, result.get("daylight")):
-        if summary:
+        if not summary:
+            continue
+        if pending or missing:
             summary.update(
                 energy_mwh=None, partial_energy_mwh=None, coverage_fraction=None, complete=False
             )
-    result["quality_flags"].append("outage_update_pending")
+        elif removed:
+            for key in ("energy_mwh", "partial_energy_mwh"):
+                if summary.get(key) is not None:
+                    summary[key] = max(0.0, summary[key] - fsum(removed))
+    result["quality_flags"].append("outage_update_pending" if pending else "outage_adjusted")
 
 
 def current_outage_figure(
@@ -376,9 +450,11 @@ def current_outage_figure(
         )
     )
     current = for_meter(partial_outages(known.losses or ()), configuration.measurement_basis)
-    changed = _changed_spans(counted, current, start, end) if known.losses is not None else []
+    equipment, grid = (
+        _changed_spans(counted, current, start, end) if known.losses is not None else ([], [])
+    )
     stops = tuple(row for row in known.stops if row.overlaps(start, end))
-    if changed and day is not None:
+    if (equipment or grid) and day is not None:
         pinned = capacity_for_source(issue, version)
         latest = in_force(plant_capacity(plant)[1], issue.target_date)
         if (
@@ -411,8 +487,28 @@ def current_outage_figure(
                     )
             return adjusted, scenario
     scenario = stops_laid_on(issue, version, result, steps, stops, now) if stops else None
-    if changed:
-        _withhold(result, changed)
+    if equipment or grid:
+        windows = tuple(
+            (datetime.fromisoformat(row["start"]), datetime.fromisoformat(row["end"]))
+            for row in result.get("daylight", {}).get("windows", ())
+        )
+        if "windows" not in result.get("daylight", {}):
+            windows = ((start, end),)
+        # Only grid limits have a daylight gate. Changes in equipment use the full power steps.
+        changed = merge_spans([*equipment, *_intersections(grid, windows)])
+        if not changed:
+            return result, scenario
+        zeros = merge_spans(
+            (loss.starts_at, loss.back_at or end) for loss in current if loss.grid_limit_mw == 0
+        )
+        quarters = {}
+        if zeros and result["resolution_minutes"] == 60 and "15" in (source.payloads or {}):
+            quarter_result, _, _ = issued_day(issue, version, 15)
+            quarters = {
+                datetime.fromisoformat(row["start"]): row["energy_mwh"]
+                for row in quarter_result["intervals"]
+            }
+        _apply_known_limits(result, changed, windows, zeros, quarters)
         if scenario:
             unresolved = changed
             for stop in stops:
@@ -426,10 +522,12 @@ def current_outage_figure(
                         )
                         if left < right
                     ]
-            if unresolved:
-                _withhold(scenario["result"], unresolved)
-            else:
-                scenario["result"]["quality_flags"].append("outage_adjusted")
+            unaffected = {
+                q: value
+                for q, value in quarters.items()
+                if not any(stop.stops_plant and stop.overlaps(q, q + _QUARTER) for stop in stops)
+            }
+            _apply_known_limits(scenario["result"], unresolved, windows, zeros, unaffected)
             if scenario["status"] != "unknown_impact":
                 result = scenario["result"]
     return result, scenario

@@ -176,6 +176,7 @@
             "invalid_forecast_data": "Data unusable",
             "production_not_in_yet": "Production not in yet",
             "curtailed": "Curtailed",
+            "forecast_update_failed": "Forecast update failed.",
             "forecast_updating": "Forecast updating"
         },
         "file": "comparison",

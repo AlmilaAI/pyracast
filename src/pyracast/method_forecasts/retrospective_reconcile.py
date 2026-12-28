@@ -172,7 +172,7 @@ def _sweep(plant: Plant, request_id: int, now: datetime) -> bool:
 
 
 def _stored_slots(
-    plant: Plant, facts: PlantMethodFacts, now: datetime
+    plant: Plant, facts: PlantMethodFacts, now: datetime, *, issue_ids: set[int] | None = None
 ) -> dict[PlantMethodFacts, list[Slot]]:
     zone = plant.region.timezone
     rows = MethodIssue.objects.filter(
@@ -180,6 +180,8 @@ def _stored_slots(
         origin=MethodIssueOrigin.RETROSPECTIVE,
         target_date__lt=now.astimezone(ZoneInfo(zone)).date(),
     )
+    if issue_ids is not None:
+        rows = rows.filter(pk__in=issue_ids)
     # A manual range can adopt a newer altitude for just the days it computed.
     newer = (
         site_epoch_facts_queryset()
@@ -193,6 +195,31 @@ def _stored_slots(
         if horizons(at, zone)[0] == day:
             groups.setdefault(newer.get(pk, facts), []).append(Slot(day, at))
     return groups
+
+
+def failed_replacements(plant: Plant, now: datetime, issue_ids: set[int]) -> set[int]:
+    """Only a refusal for the inputs the planner would use today still blocks replacement."""
+    active = RetrospectiveUnit.objects.filter(
+        request__plant=plant, replacement_key=OuterRef("replacement_key")
+    ).exclude(status=UnitStatus.DONE)
+    rows = (
+        retrospective.refused_units(plant)
+        .exclude(Exists(active))
+        .filter(replaces_issue_id__in=issue_ids)
+        .exclude(replacement_key="")
+        .values_list("replacement_key", "replaces_issue_id")
+    )
+    refused = {key: pk for key, pk in rows if pk is not None}
+    if not refused or (inputs := retrospective.latest_inputs(plant, now, automatic=True)) is None:
+        return set()
+    default, capacity = inputs
+    groups = _stored_slots(plant, default, now, issue_ids=set(refused.values()))
+    return {
+        refused[row.replacement_key]
+        for facts, slots in groups.items()
+        for row in classify_slots(plant, facts, capacity, slots, now)
+        if row.replacement_key in refused
+    }
 
 
 def _replacement_work(

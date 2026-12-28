@@ -176,6 +176,7 @@
             "invalid_forecast_data": "Veri kullanılamıyor",
             "production_not_in_yet": "Üretim henüz gelmedi",
             "curtailed": "Kısıldı",
+            "forecast_update_failed": "Tahmin güncellenemedi.",
             "forecast_updating": "Tahmin güncelleniyor"
         },
         "file": "karsilastirma",

@@ -58,6 +58,9 @@ NO_FORECAST_UPDATE: dict[str, object] = {
 }
 
 
+type FailedReplacements = Callable[[Plant, datetime, set[int]], set[int]]
+
+
 class PendingCallsReader(Protocol):
     def __call__(
         self,
@@ -96,6 +99,7 @@ def _forecast_update_payload(
     today: date,
     resolution_minutes: int,
     extra_pending: Collection[tuple[datetime, datetime, str]],
+    failed_replacements: FailedReplacements | None,
     withheld: bool = False,
 ) -> dict[str, object]:
     if chosen.issue is None:
@@ -111,7 +115,10 @@ def _forecast_update_payload(
     updated_at = chosen.version.committed_at if updated and chosen.version is not None else None
     retry_at = None
     waiting_since: datetime | None = None
-    if target_date < today and not withheld:
+    if withheld and chosen.issue.origin == MethodIssueOrigin.RETROSPECTIVE:
+        failed = failed_replacements and failed_replacements(plant, now, {chosen.issue.pk})
+        state = "failed" if failed else "updating"
+    elif target_date < today and not withheld:
         state = "updated" if updated else "none"
     else:
         zone = cast(PlantConfiguration, chosen.issue.configuration).timezone
@@ -188,6 +195,7 @@ def plant_outlook(
     readings: OutlookReadingsReader | None = None,
     replay: OutageReplay | None = None,
     pending_calls: PendingCallsReader | None = None,
+    failed_replacements: FailedReplacements | None = None,
     official_plan_read: OfficialPlanRead | None = None,
     refresh_state: Callable[[Plant, date, datetime], str] | None = None,
     other_figure: OtherFigureReader | None = None,
@@ -274,12 +282,6 @@ def plant_outlook(
                 if isinstance(outlook["result"], Mapping)
                 else requested
             )
-            outlook["figure_stamp"] = _checked_figure_stamp(
-                chosen,
-                known,
-                resolution_minutes=served_resolution,
-                expected_stamp=expected_stamp,
-            )
             acted = (
                 result_to_act_on(
                     cast(dict[str, Any], outlook["result"]),
@@ -287,6 +289,13 @@ def plant_outlook(
                 )
                 if chosen.issue is not None
                 else None
+            )
+            outlook["figure_stamp"] = _checked_figure_stamp(
+                chosen,
+                known,
+                acted,
+                resolution_minutes=served_resolution,
+                expected_stamp=expected_stamp,
             )
             flags = acted.get("quality_flags", ()) if acted else ()
             withheld = "outage_update_pending" in flags
@@ -347,6 +356,7 @@ def plant_outlook(
                     resolution_minutes=requested,
                     extra_pending=extra_pending,
                     withheld=withheld,
+                    failed_replacements=failed_replacements,
                 ),
                 refresh_state="none",
             )
@@ -397,17 +407,20 @@ def plant_outlook(
 def _checked_figure_stamp(
     chosen: Chosen,
     known: KnownOutages,
+    acted: Mapping[str, Any] | None,
     *,
     resolution_minutes: int,
     expected_stamp: str | None,
 ) -> str | None:
-    """Opaque digest binding the displayed forecast to its issue, version and outage revisions."""
+    """Capacity revisions can change replay without changing the issue or outage revisions."""
     stamp: str | None = None
     if chosen.issue is not None:
         payload = {
             "issue_id": chosen.issue.pk,
             "version_id": (chosen.version.pk if chosen.version is not None else None),
             "resolution_minutes": resolution_minutes,
+            "energy": [r.get("energy_mwh") for r in acted["intervals"]] if acted else None,
+            "daylight": acted.get("daylight", {}).get("energy_mwh") if acted else None,
             "stops": sorted(
                 (
                     row.revision_id,

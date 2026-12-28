@@ -29,6 +29,20 @@ export function useComparisonReason() {
         reason ? reasonLabel(reason, "") : "";
 }
 
+export function ComparisonUpdate({ day }: { day: ComparisonDayData }) {
+    const t = useTranslations("ForecastPerformance.reasons");
+    if (!day.forecast_update_state || !day.compared_intervals) return null;
+    return (
+        <span className="fine">
+            {t(
+                day.forecast_update_state === "failed"
+                    ? "forecast_update_failed"
+                    : "forecast_updating",
+            )}
+        </span>
+    );
+}
+
 export function ComparisonDay({
     scope,
     day,
@@ -88,6 +102,7 @@ export function ComparisonDay({
                 {day.provisional_production !== "none" && (
                     <span className="fine">{t("provisional_production")}</span>
                 )}
+                <ComparisonUpdate day={day} />
                 {day.forecast_calculated_afterwards ? (
                     <Tag>{t("calculated_afterwards")}</Tag>
                 ) : (

@@ -305,7 +305,7 @@ test.describe("Forecast update copy and offline contracts", () => {
         );
     });
 
-    test("permanent refusal shows figure time, falls back to selection fetched_at, and past days suppress warnings", async ({
+    test("permanent refusal shows figure time, falls back to selection fetched_at, and stays visible on past days", async ({
         page,
     }) => {
         await setupPlantApp(page, { role: "admin", language: "en" });
@@ -357,15 +357,15 @@ test.describe("Forecast update copy and offline contracts", () => {
             }),
         ).toBeVisible();
 
-        // A past day in another year suppresses update warnings, renders the year, and keeps zero-power hourly rows.
+        // A failed update on a past day retains the year and zero-power values.
         await dateInput.fill("2025-11-11");
         await expect(page.locator(".section-heading .fine").first()).toHaveText(
             "Tuesday 11 November 2025",
         );
-        await expect(page.locator(".notice.warning")).toHaveCount(0);
-        await expect(
-            page.getByText("Prepared 10 Nov, 08:45", { exact: true }),
-        ).toBeVisible();
+        await expect(page.locator(".notice.warning")).toHaveText(
+            "Could not update; showing the 08:40 forecast.",
+        );
+        await expect(page.locator(".day-totals")).toContainText("0.00");
     });
 
     test("failed update owns the displayed time and a pending second update keeps the last committed time", async ({
@@ -1219,8 +1219,8 @@ test.describe("Forecast update copy and offline contracts", () => {
         let phase: "updating" | "late" | "updated" = "updating";
         await page.route("**/api/**/plants/*/forecast/**", (route) =>
             route.fulfill({
-                json:
-                    phase === "updated"
+                json: {
+                    ...(phase === "updated"
                         ? fullDayForecast(
                               "2026-11-12",
                               40,
@@ -1233,7 +1233,18 @@ test.describe("Forecast update copy and offline contracts", () => {
                               "updating",
                               null,
                               phase === "late",
-                          ),
+                          )),
+                    day_outages: [
+                        {
+                            effect: "grid_limit",
+                            starts_at: "2026-11-12T01:00:00+03:00",
+                            ends_at: "2026-11-12T03:00:00+03:00",
+                            stations_out: [],
+                            available_dc_mw: null,
+                            grid_limit_mw: 5,
+                        },
+                    ],
+                },
             }),
         );
 
@@ -1275,13 +1286,12 @@ test.describe("Forecast update copy and offline contracts", () => {
         ).toBeVisible();
         await copyBtn.click();
         expect(
-            await page.evaluate(
-                () =>
-                    (
-                        window as Window & { __copied?: string[] }
-                    ).__copied?.[0]?.split("\n")[12],
+            await page.evaluate(() =>
+                (window as Window & { __copied?: string[] }).__copied?.[0]
+                    ?.split("\n")
+                    .filter((_, i) => [1, 2, 12].includes(i)),
             ),
-        ).toBe("50,000");
+        ).toEqual(["0,000", "0,000", "50,000"]);
 
         // A new renewal (late: false, same updated_at) locks the unlocked figure again and clears the override.
         phase = "updating";
@@ -1305,13 +1315,12 @@ test.describe("Forecast update copy and offline contracts", () => {
         await expect(excelBtn).toBeEnabled();
         await copyBtn.click();
         expect(
-            await page.evaluate(
-                () =>
-                    (
-                        window as Window & { __copied?: string[] }
-                    ).__copied?.[1]?.split("\n")[12],
+            await page.evaluate(() =>
+                (window as Window & { __copied?: string[] }).__copied?.[1]
+                    ?.split("\n")
+                    .filter((_, i) => [1, 2, 12].includes(i)),
             ),
-        ).toBe("40,000");
+        ).toEqual(["0,000", "0,000", "40,000"]);
     });
 
     test("failing or offline reads count as late, refreshing holds ahead exports with notice, and past Excel is never held", async ({

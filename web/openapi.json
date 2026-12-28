@@ -11330,6 +11330,11 @@
                 "type": "string",
                 "description": "* `none` - none\n* `updated` - updated\n* `updating` - updating\n* `failed` - failed"
             },
+            "ForecastUpdateStateEnum": {
+                "enum": ["updating", "failed"],
+                "type": "string",
+                "description": "* `updating` - updating\n* `failed` - failed"
+            },
             "ForecastUpdatesEnum": {
                 "enum": ["none", "plan", "day"],
                 "type": "string",
@@ -13875,6 +13880,9 @@
                         "format": "date-time",
                         "nullable": true
                     },
+                    "forecast_update_state": {
+                        "$ref": "#/components/schemas/ForecastUpdateStateEnum"
+                    },
                     "forecast_calculated_afterwards": {
                         "type": "boolean"
                     },
@@ -13979,11 +13987,12 @@
                     "invalid_forecast_data",
                     "incomplete_or_invalid_day",
                     "production_not_in_yet",
+                    "forecast_update_failed",
                     "forecast_updating",
                     "curtailed"
                 ],
                 "type": "string",
-                "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `no_forecast_before_1530` - No Forecast Before 1530\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `forecast_updating` - Forecast Updating\n* `curtailed` - Curtailed"
+                "description": "* `forecast_not_available` - Forecast Not Available\n* `no_forecast_at_time` - No Forecast At Time\n* `no_forecast_before_1530` - No Forecast Before 1530\n* `invalid_forecast_data` - Invalid Forecast Data\n* `incomplete_or_invalid_day` - Incomplete Or Invalid Day\n* `production_not_in_yet` - Production Not In Yet\n* `forecast_update_failed` - Forecast Update Failed\n* `forecast_updating` - Forecast Updating\n* `curtailed` - Curtailed"
             },
             "PerformanceHour": {
                 "type": "object",

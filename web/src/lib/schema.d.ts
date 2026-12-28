@@ -2257,6 +2257,12 @@ export interface components {
         ForecastUpdateOutputStateEnum:
             "none" | "updated" | "updating" | "failed";
         /**
+         * @description * `updating` - updating
+         *     * `failed` - failed
+         * @enum {string}
+         */
+        ForecastUpdateStateEnum: "updating" | "failed";
+        /**
          * @description * `none` - Do not send again
          *     * `plan` - Send again until 15:30
          *     * `day` - Send again throughout the day
@@ -3376,6 +3382,7 @@ export interface components {
             forecast_slot_at: string | null;
             /** Format: date-time */
             forecast_updated_at: string | null;
+            forecast_update_state?: components["schemas"]["ForecastUpdateStateEnum"];
             forecast_calculated_afterwards: boolean;
             assumed_state: components["schemas"]["AssumedStateOutput"] | null;
             provisional_production: components["schemas"]["ProvisionalProductionEnum"];
@@ -3409,6 +3416,7 @@ export interface components {
          *     * `invalid_forecast_data` - Invalid Forecast Data
          *     * `incomplete_or_invalid_day` - Incomplete Or Invalid Day
          *     * `production_not_in_yet` - Production Not In Yet
+         *     * `forecast_update_failed` - Forecast Update Failed
          *     * `forecast_updating` - Forecast Updating
          *     * `curtailed` - Curtailed
          * @enum {string}
@@ -3420,6 +3428,7 @@ export interface components {
             | "invalid_forecast_data"
             | "incomplete_or_invalid_day"
             | "production_not_in_yet"
+            | "forecast_update_failed"
             | "forecast_updating"
             | "curtailed";
         PerformanceHour: {

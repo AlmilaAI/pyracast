@@ -68,6 +68,7 @@ from pyracast.method_forecasts.other_figure import (
 from pyracast.method_forecasts.outlook_readings import outlook_readings
 from pyracast.method_forecasts.readiness import plants_notices, with_readiness
 from pyracast.method_forecasts.refresh_status import day_refresh_state
+from pyracast.method_forecasts.retrospective_reconcile import failed_replacements
 from pyracast.notifications.forecast_export import (
     forecast_return_hour_trial,
     forecast_workbook,
@@ -431,6 +432,7 @@ class PerformanceView(ScopedView[Plant]):
         data.is_valid(raise_exception=True)
         result = plant_production_comparison(
             *scope,
+            failed_replacements=failed_replacements,
             official_plan_read=OFFICIAL_PLAN_READ,
             pending_calls=due_call_keys,
             replay=current_outage_figure,
@@ -459,6 +461,7 @@ class PerformanceExportView(ScopedView[Plant]):
         query.is_valid(raise_exception=True)
         result = plant_production_comparison(
             *scope,
+            failed_replacements=failed_replacements,
             official_plan_read=OFFICIAL_PLAN_READ,
             pending_calls=due_call_keys,
             replay=current_outage_figure,
@@ -553,6 +556,7 @@ class PlantForecastView(ScopedView[Plant]):
         values = data.validated_data
         result = plant_outlook(
             *scope,
+            failed_replacements=failed_replacements,
             assumed_state=assumed_state_payload,
             other_figure=safe_other_figure,
             return_hours_available=safe_return_hours_available,
@@ -593,6 +597,7 @@ class PlantForecastReturnHoursView(ScopedView[Plant]):
         values = data.validated_data
         result = plant_outlook(
             *scope,
+            failed_replacements=failed_replacements,
             other_figure=safe_other_figure,
             return_hours=safe_return_hour_states,
             include_export_details=True,
@@ -632,6 +637,7 @@ class PlantForecastExportView(ScopedView[Plant]):
         values = data.validated_data
         result = plant_outlook(
             *scope,
+            failed_replacements=failed_replacements,
             assumed_state=assumed_state_payload,
             other_figure=safe_other_figure,
             return_hours=safe_return_hour_states,

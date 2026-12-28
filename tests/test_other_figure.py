@@ -1948,3 +1948,100 @@ def test_a_stop_cannot_offer_cancelled_reduced_power_as_whole(morning: Morning) 
     page = _page(morning)
     assert page["outage_scenario"]["result"]["energy_mwh"] == 0
     assert page["other_figure"] is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_export_stamp_follows_capacity_used_for_replay(morning: Morning) -> None:
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from tests.support.plant_operations import set_plant_inverter
+
+    morning.configure(SLOT - 3 * HOUR)
+    row = _publish(morning, PLANNED)
+    loss = PlantIncident.objects.get()
+    loss.cancelled_at = SLOT
+    loss.revision += 1
+    loss.save()
+    _revise(loss)
+    before = _page(morning)
+    assert before["result"]["energy_mwh"] == 100
+    set_plant_inverter(row.plant, 91)
+    after = _page(morning)
+    assert after["result"]["intervals"][9]["energy_mwh"] is None
+    client = Client()
+    client.force_login(morning.system.member)
+    scope = f"/api/tenants/{morning.system.tenant.pk}/regions/{morning.system.region.pk}"
+    url = f"{scope}/plants/{row.plant_id}/forecast/export/"
+    query = {"date": TOMORROW.isoformat(), "expected_stamp": before["figure_stamp"]}
+    assert client.get(url, query).status_code == 409
+    download = client.get(url, {**query, "expected_stamp": after["figure_stamp"]})
+    assert download.status_code == 200
+    book = load_workbook(BytesIO(download.content), data_only=True)
+    assert book.active is not None
+    rows = list(book.active.values)
+    assert [r[-1] for r in rows if isinstance(r[1], datetime)] == [
+        hour["energy_mwh"] for hour in after["result"]["intervals"][9:11]
+    ]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("minutes", [15, 60])
+def test_night_limit_keeps_daylight_and_mail_attachment(morning: Morning, minutes: int) -> None:
+    morning.configure(SLOT - 3 * HOUR)
+    row = _publish(morning, quarters=True)
+    before = _page(morning, resolution_minutes=str(minutes))
+    _record(row, PartialOutage(START + HOUR, START + 3 * HOUR, frozenset(), None, grid_limit_mw=5))
+    after = _page(morning, resolution_minutes=str(minutes))
+    assert after["result"] == before["result"]
+    morning.sent()
+    assert len(mail.outbox[0].attachments) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("inset", [0, 1])
+def test_zero_limit_must_cover_the_lit_part_of_each_quarter(morning: Morning, inset: int) -> None:
+    row = _publish(morning, quarters=True)
+    sunrise = START + 9 * HOUR + timedelta(minutes=20)
+    sunset = START + 10 * HOUR + timedelta(minutes=40)
+    assert row.payloads
+    for payload in row.payloads.values():
+        payload["daylight"].update(
+            sunrise=sunrise.isoformat(),
+            sunset=sunset.isoformat(),
+            windows=[{"start": sunrise.isoformat(), "end": sunset.isoformat()}],
+        )
+    stored_again(row, payloads=row.payloads)
+    margin = timedelta(minutes=inset)
+    _record(
+        row, PartialOutage(sunrise + margin, sunset - margin, frozenset(), None, grid_limit_mw=0)
+    )
+    quarter = _page(morning, resolution_minutes="15")["result"]
+    hour = _page(morning)["result"]
+    edge = None if inset else 0
+    assert [r["energy_mwh"] for r in quarter["intervals"][36:44]] == [
+        12.5,
+        edge,
+        0,
+        0,
+        0,
+        0,
+        edge,
+        12.5,
+    ]
+    assert [r["energy_mwh"] for r in hour["intervals"][9:11]] == [None if inset else 12.5] * 2
+    for result in (hour, quarter):
+        assert result["daylight"]["energy_mwh"] == (None if inset else 25)
+        assert result["energy_mwh"] == (None if inset else 25)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_zero_limit_does_not_supply_an_absent_forecast(morning: Morning) -> None:
+    row = morning.publish(SLOT - HOUR, partial=True)
+    _record(
+        row, PartialOutage(START + 9 * HOUR, START + 11 * HOUR, frozenset(), None, grid_limit_mw=0)
+    )
+    result = _page(morning)["result"]
+    assert [r["energy_mwh"] for r in result["intervals"][9:11]] == [0, None]
+    assert result["energy_mwh"] is None

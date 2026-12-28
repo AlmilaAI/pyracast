@@ -432,6 +432,9 @@ msgstr "Tahmin notu"
 msgid "Forecast time"
 msgstr "Tahmin saati"
 
+msgid "Forecast update failed."
+msgstr "Tahmin güncellenemedi."
+
 msgid "Freestanding"
 msgstr "Açık raf"
 

@@ -418,6 +418,7 @@ CUSTOMER_FIELDS = {
     "forecast_update",
     "refresh_state",
     "forecast_updated_at",
+    "forecast_update_state",
     "forecast_update_impact",
     "former_member",
     "freshness",

@@ -28,8 +28,12 @@
   calculated afterwards, else an older live forecast.
 - Read the latest coherent committed refresh of each eligible issue, including corrections after filing.
   Apply current full stops to both origins. Unknown effects warn and preserve the usable estimate.
-  A changed or removed equipment loss or export limit needs the stored whole plant and compatible capacity.
-  When exact replay is impossible, withhold only the affected intervals pending renewal.
+  Replay changed losses from stored whole power with compatible capacity. Without it, a zero export
+  limit still zeros an available quarter if it covers all its daylight. Keep fully dark quarters
+  unchanged. Withhold only uncertain intervals, including partial clips without enough detail.
+  A download stamp covers the resulting energy, so a capacity edit can invalidate it before renewal.
+- Forecast and Comparison show a failed estimate replacement only while its refusal matches the
+  current inputs and no matching retry is active. Other hours stay comparable.
 - Page, mail, saved days and files share one alternative at most
   (`src/pyracast/method_forecasts/other_figure.py`). Show “If the outage ends” for open outages,
   “If the outage goes on” for those ending by day's end, otherwise “Without an outage”.

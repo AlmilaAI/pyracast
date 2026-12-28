@@ -34,7 +34,7 @@ from pyracast.plants.forecast_selection import (
     update_time,
     update_times,
 )
-from pyracast.plants.history import PendingCallsReader
+from pyracast.plants.history import FailedReplacements, PendingCallsReader
 from pyracast.plants.incident_forecasts import load_counted_losses
 from pyracast.plants.intervals import (
     DEFAULT_FORECAST_INTERVAL_MINUTES,
@@ -150,6 +150,7 @@ class ComparedDay:
     lower_error: ComparisonSide | None
     plan_matches_forecast: PlanForecastMatch | None
     hours: tuple[ComparedInterval, ...]
+    forecast_update_state: Literal["updating", "failed"] | None = None
 
     @property
     def plan_is_compared_forecast(self) -> bool:
@@ -284,6 +285,11 @@ def comparison_payload(result: ComparisonResult) -> dict[str, Any]:
             {
                 "date": day.date,
                 "reason": day.reason,
+                **(
+                    {"forecast_update_state": day.forecast_update_state}
+                    if day.forecast_update_state
+                    else {}
+                ),
                 "forecast_slot_at": day.forecast_slot_at,
                 "forecast_updated_at": day.forecast_updated_at,
                 "forecast_calculated_afterwards": day.forecast_calculated_afterwards,
@@ -356,6 +362,7 @@ def plant_production_comparison(
     official_plan_read: OfficialPlanRead | None = None,
     replay: OutageReplay | None = None,
     pending_calls: PendingCallsReader | None = None,
+    failed_replacements: FailedReplacements | None = None,
     reduced_states: ReducedStatesReader | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
@@ -376,6 +383,7 @@ def plant_production_comparison(
             configuration=plant.current_configuration,
             official_plan_read=official_plan_read,
             pending_calls=pending_calls,
+            failed_replacements=failed_replacements,
             replay=replay,
             reduced_states=reduced_states,
             start_date=start_date,
@@ -394,6 +402,7 @@ def production_comparison(
     official_plan_read: OfficialPlanRead | None = None,
     replay: OutageReplay | None = None,
     pending_calls: PendingCallsReader | None = None,
+    failed_replacements: FailedReplacements | None = None,
     reduced_states: ReducedStatesReader | None = None,
     start_date: date | None = None,
     end_date: date | None = None,
@@ -514,11 +523,21 @@ def production_comparison(
         for day, picked in picks.items()
     }
 
+    estimates = {
+        f.forecast_id
+        for f in figures.values()
+        if f.calculated_afterwards and f.updating and f.forecast_id is not None
+    }
+    failed = (
+        failed_replacements(plant, now, estimates) if estimates and failed_replacements else set()
+    )
+
     def compared(day: date, resolution_minutes: int) -> ComparedDay:
         return _build_compared_day(
             plant.pk,
             past[day],
             figures.get(day),
+            failed=failed,
             resolution_minutes=resolution_minutes,
             plan_day_forecasts=(
                 *(
@@ -811,6 +830,7 @@ def _build_compared_day(
     day: PastDay,
     figure: Figure | None,
     *,
+    failed: set[int],
     resolution_minutes: int,
     plan_day_forecasts: tuple[ForecastOption, ...],
     forecast_time: time | None,
@@ -975,7 +995,11 @@ def _build_compared_day(
             day, actual_map, forecast_time=forecast_time, waiting=waiting, zone=zone
         )
         if figure and figure.updating and reason == DayReason.INVALID_FORECAST_DATA:
-            reason = DayReason.FORECAST_UPDATING
+            reason = (
+                DayReason.FORECAST_UPDATE_FAILED
+                if figure.forecast_id in failed
+                else DayReason.FORECAST_UPDATING
+            )
         if (
             reason == DayReason.INVALID_FORECAST_DATA
             and day.picked is None
@@ -994,6 +1018,9 @@ def _build_compared_day(
         reason=reason,
         forecast_slot_at=figure.forecast_slot_at if figure is not None else None,
         forecast_updated_at=None,
+        forecast_update_state=("failed" if figure.forecast_id in failed else "updating")
+        if figure and figure.updating and figure.calculated_afterwards
+        else None,
         forecast_calculated_afterwards=figure is not None and figure.calculated_afterwards,
         assumed_state=None,
         provisional_production=production.provisional_production,

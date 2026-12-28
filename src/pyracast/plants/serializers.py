@@ -962,6 +962,7 @@ class PerformanceDay(serializers.Serializer[dict[str, Any]]):
     reason = serializers.ChoiceField(choices=DayReason.choices, allow_null=True)
     forecast_slot_at = serializers.DateTimeField(allow_null=True)
     forecast_updated_at = serializers.DateTimeField(allow_null=True)
+    forecast_update_state = serializers.ChoiceField(choices=("updating", "failed"), required=False)
     forecast_calculated_afterwards = serializers.BooleanField()
     assumed_state = AssumedStateOutput(allow_null=True)
     provisional_production = serializers.ChoiceField(choices=("none", "some", "all"))

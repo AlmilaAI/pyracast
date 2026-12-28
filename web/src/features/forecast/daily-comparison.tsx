@@ -11,7 +11,11 @@ import { useFormat } from "@/lib/format/use-format";
 import { usePlantUnits } from "@/ui/plant-units";
 import { ScrollRegion } from "@/ui/scroll-region";
 import { ComparisonDate } from "./comparison-date";
-import { ComparisonDay, useComparisonReason } from "./comparison-day";
+import {
+    ComparisonDay,
+    ComparisonUpdate,
+    useComparisonReason,
+} from "./comparison-day";
 import {
     planIsComparedForecast,
     type ComparisonDayData,
@@ -287,6 +291,7 @@ export function DailyComparison({
                                             }
                                             comparedPart={comparedPart(day)}
                                         />
+                                        <ComparisonUpdate day={day} />
                                         {day.hours.some(
                                             (hour) => hour.outage,
                                         ) && (

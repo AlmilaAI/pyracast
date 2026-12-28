@@ -363,6 +363,8 @@ for (const language of ["en", "tr"] as const) {
             const base = hourlyComparison();
             const scoredDay = {
                 date: day,
+                forecast_calculated_afterwards: true,
+                forecast_update_state: "failed" as const,
                 reason: null,
                 forecast_slot_at: "2026-11-10T06:50:00Z",
                 provisional_production: "none" as const,
@@ -433,7 +435,9 @@ for (const language of ["en", "tr"] as const) {
             // The day's row repeats the averages of its card and names the hours they rest on; a full-outage day shows Outage/Kesinti.
             const listRows = page.locator(".comparison-list-table tbody tr");
             await expect(listRows.nth(0).locator("th .fine")).toHaveText(
-                tr ? ["3/4 saat", "· Kesinti"] : ["3 of 4 hours", "· Outage"],
+                tr
+                    ? ["3/4 saat", "Tahmin güncellenemedi.", "· Kesinti"]
+                    : ["3 of 4 hours", "Forecast update failed.", "· Outage"],
             );
             await expect(
                 listRows.nth(0).locator("td").nth(0).locator("strong"),

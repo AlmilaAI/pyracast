@@ -1481,8 +1481,11 @@ def test_manual_readings_never_claim_settlement_output_and_exact_diff_rounding(
 
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("kind", [IncidentKind.GRID, IncidentKind.MAINTENANCE, IncidentKind.FAULT])
-def test_one_minute_of_dispatch_blocks_both_costs_but_a_technical_limit_does_not(
-    series_reads: SeriesReads, kind: IncidentKind
+@pytest.mark.parametrize(
+    ("limit", "duration", "expected"), [(25, timedelta(minutes=1), 9.5), (0, HOUR, 0)]
+)
+def test_dispatch_blocks_both_costs_but_a_technical_limit_does_not(
+    series_reads: SeriesReads, kind: IncidentKind, limit: int, duration: timedelta, expected: float
 ) -> None:
     from pyracast.incidents.models import IncidentRevision
     from pyracast.plants.models import MethodIssue
@@ -1501,25 +1504,27 @@ def test_one_minute_of_dispatch_blocks_both_costs_but_a_technical_limit_does_not
         kind=kind,
         title="",
         notes="",
-        starts_at=noon - timedelta(minutes=1),
+        starts_at=noon - duration,
         ends_at=noon,
         effect=OutageEffect.GRID_LIMIT,
-        grid_limit_mw=25,
+        grid_limit_mw=limit,
         stations_out=[],
         available_dc_mw=None,
     )
-    issue = MethodIssue.objects.get(plant=read.plant, target_date=day)
-    revision = IncidentRevision.objects.get(incident=record).pk
-    stored_again(issue, inputs={**issue.inputs, "incident_revision_ids": [revision]})
+    if limit:
+        issue = MethodIssue.objects.get(plant=read.plant, target_date=day)
+        revision = IncidentRevision.objects.get(incident=record).pk
+        stored_again(issue, inputs={**issue.inputs, "incident_revision_ids": [revision]})
     [compared] = read.compare(-1, -1)
     [marked] = [hour for hour in compared["hours"] if hour["outage"]]
+    assert marked["forecast_energy_mwh"] == expected
     assert marked["scored"]
     assert not marked["curtailed"]
     body = read.read("error-cost", month="2026-11")
     [target] = [row for row in body["days"] if row["date"] == day.isoformat()]
     [hour] = [row for row in target["hours"] if row["outage"]]
     assert datetime.fromisoformat(hour["end"]) == noon
-    assert hour["forecast_energy_mwh"] == 9.5
+    assert hour["forecast_energy_mwh"] == expected
     blocked = kind == IncidentKind.GRID
     assert hour["reason"] == ("grid_outage" if blocked else None)
     assert target["compared_hours"] == len(target["hours"]) - int(blocked)
